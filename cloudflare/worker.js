@@ -1,0 +1,360 @@
+import { DurableObject } from 'cloudflare:workers';
+import defaultTrainers from '../config/trainers.example.json';
+import { initSchema, loadTrainers } from '../src/db.js';
+import { handleUpdate, deliverCard } from '../src/bot.js';
+import { authorized } from '../src/archive.js';
+import { sendSummary } from '../src/summary.js';
+import { sendReminders } from '../src/reminders.js';
+import { exportPending, trackingWorkbook } from '../src/exports.js';
+import { archiveWorkbook } from '../src/archive-export.js';
+
+const deletedCard = Symbol('deleted Telegram card');
+
+function createDoDb(storage) {
+  const sql = storage.sql;
+  return {
+    exec(query) {
+      const cleaned = query
+        .replace(/PRAGMA\s+journal_mode\s*=\s*WAL\s*;?/gi, '')
+        .replace(/PRAGMA\s+busy_timeout\s*=\s*\d+\s*;?/gi, '');
+      if (cleaned.trim()) sql.exec(cleaned);
+    },
+    prepare(query) {
+      return {
+        get(...params) {
+          return sql.exec(query, ...params).toArray()[0];
+        },
+        all(...params) {
+          return sql.exec(query, ...params).toArray();
+        },
+        run(...params) {
+          const cursor = sql.exec(query, ...params);
+          return { changes: cursor.rowsWritten ?? 0 };
+        },
+      };
+    },
+    transaction(work) {
+      return storage.transactionSync(work);
+    },
+  };
+}
+
+function telegramApi(token, chatId) {
+  const baseUrl = `https://api.telegram.org/bot${token}`;
+
+  async function post(method, body, ignorable) {
+    let res;
+    try {
+      res = await fetch(`${baseUrl}/${method}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(15000),
+      });
+    } catch {
+      throw new Error(`Telegram ${method}: connection failed`);
+    }
+    const data = await res.json().catch(() => null);
+    if (data?.ok) return data.result;
+    const description = String(data?.description || '');
+    if (res.status === 400 && method === 'editMessageText' && /message to edit not found/i.test(description)) {
+      return deletedCard;
+    }
+    if (res.status === 400 && ignorable?.test(description)) return;
+    throw new Error(`Telegram ${method}: HTTP ${res.status} ${description}`);
+  }
+
+  return {
+    async card(id, card) {
+      if (id != null) {
+        const edited = await post('editMessageText', { chat_id: chatId, message_id: id, ...card }, /message is not modified/i);
+        if (edited !== deletedCard) return id;
+      }
+      const sent = await post('sendMessage', { chat_id: chatId, ...card });
+      return sent.message_id;
+    },
+    async answer(queryId) {
+      await post('answerCallbackQuery', { callback_query_id: queryId }, /query is too old|query ID is invalid/i);
+    },
+    async send(text) {
+      await post('sendMessage', { chat_id: chatId, text });
+    },
+    async sendDocument(filename, buffer) {
+      const form = new FormData();
+      form.append('chat_id', chatId);
+      form.append('document', new Blob([buffer], {
+        type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      }), filename);
+      const res = await fetch(`${baseUrl}/sendDocument`, {
+        method: 'POST',
+        body: form,
+        signal: AbortSignal.timeout(30000),
+      });
+      const data = await res.json().catch(() => null);
+      if (!data?.ok) {
+        throw new Error(`Telegram sendDocument: HTTP ${res.status}`);
+      }
+    },
+  };
+}
+
+async function getMicrosoftAccessToken(env) {
+  const body = new URLSearchParams({
+    client_id: env.MS_CLIENT_ID,
+    client_secret: env.MS_CLIENT_SECRET,
+    refresh_token: env.MS_REFRESH_TOKEN,
+    grant_type: 'refresh_token',
+    scope: 'Files.ReadWrite offline_access',
+  });
+  const res = await fetch('https://login.microsoftonline.com/common/oauth2/v2.0/token', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body,
+    signal: AbortSignal.timeout(15000),
+  });
+  const data = await res.json().catch(() => null);
+  if (!res.ok || !data?.access_token) {
+    throw new Error(`Microsoft OAuth token refresh failed: HTTP ${res.status}`);
+  }
+  return data.access_token;
+}
+
+function createUploader(env) {
+  if (env.MS_CLIENT_ID && env.MS_CLIENT_SECRET && env.MS_REFRESH_TOKEN) {
+    let cachedToken = null;
+    return async (filename, buffer) => {
+      if (!cachedToken) cachedToken = await getMicrosoftAccessToken(env);
+      const path = ['متابعة المدربين', filename].map(encodeURIComponent).join('/');
+      const res = await fetch(`https://graph.microsoft.com/v1.0/me/drive/root:/${path}:/content`, {
+        method: 'PUT',
+        headers: {
+          Authorization: `Bearer ${cachedToken}`,
+          'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        },
+        body: buffer,
+        signal: AbortSignal.timeout(30000),
+      });
+      if (!res.ok) {
+        throw new Error(`OneDrive upload failed: HTTP ${res.status}`);
+      }
+    };
+  }
+  return null;
+}
+
+function parseTrainers(env) {
+  if (env.TRAINERS_JSON) {
+    return JSON.parse(env.TRAINERS_JSON);
+  }
+  return defaultTrainers;
+}
+
+function getConfig(env) {
+  const coordinatorId = String(env.COORDINATOR_TELEGRAM_ID || '').trim();
+  const chatId = String(env.COORDINATOR_CHAT_ID || coordinatorId).trim();
+  const token = String(env.TELEGRAM_BOT_TOKEN || '').trim();
+  if (!token) throw new Error('Missing TELEGRAM_BOT_TOKEN secret');
+  if (!/^\d+$/.test(coordinatorId) || !/^\d+$/.test(chatId) || chatId !== coordinatorId) {
+    throw new Error('Set COORDINATOR_TELEGRAM_ID (and COORDINATOR_CHAT_ID) to the same positive private Telegram ID');
+  }
+  return { coordinatorId, chatId, token };
+}
+
+export class TrainerTrackerDO extends DurableObject {
+  constructor(ctx, env) {
+    super(ctx, env);
+    this.db = createDoDb(ctx.storage);
+    this.initialized = false;
+  }
+
+  ensureReady(trainers) {
+    if (!this.initialized) {
+      initSchema(this.db);
+      this.initialized = true;
+    }
+    loadTrainers(this.db, trainers);
+  }
+
+  async sendExcelToTelegram(tgApi) {
+    const [archive, tracking] = await Promise.all([
+      archiveWorkbook(this.db),
+      trackingWorkbook(this.db),
+    ]);
+    await tgApi.sendDocument('أرشيف الرسائل.xlsx', archive);
+    await tgApi.sendDocument('متابعة التكليفات.xlsx', tracking);
+    this.db.prepare("DELETE FROM settings WHERE key = 'export_pending'").run();
+  }
+
+  resetDatabase() {
+    this.ensureReady(parseTrainers(this.env));
+    this.db.transaction(() => {
+      this.db.exec('DELETE FROM messages; DELETE FROM tasks; DELETE FROM settings; DELETE FROM trainers;');
+    });
+    loadTrainers(this.db, parseTrainers(this.env));
+  }
+
+  async process({ update, scheduledTime }) {
+    const config = getConfig(this.env);
+    if (update !== undefined && !authorized(update, config)) {
+      return { ok: true, ignored: true };
+    }
+    this.ensureReady(parseTrainers(this.env));
+    const tgApi = telegramApi(config.token, config.chatId);
+    const uploader = createUploader(this.env);
+    const api = {
+      ...tgApi,
+      upload: uploader || (async () => {}),
+    };
+
+    const text = update?.message?.text?.trim();
+    if (update?.message && !update.message.forward_origin && text && /^(\/export|اكسل|إكسل|تصدير|excel)$/i.test(text)) {
+      await this.sendExcelToTelegram(tgApi);
+      return { ok: true, exported: true };
+    }
+
+    const now = scheduledTime ? new Date(scheduledTime) : new Date();
+    const errors = [];
+    const attempt = async (action) => {
+      try {
+        await action();
+      } catch (error) {
+        errors.push(error);
+      }
+    };
+
+    if (update !== undefined) {
+      await attempt(() => handleUpdate(this.db, update, config, api, now));
+    } else {
+      await attempt(() => sendSummary(this.db, now, api.send));
+      await attempt(() => sendReminders(this.db, now, api.send));
+    }
+
+    if (update === undefined || !errors.length) {
+      for (const message of this.db.prepare('SELECT id FROM messages WHERE pending_view IS NOT NULL ORDER BY id').all()) {
+        await attempt(() => deliverCard(this.db, api, message.id));
+      }
+    }
+
+    if (uploader) {
+      await attempt(() => exportPending(this.db, uploader));
+    }
+    if (errors.length) throw errors[0];
+    return { ok: true };
+  }
+
+  async fetch(request) {
+    const url = new URL(request.url);
+    if (url.pathname === '/update') {
+      const update = await request.json();
+      const result = await this.process({ update });
+      return Response.json(result);
+    }
+    if (url.pathname === '/tick') {
+      const body = await request.json().catch(() => ({}));
+      const result = await this.process({ scheduledTime: body.scheduledTime });
+      return Response.json(result);
+    }
+    if (url.pathname === '/reset-db') {
+      this.resetDatabase();
+      return Response.json({ ok: true, reset: true });
+    }
+    return new Response('Not found', { status: 404 });
+  }
+}
+
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+
+    if (request.method === 'GET' && (url.pathname === '/' || url.pathname === '/health')) {
+      return Response.json({
+        ok: true,
+        service: 'trainer-tracking',
+        configured: Boolean(env.TELEGRAM_BOT_TOKEN && env.COORDINATOR_TELEGRAM_ID),
+      });
+    }
+
+    if (request.method === 'POST' && url.pathname === '/webhook') {
+      if (env.TELEGRAM_WEBHOOK_SECRET) {
+        const header = request.headers.get('X-Telegram-Bot-Api-Secret-Token');
+        if (header !== env.TELEGRAM_WEBHOOK_SECRET) {
+          return new Response('Unauthorized', { status: 401 });
+        }
+      }
+      const update = await request.json();
+      const stub = env.TRACKER.get(env.TRACKER.idFromName('default'));
+      const res = await stub.fetch('https://tracker/update', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(update),
+      });
+      return new Response(res.body, { status: res.status, headers: res.headers });
+    }
+
+    if (request.method === 'POST' && url.pathname === '/tick') {
+      if (env.TELEGRAM_WEBHOOK_SECRET) {
+        const auth = request.headers.get('Authorization');
+        if (auth !== `Bearer ${env.TELEGRAM_WEBHOOK_SECRET}`) {
+          return new Response('Unauthorized', { status: 401 });
+        }
+      }
+      const stub = env.TRACKER.get(env.TRACKER.idFromName('default'));
+      const res = await stub.fetch('https://tracker/tick', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ scheduledTime: Date.now() }),
+      });
+      return new Response(res.body, { status: res.status, headers: res.headers });
+    }
+
+    if (request.method === 'POST' && url.pathname === '/reset-db') {
+      if (env.TELEGRAM_WEBHOOK_SECRET) {
+        const auth = request.headers.get('Authorization');
+        if (auth !== `Bearer ${env.TELEGRAM_WEBHOOK_SECRET}`) {
+          return new Response('Unauthorized', { status: 401 });
+        }
+      }
+      const stub = env.TRACKER.get(env.TRACKER.idFromName('default'));
+      const res = await stub.fetch('https://tracker/reset-db', { method: 'POST' });
+      return new Response(res.body, { status: res.status, headers: res.headers });
+    }
+
+    if (request.method === 'POST' && url.pathname === '/setup-webhook') {
+      if (env.TELEGRAM_WEBHOOK_SECRET) {
+        const auth = request.headers.get('Authorization');
+        if (auth !== `Bearer ${env.TELEGRAM_WEBHOOK_SECRET}`) {
+          return new Response('Unauthorized', { status: 401 });
+        }
+      }
+      if (!env.TELEGRAM_BOT_TOKEN) {
+        return Response.json({ ok: false, error: 'Missing TELEGRAM_BOT_TOKEN' }, { status: 400 });
+      }
+      const webhookUrl = `${url.origin}/webhook`;
+      const payload = {
+        url: webhookUrl,
+        allowed_updates: ['message', 'callback_query'],
+        ...(env.TELEGRAM_WEBHOOK_SECRET ? { secret_token: env.TELEGRAM_WEBHOOK_SECRET } : {}),
+      };
+      const tgRes = await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/setWebhook`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = await tgRes.json();
+      return Response.json(data, { status: tgRes.ok ? 200 : 502 });
+    }
+
+    return new Response('Not found', { status: 404 });
+  },
+
+  async scheduled(controller, env, ctx) {
+    const stub = env.TRACKER.get(env.TRACKER.idFromName('default'));
+    ctx.waitUntil(
+      stub.fetch('https://tracker/tick', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ scheduledTime: controller.scheduledTime }),
+      })
+    );
+  },
+};

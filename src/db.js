@@ -1,11 +1,7 @@
 'use strict';
-const { DatabaseSync } = require('node:sqlite');
 
-function openDb(filename = ':memory:') {
-  const db = new DatabaseSync(filename);
+function initSchema(db) {
   db.exec(`
-    PRAGMA journal_mode=WAL;
-    PRAGMA busy_timeout=5000;
     CREATE TABLE IF NOT EXISTS trainers (
       id TEXT PRIMARY KEY, name TEXT NOT NULL, alias TEXT, telegram_id TEXT UNIQUE,
       active INTEGER NOT NULL DEFAULT 1
@@ -46,10 +42,20 @@ function openDb(filename = ':memory:') {
       db.exec('ALTER TABLE messages ADD COLUMN card_view TEXT');
     }
   });
+}
+
+function openDb(filename = ':memory:') {
+  const { DatabaseSync } = require('node:sqlite');
+  const db = new DatabaseSync(filename);
+  db.exec('PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;');
+  initSchema(db);
   return db;
 }
 
 function transaction(db, work) {
+  if (typeof db.transaction === 'function') {
+    return db.transaction(work);
+  }
   db.exec('BEGIN IMMEDIATE');
   try {
     const result = work();
@@ -101,4 +107,4 @@ function loadTrainers(db, trainers) {
   });
 }
 
-module.exports = { openDb, transaction, loadTrainers };
+module.exports = { openDb, initSchema, transaction, loadTrainers };

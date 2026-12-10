@@ -11,15 +11,16 @@ function localTimestamp(iso) {
 }
 
 async function writeWorkbook(sheetName, columns, rows) {
-  const { default: writeExcelFile } = await import('write-excel-file/node');
+  const { default: writeExcelFile } = await import('write-excel-file/universal');
   const header = columns.map(column => ({ value: column.header, fontWeight: 'bold' }));
   const values = rows.map(row => columns.map(column => row[column.key] ?? null));
-  return writeExcelFile([header, ...values], {
+  const blob = await writeExcelFile([header, ...values], {
     sheet: sheetName,
     rightToLeft: true,
     stickyRowsCount: 1,
     columns: columns.map(column => ({ width: column.width })),
-  }).toBuffer();
+  }).toBlob();
+  return Buffer.from(await blob.arrayBuffer());
 }
 
 const archiveColumns = [

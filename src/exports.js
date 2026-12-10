@@ -41,4 +41,4 @@ async function exportPending(db, upload) {
   db.prepare("DELETE FROM settings WHERE key = 'export_pending' AND value = ?").run(pending.value);
 }
 
-module.exports = { markDirty, exportPending };
+module.exports = { markDirty, exportPending, trackingWorkbook };
