@@ -1,0 +1,85 @@
+'use strict';
+
+const { candidates, confirmReply, prepareReply, recompute } = require('./replies');
+const { ensureTask } = require('./assignments');
+
+function getMessage(db, id) {
+  return db.prepare('SELECT * FROM messages WHERE id = ?').get(id);
+}
+
+function stageCorrection(db, messageId, changes) {
+  const message = getMessage(db, messageId);
+  if (!message) return;
+  const draft = message.draft ? JSON.parse(message.draft) : {
+    trainer_id: message.trainer_id,
+    type: message.type,
+    task_id: message.type === 'reply' ? (message.task_id ?? message.candidate_id) : null,
+  };
+  if ('trainer_id' in changes) {
+    if (!db.prepare('SELECT id FROM trainers WHERE id = ? AND active=1').get(changes.trainer_id)) return;
+    draft.trainer_id = changes.trainer_id;
+  }
+  if ('type' in changes) {
+    if (!['request', 'reply', 'note'].includes(changes.type)) return;
+    draft.type = changes.type;
+  }
+  if (draft.type === 'reply') {
+    // A request being converted into a reply cannot be attached to the task it will remove.
+    const choices = candidates(db, draft.trainer_id).filter(task => task.id !== messageId);
+    if ('task_id' in changes) {
+      if (!choices.some(task => task.id === changes.task_id)) return;
+      draft.task_id = changes.task_id;
+    } else if (!choices.some(task => task.id === draft.task_id)) {
+      draft.task_id = choices[0]?.id ?? null;
+    }
+  } else {
+    draft.task_id = null;
+  }
+  db.prepare('UPDATE messages SET draft = ? WHERE id = ?').run(JSON.stringify(draft), messageId);
+  return draft;
+}
+
+// The caller wraps this transition and its dependent row updates in one transaction.
+function commitCorrection(db, messageId) {
+  const message = getMessage(db, messageId);
+  if (!message?.draft) return message;
+  const draft = JSON.parse(message.draft);
+  if (draft.trainer_id !== message.trainer_id && draft.trainer_id != null &&
+      !db.prepare('SELECT 1 FROM trainers WHERE id=? AND active=1').get(draft.trainer_id)) {
+    db.prepare('UPDATE messages SET draft=NULL WHERE id=?').run(messageId);
+    return getMessage(db, messageId);
+  }
+  if (draft.task_id != null) {
+    const target = db.prepare('SELECT trainer_id FROM tasks WHERE id = ?').get(draft.task_id);
+    if (!target || target.trainer_id !== draft.trainer_id) {
+      // An intervening correction invalidated the displayed target. Show a new preview.
+      stageCorrection(db, messageId, {});
+      return getMessage(db, messageId);
+    }
+  }
+  if (message.type === 'request' && (draft.type !== 'request' || draft.trainer_id !== message.trainer_id)) {
+    db.prepare(`UPDATE messages SET task_id = NULL, review = 'pending'
+      WHERE type = 'reply' AND task_id = ?`).run(messageId);
+    db.prepare('UPDATE messages SET candidate_id = NULL WHERE candidate_id = ?').run(messageId);
+    if (draft.type === 'request') {
+      db.prepare('UPDATE tasks SET trainer_id = ? WHERE id = ?').run(draft.trainer_id, messageId);
+      recompute(db, messageId);
+    } else {
+      db.prepare('DELETE FROM tasks WHERE id = ?').run(messageId);
+    }
+  }
+  db.prepare('UPDATE messages SET trainer_id = ?, type = ?, candidate_id = ?, draft = NULL WHERE id = ?')
+    .run(draft.trainer_id, draft.type, draft.task_id, messageId);
+  if (draft.type === 'reply' && draft.task_id != null) {
+    return confirmReply(db, messageId, draft.task_id);
+  }
+  const review = draft.type === 'note' && draft.trainer_id ? 'recorded' : 'pending';
+  db.prepare('UPDATE messages SET task_id = NULL, outcome = NULL, review = ? WHERE id = ?')
+    .run(review, messageId);
+  if (message.type === 'reply' && message.task_id != null) recompute(db, message.task_id);
+  if (draft.type === 'request') ensureTask(db, getMessage(db, messageId));
+  if (draft.type === 'reply') return prepareReply(db, getMessage(db, messageId));
+  return getMessage(db, messageId);
+}
+
+module.exports = { stageCorrection, commitCorrection };

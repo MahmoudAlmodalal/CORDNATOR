@@ -1,0 +1,37 @@
+services:
+  n8n:
+    build: .
+    restart: unless-stopped
+    environment:
+      N8N_HOST: ${BOT_DOMAIN:?Set BOT_DOMAIN}
+      N8N_PROTOCOL: https
+      N8N_WEBHOOK_URL: https://${BOT_DOMAIN}/
+      N8N_EDITOR_BASE_URL: https://${BOT_DOMAIN}
+      N8N_PROXY_HOPS: "1"
+      GENERIC_TIMEZONE: Asia/Jerusalem
+      TZ: Asia/Jerusalem
+      EXECUTIONS_MODE: regular
+      N8N_CONCURRENCY_PRODUCTION_LIMIT: "1"
+      COORDINATOR_TELEGRAM_ID: ${COORDINATOR_TELEGRAM_ID:?Set COORDINATOR_TELEGRAM_ID}
+      COORDINATOR_CHAT_ID: ${COORDINATOR_CHAT_ID:?Set COORDINATOR_CHAT_ID}
+    volumes:
+      - n8n_data:/home/node/.n8n
+      - ./config/trainers.json:/etc/tracker/trainers.json:ro
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on:
+      - n8n
+    environment:
+      BOT_DOMAIN: ${BOT_DOMAIN:?Set BOT_DOMAIN}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+volumes:
+  n8n_data:
+  caddy_data:
+  caddy_config:

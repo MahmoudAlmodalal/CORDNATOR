@@ -1,0 +1,100 @@
+{
+  "name": "متابعة تكليفات المدربين",
+  "active": false,
+  "nodes": [
+    {
+      "id": "7515f74b-13b5-40ae-b506-db13fb1cfd00",
+      "name": "Telegram",
+      "type": "n8n-nodes-base.telegramTrigger",
+      "typeVersion": 1.5,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "updates": [
+          "message",
+          "callback_query"
+        ],
+        "additionalFields": {}
+      },
+      "webhookId": "319ae72a-b094-44a0-b6e0-135c2c9d21f7"
+    },
+    {
+      "id": "7515f74b-13b5-40ae-b506-db13fb1cfd01",
+      "name": "Process forwarded messages",
+      "type": "CUSTOM.trainerTracking",
+      "typeVersion": 1,
+      "position": [
+        280,
+        0
+      ],
+      "parameters": {
+        "operation": "update"
+      }
+    },
+    {
+      "id": "7515f74b-13b5-40ae-b506-db13fb1cfd02",
+      "name": "Every minute",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        240
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 1
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "7515f74b-13b5-40ae-b506-db13fb1cfd03",
+      "name": "Send reminders and retry exports",
+      "type": "CUSTOM.trainerTracking",
+      "typeVersion": 1,
+      "position": [
+        280,
+        240
+      ],
+      "parameters": {
+        "operation": "tick"
+      }
+    }
+  ],
+  "connections": {
+    "Telegram": {
+      "main": [
+        [
+          {
+            "node": "Process forwarded messages",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Every minute": {
+      "main": [
+        [
+          {
+            "node": "Send reminders and retry exports",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Jerusalem",
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "none"
+  }
+}

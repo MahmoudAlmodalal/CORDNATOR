@@ -1,0 +1,27 @@
+{
+  "name": "n8n-nodes-trainer-tracking",
+  "version": "1.0.0",
+  "private": true,
+  "type": "commonjs",
+  "engines": {
+    "node": ">=22.16"
+  },
+  "scripts": {
+    "test": "node --test",
+    "typecheck": "tsc --noEmit"
+  },
+  "n8n": {
+    "n8nNodesApiVersion": 1,
+    "nodes": [
+      "nodes/TrainerTracking.node.js"
+    ]
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.8",
+    "exceljs": "^4.4.0",
+    "typescript": "5.9"
+  },
+  "dependencies": {
+    "write-excel-file": "4.1.1"
+  }
+}

@@ -1,0 +1,57 @@
+'use strict';
+const { types } = require('./labels');
+
+const jerusalem = new Intl.DateTimeFormat('sv-SE', {
+  timeZone: 'Asia/Jerusalem', year: 'numeric', month: '2-digit', day: '2-digit',
+  hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+});
+
+function localTimestamp(iso) {
+  return iso ? jerusalem.format(new Date(iso)) : null;
+}
+
+async function writeWorkbook(sheetName, columns, rows) {
+  const { default: writeExcelFile } = await import('write-excel-file/node');
+  const header = columns.map(column => ({ value: column.header, fontWeight: 'bold' }));
+  const values = rows.map(row => columns.map(column => row[column.key] ?? null));
+  return writeExcelFile([header, ...values], {
+    sheet: sheetName,
+    rightToLeft: true,
+    stickyRowsCount: 1,
+    columns: columns.map(column => ({ width: column.width })),
+  }).toBuffer();
+}
+
+const archiveColumns = [
+  { header: 'معرّف الرسالة', key: 'message_key', width: 23 },
+  { header: 'النص الأصلي أو تعليق المرفق', key: 'original_text', width: 65 },
+  { header: 'وقت التحويل (القدس)', key: 'received_at', width: 23 },
+  { header: 'وقت الرسالة الأصلية (القدس)', key: 'original_at', width: 25 },
+  { header: 'المدرب', key: 'trainer_name', width: 23 },
+  { header: 'نوع الرسالة', key: 'type', width: 16 },
+  { header: 'حالة المراجعة', key: 'review', width: 25 },
+  { header: 'رقم التكليف المرتبط', key: 'task_id', width: 20 },
+];
+
+function reviewLabel(message) {
+  if (message.review === 'confirmed') return 'مؤكد';
+  if (message.review === 'recorded') return 'مسجّل';
+  if (!message.trainer_id) return 'بانتظار تحديد المدرب';
+  if (message.type === 'reply') return 'بانتظار التأكيد';
+  return 'بانتظار المراجعة';
+}
+
+function archiveWorkbook(db) {
+  const messages = db.prepare(`SELECT m.*, t.name AS trainer_name FROM messages m
+    LEFT JOIN trainers t ON t.id=m.trainer_id ORDER BY m.received_at, m.id`).all();
+  const rows = messages.map(message => ({
+    ...message,
+    received_at: localTimestamp(message.received_at),
+    original_at: localTimestamp(message.original_at),
+    type: types[message.type],
+    review: reviewLabel(message),
+  }));
+  return writeWorkbook('أرشيف الرسائل', archiveColumns, rows);
+}
+
+module.exports = { archiveWorkbook, writeWorkbook, localTimestamp };

@@ -1,0 +1,74 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { DatabaseSync } = require('node:sqlite');
+const { classify, ensureTask } = require('../src/assignments');
+
+test('Arabic notes, replies and ambiguous forwards stay distinguishable from requests', () => {
+  assert.equal(classify('ملاحظة: الاجتماع الساعة ٥'), 'note');
+  assert.equal(classify('تم الإرسال'), 'reply');
+  assert.equal(classify('ما تم إرسال التقرير'), 'reply');
+  assert.equal(classify('أي فترة بدك بالتقرير؟'), 'reply');
+  assert.equal(classify('تقرير الحضور'), 'unknown');
+  assert.equal(classify('يرجى تحضير كشف الحضور'), 'request');
+});
+
+function setup(t) {
+  const db = new DatabaseSync(':memory:');
+  t.after(() => db.close());
+  db.exec(`
+    CREATE TABLE messages (
+      id INTEGER PRIMARY KEY, original_text TEXT, trainer_id TEXT, type TEXT,
+      task_id INTEGER, review TEXT
+    );
+    CREATE TABLE tasks (
+      id INTEGER PRIMARY KEY, trainer_id TEXT, title TEXT,
+      due_at TEXT, status TEXT DEFAULT 'waiting'
+    );
+  `);
+  return db;
+}
+
+test('a forwarded Arabic request becomes a titled assignment without a due date', t => {
+  const db = setup(t);
+  const text = '  يُرجى  إرسال تقرير الحضور  ';
+  const type = classify(text);
+  assert.equal(type, 'request');
+  db.prepare('INSERT INTO messages (id, original_text, trainer_id, type) VALUES (1, ?, ?, ?)')
+    .run(text, 'ahmad', type);
+  const message = db.prepare('SELECT * FROM messages WHERE id = 1').get();
+  const task = ensureTask(db, message);
+  assert.equal(task.title, 'تقرير الحضور');
+  assert.equal(task.trainer_id, 'ahmad');
+  assert.equal(task.status, 'waiting');
+  assert.equal(task.due_at, null);
+  const archived = db.prepare('SELECT * FROM messages WHERE id = 1').get();
+  assert.equal(archived.original_text, text);
+  assert.equal(archived.task_id, task.id);
+  assert.equal(archived.review, 'recorded');
+});
+
+test('classification and trainer review can finish before a request is recorded', t => {
+  const db = setup(t);
+  const message = { id: 2, original_text: 'تقرير الحضور', type: 'unknown', trainer_id: 'ahmad' };
+  assert.equal(ensureTask(db, message), undefined);
+  assert.equal(ensureTask(db, { ...message, type: 'note' }), undefined);
+  assert.equal(ensureTask(db, { ...message, type: 'request', trainer_id: null }), undefined);
+  assert.equal(db.prepare('SELECT count(*) AS total FROM tasks').get().total, 0);
+});
+
+test('reprocessing after the task write restores the archive link and preserves the task', t => {
+  const db = setup(t);
+  db.exec(`
+    INSERT INTO messages (id, original_text, trainer_id, type)
+      VALUES (42, 'يرجى إرسال تقرير الحضور', 'ahmad', 'request');
+    INSERT INTO tasks (id, trainer_id, title, status, due_at)
+      VALUES (42, 'ahmad', 'تقرير الحضور', 'followup', '2026-12-15T07:00:00.000Z');
+  `);
+  const request = db.prepare('SELECT * FROM messages WHERE id = 42').get();
+  const recovered = ensureTask(db, request);
+  assert.equal(ensureTask(db, request).id, recovered.id);
+  assert.equal(recovered.status, 'followup');
+  assert.equal(recovered.due_at, '2026-12-15T07:00:00.000Z');
+  assert.equal(db.prepare('SELECT task_id FROM messages WHERE id = 42').get().task_id, 42);
+  assert.equal(db.prepare('SELECT count(*) AS total FROM tasks').get().total, 1);
+});

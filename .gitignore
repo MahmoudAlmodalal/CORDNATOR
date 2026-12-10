@@ -1,0 +1,5 @@
+node_modules/
+.env
+config/trainers.json
+*.sqlite*
+n8n-backup*.tar.gz
