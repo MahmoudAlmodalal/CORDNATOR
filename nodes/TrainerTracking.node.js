@@ -48,6 +48,23 @@ function telegramApi(context, credential, chatId) {
   };
 }
 
+function googleSheetsApi(context) {
+  const endpoint = 'https://sheets.googleapis.com/v4/spreadsheets/';
+  const credential = 'googleSheetsOAuth2Api';
+  const request = options => context.helpers.httpRequestWithAuthentication.call(context, credential, {
+    ...options, timeout: 30000, json: true,
+  });
+  return {
+    read: id => request({
+      method: 'GET', url: endpoint + encodeURIComponent(id),
+      qs: { fields: 'sheets(properties(sheetId,title,gridProperties(rowCount)),data(rowData(values(userEnteredValue,note,dataValidation))))' },
+    }),
+    write: (id, requests) => request({
+      method: 'POST', url: endpoint + encodeURIComponent(id) + ':batchUpdate', body: { requests },
+    }),
+  };
+}
+
 class TrainerTracking {
   description = {
     displayName: 'Trainer Tracking',
@@ -61,6 +78,7 @@ class TrainerTracking {
     credentials: [
       { name: 'telegramApi', required: true },
       { name: 'microsoftOAuth2Api', required: true },
+      { name: 'googleSheetsOAuth2Api', required: false },
     ],
     properties: [{
       displayName: 'Operation',
@@ -84,6 +102,7 @@ class TrainerTracking {
     const credential = await this.getCredentials('telegramApi');
     const api = {
       ...telegramApi(this, credential, chatId),
+      sheets: googleSheetsApi(this),
       upload: async (filename, buffer) => {
         const path = ['متابعة المدربين', filename].map(encodeURIComponent).join('/');
         await this.helpers.httpRequestWithAuthentication.call(this, 'microsoftOAuth2Api', {

@@ -5,6 +5,7 @@ const { authorized } = require('./archive');
 const { sendSummary } = require('./summary');
 const { sendReminders } = require('./reminders');
 const { exportPending } = require('./exports');
+const { sheetTargets, syncTrainerSheets } = require('./trainer-sheets');
 
 // Both n8n triggers share one regular-mode process. Keep external writes in
 // execution order, including when an earlier Telegram or OneDrive call fails.
@@ -36,6 +37,7 @@ async function execute({ filename, trainers, config, update, api, now = new Date
       }
     }
     await attempt(() => exportPending(db, api.upload));
+    await attempt(() => syncTrainerSheets(db, sheetTargets(trainers), api.sheets, now));
     if (errors.length) throw errors[0];
   } finally {
     db.close();

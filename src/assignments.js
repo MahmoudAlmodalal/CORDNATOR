@@ -1,4 +1,5 @@
 'use strict';
+const { kpiEntry } = require('./trainer-sheet-data');
 
 // Keep normalization local to analysis so the archived Telegram text stays intact.
 function analysisText(text) {
@@ -11,8 +12,9 @@ const requestAction = /^(?:[اإأ]رسال|[اإأ]رسل|ابعث|[إا]عدا
 
 function classify(text) {
   const copy = analysisText(text);
+  if (kpiEntry(text)) return 'note';
   if (/^(?:ملاحظة|للعلم|للتذكير)(?:$|[\s:،])/u.test(copy)) return 'note';
-  if (politeRequest.test(copy) || requestAction.test(copy)) return 'request';
+  if (politeRequest.test(copy) || requestAction.test(copy) || /^(?:[اأ]نشر|نشر)\s+/u.test(copy)) return 'request';
   if (/[؟?]/u.test(copy) || /^(?:أي|اي|هل|متى|كيف|ماذا|شو|وين)\s/u.test(copy)) return 'reply';
   if (/^(?:(?:ما|لم|لسه ما)\s+)?(?:تم|يتم|[أا]رسلت|[أا]نجزت|سلمت)(?:\s|$|[.!،])/u.test(copy)) return 'reply';
   return 'unknown';
