@@ -3,3 +3,4 @@ node_modules/
 config/trainers.json
 *.sqlite*
 n8n-backup*.tar.gz
+.wrangler/
