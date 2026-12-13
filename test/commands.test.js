@@ -1007,3 +1007,37 @@ test('a saved reply correction can be found and reopened without applying it', a
   await request('/pending تصحيح', api, 66);
   assert.match(reports.at(-1).text, /لا توجد مسودّات تصحيح معلّقة/u);
 });
+
+test('the correction queue filters by saved trainer and keeps that scope during pagination', async t => {
+  const { request, filename } = fixture(t, db => {
+    db.exec(`INSERT INTO trainers(id,name,alias,active)
+      VALUES ('a','أحمد','فريق',1),('b','سامي','فريق',0);
+      WITH RECURSIVE fixtures(id) AS (VALUES(1) UNION ALL SELECT id+1 FROM fixtures WHERE id<22)
+      INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,draft)
+      SELECT id,'draft:'||id,'نص خاص تجريبي','2026-01-15T10:00:00Z',CASE WHEN id=22 THEN 'b' ELSE 'a' END,
+        'note','recorded','{"type":"note","trainer_id":"b","task_id":null}' FROM fixtures;`);
+  });
+  const reports = [];
+  const api = { async send(text) { reports.push(text); }, async upload() { assert.fail('must not upload'); },
+    async card() { assert.fail('must not change cards'); } };
+  const ids = report => [...report.matchAll(/رسالة #(\d+)/gu)].map(match => Number(match[1]));
+  await request('/pending تصحيح #فريق', api, 60, 99);
+  assert.deepEqual(reports, []);
+  await request('/pending تصحيح #فريق', api, 60);
+  assert.match(reports[0], /أحمد: \/pending تصحيح id a/u);
+  assert.match(reports[0], /سامي \(غير نشط\): \/pending تصحيح id b/u);
+  await request('/pending تصحيح #أحمد', api, 61);
+  assert.match(reports[1], /مسودّات التصحيح المعلّقة: 21 · المدرب المحفوظ: أحمد/u);
+  assert.deepEqual(ids(reports[1]), Array.from({ length: 20 }, (_, i) => i + 1));
+  assert.match(reports[1], /\/pending تصحيح بعد 20 id a/u);
+  const db = openDb(filename);
+  try {
+    assert.equal(db.prepare('SELECT count(*) AS n FROM messages WHERE draft IS NOT NULL').get().n, 22);
+    db.exec('UPDATE messages SET draft=NULL WHERE id=20');
+  } finally { db.close(); }
+  await request('/pending تصحيح بعد ٢٠ id a', api, 62);
+  assert.deepEqual(ids(reports[2]), [21]);
+  await request('/pending تصحيح id b', api, 63);
+  assert.deepEqual(ids(reports[3]), [22]);
+  assert.ok(reports.every(report => !/نص خاص|trainer_id/u.test(report)));
+});

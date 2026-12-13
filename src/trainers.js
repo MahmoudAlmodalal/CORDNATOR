@@ -1,4 +1,5 @@
 const { awaitingReview, excludedFromReview } = require('./replies');
+const { awaitingCorrection } = require('./corrections');
 
 function identify(db, message, config) {
   const origin = message.origin_user_id;
@@ -26,7 +27,9 @@ function trainersMatchingAlias(rows, alias) {
   return rows.filter(row => key === aliasKey(row.alias) || key === aliasKey(row.name));
 }
 
-function trainerChoices(db, alias, { includeInactiveWithOpenTasks = false, includeInactiveWithReplyState = null } = {}) {
+function trainerChoices(db, alias, {
+  includeInactiveWithOpenTasks = false, includeInactiveWithReplyState = null, includeInactiveWithCorrection = false,
+} = {}) {
   const openHistory = includeInactiveWithOpenTasks ? `OR EXISTS (
     SELECT 1 FROM tasks WHERE trainer_id= trainers.id AND status IN ('waiting','following')
   )` : '';
@@ -35,8 +38,11 @@ function trainerChoices(db, alias, { includeInactiveWithOpenTasks = false, inclu
   const replyHistory = replyFilter ? `OR EXISTS (
     SELECT 1 FROM messages m WHERE m.trainer_id=trainers.id AND ${replyFilter}
   )` : '';
+  const correctionHistory = includeInactiveWithCorrection ? `OR EXISTS (
+    SELECT 1 FROM messages m WHERE m.trainer_id=trainers.id AND ${awaitingCorrection()}
+  )` : '';
   const rows = db.prepare(`SELECT id, name, alias, telegram_id, active FROM trainers
-    WHERE active=1 ${openHistory} ${replyHistory} ORDER BY name, id`).all();
+    WHERE active=1 ${openHistory} ${replyHistory} ${correctionHistory} ORDER BY name, id`).all();
   return trainersMatchingAlias(rows, alias);
 }
 

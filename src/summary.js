@@ -193,8 +193,6 @@ function parsePendingRequest(message) {
   if (argument == null) return null;
   const intake = filterLabel(argument).match(/^(?:فرز|intake)(?: (?:بعد|after) (.+))?$/u);
   if (intake) return { filter: 'intake', after: readCursorNumber(intake[1]) };
-  const correction = filterLabel(argument).match(/^(?:تصحيح|correction)(?: (?:بعد|after) (.+))?$/u);
-  if (correction) return { filter: 'correction', after: readCursorNumber(correction[1]) };
   const scope = parseTrainerScope(argument);
   if (scope) return { filter: 'all', ...scope };
   // Put the filter before the selector so a trainer's multiword name is unambiguous.
@@ -202,6 +200,8 @@ function parsePendingRequest(message) {
   const filterText = split === -1 ? argument : argument.slice(0, split);
   const scoped = split === -1 ? null : parseTrainerScope(argument.slice(split + 1));
   if (split !== -1 && !scoped) return { filter: 'invalid' };
+  const correction = filterLabel(filterText).match(/^(?:تصحيح|correction)(?: (?:بعد|after) (.+))?$/u);
+  if (correction) return { filter: 'correction', after: readCursorNumber(correction[1]), ...scoped };
   const day = westernDigits(filterText.trim());
   if (/^\d{4}-\d{1,2}-\d{1,2}$/u.test(day)) {
     return validCalendarDay(day) ? { filter: 'date', day, ...scoped } : { filter: 'invalid_date' };
@@ -294,8 +294,12 @@ function reportDayRange(now, filter, day) {
   return { first, last };
 }
 
-function unresolvedMessageReport(db, after, correction) {
-  const restart = correction ? '/pending تصحيح' : '/pending فرز';
+function unresolvedCommand(correction, after, trainerId) {
+  return `/pending ${correction ? 'تصحيح' : 'فرز'}${after === undefined ? '' : ` بعد ${after}`}${trainerId == null ? '' : ` id ${trainerId}`}`;
+}
+
+function unresolvedMessageReport(db, after, correction, trainer) {
+  const restart = unresolvedCommand(correction, undefined, trainer?.id);
   if (after !== undefined && (!Number.isSafeInteger(after) || after <= 0)) {
     return `رقم المتابعة غير صالح. ابدأ من جديد بالأمر ${restart}.`;
   }
@@ -303,14 +307,17 @@ function unresolvedMessageReport(db, after, correction) {
   const cursor = receivedCursor(db, received, after);
   if (!cursor) return `رقم المتابعة غير متاح. ابدأ من جديد بالأمر ${restart}.`;
   const predicate = correction ? awaitingCorrection() : awaitingIntake();
-  const { total } = db.prepare(`SELECT count(*) AS total FROM messages m WHERE ${predicate}`).get();
-  if (!total) return correction ? 'لا توجد مسودّات تصحيح معلّقة.' : 'لا توجد رسائل بانتظار الفرز.';
+  const scope = trainer ? 'AND m.trainer_id=?' : '';
+  const params = trainer ? [trainer.id] : [];
+  const savedTrainer = trainer ? ` · المدرب المحفوظ: ${preview(trainer.name, 100)}` : '';
+  const { total } = db.prepare(`SELECT count(*) AS total FROM messages m WHERE ${predicate} ${scope}`).get(...params);
+  if (!total) return correction ? `لا توجد مسودّات تصحيح معلّقة${savedTrainer}.` : 'لا توجد رسائل بانتظار الفرز.';
   const max = 20;
   const nextRows = db.prepare(`SELECT m.id, m.type, m.trainer_id, m.card_id, ${received} AS received${correction ? ', m.draft' : ''}
-    FROM messages m WHERE ${predicate} ${cursor.sql}
-    ORDER BY received IS NULL, received, m.id LIMIT ?`).all(...cursor.params, max + 1);
+    FROM messages m WHERE ${predicate} ${scope} ${cursor.sql}
+    ORDER BY received IS NULL, received, m.id LIMIT ?`).all(...params, ...cursor.params, max + 1);
   const rows = nextRows.slice(0, max);
-  const lines = [`${correction ? 'مسودّات التصحيح المعلّقة' : 'الرسائل بانتظار الفرز'}: ${total}`];
+  const lines = [`${correction ? 'مسودّات التصحيح المعلّقة' : 'الرسائل بانتظار الفرز'}: ${total}${savedTrainer}`];
   if (!rows.length) return `لا توجد رسائل أخرى بعد هذا الرقم. للعودة إلى البداية، أرسل ${restart}.\n${lines[0]}`;
   if (after === undefined && nextRows.length > max) lines.push(`عرض أقدم ${max} رسالة.`);
   for (const row of rows) {
@@ -321,15 +328,18 @@ function unresolvedMessageReport(db, after, correction) {
     lines.push(`• رسالة #${row.id} · ${time} · ${needs}${missing}`);
   }
   lines.push(`أوقات التحويل بتوقيت القدس. لفتح بطاقة، أرسل /${correction ? 'correction' : 'intake'} ${rows[0].id} مع رقم الرسالة المطلوبة.`);
-  if (nextRows.length > max) lines.push(`لبقية الرسائل: ${restart} بعد ${rows.at(-1).id}`);
+  if (nextRows.length > max) lines.push(`لبقية الرسائل: ${unresolvedCommand(correction, rows.at(-1).id, trainer?.id)}`);
   return lines.join('\n');
 }
 
 function pendingPages(db, now, { filter, alias, localId, after, day }) {
-  if (filter === 'intake' || filter === 'correction') return [unresolvedMessageReport(db, after, filter === 'correction')];
+  if (filter === 'intake') return [unresolvedMessageReport(db, after, false)];
+  const correction = filter === 'correction';
   const replyView = replyViews[filter];
-  if (replyView && after !== undefined && (!Number.isSafeInteger(after) || after <= 0)) {
-    return [`رقم المتابعة غير صالح. ابدأ من جديد بالأمر ${reviewCommand(replyView, undefined, localId)}.`];
+  const queueCommand = correction ? (cursor, id) => unresolvedCommand(true, cursor, id)
+    : replyView ? (cursor, id) => reviewCommand(replyView, cursor, id) : null;
+  if (queueCommand && after !== undefined && (!Number.isSafeInteger(after) || after <= 0)) {
+    return [`رقم المتابعة غير صالح. ابدأ من جديد بالأمر ${queueCommand(undefined, localId)}.`];
   }
   if (filter === 'invalid_date') return ['التاريخ غير صالح. اكتب تاريخًا موجودًا بصيغة السنة-الشهر-اليوم. مثال: /pending 2026-01-15.'];
   if (filter === 'invalid') return ['استخدم /pending لعرض الكل، أو /pending اليوم، أو /pending بكرا، أو /pending ٧ أيام، أو /pending 2026-01-15، أو /pending متأخر، أو /pending بلا موعد، أو /pending توضيح الموعد لاختيارات المواعيد، أو /pending رد مقترح للتكليفات التي لها ردّ ينتظر التأكيد، أو /pending مراجعة لقائمة الردود. مثال لتصفية التكليفات: /pending اليوم #أحمد.'];
@@ -337,7 +347,8 @@ function pendingPages(db, now, { filter, alias, localId, after, day }) {
   let trainer;
   if (alias || localId) {
     const matches = alias ? trainerChoices(db, alias, {
-      includeInactiveWithOpenTasks: !replyView, includeInactiveWithReplyState: replyView ? filter : null,
+      includeInactiveWithOpenTasks: !queueCommand, includeInactiveWithReplyState: replyView ? filter : null,
+      includeInactiveWithCorrection: correction,
     })
       : db.prepare('SELECT id,name FROM trainers WHERE id=?').all(localId);
     if (!matches.length) return ['لم أجد مدربًا مطابقًا. جرّب وسم المدرب أو معرّفه المحلي.'];
@@ -345,7 +356,7 @@ function pendingPages(db, now, { filter, alias, localId, after, day }) {
       const choices = matches.slice(0, 12).map(option => {
         const retired = option.active === 0 ? ' (غير نشط)' : '';
         const prefix = day ? `${day} ` : view?.prefix;
-        const command = replyView ? reviewCommand(replyView, after, option.id) : `/pending ${prefix}id ${option.id}`;
+        const command = queueCommand ? queueCommand(after, option.id) : `/pending ${prefix}id ${option.id}`;
         return `${preview(option.name, 100)}${retired}: ${command}`;
       });
       if (matches.length > choices.length) choices.push('استخدم الاسم الكامل لتضييق البحث.');
@@ -353,6 +364,7 @@ function pendingPages(db, now, { filter, alias, localId, after, day }) {
     }
     trainer = matches[0];
   }
+  if (correction) return [unresolvedMessageReport(db, after, true, trainer)];
   if (replyView) return [reviewReport(db, replyView, after, trainer)];
   const scopeText = trainer ? ` لهذا المدرب: ${preview(trainer.name, 100)}` : '';
   const dayRange = reportDayRange(now, filter, day);

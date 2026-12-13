@@ -185,8 +185,8 @@ async function check(bundle, tooling) {
     assert.match(sends.at(-1).text, /دليل المدربين في Cloudflare غير صالح[^\n]+TRAINERS_JSON/u);
     assert.match(sends.at(-1).text, /رسائل بانتظار الفرز: 1/u, 'an invalid new directory did not replace persisted work');
     assert.doesNotMatch(sends.at(-1).text, /synthetic-invalid-directory/u);
-    await webhook({ message_id: 23, text: '/pending تصحيح' });
-    assert.match(sends.at(-1).text, /مسودّات التصحيح المعلّقة: 1[^]*رسالة #10/u);
+    await webhook({ message_id: 23, text: '/pending تصحيح #أحمد' });
+    assert.match(sends.at(-1).text, /مسودّات التصحيح المعلّقة: 1 · المدرب المحفوظ: أحمد[^]*رسالة #10/u);
     await webhook({ message_id: 24, text: '/correction ١٠' });
     assert.match(edits.at(-1).text, /راجِع التعديل ثم أكّده/u);
     assert.equal(sends.at(-1).reply_parameters?.message_id, replyCardId);
