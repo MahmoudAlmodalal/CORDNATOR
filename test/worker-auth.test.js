@@ -333,6 +333,41 @@ for (const archiveChanged of [false, true]) {
   });
 }
 
+test('Cloudflare sync distinguishes a partial Telegram Excel delivery from a newer completed one', async t => {
+  const { db, call } = workerTracker(t);
+  const downloads = [], reports = [];
+  const command = (message_id, text) => call('/update', { message: {
+    message_id, text, from: { id: 1 }, chat: { id: 1, type: 'private' },
+  } });
+  fixtureFetch = async (address, options) => {
+    const url = new URL(address);
+    assert.equal(url.hostname, 'api.telegram.org');
+    if (url.pathname.endsWith('/sendDocument')) {
+      const file = options.body.get('document');
+      downloads.push(file.name);
+      if (downloads.length === 2) return Response.json({ ok: false, error_code: 503 }, { status: 503 });
+      return documentReceipt(file, 100 + downloads.length);
+    }
+    assert.ok(url.pathname.endsWith('/sendMessage'));
+    reports.push(JSON.parse(options.body).text);
+    return Response.json({ ok: true, result: { message_id: 200 + reports.length, chat: { id: 1 } } });
+  };
+  db.exec("INSERT INTO settings(key,value) VALUES ('telegram_export:2:999','1'), ('telegram_export:1:987x','1')");
+  await command(7, '/sync');
+  assert.doesNotMatch(reports.at(-1), /آخر طلب Excel مسجّل/u);
+  assert.deepEqual(downloads, []);
+  await assert.rejects(command(8, '/export'), /Telegram sendDocument: HTTP 503/u);
+  await command(10, '/sync');
+  assert.match(reports.at(-1), /آخر طلب Excel مسجّل في Telegram \(#8\): تأكّد إرسال الأرشيف فقط؛ لم يتأكّد إرسال ملف المتابعة/u);
+  assert.doesNotMatch(reports.at(-1), /archive:[a-f0-9]+|#999|#987/u);
+  assert.equal(downloads.length, 2, 'sync observes delivery without resending a workbook');
+  await command(12, '/export');
+  await command(13, '/sync');
+  assert.match(reports.at(-1), /آخر طلب Excel مسجّل في Telegram \(#12\): تأكّد إرسال الملفّين/u);
+  assert.doesNotMatch(reports.at(-1), /#8|لم يتأكّد إرسال ملف المتابعة/u);
+  assert.equal(downloads.length, 4);
+});
+
 test('Worker defers Excel webhook retries until the saved Telegram delay expires', async t => {
   let wall = Date.parse('2026-12-13T12:00:00Z');
   t.mock.method(Date, 'now', () => wall);

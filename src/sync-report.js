@@ -107,6 +107,24 @@ function telegramStatusText(db, asOf) {
   return lines.join('\n');
 }
 
+function telegramExcelText(db, chatId) {
+  if (!Number.isSafeInteger(chatId) || chatId <= 0) return '';
+  const prefix = `telegram_export:${chatId}:`;
+  // Request IDs order the commands, not the order in which retries arrive.
+  // These are existing receipt checkpoints, not a queue of all requests.
+  const latest = db.prepare(`SELECT command_id, value FROM (
+    SELECT substr(key, ?) AS command_id, value FROM settings WHERE key GLOB ?
+  ) WHERE command_id NOT GLOB '*[^0-9]*' AND CAST(command_id AS INTEGER) <= 9007199254740991
+    ORDER BY CAST(command_id AS INTEGER) DESC LIMIT 1`).get(prefix.length + 1, prefix + '[1-9]*');
+  if (!latest) return '';
+  const label = `آخر طلب Excel مسجّل في Telegram (#${latest.command_id}): `;
+  if (latest.value === '1') return label + 'تأكّد إرسال الملفّين.';
+  if (/^archive:[0-9a-f]{64}$/u.test(latest.value)) {
+    return label + 'تأكّد إرسال الأرشيف فقط؛ لم يتأكّد إرسال ملف المتابعة.';
+  }
+  return label + 'تعذّر قراءة تأكيد الإرسال.';
+}
+
 function scheduleStatusText(db, asOf, runtime) {
   const last = lastScheduledCheck(db, asOf);
   const lines = ['الفحص الدوري (بتوقيت القدس)'];
@@ -173,9 +191,10 @@ function protectedScoreText(protectedScores) {
   return `؛ أُبقيت درجات يدوية عند آخر فحص: ${cells}${more}`;
 }
 
-function buildReport(db, trainers, { month, alias, localId }, asOf, { runtime = 'n8n', oneDriveConfigured = true }) {
+function buildReport(db, trainers, { month, alias, localId }, asOf, { runtime = 'n8n', oneDriveConfigured = true, chatId }) {
   if (month === null && runtime !== 'Cloudflare') return 'اكتب الشهر بصيغة السنة-الشهر مثل /sync 2026-01، أو اختر مدرّبًا مثل /sync #أحمد. استخدم /sync لعرض الكل.';
   const status = [oneDriveStatusText(db, asOf, oneDriveConfigured), telegramStatusText(db, asOf),
+    runtime === 'Cloudflare' ? telegramExcelText(db, chatId) : '',
     coordinatorQueueText(db), scheduleStatusText(db, asOf, runtime)]
     .filter(Boolean).join('\n\n');
   if (runtime === 'Cloudflare') {
@@ -241,7 +260,7 @@ function buildReport(db, trainers, { month, alias, localId }, asOf, { runtime = 
 
 function sendSyncReport(db, trainers, message, request, send, clock = Date.now, deployment = {}) {
   const key = `sync_report:${message.chat.id}:${message.message_id}`;
-  return sendCommandReply(db, key, send, () => buildReport(db, trainers, request, clock(), deployment));
+  return sendCommandReply(db, key, send, () => buildReport(db, trainers, request, clock(), { ...deployment, chatId: message.chat.id }));
 }
 
 module.exports = { parseSyncRequest, sendSyncReport };

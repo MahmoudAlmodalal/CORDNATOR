@@ -171,6 +171,7 @@ async function check(bundle, tooling) {
     assert.match(sends.at(-1).text, /لا توجد رسائل أخرى بعد هذا الرقم/u);
     assert.equal(sends.at(-1).reply_parameters?.message_id, 15);
     await webhook({ message_id: 16, text: '/sync' });
+    assert.match(sends.at(-1).text, /آخر طلب Excel مسجّل في Telegram \(#8\): تأكّد إرسال الملفّين/u);
     assert.match(sends.at(-1).text, /رسائل بانتظار الفرز: 1[^\n]+\/pending فرز/u);
     assert.match(sends.at(-1).text, /ردود بانتظار تأكيد الربط: 1[^\n]+\/pending مراجعة/u);
     assert.doesNotMatch(sends.at(-1).text, /تقرير الفرز التجريبي|رفعت تقرير الحضور/u);
