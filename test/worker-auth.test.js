@@ -359,7 +359,8 @@ test('Worker keeps date-filtered pending, help, and Cloudflare-specific sync pri
   loadTrainers(db, trainers);
   db.exec(`INSERT INTO tasks(id,trainer_id,title,due_at) VALUES
     (1,'a','التكليف المطلوب','2026-12-14T22:00:00Z'),
-    (2,'a','تكليف اليوم التالي','2026-12-15T22:00:00Z');`);
+    (2,'a','تكليف اليوم التالي','2026-12-15T22:00:00Z'),
+    (3,'a','تكليف خارج الفترة','2026-12-24T22:00:00Z');`);
   markDirty(db);
   const setting = db.prepare('SELECT value FROM settings WHERE key=?');
   const pending = setting.get('export_pending').value;
@@ -392,7 +393,11 @@ test('Worker keeps date-filtered pending, help, and Cloudflare-specific sync pri
   await command(4, '/help');
   assert.match(messages[2].text, /\/export/u);
   assert.doesNotMatch(messages[2].text, /\/sync ٢٠٢٦-١٢/u);
-  assert.deepEqual(messages.map(x => x.reply_parameters?.message_id), [2, 3, 4]);
+  await command(5, '/pending ٧ أيام #أحمد');
+  assert.match(messages[3].text, /2026-12-13 إلى 2026-12-19/u);
+  assert.match(messages[3].text, /تكليف اليوم التالي[^\n]+#2/u);
+  assert.doesNotMatch(messages[3].text, /تكليف خارج الفترة|#3/u);
+  assert.deepEqual(messages.map(x => x.reply_parameters?.message_id), [2, 3, 4, 5]);
   assert.equal(db.prepare('SELECT count(*) AS total FROM messages').get().total, 0);
   assert.equal(setting.get('export_pending').value, pending);
 });

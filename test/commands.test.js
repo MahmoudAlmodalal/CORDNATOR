@@ -593,6 +593,46 @@ for (const [timestamp, begins, day] of [
   });
 }
 
+for (const sample of [
+  { now: '2026-10-24T21:10:00Z', start: '2026-10-25T00:00:00+03:00', end: '2026-10-31T23:59:59+02:00' },
+  { now: '2026-12-31T21:50:00Z', start: '2026-12-31T00:00:00+02:00', end: '2027-01-06T23:59:59+02:00' },
+]) {
+  test(`/pending ٧ أيام shows seven local calendar days from ${sample.start.slice(0, 10)}`, async t => {
+    const { options } = fixture(t, db => {
+      db.exec(`INSERT INTO trainers(id,name,alias) VALUES ('a','أحمد حسن','أحمد'),('b','أحمد علي','احمد');
+        INSERT INTO settings(key,value) VALUES('export_pending','1');`);
+      const insert = db.prepare('INSERT INTO tasks(id,trainer_id,title,status,due_at) VALUES(?,?,?,?,?)');
+      insert.run(1, 'a', 'قبل الفترة', 'waiting', new Date(Date.parse(sample.start) - 1000).toISOString());
+      insert.run(2, 'a', 'أول دقيقة', 'waiting', sample.start);
+      insert.run(3, 'a', 'آخر دقيقة', 'following', sample.end);
+      insert.run(4, 'a', 'بعد الفترة', 'waiting', new Date(Date.parse(sample.end) + 1000).toISOString());
+      insert.run(5, 'a', 'مكتمل', 'done', sample.end);
+      insert.run(6, 'a', 'بلا موعد', 'waiting', null);
+      insert.run(7, 'b', 'تكليف للثاني', 'waiting', sample.end);
+    });
+    const messages = [];
+    const request = (message_id, text) => run({
+      ...options, now: new Date(sample.now),
+      update: { message: { message_id, chat: { id: 7, type: 'private' }, from: { id: 7 }, text } },
+      api: {
+        async send(text, replyTo) { messages.push({ text, replyTo }); },
+        async upload() { assert.fail('read-only report must not upload'); },
+      },
+    });
+    await request(1, '/pending ٧ أيّام #أحمد');
+    assert.match(messages[0].text, /\/pending ٧ أيام id a/u);
+    assert.match(messages[0].text, /\/pending ٧ أيام id b/u);
+    await request(2, '/pending 7 days id a');
+    assert.ok(messages[1].text.includes(`${sample.start.slice(0, 10)} إلى ${sample.end.slice(0, 10)}`));
+    assert.match(messages[1].text, /أول دقيقة[^\n]+00:00 \(متأخر\) · #2/u);
+    assert.match(messages[1].text, /آخر دقيقة[^\n]+23:59 · #3/u);
+    assert.doesNotMatch(messages[1].text, /#1|#4|#5|#6|#7/u);
+    await request(3, '/pending ۷ أيام');
+    assert.match(messages[2].text, /تكليف للثاني[^\n]+#7/u);
+    assert.deepEqual(messages.map(x => x.replyTo), [1, 2, 3]);
+  });
+}
+
 test('/pending accepts an exact Jerusalem date and preserves it when choosing a trainer', async t => {
   const { request } = fixture(t, db => db.exec(`
     INSERT INTO trainers(id,name,alias) VALUES ('a','أحمد حسن','أحمد'),('b','أحمد علي','احمد');

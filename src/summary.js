@@ -22,7 +22,7 @@ function preview(text, max) {
 }
 
 function summaryPages(db, now, {
-  heading = 'ملخص التكليفات المفتوحة', empty = 'لا توجد تكليفات مفتوحة.', filter = 'all', onlyTrainer = null, calendarDay = null,
+  heading = 'ملخص التكليفات المفتوحة', empty = 'لا توجد تكليفات مفتوحة.', filter = 'all', onlyTrainer = null, dayRange = null,
 } = {}) {
   const continuation = `${heading} (متابعة)`;
   const deadlineChoices = filter === 'deadline_draft';
@@ -49,7 +49,8 @@ function summaryPages(db, now, {
     if (filter === 'overdue' && !(dated && due < asOf)) continue;
     if (filter === 'undated' && dated) continue;
     const localDeadline = dated ? formatDeadline(due) : null;
-    if (calendarDay && localDeadline?.slice(0, 10) !== calendarDay) continue;
+    const localDay = localDeadline?.slice(0, 10);
+    if (dayRange && (!localDay || localDay < dayRange.first || localDay > dayRange.last)) continue;
     const draft = readDueDraft(row.due_draft);
     // A correction preview disables deadline actions on the card until it is resolved.
     if (deadlineChoices && (!draft || row.correction_pending)) continue;
@@ -148,11 +149,12 @@ const filterLabel = argument => argument.replace(/[\u064B-\u065F\u0670ـ]/gu, ''
 const westernDigits = text => text.replace(/[٠-٩۰-۹]/gu, digit => String(digit.charCodeAt(0) & 15));
 
 function parseDeadlineFilter(argument) {
-  const label = filterLabel(argument);
+  const label = westernDigits(filterLabel(argument));
   if (label === 'overdue' || label === 'متاخر') return 'overdue';
   if (label === 'undated' || label === 'بلا موعد') return 'undated';
   if (label === 'today' || label === 'اليوم') return 'today';
   if (['tomorrow', 'بكرا', 'بكرة', 'غدا', 'الغد'].includes(label)) return 'tomorrow';
+  if (['7 ايام', '7 days', 'سبعة ايام', 'سبع ايام'].includes(label)) return 'next_week';
   if (label === 'deadline choices' || label === 'توضيح الموعد') return 'deadline_draft';
   return null;
 }
@@ -191,6 +193,7 @@ const pendingViews = {
   undated: { heading: 'التكليفات بلا موعد', empty: 'لا توجد تكليفات بلا موعد', prefix: 'بلا موعد ' },
   today: { heading: 'تكليفات اليوم (بتوقيت القدس)', empty: 'لا توجد تكليفات تستحق اليوم', prefix: 'اليوم ' },
   tomorrow: { heading: 'تكليفات بكرا (بتوقيت القدس)', empty: 'لا توجد تكليفات تستحق بكرا', prefix: 'بكرا ' },
+  next_week: { heading: 'تكليفات الأيام السبعة القادمة (بتوقيت القدس)', empty: 'لا توجد تكليفات تستحق في هذه الفترة', prefix: '٧ أيام ' },
   date: { heading: 'تكليفات التاريخ المحدّد (بتوقيت القدس)', empty: 'لا توجد تكليفات تستحق في هذا التاريخ', prefix: '' },
   deadline_draft: { heading: 'مواعيد بانتظار اختيار المنسّق (بتوقيت القدس)', empty: 'لا توجد مواعيد تنتظر اختيارًا', prefix: 'توضيح الموعد ' },
 };
@@ -251,13 +254,23 @@ function reviewReport(db, view, after, trainer) {
   return lines.join('\n');
 }
 
+function reportDayRange(now, filter, day) {
+  if (day) return { first: day, last: day };
+  if (!['today', 'tomorrow', 'next_week'].includes(filter)) return null;
+  const today = formatDeadline(now).slice(0, 10);
+  // Advance the calendar, not the clock by a multiple of 24 hours.
+  const first = filter === 'tomorrow' ? shiftDay(today, 1) : today;
+  const last = filter === 'next_week' ? shiftDay(today, 6) : first;
+  return { first, last };
+}
+
 function pendingPages(db, now, { filter, alias, localId, after, day }) {
   const replyView = replyViews[filter];
   if (replyView && after !== undefined && (!Number.isSafeInteger(after) || after <= 0)) {
     return [`رقم المتابعة غير صالح. ابدأ من جديد بالأمر ${reviewCommand(replyView, undefined, localId)}.`];
   }
   if (filter === 'invalid_date') return ['التاريخ غير صالح. اكتب تاريخًا موجودًا بصيغة السنة-الشهر-اليوم. مثال: /pending 2026-01-15.'];
-  if (filter === 'invalid') return ['استخدم /pending لعرض الكل، أو /pending اليوم، أو /pending بكرا، أو /pending 2026-01-15، أو /pending متأخر، أو /pending بلا موعد، أو /pending توضيح الموعد لاختيارات المواعيد، أو /pending مراجعة للردود المنتظرة. مثال لتصفية التكليفات: /pending اليوم #أحمد.'];
+  if (filter === 'invalid') return ['استخدم /pending لعرض الكل، أو /pending اليوم، أو /pending بكرا، أو /pending ٧ أيام، أو /pending 2026-01-15، أو /pending متأخر، أو /pending بلا موعد، أو /pending توضيح الموعد لاختيارات المواعيد، أو /pending مراجعة للردود المنتظرة. مثال لتصفية التكليفات: /pending اليوم #أحمد.'];
   const view = pendingViews[filter];
   let trainer;
   if (alias || localId) {
@@ -280,12 +293,11 @@ function pendingPages(db, now, { filter, alias, localId, after, day }) {
   }
   if (replyView) return [reviewReport(db, replyView, after, trainer)];
   const scopeText = trainer ? ` لهذا المدرب: ${preview(trainer.name, 100)}` : '';
-  // Advance the local calendar day, not the clock by 24 hours.
-  const calendarDay = day ?? (filter === 'today' || filter === 'tomorrow'
-    ? shiftDay(formatDeadline(now).slice(0, 10), filter === 'tomorrow' ? 1 : 0) : null);
-  const heading = calendarDay ? `${view.heading} · ${calendarDay}` : view.heading;
+  const dayRange = reportDayRange(now, filter, day);
+  const span = dayRange && (dayRange.first === dayRange.last ? dayRange.first : `${dayRange.first} إلى ${dayRange.last}`);
+  const heading = span ? `${view.heading} · ${span}` : view.heading;
   return summaryPages(db, now, {
-    filter, heading, calendarDay, onlyTrainer: trainer?.id, empty: `${view.empty}${scopeText}.`,
+    filter, heading, dayRange, onlyTrainer: trainer?.id, empty: `${view.empty}${scopeText}.`,
   });
 }
 
