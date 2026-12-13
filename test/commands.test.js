@@ -33,7 +33,7 @@ for (const [command, heading] of [['/help', /\/pending متأخر #أحمد/u], 
       assert.equal(body.chat_id, '7');
       attempts.push(body);
       return attempts.length === 1 ? { statusCode: 429, body: { ok: false } }
-        : { statusCode: 200, body: { ok: true, result: { message_id: 101 } } };
+        : { statusCode: 200, body: { ok: true, result: { message_id: 101, chat: { id: 7 } } } };
     } } }, { accessToken: 'synthetic' }, '7'), async upload() { assert.fail('command must not upload'); } };
     await request(command, api, 8, 99);
     await request(command, api, 8, 7, 'group');

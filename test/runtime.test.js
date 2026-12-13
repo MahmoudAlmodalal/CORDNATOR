@@ -34,7 +34,7 @@ test('an unusable Telegram message ID leaves archives and queued exports alone',
   } finally { saved.close(); }
 });
 
-test('reminders stay queued when Telegram acknowledges without a usable message ID', async t => {
+test('reminders stay queued until Telegram confirms a usable message ID in the intended chat', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'trainer-reminder-receipt-'));
   t.after(() => rmSync(dir, { recursive: true }));
   const filename = join(dir, 'tracker.sqlite');
@@ -50,7 +50,9 @@ test('reminders stay queued when Telegram acknowledges without a usable message 
   const attempts = [], uploads = [];
   const telegram = telegramApi({ helpers: { async httpRequest({ body }) {
     attempts.push(body.text);
-    return { statusCode: 200, body: { ok: true, result: { message_id: attempts.length === 1 ? 0 : 101 } } };
+    return { statusCode: 200, body: { ok: true, result: {
+      message_id: attempts.length === 1 ? 0 : 101, chat: { id: attempts.length === 2 ? 8 : 7 },
+    } } };
   } } }, { accessToken: 'synthetic' }, '7');
   const options = { filename, trainers, config: { chatId: 7, coordinatorId: 7 }, now, clock: () => now.getTime(),
     api: { ...telegram, async upload(name) { uploads.push(name); } } };
@@ -62,9 +64,11 @@ test('reminders stay queued when Telegram acknowledges without a usable message 
   await assert.rejects(run(options), error => error.errors?.some(failure => /missing or invalid message ID/u.test(failure.message)));
   assert.equal(marked(), null);
   assert.equal(uploads.length, 2, 'an invalid Telegram receipt must not block OneDrive');
+  await assert.rejects(run(options), error => error.errors?.some(failure => /missing or mismatched chat confirmation/u.test(failure.message)));
+  assert.equal(marked(), null, 'a receipt for a different chat does not clear the reminder');
   await run(options);
   await run(options);
-  assert.equal(attempts.length, 2);
+  assert.equal(attempts.length, 3);
   assert.ok(attempts.every(text => /تقرير الحضور/u.test(text)));
   assert.equal(marked(), deadline);
   assert.equal(uploads.length, 2);
@@ -121,7 +125,7 @@ test('Telegram throttling defers scheduled reminders and cards without delaying 
       limited = false;
       return { statusCode: 429, body: { ok: false, parameters: { retry_after: 90 }, description: 'synthetic private response' } };
     }
-    return { statusCode: 200, body: { ok: true, result: { message_id: 100 + calls.length } } };
+    return { statusCode: 200, body: { ok: true, result: { message_id: 100 + calls.length, chat: { id: 7 } } } };
   } } }, { accessToken: 'fixture' }, '7');
   const trainers = [{ id: 'a', name: 'أحمد' }];
   const options = {
