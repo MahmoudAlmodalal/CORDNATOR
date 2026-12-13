@@ -178,7 +178,8 @@ test('backup validation rejects inconsistent confirmed reply links, not pending 
   const db = openDb(filename);
   try {
     db.exec(`INSERT INTO trainers(id,name) VALUES ('t1','اسم خاص'),('t2','اسم آخر');
-      INSERT INTO tasks(id,trainer_id,title,status) VALUES (1,'t1','تكليف تجريبي','following'),(2,'t2','تكليف آخر','waiting');
+      INSERT INTO tasks(id,trainer_id,title,status,last_reply_id)
+        VALUES (1,'t1','تكليف تجريبي','following',10),(2,'t2','تكليف آخر','waiting',NULL);
       INSERT INTO messages(id,message_key,trainer_id,type,original_text,received_at,review,task_id,candidate_id) VALUES
       (1,'fixture:1','t1','request','synthetic private request','2026-01-15T09:00:00Z','recorded',1,NULL),
       (2,'fixture:2','t2','request','synthetic private request','2026-01-15T09:01:00Z','recorded',2,NULL),
@@ -262,7 +263,7 @@ test('backup validation checks both sides of a recorded request and task without
   assert.equal(check().status, 0);
 });
 
-test('backup validation agrees with the stored outcomes of confirmed replies, not pending suggestions or newer wording rules', t => {
+test('backup validation agrees with confirmed reply outcomes and the recorded last reply', t => {
   const dir = mkdtempSync(join(tmpdir(), 'trainer-backup-status-test-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const filename = join(dir, 'private-task-status.sqlite');
@@ -283,6 +284,8 @@ test('backup validation agrees with the stored outcomes of confirmed replies, no
       (21,'fixture:21','يمكن رفعت التقرير','2026-01-15T10:30:00Z','a','reply','confirmed',2,2,'done'),
       (22,'fixture:22','شو المطلوب بعد هيك؟','2026-01-15T11:30:00Z','a','reply','confirmed',2,2,'followup'),
       (31,'fixture:31','رفعت التقرير','2026-01-15T10:30:00Z','a','reply','confirmed',3,3,'followup');`);
+  edit(`UPDATE messages SET original_at='2026-01-15T13:30:00+03:00', received_at='2026-01-15T13:00:00Z' WHERE id=21;
+    UPDATE messages SET original_at='2026-01-15T05:30:00-06:00' WHERE id=22;`);
   function check() {
     const original = readFileSync(filename);
     const files = readdirSync(dir);
@@ -304,8 +307,24 @@ test('backup validation agrees with the stored outcomes of confirmed replies, no
     assert.match(invalid.stderr, /A saved task status disagrees with its confirmed replies/u);
     edit(statusSql, correctStatus, task);
   }
+  for (const bad of [null, 21, 31, 11]) {
+    edit('UPDATE tasks SET last_reply_id=? WHERE id=2', bad);
+    const invalid = check();
+    assert.equal(invalid.status, 1, 'the task status can be correct even when its last reply is not');
+    assert.match(invalid.stderr, /A saved task does not reference its latest confirmed reply/u);
+  }
+  edit('UPDATE tasks SET last_reply_id=22 WHERE id=2');
   edit('ALTER TABLE messages DROP COLUMN card_view');
   assert.equal(check().status, 0, 'the same stored outcomes are valid on an older supported schema');
+
+  edit(`UPDATE tasks SET last_reply_id=21 WHERE id=2;
+    DELETE FROM settings WHERE key='last_reply_same_trainer_v4';`);
+  assert.equal(check().status, 0, 'a backup before the last-reply migration can still be restored');
+  const restored = join(dir, 'upgraded.sqlite');
+  copyFileSync(filename, restored);
+  const upgraded = openDb(restored);
+  try { assert.equal(upgraded.prepare('SELECT last_reply_id FROM tasks WHERE id=2').get().last_reply_id, 22); }
+  finally { upgraded.close(); }
 });
 
 test('backup validation catches inconsistent excluded replies without modifying the input', t => {

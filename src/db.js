@@ -7,6 +7,7 @@ const { awaitingCorrection } = require('./corrections');
 
 const markDirtySql = `INSERT INTO settings(key, value) VALUES ('export_pending', '1')
   ON CONFLICT(key) DO UPDATE SET value = CAST(value AS INTEGER) + 1`;
+const lastReplyMigrationKey = 'last_reply_same_trainer_v4';
 
 // Older backups may omit these fields; the runtime adds them on open.
 const additiveColumns = [
@@ -87,8 +88,7 @@ function initSchema(db) {
     for (const [table, name, definition] of additiveColumns) {
       if (!hasColumn.get(table, name)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${definition}`);
     }
-    const marker = 'last_reply_same_trainer_v4';
-    if (!db.prepare('SELECT 1 FROM settings WHERE key=?').get(marker)) {
+    if (!db.prepare('SELECT 1 FROM settings WHERE key=?').get(lastReplyMigrationKey)) {
       const updated = db.prepare(`
         WITH latest AS (
           SELECT t.id AS task_id, (
@@ -100,7 +100,7 @@ function initSchema(db) {
         WHERE tasks.id=latest.task_id AND tasks.last_reply_id IS NOT latest.reply_id
       `).run();
       if (updated.changes) markDirty(db);
-      db.prepare("INSERT INTO settings(key,value) VALUES(?,'1')").run(marker);
+      db.prepare("INSERT INTO settings(key,value) VALUES(?,'1')").run(lastReplyMigrationKey);
     }
   });
 }
@@ -177,4 +177,5 @@ function loadTrainers(db, trainers) {
   });
 }
 
-module.exports = { openDb, initSchema, transaction, readDirectory, loadTrainers, markDirty, additiveColumns, TrainerDirectoryError };
+module.exports = { openDb, initSchema, transaction, readDirectory, loadTrainers, markDirty, additiveColumns,
+  lastReplyMigrationKey, TrainerDirectoryError };

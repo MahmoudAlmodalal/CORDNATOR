@@ -4,10 +4,10 @@ const { copyFileSync, mkdtempSync, rmSync, statSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const { DatabaseSync } = require('node:sqlite');
-const { openDb, additiveColumns } = require('../src/db');
+const { openDb, additiveColumns, lastReplyMigrationKey } = require('../src/db');
 const { readCorrectionDraft } = require('../src/corrections');
 const { readDueDraft } = require('../src/dates');
-const { confirmedLink } = require('../src/replies');
+const { confirmedLink, confirmedReplyOrder } = require('../src/replies');
 
 class BackupCheckError extends Error {}
 
@@ -126,6 +126,18 @@ function checkTaskStatus(db) {
   if (invalid) throw new BackupCheckError('A saved task status disagrees with its confirmed replies.');
 }
 
+function checkTaskLastReply(db) {
+  // A supported backup from before this migration can have an older pointer;
+  // initSchema rebuilds it upon opening the restored copy.
+  if (!db.prepare('SELECT 1 FROM settings WHERE key=?').get(lastReplyMigrationKey)) return;
+  const invalid = db.prepare(`SELECT 1 FROM tasks AS task
+    WHERE task.last_reply_id IS NOT (
+      SELECT reply.id FROM messages AS reply WHERE ${confirmedLink('reply', 'task')}
+      ORDER BY ${confirmedReplyOrder('reply')} LIMIT 1
+    ) LIMIT 1`).get();
+  if (invalid) throw new BackupCheckError('A saved task does not reference its latest confirmed reply.');
+}
+
 function checkExcludedReview(db) {
   // Exclusion keeps the original reply, but clears its suggested task and
   // unconfirmed outcome. A partial record can otherwise be impossible to reopen.
@@ -170,6 +182,7 @@ function checkBackup(args) {
       checkRequestTaskPairs(db);
       checkExcludedReview(db);
       checkTaskStatus(db);
+      checkTaskLastReply(db);
       console.log('Tracking database passed its local integrity check.');
     } finally {
       db.close();
