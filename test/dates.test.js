@@ -210,6 +210,19 @@ test('saved competing dates in different months are offered directly or via the 
   assert.equal(clarifyDue(other.draft, '2026-12-17').dueAt, '2026-12-17T15:00:00.000Z');
 });
 
+test('alternative hours keep a known day without choosing a time', () => {
+  const anchor = '2026-12-13T10:00:00Z';
+  for (const input of ['بكرا الساعة ١٦ أو الساعة ١٧', 'بكرا الساعة ٥ صباحًا أو الساعة ٥ مساءً',
+    'بكرا الساعة الخامسة ونص مساءً أو ١٨:٠٠']) {
+    const result = parseDue(input, anchor);
+    assert.equal(result.dueAt, null, input);
+    assert.equal(result.draft.day, '2026-12-14', input);
+    assert.equal(result.draft.hour, null, input);
+    assert.equal(enterDueTime(result.draft, '١٦:٣٠').dueAt, '2026-12-14T14:30:00.000Z', input);
+  }
+  assert.equal(parseDue('بكرا الساعة ١٧ أو 17:00', anchor).dueAt, '2026-12-14T15:00:00.000Z');
+});
+
 test('a quarter to the hour uses the previous hour or date after the period is known', () => {
   const anchor = '2025-01-06T10:00:00Z';
   assert.equal(parseDue('بكرا الساعة ٥ إلّا ربع مساءً', anchor).dueAt, '2025-01-07T14:45:00.000Z');

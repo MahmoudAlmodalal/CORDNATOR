@@ -211,6 +211,25 @@ function findClock(text) {
     ?? text.match(/(?<!:)\b(\d{1,2}:[\d:]*)(?![\w:])/);
 }
 
+function readClock(text, match) {
+  const clockText = match?.[1];
+  const clock = clockText?.match(/^(\d{1,2})(?::(\d{2}))?$/);
+  const hour = hourName(clockText) ?? Number(clock?.[1]);
+  const fraction = match?.[2];
+  const { beforeHour, minute: spokenMinute } = spokenMinutes(fraction);
+  const minute = clock?.[2] == null ? spokenMinute : Number(clock[2]);
+  const conflictingMinutes = clock?.[2] != null && fraction != null;
+  const choice = match ? clockPeriod(text, match, hour)
+    : { period: morningPhrase.test(text) ? 'am' : eveningPhrase.test(text) ? 'pm' : null, nightBoundary: false };
+  return { clockText, hour, beforeHour, minute, conflictingMinutes, ...choice };
+}
+
+function clockKey({ hour, beforeHour, minute, period, conflictingMinutes, nightBoundary }) {
+  const qualifier = hour === 0 || hour > 12 ? '24h' : period;
+  const wallHour = qualifier === 'am' ? hour % 12 : qualifier === 'pm' ? hour % 12 + 12 : hour;
+  return JSON.stringify([wallHour, minute, !!qualifier, !!beforeHour, conflictingMinutes, !!nightBoundary]);
+}
+
 function parseDue(text, anchorIso) {
   const anchorTime = Date.parse(anchorIso);
   if (!Number.isFinite(anchorTime)) return { dueAt: null, draft: null };
@@ -226,22 +245,20 @@ function parseDue(text, anchorIso) {
   const dateDraft = { page, day, ...(alternatives.length > 1
     ? { calendarChoices: alternatives.slice(0, maxCalendarChoices) } : {}) };
   const clockMatch = findClock(normalized);
-  if (ambiguousDay && (!clockMatch || clauses.filter(findClock).length > 1
-      || candidates.some(days => new Set(days).size > 1))) {
-    // Distinct dates may have distinct hours. Don't apply the first hour to
-    // whichever date the coordinator ultimately chooses.
+  const clauseClocks = clauses.length > 1 ? clauses.flatMap(clause => {
+    const match = findClock(clause);
+    return match ? [readClock(clause, match)] : [];
+  }) : [];
+  const ambiguousClock = new Set(clauseClocks.map(clockKey)).size > 1;
+  if (ambiguousClock || (ambiguousDay && (!clockMatch || clauseClocks.length > 1
+      || candidates.some(days => new Set(days).size > 1)))) {
+    // Keep a known day without taking one of its competing clocks. For
+    // competing dates, don't borrow a clock from the unchosen date either.
     return finish({ ...dateDraft, hour: null, minute: 0, period: null });
   }
-  const clockText = clockMatch?.[1];
-  const clock = clockText?.match(/^(\d{1,2})(?::(\d{2}))?$/);
-  const hour = hourName(clockText) ?? Number(clock?.[1]);
-  const fraction = clockMatch?.[2];
-  const { beforeHour, minute: spokenMinute } = spokenMinutes(fraction);
-  const minute = clock?.[2] == null ? spokenMinute : Number(clock[2]);
-  const conflictingMinutes = clock?.[2] != null && fraction != null;
-  const choice = clockMatch ? clockPeriod(normalized, clockMatch, hour)
-    : { period: morningPhrase.test(normalized) ? 'am' : eveningPhrase.test(normalized) ? 'pm' : null };
-  let { period } = choice;
+  const { clockText, hour, beforeHour, minute, conflictingMinutes, nightBoundary, period: writtenPeriod } =
+    readClock(normalized, clockMatch);
+  let period = writtenPeriod;
   if (!Number.isInteger(hour) || hour > 23 || minute > 59 || conflictingMinutes) {
     if (period || (clockText && (day || ambiguousDay))) return finish({ ...dateDraft, hour: null, minute: 0, period });
     if (day) return finish({ page, day, hour: 23, minute: 59, period: '24h' });
@@ -249,7 +266,7 @@ function parseDue(text, anchorIso) {
   }
   if (hour === 0 || hour > 12) period = '24h';
   return finish({ ...dateDraft, hour, minute, period, ...(beforeHour ? { beforeHour } : {}),
-    ...(choice.nightBoundary ? { nightBoundary: true } : {}) });
+    ...(nightBoundary ? { nightBoundary: true } : {}) });
 }
 
 function duePrompt(draft) {

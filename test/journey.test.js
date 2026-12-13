@@ -383,6 +383,20 @@ test('a competing corrected date stays unscheduled until the coordinator picks d
   assert.equal(reminders[0][1], 1000);
 });
 
+test('a card with competing hours accepts an exact time without choosing the day again', async t => {
+  const { db, forward, update, chat } = fixture(t);
+  await forward(1, 'أرسل التقرير بكرا الساعة ١٦ أو الساعة ١٧', 42);
+  const task = () => db.prepare('SELECT due_at,due_draft FROM tasks WHERE id=1').get();
+  assert.equal(task().due_at, null);
+  assert.equal(JSON.parse(task().due_draft).day, '2025-01-07');
+  const alerts = [];
+  await sendReminders(db, new Date('2025-01-07T15:00:00Z'), async text => { alerts.push(text); });
+  assert.deepEqual(alerts, []);
+  await update({ message: { chat, from: { id: 11 }, message_id: 2, text: '١٧:٣٠',
+    reply_to_message: { message_id: 1000 } } });
+  assert.deepEqual({ ...task() }, { due_at: '2025-01-07T15:30:00.000Z', due_draft: null });
+});
+
 test('relative deadlines use the valid forwarding date when original archive dates are unusable', async t => {
   const { db, forward, press } = fixture(t);
   await forward(1, 'يرجى إرسال تقرير الحضور بكرا الساعة ١٧');
