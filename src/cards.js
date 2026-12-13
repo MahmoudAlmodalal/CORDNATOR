@@ -36,11 +36,12 @@ function renderCard(db, m, view = {}) {
   const trainer = draft ? draft.trainer_id : m.trainer_id;
   const type = draft ? draft.type : m.type;
   const link = draft ? draft.task_id : (m.task_id ?? m.candidate_id);
+  // A stale suggestion must not display another trainer's task or invite confirmation.
   const task = link == null ? null : db.prepare(`SELECT t.*, ${sqlCalendarInstant('m.original_at')} AS requested_instant,
     ${sqlDeadline('t.due_at')} AS due_instant, reply.original_text AS last_reply_text FROM tasks t
     LEFT JOIN messages m ON m.id=t.id AND m.type='request'
     LEFT JOIN messages reply ON reply.id=t.last_reply_id AND ${confirmedLink('reply', 't')}
-    WHERE t.id=?`).get(link);
+    WHERE t.id=? AND t.trainer_id=?`).get(link, trainer);
   const deadline = instantMillis(task?.due_instant);
   const pages = m.original_text.match(/[\s\S]{1,1500}/gu) || [''];
   const textPage = Math.min(Math.max(view.textPage || 0, 0), pages.length - 1);

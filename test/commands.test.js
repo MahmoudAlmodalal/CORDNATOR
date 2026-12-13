@@ -775,3 +775,39 @@ test('/review opens one pending reply card without confirming it or publishing o
     assert.equal(db.prepare("SELECT value FROM settings WHERE key='export_pending'").get().value, '1');
   } finally { db.close(); }
 });
+
+test('/review never shows another trainer’s task details for a mismatched saved suggestion', async t => {
+  const { request, filename } = fixture(t, db => db.exec(`
+    INSERT INTO trainers(id,name) VALUES ('a','أحمد'),('b','سارة');
+    INSERT INTO tasks(id,trainer_id,title,status,due_at,last_reply_id) VALUES
+      (10,'a','تكليف أحمد','waiting',NULL,NULL),
+      (12,'b','عنوان خاص بمدرّب آخر','done','2026-06-13T07:15:00Z',32);
+    INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,task_id,candidate_id,card_id) VALUES
+      (21,'fixture:21','ردّ ينتظر الاختيار','2026-01-15T10:00:00Z','a','reply','pending',NULL,12,101),
+      (22,'fixture:22','ردّ له اقتراح صحيح','2026-01-15T10:01:00Z','a','reply','pending',NULL,10,102),
+      (32,'fixture:32','ردّ مؤكّد خاص بمدرّب آخر','2026-01-15T10:02:00Z','b','reply','confirmed',12,12,103);
+    INSERT INTO settings(key,value) VALUES ('export_pending','1');`));
+  const opened = [], notices = [];
+  const api = {
+    async card(id, payload) { opened.push(payload); return id; },
+    async send(text, replyTo) { notices.push([text, replyTo]); },
+    async upload() { assert.fail('review must not upload'); },
+  };
+  await request('/review ٢١', api, 71);
+  assert.match(opened[0].text, /لا يوجد تكليف محدد للربط/u);
+  assert.doesNotMatch(opened[0].text, /خاص بمدرّب آخر|#12|2026-06-13/u);
+  const buttons = card => card.reply_markup.inline_keyboard.flat().map(x => x.text);
+  assert.ok(buttons(opened[0]).includes('اختيار تكليف'));
+  assert.ok(!buttons(opened[0]).includes('تأكيد الربط'));
+  await request('/review ٢٢', api, 72);
+  assert.match(opened[1].text, /التكليف #10: تكليف أحمد/u);
+  assert.ok(buttons(opened[1]).includes('تأكيد الربط'));
+  assert.deepEqual(notices, [['بطاقة الردّ #21', 101], ['بطاقة الردّ #22', 102]]);
+  const db = openDb(filename);
+  try {
+    assert.deepEqual({ ...db.prepare('SELECT review,task_id,candidate_id FROM messages WHERE id=21').get() },
+      { review: 'pending', task_id: null, candidate_id: 12 });
+    assert.equal(db.prepare('SELECT status FROM tasks WHERE id=12').get().status, 'done');
+    assert.equal(db.prepare("SELECT value FROM settings WHERE key='export_pending'").get().value, '1');
+  } finally { db.close(); }
+});
