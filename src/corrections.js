@@ -53,16 +53,18 @@ function stageCorrection(db, messageId, changes) {
   return draft;
 }
 
+function correctionTrainerUnavailable(db, message, draft) {
+  return draft.trainer_id !== message.trainer_id && draft.trainer_id != null &&
+    !db.prepare('SELECT 1 FROM trainers WHERE id=? AND active=1').get(draft.trainer_id);
+}
+
 // The caller wraps this transition and its dependent row updates in one transaction.
 function commitCorrection(db, messageId) {
   const message = getMessage(db, messageId);
   const draft = readCorrectionDraft(message?.draft);
   if (!draft) return message;
-  if (draft.trainer_id !== message.trainer_id && draft.trainer_id != null &&
-      !db.prepare('SELECT 1 FROM trainers WHERE id=? AND active=1').get(draft.trainer_id)) {
-    db.prepare('UPDATE messages SET draft=NULL WHERE id=?').run(messageId);
-    return getMessage(db, messageId);
-  }
+  // A button sent before the directory changed must not apply or erase the draft.
+  if (correctionTrainerUnavailable(db, message, draft)) return message;
   if (draft.task_id != null) {
     const target = db.prepare('SELECT trainer_id FROM tasks WHERE id = ?').get(draft.task_id);
     if (!target || target.trainer_id !== draft.trainer_id) {
@@ -98,4 +100,4 @@ function commitCorrection(db, messageId) {
 
 const awaitingCorrection = (prefix = 'm.') => `${prefix}draft IS NOT NULL AND ${prefix}review<>'excluded'`;
 
-module.exports = { stageCorrection, commitCorrection, readCorrectionDraft, awaitingCorrection };
+module.exports = { stageCorrection, commitCorrection, readCorrectionDraft, correctionTrainerUnavailable, awaitingCorrection };

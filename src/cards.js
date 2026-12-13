@@ -4,7 +4,7 @@ const { candidates, requestAfterReply, confirmedLink } = require('./replies');
 const { duePrompt, formatDeadline, readDueDraft } = require('./dates');
 const { invalidKpiScore } = require('./trainer-sheet-data');
 const { sqlCalendarInstant, sqlDeadline, instantMillis } = require('./sql-timestamps');
-const { readCorrectionDraft } = require('./corrections');
+const { readCorrectionDraft, correctionTrainerUnavailable } = require('./corrections');
 
 const { statuses, types } = require('./labels');
 
@@ -33,6 +33,7 @@ function taskOptionLabel(task) {
 function renderCard(db, m, view = {}) {
   const draft = readCorrectionDraft(m.draft);
   const damagedDraft = m.draft != null && !draft;
+  const unavailableTrainer = draft && correctionTrainerUnavailable(db, m, draft);
   const trainer = draft ? draft.trainer_id : m.trainer_id;
   const type = draft ? draft.type : m.type;
   const link = draft ? draft.task_id : (m.task_id ?? m.candidate_id);
@@ -81,7 +82,8 @@ function renderCard(db, m, view = {}) {
     rows.push([button('إلغاء مسودّة التصحيح', 'cancel')]);
     return { text: clipText(lines.join('\n'), 4096), reply_markup: { inline_keyboard: rows } };
   }
-  if (draft) lines.push('راجِع التعديل ثم أكّده لتطبيقه.');
+  if (unavailableTrainer) lines.push('المدرب المختار لم يعد نشطًا؛ اختر مدربًا آخر أو ألغِ المسودّة. لم تتغيّر البيانات المؤكّدة.');
+  else if (draft) lines.push('راجِع التعديل ثم أكّده لتطبيقه.');
   else if (type === 'reply') lines.push(m.review === 'confirmed' ? 'تم تأكيد الربط' : 'بانتظار التأكيد');
   if (type === 'reply' && !task) lines.push('لا يوجد تكليف محدد للربط.');
   if ((type === 'unknown' || type === 'note') && invalidKpiScore(m.original_text)) {
@@ -109,7 +111,9 @@ function renderCard(db, m, view = {}) {
     if (m.type === 'request' && (type !== m.type || trainer !== m.trainer_id)) {
       lines.push('ستحتاج ردود هذا التكليف إلى تأكيد ربط جديد.');
     }
-    rows.push([button(type === 'reply' && task ? 'تأكيد الربط والتعديل' : 'تأكيد التعديل', 'apply'), button('إلغاء', 'cancel')]);
+    const cancel = button('إلغاء', 'cancel');
+    rows.push(unavailableTrainer ? [cancel]
+      : [button(type === 'reply' && task ? 'تأكيد الربط والتعديل' : 'تأكيد التعديل', 'apply'), cancel]);
   } else if (type === 'reply' && m.review === 'pending' && task) {
     rows.push([button('تأكيد الربط', 'confirm', task.id)]);
   }

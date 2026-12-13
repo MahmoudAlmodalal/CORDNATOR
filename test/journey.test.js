@@ -252,6 +252,44 @@ test('a corrupt correction draft cannot apply an old preview or change confirmed
   assert.deepEqual(savedReply(), originalReply);
 });
 
+test('a correction targeting a retired trainer stays saved until a new trainer is confirmed', async t => {
+  const { db, cards, forward, press, update, chat, api } = fixture(t);
+  await forward(1, 'يرجى إرسال تقرير الحضور بكرا الساعة ١٧:٠٠', 42);
+  await forward(2, 'تم الإرسال', 42);
+  await press(1001, 'تأكيد الربط');
+  await deliverCard(db, api, 1);
+  await press(1000, 'تعديل المدرب');
+  await press(1000, 'سامي');
+  const buttons = () => cards.get(1000).reply_markup.inline_keyboard.flat();
+  const apply = buttons().find(button => button.text === 'تأكيد التعديل');
+  assert.ok(apply);
+  const draft = () => db.prepare('SELECT draft FROM messages WHERE id=1').get().draft;
+  const snapshot = () => [
+    db.prepare('SELECT trainer_id,due_at,status,last_reply_id FROM tasks WHERE id=1').get(),
+    db.prepare('SELECT task_id,review FROM messages WHERE id=2').get(),
+    db.prepare("SELECT value FROM settings WHERE key='export_pending'").get(),
+  ];
+  const original = snapshot(), staged = draft();
+  loadTrainers(db, [{ id: 'a', name: 'أحمد', telegram_id: 42 }, { id: 'c', name: 'نور' }]);
+  await update({ callback_query: { id: 'retired', from: { id: 11 }, data: apply.callback_data,
+    message: { message_id: 1000, chat } } });
+  assert.equal(draft(), staged);
+  assert.deepEqual(snapshot(), original);
+  assert.match(cards.get(1000).text, /المدرب المختار لم يعد نشطًا/u);
+  assert.ok(!buttons().some(button => button.callback_data.includes(':apply:')));
+
+  await press(1000, 'تعديل المدرب');
+  assert.ok(!buttons().some(button => button.text.includes('سامي')));
+  await press(1000, 'نور');
+  assert.deepEqual(snapshot(), original);
+  await press(1000, 'تأكيد التعديل');
+  assert.equal(draft(), null);
+  const [task, reply, pending] = snapshot();
+  assert.deepEqual({ ...task }, { ...original[0], trainer_id: 'c', status: 'waiting', last_reply_id: null });
+  assert.deepEqual({ ...reply }, { task_id: null, review: 'pending' });
+  assert.notEqual(pending.value, original[2].value);
+});
+
 test('colloquial send replies require confirmation and a negated reply leaves the task open', async t => {
   const { db, forward, press } = fixture(t);
   const task = () => db.prepare('SELECT status FROM tasks WHERE id=1').get().status;
