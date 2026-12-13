@@ -1,7 +1,8 @@
 'use strict';
 const { confirmedReplyOrder, confirmedLink, awaitingReview, excludedFromReview } = require('./replies');
 const { reminderQueue } = require('./reminder-query');
-const { sqlDeadline } = require('./sql-timestamps');
+const { sqlDeadline, sqlCalendarInstant } = require('./sql-timestamps');
+const { awaitingIntake } = require('./archive');
 
 const markDirtySql = `INSERT INTO settings(key, value) VALUES ('export_pending', '1')
   ON CONFLICT(key) DO UPDATE SET value = CAST(value AS INTEGER) + 1`;
@@ -19,6 +20,7 @@ function markDirty(db) {
 
 function initSchema(db) {
   const reminders = reminderQueue();
+  const received = sqlCalendarInstant('received_at');
   db.exec(`
     CREATE TABLE IF NOT EXISTS trainers (
       id TEXT PRIMARY KEY, name TEXT NOT NULL, alias TEXT, telegram_id TEXT UNIQUE,
@@ -41,6 +43,8 @@ function initSchema(db) {
     CREATE INDEX IF NOT EXISTS reply_review_candidates ON messages(candidate_id,trainer_id)
       WHERE ${awaitingReview('')};
     CREATE INDEX IF NOT EXISTS reply_review_excluded ON messages(trainer_id,id) WHERE ${excludedFromReview('')};
+    CREATE INDEX IF NOT EXISTS intake_by_received ON messages(review,task_id,(${received}) IS NULL,${received},id)
+      WHERE ${awaitingIntake('')};
     CREATE INDEX IF NOT EXISTS pending_cards ON messages(id) WHERE pending_view IS NOT NULL;
     CREATE INDEX IF NOT EXISTS unsent_reminders_calendar ON tasks(${reminders.due},id)
       WHERE ${reminders.unsent};

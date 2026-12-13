@@ -111,3 +111,57 @@ test('date-filtered reports read only open tasks in the local calendar window af
   assert.match(messages[0], /أول الفترة[^\n]+#5001/u);
   assert.match(messages[0], /آخر الفترة[^\n]+#5002/u);
 });
+
+test('upgrading an archive lets intake count and page through only unresolved forwards in order', async t => {
+  const db = openDb();
+  t.after(() => db.close());
+  db.exec(`DROP INDEX IF EXISTS intake_by_received;
+    INSERT INTO trainers(id,name) VALUES ('a','مدرّب تجريبي');
+    WITH RECURSIVE archived(id) AS (SELECT 1 UNION ALL SELECT id+1 FROM archived WHERE id<8000)
+    INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review)
+      SELECT id,'test:'||id,'أرشيف','2026-01-15T12:00:00Z','a','note','recorded' FROM archived;
+    INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,draft) VALUES
+      (8001,'test:8001','نص تجريبي','2026-01-15T11:00:00Z',NULL,'request','pending',NULL),
+      (8002,'test:8002','نص تجريبي','2026-01-15T12:30:00+03:00','a','unknown','pending',NULL),
+      (8003,'test:8003','نص تجريبي','2026-02-30T11:00:00Z',NULL,'note','pending',NULL),
+      (8004,'test:8004','نص تجريبي','2026-01-15T09:00:00Z','a','reply','pending',NULL),
+      (8005,'test:8005','نص تجريبي','2026-01-15T09:00:00Z',NULL,'request','pending','{}');`);
+  initSchema(db);
+  initSchema(db);
+  const plans = {};
+  const observed = { prepare(sql) {
+    const statement = db.prepare(sql);
+    const plan = (...args) => db.prepare('EXPLAIN QUERY PLAN ' + sql).all(...args).map(row => row.detail).join('\n');
+    if (sql.includes('SELECT count(*) AS total FROM messages m')) return { get(...args) {
+      plans.count = plan(...args);
+      return statement.get(...args);
+    } };
+    if (sql.includes('SELECT m.id, m.type, m.trainer_id, m.card_id')) return { all(...args) {
+      plans.rows = plan(...args);
+      return statement.all(...args);
+    } };
+    return statement;
+  } };
+  const report = async (message_id, text) => {
+    const message = { message_id, text, chat: { id: 7 } };
+    const pages = [];
+    await sendOpenTasks(observed, new Date('2026-01-15T13:00:00Z'), message,
+      parsePendingRequest(message), page => { pages.push(page); });
+    assert.equal(pages.length, 1);
+    return pages[0];
+  };
+  const ids = page => [...page.matchAll(/• رسالة #(\d+)/gu)].map(match => Number(match[1]));
+  const first = await report(1, '/pending فرز');
+  assert.match(plans.count, /INDEX intake_by_received/u);
+  assert.match(plans.rows, /INDEX intake_by_received/u);
+  assert.doesNotMatch(plans.rows, /TEMP B-TREE/u);
+  assert.match(first, /الرسائل بانتظار الفرز: 3/u);
+  assert.deepEqual(ids(first), [8002, 8001, 8003]);
+  db.exec("UPDATE messages SET review='recorded',type='note' WHERE id=8002");
+  const after = await report(2, '/pending فرز بعد ٨٠٠٢');
+  assert.match(plans.rows, /INDEX intake_by_received/u);
+  assert.doesNotMatch(plans.rows, /TEMP B-TREE/u);
+  assert.match(after, /الرسائل بانتظار الفرز: 2/u);
+  assert.deepEqual(ids(after), [8001, 8003]);
+  assert.equal(db.prepare('SELECT count(*) AS total FROM messages').get().total, 8005);
+});
