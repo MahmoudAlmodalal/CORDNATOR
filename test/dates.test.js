@@ -275,6 +275,18 @@ test('DST gaps and overlapping hours present the valid alternatives', () => {
   ]);
 });
 
+test('typing an exact local date and time still asks about repeated hours', () => {
+  const draft = startDue('2025-10-24T10:00:00Z').draft;
+  const overlap = enterDueDate(draft, '٢٦/١٠/٢٠٢٥ ٠١ : ٣٠');
+  assert.equal(overlap.dueAt, null);
+  assert.deepEqual(duePrompt(overlap.draft).options.map(option => clarifyDue(overlap.draft, option.value).dueAt), [
+    '2025-10-25T22:30:00.000Z', '2025-10-25T23:30:00.000Z',
+  ]);
+  for (const bad of ['2025-10-26 01:30Z', '2025-10-26\n01:30', '2025-10-26 25:00', '2025-02-29 17:00']) {
+    assert.equal(enterDueDate(draft, bad), null, bad);
+  }
+});
+
 test('changing the day discards old DST alternatives but preserves the requested time', () => {
   const overlap = parseDue('اليوم الساعة ١:٣٠ صباحًا', '2025-10-26T09:30:00Z');
   assert.equal(overlap.draft.alternatives.length, 2);

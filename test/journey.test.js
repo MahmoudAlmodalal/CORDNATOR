@@ -693,6 +693,25 @@ test('a coordinator can type a distant date while keeping the old deadline until
   assert.equal(db.prepare('SELECT count(*) AS total FROM messages').get().total, 1);
 });
 
+test('one exact date and time reply replaces the deadline without a second message', async t => {
+  const { db, cards, forward, press, update, chat } = fixture(t);
+  await forward(1, 'أرسل تقرير الحضور بكرا الساعة ١٧', 42);
+  const task = () => db.prepare('SELECT due_at,due_draft FROM tasks WHERE id=1').get();
+  const original = task().due_at;
+  await press(1000, 'تعديل الموعد');
+  const input = { message: { chat, from: { id: 11 }, message_id: 2, text: '٢٠٢٨-٠٢-٢٩ ١٦:٤٥',
+    reply_to_message: { message_id: 1000 } } };
+  await update({ message: { ...input.message, from: { id: 12 } } });
+  assert.equal(task().due_at, original);
+  await update(input);
+  assert.deepEqual({ ...task() }, { due_at: '2028-02-29T14:45:00.000Z', due_draft: null });
+  assert.match(cards.get(1000).text, /الموعد: 2028-02-29 16:45/u);
+  const marker = () => db.prepare("SELECT value FROM settings WHERE key='export_pending'").get().value;
+  const after = marker();
+  await update(input);
+  assert.equal(marker(), after);
+});
+
 test('the edit calendar opens on the saved date and can move back across the year boundary', async t => {
   const { cards, forward, press, update, chat } = fixture(t, new Date('2025-12-16T10:00:00Z'));
   await forward(1, 'يرجى إرسال التقرير بتاريخ 2026-01-02 الساعة ١٧:٠٠', 42);

@@ -180,15 +180,23 @@ function spokenMinutes(tail) {
   return { beforeHour, minute };
 }
 
+function finishExactClock(draft, hour, minute) {
+  const { beforeHour, nightBoundary, ...base } = draft;
+  return finish({ ...base, hour: Number(hour), minute: Number(minute), period: '24h' });
+}
+
 function enterDueDate(draft, text) {
   if (!draft || draft.day || draft.alternatives || typeof text !== 'string') return null;
   const normalized = normalize(text.trim());
-  // Like a typed clock, a date must be the whole reply, not part of a message.
-  if (!/^(?:\d{4}-\d{1,2}-\d{1,2}|\d{1,2}\/\d{1,2}\/\d{4})$/u.test(normalized)) return null;
-  const [day] = calendarCandidates(normalized, draft.page);
+  // Accept a standalone date, optionally followed by an exact local clock.
+  const choice = normalized.match(/^(\d{4}-\d{1,2}-\d{1,2}|\d{1,2}\/\d{1,2}\/\d{4})(?:[^\S\r\n]+([01]?\d|2[0-3]):([0-5]\d))?$/u);
+  if (!choice) return null;
+  const [, date, hour, minute] = choice;
+  const [day] = calendarCandidates(date, draft.page);
   if (!day || day.startsWith('0000-')) return null;
   const { calendarChoices, ...base } = draft;
-  return finish({ ...base, day });
+  const dated = { ...base, day };
+  return hour == null ? finish(dated) : finishExactClock(dated, hour, minute);
 }
 
 function enterDueTime(draft, text) {
@@ -196,10 +204,7 @@ function enterDueTime(draft, text) {
   if (draft.hour !== null && !draft.nightBoundary) return null;
   const normalized = normalize(text.trim());
   const clock = normalized.match(/^([01]?\d|2[0-3]):([0-5]\d)$/u);
-  if (clock) {
-    const { beforeHour, nightBoundary, ...base } = draft;
-    return finish({ ...base, hour: Number(clock[1]), minute: Number(clock[2]), period: '24h' });
-  }
+  if (clock) return finishExactClock(draft, clock[1], clock[2]);
   if (draft.nightBoundary) return null;
   // Accept only a standalone time in a reply; don't treat other messages as a deadline.
   const spoken = normalized.match(standaloneClock);
@@ -290,7 +295,7 @@ function duePrompt(draft) {
     return { text: 'تتغير الساعة في هذا اليوم. اختر التوقيت المقصود', options };
   }
   if (!draft.day) {
-    const typedDate = 'أو ردّ على البطاقة بتاريخ مثل 2027-02-03.';
+    const typedDate = 'أو ردّ على البطاقة بتاريخ مثل 2027-02-03، ويمكنك إضافة الوقت: 2027-02-03 17:30.';
     if (draft.calendarChoices) {
       const options = draft.calendarChoices.map(day => ({ label: day, value: day }));
       options.push({ label: 'اختيار تاريخ آخر من التقويم', value: 'calendar' });
