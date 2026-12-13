@@ -202,6 +202,50 @@ test('backup validation rejects inconsistent confirmed reply links, not pending 
   }
 });
 
+test('backup validation checks a recorded request’s own task without rejecting an unfinished request', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'trainer-backup-request-test-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const filename = join(dir, 'private-request-link.sqlite');
+  const script = resolve(__dirname, '../scripts/check-backup.js');
+  function edit(sql) {
+    const db = openDb(filename);
+    try {
+      db.exec(sql);
+      assert.equal(db.prepare('PRAGMA foreign_key_check').get(), undefined);
+    } finally { db.close(); }
+  }
+  edit(`INSERT INTO trainers(id,name) VALUES ('a','مدرّب خاص'),('b','مدرّب آخر');
+    INSERT INTO tasks(id,trainer_id,title) VALUES (1,'a','synthetic private title'),(4,'a','تكليف آخر');
+    INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,task_id) VALUES
+      (1,'fixture:1','synthetic private request','2026-01-15T10:00:00Z','a','request','recorded',1),
+      (2,'fixture:2','طلب لم يُسجّل','2026-01-15T10:01:00Z','a','request','pending',NULL),
+      (4,'fixture:4','طلب آخر','2026-01-15T10:03:00Z','a','request','recorded',4);`);
+  function check() {
+    const original = readFileSync(filename);
+    const files = readdirSync(dir);
+    const result = spawnSync(process.execPath, [script, filename], { cwd: dir, env: {}, encoding: 'utf8' });
+    assert.deepEqual(readFileSync(filename), original);
+    assert.deepEqual(readdirSync(dir), files);
+    assert.doesNotMatch(result.stdout + result.stderr, /private-request-link|synthetic private|مدرّب خاص|fixture:1/u);
+    return result;
+  }
+  const valid = check();
+  assert.equal(valid.status, 0, valid.stderr);
+  for (const [fault, restore] of [
+    ['DELETE FROM tasks WHERE id=1', "INSERT INTO tasks(id,trainer_id,title) VALUES (1,'a','synthetic private title')"],
+    ['UPDATE messages SET task_id=NULL WHERE id=1', 'UPDATE messages SET task_id=1 WHERE id=1'],
+    ['UPDATE messages SET task_id=4 WHERE id=1', 'UPDATE messages SET task_id=1 WHERE id=1'],
+    ["UPDATE tasks SET trainer_id='b' WHERE id=1", "UPDATE tasks SET trainer_id='a' WHERE id=1"],
+  ]) {
+    edit(fault);
+    const invalid = check();
+    assert.equal(invalid.status, 1, fault);
+    assert.match(invalid.stderr, /A recorded request does not match its task and trainer/u);
+    edit(restore);
+  }
+  assert.equal(check().status, 0);
+});
+
 test('backup validation catches inconsistent excluded replies without modifying the input', t => {
   const dir = mkdtempSync(join(tmpdir(), 'trainer-backup-review-test-'));
   t.after(() => rmSync(dir, { recursive: true }));

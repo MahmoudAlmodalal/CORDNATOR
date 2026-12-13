@@ -93,6 +93,17 @@ function checkConfirmedLinks(db) {
   }
 }
 
+function checkRecordedRequests(db) {
+  // The forwarded request supplies the task number. Do not require a task
+  // for a request that still awaits review or trainer selection.
+  const invalid = db.prepare(`SELECT 1 FROM messages AS request
+    LEFT JOIN tasks AS task ON task.id=request.id
+    WHERE request.type='request' AND request.review='recorded'
+      AND (task.id IS NULL OR request.task_id IS NOT task.id OR request.trainer_id IS NOT task.trainer_id)
+    LIMIT 1`).get();
+  if (invalid) throw new BackupCheckError('A recorded request does not match its task and trainer.');
+}
+
 function checkExcludedReview(db) {
   // Exclusion keeps the original reply, but clears its suggested task and
   // unconfirmed outcome. A partial record can otherwise be impossible to reopen.
@@ -134,6 +145,7 @@ function checkBackup(args) {
       }
       checkCardState(db);
       checkConfirmedLinks(db);
+      checkRecordedRequests(db);
       checkExcludedReview(db);
       console.log('Tracking database passed its local integrity check.');
     } finally {

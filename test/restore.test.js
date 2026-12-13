@@ -2,9 +2,10 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { spawnSync } = require('node:child_process');
 const { copyFileSync, mkdtempSync, rmSync } = require('node:fs');
 const { tmpdir } = require('node:os');
-const { join } = require('node:path');
+const { join, resolve } = require('node:path');
 const { openDb } = require('../src/db');
 const { exportStatus } = require('../src/exports');
 const { run } = require('../src/runtime');
@@ -48,6 +49,10 @@ test('restoring the closed tracking database preserves reminder and export progr
 
   // run() has closed the source database. Restore its cold copy separately.
   copyFileSync(original, restored);
+  const validation = spawnSync(process.execPath, [resolve(__dirname, '../scripts/check-backup.js'), restored],
+    { cwd: dir, env: {}, encoding: 'utf8' });
+  assert.equal(validation.status, 0, validation.stderr);
+  assert.match(validation.stdout, /passed its local integrity check/u);
   uploads.length = 0;
   trackingUnavailable = false;
   await tick(restored, '2025-01-06T15:01Z');
