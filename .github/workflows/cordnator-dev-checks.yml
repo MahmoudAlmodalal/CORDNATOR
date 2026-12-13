@@ -33,7 +33,7 @@ jobs:
         run: |
           npm ci --omit=dev --ignore-scripts --no-audit --no-fund
           npm run test:package
-      - name: Bundle the Cloudflare Worker without deploying
+      - name: Build and smoke-test the Cloudflare Worker without deploying
         run: |
           set -eu
           tmp="$(mktemp -d)"
@@ -44,3 +44,5 @@ jobs:
           env -i PATH="$PATH" HOME="$tmp/home" CI=1 WRANGLER_SEND_METRICS=false CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV=false \
             "$tmp/cli/node_modules/.bin/wrangler" deploy --dry-run --config wrangler.jsonc --outdir "$tmp/bundle"
           test -s "$tmp/bundle/worker.js"
+          env -i PATH="$PATH" HOME="$tmp/home" CI=1 WRANGLER_SEND_METRICS=false CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV=false \
+            timeout 45s node scripts/check-worker-runtime.js "$tmp/bundle/worker.js" "$tmp/cli"
