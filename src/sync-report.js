@@ -55,11 +55,15 @@ function describeIssue(issue) {
   }
 }
 
-function oneDriveStatusText(db, asOf) {
+function oneDriveStatusText(db, asOf, configured) {
   const { pending, archiveUploaded, lastSuccess, lastSuccessUnreadable, issue, retryAt } = exportStatus(db, asOf);
   const lines = ['OneDrive (بتوقيت القدس)', lastSuccess != null
     ? `آخر رفع مؤكّد للملفّين: ${formatDeadline(lastSuccess)}`
     : lastSuccessUnreadable ? 'وقت آخر رفع محفوظ غير صالح؛ سيظهر الوقت بعد رفع ناجح.' : 'لا يوجد رفع مؤكّد للملفّين بعد'];
+  if (!configured) {
+    lines.push('الرفع إلى OneDrive غير مفعّل في نسخة Cloudflare. استخدم /export للحصول على ملفّي Excel.');
+    return lines.join('\n');
+  }
   if (pending) lines.push(archiveUploaded
     ? 'رُفع الأرشيف؛ ملف المتابعة بانتظار الرفع.' : 'ملفّا الأرشيف والمتابعة بانتظار الرفع.');
   if (issue) {
@@ -122,9 +126,9 @@ function protectedScoreText(protectedScores) {
   return `؛ أُبقيت درجات يدوية عند آخر فحص: ${cells}${more}`;
 }
 
-function buildReport(db, trainers, { month, alias, localId }, asOf, runtime) {
+function buildReport(db, trainers, { month, alias, localId }, asOf, { runtime = 'n8n', oneDriveConfigured = true }) {
   if (month === null && runtime !== 'Cloudflare') return 'اكتب الشهر بصيغة السنة-الشهر مثل /sync 2026-01، أو اختر مدرّبًا مثل /sync #أحمد. استخدم /sync لعرض الكل.';
-  const status = [oneDriveStatusText(db, asOf), telegramStatusText(db, asOf), scheduleStatusText(db, asOf, runtime)]
+  const status = [oneDriveStatusText(db, asOf, oneDriveConfigured), telegramStatusText(db, asOf), scheduleStatusText(db, asOf, runtime)]
     .filter(Boolean).join('\n\n');
   if (runtime === 'Cloudflare') return `${status}\n\nمزامنة Google Sheets غير متاحة في نسخة Cloudflare.`;
   let directory;
@@ -180,9 +184,9 @@ function buildReport(db, trainers, { month, alias, localId }, asOf, runtime) {
   return text;
 }
 
-function sendSyncReport(db, trainers, message, request, send, clock = Date.now, runtime = 'n8n') {
+function sendSyncReport(db, trainers, message, request, send, clock = Date.now, deployment = {}) {
   const key = `sync_report:${message.chat.id}:${message.message_id}`;
-  return sendCommandReply(db, key, send, () => buildReport(db, trainers, request, clock(), runtime));
+  return sendCommandReply(db, key, send, () => buildReport(db, trainers, request, clock(), deployment));
 }
 
 module.exports = { parseSyncRequest, sendSyncReport };

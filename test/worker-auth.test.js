@@ -292,6 +292,39 @@ test('Worker keeps date-filtered pending, help, and Cloudflare-specific sync pri
   assert.equal(setting.get('export_pending').value, pending);
 });
 
+for (const [env, configured] of [
+  [{}, false],
+  [{ MS_CLIENT_ID: 'fixture', MS_CLIENT_SECRET: 'fixture', MS_REFRESH_TOKEN: ' ' }, false],
+  [{ MS_CLIENT_ID: 'fixture', MS_CLIENT_SECRET: 'fixture', MS_REFRESH_TOKEN: 'fixture' }, true],
+]) {
+  test(`Worker /sync distinguishes OneDrive setup from queued work (${Object.keys(env).length}, ${configured})`, async t => {
+    t.mock.method(Date, 'now', () => Date.parse('2026-12-13T12:00:00Z'));
+    const { db, call } = workerTracker(t, env);
+    markDirty(db);
+    const pending = db.prepare("SELECT value FROM settings WHERE key='export_pending'");
+    db.exec("INSERT INTO settings(key,value) VALUES('export_last_success','2026-12-12T10:00:00Z')");
+    const before = pending.get().value;
+    let report;
+    fixtureFetch = async (address, options) => {
+      const url = new URL(address);
+      assert.equal(url.hostname, 'api.telegram.org', '/sync must not call OneDrive or Microsoft sign-in');
+      assert.ok(url.pathname.endsWith('/sendMessage'));
+      report = JSON.parse(options.body).text;
+      return Response.json({ ok: true, result: { message_id: 101, chat: { id: 1 } } });
+    };
+    await call('/update', { message: { message_id: 2, text: '/sync', from: { id: 1 }, chat: { id: 1, type: 'private' } } });
+    assert.match(report, /آخر رفع مؤكّد للملفّين: 2026-12-12 12:00/u);
+    if (configured) {
+      assert.match(report, /ملفّا الأرشيف والمتابعة بانتظار الرفع/u);
+      assert.doesNotMatch(report, /غير مفعّل/u);
+    } else {
+      assert.match(report, /الرفع إلى OneDrive غير مفعّل[^\n]+\/export/u);
+      assert.doesNotMatch(report, /بانتظار الرفع|مؤجّل حتى/u);
+    }
+    assert.equal(pending.get().value, before);
+  });
+}
+
 test('Worker defers Telegram reminders on a rate limit without blocking OneDrive', async t => {
   let wall = Date.parse('2026-12-13T12:00:00Z');
   t.mock.method(Date, 'now', () => wall);

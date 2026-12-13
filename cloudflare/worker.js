@@ -154,7 +154,8 @@ async function getMicrosoftAccessToken(env) {
 }
 
 function createUploader(env) {
-  if (env.MS_CLIENT_ID && env.MS_CLIENT_SECRET && env.MS_REFRESH_TOKEN) {
+  if ([env.MS_CLIENT_ID, env.MS_CLIENT_SECRET, env.MS_REFRESH_TOKEN]
+    .every(value => typeof value === 'string' && value.trim() !== '')) {
     let cachedToken = null;
     return async (filename, buffer) => {
       if (!cachedToken) cachedToken = await getMicrosoftAccessToken(env);
@@ -278,7 +279,9 @@ export class TrainerTrackerDO extends DurableObject {
       }
       const sync = parseSyncRequest(message);
       if (sync) {
-        await sendSyncReport(this.db, trainers, message, sync, reply, clock, 'Cloudflare');
+        await sendSyncReport(this.db, trainers, message, sync, reply, clock, {
+          runtime: 'Cloudflare', oneDriveConfigured: uploader !== null,
+        });
         return { ok: true };
       }
       const pending = parsePendingRequest(message);

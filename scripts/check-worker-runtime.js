@@ -68,7 +68,11 @@ async function check(bundle, tooling) {
     assert.equal(sends.length, 2);
     assert.match(sends[1].text, /تقرير الحضور[^\n]+#1/u);
     assert.equal(sends[1].reply_parameters?.message_id, 2);
-    console.log('Local workerd boot, durable SQLite, and private Telegram task report verified.');
+    await webhook({ message_id: 3, text: '/sync' });
+    assert.equal(sends.length, 3);
+    assert.match(sends[2].text, /الرفع إلى OneDrive غير مفعّل.*\/export/u);
+    assert.doesNotMatch(sends[2].text, /بانتظار الرفع/u);
+    console.log('Local workerd boot, durable SQLite, and private task and sync reports verified.');
   } finally {
     try { await runtime?.dispose(); } finally { rmSync(dataDir, { recursive: true, force: true }); }
   }
