@@ -333,6 +333,60 @@ for (const archiveChanged of [false, true]) {
   });
 }
 
+test('Worker defers Excel webhook retries until the saved Telegram delay expires', async t => {
+  let wall = Date.parse('2026-12-13T12:00:00Z');
+  t.mock.method(Date, 'now', () => wall);
+  const { db, tracker } = workerTracker(t);
+  const env = { ...ready, TRACKER: {
+    idFromName: name => name,
+    get: () => ({ fetch: (url, options) => tracker.fetch(new Request(url, options)) }),
+  } };
+  const downloads = [];
+  fixtureFetch = async (address, options) => {
+    const url = new URL(address);
+    assert.equal(url.hostname, 'api.telegram.org');
+    assert.ok(url.pathname.endsWith('/sendDocument'));
+    const file = options.body.get('document');
+    downloads.push(file.name);
+    if (downloads.length === 4) return Response.json({
+      ok: false, error_code: 429, parameters: { retry_after: 90 },
+    }, { status: 429 });
+    return documentReceipt(file, 100 + downloads.length);
+  };
+  const send = (message_id, text = '/export') => worker.fetch(request('/webhook',
+    { 'X-Telegram-Bot-Api-Secret-Token': secret }, JSON.stringify({ message: {
+      message_id, text, from: { id: 1 }, chat: { id: 1, type: 'private' },
+    } })), env);
+  const state = messageId => db.prepare('SELECT value FROM settings WHERE key=?')
+    .get(`telegram_export:1:${messageId}`)?.value;
+  assert.equal((await send(13)).status, 200);
+  await assert.rejects(send(14), /Telegram sendDocument: HTTP 429/u);
+  const checkpoint = state(14);
+  assert.match(checkpoint, /^archive:/u);
+
+  const held = await send(14);
+  assert.equal(held.status, 503);
+  assert.equal(held.headers.get('Retry-After'), '90');
+  assert.deepEqual(await held.json(), { ok: false, exported: false, deferred: true });
+  assert.equal(state(14), checkpoint);
+  assert.equal((await send(13)).status, 200, 'already delivered exports are still acknowledged');
+  wall += 89_000;
+  const other = await send(15, 'إكسل');
+  assert.equal(other.status, 503);
+  assert.equal(other.headers.get('Retry-After'), '1');
+  assert.equal(state(15), undefined);
+  assert.equal(downloads.length, 4, 'no upload occurs during the delay');
+
+  wall += 1000;
+  assert.deepEqual(await (await send(14)).json(), { ok: true, exported: true });
+  assert.equal((await send(14)).status, 200);
+  assert.equal(state(14), '1');
+  assert.deepEqual(downloads, [
+    'أرشيف الرسائل.xlsx', 'متابعة التكليفات.xlsx',
+    'أرشيف الرسائل.xlsx', 'متابعة التكليفات.xlsx', 'متابعة التكليفات.xlsx',
+  ]);
+});
+
 test('a Telegram export retry delay also defers scheduled reminders without blocking OneDrive', async t => {
   let wall = Date.parse('2026-12-13T12:00:00Z');
   t.mock.method(Date, 'now', () => wall);

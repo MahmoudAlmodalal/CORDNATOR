@@ -9,7 +9,7 @@ import { exportPending, trackingWorkbook } from '../src/exports.js';
 import { archiveSnapshot } from '../src/archive-export.js';
 import { isHelpRequest, sendHelp } from '../src/help.js';
 import { parseSyncRequest, sendSyncReport } from '../src/sync-report.js';
-import { telegramDelivery } from '../src/telegram-delivery.js';
+import { telegramDelivery, telegramRetryAt } from '../src/telegram-delivery.js';
 import { recordScheduledCheck, recordScheduledResult } from '../src/schedule-status.js';
 import { ProviderRequestError, telegramErrorStatus, requireUploadConfirmation } from '../src/provider-errors.js';
 import { coordinatorConfig } from '../src/coordinator-config.js';
@@ -249,10 +249,14 @@ export class TrainerTrackerDO extends DurableObject {
     }
   }
 
-  async sendExcelToTelegram(tgApi, message) {
+  async sendExcelToTelegram(tgApi, message, clock) {
     const key = `telegram_export:${message.chat.id}:${message.message_id}`;
     const previous = this.db.prepare('SELECT value FROM settings WHERE key=?').get(key)?.value;
-    if (previous === '1') return;
+    if (previous === '1') return { ok: true, exported: true };
+    // Wait before generating workbooks as well as before sending them. Keep
+    // an existing archive checkpoint intact for a replay of this request.
+    const retryAt = telegramRetryAt(this.db, clock());
+    if (retryAt !== null) return { retryAt };
     const snapshot = archiveSnapshot(this.db);
     const checkpoint = `archive:${snapshot.hash}`;
     const save = this.db.prepare('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value');
@@ -267,6 +271,7 @@ export class TrainerTrackerDO extends DurableObject {
     }
     await tgApi.sendDocument('متابعة التكليفات.xlsx', tracking);
     save.run(key, '1');
+    return { ok: true, exported: true };
   }
 
   resetDatabase() {
@@ -331,9 +336,9 @@ export class TrainerTrackerDO extends DurableObject {
         throw error;
       }
       if (message && !message.forward_origin && text && /^(\/export|اكسل|إكسل|تصدير|excel)$/i.test(text)) {
-        await this.sendExcelToTelegram(telegram, message);
+        const result = await this.sendExcelToTelegram(telegram, message, clock);
         telegram.finish();
-        return { ok: true, exported: true };
+        return result;
       }
 
       const errors = [];
@@ -370,6 +375,14 @@ export class TrainerTrackerDO extends DurableObject {
     if (url.pathname === '/update') {
       const update = await request.json();
       const result = await this.#enqueue(() => this.process({ update }));
+      if (result.retryAt != null) {
+        // Don't acknowledge a deferred update as a finished export. A retry
+        // of the same webhook can complete the remaining workbook.
+        const seconds = Math.max(1, Math.ceil((result.retryAt - Date.now()) / 1000));
+        return Response.json({ ok: false, exported: false, deferred: true }, {
+          status: 503, headers: { 'Retry-After': String(seconds) },
+        });
+      }
       return Response.json(result);
     }
     if (url.pathname === '/tick') {
