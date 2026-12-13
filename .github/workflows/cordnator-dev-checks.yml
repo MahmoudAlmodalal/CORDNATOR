@@ -33,3 +33,14 @@ jobs:
         run: |
           npm ci --omit=dev --ignore-scripts --no-audit --no-fund
           npm run test:package
+      - name: Bundle the Cloudflare Worker without deploying
+        run: |
+          set -eu
+          tmp="$(mktemp -d)"
+          trap 'rm -rf -- "$tmp"' EXIT
+          mkdir -p "$tmp/home" "$tmp/cli"
+          printf '%s\n' '{"private":true}' > "$tmp/cli/package.json"
+          HOME="$tmp/home" npm install --prefix "$tmp/cli" --no-save --ignore-scripts --no-audit --no-fund wrangler@4.173.1
+          env -i PATH="$PATH" HOME="$tmp/home" CI=1 WRANGLER_SEND_METRICS=false CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV=false \
+            "$tmp/cli/node_modules/.bin/wrangler" deploy --dry-run --config wrangler.jsonc --outdir "$tmp/bundle"
+          test -s "$tmp/bundle/worker.js"
