@@ -6,6 +6,7 @@ const { sqlDeadline, sqlInstant, instantMillis } = require('./sql-timestamps');
 const { awaitingReview, excludedFromReview } = require('./replies');
 const { awaitingIntake } = require('./archive');
 const { awaitingCorrection, readCorrectionDraft } = require('./corrections');
+const { telegramRetryAt } = require('./telegram-delivery');
 const timeZone = 'Asia/Jerusalem';
 const localClock = new Intl.DateTimeFormat('en-CA', {
   timeZone, year: 'numeric', month: '2-digit', day: '2-digit',
@@ -334,7 +335,7 @@ function unresolvedMessageReport(db, after, correction, trainer) {
   return lines.join('\n');
 }
 
-function pendingCardReport(db, after) {
+function pendingCardReport(db, now, after) {
   const command = '/pending بطاقات';
   if (after !== undefined && (!Number.isSafeInteger(after) || after <= 0)) {
     return `رقم المتابعة غير صالح. ابدأ من جديد بالأمر ${command}.`;
@@ -357,13 +358,15 @@ function pendingCardReport(db, after) {
     lines.push(`• رسالة #${id} · ${state} · /${lookup} ${id}`);
   }
   lines.push('هذه القائمة لا تعيد الإرسال؛ تحاول الجدولة تسليم البطاقات المعلّقة.');
+  const retryAt = telegramRetryAt(db, now.getTime());
+  if (retryAt) lines.push(`إعادة محاولة البطاقات مؤجّلة حتى نحو ${formatDeadline(Math.ceil(retryAt / 60_000) * 60_000)} بتوقيت القدس.`);
   if (rows.length > max) lines.push(`لبقية البطاقات: ${command} بعد ${rows[max - 1].id}`);
   return lines.join('\n');
 }
 
 function pendingPages(db, now, { filter, alias, localId, after, day }) {
   if (filter === 'intake') return [unresolvedMessageReport(db, after, false)];
-  if (filter === 'card_queue') return [pendingCardReport(db, after)];
+  if (filter === 'card_queue') return [pendingCardReport(db, now, after)];
   const correction = filter === 'correction';
   const replyView = replyViews[filter];
   const queueCommand = correction ? (cursor, id) => unresolvedCommand(true, cursor, id)

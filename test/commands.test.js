@@ -9,6 +9,7 @@ const { trainerChoices } = require('../src/trainers');
 const { parseDue } = require('../src/dates');
 const { run } = require('../src/runtime');
 const { telegramApi } = require('../nodes/TrainerTracking.node');
+const { ProviderRequestError } = require('../src/provider-errors');
 
 function fixture(t, seed = () => {}) {
   const dir = mkdtempSync(join(tmpdir(), 'trainer-command-'));
@@ -183,6 +184,43 @@ test('/card retries only the requested pending card, including a recorded note',
   await request('/pending بطاقات', api, 53);
   assert.match(reports.at(-1), /رسالة #2 · تحديث معلّق · \/card 2/u);
   assert.doesNotMatch(reports.at(-1), /رسالة #1|بطاقة أخرى تنتظر/u);
+});
+
+test('manual card recovery respects Telegram’s retry window and leaves the card pending', async t => {
+  const { options, filename } = fixture(t, db => db.exec(`
+    INSERT INTO trainers(id,name) VALUES ('a','أحمد');
+    INSERT INTO tasks(id,trainer_id,title) VALUES (1,'a','تكليف تجريبي');
+    INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,task_id,pending_view)
+      VALUES (1,'fixture:1','تكليف تجريبي','2026-01-15T10:00:00Z','a','request','recorded',1,'{}');
+    INSERT INTO settings(key,value) VALUES ('export_pending','1');`));
+  let wall = Date.parse('2026-01-15T10:00:00Z');
+  const reports = [], attempts = [];
+  const api = { async send(text) { reports.push(text); }, async card(id, payload) {
+    attempts.push({ id, text: payload.text });
+    if (attempts.length === 1) throw new ProviderRequestError('Telegram sendMessage', 429, 90);
+    return 201;
+  }, async upload() { assert.fail('recovery cannot export'); } };
+  const command = (message_id, text) => run({ ...options, clock: () => wall, now: new Date(wall), api,
+    update: { message: { message_id, text, from: { id: 7 }, chat: { id: 7, type: 'private' } } } });
+  await assert.rejects(command(40, '/card ١'), /HTTP 429/u);
+  wall += 89000;
+  await command(41, '/card ١');
+  await command(42, '/task ١');
+  assert.equal(attempts.length, 1);
+  assert.deepEqual(reports, []);
+  await command(43, '/pending بطاقات');
+  assert.match(reports.at(-1), /رسالة #1 · لم تُرسل بعد/u);
+  assert.match(reports.at(-1), /إعادة محاولة البطاقات مؤجّلة حتى نحو 2026-01-15 12:02 بتوقيت القدس/u);
+  wall += 1000;
+  await command(41, '/card ١');
+  await command(41, '/card ١');
+  assert.deepEqual(attempts.map(attempt => attempt.id), [null, null]);
+  const db = openDb(filename);
+  try {
+    assert.deepEqual({ ...db.prepare('SELECT card_id,pending_view FROM messages WHERE id=1').get() },
+      { card_id: 201, pending_view: null });
+    assert.equal(db.prepare("SELECT value FROM settings WHERE key='export_pending'").get().value, '1');
+  } finally { db.close(); }
 });
 
 test('/pending combines trainer and deadline filters without losing the filter on shared tags', async t => {

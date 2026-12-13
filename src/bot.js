@@ -168,6 +168,9 @@ function queueCard(db, id, view = {}) {
 }
 
 async function showCard(db, api, message, { kind, id }) {
+  // A manual lookup also uses Telegram's card API. Leave a deferred card
+  // queued and do not mark the command handled before delivery is possible.
+  if (api.ready?.() === false) return;
   const review = kind === 'review';
   const intake = kind === 'intake';
   const correction = kind === 'correction';

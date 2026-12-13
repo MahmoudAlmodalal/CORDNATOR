@@ -782,6 +782,7 @@ test('/task retries a rejected pointer but not one with an uncertain outcome', a
       VALUES(1,'fixture:1','2026-01-15T10:00:00Z','أرسل الحضور','request','a',1,101,1);`);
   } finally { db.close(); }
   let failure = 'limited';
+  let wall = Date.parse('2026-01-15T10:05:00Z');
   const pointers = [];
   const api = telegramApi({ helpers: { async httpRequest({ url, body }) {
     if (url.endsWith('/sendMessage')) {
@@ -791,11 +792,14 @@ test('/task retries a rejected pointer but not one with an uncertain outcome', a
     }
     return { statusCode: 200, body: { ok: true, result: { message_id: 101, chat: { id: 7 } } } };
   } } }, { accessToken: 'fixture' }, '7');
-  const deliver = message_id => run({ filename, config: { chatId: 7, coordinatorId: 7 }, trainers: [], api,
+  const deliver = message_id => run({ filename, config: { chatId: 7, coordinatorId: 7 }, trainers: [], api, clock: () => wall,
     update: { message: { message_id, chat: { id: 7, type: 'private' }, from: { id: 7 }, text: '/task ١' } },
   });
   await assert.rejects(deliver(8), /Telegram sendMessage: HTTP 429/u);
   failure = null;
+  await deliver(8);
+  assert.equal(pointers.length, 1, 'the pointer also waits for the rate-limit delay');
+  wall += 30_000;
   await deliver(8);
   await deliver(8);
   assert.equal(pointers.length, 2);
