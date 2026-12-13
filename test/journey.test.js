@@ -472,6 +472,16 @@ test('the coordinator sees why out-of-range KPI scores cannot be synced', async 
   assert.equal(db.prepare('SELECT count(*) AS count FROM tasks').get().count, 0);
 });
 
+test('a KPI card names the explicit period or asks for a corrected one', async t => {
+  const { db, cards, forward } = fixture(t);
+  await forward(1, 'تقييم جودة الشرح للأسبوع ٤ شهر ٢٠٢٦-١٢: ٨٠٪', 42);
+  await forward(2, 'تقييم جودة الشرح للأسبوع ٤ شهر ٢٠٢٦-١٣: ٨٠٪', 42);
+  assert.match(cards.get(1000).text, /فترة التقييم المحدّدة: 2026-12 · الأسبوع 4/u);
+  assert.match(cards.get(1001).text, /لم تُحدّد فترة التقييم/u);
+  assert.deepEqual(db.prepare('SELECT type,review FROM messages ORDER BY id').all().map(row => ({ ...row })),
+    [{ type: 'note', review: 'recorded' }, { type: 'unknown', review: 'pending' }]);
+});
+
 test('a long reply remains readable beside its proposed assignment before confirmation', async t => {
   const { cards, forward, press } = fixture(t);
   await forward(5, 'يرجى إرسال تقرير الحضور', 42);

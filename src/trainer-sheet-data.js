@@ -22,10 +22,12 @@ function sheetText(value) {
 
 const weekWords = ['الاول', 'الثاني', 'الثالث', 'الرابع'];
 const weekPattern = /(?:^|\s)(?:ل?لاسبوع|الاسبوع)\s+(الاول|الثاني|الثالث|الرابع|[1-4])(?=$|[\s،:])/u;
+const monthWord = /(?:^|\s)شهر(?=$|[\s،:])/u;
+const exactKpiPeriod = /^(.+?)\s+(?:ل?لاسبوع|الاسبوع)\s+(الاول|الثاني|الثالث|الرابع|[1-4])\s+شهر\s+(\d{4}-(?:0[1-9]|1[0-2]))$/u;
+const weekNumber = value => Number(value) || weekWords.indexOf(value) + 1;
 
 function sheetWeek(text) {
-  const value = sheetText(text).match(weekPattern)?.[1];
-  return Number(value) || weekWords.indexOf(value) + 1;
+  return weekNumber(sheetText(text).match(weekPattern)?.[1]);
 }
 
 const kpiCriteria = [
@@ -55,10 +57,17 @@ function inspectKpi(text) {
   const comment = parts && sheetText(parts[1]).match(/^(خطة|ملاحظة)\s+(.+)$/u);
   const reference = score?.[1] ?? comment?.[2];
   if (!reference) return null;
-  const name = sheetText(reference).replace(weekPattern, '').trim().replace(/\s*[:=]$/u, '');
+  const normalized = sheetText(reference);
+  const explicit = monthWord.test(normalized);
+  const selected = explicit ? normalized.replace(/\s*[:=]$/u, '').match(exactKpiPeriod) : null;
+  // An explicit period must be unambiguous; never fall back to the message date.
+  if (explicit && (!selected || selected[3].startsWith('0000-') ||
+      monthWord.test(selected[1]) || weekPattern.test(selected[1]))) return { invalidKpiPeriod: true };
+  const name = selected?.[1] ?? normalized.replace(weekPattern, '').trim().replace(/\s*[:=]$/u, '');
   const criterion = criterionNames.get(name);
   if (criterion == null) return null;
-  const entry = { criterion, week: sheetWeek(reference) };
+  const entry = selected ? { criterion, week: weekNumber(selected[2]), month: selected[3] }
+    : { criterion, week: sheetWeek(reference) };
   if (score) {
     const value = Number(score[2].replace(/[,٫]/u, '.').replace('−', '-'));
     if (value < 0 || value > 100) return { invalidKpiScore: true };
@@ -70,7 +79,6 @@ function inspectKpi(text) {
 }
 
 const kpiEntry = text => inspectKpi(text)?.entry ?? null;
-const invalidKpiScore = text => inspectKpi(text)?.invalidKpiScore === true;
 
 function kpiRow(label) {
   const text = sheetText(label);
@@ -152,10 +160,10 @@ function sheetRecordsByMonth(db, trainerId, months, now) {
     return [{ entry, sent: message.sent_instant, id: message.id }];
   }).sort((a, b) => a.sent - b.sent || a.id - b.id);
   for (const { entry: evaluation, sent } of evaluations) {
-    const destination = period(sent, evaluation.week);
+    const destination = evaluation.month ? evaluation : period(sent, evaluation.week);
     byMonth.get(destination.month)?.evaluations.push({ ...evaluation, week: destination.week });
   }
   return byMonth;
 }
 
-module.exports = { RecordDateError, kpiEntry, invalidKpiScore, kpiRow, sheetRecordsByMonth, sheetText, sheetWeek };
+module.exports = { RecordDateError, kpiEntry, inspectKpi, kpiRow, sheetRecordsByMonth, sheetText, sheetWeek };

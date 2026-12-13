@@ -2,7 +2,7 @@
 const { trainerChoices, trainerLabel } = require('./trainers');
 const { candidates, requestAfterReply, confirmedLink } = require('./replies');
 const { duePrompt, formatDeadline, readDueDraft } = require('./dates');
-const { invalidKpiScore } = require('./trainer-sheet-data');
+const { inspectKpi } = require('./trainer-sheet-data');
 const { sqlCalendarInstant, sqlDeadline, instantMillis } = require('./sql-timestamps');
 const { readCorrectionDraft, correctionTrainerUnavailable } = require('./corrections');
 
@@ -86,8 +86,13 @@ function renderCard(db, m, view = {}) {
   else if (draft) lines.push('راجِع التعديل ثم أكّده لتطبيقه.');
   else if (type === 'reply') lines.push(m.review === 'confirmed' ? 'تم تأكيد الربط' : 'بانتظار التأكيد');
   if (type === 'reply' && !task) lines.push('لا يوجد تكليف محدد للربط.');
-  if ((type === 'unknown' || type === 'note') && invalidKpiScore(m.original_text)) {
+  const kpi = type === 'unknown' || type === 'note' ? inspectKpi(m.original_text) : null;
+  if (kpi?.invalidKpiPeriod) {
+    lines.push('لم تُحدّد فترة التقييم: اكتب أسبوعًا واحدًا وشهرًا واحدًا، مثل «للأسبوع ٤ شهر ٢٠٢٦-١٢»، ثم حوّل الرسالة المصحّحة.');
+  } else if (kpi?.invalidKpiScore) {
     lines.push('لم تُسجّل الدرجة: اكتب نسبة بين ٠٪ و١٠٠٪، ثم حوّل الرسالة المصحّحة.');
+  } else if (kpi?.entry?.month) {
+    lines.push(`فترة التقييم المحدّدة: ${kpi.entry.month} · الأسبوع ${kpi.entry.week}`);
   }
   if (view.notice) lines.push(view.notice);
 

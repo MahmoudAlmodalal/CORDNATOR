@@ -471,6 +471,67 @@ test('the Arabic KPI message fills only the correct score, preserving formula an
   assert.deepEqual(weeks[0].data[0].rowData[7].values[3], {});
 });
 
+test('a KPI report written in January can name December without touching the January workbook', async t => {
+  const db = openDb();
+  t.after(() => db.close());
+  const trainer = { id: 'a', name: 'مدرّب تجريبي',
+    google_sheets: { '2026-12': 'fake-december', '2027-01': 'fake-january' } };
+  loadTrainers(db, [trainer]);
+  const december = fakeWorkbook(trainer.name, 12, 2026);
+  const january = fakeWorkbook(trainer.name, 1, 2027);
+  const books = new Map([['fake-december', december.workbook], ['fake-january', january.workbook]]);
+  const received = '2026-12-31T22:10:00Z'; // 00:10 on January 1 in Jerusalem.
+  const now = new Date(received);
+  const targets = sheetTargets([trainer]);
+  const reads = [], writes = [];
+  const api = {
+    async read(id) { reads.push(id); return structuredClone(books.get(id)); },
+    async write(id, requests) { writes.push(id); applyCellChanges(books.get(id), requests); },
+  };
+  const sync = (scope = targets) => syncTrainerSheets(db, scope, api, now, () => now.getTime());
+  let counter = 0;
+  const insert = db.prepare(`INSERT INTO messages(message_key,original_text,original_at,received_at,trainer_id,type,review)
+    VALUES(?,?,?,?,'a','note','recorded')`);
+  const archive = (text, authored = received) => insert.run(`kpi:${++counter}`, text, authored, received);
+  const text = 'تقييم جودة الشرح للأسبوع ٤ شهر ٢٠٢٦-١٢: ٨٠٪';
+  assert.equal(classify(text), 'note');
+  archive(text);
+  archive('تقييم جودة التلاخيص للأسبوع 4 شهر 2026-12: 60٪');
+  const plan = 'خُطّة جودة التلاخيص للأسبوع ٣ شهر ٢٠٢٦-١٢： أضِف  مثالًا إلى الملخّص';
+  assert.equal(classify(plan), 'note');
+  archive(plan);
+  for (const bad of [
+    'تقييم جودة الشرح للأسبوع ٤ شهر ٢٠٢٦-١٣: ١٠٪',
+    'تقييم جودة الشرح للأسبوع ٤ شهر ٢٠٢٦-١٢ شهر ٢٠٢٧-٠١: ٢٠٪',
+    'تقييم جودة الشرح شهر ٢٠٢٦-١٢: ٣٠٪',
+    'تقييم جودة الشرح للأسبوع ٤ للأسبوع ١ شهر ٢٠٢٦-١٢: ٤٠٪',
+  ]) {
+    assert.equal(classify(bad), 'unknown');
+    archive(bad); // Even a manual reclassification must not send it to a workbook.
+  }
+  const untouchedJanuary = structuredClone(january.workbook);
+  await sync(targets.filter(target => target.month === '2027-01'));
+  assert.deepEqual(writes, [], 'no fallback when December is not connected');
+  await sync();
+  assert.deepEqual(reads, ['fake-december']);
+  assert.deepEqual(writes, ['fake-december']);
+  assert.deepEqual(january.workbook, untouchedJanuary);
+  const row = (book, week, index) => book.weeks[week - 1].data[0].rowData[index].values;
+  assert.deepEqual(row(december, 4, 7)[3].userEnteredValue, { numberValue: 0.8 });
+  assert.deepEqual(row(december, 4, 8)[3].userEnteredValue, { numberValue: 0.6 });
+  assert.deepEqual(row(december, 3, 8)[2].userEnteredValue, { stringValue: 'أضِف  مثالًا إلى الملخّص' });
+  assert.deepEqual(row(december, 4, 7)[4], december.formula);
+  assert.deepEqual(row(december, 4, 7)[5], december.manual);
+  assert.equal(db.prepare("SELECT original_text FROM messages WHERE message_key='kpi:1'").get().original_text, text);
+
+  archive('تقييم جودة الشرح للأسبوع ٣: ٧٠٪', '2026-12-30T10:00:00Z');
+  archive('ملاحظة جودة التلاخيص للأسبوع ٢: يشمل مقارنة مع شهر ٢٠٢٦-١٢');
+  await sync();
+  assert.deepEqual(row(december, 3, 7)[3].userEnteredValue, { numberValue: 0.7 });
+  assert.deepEqual(row(january, 2, 8)[5].userEnteredValue, { stringValue: 'يشمل مقارنة مع شهر ٢٠٢٦-١٢' });
+  assert.deepEqual(row(january, 4, 7)[3], {});
+});
+
 test('a different explicit KPI score reports the protected cell while ordinary writes continue', async t => {
   const { db, sync, calls, weeks } = fixture(t);
   const values = week => weeks[week - 1].data[0].rowData[7].values;
