@@ -217,7 +217,7 @@ function workerTracker(t, env = {}) {
   const call = (path, payload) => tracker.fetch(new Request('https://tracker.invalid' + path, {
     method: 'POST', body: JSON.stringify(payload),
   }));
-  return { db, call };
+  return { db, call, tracker };
 }
 
 test('Worker keeps date-filtered pending, help, and Cloudflare-specific sync private', async t => {
@@ -305,3 +305,58 @@ test('Worker defers Telegram reminders on a rate limit without blocking OneDrive
   assert.equal(reminders.length, 2);
   assert.equal(uploads.length, 2);
 });
+
+for (const firstFails of [false, true]) {
+  test(`overlapping Worker checks wait for the current export (${firstFails ? 'failed' : 'successful'} upload)`, async t => {
+    const wall = Date.parse('2026-12-13T12:00:00Z');
+    t.mock.method(Date, 'now', () => wall);
+    const { db, call, tracker } = workerTracker(t, {
+      MS_CLIENT_ID: 'fixture', MS_CLIENT_SECRET: 'fixture', MS_REFRESH_TOKEN: 'fixture',
+    });
+    markDirty(db);
+    const setting = db.prepare('SELECT value FROM settings WHERE key=?');
+    const earlier = wall - 60_000;
+    const uploads = [];
+    let start, release;
+    const firstUploadStarted = new Promise(resolve => { start = resolve; });
+    const allowFirstUpload = new Promise(resolve => { release = resolve; });
+    fixtureFetch = async (address, options) => {
+      const url = new URL(address);
+      if (url.hostname === 'login.microsoftonline.com') return Response.json({ access_token: 'fixture' });
+      if (url.hostname !== 'graph.microsoft.com' || options.method !== 'PUT') assert.fail('unexpected synthetic provider request');
+      uploads.push(decodeURIComponent(url.pathname).split('/').at(-2).replace(/:$/u, ''));
+      if (uploads.length === 1) {
+        start();
+        await allowFirstUpload;
+        if (firstFails) return new Response(null, { status: 500 });
+      }
+      return Response.json({ id: 'fixture' });
+    };
+    const first = call('/tick', { scheduledTime: earlier });
+    await Promise.race([firstUploadStarted, first.then(() => assert.fail('first check must reach the held upload'))]);
+    let bodyRead;
+    const secondBodyRead = new Promise(resolve => { bodyRead = resolve; });
+    const request = new Request('https://tracker.invalid/tick', { method: 'POST' });
+    request.json = async () => { bodyRead(); return { scheduledTime: wall }; };
+    const second = tracker.fetch(request);
+    let activeTrigger;
+    try {
+      await secondBodyRead;
+      await new Promise(resolve => setImmediate(resolve));
+      activeTrigger = setting.get('scheduled_check_started')?.value;
+    } finally {
+      release();
+    }
+    const [one, two] = await Promise.allSettled([first, second]);
+    assert.equal(activeTrigger, String(earlier), 'the second check must not start while the first is awaiting OneDrive');
+    assert.equal(one.status, firstFails ? 'rejected' : 'fulfilled');
+    if (firstFails) assert.match(one.reason.message, /OneDrive upload: HTTP 500/u);
+    assert.equal(two.status, 'fulfilled');
+    assert.deepEqual(await two.value.json(), { ok: true });
+    assert.deepEqual(uploads, [
+      'أرشيف الرسائل.xlsx', ...(firstFails ? ['أرشيف الرسائل.xlsx'] : []), 'متابعة التكليفات.xlsx',
+    ]);
+    assert.equal(setting.get('export_pending'), undefined);
+    assert.equal(setting.get('scheduled_check_started').value, String(wall));
+  });
+}

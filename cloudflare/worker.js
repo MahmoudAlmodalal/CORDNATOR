@@ -195,10 +195,20 @@ function getConfig(env) {
 }
 
 export class TrainerTrackerDO extends DurableObject {
+  #pendingWork = Promise.resolve();
+
   constructor(ctx, env) {
     super(ctx, env);
     this.db = createDoDb(ctx.storage);
     this.initialized = false;
+  }
+
+  #enqueue(action) {
+    // Provider calls can yield while a snapshot is in flight. Keep another
+    // request from processing that same snapshot until its outcome is saved.
+    const next = this.#pendingWork.then(action);
+    this.#pendingWork = next.catch(() => {});
+    return next;
   }
 
   ensureReady(trainers) {
@@ -305,16 +315,16 @@ export class TrainerTrackerDO extends DurableObject {
     const url = new URL(request.url);
     if (url.pathname === '/update') {
       const update = await request.json();
-      const result = await this.process({ update });
+      const result = await this.#enqueue(() => this.process({ update }));
       return Response.json(result);
     }
     if (url.pathname === '/tick') {
       const body = await request.json().catch(() => ({}));
-      const result = await this.process({ scheduledTime: body.scheduledTime });
+      const result = await this.#enqueue(() => this.process({ scheduledTime: body.scheduledTime }));
       return Response.json(result);
     }
     if (url.pathname === '/reset-db') {
-      this.resetDatabase();
+      await this.#enqueue(() => this.resetDatabase());
       return Response.json({ ok: true, reset: true });
     }
     return new Response('Not found', { status: 404 });
