@@ -51,6 +51,23 @@ test('only confirmed replies determine status and the last reply, even after red
   assert.equal(task().last_reply_id, 4);
 });
 
+test('confirming an unpunctuated status question does not close the task', t => {
+  const { db, incoming } = fixture(t);
+  const questions = ['هل تم إرسال التقرير', 'لو سمحت، ممكن أتأكد إذا رفعت التقرير', 'متى أرسلت التقرير'];
+  for (const [index, text] of questions.entries()) {
+    const id = index + 2;
+    const proposed = prepareReply(db, incoming(id, text));
+    assert.equal(proposed.outcome, 'followup', text);
+    assert.equal(confirmReply(db, id, 1).outcome, 'followup', text);
+    assert.equal(candidates(db, 'a')[0].status, 'following', text);
+  }
+  const completion = incoming(5, 'تم إرسال التقرير');
+  assert.equal(prepareReply(db, completion).outcome, 'done');
+  assert.equal(candidates(db, 'a')[0].status, 'following');
+  assert.equal(confirmReply(db, 5, 1).outcome, 'done');
+  assert.equal(candidates(db, 'a')[0].status, 'done');
+});
+
 test('a reply forwarded later does not replace a more recent original reply', t => {
   const { db, incoming } = fixture(t);
   const task = () => candidates(db, 'a')[0];

@@ -252,7 +252,7 @@ test('a courteous request keeps its deadline and a status question creates no se
   assert.equal(saved.due_at, '2025-01-07T15:20:00.000Z');
   assert.equal(db.prepare('SELECT original_text FROM messages WHERE id=1').get().original_text, text);
   assert.match(cards.get(1000).text, /2025-01-07 17:20/u);
-  await forward(2, 'لو سمحت ممكن أعرف إذا وصل التقرير؟', 42, now.getTime() / 1000 + 60);
+  await forward(2, 'لو سمحت ممكن أعرف إذا تم إرسال التقرير', 42, now.getTime() / 1000 + 60);
   assert.equal(db.prepare('SELECT count(*) AS count FROM tasks').get().count, 1);
   await press(1001, 'تأكيد الربط');
   assert.deepEqual({ ...db.prepare('SELECT title,due_at,status FROM tasks WHERE id=1').get() },
