@@ -96,4 +96,6 @@ function commitCorrection(db, messageId) {
   return getMessage(db, messageId);
 }
 
-module.exports = { stageCorrection, commitCorrection, readCorrectionDraft };
+const awaitingCorrection = (prefix = 'm.') => `${prefix}draft IS NOT NULL AND ${prefix}review<>'excluded'`;
+
+module.exports = { stageCorrection, commitCorrection, readCorrectionDraft, awaitingCorrection };

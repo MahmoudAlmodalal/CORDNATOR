@@ -5,6 +5,7 @@ const { trainerChoices, parseTrainerScope } = require('./trainers');
 const { sqlDeadline, sqlInstant, instantMillis } = require('./sql-timestamps');
 const { awaitingReview, excludedFromReview } = require('./replies');
 const { awaitingIntake } = require('./archive');
+const { awaitingCorrection, readCorrectionDraft } = require('./corrections');
 const timeZone = 'Asia/Jerusalem';
 const localClock = new Intl.DateTimeFormat('en-CA', {
   timeZone, year: 'numeric', month: '2-digit', day: '2-digit',
@@ -192,6 +193,8 @@ function parsePendingRequest(message) {
   if (argument == null) return null;
   const intake = filterLabel(argument).match(/^(?:فرز|intake)(?: (?:بعد|after) (.+))?$/u);
   if (intake) return { filter: 'intake', after: readCursorNumber(intake[1]) };
+  const correction = filterLabel(argument).match(/^(?:تصحيح|correction)(?: (?:بعد|after) (.+))?$/u);
+  if (correction) return { filter: 'correction', after: readCursorNumber(correction[1]) };
   const scope = parseTrainerScope(argument);
   if (scope) return { filter: 'all', ...scope };
   // Put the filter before the selector so a trainer's multiword name is unambiguous.
@@ -291,38 +294,39 @@ function reportDayRange(now, filter, day) {
   return { first, last };
 }
 
-function intakeReport(db, after) {
-  const restart = '/pending فرز';
+function unresolvedMessageReport(db, after, correction) {
+  const restart = correction ? '/pending تصحيح' : '/pending فرز';
   if (after !== undefined && (!Number.isSafeInteger(after) || after <= 0)) {
     return `رقم المتابعة غير صالح. ابدأ من جديد بالأمر ${restart}.`;
   }
   const received = sqlInstant('m.received_at', { validateDay: true });
   const cursor = receivedCursor(db, received, after);
   if (!cursor) return `رقم المتابعة غير متاح. ابدأ من جديد بالأمر ${restart}.`;
-  const predicate = awaitingIntake();
+  const predicate = correction ? awaitingCorrection() : awaitingIntake();
   const { total } = db.prepare(`SELECT count(*) AS total FROM messages m WHERE ${predicate}`).get();
-  if (!total) return 'لا توجد رسائل بانتظار الفرز.';
+  if (!total) return correction ? 'لا توجد مسودّات تصحيح معلّقة.' : 'لا توجد رسائل بانتظار الفرز.';
   const max = 20;
-  const nextRows = db.prepare(`SELECT m.id, m.type, m.trainer_id, m.card_id, ${received} AS received
+  const nextRows = db.prepare(`SELECT m.id, m.type, m.trainer_id, m.card_id, ${received} AS received${correction ? ', m.draft' : ''}
     FROM messages m WHERE ${predicate} ${cursor.sql}
     ORDER BY received IS NULL, received, m.id LIMIT ?`).all(...cursor.params, max + 1);
   const rows = nextRows.slice(0, max);
-  const lines = [`الرسائل بانتظار الفرز: ${total}`];
+  const lines = [`${correction ? 'مسودّات التصحيح المعلّقة' : 'الرسائل بانتظار الفرز'}: ${total}`];
   if (!rows.length) return `لا توجد رسائل أخرى بعد هذا الرقم. للعودة إلى البداية، أرسل ${restart}.\n${lines[0]}`;
   if (after === undefined && nextRows.length > max) lines.push(`عرض أقدم ${max} رسالة.`);
   for (const row of rows) {
     const time = row.received == null ? 'وقت التحويل غير متاح' : formatDeadline(instantMillis(row.received));
-    const needs = row.type === 'unknown' ? row.trainer_id == null ? 'تحديد النوع والمدرب' : 'تحديد النوع' : 'تحديد المدرب';
+    const needs = correction ? readCorrectionDraft(row.draft) ? 'تصحيح بانتظار المراجعة' : 'مسودّة غير قابلة للقراءة؛ ألغِها من البطاقة'
+      : row.type === 'unknown' ? row.trainer_id == null ? 'تحديد النوع والمدرب' : 'تحديد النوع' : 'تحديد المدرب';
     const missing = row.card_id > 0 ? '' : ' · لم تُرسل البطاقة بعد';
     lines.push(`• رسالة #${row.id} · ${time} · ${needs}${missing}`);
   }
-  lines.push(`أوقات التحويل بتوقيت القدس. لفتح بطاقة، أرسل /intake ${rows[0].id} مع رقم الرسالة المطلوبة.`);
+  lines.push(`أوقات التحويل بتوقيت القدس. لفتح بطاقة، أرسل /${correction ? 'correction' : 'intake'} ${rows[0].id} مع رقم الرسالة المطلوبة.`);
   if (nextRows.length > max) lines.push(`لبقية الرسائل: ${restart} بعد ${rows.at(-1).id}`);
   return lines.join('\n');
 }
 
 function pendingPages(db, now, { filter, alias, localId, after, day }) {
-  if (filter === 'intake') return [intakeReport(db, after)];
+  if (filter === 'intake' || filter === 'correction') return [unresolvedMessageReport(db, after, filter === 'correction')];
   const replyView = replyViews[filter];
   if (replyView && after !== undefined && (!Number.isSafeInteger(after) || after <= 0)) {
     return [`رقم المتابعة غير صالح. ابدأ من جديد بالأمر ${reviewCommand(replyView, undefined, localId)}.`];

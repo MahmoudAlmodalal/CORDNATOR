@@ -5,7 +5,7 @@ const { classify, ensureTask } = require('./assignments');
 const { parseDue, clarifyDue, startDue, enterDueTime, changeDueDay, readDueDraft } = require('./dates');
 const { renderCard } = require('./cards');
 const { confirmReply, prepareReply, awaitingReview, excludedFromReview } = require('./replies');
-const { stageCorrection, commitCorrection, readCorrectionDraft } = require('./corrections');
+const { stageCorrection, commitCorrection, readCorrectionDraft, awaitingCorrection } = require('./corrections');
 const { transaction, markDirty } = require('./db');
 const { isRateLimit } = require('./provider-errors');
 const { sqlCalendarInstant, sqlDeadline, instantMillis } = require('./sql-timestamps');
@@ -170,22 +170,25 @@ function queueCard(db, id, view = {}) {
 async function showCard(db, api, message, { kind, id }) {
   const review = kind === 'review';
   const intake = kind === 'intake';
+  const correction = kind === 'correction';
   const key = `${kind}_lookup:${message.chat.id}:${message.message_id}`;
   const markHandled = db.prepare("INSERT OR IGNORE INTO settings(key,value) VALUES(?,'1')");
   const result = transaction(db, () => {
     if (db.prepare('SELECT 1 FROM settings WHERE key=?').get(key)) return;
     if (!Number.isSafeInteger(id) || id <= 0) return {
       notice: review ? 'استخدم الأمر مع رقم الردّ، مثل /review 42.'
-        : intake ? 'استخدم الأمر مع رقم الرسالة، مثل /intake 42.' : 'استخدم الأمر مع رقم التكليف، مثل /task 42.',
+        : intake || correction ? `استخدم الأمر مع رقم الرسالة، مثل /${kind} 42.` : 'استخدم الأمر مع رقم التكليف، مثل /task 42.',
     };
     const row = db.prepare(review ? `SELECT m.id, m.card_id FROM messages m WHERE m.id=?
       AND ((${awaitingReview()}) OR (${excludedFromReview()}))`
       : intake ? `SELECT m.id, m.card_id FROM messages m WHERE m.id=? AND ${awaitingIntake()}`
+      : correction ? `SELECT m.id, m.card_id FROM messages m WHERE m.id=? AND ${awaitingCorrection()}`
       : `SELECT m.id, m.card_id
       FROM tasks t JOIN messages m ON m.id=t.id AND m.type='request' AND m.task_id=t.id
       WHERE t.id=?`).get(id);
     if (!row) return { notice: review ? 'لم أجد ردًّا بهذا الرقم بانتظار المراجعة.'
-      : intake ? 'لم أجد رسالة بهذا الرقم بانتظار الفرز.' : 'لم أجد تكليفًا بهذا الرقم.' };
+      : intake ? 'لم أجد رسالة بهذا الرقم بانتظار الفرز.'
+      : correction ? 'لم أجد مسودّة تصحيح لهذا الرقم.' : 'لم أجد تكليفًا بهذا الرقم.' };
     // A lookup does not change the card, so its displayed buttons stay valid
     // even if Telegram is temporarily unreachable.
     db.prepare("UPDATE messages SET pending_view=COALESCE(pending_view, card_view, '{}') WHERE id=?").run(row.id);
@@ -200,7 +203,7 @@ async function showCard(db, api, message, { kind, id }) {
   try {
     if (notice) await api.send(notice);
     else if (cardId != null && cardId === row.card_id) {
-      await api.send(`بطاقة ${review ? 'الردّ' : intake ? 'الرسالة' : 'التكليف'} #${row.id}`, cardId);
+      await api.send(`بطاقة ${review ? 'الردّ' : intake || correction ? 'الرسالة' : 'التكليف'} #${row.id}`, cardId);
     }
   } catch (error) {
     // A rate-limit response explicitly rejected this send; a timeout didn't.
@@ -269,10 +272,10 @@ async function deliverCard(db, api, id) {
 function cardLookupInput(message) {
   const input = Number.isSafeInteger(message?.message_id) && !message.forward_origin && typeof message.text === 'string'
     ? message.text.trim() : '';
-  const kind = input.match(/^\/(task|review|intake)(?:\s|$)/u)?.[1];
+  const kind = input.match(/^\/(task|review|intake|correction)(?:\s|$)/u)?.[1];
   if (!kind) return null;
   const normalized = input.replace(/[٠-٩۰-۹]/gu, digit => String(digit.charCodeAt(0) & 15));
-  return { kind, id: Number(normalized.match(/^\/(?:task|review|intake)\s+#?(\d+)$/u)?.[1]) };
+  return { kind, id: Number(normalized.match(/^\/(?:task|review|intake|correction)\s+#?(\d+)$/u)?.[1]) };
 }
 
 async function handleUpdate(db, update, config, api, now = new Date()) {

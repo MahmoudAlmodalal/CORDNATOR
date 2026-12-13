@@ -944,3 +944,58 @@ test('intake pages continue past a resolved anchor and keep unreadable dates las
   assert.match(reports[5], /رقم المتابعة غير صالح[^\n]+\/pending فرز/u);
   assert.ok(reports.every(report => !/private text|2026-02-30/u.test(report)));
 });
+
+test('a saved reply correction can be found and reopened without applying it', async t => {
+  const { request, options, filename } = fixture(t, db => db.exec(`
+    INSERT INTO trainers(id,name) VALUES ('a','أحمد');
+    INSERT INTO tasks(id,trainer_id,title,status,last_reply_id) VALUES (1,'a','أول','done',21),(2,'a','ثان','waiting',NULL);
+    INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,task_id,candidate_id,card_id,draft,outcome) VALUES
+      (21,'fixture:21','تم الإرسال','2026-01-15T10:00:00Z','a','reply','confirmed',1,1,101,'{"type":"reply","trainer_id":"a","task_id":2}','done'),
+      (22,'fixture:22','private malformed','2026-01-15T10:01:00Z','a','note','recorded',NULL,NULL,102,'{private draft',NULL),
+      (23,'fixture:23','private review','2026-01-15T10:02:00Z','a','reply','pending',NULL,2,103,NULL,NULL),
+      (24,'fixture:24','private intake','2026-01-15T10:03:00Z',NULL,'unknown','pending',NULL,NULL,104,NULL,NULL);`));
+  const config = { ...options, trainers: [{ id: 'a', name: 'أحمد' }] };
+  const reports = [], cards = new Map(), uploads = [];
+  const api = { async send(text, replyTo) { reports.push({ text, replyTo }); },
+    async card(id, payload) { cards.set(id, payload); return id; }, async answer() {}, async upload(name) { uploads.push(name); } };
+  const saved = () => {
+    const db = openDb(filename);
+    try { return [db.prepare('SELECT * FROM tasks ORDER BY id').all(),
+      db.prepare('SELECT task_id,draft,review FROM messages WHERE id=21').get()]; }
+    finally { db.close(); }
+  };
+  const initial = saved();
+  await request('/pending تصحيح', api, 60, 99);
+  await request('/correction ٢١', api, 61, 7, 'group');
+  assert.equal(reports.length, 0);
+  await request('/pending تصحيح', api, 60);
+  assert.match(reports.at(-1).text, /مسودّات التصحيح المعلّقة: 2/u);
+  assert.match(reports.at(-1).text, /رسالة #22[^\n]+مسودّة غير قابلة للقراءة/u);
+  assert.doesNotMatch(reports.at(-1).text, /private |تم الإرسال|#23|#24|أحمد/u);
+  await request('/pending مراجعة', api, 62);
+  assert.match(reports.at(-1).text, /رسالة #23/u);
+  assert.doesNotMatch(reports.at(-1).text, /#21|#22|#24/u);
+  await request('/pending فرز', api, 63);
+  assert.match(reports.at(-1).text, /رسالة #24/u);
+  assert.doesNotMatch(reports.at(-1).text, /#21|#22|#23/u);
+  await request('/correction ٢١', api, 64);
+  assert.deepEqual(reports.at(-1), { text: 'بطاقة الرسالة #21', replyTo: 101 });
+  await request('/correction ٢٢', api, 65);
+  assert.match(cards.get(102).text, /تعذّر قراءة مسودّة التصحيح/u);
+  assert.deepEqual(saved(), initial);
+  assert.deepEqual(uploads, []);
+  const press = (card, label) => {
+    const button = cards.get(card).reply_markup.inline_keyboard.flat().find(item => item.text === label);
+    assert.ok(button, label);
+    return run({ ...config, api, update: { callback_query: { id: 'test', from: { id: 7 }, data: button.callback_data,
+      message: { message_id: card, chat: { id: 7, type: 'private' } } } } });
+  };
+  await press(102, 'إلغاء مسودّة التصحيح');
+  assert.deepEqual(saved(), initial);
+  await press(101, 'تأكيد الربط والتعديل');
+  const [tasks, reply] = saved();
+  assert.deepEqual(tasks.map(task => task.status), ['waiting', 'done']);
+  assert.deepEqual({ ...reply }, { task_id: 2, draft: null, review: 'confirmed' });
+  await request('/pending تصحيح', api, 66);
+  assert.match(reports.at(-1).text, /لا توجد مسودّات تصحيح معلّقة/u);
+});

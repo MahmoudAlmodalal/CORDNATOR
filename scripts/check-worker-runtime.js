@@ -154,6 +154,10 @@ async function check(bundle, tooling) {
     assert.match(sends.at(-1).text, /رسائل بانتظار الفرز: 1[^\n]+\/pending فرز/u);
     assert.match(sends.at(-1).text, /ردود بانتظار تأكيد الربط: 1[^\n]+\/pending مراجعة/u);
     assert.doesNotMatch(sends.at(-1).text, /تقرير الفرز التجريبي|رفعت تقرير الحضور/u);
+    await webhook({ message_id: 19, text: '/pending تصحيح' });
+    assert.match(sends.at(-1).text, /لا توجد مسودّات تصحيح معلّقة/u);
+    await webhook({ message_id: 20, text: '/correction ١٢' });
+    assert.match(sends.at(-1).text, /لم أجد مسودّة تصحيح لهذا الرقم/u);
     assert.deepEqual(downloads, [...bothFiles, ...bothFiles, bothFiles[1]], 'intake did not trigger downloads');
     await runtime.dispose();
     runtime = undefined;
