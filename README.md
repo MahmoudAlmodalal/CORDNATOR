@@ -25,7 +25,7 @@ npm run typecheck
 
 يمكن تشغيل `npm run test:package` في نسخة منفصلة بعد `npm ci --omit=dev --ignore-scripts`. يتحقّق من تحميل عقدة CORDNATOR ومطابقة مرجعَيها في ملف سير العمل غير النشط، دون تشغيل n8n أو استخدام أي اعتماد. لا يغني هذا الفحص عن تجربة اكتشاف العقدة واستيراد سير العمل في الحاوية قبل النشر.
 
-يشغّل [فحص فرع التطوير في GitHub](.github/workflows/cordnator-dev-checks.yml) الاختبارات وفحص الأنواع عند الرفع إلى `dot/improve-cordnator` فقط. ثم يعيد تثبيت اعتماديات التشغيل وحدها ويختبر الحزمة بنفس خيارات التثبيت المستخدمة في Docker. يفحص [تجميع حزمة Cloudflare](https://developers.cloudflare.com/workers/wrangler/bundling/) بوضع `--dry-run`، ثم [يشغّلها محليًا](https://developers.cloudflare.com/workers/testing/miniflare/) ليتحقق من تخزين تكليف تجريبي وقراءته. لا يتصل الفحص بخدمات Telegram أو Google Sheets أو OneDrive، ولا يشغّل حاوية n8n أو ينشر التطبيق أو يغيّر `main`.
+يشغّل [فحص فرع التطوير في GitHub](.github/workflows/cordnator-dev-checks.yml) الاختبارات وفحص الأنواع عند الرفع إلى `dot/improve-cordnator` فقط. ثم يعيد تثبيت اعتماديات التشغيل وحدها ويختبر الحزمة بنفس خيارات التثبيت المستخدمة في Docker. يفحص [تجميع حزمة Cloudflare](https://developers.cloudflare.com/workers/wrangler/bundling/) بوضع `--dry-run`، ثم [يشغّلها محليًا](https://developers.cloudflare.com/workers/testing/miniflare/) ليتأكد من بقاء تكليف تجريبي وبطاقته بعد إعادة التشغيل، دون إنشاء نسخة ثانية عند إعادة إرسال الرسالة نفسها. لا يتصل الفحص بخدمات Telegram أو Google Sheets أو OneDrive، ولا يشغّل حاوية n8n أو ينشر التطبيق أو يغيّر `main`.
 
 ### إعداد الحماية لنسخة Cloudflare
 

@@ -15,6 +15,7 @@ async function check(bundle, tooling) {
   const name = 'local-tracker';
   const token = 'synthetic-smoke-fixture';
   const sends = [];
+  const edits = [];
   const bindings = Object.fromEntries(Object.entries({
     TELEGRAM_BOT_TOKEN: 'synthetic',
     TELEGRAM_WEBHOOK_SECRET: token,
@@ -23,7 +24,7 @@ async function check(bundle, tooling) {
   }).map(([key, value]) => [key, { type: 'json', value }]));
   let runtime;
   try {
-    runtime = new Miniflare({
+    const boot = () => new Miniflare({
       host: '127.0.0.1', port: 0, cf: false, enableDevRegistry: false,
       telemetry: { enabled: false }, resourcePersistencePath: dataDir,
       workers: [{
@@ -39,14 +40,19 @@ async function check(bundle, tooling) {
           // Never pass an outbound request through to a provider.
           const url = new URL(request.url);
           assert.equal(url.hostname, 'api.telegram.org');
-          assert.equal(url.pathname, '/botsynthetic/sendMessage');
           const message = await request.json();
           assert.equal(String(message.chat_id), '7');
+          if (url.pathname === '/botsynthetic/editMessageText') {
+            edits.push(message);
+            return Response.json({ ok: true, result: { message_id: message.message_id, chat: { id: 7 } } });
+          }
+          assert.equal(url.pathname, '/botsynthetic/sendMessage');
           sends.push(message);
           return Response.json({ ok: true, result: { message_id: 100 + sends.length, chat: { id: 7 } } });
         } } },
       }],
     });
+    runtime = boot();
     const health = await runtime.dispatchFetch('https://worker.invalid/health');
     assert.equal(health.status, 200);
     assert.equal((await health.json()).configured, true);
@@ -72,7 +78,27 @@ async function check(bundle, tooling) {
     assert.equal(sends.length, 3);
     assert.match(sends[2].text, /الرفع إلى OneDrive غير مفعّل.*\/export/u);
     assert.doesNotMatch(sends[2].text, /بانتظار الرفع/u);
-    console.log('Local workerd boot, durable SQLite, and private task and sync reports verified.');
+    await runtime.dispose();
+    runtime = undefined;
+    runtime = boot();
+    await webhook({ message_id: 4, text: '/pending ٢٠٢٧-٠١-١٥ #أحمد' });
+    assert.equal(sends.length, 4);
+    assert.match(sends[3].text, /تقرير الحضور[^\n]+#1/u);
+    await webhook(forward);
+    assert.equal(sends.length, 4, 'an already delivered task card must not be sent again on replay');
+    assert.equal(edits.length, 0, 'a replay does not need to edit the existing card either');
+    await webhook({ message_id: 5, text: '/pending ٢٠٢٧-٠١-١٥ #أحمد' });
+    assert.equal(sends.length, 5);
+    const rows = sends[4].text.split('\n').filter(line => line.startsWith('• '));
+    assert.equal(rows.length, 1);
+    assert.match(rows[0], /تقرير الحضور[^\n]+#1/u);
+    assert.equal(sends[4].reply_parameters?.message_id, 5);
+    await webhook({ message_id: 6, text: '/task ١' });
+    assert.deepEqual(edits.map(edit => edit.message_id), [101], 'the saved card is still reachable after restart');
+    assert.equal(sends.length, 6);
+    assert.match(sends[5].text, /بطاقة التكليف #1/u);
+    assert.equal(sends[5].reply_parameters?.message_id, 101);
+    console.log('Local workerd restart retained the original task and card and deduplicated its forwarded update.');
   } finally {
     try { await runtime?.dispose(); } finally { rmSync(dataDir, { recursive: true, force: true }); }
   }
