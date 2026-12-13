@@ -29,9 +29,13 @@ class MissingUploadConfirmationError extends Error {
   constructor() { super('OneDrive upload: missing or invalid confirmation'); }
 }
 
-function requireUploadConfirmation(receipt) {
-  // Graph acknowledges a content PUT with a driveItem. A bare success isn't enough.
-  if (typeof receipt?.id !== 'string' || !receipt.id.trim()) throw new MissingUploadConfirmationError();
+function requireUploadConfirmation(receipt, filename, byteLength) {
+  const normalizedFilename = value => typeof value === 'string' ? value.normalize('NFC').toLowerCase() : null;
+  // A driveItem ID is the minimum receipt. If Graph supplies file metadata,
+  // don't accept a receipt that contradicts what this request uploaded.
+  if (typeof receipt?.id !== 'string' || !receipt.id.trim() ||
+      (Object.hasOwn(receipt, 'name') && normalizedFilename(receipt.name) !== normalizedFilename(filename)) ||
+      (Object.hasOwn(receipt, 'size') && receipt.size !== byteLength)) throw new MissingUploadConfirmationError();
 }
 
 class MissingSheetsConfirmationError extends Error {

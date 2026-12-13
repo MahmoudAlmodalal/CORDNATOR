@@ -129,7 +129,7 @@ function oneDriveUpload(context) {
     if (typeof receipt === 'string' || Buffer.isBuffer(receipt)) {
       try { receipt = JSON.parse(receipt.toString()); } catch { receipt = null; }
     }
-    requireUploadConfirmation(receipt);
+    requireUploadConfirmation(receipt, filename, buffer.byteLength);
   };
 }
 

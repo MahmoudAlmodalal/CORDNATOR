@@ -203,10 +203,12 @@ test('Worker resumes only the unconfirmed OneDrive file after the retry delay', 
       return Response.json({ access_token: 'fixture' });
     }
     if (url.hostname === 'graph.microsoft.com' && options.method === 'PUT') {
-      uploads.push(decodeURIComponent(url.pathname).split('/').at(-2).replace(/:$/u, ''));
-      if (uploads.length === 2) return Response.json({});
+      const name = decodeURIComponent(url.pathname).split('/').at(-2).replace(/:$/u, '');
+      uploads.push(name);
+      const size = options.body.byteLength;
+      if (uploads.length === 2) return Response.json({ id: 'fixture', name, size: size - 1 });
       if (uploads.length === 3) return new Response(null, { status: 503, headers: { 'Retry-After': '90' } });
-      return Response.json({ id: 'fixture' });
+      return Response.json({ id: 'fixture', name, size });
     }
     assert.fail('unexpected synthetic provider request');
   };

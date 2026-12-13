@@ -118,6 +118,40 @@ test('a malformed OneDrive receipt leaves only the unconfirmed workbook pending'
   assert.match(await report(31), /آخر رفع مؤكّد للملفّين: 2026-01-15 14:00/u);
 });
 
+test('OneDrive does not confirm a workbook when its receipt names a different file or byte count', async t => {
+  const wall = Date.parse('2026-01-15T12:00:00Z');
+  const archive = 'أرشيف الرسائل.xlsx', tracking = 'متابعة التكليفات.xlsx';
+  const uploads = [];
+  const { filename, report, tick } = setup(t, [], {
+    upload: oneDriveUpload({ helpers: { async httpRequestWithAuthentication(_credential, { url, body }) {
+      const file = decodeURIComponent(url.split('/').at(-2).replace(/:$/u, ''));
+      uploads.push(file);
+      const receipt = { id: 'synthetic-upload-item', name: file.normalize('NFD').toUpperCase(), size: body.byteLength };
+      if (uploads.length === 2) receipt.name = 'synthetic-private-other.xlsx';
+      if (uploads.length === 3) receipt.size--;
+      return receipt;
+    } } }),
+  }, () => wall);
+  const db = openDb(filename);
+  try { markDirty(db); } finally { db.close(); }
+
+  for (const id of [30, 31]) {
+    await assert.rejects(tick(), error => {
+      assert.equal(error.message, 'OneDrive upload: missing or invalid confirmation');
+      assert.doesNotMatch(error.stack, /synthetic-private/u);
+      return true;
+    });
+    const pending = await report(id);
+    assert.match(pending, /رُفع الأرشيف؛ ملف المتابعة بانتظار الرفع/u);
+    assert.match(pending, /ملف المتابعة: لم يصل تأكيد الرفع/u);
+    assert.doesNotMatch(pending, /synthetic-private/u);
+  }
+  await tick();
+  await tick();
+  assert.deepEqual(uploads, [archive, tracking, tracking, tracking]);
+  assert.match(await report(32), /آخر رفع مؤكّد للملفّين: 2026-01-15 14:00/u);
+});
+
 test('/sync distinguishes access, missing file and rate limit errors from Google without exposing request data', async t => {
   let status = 403;
   const sheet = 'synthetic-private-file';

@@ -182,7 +182,7 @@ function createUploader(env) {
       if (!res.ok) {
         throw new ProviderRequestError('OneDrive upload', res.status, res.headers.get('Retry-After'));
       }
-      requireUploadConfirmation(await res.json().catch(() => null));
+      requireUploadConfirmation(await res.json().catch(() => null), filename, buffer.byteLength);
     };
   }
   return null;
