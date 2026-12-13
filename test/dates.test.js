@@ -63,6 +63,26 @@ test('Arabic half and quarter hours retain their minutes without guessing the pe
   assert.equal(enterDueTime(conflict.draft, '١٧:٣٠').dueAt, '2025-01-07T15:30:00.000Z');
 });
 
+test('numbered Arabic minutes are kept without mistaking the next item count for a time', () => {
+  const anchor = '2025-01-06T10:00:00Z';
+  assert.equal(parseDue('بكرا الساعة الخامسة و٢٠ دقيقة مساءً', anchor).dueAt, '2025-01-07T15:20:00.000Z');
+  assert.equal(parseDue('بكرا الساعة ١٧ و٠٥.', anchor).dueAt, '2025-01-07T15:05:00.000Z');
+  const ambiguous = parseDue('أرسل الحضور بكرا الساعة ٥ و٢٠', anchor);
+  assert.equal(ambiguous.dueAt, null);
+  assert.equal(clarifyDue(ambiguous.draft, 'pm').dueAt, '2025-01-07T15:20:00.000Z');
+  assert.equal(parseDue('بكرا الساعة ١٧ و٢٠ صفحة من الملف مطلوبة', anchor).dueAt, '2025-01-07T15:00:00.000Z');
+  for (const text of ['بكرا الساعة ١٧ و٦٠ دقيقة', 'بكرا الساعة ١٧:١٠ و٢٠ دقيقة']) {
+    const invalid = parseDue(text, anchor);
+    assert.equal(invalid.dueAt, null, text);
+    assert.equal(invalid.draft?.day, '2025-01-07');
+    assert.equal(invalid.draft?.hour, null);
+  }
+  const day = clarifyDue(startDue(anchor).draft, '2025-01-07').draft;
+  assert.equal(enterDueTime(day, '٥ و۲۰ مساءً').dueAt, '2025-01-07T15:20:00.000Z');
+  assert.equal(enterDueTime(day, '٥ و٦٠ دقيقة'), null);
+  assert.equal(enterDueTime(day, '٥ و٢٠ صفحة'), null);
+});
+
 test('Arabic written hours can set a deadline or ask for its missing period', () => {
   const anchor = '2025-01-06T10:00:00Z';
   assert.equal(parseDue('بكرا الساعة الخامسة والنصف مساءً', anchor).dueAt, '2025-01-07T15:30:00.000Z');
