@@ -266,6 +266,32 @@ test('Excel export is marked complete only after confirmed delivery to the coord
   assert.deepEqual(downloads.slice(3), ['أرشيف الرسائل.xlsx', 'متابعة التكليفات.xlsx']);
 });
 
+for (const archiveChanged of [false, true]) {
+  test(`/export retries a failed tracking file (${archiveChanged ? 'archive changed' : 'archive unchanged'})`, async t => {
+    const { db, call } = workerTracker(t);
+    const archive = 'أرشيف الرسائل.xlsx';
+    const tracking = 'متابعة التكليفات.xlsx';
+    const downloads = [];
+    fixtureFetch = async (address, options) => {
+      const url = new URL(address);
+      assert.equal(url.hostname, 'api.telegram.org');
+      assert.ok(url.pathname.endsWith('/sendDocument'));
+      downloads.push(options.body.get('document').name);
+      if (downloads.length === 2) return Response.json({ ok: false, error_code: 503 }, { status: 503 });
+      return Response.json({ ok: true, result: { message_id: 100 + downloads.length, chat: { id: 1 } } });
+    };
+    const request = () => call('/update', { message: {
+      message_id: 14, text: '/export', from: { id: 1 }, chat: { id: 1, type: 'private' },
+    } });
+    await assert.rejects(request(), /Telegram sendDocument: HTTP 503/u);
+    if (archiveChanged) db.exec(`INSERT INTO messages(message_key,original_text,received_at)
+      VALUES ('synthetic:1','تغيير تجريبي','2026-12-13T12:00:00Z')`);
+    await request();
+    await request();
+    assert.deepEqual(downloads, [archive, tracking, ...(archiveChanged ? [archive] : []), tracking]);
+  });
+}
+
 test('Worker rejects an out-of-range coordinator ID before updating its local state', async t => {
   const { db, call } = workerTracker(t, { COORDINATOR_TELEGRAM_ID: '9007199254740992' });
   await assert.rejects(call('/tick', { scheduledTime: 1797163200000 }), /same positive private Telegram ID/u);

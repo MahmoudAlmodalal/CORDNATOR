@@ -17,6 +17,7 @@ async function check(bundle, tooling) {
   const sends = [];
   const edits = [];
   const downloads = [];
+  let rejectTracking = false;
   const bindings = Object.fromEntries(Object.entries({
     TELEGRAM_BOT_TOKEN: 'synthetic',
     TELEGRAM_WEBHOOK_SECRET: token,
@@ -47,6 +48,10 @@ async function check(bundle, tooling) {
             const document = form.get('document');
             assert.equal(Buffer.from(await document.arrayBuffer()).readUInt32LE(0), 0x04034b50);
             downloads.push(document.name);
+            if (rejectTracking && document.name === 'متابعة التكليفات.xlsx') {
+              rejectTracking = false;
+              return Response.json({ ok: false, error_code: 503 }, { status: 503 });
+            }
             return Response.json({ ok: true, result: { message_id: 200 + downloads.length, chat: { id: 7 } } });
           }
           const message = await request.json();
@@ -75,6 +80,10 @@ async function check(bundle, tooling) {
         body: JSON.stringify({ message: { chat: { id: 7, type: 'private' }, from: { id: 7 }, ...message } }),
       });
       const body = await response.text();
+      if (expected === null) {
+        assert.equal(response.status, 500, body.slice(0, 500));
+        return;
+      }
       assert.equal(response.status, 200, body.slice(0, 500));
       assert.deepEqual(JSON.parse(body), expected);
     };
@@ -89,7 +98,12 @@ async function check(bundle, tooling) {
     assert.doesNotMatch(sends[2].text, /بانتظار الرفع/u);
     const exportRequest = { message_id: 7, text: '/export' };
     await webhook(exportRequest, { ok: true, exported: true });
-    assert.deepEqual(downloads, ['أرشيف الرسائل.xlsx', 'متابعة التكليفات.xlsx']);
+    const bothFiles = ['أرشيف الرسائل.xlsx', 'متابعة التكليفات.xlsx'];
+    assert.deepEqual(downloads, bothFiles);
+    const partialExport = { message_id: 8, text: '/export' };
+    rejectTracking = true;
+    await webhook(partialExport, null);
+    assert.deepEqual(downloads, [...bothFiles, ...bothFiles]);
     await runtime.dispose();
     runtime = undefined;
     runtime = boot();
@@ -111,8 +125,10 @@ async function check(bundle, tooling) {
     assert.match(sends[5].text, /بطاقة التكليف #1/u);
     assert.equal(sends[5].reply_parameters?.message_id, 101);
     await webhook(exportRequest, { ok: true, exported: true });
-    assert.deepEqual(downloads, ['أرشيف الرسائل.xlsx', 'متابعة التكليفات.xlsx']);
-    console.log('Local workerd restart kept the original task and card and deduplicated forwarded tasks and completed Excel deliveries.');
+    assert.deepEqual(downloads, [...bothFiles, ...bothFiles]);
+    await webhook(partialExport, { ok: true, exported: true });
+    assert.deepEqual(downloads, [...bothFiles, ...bothFiles, bothFiles[1]]);
+    console.log('Local workerd restart kept the original task and card and resumed only its undelivered Excel file.');
   } finally {
     try { await runtime?.dispose(); } finally { rmSync(dataDir, { recursive: true, force: true }); }
   }

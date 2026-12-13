@@ -6,7 +6,7 @@ import { authorized, usableMessageId } from '../src/archive.js';
 import { sendSummary, parsePendingRequest, sendOpenTasks } from '../src/summary.js';
 import { sendReminders } from '../src/reminders.js';
 import { exportPending, trackingWorkbook } from '../src/exports.js';
-import { archiveWorkbook } from '../src/archive-export.js';
+import { archiveSnapshot } from '../src/archive-export.js';
 import { isHelpRequest, sendHelp } from '../src/help.js';
 import { parseSyncRequest, sendSyncReport } from '../src/sync-report.js';
 import { telegramDelivery } from '../src/telegram-delivery.js';
@@ -239,15 +239,22 @@ export class TrainerTrackerDO extends DurableObject {
 
   async sendExcelToTelegram(tgApi, message) {
     const key = `telegram_export:${message.chat.id}:${message.message_id}`;
-    if (this.db.prepare('SELECT 1 FROM settings WHERE key=?').get(key)) return;
+    const previous = this.db.prepare('SELECT value FROM settings WHERE key=?').get(key)?.value;
+    if (previous === '1') return;
+    const snapshot = archiveSnapshot(this.db);
+    const checkpoint = `archive:${snapshot.hash}`;
+    const save = this.db.prepare('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value');
     const [archive, tracking] = await Promise.all([
-      archiveWorkbook(this.db),
+      previous === checkpoint ? null : snapshot.workbook(),
       trackingWorkbook(this.db),
     ]);
     // A Telegram download leaves OneDrive's upload checkpoint untouched.
-    await tgApi.sendDocument('أرشيف الرسائل.xlsx', archive);
+    if (archive) {
+      await tgApi.sendDocument('أرشيف الرسائل.xlsx', archive);
+      save.run(key, checkpoint);
+    }
     await tgApi.sendDocument('متابعة التكليفات.xlsx', tracking);
-    this.db.prepare("INSERT OR IGNORE INTO settings(key,value) VALUES(?,'1')").run(key);
+    save.run(key, '1');
   }
 
   resetDatabase() {

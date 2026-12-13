@@ -1,4 +1,5 @@
 'use strict';
+const { createHash } = require('node:crypto');
 const { types } = require('./labels');
 const { sqlInstant, instantMillis } = require('./sql-timestamps');
 
@@ -15,7 +16,7 @@ function localTimestamp(iso) {
 async function writeWorkbook(sheetName, columns, rows) {
   const { default: writeExcelFile } = await import('write-excel-file/universal');
   const header = columns.map(column => ({ value: column.header, fontWeight: 'bold' }));
-  const values = rows.map(row => columns.map(column => row[column.key] ?? null));
+  const values = rows.map(row => rowValues(columns, row));
   const blob = await writeExcelFile([header, ...values], {
     sheet: sheetName,
     rightToLeft: true,
@@ -24,6 +25,8 @@ async function writeWorkbook(sheetName, columns, rows) {
   }).toBlob();
   return Buffer.from(await blob.arrayBuffer());
 }
+
+const rowValues = (columns, row) => columns.map(column => row[column.key] ?? null);
 
 const archiveColumns = [
   { header: 'معرّف الرسالة', key: 'message_key', width: 23 },
@@ -45,20 +48,32 @@ function reviewLabel(message) {
   return 'بانتظار المراجعة';
 }
 
-function archiveWorkbook(db) {
+function archiveRows(db) {
   const messages = db.prepare(`SELECT m.*, t.name AS trainer_name,
     ${sqlInstant('m.received_at', { validateDay: true })} AS received_instant,
     ${sqlInstant('m.original_at', { validateDay: true })} AS original_instant
     FROM messages m LEFT JOIN trainers t ON t.id=m.trainer_id
     ORDER BY received_instant IS NULL, received_instant, m.id`).all();
-  const rows = messages.map(message => ({
+  return messages.map(message => ({
     ...message,
     received_at: localTimestamp(instantMillis(message.received_instant)),
     original_at: localTimestamp(instantMillis(message.original_instant)),
     type: types[message.type],
     review: reviewLabel(message),
   }));
-  return writeWorkbook('أرشيف الرسائل', archiveColumns, rows);
 }
 
-module.exports = { archiveWorkbook, writeWorkbook, localTimestamp };
+function archiveWorkbook(db) {
+  return writeWorkbook('أرشيف الرسائل', archiveColumns, archiveRows(db));
+}
+
+function archiveSnapshot(db) {
+  const rows = archiveRows(db);
+  // The XLSX container contains timestamps. Fingerprint the exported cells,
+  // not the ZIP bytes, so an unchanged snapshot survives a retry.
+  const hash = createHash('sha256').update(JSON.stringify(archiveColumns));
+  for (const row of rows) hash.update(JSON.stringify(rowValues(archiveColumns, row)));
+  return { hash: hash.digest('hex'), workbook: () => writeWorkbook('أرشيف الرسائل', archiveColumns, rows) };
+}
+
+module.exports = { archiveWorkbook, archiveSnapshot, writeWorkbook, localTimestamp };
