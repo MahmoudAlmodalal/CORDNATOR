@@ -109,3 +109,17 @@ test('a wrapped Telegram error preserves a safe status and rate-limit delay with
     return true;
   });
 });
+
+test('an HTTP or Telegram error cannot confirm sending or editing a card even with a success-shaped receipt', async () => {
+  for (const [statusCode, error_code, status] of [[429, undefined, 429], [503, undefined, 503], [200, 429, 429]]) {
+    const { requests, api } = telegram(() => ({
+      statusCode, body: { ok: true, result: { message_id: 91, chat: { id: 123 } },
+        error_code, parameters: { retry_after: 90 }, description: 'private fixture' },
+    }));
+    const rejected = error => error.status === status && error.retryAfterSeconds === 90 &&
+      !error.message.includes('private fixture');
+    await assert.rejects(api.send('تذكير'), rejected);
+    await assert.rejects(api.card(91, { text: 'بطاقة' }), rejected);
+    assert.deepEqual(requests.map(request => request.url.split('/').pop()), ['sendMessage', 'editMessageText']);
+  }
+});

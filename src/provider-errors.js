@@ -10,6 +10,13 @@ function retryDate(value) {
 const httpErrorStatus = value => (typeof value === 'string' || typeof value === 'number') &&
   /^[45]\d\d$/u.test(String(value)) ? Number(value) : null;
 
+function telegramErrorStatus(httpStatus, bodyStatus) {
+  const transport = httpErrorStatus(httpStatus);
+  const telegram = httpErrorStatus(bodyStatus);
+  // Either layer can signal a rate limit, including a wrapped API error.
+  return transport === 429 || telegram === 429 ? 429 : transport ?? telegram;
+}
+
 class ProviderRequestError extends Error {
   constructor(action, responseStatus, retryAfter = null) {
     const status = httpErrorStatus(responseStatus);
@@ -47,4 +54,4 @@ class UnverifiedSpreadsheetError extends Error {
 }
 
 module.exports = { ProviderRequestError, MissingUploadConfirmationError, MissingSheetsConfirmationError, UnverifiedSpreadsheetError,
-  requireUploadConfirmation, isRateLimit, httpErrorStatus };
+  requireUploadConfirmation, isRateLimit, httpErrorStatus, telegramErrorStatus };

@@ -587,7 +587,7 @@ test('Worker can retry stored deadline reminders when its trainer directory cann
   assert.equal(db.prepare('SELECT count(*) AS total FROM messages').get().total, 1);
 });
 
-test('Worker defers Telegram reminders on a rate limit without blocking OneDrive', async t => {
+for (const successBody of [false, true]) test(`Worker defers reminders on a rate limit without blocking OneDrive (success body: ${successBody})`, async t => {
   let wall = Date.parse('2026-12-13T12:00:00Z');
   t.mock.method(Date, 'now', () => wall);
   const trainers = [{ id: 'a', name: 'مدرّب تجريبي' }];
@@ -602,7 +602,9 @@ test('Worker defers Telegram reminders on a rate limit without blocking OneDrive
     const url = new URL(address);
     if (url.hostname === 'api.telegram.org' && url.pathname.endsWith('/sendMessage')) {
       reminders.push(JSON.parse(options.body).text);
-      if (reminders.length === 1) return Response.json({
+      if (reminders.length === 1) return Response.json(successBody ? {
+        ok: true, result: { message_id: 101, chat: { id: 1 } }, parameters: { retry_after: 90 },
+      } : {
         ok: false, error_code: 429, parameters: { retry_after: 90 },
       }, { status: 429 });
       return Response.json({ ok: true, result: { message_id: 101, chat: { id: 1 } } });
@@ -615,8 +617,10 @@ test('Worker defers Telegram reminders on a rate limit without blocking OneDrive
     assert.fail('unexpected synthetic provider request');
   };
   const tick = () => call('/tick', { scheduledTime: wall });
+  const marker = () => db.prepare('SELECT last_reminder_for FROM tasks WHERE id=1').get().last_reminder_for;
   await assert.rejects(tick(), error => error.errors?.some(failure => failure.status === 429));
   assert.equal(uploads.length, 2);
+  assert.equal(marker(), null);
   wall += 89_000;
   await tick();
   assert.equal(reminders.length, 1);
@@ -625,6 +629,7 @@ test('Worker defers Telegram reminders on a rate limit without blocking OneDrive
   await tick();
   assert.equal(reminders.length, 2);
   assert.equal(uploads.length, 2);
+  assert.equal(marker(), '2026-12-13T11:00:00Z');
 });
 
 for (const firstFails of [false, true]) {

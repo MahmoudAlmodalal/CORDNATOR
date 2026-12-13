@@ -11,7 +11,7 @@ import { isHelpRequest, sendHelp } from '../src/help.js';
 import { parseSyncRequest, sendSyncReport } from '../src/sync-report.js';
 import { telegramDelivery } from '../src/telegram-delivery.js';
 import { recordScheduledCheck, recordScheduledResult } from '../src/schedule-status.js';
-import { ProviderRequestError, httpErrorStatus, requireUploadConfirmation } from '../src/provider-errors.js';
+import { ProviderRequestError, telegramErrorStatus, requireUploadConfirmation } from '../src/provider-errors.js';
 import { coordinatorConfig } from '../src/coordinator-config.js';
 
 const deletedCard = Symbol('deleted Telegram card');
@@ -69,7 +69,8 @@ function telegramApi(token, chatId) {
       throw new Error(`Telegram ${method}: connection failed`);
     }
     const data = await res.json().catch(() => null);
-    if (data?.ok === true) {
+    const status = telegramErrorStatus(res.status, data?.error_code);
+    if (status == null && res.ok && data?.ok === true) {
       const message = data.result;
       const sameChat = sentToChat(message);
       if (method === 'sendMessage') {
@@ -81,18 +82,12 @@ function telegramApi(token, chatId) {
       }
       return message;
     }
-    const transportStatus = httpErrorStatus(res.status);
-    const telegramStatus = httpErrorStatus(data?.error_code);
-    if (transportStatus === 429 || telegramStatus === 429) {
-      throw new ProviderRequestError(`Telegram ${method}`, 429, data?.parameters?.retry_after);
-    }
-    const status = transportStatus ?? telegramStatus;
-    const description = String(data?.description || '');
+    const description = data?.ok === true ? '' : String(data?.description || '');
     if (status === 400 && method === 'editMessageText' && /message to edit not found/i.test(description)) {
       return deletedCard;
     }
     if (status === 400 && ignorable?.test(description)) return;
-    throw new ProviderRequestError(`Telegram ${method}`, status);
+    throw new ProviderRequestError(`Telegram ${method}`, status, data?.parameters?.retry_after);
   }
 
   return {
@@ -130,10 +125,8 @@ function telegramApi(token, chatId) {
         throw new Error('Telegram sendDocument: connection failed');
       }
       const data = await res.json().catch(() => null);
-      if (!res.ok || data?.ok !== true) {
-        const transportStatus = httpErrorStatus(res.status);
-        const telegramStatus = httpErrorStatus(data?.error_code);
-        const status = transportStatus === 429 || telegramStatus === 429 ? 429 : transportStatus ?? telegramStatus;
+      const status = telegramErrorStatus(res.status, data?.error_code);
+      if (status != null || !res.ok || data?.ok !== true) {
         throw new ProviderRequestError('Telegram sendDocument', status, data?.parameters?.retry_after);
       }
       if (!usableMessageId(data.result?.message_id)) throw new Error('Telegram sendDocument: missing or invalid message ID');

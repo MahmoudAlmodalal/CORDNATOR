@@ -4,7 +4,7 @@ const { readFileSync } = require('node:fs');
 const { run } = require('../src/runtime');
 const { coordinatorConfig } = require('../src/coordinator-config');
 const { ProviderRequestError, MissingSheetsConfirmationError,
-  UnverifiedSpreadsheetError, requireUploadConfirmation, httpErrorStatus } = require('../src/provider-errors');
+  UnverifiedSpreadsheetError, requireUploadConfirmation, httpErrorStatus, telegramErrorStatus } = require('../src/provider-errors');
 const { usableMessageId } = require('../src/archive');
 const deletedCard = Symbol('deleted Telegram card');
 
@@ -27,7 +27,8 @@ function telegramApi(context, credential, chatId) {
       throw new Error(`Telegram ${method}: connection failed`);
     }
     if (!response || typeof response !== 'object') throw new Error(`Telegram ${method}: invalid response`);
-    if (response.body?.ok === true) {
+    const status = telegramErrorStatus(response.statusCode, response.body?.error_code);
+    if (status == null && /^2\d\d$/u.test(String(response.statusCode)) && response.body?.ok === true) {
       const sent = response.body.result;
       const recipient = sent?.chat?.id;
       const sameChat = Number.isSafeInteger(recipient) && String(recipient) === String(body.chat_id);
@@ -40,18 +41,12 @@ function telegramApi(context, credential, chatId) {
       }
       return sent;
     }
-    const transportStatus = httpErrorStatus(response.statusCode);
-    const telegramStatus = httpErrorStatus(response.body?.error_code);
-    if (transportStatus === 429 || telegramStatus === 429) {
-      throw new ProviderRequestError(`Telegram ${method}`, 429, response.body?.parameters?.retry_after);
-    }
-    const status = transportStatus ?? telegramStatus;
-    const description = String(response.body?.description || '');
+    const description = response.body?.ok === true ? '' : String(response.body?.description || '');
     if (status === 400 && method === 'editMessageText' && /message to edit not found/i.test(description)) {
       return deletedCard;
     }
     if (status === 400 && ignorable?.test(description)) return;
-    throw new ProviderRequestError(`Telegram ${method}`, status);
+    throw new ProviderRequestError(`Telegram ${method}`, status, response.body?.parameters?.retry_after);
   }
   return {
     async card(id, card) {
