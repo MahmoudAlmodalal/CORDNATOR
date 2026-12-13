@@ -1,6 +1,6 @@
 'use strict';
 const { statuses } = require('./labels');
-const { formatDeadline, readDueDraft, shiftDay, validCalendarDay } = require('./dates');
+const { formatDeadline, readDueDraft, shiftDay, validCalendarDay, calendarMidnight } = require('./dates');
 const { trainerChoices, parseTrainerScope } = require('./trainers');
 const { sqlDeadline, sqlInstant, instantMillis } = require('./sql-timestamps');
 const { awaitingReview, excludedFromReview } = require('./replies');
@@ -26,9 +26,14 @@ function summaryPages(db, now, {
 } = {}) {
   const continuation = `${heading} (متابعة)`;
   const deadlineChoices = filter === 'deadline_draft';
+  const dueInstant = sqlDeadline('tasks.due_at');
+  const first = dayRange ? calendarMidnight(dayRange.first) : null;
+  const afterLast = dayRange ? calendarMidnight(shiftDay(dayRange.last, 1)) : null;
+  // Fall back to matching local dates below if a midnight has no instant.
+  const bounded = first !== null && afterLast !== null && first < afterLast;
   const rows = db.prepare(`
     SELECT tasks.id, tasks.trainer_id, trainers.name, tasks.title, tasks.status, tasks.due_at, tasks.due_draft,
-      ${sqlDeadline('tasks.due_at')} AS due_instant,
+      ${dueInstant} AS due_instant,
       request.draft IS NOT NULL AS correction_pending,
       EXISTS (SELECT 1 FROM messages m WHERE ${awaitingReview()}
         AND m.candidate_id=tasks.id AND m.trainer_id=tasks.trainer_id) AS review_pending
@@ -36,8 +41,9 @@ function summaryPages(db, now, {
     LEFT JOIN messages request ON request.id=tasks.id AND request.type='request' AND request.task_id=tasks.id
     WHERE tasks.status IN ('waiting', 'following') ${onlyTrainer == null ? '' : 'AND tasks.trainer_id = ?'}
       ${deadlineChoices ? 'AND tasks.due_draft IS NOT NULL' : ''}
+      ${bounded ? `AND ${dueInstant} >= ? AND ${dueInstant} < ?` : ''}
     ORDER BY trainers.name, tasks.trainer_id, due_instant IS NULL, due_instant, tasks.id
-  `).all(...(onlyTrainer == null ? [] : [onlyTrainer]));
+  `).all(...(onlyTrainer == null ? [] : [onlyTrainer]), ...(bounded ? [first, afterLast] : []));
 
   const pages = [];
   let body = heading;

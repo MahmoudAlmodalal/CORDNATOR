@@ -44,11 +44,17 @@ function instants(day, hour, minute) {
     const asLocal = jerusalem.format(sample).replace(' ', 'T');
     const offset = Date.parse(asLocal + ':00Z') - sample;
     const candidate = wall - offset;
-    if (jerusalem.format(candidate).replace(' ', 'T') === local) {
+    if (Number.isFinite(candidate) && jerusalem.format(candidate).replace(' ', 'T') === local) {
       matches.add(new Date(candidate).toISOString());
     }
   }
   return [...matches].sort();
+}
+
+function calendarMidnight(day) {
+  if (!validCalendarDay(day)) return null;
+  const start = instants(day, 0, 0)[0];
+  return start ? Date.parse(start) / 1000 : null;
 }
 
 function normalize(text) {
@@ -297,4 +303,4 @@ function changeDueDay(draft) {
 }
 
 module.exports = { parseDue, duePrompt, clarifyDue, startDue, enterDueTime, changeDueDay, formatDeadline, readDueDraft, shiftDay,
-  validCalendarDay };
+  validCalendarDay, calendarMidnight };

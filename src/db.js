@@ -1,6 +1,7 @@
 'use strict';
 const { confirmedReplyOrder, confirmedLink, awaitingReview, excludedFromReview } = require('./replies');
 const { reminderQueue } = require('./reminder-query');
+const { sqlDeadline } = require('./sql-timestamps');
 
 const markDirtySql = `INSERT INTO settings(key, value) VALUES ('export_pending', '1')
   ON CONFLICT(key) DO UPDATE SET value = CAST(value AS INTEGER) + 1`;
@@ -46,6 +47,8 @@ function initSchema(db) {
     DROP INDEX IF EXISTS unsent_reminders_instant;
     DROP INDEX IF EXISTS unsent_reminders;
     CREATE INDEX IF NOT EXISTS tasks_by_trainer ON tasks(trainer_id);
+    CREATE INDEX IF NOT EXISTS open_tasks_by_deadline ON tasks(${sqlDeadline('due_at')},id)
+      WHERE status IN ('waiting', 'following');
     CREATE INDEX IF NOT EXISTS trainer_recorded_notes ON messages(trainer_id,COALESCE(original_at,received_at),id)
       WHERE type='note' AND review='recorded';
     CREATE TRIGGER IF NOT EXISTS refresh_exports_after_trainer_rename AFTER UPDATE OF name ON trainers
