@@ -12,7 +12,8 @@ const completionReport = /(?:^|[^\p{L}])(?:تم (?:ال)?(?:[اأإآ]رسال|�
 // Skip the subject and auxiliary in phrases such as «لو أنت كنت قد بعثت».
 // The completion still has to start immediately after this conditional lead.
 const conditionalLead = /^(?:(?:تمام|حاضر)(?:\s*[،,:]\s*|\s+))?(?:[اإ]ذا|لو|في حال)\s+(?:(?:[أإا]نا|[أإا]نت|[أإا]حنا)\s+)?(?:(?:كنت|كان|كانت|كنا)\s+)?(?:قد\s+)?/u;
-const uncertainLead = /^(?:(?:تمام|حاضر)(?:\s*[،,:]\s*|\s+))?(?:يمكن|ممكن|غالبا|على ال[أا]غلب|بظن|[أا]ظن|بعتقد|[أا]عتقد)(?:\s*[:،,]\s*|\s+)(?:(?:[أإا]ن(?:ني|ي|ك|ه|ها)?|[تي]كون)\s+)*/u;
+const uncertainPhrases = String.raw`يمكن|ممكن|غالبا|على ال[أا]غلب|بظن|[أا]ظن|بعتقد|[أا]عتقد|كنت\s+(?:مفكر|فاكر|معتقد|حاسب)ة?|حسبت|فكرت|ظنيت|ظننت`;
+const uncertainLead = new RegExp(String.raw`^(?:(?:تمام|حاضر)(?:\s*[،,:]\s*|\s+))?(?:[أا]نا\s+)?(?:${uncertainPhrases})(?:\s*[:،,]\s*|\s+)(?:(?:[أإا]ن(?:ني|ي|ك|ه|ها)?|[تي]كون)\s+)*(?:قد\s+)?`, 'u');
 
 // This is independent of punctuation so classification and reply outcome agree.
 const startsWithQuestion = normalized => questionLead.test(normalized.replace(politeRequest, ''));

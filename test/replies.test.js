@@ -84,7 +84,9 @@ test('uncertain Arabic completion reports stay in follow-up even after the coord
   const { db, incoming } = fixture(t);
   db.exec("UPDATE tasks SET due_at='2026-05-10T09:00:00.000Z' WHERE id=1");
   const uncertain = ['يمكن رفعت التقرير', 'ممكن تكون أرسلت التقرير', 'أظنّ أنّني سلّمت التقرير',
-    'على الأغلب تم رفع التقرير', 'تمام، بعتقد إني بعثت التقرير', 'غالبًا رفعت التقرير'];
+    'على الأغلب تم رفع التقرير', 'تمام، بعتقد إني بعثت التقرير', 'غالبًا رفعت التقرير',
+    'كنت مفكّر إنّي رفعت التقرير', 'لو سمحت، أنا كنت مفكّرة إنّي سلّمت التقرير',
+    'حسبت إنه تم إرسال التقرير', 'ظننت أنني قد أرسلت التقرير'];
   for (const [index, text] of uncertain.entries()) {
     assert.equal(classify(text), 'reply', text);
     const reply = prepareReply(db, incoming(index + 2, text));
@@ -97,6 +99,9 @@ test('uncertain Arabic completion reports stay in follow-up even after the coord
   }
   assert.equal(classify('ممكن تبعت التقرير'), 'request');
   assert.equal(classify('يمكن بكرا اجتماع الفريق'), 'unknown');
+  assert.equal(classify('كنت مفكّر الاجتماع بكرا'), 'unknown');
+  const separate = prepareReply(db, incoming(19, 'حسبت الدرجات، رفعت التقرير'));
+  assert.equal(separate.outcome, 'done', 'counting grades is not uncertainty about a later, positive delivery statement');
   const definite = prepareReply(db, incoming(20, 'رفعت التقرير، ويمكن تحتاج نسخة ثانية'));
   assert.equal(definite.outcome, 'done', 'uncertainty about a later detail is not uncertainty about reporting completion');
   assert.equal(candidates(db, 'a')[0].status, 'following');
