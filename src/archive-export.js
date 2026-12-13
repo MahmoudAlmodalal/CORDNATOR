@@ -1,5 +1,6 @@
 'use strict';
 const { types } = require('./labels');
+const { sqlInstant, instantMillis } = require('./sql-timestamps');
 
 const jerusalem = new Intl.DateTimeFormat('sv-SE', {
   timeZone: 'Asia/Jerusalem', year: 'numeric', month: '2-digit', day: '2-digit',
@@ -7,7 +8,8 @@ const jerusalem = new Intl.DateTimeFormat('sv-SE', {
 });
 
 function localTimestamp(iso) {
-  return iso ? jerusalem.format(new Date(iso)) : null;
+  const timestamp = typeof iso === 'string' ? Date.parse(iso) : (typeof iso === 'number' ? iso : NaN);
+  return Number.isFinite(timestamp) ? jerusalem.format(timestamp) : null;
 }
 
 async function writeWorkbook(sheetName, columns, rows) {
@@ -37,18 +39,22 @@ const archiveColumns = [
 function reviewLabel(message) {
   if (message.review === 'confirmed') return 'مؤكد';
   if (message.review === 'recorded') return 'مسجّل';
+  if (message.review === 'excluded') return 'خارج المراجعة · دون ربط';
   if (!message.trainer_id) return 'بانتظار تحديد المدرب';
   if (message.type === 'reply') return 'بانتظار التأكيد';
   return 'بانتظار المراجعة';
 }
 
 function archiveWorkbook(db) {
-  const messages = db.prepare(`SELECT m.*, t.name AS trainer_name FROM messages m
-    LEFT JOIN trainers t ON t.id=m.trainer_id ORDER BY m.received_at, m.id`).all();
+  const messages = db.prepare(`SELECT m.*, t.name AS trainer_name,
+    ${sqlInstant('m.received_at', { validateDay: true })} AS received_instant,
+    ${sqlInstant('m.original_at', { validateDay: true })} AS original_instant
+    FROM messages m LEFT JOIN trainers t ON t.id=m.trainer_id
+    ORDER BY received_instant IS NULL, received_instant, m.id`).all();
   const rows = messages.map(message => ({
     ...message,
-    received_at: localTimestamp(message.received_at),
-    original_at: localTimestamp(message.original_at),
+    received_at: localTimestamp(instantMillis(message.received_instant)),
+    original_at: localTimestamp(instantMillis(message.original_instant)),
     type: types[message.type],
     review: reviewLabel(message),
   }));

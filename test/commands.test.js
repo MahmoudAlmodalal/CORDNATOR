@@ -1,0 +1,613 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { mkdtempSync, rmSync } = require('node:fs');
+const { tmpdir } = require('node:os');
+const { join } = require('node:path');
+const { openDb } = require('../src/db');
+const { trainerChoices } = require('../src/trainers');
+const { parseDue } = require('../src/dates');
+const { run } = require('../src/runtime');
+const { telegramApi } = require('../nodes/TrainerTracking.node');
+
+function fixture(t, seed = () => {}) {
+  const dir = mkdtempSync(join(tmpdir(), 'trainer-command-'));
+  t.after(() => rmSync(dir, { recursive: true }));
+  const filename = join(dir, 'tracker.sqlite');
+  const db = openDb(filename);
+  try { seed(db); } finally { db.close(); }
+  const config = { chatId: 7, coordinatorId: 7 };
+  const options = { filename, trainers: [], config, now: new Date('2026-01-15T12:00:00Z') };
+  const request = (text, api, message_id = 8, from = 7, type = 'private') => run({ ...options, api,
+    update: { message: { message_id, chat: { id: 7, type }, from: { id: from }, text } },
+  });
+  return { filename, options, request };
+}
+
+for (const [command, heading] of [['/help', /\/pending متأخر #أحمد/u], ['/sync ٢٠٢٦-١٢', /OneDrive/u]]) {
+  test(`${command} replies privately to the original command and retries only a rejected send`, async t => {
+    const { request } = fixture(t, db => db.exec("INSERT INTO settings(key,value) VALUES ('export_pending','1')"));
+    const attempts = [];
+    const api = { ...telegramApi({ helpers: { async httpRequest({ url, body }) {
+      assert.equal(url.split('/').at(-1), 'sendMessage');
+      assert.equal(body.chat_id, '7');
+      attempts.push(body);
+      return attempts.length === 1 ? { statusCode: 429, body: { ok: false } }
+        : { statusCode: 200, body: { ok: true, result: { message_id: 101 } } };
+    } } }, { accessToken: 'synthetic' }, '7'), async upload() { assert.fail('command must not upload'); } };
+    await request(command, api, 8, 99);
+    await request(command, api, 8, 7, 'group');
+    assert.equal(attempts.length, 0);
+    await assert.rejects(request(command, api), /Telegram sendMessage: HTTP 429/u);
+    await Promise.all([request(command, api), request(command, api)]);
+    await request(command, api, 9);
+    assert.deepEqual(attempts.map(x => x.reply_parameters), [8, 8, 9]
+      .map(message_id => ({ message_id, allow_sending_without_reply: true })));
+    assert.ok(attempts.every(x => heading.test(x.text)));
+  });
+}
+
+test('a forwarded /help is archived instead of running the command', async t => {
+  const { options, filename } = fixture(t);
+  const cards = [];
+  await run({ ...options, update: { message: { message_id: 8, chat: { id: 7, type: 'private' },
+    from: { id: 7 }, text: '/help', date: 1768478400,
+    forward_origin: { type: 'hidden_user', sender_user_name: 'مدرب تجريبي' },
+  } }, api: { async card(id, view) { cards.push(view.text); return id ?? 101; },
+    async send() { assert.fail('forwarded command must not run'); }, async upload() {},
+  } });
+  assert.match(cards[0], /\/help/u);
+  const db = openDb(filename);
+  try { assert.equal(db.prepare('SELECT original_text FROM messages').get().original_text, '/help'); }
+  finally { db.close(); }
+});
+
+test('/pending combines trainer and deadline filters without losing the filter on shared tags', async t => {
+  const { request } = fixture(t, db => db.exec(`INSERT INTO trainers(id,name,alias) VALUES
+    ('a','أحمد حسن','أحمد'),('b','أحمد علي','احمد');
+    INSERT INTO tasks(id,trainer_id,title,status,due_at) VALUES
+    (1,'a','متأخر للأول','waiting','2026-01-15T11:00:00.000Z'),
+    (2,'b','متأخر للثاني','waiting','2026-01-15T11:15:00.000Z'),
+    (3,'a','بلا موعد للأول','following',NULL),
+    (4,'a','مستحق الآن للأول','waiting','2026-01-15T12:00:00.000Z'),
+    (5,'a','مكتمل للأول','done','2026-01-15T11:00:00.000Z');`));
+  const inbox = [];
+  const api = { async send(text) { inbox.push(text); }, async upload() { assert.fail('command must not upload'); } };
+  await request('/pending مـتأخّر #أَحْمَد حسن', api, 1);
+  assert.match(inbox[0], /متأخر للأول[^\n]+#1/u);
+  assert.doesNotMatch(inbox[0], /#2|#3|#4|#5/u);
+  await request('/pending متأخر #أحمد', api, 2);
+  assert.match(inbox[1], /\/pending متأخر id a/u);
+  assert.match(inbox[1], /\/pending متأخر id b/u);
+  await request('/pending overdue id b', api, 3);
+  assert.match(inbox[2], /متأخر للثاني[^\n]+#2/u);
+  assert.doesNotMatch(inbox[2], /#1|#3|#4|#5/u);
+  await request('/pending بلا   موعد id a', api, 4);
+  assert.match(inbox[3], /بلا موعد للأول[^\n]+#3/u);
+  assert.doesNotMatch(inbox[3], /#1|#2|#4|#5/u);
+  await request('/pending بلا موعد #أحمد_علي', api, 5);
+  assert.match(inbox[4], /لا توجد تكليفات بلا موعد لهذا المدرب: أحمد علي/u);
+  await request('/pending اليوم #أحمد', api, 6);
+  assert.match(inbox[5], /\/pending اليوم id a/u);
+  assert.match(inbox[5], /\/pending اليوم id b/u);
+});
+
+test('/pending finds retired trainers with open tasks without offering them for new assignments', async t => {
+  const { request } = fixture(t, db => {
+    db.exec(`INSERT INTO trainers(id,name,alias,active) VALUES
+      ('active','أحمد الجديد','أحمد',1),('old','أحمد السابق','أحمد',0),('closed','أحمد الثالث','أحمد',0);
+      INSERT INTO tasks(id,trainer_id,title,status,due_at) VALUES
+      (1,'old','تكليف مفتوح سابق','following','2026-01-15T11:00:00Z'),
+      (2,'active','تكليف المدرب الحالي','waiting','2026-01-15T13:00:00Z'),
+      (3,'closed','تكليف مغلق','done','2026-01-15T11:00:00Z');`);
+    assert.deepEqual(trainerChoices(db, '#أحمد').map(row => row.id), ['active']);
+  });
+  const inbox = [];
+  const api = { async send(text) { inbox.push(text); }, async upload() { assert.fail('report must not upload'); } };
+  await request('/pending متأخر #أحمد_السابق', api, 1);
+  assert.match(inbox[0], /تكليف مفتوح سابق[^\n]+#1/u);
+  assert.doesNotMatch(inbox[0], /#2|#3/u);
+  await request('/pending اليوم #أحمد', api, 2);
+  assert.match(inbox[1], /أحمد السابق \(غير نشط\): \/pending اليوم id old/u);
+  assert.match(inbox[1], /أحمد الجديد: \/pending اليوم id active/u);
+  assert.doesNotMatch(inbox[1], /id closed/u);
+  await request('/pending اليوم id old', api, 3);
+  assert.match(inbox[2], /تكليف مفتوح سابق[^\n]+#1/u);
+});
+
+test('open-task reports distinguish a deadline draft from an active or absent deadline', async t => {
+  const { request, options } = fixture(t, db => {
+    db.exec("INSERT INTO trainers(id,name) VALUES ('a','مدرّب تجريبي')");
+    const draft = JSON.stringify(parseDue('اليوم الساعة الثانية عشرة ليلًا', '2026-01-15T12:00:00Z').draft);
+    const insert = db.prepare("INSERT INTO tasks(id,trainer_id,title,due_at,due_draft) VALUES (?,'a',?,?,?)");
+    insert.run(1, 'تكليف بلا وقت', null, null);
+    insert.run(2, 'اختيار منتصف الليل', null, draft);
+    insert.run(3, 'تعديل موعد قائم', '2026-01-15T14:30:00Z', draft);
+    insert.run(4, 'مسودّة تالفة', null, '{synthetic-private-draft');
+  });
+  const inbox = [];
+  const api = { async send(text, replyTo) { inbox.push({ text, replyTo }); },
+    async upload() { assert.fail('reports and reminders must not upload without data changes'); } };
+  await request('/pending بلا موعد', api, 51);
+  assert.match(inbox[0].text, /تكليف بلا وقت[^\n]+بلا موعد · #1/u);
+  assert.match(inbox[0].text, /اختيار منتصف الليل[^\n]+موعد بانتظار التحديد · #2/u);
+  assert.match(inbox[0].text, /مسودّة تالفة[^\n]+مسودّة الموعد بحاجة إلى مراجعة · #4/u);
+  assert.doesNotMatch(inbox[0].text, /#3|synthetic-private-draft/u);
+
+  await request('/pending', api, 52);
+  assert.match(inbox[1].text, /تعديل موعد قائم[^\n]+2026-01-15 16:30 · تعديل الموعد بانتظار الاختيار · #3/u);
+  const now = new Date('2026-01-15T15:00:00Z');
+  await run({ ...options, trainers: [{ id: 'a', name: 'مدرّب تجريبي' }], now, clock: () => now.getTime(), api });
+  assert.match(inbox[2].text, /^ملخص التكليفات المفتوحة/u);
+  assert.match(inbox[2].text, /اختيار منتصف الليل[^\n]+موعد بانتظار التحديد/u);
+  assert.match(inbox[2].text, /تعديل موعد قائم[^\n]+2026-01-15 16:30 \(متأخر\) · تعديل الموعد بانتظار الاختيار/u);
+  assert.equal(inbox.length, 4, 'only the task with a saved deadline prompted a reminder');
+  assert.match(inbox[3].text, /^فات موعد[^#]+#3/u);
+});
+
+test('/pending توضيح الموعد finds both first dates and replacements without changing their reminders', async t => {
+  const draft = JSON.stringify(parseDue('اليوم الساعة ١٢ ليلًا', '2026-01-15T12:00:00Z').draft);
+  const { request, filename } = fixture(t, db => {
+    db.exec("INSERT INTO trainers(id,name,alias,active) VALUES ('a','أحمد الأول','أحمد',1),('b','أحمد السابق','أحمد',0)");
+    const insert = db.prepare('INSERT INTO tasks(id,trainer_id,title,due_at,due_draft,status,last_reminder_for) VALUES (?,?,?,?,?,?,?)');
+    insert.run(1, 'a', 'موعد أول', null, draft, 'waiting', null);
+    insert.run(2, 'a', 'موعد بديل', '2026-01-15T14:30:00Z', draft, 'following', '2026-01-15T14:30:00Z');
+    insert.run(3, 'a', 'بدون موعد عمدًا', null, null, 'waiting', null);
+    insert.run(4, 'a', 'مسودة خاصة تالفة', null, '{synthetic-corrupt', 'waiting', null);
+    insert.run(5, 'a', 'تكليف مغلق', null, draft, 'done', null);
+    insert.run(6, 'b', 'تكليف المدرب السابق', null, draft, 'waiting', null);
+    db.exec("INSERT INTO settings(key,value) VALUES ('export_pending','1')");
+  });
+  const snapshot = () => {
+    const db = openDb(filename);
+    try { return db.prepare('SELECT * FROM tasks ORDER BY id').all(); }
+    finally { db.close(); }
+  };
+  const before = snapshot(), inbox = [];
+  const api = { async send(text) { inbox.push(text); },
+    async card() { assert.fail('the list must not edit a card'); },
+    async upload() { assert.fail('the list must not run exports'); } };
+  await request('/pending توضيح الموعد #أحمد', api, 61);
+  assert.match(inbox[0], /\/pending توضيح الموعد id a/u);
+  assert.match(inbox[0], /أحمد السابق \(غير نشط\): \/pending توضيح الموعد id b/u);
+  await request('/pending تَوضيح الموعد id a', api, 62);
+  assert.match(inbox[1], /موعد أول[^\n]+موعد بانتظار التحديد · \/task 1/u);
+  assert.match(inbox[1], /موعد بديل[^\n]+2026-01-15 16:30 · تعديل الموعد بانتظار الاختيار · \/task 2/u);
+  assert.doesNotMatch(inbox[1], /\/task [3-6]|synthetic-corrupt|مسودة خاصة تالفة/u);
+  await request('/pending توضيح الموعد #أحمد_السابق', api, 63);
+  assert.match(inbox[2], /تكليف المدرب السابق[^\n]+\/task 6/u);
+  assert.doesNotMatch(inbox[2], /\/task [1-5]/u);
+  assert.deepEqual(snapshot(), before);
+});
+
+test('a deadline choice becomes actionable again after cancelling a pending card correction', async t => {
+  const draft = JSON.stringify(parseDue('اليوم الساعة ١٢ ليلًا', '2026-01-15T12:00:00Z').draft);
+  const { request, options, filename } = fixture(t, db => {
+    db.exec("INSERT INTO trainers(id,name) VALUES ('a','أحمد')");
+    db.prepare("INSERT INTO tasks(id,trainer_id,title,due_at,due_draft) VALUES (1,'a','التقرير','2026-01-15T14:30:00Z',?)")
+      .run(draft);
+    db.prepare(`INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,task_id,draft,card_id,revision)
+      VALUES (1,'fixture:1','أرسل التقرير','2026-01-15T10:00:00Z','a','request','recorded',1,?,107,1)`)
+      .run(JSON.stringify({ type: 'note', trainer_id: 'a', task_id: null }));
+  });
+  const sent = [], cards = [];
+  const api = {
+    async send(text) { sent.push(text); },
+    async card(id, card) { cards.push(card); return id; },
+    async answer() {},
+    async upload() { assert.fail('cancelling a preview must not upload'); },
+  };
+  await request('/pending توضيح الموعد', api, 81);
+  assert.match(sent.at(-1), /لا توجد مواعيد تنتظر اختيارًا/u);
+  await request('/pending', api, 82);
+  assert.match(sent.at(-1), /التقرير[^\n]+2026-01-15 16:30[^\n]+راجع تصحيح البطاقة أولًا/u);
+  await request('/task 1', api, 83);
+  const cancel = cards.at(-1).reply_markup.inline_keyboard.flat().find(button => button.text === 'إلغاء');
+  assert.ok(cancel);
+  await run({ ...options, trainers: [{ id: 'a', name: 'أحمد' }], api, update: { callback_query: {
+    id: 'fixture', data: cancel.callback_data, from: { id: 7 }, message: { message_id: 107, chat: { id: 7, type: 'private' } },
+  } } });
+  await request('/pending توضيح الموعد', api, 84);
+  assert.match(sent.at(-1), /التقرير[^\n]+تعديل الموعد بانتظار الاختيار · \/task 1/u);
+  const db = openDb(filename);
+  try {
+    assert.deepEqual({ ...db.prepare('SELECT due_at,due_draft,last_reminder_for FROM tasks WHERE id=1').get() },
+      { due_at: '2026-01-15T14:30:00Z', due_draft: draft, last_reminder_for: null });
+  } finally { db.close(); }
+});
+
+test('the deadline choice list resumes a rejected page without repeating earlier pages', async t => {
+  const draft = JSON.stringify(parseDue('بكرا الساعة ٥', '2026-01-15T12:00:00Z').draft);
+  const { request } = fixture(t, db => {
+    db.exec("INSERT INTO trainers(id,name,alias) VALUES ('a','أحمد','أحمد'),('b','سارة','سارة')");
+    const insert = db.prepare("INSERT INTO tasks(id,trainer_id,title,due_draft) VALUES (?,?,?,?)");
+    insert.run(1, 'a', 'تكليف أول ' + 'س'.repeat(4090), draft);
+    insert.run(2, 'a', 'تكليف ثاني ' + 'ن'.repeat(4090), draft);
+    insert.run(3, 'b', 'تكليف مختلف', draft);
+  });
+  const attempts = [];
+  const api = { async send(text, replyTo) {
+    attempts.push({ text, replyTo });
+    if (attempts.length === 2) throw new Error('synthetic rejection of second page');
+  } };
+  const command = '/pending توضيح الموعد #أحمد';
+  await assert.rejects(request(command, api, 64), /synthetic rejection/u);
+  await request(command, api, 64);
+  await request(command, api, 64);
+  assert.equal(attempts.length, 3);
+  assert.deepEqual(attempts.map(attempt => attempt.replyTo), [64, 64, 64]);
+  assert.match(attempts[0].text, /\/task 1/u);
+  assert.doesNotMatch(attempts[0].text, /\/task [23]/u);
+  assert.match(attempts[1].text, /\/task 2/u);
+  assert.doesNotMatch(attempts[1].text, /\/task [13]/u);
+  assert.deepEqual(attempts[2], attempts[1]);
+  assert.ok(attempts.every(attempt => attempt.text.length <= 4096));
+});
+
+test('open-task lists distinguish a proposed reply without treating it as confirmed', async t => {
+  const { request, options } = fixture(t, db => db.exec(`
+    INSERT INTO trainers(id,name,alias) VALUES ('a','أحمد','أحمد'),('b','سارة','سارة');
+    INSERT INTO tasks(id,trainer_id,title,status,due_at) VALUES
+      (1,'a','الحضور','waiting','2026-01-15T11:00:00Z'),(2,'a','التقرير','waiting','2026-01-15T11:10:00Z'),
+      (3,'a','المراجعة','following','2026-01-15T11:20:00Z');
+    INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,candidate_id,draft) VALUES
+      (11,'fixture:11','private text','2026-01-15T11:30:00Z','a','reply','pending',1,NULL),
+      (12,'fixture:12','private reply to other trainer','2026-01-15T11:30:00Z','b','reply','pending',2,NULL),
+      (13,'fixture:13','private draft','2026-01-15T11:30:00Z','a','reply','pending',3,'{}');`));
+  const inbox = [];
+  const api = { async send(text) { inbox.push(text); }, async upload() { assert.fail('no data changes to upload'); } };
+  await request('/pending متأخر #أحمد', api, 71);
+  await run({ ...options, trainers: [{ id: 'a', name: 'أحمد' }, { id: 'b', name: 'سارة' }],
+    now: new Date('2026-01-15T15:01:00Z'), api });
+  for (const report of inbox.slice(0, 2)) {
+    assert.match(report, /الحضور[^\n]+بانتظار الرد[^\n]+ردّ مقترح بانتظار التأكيد[^\n]+#1/u);
+    assert.doesNotMatch(report, /(?:التقرير|المراجعة)[^\n]+ردّ مقترح بانتظار التأكيد|private/u);
+  }
+  assert.ok(inbox.slice(2).some(text => /^فات موعد[^\n]+#1/u.test(text)), 'reminders are not suppressed');
+});
+
+test('/pending مراجعة lists unconfirmed replies without changing tasks or publishing reply text', async t => {
+  const { request, filename } = fixture(t, db => db.exec(`
+    INSERT INTO trainers(id,name) VALUES ('a','أحمد'),('b','سارة');
+    INSERT INTO tasks(id,trainer_id,title,status) VALUES (10,'a','عنوان خاص','waiting'),(11,'b','تكليف آخر','waiting');
+    INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,task_id,candidate_id,card_id,draft) VALUES
+      (21,'fixture:21','private reply 1','2026-01-15T10:00:00Z','a','reply','pending',NULL,10,101,NULL),
+      (22,'fixture:22','private reply 2','2026-01-15T10:30:00+02:00','b','reply','pending',NULL,NULL,NULL,NULL),
+      (23,'fixture:23','private reply 3','2026-01-15T11:00:00Z','a','reply','pending',NULL,11,103,NULL),
+      (24,'fixture:24','private reply 4','2026-01-15T08:00:00Z','a','reply','confirmed',10,10,104,NULL),
+      (25,'fixture:25','private recorded note','2026-01-15T08:00:00Z','a','note','pending',NULL,NULL,105,NULL),
+      (26,'fixture:26','private draft','2026-01-15T08:00:00Z','a','reply','pending',NULL,10,106,'{}');
+    INSERT INTO settings(key,value) VALUES ('export_pending','1');`));
+  const inbox = [];
+  const api = { async send(text, replyTo) { inbox.push([text, replyTo]); },
+    async card() { assert.fail('review report must not deliver cards'); },
+    async upload() { assert.fail('review report must not upload'); } };
+  await request('/pending مراجعة', api, 62, 99);
+  await request('/pending مراجعة', api, 62, 7, 'group');
+  await request('/pending مُراجعة', api, 62);
+  await request('/pending مُراجعة', api, 62);
+  assert.equal(inbox.length, 1);
+  const [[report, replyTo]] = inbox;
+  assert.equal(replyTo, 62);
+  assert.match(report, /الردود بانتظار تأكيد الربط: 3/u);
+  assert.deepEqual([...report.matchAll(/رسالة #([0-9]+)/gu)].map(match => Number(match[1])), [22, 21, 23]);
+  assert.match(report, /رسالة #21[^\n]+التكليف المقترح #10/u);
+  assert.match(report, /\/review 22/u);
+  assert.match(report, /رسالة #22[^\n]+يحتاج اختيار تكليف[^\n]+لم تُرسل البطاقة/u);
+  assert.match(report, /رسالة #23[^\n]+يحتاج اختيار تكليف/u);
+  assert.doesNotMatch(report, /private|عنوان خاص|#11|#24|#25|#26/u);
+  const db = openDb(filename);
+  try {
+    assert.equal(db.prepare('SELECT status FROM tasks WHERE id=10').get().status, 'waiting');
+    assert.equal(db.prepare('SELECT review FROM messages WHERE id=21').get().review, 'pending');
+    assert.equal(db.prepare('SELECT draft FROM messages WHERE id=26').get().draft, '{}');
+    assert.equal(db.prepare("SELECT value FROM settings WHERE key='export_pending'").get().value, '1');
+  } finally { db.close(); }
+});
+
+test('/pending review caps the list while showing the full count', async t => {
+  const { request } = fixture(t, db => {
+    const insert = db.prepare(`INSERT INTO messages(id,message_key,original_text,received_at,type,review)
+      VALUES (?,?,'synthetic','2026-01-15T10:00:00Z','reply','pending')`);
+    for (let id = 1; id <= 25; id++) insert.run(id, `fixture:${id}`);
+  });
+  const inbox = [];
+  await request('/pending review', { async send(text) { inbox.push(text); } });
+  assert.equal(inbox.length, 1);
+  assert.match(inbox[0], /تأكيد الربط: 25/u);
+  assert.match(inbox[0], /عرض أقدم 20 ردًّا/u);
+  assert.equal([...inbox[0].matchAll(/رسالة #/gu)].length, 20);
+  assert.ok(inbox[0].length <= 4096);
+});
+
+test('/pending مراجعة can continue past a confirmed anchor without skipping later replies', async t => {
+  const { request, filename } = fixture(t, db => {
+    const insert = db.prepare(`INSERT INTO messages(id,message_key,original_text,received_at,type,review)
+      VALUES (?,?,'not for display',?,'reply','pending')`);
+    for (let id = 1; id <= 45; id++) {
+      const date = id <= 5 ? '2026-02-30T10:00:00Z'
+        : id <= 25 ? '2026-01-15T13:00:00+03:00' : '2026-01-15T10:00:00Z';
+      insert.run(id, `fixture:${id}`, date);
+    }
+  });
+  const inbox = [];
+  const api = { async send(text, replyTo) { inbox.push([text, replyTo]); },
+    async card() { assert.fail('review pagination must not deliver cards'); },
+    async upload() { assert.fail('review pagination must not upload'); } };
+  const ids = index => [...inbox[index][0].matchAll(/رسالة #(\d+)/gu)].map(match => Number(match[1]));
+
+  await request('/pending مراجعة', api, 90);
+  assert.deepEqual(ids(0), Array.from({ length: 20 }, (_, i) => i + 6));
+  assert.match(inbox[0][0], /\/pending مراجعة بعد 25/u);
+  const db = openDb(filename);
+  try { db.exec("UPDATE messages SET review='confirmed' WHERE id IN (6,25)"); } finally { db.close(); }
+  await request('/pending مراجعة بعد ٢٥', api, 91, 99);
+  await request('/pending مراجعة بعد ٢٥', api, 91);
+  await request('/pending مراجعة بعد ٢٥', api, 91);
+  assert.equal(inbox.length, 2);
+  assert.equal(inbox[1][1], 91);
+  assert.match(inbox[1][0], /تأكيد الربط: 43/u);
+  assert.deepEqual(ids(1), Array.from({ length: 20 }, (_, i) => i + 26));
+  assert.match(inbox[1][0], /\/pending مراجعة بعد 45/u);
+
+  await request('/pending review after 45', api, 92);
+  assert.deepEqual(ids(2), [1, 2, 3, 4, 5]);
+  assert.match(inbox[2][0], /وقت التحويل غير متاح/u);
+  assert.doesNotMatch(inbox[2][0], /\/pending مراجعة بعد/u);
+  await request('/pending مراجعة بعد ٣', api, 93);
+  assert.deepEqual(ids(3), [4, 5]);
+  await request('/pending مراجعة بعد ٥', api, 94);
+  assert.match(inbox[4][0], /لا توجد ردود أخرى/u);
+  for (const [i, command] of ['/pending review after 99', '/pending مراجعة بعد ٩٠٠٧١٩٩٢٥٤٧٤٠٩٩٢'].entries()) {
+    await request(command, api, 95 + i);
+    assert.match(inbox[5 + i][0], /ابدأ من جديد/u);
+  }
+  assert.ok(inbox.every(([text]) => text.length <= 4096 && !text.includes('not for display')));
+});
+
+test('/pending مراجعة filters and paginates by trainer, including inactive trainers with replies to review', async t => {
+  const { request } = fixture(t, db => {
+    db.exec(`INSERT INTO trainers(id,name,alias,active) VALUES
+      ('a','أحمد حسن','أحمد',1),('b','أحمد علي','احمد',0),('c','أحمد زيد','أحمد',0),('d','سارة','سارة',1);
+      INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review) VALUES
+        (1,'fixture:1','synthetic','2026-01-15T09:00:00Z','a','reply','pending'),
+        (2,'fixture:2','synthetic','2026-01-15T09:00:00Z','c','reply','confirmed'),
+        (3,'fixture:3','synthetic','2026-01-15T09:00:00Z',NULL,'reply','pending');`);
+    const insert = db.prepare(`INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review)
+      VALUES (?,?,'synthetic','2026-01-15T10:00:00Z','b','reply','pending')`);
+    for (let id = 4; id <= 25; id++) insert.run(id, `fixture:${id}`);
+  });
+  const inbox = [];
+  const api = { async send(text) { inbox.push(text); },
+    async upload() { assert.fail('review filters must not upload'); },
+    async card() { assert.fail('review filters must not deliver cards'); } };
+  const ids = index => [...inbox[index].matchAll(/رسالة #(\d+)/gu)].map(match => Number(match[1]));
+  await request('/pending مُراجعة #أحمد', api, 101);
+  assert.match(inbox[0], /\/pending مراجعة id a/u);
+  assert.match(inbox[0], /أحمد علي \(غير نشط\): \/pending مراجعة id b/u);
+  assert.doesNotMatch(inbox[0], /أحمد زيد|رسالة #/u);
+  await request('/pending review #أحمد_علي', api, 102);
+  assert.match(inbox[1], /تأكيد الربط: 22[^\n]+أحمد علي/u);
+  assert.deepEqual(ids(1), Array.from({ length: 20 }, (_, i) => i + 4));
+  assert.match(inbox[1], /\/pending مراجعة بعد 23 id b/u);
+  await request('/pending مراجعة بعد ٢٣ #أحمد', api, 103);
+  assert.match(inbox[2], /\/pending مراجعة بعد 23 id b/u);
+  await request('/pending مراجعة بعد 23 id b', api, 104);
+  assert.deepEqual(ids(3), [24, 25]);
+  await request('/pending مراجعة #سارة', api, 105);
+  assert.match(inbox[4], /لا توجد ردود بانتظار تأكيد الربط لهذا المدرّب: سارة/u);
+  await request('/pending مراجعة بعد 99 id b', api, 106);
+  assert.match(inbox[5], /ابدأ من جديد بالأمر \/pending مراجعة id b/u);
+  assert.ok(inbox.every(text => !text.includes('synthetic') && text.length <= 4096));
+});
+
+test('/pending خارج المراجعة finds archived unlinked replies without reopening them', async t => {
+  const { request, filename } = fixture(t, db => {
+    db.exec(`INSERT INTO trainers(id,name,active) VALUES ('a','أحمد',0),('b','سارة',1);
+      INSERT INTO messages(id,message_key,trainer_id,received_at,original_text,type,review) VALUES
+        (1,'test:1','a','2026-01-15T07:00:00Z','private body','reply','pending'),
+        (2,'test:2','a','2026-01-15T07:00:00Z','private body','reply','confirmed'),
+        (3,'test:3','b','2026-01-15T07:00:00Z','private body','reply','excluded');`);
+    const insert = db.prepare(`INSERT INTO messages(id,message_key,trainer_id,received_at,original_text,type,review)
+      VALUES (?,?,'a','2026-01-15T08:00:00Z','private body','reply','excluded')`);
+    for (let id = 4; id <= 25; id++) insert.run(id, `test:${id}`);
+  });
+  const inbox = [];
+  const api = { async send(text, replyTo) { inbox.push([text, replyTo]); },
+    async upload() { assert.fail('the archived reply list must not upload'); },
+    async card() { assert.fail('listing archived replies must not reopen cards'); } };
+  const ids = index => [...inbox[index][0].matchAll(/رسالة #(\d+)/gu)].map(match => Number(match[1]));
+  await request('/pending خارج المراجعة', api, 110, 99);
+  await request('/pending خارج المراجعة', api, 110, 7, 'group');
+  await request('/pending خارج المراجعة #أحمد', api, 110);
+  await request('/pending خارج المراجعة #أحمد', api, 110);
+  assert.equal(inbox.length, 1);
+  assert.equal(inbox[0][1], 110);
+  assert.match(inbox[0][0], /الردود خارج المراجعة: 22[^\n]+أحمد/u);
+  assert.deepEqual(ids(0), Array.from({ length: 20 }, (_, i) => i + 4));
+  assert.match(inbox[0][0], /\/pending خارج المراجعة بعد 23 id a/u);
+  assert.match(inbox[0][0], /\/review 4/u);
+  await request('/pending خارج المراجعة بعد ٢٣ id a', api, 111);
+  assert.deepEqual(ids(1), [24, 25]);
+  assert.ok(inbox.every(([text]) => !/private body|يحتاج اختيار تكليف/u.test(text) && text.length <= 4096));
+  const db = openDb(filename);
+  try {
+    assert.equal(db.prepare("SELECT COUNT(*) AS count FROM messages WHERE review='excluded'").get().count, 23);
+    assert.equal(db.prepare("SELECT COUNT(*) AS count FROM messages WHERE pending_view IS NOT NULL").get().count, 0);
+  } finally { db.close(); }
+});
+
+test('/pending sorts by actual times and distinguishes invalid dates from missing ones', async t => {
+  const { request } = fixture(t, db => db.exec(`INSERT INTO trainers(id,name) VALUES ('a','أحمد');
+    INSERT INTO tasks(id,trainer_id,title,due_at) VALUES
+    (1,'a','أقدم موعد فعلي','2026-01-15T13:00:00+02:00'),
+    (2,'a','موعد فات','2026-01-15T09:30:00-02:00'),
+    (3,'a','موعد لاحق','2026-01-15T09:15:00-04:00'),
+    (4,'a','يحتاج تصحيحًا','2026-02-30T10:00:00Z'),
+    (5,'a','يحتاج موعدًا',NULL);`));
+  const inbox = [];
+  const api = { async send(text) { inbox.push(text); } };
+  const ids = text => [...text.matchAll(/#(\d+)$/gmu)].map(match => Number(match[1]));
+  await request('/pending', api, 1);
+  assert.deepEqual(ids(inbox[0]), [1, 2, 3, 4, 5]);
+  assert.match(inbox[0], /موعد لاحق[^\n]+15:15 · #3/u);
+  assert.match(inbox[0], /يحتاج تصحيحًا[^\n]+موعد غير صالح · #4/u);
+  assert.match(inbox[0], /يحتاج موعدًا[^\n]+بلا موعد · #5/u);
+  await request('/pending متأخر', api, 2);
+  assert.deepEqual(ids(inbox[1]), [1, 2]);
+  await request('/pending بلا موعد', api, 3);
+  assert.deepEqual(ids(inbox[2]), [4, 5]);
+  assert.doesNotMatch(inbox.join('\n'), /2026-02-30|2026-03-02/u);
+});
+
+test('/pending resumes the failed page as a reply without changing the daily summary', async t => {
+  const { request, options } = fixture(t, db => {
+    db.exec("INSERT INTO trainers(id,name) VALUES ('a','أحمد')");
+    const insert = db.prepare("INSERT INTO tasks(id,trainer_id,title,status) VALUES (?,'a',?,'waiting')");
+    for (const id of [1, 2]) insert.run(id, `تكليف ${id} ` + '📌'.repeat(2200));
+  });
+  const inbox = [];
+  const linkedTo = [];
+  let fail = true;
+  const api = { async send(text, replyTo) {
+    linkedTo.push(replyTo);
+    if (fail && text.includes('(متابعة)')) throw Error('synthetic page failure');
+    inbox.push(text);
+  } };
+  await assert.rejects(request('/pending', api), /synthetic page failure/u);
+  fail = false;
+  await request('/pending', api);
+  await request('/pending', api);
+  assert.equal(inbox.length, 2);
+  assert.ok(inbox.every(page => page.length <= 4096));
+  await run({ ...options, trainers: [{ id: 'a', name: 'أحمد' }], now: new Date('2026-01-15T15:01:00Z'), api });
+  assert.equal(inbox.length, 4);
+  assert.match(inbox[2], /^ملخص التكليفات المفتوحة/u);
+  assert.deepEqual(linkedTo, [8, 8, 8, undefined, undefined]);
+});
+
+test('/pending asks for a fresh command when saved pages are unreadable', async t => {
+  const invalid = ['{"secret":"synthetic', 'null', '[]', '{"unexpected":true}',
+    '{"pages":["synthetic"],"next":1}', '{"pages":["synthetic",5],"next":0}',
+    '{"pages":[""],"next":0}', JSON.stringify({ pages: ['x'.repeat(4097)], next: 0 })];
+  const { request, filename } = fixture(t, db => {
+    db.exec("INSERT INTO trainers(id,name) VALUES ('a','أحمد'); INSERT INTO tasks(id,trainer_id,title,status,due_at) VALUES (1,'a','متابعة التقرير','waiting','2026-01-15T11:00:00Z')");
+    const insert = db.prepare('INSERT INTO settings(key,value) VALUES (?,?)');
+    invalid.forEach((state, i) => insert.run(`pending_report:7:${i + 1}`, state));
+    insert.run('daily_summary', '{"date":"2026-01-15"}');
+    insert.run('pending_report:7:20', '{}');
+  });
+  const inbox = [];
+  const api = { async send(text, replyTo) { inbox.push([text, replyTo]); } };
+  await assert.rejects(request('/pending متأخر #أحمد', {
+    async send() { throw Error('synthetic recovery notice rejection'); },
+  }, 1), /synthetic recovery notice rejection/u);
+  for (const [i] of invalid.entries()) {
+    await request('/pending متأخر #أحمد', api, i + 1);
+    await request('/pending متأخر #أحمد', api, i + 1);
+  }
+  await request('/pending متأخر #أحمد', api, 20);
+  assert.deepEqual(inbox.map(([, id]) => id), invalid.map((_, i) => i + 1));
+  assert.ok(inbox.every(([notice]) => /أرسل الأمر نفسه كرسالة جديدة/u.test(notice)));
+  assert.doesNotMatch(inbox.flat().join(' '), /synthetic|متابعة التقرير/u);
+  await request('/pending متأخر #أحمد', api, 21);
+  assert.match(inbox.at(-1)[0], /متابعة التقرير[^\n]+#1/u);
+  const db = openDb(filename);
+  try {
+    const read = db.prepare('SELECT value FROM settings WHERE key=?');
+    assert.equal(read.get('pending_report:7:1').value, '{}');
+    assert.equal(read.get('daily_summary').value, '{"date":"2026-01-15"}');
+  } finally { db.close(); }
+});
+
+for (const timestamp of ['2026-01-15T22:15:00.000Z', '2026-07-15T21:15:00.000Z']) {
+  test(`/pending اليوم follows the Jerusalem day near midnight (${timestamp.slice(0, 7)})`, async t => {
+    const now = new Date(timestamp);
+    const deadline = minutes => new Date(now.getTime() + minutes * 60000).toISOString();
+    const { options } = fixture(t, db => {
+      db.exec("INSERT INTO trainers(id,name) VALUES ('a','أحمد'),('b','سارة')");
+      const insert = db.prepare('INSERT INTO tasks(id,trainer_id,title,status,due_at) VALUES(?,?,?,?,?)');
+      insert.run(1, 'a', 'أمس', 'waiting', deadline(-16));
+      insert.run(2, 'a', 'منتصف الليل', 'waiting', deadline(-15));
+      insert.run(3, 'a', 'نهاية اليوم', 'following', deadline(23 * 60 + 44));
+      insert.run(4, 'a', 'غدًا', 'waiting', deadline(23 * 60 + 45));
+      insert.run(5, 'a', 'تم إغلاقه', 'done', deadline(3));
+      insert.run(6, 'a', 'موعده مجهول', 'waiting', null);
+      insert.run(7, 'b', 'مطلوب من سارة', 'waiting', deadline(3));
+    });
+    const messages = [];
+    const request = (message_id, text) => run({ ...options, now, update: { message: {
+      message_id, chat: { id: 7, type: 'private' }, from: { id: 7 }, text,
+    } }, api: { async send(text) { messages.push(text); } } });
+    await request(1, '/pending اليَوم #أحمد');
+    assert.match(messages[0], /بتوقيت القدس\) · 2026-(?:01|07)-16/u);
+    assert.match(messages[0], /منتصف الليل[^\n]+00:00 \(متأخر\) · #2/u);
+    assert.match(messages[0], /نهاية اليوم[^\n]+23:59 · #3/u);
+    assert.doesNotMatch(messages[0], /#1|#4|#5|#6|#7/u);
+    await request(2, '/pending today');
+    assert.match(messages[1], /مطلوب من سارة[^\n]+#7/u);
+    assert.doesNotMatch(messages[1], /#1|#4|#5|#6/u);
+  });
+}
+
+test('/task only opens the requested card, leaving other card and export retries queued', async t => {
+  const { request, filename } = fixture(t, db => db.exec(`
+    INSERT INTO trainers(id,name) VALUES ('a','أحمد');
+    INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,task_id,card_id,pending_view) VALUES
+      (1,'fixture:1','إرسال الحضور','2026-01-15T10:00:00.000Z','a','request',1,101,NULL),
+      (2,'fixture:2','إرسال التقرير','2026-01-15T10:00:00.000Z','a','request',2,102,'{}');
+    INSERT INTO tasks(id,trainer_id,title) VALUES (1,'a','إرسال الحضور'),(2,'a','إرسال التقرير');
+    INSERT INTO settings(key,value) VALUES ('export_pending','1');`));
+  const opened = [];
+  const replies = [];
+  await request('/task ١', {
+    async card(id) { opened.push(id); return id; },
+    async send(text, replyTo) { replies.push([text, replyTo]); },
+    async upload() { assert.fail('lookup must not upload'); },
+  });
+  assert.deepEqual(opened, [101]);
+  assert.deepEqual(replies, [['بطاقة التكليف #1', 101]]);
+  const db = openDb(filename);
+  try {
+    assert.equal(db.prepare('SELECT pending_view FROM messages WHERE id=2').get().pending_view, '{}');
+    assert.equal(db.prepare("SELECT value FROM settings WHERE key='export_pending'").get().value, '1');
+  } finally { db.close(); }
+});
+
+test('/review opens one pending reply card without confirming it or publishing other work', async t => {
+  const { request, filename } = fixture(t, db => db.exec(`
+    INSERT INTO trainers(id,name) VALUES ('a','أحمد');
+    INSERT INTO tasks(id,trainer_id,title,status) VALUES (10,'a','الحضور','waiting');
+    INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,task_id,candidate_id,card_id,pending_view,draft) VALUES
+      (22,'fixture:22','رد تجريبي','2026-01-15T10:00:00Z','a','reply','pending',NULL,10,101,NULL,NULL),
+      (23,'fixture:23','رد بلا بطاقة','2026-01-15T10:00:00Z','a','reply','pending',NULL,NULL,NULL,NULL,NULL),
+      (24,'fixture:24','رد مع مسودة','2026-01-15T10:00:00Z','a','reply','pending',NULL,10,104,'{}','{}'),
+      (25,'fixture:25','رد مربوط','2026-01-15T10:00:00Z','a','reply','confirmed',10,10,105,NULL,NULL);
+    INSERT INTO settings(key,value) VALUES ('export_pending','1');`));
+  const opened = [], replies = [];
+  const api = {
+    async card(id, payload) { opened.push([id, payload]); return id ?? 201; },
+    async send(text, replyTo) { replies.push([text, replyTo]); },
+    async upload() { assert.fail('review lookup must not upload'); },
+  };
+  await request('/review ٢٢', api, 62, 99);
+  await request('/review ٢٢', api, 62, 7, 'group');
+  await request('/review ٢٢', api, 62);
+  await request('/review ٢٢', api, 62);
+  await request('/review #23', api, 63);
+  assert.deepEqual(opened.map(([id]) => id), [101, null]);
+  assert.match(opened[0][1].text, /رد تجريبي/u);
+  assert.match(opened[1][1].text, /رد بلا بطاقة/u);
+  assert.deepEqual(replies, [['بطاقة الردّ #22', 101]]);
+  for (const [messageId, target] of [[64, 24], [65, 25]]) await request(`/review ${target}`, api, messageId);
+  assert.equal(opened.length, 2);
+  assert.ok(replies.slice(1).every(([text]) => /لم أجد ردًّا بهذا الرقم بانتظار المراجعة/u.test(text)));
+  const db = openDb(filename);
+  try {
+    assert.equal(db.prepare('SELECT status FROM tasks WHERE id=10').get().status, 'waiting');
+    assert.deepEqual({ ...db.prepare('SELECT review,task_id FROM messages WHERE id=22').get() }, { review: 'pending', task_id: null });
+    assert.equal(db.prepare('SELECT card_id FROM messages WHERE id=23').get().card_id, 201);
+    assert.equal(db.prepare('SELECT pending_view FROM messages WHERE id=24').get().pending_view, '{}');
+    assert.equal(db.prepare("SELECT value FROM settings WHERE key='export_pending'").get().value, '1');
+  } finally { db.close(); }
+});

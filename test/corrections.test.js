@@ -42,6 +42,20 @@ test('moving the only confirmed completion from an older card waits for confirma
   assert.equal(commitCorrection(db, 3).task_id, 2);
 });
 
+test('correcting the trainer leaves a reply pending when the only request came later', t => {
+  const { db, reply, task } = fixture(t);
+  reply(3, 'تم الإرسال');
+  db.exec(`UPDATE messages SET original_at = '2026-12-02T09:00:00.000Z' WHERE id=2;
+    UPDATE messages SET original_at = '2026-12-01T10:00:00.000Z' WHERE id=3;`);
+  assert.equal(stageCorrection(db, 3, { trainer_id: 'b' }).task_id, null);
+  const corrected = commitCorrection(db, 3);
+  assert.equal(corrected.trainer_id, 'b');
+  assert.equal(corrected.review, 'pending');
+  assert.equal(corrected.candidate_id, null);
+  assert.equal(task('a').status, 'waiting');
+  assert.equal(task('b').status, 'waiting');
+});
+
 for (const [remaining, expected] of [['أي فترة بدك بالتقرير؟', 'following'], ['تم التسليم', 'done']]) {
   test(`moving a completion keeps the old assignment ${expected} based on remaining replies`, t => {
     const { db, reply, task } = fixture(t);

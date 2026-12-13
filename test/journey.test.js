@@ -2,9 +2,12 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { openDb, loadTrainers } = require('../src/db');
-const { handleUpdate } = require('../src/bot');
+const { handleUpdate, deliverCard } = require('../src/bot');
+const { sendReminders } = require('../src/reminders');
+const { sendOpenTasks } = require('../src/summary');
+const { sheetRecordsByMonth } = require('../src/trainer-sheet-data');
 
-function fixture(t) {
+function fixture(t, now) {
   const db = openDb();
   t.after(() => db.close());
   loadTrainers(db, [{ id: 'a', name: 'أحمد', telegram_id: 42 }, { id: 'b', name: 'سامي', telegram_id: 43 }]);
@@ -19,17 +22,17 @@ function fixture(t) {
     },
     async answer() {},
   };
-  const update = u => handleUpdate(db, u, config, api);
-  const forward = (id, text, author = 11) => update({ message: {
+  const update = u => handleUpdate(db, u, config, api, now);
+  const forward = (id, text, author = 11, originalDate = 1736157600) => update({ message: {
     chat, from: { id: 11 }, message_id: id, date: 1736334000, text,
-    forward_origin: { type: 'user', sender_user: { id: author }, date: 1736157600 },
+    forward_origin: { type: 'user', sender_user: { id: author }, date: originalDate },
   } });
   const press = (key, label) => {
     const btn = cards.get(key).reply_markup.inline_keyboard.flat().find(b => b.text.includes(label));
     assert.ok(btn, 'missing button ' + label);
     return update({ callback_query: { id: 'q', from: { id: 11 }, data: btn.callback_data, message: { message_id: key, chat } } });
   };
-  return { db, cards, forward, press, update, chat };
+  return { db, cards, forward, press, update, chat, api };
 }
 
 test('an older card records its own trainer, due date and confirmed reply', async t => {
@@ -49,6 +52,325 @@ test('an older card records its own trainer, due date and confirmed reply', asyn
   assert.equal(cards.size, 3);
 });
 
+test('a midnight task only starts reminders after choosing the date on its card', async t => {
+  const now = new Date('2024-12-31T12:00:00Z');
+  const { db, cards, forward, press } = fixture(t, now);
+  await forward(1, 'يرجى إرسال تقرير الحضور اليوم الساعة الثانية عشرة ليلًا', 42, now.getTime() / 1000);
+  assert.match(cards.get(1000).text, /أيّ منتصف ليل تقصد/u);
+  assert.equal(db.prepare('SELECT due_at FROM tasks WHERE id=1').get().due_at, null);
+  const sent = [];
+  const remind = iso => sendReminders(db, new Date(iso), async (text, replyTo) => { sent.push({ text, replyTo }); });
+  await remind('2024-12-31T21:59:00Z');
+  assert.equal(sent.length, 0);
+
+  await press(1000, 'نهاية اليوم · 2025-01-01 00:00');
+  assert.match(cards.get(1000).text, /الموعد: 2025-01-01 00:00/u);
+  await remind('2024-12-31T21:59:59Z');
+  assert.equal(sent.length, 0);
+  await remind('2024-12-31T22:00:00Z');
+  await remind('2024-12-31T22:01:00Z');
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].replyTo, 1000);
+  assert.match(sent[0].text, /الموعد: 2025-01-01 00:00 بتوقيت القدس/u);
+});
+
+test('the coordinator can opt out of the first deadline and set one later', async t => {
+  const now = new Date('2025-01-08T10:00:00Z');
+  const { db, cards, forward, press, update, chat } = fixture(t, now);
+  const task = () => ({ ...db.prepare('SELECT due_at,due_draft,due_cleared,status FROM tasks WHERE id=1').get() });
+  const title = 'يرجى إرسال تقرير الحضور اليوم الساعة الثانية عشرة ليلًا';
+  await forward(1, title, 42, now.getTime() / 1000);
+  const oldChoice = cards.get(1000).reply_markup.inline_keyboard.flat().find(button => button.text.startsWith('نهاية اليوم'));
+  assert.ok(oldChoice);
+  assert.ok(task().due_draft);
+  db.prepare("DELETE FROM settings WHERE key='export_pending'").run();
+  await press(1000, 'ترك التكليف بلا موعد');
+  assert.deepEqual(task(), { due_at: null, due_draft: null, due_cleared: 1, status: 'waiting' });
+  assert.equal(db.prepare("SELECT value FROM settings WHERE key='export_pending'").get(), undefined);
+
+  await update({ callback_query: { id: 'stale', from: { id: 11 }, data: oldChoice.callback_data,
+    message: { message_id: 1000, chat } } });
+  await forward(1, title, 42, now.getTime() / 1000);
+  await press(1000, 'تعديل المدرب');
+  await press(1000, 'سامي');
+  await press(1000, 'تأكيد التعديل');
+  assert.deepEqual(task(), { due_at: null, due_draft: null, due_cleared: 1, status: 'waiting' });
+  assert.match(cards.get(1000).text, /المدرب: سامي/u);
+
+  await press(1000, 'تحديد الموعد');
+  await press(1000, '2025-01-09');
+  await update({ message: { chat, from: { id: 11 }, message_id: 2, text: '١٦:٣٠',
+    reply_to_message: { message_id: 1000 } } });
+  assert.deepEqual(task(), { due_at: '2025-01-09T14:30:00.000Z', due_draft: null, due_cleared: 0, status: 'waiting' });
+});
+
+test('a task card does not show a stale last-reply pointer belonging to another trainer or task', async t => {
+  const { db, cards, forward, press, api } = fixture(t);
+  await forward(1, 'يرجى إرسال تقرير الحضور', 42);
+  await forward(2, 'تم الإرسال', 42);
+  await press(1001, 'تأكيد الربط');
+  await deliverCard(db, api, 1);
+  assert.match(cards.get(1000).text, /آخر ردّ مؤكّد: تم الإرسال/u);
+  db.exec(`INSERT INTO messages(id,message_key,trainer_id,original_text,type,review,task_id,received_at) VALUES
+    (3,'test:3','b','محتوى خاص لمدرب آخر','reply','confirmed',1,'2025-01-08T10:00:00Z'),
+    (4,'test:4','a','رد على تكليف آخر','reply','confirmed',99,'2025-01-08T10:00:00Z'),
+    (5,'test:5','a','رد غير مؤكد','reply','pending',1,'2025-01-08T10:00:00Z');`);
+  for (const id of [3, 4, 5]) {
+    db.prepare('UPDATE tasks SET last_reply_id=? WHERE id=1').run(id);
+    await deliverCard(db, api, 1);
+    assert.doesNotMatch(cards.get(1000).text, /آخر ردّ مؤكّد|محتوى خاص|رد على تكليف آخر|رد غير مؤكد/u);
+    assert.equal(db.prepare('SELECT last_reply_id FROM tasks WHERE id=1').get().last_reply_id, id);
+  }
+});
+
+test('channel and chat forwards show a source hint without identifying a trainer', async t => {
+  const { db, cards, update, chat } = fixture(t);
+  const forwarded = [
+    { type: 'channel', chat: { id: -1001, title: 'قناة التدريب' }, message_id: 781 },
+    { type: 'chat', sender_chat: { id: -1002, title: 'أحمد' } },
+  ];
+  for (const [i, origin] of forwarded.entries()) {
+    const source = (origin.chat ?? origin.sender_chat).title;
+    const caption = '  يرجى إرسال تقرير الحضور\nمن المصدر الأصلي ';
+    await update({ message: { chat, from: { id: 11 }, message_id: i + 1, date: 1736334000, caption,
+      forward_origin: { ...origin, date: 1736157600, author_signature: 'توقيع خاص تجريبي' },
+    } });
+    const card = cards.get(1000 + i).text;
+    assert.ok(card.includes('اسم المصدر المقترح: ' + source));
+    assert.match(card, /المدرب: غير محدد/u);
+    assert.doesNotMatch(card, /توقيع خاص تجريبي/u);
+    const saved = db.prepare('SELECT origin_name,origin_user_id,trainer_id,original_text,original_at FROM messages WHERE id=?')
+      .get(i + 1);
+    assert.equal(saved.origin_name, source);
+    assert.equal(saved.origin_user_id, null);
+    assert.equal(saved.trainer_id, null);
+    assert.equal(saved.original_text, caption);
+    assert.equal(saved.original_at, new Date(1736157600000).toISOString());
+  }
+  assert.equal(db.prepare('SELECT count(*) AS total FROM tasks').get().total, 0);
+});
+
+test('a damaged card view can be rebuilt without changing the task or its deadline draft', async t => {
+  const { db, cards, forward, press, api } = fixture(t, new Date('2025-01-06T10:00:00Z'));
+  await forward(1, 'يرجى إرسال تقرير الحضور بتاريخ 2025-01-09 الساعة ١٧', 42);
+  await press(1000, 'تعديل الموعد');
+  const task = () => db.prepare('SELECT status,trainer_id,due_at,due_draft FROM tasks WHERE id=1').get();
+  const original = task();
+  assert.ok(original.due_at && original.due_draft);
+  const savedView = () => db.prepare('SELECT card_id,card_view,pending_view,revision FROM messages WHERE id=1').get();
+  db.prepare("UPDATE messages SET pending_view='null', card_view='{' WHERE id=1").run();
+  const damaged = savedView();
+  await assert.rejects(deliverCard(db, { async card() { throw Error('fixture delivery unavailable'); } }, 1),
+    /fixture delivery unavailable/u);
+  assert.deepEqual(savedView(), damaged);
+  await deliverCard(db, api, 1);
+  assert.deepEqual(task(), original);
+  assert.deepEqual({ ...savedView() }, { ...damaged, card_view: '{}', pending_view: null });
+  assert.match(cards.get(1000).text, /يبقى الموعد الحالي قائمًا/u);
+  db.prepare("UPDATE messages SET card_view='[' WHERE id=1").run();
+  await press(1000, 'إلغاء تعديل الموعد');
+  assert.deepEqual({ ...task() }, { ...original, due_draft: null });
+});
+
+test('an unreadable deadline draft can be restarted without erasing the confirmed deadline', async t => {
+  const { db, cards, forward, press, api, update, chat } = fixture(t, new Date('2025-01-06T10:00:00Z'));
+  await forward(1, 'يرجى إرسال تقرير الحضور بتاريخ 2025-01-09 الساعة ١٧', 42);
+  const task = () => ({ ...db.prepare('SELECT due_at,due_draft FROM tasks WHERE id=1').get() });
+  const original = task().due_at;
+  db.prepare('UPDATE tasks SET due_draft=? WHERE id=1').run('{synthetic private draft');
+  db.prepare("UPDATE messages SET pending_view='{}' WHERE id=1").run();
+  await deliverCard(db, api, 1);
+  assert.match(cards.get(1000).text, /تعذّر قراءة مسودّة الموعد/u);
+  assert.doesNotMatch(cards.get(1000).text, /synthetic private/u);
+  const enter = (message_id, text) => update({ message: {
+    chat, from: { id: 11 }, message_id, text, reply_to_message: { message_id: 1000 },
+  } });
+  await enter(2, '١٦:٠٠');
+  assert.deepEqual(task(), { due_at: original, due_draft: '{synthetic private draft' });
+  await press(1000, 'إعادة اختيار الموعد');
+  assert.equal(task().due_at, original);
+  assert.equal(JSON.parse(task().due_draft).page, '2025-01-09');
+  await press(1000, '2025-01-10');
+  assert.equal(task().due_at, original);
+  await enter(3, '١٦:٠٠');
+  assert.deepEqual(task(), { due_at: '2025-01-10T14:00:00.000Z', due_draft: null });
+});
+
+test('a corrupt correction draft cannot apply an old preview or change confirmed links', async t => {
+  const { db, cards, forward, press, update, chat, api } = fixture(t);
+  await forward(1, 'يرجى إرسال تقرير الحضور', 42);
+  await forward(2, 'تم الإرسال', 42);
+  await press(1001, 'تأكيد الربط');
+  await deliverCard(db, api, 1);
+  await press(1000, 'تعديل المدرب');
+  await press(1000, 'سامي');
+  const apply = cards.get(1000).reply_markup.inline_keyboard.flat().find(button => button.text === 'تأكيد التعديل');
+  assert.ok(apply);
+  const damaged = '{synthetic private correction';
+  const savedTask = () => db.prepare('SELECT trainer_id,status,last_reply_id FROM tasks WHERE id=1').get();
+  const savedReply = () => db.prepare('SELECT task_id,review FROM messages WHERE id=2').get();
+  const originalTask = savedTask(), originalReply = savedReply();
+  const draft = () => db.prepare('SELECT draft FROM messages WHERE id=1').get().draft;
+  db.prepare('UPDATE messages SET draft=? WHERE id=1').run(damaged);
+  await update({ callback_query: { id: 'fixture', from: { id: 11 }, data: apply.callback_data,
+    message: { message_id: 1000, chat } } });
+  assert.deepEqual(savedTask(), originalTask);
+  assert.deepEqual(savedReply(), originalReply);
+  assert.equal(draft(), damaged);
+  assert.match(cards.get(1000).text, /تعذّر قراءة مسودّة التصحيح/u);
+  assert.match(cards.get(1000).text, /المدرب: أحمد/u);
+  assert.doesNotMatch(cards.get(1000).text, /synthetic private correction/u);
+  assert.ok(!cards.get(1000).reply_markup.inline_keyboard.flat().some(button => button.text.includes('تأكيد التعديل')));
+  await press(1000, 'إلغاء مسودّة التصحيح');
+  assert.equal(draft(), null);
+  assert.deepEqual(savedTask(), originalTask);
+  assert.deepEqual(savedReply(), originalReply);
+});
+
+test('colloquial send replies require confirmation and a negated reply leaves the task open', async t => {
+  const { db, forward, press } = fixture(t);
+  const task = () => db.prepare('SELECT status FROM tasks WHERE id=1').get().status;
+  await forward(1, 'ابعث تقرير الحضور', 42);
+  await forward(2, 'لسا ما بعثت التقرير', 42);
+  assert.equal(task(), 'waiting');
+  await press(1001, 'تأكيد الربط');
+  assert.equal(task(), 'following');
+  await forward(3, 'بعثت التقرير', 42);
+  assert.equal(task(), 'following');
+  await press(1002, 'تأكيد الربط');
+  assert.equal(task(), 'done');
+});
+
+test('an upload request is completed only by a confirmed positive upload reply', async t => {
+  const { db, forward, press } = fixture(t);
+  const task = () => db.prepare('SELECT title,status FROM tasks WHERE id=1').get();
+  await forward(1, 'ارفع تقرير الحضور', 42);
+  assert.equal(task().title, 'تقرير الحضور');
+  for (const [id, reply] of [[2, 'ما رفعتش التقرير'], [3, 'رفعت التقرير؟'],
+    [4, 'رفعتش التقرير بس رفعت الفيديو'], [5, 'رَفعت التقرير']]) {
+    const before = task().status;
+    await forward(id, reply, 42);
+    assert.equal(task().status, before);
+    await press(999 + id, 'تأكيد الربط');
+    assert.equal(task().status, id === 5 ? 'done' : 'following');
+  }
+  assert.deepEqual(db.prepare('SELECT original_text FROM messages WHERE type=\'reply\' ORDER BY id').all().map(x => x.original_text),
+    ['ما رفعتش التقرير', 'رفعت التقرير؟', 'رفعتش التقرير بس رفعت الفيديو', 'رَفعت التقرير']);
+});
+
+test('relative deadlines use the valid forwarding date when original archive dates are unusable', async t => {
+  const { db, forward, press } = fixture(t);
+  await forward(1, 'يرجى إرسال تقرير الحضور بكرا الساعة ١٧');
+  await forward(2, 'يرجى إرسال تقرير الغياب بكرا الساعة ١٧');
+  db.exec(`UPDATE messages SET original_at='2025-02-30T10:00:00Z',received_at='2025-01-08T22:30:00Z' WHERE id=1;
+    UPDATE messages SET original_at='invalid original date',received_at='invalid forwarding date' WHERE id=2;`);
+  await press(1000, 'أحمد');
+  await press(1001, 'أحمد');
+  const get = id => ({ ...db.prepare('SELECT due_at,due_draft FROM tasks WHERE id=?').get(id) });
+  assert.deepEqual(get(1), { due_at: '2025-01-10T15:00:00.000Z', due_draft: null });
+  assert.deepEqual(get(2), { due_at: null, due_draft: null });
+  assert.equal(db.prepare('SELECT original_at FROM messages WHERE id=1').get().original_at, '2025-02-30T10:00:00Z');
+});
+
+test('an older forwarded reply does not preselect a request sent after it', async t => {
+  const { db, cards, forward, press } = fixture(t);
+  const at = 1736157600;
+  await forward(1, 'يرجى إرسال تقرير الحضور', 42, at);
+  await forward(2, 'يرجى إرسال الموازنة', 42, at + 1200);
+  await forward(3, 'تم الإرسال', 42, at + 600);
+  assert.match(cards.get(1002).text, /تكليف #1: تقرير الحضور/u);
+  assert.doesNotMatch(cards.get(1002).text, /أُرسل بعد هذا الرد/u);
+  assert.equal(db.prepare('SELECT status FROM tasks WHERE id=1').get().status, 'waiting');
+
+  await forward(4, 'تم الإرسال', 42, at - 600);
+  assert.match(cards.get(1003).text, /لا يوجد تكليف محدد للربط/u);
+  const buttons = cards.get(1003).reply_markup.inline_keyboard.flat();
+  assert.ok(!buttons.some(btn => btn.text.includes('تأكيد الربط')));
+  await press(1003, 'اختيار تكليف');
+  await press(1003, '#2');
+  assert.match(cards.get(1003).text, /هذا التكليف أُرسل بعد هذا الرد/u);
+  assert.equal(db.prepare('SELECT status FROM tasks WHERE id=2').get().status, 'waiting');
+  await press(1003, 'تأكيد الربط والتعديل');
+  assert.doesNotMatch(cards.get(1003).text, /أُرسل بعد هذا الرد/u);
+  assert.equal(db.prepare('SELECT status FROM tasks WHERE id=2').get().status, 'done');
+});
+
+test('an impossible assignment date is not proof it was sent after a reply', async t => {
+  const { db, cards, forward, press } = fixture(t);
+  const at = Date.parse('2025-02-28T10:00:00Z') / 1000;
+  await forward(1, 'يرجى إرسال تقرير الحضور', 42, at);
+  await forward(2, 'يرجى إرسال الموازنة', 42, at + 1200);
+  db.exec("UPDATE messages SET original_at='2025-02-30T10:00:00Z' WHERE id=2");
+  await forward(3, 'تم الإرسال', 42, at + 1800);
+  assert.match(cards.get(1002).text, /التكليف #1/u, 'a valid original time ranks ahead of an unknown one');
+  await press(1002, 'اختيار تكليف');
+  await press(1002, '#2');
+  assert.match(cards.get(1002).text, /التكليف #2/u);
+  assert.doesNotMatch(cards.get(1002).text, /أُرسل بعد هذا الرد/u);
+  assert.match(cards.get(1002).text, /راجِع التعديل ثم أكّده/u);
+});
+
+test('unlinked replies can leave and return to review without changing tasks, reminders or KPI', async t => {
+  const now = new Date('2025-01-08T10:00:00Z');
+  const { db, cards, forward, press, update, chat } = fixture(t, now);
+  await forward(1, 'يرجى إرسال تقرير الحضور', 42);
+  await forward(2, 'تم الإرسال', 42);
+  await forward(3, 'سؤال من مدرّب آخر؟', 43);
+  // An archived reply with KPI-like text must stay a reply, not a recorded note.
+  db.exec("UPDATE messages SET original_text='تقييم جودة الشرح للأسبوع ١: ٨٠٪' WHERE id=2");
+  db.exec("UPDATE tasks SET due_at='2025-01-08T07:00:00Z',last_reminder_for='2025-01-08T07:00:00Z' WHERE id=1");
+  const task = () => db.prepare('SELECT * FROM tasks WHERE id=1').get();
+  const state = id => db.prepare('SELECT type,review,task_id,candidate_id FROM messages WHERE id=?').get(id);
+  const sheets = () => sheetRecordsByMonth(db, 'a', ['2025-01'], now).get('2025-01');
+  const report = async (id, filter) => {
+    const lines = [];
+    await sendOpenTasks(db, now, { chat, message_id: id }, { filter }, async text => { lines.push(text); });
+    return lines.join('\n');
+  };
+  const before = task();
+  const beforeSheets = sheets();
+  assert.match(await report(20, 'all'), /ردّ مقترح بانتظار التأكيد/u);
+  await press(1001, 'اختيار تكليف آخر');
+  await press(1001, '#1');
+  assert.ok(cards.get(1001).reply_markup.inline_keyboard.flat().every(b => b.text !== 'إخراج من قائمة المراجعة'));
+  await press(1001, 'إلغاء');
+  const preExclusionConfirm = cards.get(1001).reply_markup.inline_keyboard.flat().find(b => b.text === 'تأكيد الربط');
+  assert.ok(preExclusionConfirm);
+  await press(1001, 'إخراج من قائمة المراجعة');
+  await press(1002, 'إخراج من قائمة المراجعة');
+  assert.match(cards.get(1001).text, /محفوظ في الأرشيف دون ربط/u);
+  for (const id of [2, 3]) assert.deepEqual({ ...state(id) }, { type: 'reply', review: 'excluded', task_id: null, candidate_id: null });
+  assert.match(await report(21, 'review'), /لا توجد ردود بانتظار تأكيد الربط/u);
+  assert.doesNotMatch(await report(22, 'all'), /ردّ مقترح بانتظار التأكيد/u);
+  const staleConfirm = () => update({ callback_query: { id: 'old', from: { id: 11 }, data: preExclusionConfirm.callback_data,
+    message: { message_id: 1001, chat } } });
+  await staleConfirm();
+  assert.equal(state(2).review, 'excluded');
+
+  db.exec('UPDATE messages SET card_id=NULL WHERE id=2');
+  await update({ message: { chat, from: { id: 11 }, message_id: 23, text: '/review ٢' } });
+  await press(1003, 'إرجاع إلى المراجعة');
+  assert.equal(state(2).review, 'pending');
+  assert.equal(state(2).task_id, null);
+  assert.match(await report(24, 'review'), /رسالة #2/u);
+  assert.deepEqual(task(), before);
+  assert.deepEqual(sheets(), beforeSheets);
+});
+
+test('the coordinator sees why out-of-range KPI scores cannot be synced', async t => {
+  const { db, cards, forward } = fixture(t);
+  const prefix = 'تقييم جودة الشرح للأسبوع ٢: ';
+  const rejected = /لم تُسجّل الدرجة: اكتب نسبة بين ٠٪ و١٠٠٪/u;
+  await forward(1, prefix + '١٠٥٪', 42);
+  await forward(2, prefix + '−٢٫٥٪', 42);
+  await forward(3, prefix + '٠٪', 42);
+  assert.match(cards.get(1000).text, rejected);
+  assert.match(cards.get(1001).text, rejected);
+  assert.doesNotMatch(cards.get(1002).text, rejected);
+  assert.equal(db.prepare('SELECT review FROM messages WHERE id=3').get().review, 'recorded');
+  assert.equal(db.prepare('SELECT count(*) AS count FROM tasks').get().count, 0);
+});
+
 test('a long reply remains readable beside its proposed assignment before confirmation', async t => {
   const { cards, forward, press } = fixture(t);
   await forward(5, 'يرجى إرسال تقرير الحضور', 42);
@@ -61,6 +383,82 @@ test('a long reply remains readable beside its proposed assignment before confir
   assert.match(card.text, /بانتظار التأكيد/);
 });
 
+test('task previews and selection buttons never contain half an emoji', async t => {
+  const { cards, forward, press } = fixture(t);
+  await forward(1, 'يرجى إرسال ' + 'س'.repeat(299) + '📌 نهاية العنوان', 42);
+  const preview = cards.get(1000).text;
+  assert.ok(preview.includes('📌 نهاية العنوان'), 'the original message is unchanged');
+  assert.ok(preview.isWellFormed(), 'the shortened task title is well-formed');
+
+  await forward(2, 'يرجى إرسال ' + 'ص'.repeat(44) + '📎 بقية العنوان', 42);
+  await forward(3, 'بعثت التقرير', 42);
+  await press(1002, 'اختيار تكليف آخر');
+  const button = cards.get(1002).reply_markup.inline_keyboard.flat().find(item => item.text.startsWith('#2 '));
+  assert.ok(button);
+  assert.ok(button.text.isWellFormed(), 'the shortened button label is well-formed');
+});
+
+test('a long trainer name cannot hide the task deadline or its selection identifier', async t => {
+  const { db, cards, forward, press } = fixture(t);
+  const name = 'أحمد\nاسم إضافي ' + '📌'.repeat(2200);
+  const original = 'يرجى إرسال تقرير الحضور بتاريخ 2025-01-09 الساعة ١٧ ' + '📎'.repeat(1600) + ' نهاية النص';
+  db.prepare('UPDATE trainers SET name=? WHERE id=?').run(name, 'a');
+  await forward(1, original, 42);
+  let card = cards.get(1000);
+  assert.ok(card.text.includes('الموعد: 2025-01-09 17:00'), 'the first page keeps the deadline');
+  assert.ok(card.text.includes('المدرب: أحمد اسم إضافي'), 'the name is kept on one line');
+  assert.ok(card.text.isWellFormed() && card.text.length <= 4096);
+  await press(1000, 'بقية النص');
+  card = cards.get(1000);
+  assert.match(card.text, /نهاية النص/u);
+  assert.match(card.text, /الموعد: 2025-01-09 17:00/u);
+  await press(1000, 'تعديل المدرب');
+  const option = cards.get(1000).reply_markup.inline_keyboard.flat().find(b => b.text.startsWith('أحمد'));
+  assert.ok(option.text.endsWith(' (a)') && option.text.length < 80 && option.text.isWellFormed());
+  assert.equal(db.prepare("SELECT name FROM trainers WHERE id='a'").get().name, name);
+  assert.equal(db.prepare('SELECT original_text FROM messages WHERE id=1').get().original_text, original);
+});
+
+test('task selection distinguishes recurring titles by local dates without linking the reply', async t => {
+  const { db, cards, forward, press } = fixture(t);
+  const title = 'يرجى إرسال تقرير المحاضرات';
+  for (const id of [1, 2, 3, 4, 5]) await forward(id, title, 42);
+  await forward(6, title, 43);
+  await forward(7, title + ' ' + '📎'.repeat(80), 42);
+  db.exec(`UPDATE tasks SET due_at='2025-01-09T22:30:00Z',last_reminder_for='2025-01-09T22:30:00Z' WHERE id=1;
+    UPDATE tasks SET due_at='2025-01-16T22:30:00Z' WHERE id=2;
+    UPDATE messages SET original_at='2025-02-30T10:00:00Z' WHERE id IN (4,5);
+    UPDATE messages SET received_at='invalid' WHERE id=5;`);
+  await forward(8, 'تم الإرسال', 42);
+  const tasks = () => db.prepare('SELECT id,status,due_at,last_reminder_for FROM tasks ORDER BY id').all();
+  const generation = () => db.prepare("SELECT value FROM settings WHERE key='export_pending'").get().value;
+  const previousTasks = tasks();
+  const previousGen = generation();
+  await press(1007, 'اختيار تكليف آخر');
+  const options = cards.get(1007).reply_markup.inline_keyboard.flat().filter(item => item.callback_data.includes(':target:'));
+  const option = id => options.find(o => o.text.startsWith(`#${id} `));
+  assert.match(option(1).text, /موعد 2025-01-10 · تقرير المحاضرات/u);
+  assert.match(option(2).text, /موعد 2025-01-17 · تقرير المحاضرات/u);
+  assert.match(option(3).text, /أُرسل 2025-01-06/u);
+  assert.match(option(4).text, /حُوّل 2025-01-08/u);
+  assert.match(option(5).text, /بلا موعد/u);
+  assert.equal(option(6), undefined);
+  assert.ok(option(7).text.length <= 64 && option(7).text.isWellFormed());
+  assert.match(option(2).callback_data, /^8:\d+:target:2$/u);
+
+  await press(1007, '#2');
+  assert.match(cards.get(1007).text, /راجِع التعديل ثم أكّده/u);
+  assert.deepEqual(tasks(), previousTasks);
+  assert.equal(generation(), previousGen);
+  await press(1007, 'إلغاء');
+  assert.deepEqual(tasks(), previousTasks);
+  assert.equal(generation(), previousGen);
+  await press(1007, 'اختيار تكليف آخر');
+  await press(1007, '#2');
+  await press(1007, 'تأكيد الربط والتعديل');
+  assert.deepEqual(tasks().filter(task => task.status === 'done').map(task => task.id), [2]);
+});
+
 test('a typed time sets a deadline later on the original undated assignment', async t => {
   const { cards, forward, press, update, chat } = fixture(t);
   await forward(1, 'يرجى إرسال تقرير الحضور', 42);
@@ -71,6 +469,221 @@ test('a typed time sets a deadline later on the original undated assignment', as
   await update({ message: { chat, from: { id: 11 }, message_id: 3, text: '١٧:٣٠', reply_to_message: { message_id: 1000 } } });
   assert.match(cards.get(1000).text, /17:30/);
   assert.match(cards.get(1001).text, /الموعد: غير محدد/);
+});
+
+test('a coordinator can change the day before committing a new deadline', async t => {
+  const { db, cards, forward, press, update, chat } = fixture(t, new Date('2025-01-06T10:00:00Z'));
+  const task = () => db.prepare('SELECT due_at,due_draft FROM tasks WHERE id=1').get();
+  await forward(1, 'يرجى إرسال تقرير الحضور', 42);
+  await press(1000, 'تحديد الموعد');
+  await press(1000, '2025-01-07');
+  await press(1000, 'تغيير اليوم');
+  assert.equal(task().due_at, null);
+  assert.equal(JSON.parse(task().due_draft).day, null);
+  await press(1000, '2025-01-08');
+  await update({ message: { chat, from: { id: 11 }, message_id: 2, text: '١٧:٣٠', reply_to_message: { message_id: 1000 } } });
+  assert.match(cards.get(1000).text, /الموعد: 2025-01-08 17:30/);
+});
+
+test('editing a saved deadline keeps it active until a replacement is complete', async t => {
+  const { db, cards, forward, press, update, chat } = fixture(t, new Date('2025-01-06T10:00:00Z'));
+  const task = () => db.prepare('SELECT due_at, due_draft FROM tasks WHERE id=1').get();
+  const generation = () => db.prepare("SELECT value FROM settings WHERE key='export_pending'").get().value;
+  const original = '2025-01-07T15:00:00.000Z';
+  await forward(1, 'يرجى إرسال التقرير بكرا الساعة ١٧:٠٠', 42);
+  assert.equal(task().due_at, original);
+  const before = generation();
+
+  await press(1000, 'تعديل الموعد');
+  await press(1000, '2025-01-08');
+  assert.match(cards.get(1000).text, /الموعد: 2025-01-07 17:00/);
+  assert.ok(task().due_draft);
+  assert.equal(task().due_at, original);
+  assert.equal(generation(), before);
+  await press(1000, 'إلغاء تعديل الموعد');
+  assert.deepEqual({ ...task() }, { due_at: original, due_draft: null });
+  assert.equal(generation(), before);
+
+  await press(1000, 'تعديل الموعد');
+  await press(1000, '2025-01-08');
+  await update({ message: { chat, from: { id: 11 }, message_id: 2, text: '١٨:٣٠', reply_to_message: { message_id: 1000 } } });
+  assert.match(cards.get(1000).text, /الموعد: 2025-01-08 18:30/);
+  assert.deepEqual({ ...task() }, { due_at: '2025-01-08T16:30:00.000Z', due_draft: null });
+  assert.equal(Number(generation()), Number(before) + 1);
+  const messages = [];
+  const send = async text => messages.push(text);
+  await sendReminders(db, new Date(original), send);
+  assert.deepEqual(messages, []);
+  await sendReminders(db, new Date(task().due_at), send);
+  assert.equal(messages.length, 1);
+});
+
+test('the edit calendar opens on the saved date and can move back across the year boundary', async t => {
+  const { cards, forward, press, update, chat } = fixture(t, new Date('2025-12-16T10:00:00Z'));
+  await forward(1, 'يرجى إرسال التقرير بتاريخ 2026-01-02 الساعة ١٧:٠٠', 42);
+  await press(1000, 'تعديل الموعد');
+  assert.ok(cards.get(1000).reply_markup.inline_keyboard.flat().some(button => button.text === '2026-01-02'));
+  await press(1000, 'الأسبوع السابق');
+  await press(1000, 'الأسبوع التالي');
+  assert.ok(cards.get(1000).reply_markup.inline_keyboard.flat().some(button => button.text === '2026-01-02'));
+  await press(1000, 'الأسبوع السابق');
+  await press(1000, '2025-12-31');
+  await update({ message: { chat, from: { id: 11 }, message_id: 2, text: '١٧:٠٠', reply_to_message: { message_id: 1000 } } });
+  assert.match(cards.get(1000).text, /الموعد: 2025-12-31 17:00/);
+});
+
+test('a confirmed deadline removal keeps the assignment open and survives a trainer correction', async t => {
+  const { db, cards, forward, press, update, chat } = fixture(t, new Date('2025-01-06T10:00:00Z'));
+  const task = () => db.prepare('SELECT * FROM tasks WHERE id=1').get();
+  const original = '2025-01-07T15:00:00.000Z';
+  await forward(1, 'يرجى إرسال التقرير بكرا الساعة ١٧:٠٠', 42);
+
+  await press(1000, 'إزالة الموعد');
+  assert.equal(task().due_at, original);
+  await press(1000, 'الاحتفاظ بالموعد');
+  assert.equal(task().due_at, original);
+  await press(1000, 'إزالة الموعد');
+  await press(1000, 'تأكيد إزالة الموعد');
+  assert.match(cards.get(1000).text, /الموعد: غير محدد/);
+  assert.equal(task().due_at, null);
+  assert.equal(task().status, 'waiting');
+
+  await press(1000, 'تعديل المدرب');
+  await press(1000, 'سامي');
+  await press(1000, 'تأكيد التعديل');
+  assert.equal(task().trainer_id, 'b');
+  assert.equal(task().due_at, null, 'the earlier deadline is not inferred again from the message');
+  const reminders = [];
+  const send = async text => reminders.push(text);
+  await sendReminders(db, new Date(original), send);
+  assert.deepEqual(reminders, []);
+
+  await press(1000, 'تحديد الموعد');
+  await press(1000, '2025-01-08');
+  await update({ message: { chat, from: { id: 11 }, message_id: 2, text: '١٨:٣٠', reply_to_message: { message_id: 1000 } } });
+  assert.equal(task().due_at, '2025-01-08T16:30:00.000Z');
+  await sendReminders(db, new Date(task().due_at), send);
+  assert.equal(reminders.length, 1);
+});
+
+test('task number lookup links to the private card and ignores duplicate or unauthorized updates', async t => {
+  const { api, db, forward, update, chat } = fixture(t);
+  const sent = [];
+  api.send = async (text, replyTo) => sent.push({ text, replyTo });
+  await forward(1, 'يرجى إرسال تقرير الحضور', 42);
+  const command = (id, text, actor = 11) => update({ message: { chat, from: { id: actor }, message_id: id, text } });
+  await command(2, '/task 1', 42);
+  assert.deepEqual(sent, []);
+  await command(3, '/task 1');
+  await command(3, '/task 1');
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].replyTo, 1000);
+  await command(4, '/task 999');
+  assert.match(sent[1].text, /لم أجد تكليفًا/);
+  assert.equal(sent[1].replyTo, undefined);
+  await command(5, '/task #١');
+  await command(6, '/task ۱');
+  assert.deepEqual(sent.slice(2).map(message => message.replyTo), [1000, 1000]);
+  assert.equal(db.prepare('SELECT count(*) AS count FROM messages').get().count, 1);
+});
+
+test('removing and restoring a deadline rearms its reminder, but saving it unchanged does not', async t => {
+  const { db, forward, press, update, chat } = fixture(t, new Date('2025-01-06T10:00:00Z'));
+  const inbox = [];
+  const tick = time => sendReminders(db, new Date(time), async text => inbox.push(text));
+  const setSameTime = async id => {
+    await press(1000, '2025-01-07');
+    await update({ message: { chat, from: { id: 11 }, message_id: id, text: '١٧:٠٠',
+      reply_to_message: { message_id: 1000 } } });
+  };
+  await forward(1, 'يرجى إرسال التقرير بكرا الساعة ١٧:٠٠', 42);
+  await tick('2025-01-07T15:00Z');
+  assert.equal(inbox.length, 1);
+
+  await press(1000, 'تعديل الموعد');
+  await setSameTime(2);
+  await tick('2025-01-07T15:01Z');
+  assert.equal(inbox.length, 1, 'saving the same active date does not duplicate the reminder');
+
+  await press(1000, 'إزالة الموعد');
+  await press(1000, 'تأكيد إزالة الموعد');
+  await tick('2025-01-07T15:02Z');
+  assert.equal(inbox.length, 1);
+  await press(1000, 'تحديد الموعد');
+  await setSameTime(3);
+  await tick('2025-01-07T15:03Z');
+  await tick('2025-01-07T15:04Z');
+  assert.equal(inbox.length, 2, 'restoring a removed date starts one new reminder');
+});
+
+test('task number lookup restores a missing card without replacing its deadline draft', async t => {
+  const { api, db, cards, forward, press, update, chat } = fixture(t, new Date('2025-01-06T10:00:00Z'));
+  const task = () => ({ ...db.prepare('SELECT * FROM tasks WHERE id=1').get() });
+  await forward(1, 'يرجى إرسال تقرير الحضور', 42);
+  await press(1000, 'تحديد الموعد');
+  await press(1000, '2025-01-08');
+  const before = task();
+  const sent = [];
+  const attempts = [];
+  api.send = async (text, replyTo) => sent.push({ text, replyTo });
+  cards.delete(1000);
+  api.card = async (id, card) => {
+    attempts.push(id);
+    const found = cards.has(id) ? id : 2000;
+    cards.set(found, card);
+    return found;
+  };
+  const command = id => update({ message: { chat, from: { id: 11 }, message_id: id, text: '/task 1' } });
+  await command(2);
+  await command(2);
+  assert.deepEqual(attempts, [1000]);
+  assert.equal(cards.size, 1);
+  assert.match(cards.get(2000).text, /وقت دقيق/);
+  assert.deepEqual(sent, []);
+  assert.deepEqual(task(), before);
+  await command(3);
+  assert.deepEqual(attempts, [1000, 2000]);
+  assert.equal(sent[0].replyTo, 2000);
+});
+
+test('a daily-report assignment stays undated when no deadline is given', async t => {
+  const { cards, forward } = fixture(t);
+  await forward(1, 'يرجى إرسال التقارير اليومية', 42);
+  assert.match(cards.get(1000).text, /الموعد: غير محدد/);
+});
+
+test('a coordinator can correct an incomplete time without reselecting its day', async t => {
+  const { cards, forward, update, chat } = fixture(t);
+  await forward(1, 'يرجى إرسال تقرير الحضور بكرا الساعة ٥:٣', 42);
+  assert.match(cards.get(1000).text, /الموعد: غير محدد/);
+  await update({ message: { chat, from: { id: 11 }, message_id: 2, text: '١٧:٣٠', reply_to_message: { message_id: 1000 } } });
+  assert.match(cards.get(1000).text, /الموعد: 2025-01-07 17:30/);
+});
+
+test('a failed callback acknowledgement does not leave the saved change off the card', async t => {
+  const { api, cards, db, forward, press } = fixture(t);
+  await forward(1, 'يرجى إرسال تقرير الحضور بكرا الساعة ٥', 42);
+  const answerError = new Error('Telegram callback acknowledgement timed out');
+  api.answer = async () => { throw answerError; };
+  await assert.rejects(press(1000, 'مساء'), error => error === answerError);
+  assert.match(cards.get(1000).text, /2025-01-07 17:00/);
+  assert.equal(db.prepare('SELECT pending_view FROM messages WHERE id=1').get().pending_view, null);
+});
+
+test('when both Telegram requests fail, both errors are reported and the card stays queued', async t => {
+  const { api, db, forward, press } = fixture(t);
+  await forward(1, 'يرجى إرسال تقرير الحضور بكرا الساعة ٥', 42);
+  const answerError = new Error('acknowledgement unavailable');
+  const cardError = new Error('edit unavailable');
+  api.answer = async () => { throw answerError; };
+  api.card = async () => { throw cardError; };
+  const errorsMatch = error => {
+    assert.ok(error instanceof AggregateError);
+    assert.deepEqual(error.errors, [answerError, cardError]);
+    return true;
+  };
+  await assert.rejects(press(1000, 'مساء'), errorsMatch);
+  assert.notEqual(db.prepare('SELECT pending_view FROM messages WHERE id=1').get().pending_view, null);
 });
 
 test('a shared hashtag stays filtered when paging through more than eight matching trainers', async t => {

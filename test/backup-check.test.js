@@ -1,0 +1,241 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { spawnSync } = require('node:child_process');
+const { copyFileSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } = require('node:fs');
+const { tmpdir } = require('node:os');
+const { join, resolve } = require('node:path');
+const { DatabaseSync } = require('node:sqlite');
+const { openDb } = require('../src/db');
+const { parseDue } = require('../src/dates');
+
+test('the backup check reads a staged SQLite backup, including its journal, without modifying the input', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'trainer-backup-check-test-'));
+  t.after(() => rmSync(dir, { recursive: true }));
+  const script = resolve(__dirname, '../scripts/check-backup.js');
+  const check = file => spawnSync(process.execPath, [script, file], { cwd: dir, env: {}, encoding: 'utf8' });
+  const source = join(dir, 'source.sqlite');
+  const backup = join(dir, 'private-fixture.sqlite');
+  const db = openDb(source);
+  try {
+    db.exec("INSERT INTO trainers(id,name) VALUES ('demo','اسم خاص تجريبي')");
+    // Freeze the synthetic source during this copy; the schema is still in the journal.
+    copyFileSync(source, backup);
+    copyFileSync(`${source}-wal`, `${backup}-wal`);
+  } finally {
+    db.close();
+  }
+  const files = readdirSync(dir);
+  const backupBytes = readFileSync(backup);
+  const journalBytes = readFileSync(`${backup}-wal`);
+  const good = check(backup);
+  assert.equal(good.status, 0, good.stderr);
+  assert.match(good.stdout, /passed its local integrity check/u);
+  assert.doesNotMatch(good.stdout, /اسم خاص|private-fixture/u);
+  assert.deepEqual(readdirSync(dir), files);
+  assert.deepEqual(readFileSync(backup), backupBytes);
+  assert.deepEqual(readFileSync(`${backup}-wal`), journalBytes);
+
+  const unrelated = join(dir, 'unrelated.sqlite');
+  const other = new DatabaseSync(unrelated);
+  other.exec('CREATE TABLE unrelated (value TEXT)');
+  other.close();
+  const wrong = check(unrelated);
+  assert.equal(wrong.status, 1);
+  assert.match(wrong.stderr, /not a CORDNATOR tracking database/u);
+
+  const unreadable = join(dir, 'broken.sqlite');
+  writeFileSync(unreadable, 'synthetic data not SQLite');
+  const corrupt = check(unreadable);
+  assert.equal(corrupt.status, 1);
+  assert.match(corrupt.stderr, /Cannot read this backup as a valid SQLite database/u);
+  assert.doesNotMatch(corrupt.stderr, /synthetic data|broken\.sqlite/u);
+});
+
+test('backup validation rejects missing runtime fields and primary keys but accepts supported older schemas', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'trainer-backup-schema-test-'));
+  t.after(() => rmSync(dir, { recursive: true }));
+  const script = resolve(__dirname, '../scripts/check-backup.js');
+  function buildAndCheck(name, sql) {
+    const filename = join(dir, name);
+    const db = openDb(filename);
+    try { db.exec(sql); } finally { db.close(); }
+    const before = readFileSync(filename);
+    const result = spawnSync(process.execPath, [script, filename], { cwd: dir, env: {}, encoding: 'utf8' });
+    assert.deepEqual(readFileSync(filename), before);
+    assert.doesNotMatch(result.stdout + result.stderr, /private-|sample contents/u);
+    return result;
+  }
+
+  const broken = buildAndCheck('private-missing-column.sqlite', `
+    INSERT INTO settings(key,value) VALUES ('fixture','sample contents');
+    ALTER TABLE tasks DROP COLUMN title;`);
+  assert.equal(broken.status, 1);
+  assert.match(broken.stderr, /schema is missing required fields or keys/u);
+
+  const noKey = buildAndCheck('private-no-key.sqlite', `
+    DROP TABLE settings;
+    CREATE TABLE settings (key TEXT, value TEXT NOT NULL);
+    INSERT INTO settings(key,value) VALUES ('fixture','sample contents');`);
+  assert.equal(noKey.status, 1);
+  assert.match(noKey.stderr, /schema is missing required fields or keys/u);
+
+  const supported = buildAndCheck('private-legacy.sqlite', `
+    ALTER TABLE trainers DROP COLUMN active;
+    ALTER TABLE messages DROP COLUMN card_view;
+    ALTER TABLE tasks DROP COLUMN due_cleared;`);
+  assert.equal(supported.status, 0, supported.stderr);
+  assert.match(supported.stdout, /passed its local integrity check/u);
+});
+
+test('backup validation requires the constraint that prevents duplicate Telegram messages', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'trainer-backup-unique-test-'));
+  t.after(() => rmSync(dir, { recursive: true }));
+  const expected = openDb();
+  t.after(() => expected.close());
+  const table = expected.prepare("SELECT sql FROM sqlite_schema WHERE type='table' AND name=?");
+  const fixture = join(dir, 'tracking.sqlite');
+  const backup = new DatabaseSync(fixture);
+  try {
+    for (const name of ['trainers', 'messages', 'tasks', 'settings']) {
+      backup.exec(table.get(name).sql.replace('message_key TEXT UNIQUE NOT NULL', 'message_key TEXT NOT NULL'));
+    }
+    // A partial index cannot protect every incoming message.
+    backup.exec("CREATE UNIQUE INDEX partial_message_key ON messages(message_key) WHERE type='note'");
+  } finally { backup.close(); }
+
+  const script = resolve(__dirname, '../scripts/check-backup.js');
+  const check = () => spawnSync(process.execPath, [script, fixture], { cwd: dir, env: {}, encoding: 'utf8' });
+  const missing = check();
+  assert.equal(missing.status, 1);
+  assert.match(missing.stderr, /schema is missing required unique constraints/u);
+  assert.doesNotMatch(missing.stderr, /partial_message_key|tracking\.sqlite/u);
+
+  const repair = new DatabaseSync(fixture);
+  try { repair.exec('CREATE UNIQUE INDEX equivalent_message_key ON messages(message_key)'); }
+  finally { repair.close(); }
+  assert.equal(check().status, 0);
+});
+
+test('backup validation flags unreadable card state without exposing records', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'trainer-backup-card-test-'));
+  t.after(() => rmSync(dir, { recursive: true }));
+  const filename = join(dir, 'private-card-state.sqlite');
+  const script = resolve(__dirname, '../scripts/check-backup.js');
+  const db = openDb(filename);
+  try {
+    db.exec(`INSERT INTO trainers(id,name) VALUES ('fixture','مدرب تجريبي');
+      INSERT INTO messages(id,message_key,original_text,received_at,pending_view)
+        VALUES (1,'fixture:1','synthetic message body','2026-01-15T10:00:00Z','{}');
+      INSERT INTO tasks(id,trainer_id,title) VALUES (1,'fixture','تكليف تجريبي');
+      INSERT INTO settings(key,value) VALUES ('export_pending','1');`);
+  } finally { db.close(); }
+  function edit(sql, ...params) {
+    const staged = new DatabaseSync(filename);
+    try { staged.prepare(sql).run(...params); } finally { staged.close(); }
+  }
+  function check() {
+    const before = readFileSync(filename);
+    const result = spawnSync(process.execPath, [script, filename], { cwd: dir, env: {}, encoding: 'utf8' });
+    assert.deepEqual(readFileSync(filename), before);
+    assert.doesNotMatch(result.stdout + result.stderr, /private-card-state|synthetic message body|sensitive fixture/u);
+    return result;
+  }
+
+  const midnight = parseDue('اليوم الساعة الثانية عشرة ليلًا', '2026-01-15T10:00:00Z').draft;
+  edit('UPDATE tasks SET due_draft=? WHERE id=1', JSON.stringify(midnight));
+  edit('UPDATE messages SET draft=? WHERE id=1', JSON.stringify({ type: 'note', trainer_id: 'fixture', task_id: null }));
+  assert.equal(check().status, 0, 'accepts real resumable drafts and SQL NULL fields');
+  for (const [table, column, bad] of [
+    ['messages', 'pending_view', '{"sensitive fixture'],
+    ['messages', 'card_view', '["sensitive fixture"]'],
+    ['messages', 'draft', 'null'],
+    ['messages', 'draft', '{"type":"note","trainer_id":"sensitive fixture","task_id":1}'],
+    ['tasks', 'due_draft', '"sensitive fixture"'],
+    ['tasks', 'due_draft', JSON.stringify({ ...midnight, day: '2026-02-30', extra: 'sensitive fixture' })],
+    ['tasks', 'due_draft', JSON.stringify({ ...midnight, hour: 5, extra: 'sensitive fixture' })],
+  ]) {
+    const update = `UPDATE ${table} SET ${column}=? WHERE id=1`;
+    edit(update, bad);
+    const result = check();
+    assert.equal(result.status, 1, `${table}.${column}: ${result.stdout}`);
+    assert.match(result.stderr, /unreadable card state or drafts/u);
+    edit(update, null);
+  }
+  edit('UPDATE tasks SET due_draft=? WHERE id=1',
+    JSON.stringify({ page: '2026-01-15', day: '2026-01-15', hour: 5, minute: 0, period: null }));
+  edit('ALTER TABLE messages DROP COLUMN card_view');
+  assert.equal(check().status, 0, 'older supported backups may omit card_view');
+});
+
+test('backup validation rejects inconsistent confirmed reply links, not pending suggestions', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'trainer-backup-link-test-'));
+  t.after(() => rmSync(dir, { recursive: true }));
+  const filename = join(dir, 'private-reply-links.sqlite');
+  const script = resolve(__dirname, '../scripts/check-backup.js');
+  const db = openDb(filename);
+  try {
+    db.exec(`INSERT INTO trainers(id,name) VALUES ('t1','اسم خاص'),('t2','اسم آخر');
+      INSERT INTO tasks(id,trainer_id,title) VALUES (1,'t1','تكليف تجريبي'),(2,'t2','تكليف آخر');
+      INSERT INTO messages(id,message_key,trainer_id,type,original_text,received_at,review,task_id,candidate_id) VALUES
+      (10,'fixture:10','t1','reply','synthetic private reply','2026-01-15T10:00:00Z','confirmed',1,1),
+      (11,'fixture:11','t1','reply','synthetic private preview','2026-01-15T10:01:00Z','pending',NULL,555);`);
+  } finally { db.close(); }
+  function check() {
+    const before = readFileSync(filename);
+    const result = spawnSync(process.execPath, [script, filename], { cwd: dir, env: {}, encoding: 'utf8' });
+    assert.deepEqual(readFileSync(filename), before);
+    assert.doesNotMatch(result.stdout + result.stderr, /private-reply-links|synthetic private|اسم خاص|fixture:10/u);
+    return result;
+  }
+  assert.equal(check().status, 0);
+  for (const taskId of [null, 555, 2]) {
+    const staged = new DatabaseSync(filename);
+    try {
+      staged.prepare('UPDATE messages SET task_id=? WHERE id=10').run(taskId);
+      assert.equal(staged.prepare('PRAGMA foreign_key_check').get(), undefined);
+    } finally { staged.close(); }
+    const result = check();
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /A confirmed reply is missing its task or points to a different trainer/u);
+  }
+});
+
+test('backup validation catches inconsistent excluded replies without modifying the input', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'trainer-backup-review-test-'));
+  t.after(() => rmSync(dir, { recursive: true }));
+  const filename = join(dir, 'private-review.sqlite');
+  const script = resolve(__dirname, '../scripts/check-backup.js');
+  const source = openDb(filename);
+  try {
+    source.exec(`INSERT INTO trainers(id,name) VALUES ('a','اسم تجريبي');
+      INSERT INTO tasks(id,trainer_id,title) VALUES (1,'a','عنوان تجريبي');
+      INSERT INTO messages(id,message_key,trainer_id,type,original_text,received_at,review,card_view) VALUES
+      (2,'ref:2','a','reply','synthetic private reply','2026-01-15T10:00:00Z','excluded','{}');`);
+  } finally { source.close(); }
+  const check = () => {
+    const before = readFileSync(filename);
+    const result = spawnSync(process.execPath, [script, filename], { cwd: dir, env: {}, encoding: 'utf8' });
+    assert.deepEqual(readFileSync(filename), before);
+    assert.doesNotMatch(result.stdout + result.stderr, /private-review|synthetic private|اسم تجريبي|ref:2/u);
+    return result;
+  };
+  assert.equal(check().status, 0);
+  for (const [column, bad, good] of [
+    ['type', 'note', 'reply'], ['task_id', 1, null], ['candidate_id', 1, null],
+    ['draft', '{"type":"reply","trainer_id":"a","task_id":1}', null], ['outcome', 'done', null],
+  ]) {
+    const edit = value => {
+      const db = new DatabaseSync(filename);
+      try { db.prepare(`UPDATE messages SET ${column}=? WHERE id=2`).run(value); }
+      finally { db.close(); }
+    };
+    edit(bad);
+    const failure = check();
+    assert.equal(failure.status, 1, column);
+    assert.match(failure.stderr, /An excluded review record has an invalid type, link, draft, or outcome/u);
+    edit(good);
+  }
+  assert.equal(check().status, 0);
+});

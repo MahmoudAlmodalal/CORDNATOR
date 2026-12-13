@@ -5,7 +5,444 @@ const { mkdtempSync, rmSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const ExcelJS = require('exceljs');
+const { openDb, markDirty } = require('../src/db');
 const { run } = require('../src/runtime');
+const { recordScheduledCheck, recordScheduledResult } = require('../src/schedule-status');
+const { telegramApi } = require('../nodes/TrainerTracking.node');
+
+test('an unusable Telegram message ID leaves archives and queued exports alone', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'trainer-invalid-message-'));
+  t.after(() => rmSync(dir, { recursive: true }));
+  const filename = join(dir, 'tracker.sqlite');
+  const db = openDb(filename);
+  try { markDirty(db); } finally { db.close(); }
+  const options = { filename, trainers: [], config: { chatId: 7, coordinatorId: 7 },
+    api: {
+      async card() { assert.fail('invalid message must not create a card'); },
+      async send() { assert.fail('invalid message must not receive a reply'); },
+      async upload() { assert.fail('invalid message must not trigger an upload'); },
+    },
+  };
+  const envelope = { message_id: 0, chat: { id: 7, type: 'private' }, from: { id: 7 } };
+  await run({ ...options, update: { message: { ...envelope, text: '/sync' } } });
+  await run({ ...options, update: { message: { ...envelope, text: 'يرجى إرسال التقرير', date: 1768471200,
+    forward_origin: { type: 'hidden_user' } } } });
+  const saved = openDb(filename);
+  try {
+    assert.equal(saved.prepare('SELECT count(*) AS count FROM messages').get().count, 0);
+    assert.equal(saved.prepare("SELECT value FROM settings WHERE key='export_pending'").get().value, '1');
+  } finally { saved.close(); }
+});
+
+test('reminders stay queued when Telegram acknowledges without a usable message ID', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'trainer-reminder-receipt-'));
+  t.after(() => rmSync(dir, { recursive: true }));
+  const filename = join(dir, 'tracker.sqlite');
+  const trainers = [{ id: 'a', name: 'أحمد' }];
+  const now = new Date('2025-01-06T10:00:00Z');
+  const deadline = '2025-01-06T09:00:00Z';
+  const db = openDb(filename);
+  try {
+    db.exec("INSERT INTO trainers(id,name) VALUES ('a','أحمد')");
+    db.prepare("INSERT INTO tasks(id,trainer_id,title,due_at) VALUES (1,'a','تقرير الحضور',?)").run(deadline);
+    markDirty(db);
+  } finally { db.close(); }
+  const attempts = [], uploads = [];
+  const telegram = telegramApi({ helpers: { async httpRequest({ body }) {
+    attempts.push(body.text);
+    return { statusCode: 200, body: { ok: true, result: { message_id: attempts.length === 1 ? 0 : 101 } } };
+  } } }, { accessToken: 'synthetic' }, '7');
+  const options = { filename, trainers, config: { chatId: 7, coordinatorId: 7 }, now, clock: () => now.getTime(),
+    api: { ...telegram, async upload(name) { uploads.push(name); } } };
+  const marked = () => {
+    const staged = openDb(filename);
+    try { return staged.prepare('SELECT last_reminder_for FROM tasks WHERE id=1').get().last_reminder_for; }
+    finally { staged.close(); }
+  };
+  await assert.rejects(run(options), error => error.errors?.some(failure => /missing or invalid message ID/u.test(failure.message)));
+  assert.equal(marked(), null);
+  assert.equal(uploads.length, 2, 'an invalid Telegram receipt must not block OneDrive');
+  await run(options);
+  await run(options);
+  assert.equal(attempts.length, 2);
+  assert.ok(attempts.every(text => /تقرير الحضور/u.test(text)));
+  assert.equal(marked(), deadline);
+  assert.equal(uploads.length, 2);
+});
+
+test('Telegram throttling defers scheduled reminders and cards without delaying OneDrive', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'trainer-telegram-throttle-'));
+  t.after(() => rmSync(dir, { recursive: true }));
+  const filename = join(dir, 'tracker.sqlite');
+  const now = new Date('2026-01-15T15:00:00.000Z');
+  let wall = now.getTime();
+  const calls = [], uploads = [];
+  let limited = true;
+  const telegram = telegramApi({ helpers: { async httpRequest({ url, body }) {
+    calls.push({ method: url.split('/').at(-1), text: body.text });
+    if (limited && body.text.startsWith('فات موعد')) {
+      limited = false;
+      return { statusCode: 429, body: { ok: false, parameters: { retry_after: 90 }, description: 'synthetic private response' } };
+    }
+    return { statusCode: 200, body: { ok: true, result: { message_id: 100 + calls.length } } };
+  } } }, { accessToken: 'fixture' }, '7');
+  const trainers = [{ id: 'a', name: 'أحمد' }];
+  const options = {
+    filename, now, clock: () => wall, trainers, config: { chatId: 7, coordinatorId: 7 },
+    api: { ...telegram, async upload(name) { uploads.push(name); } },
+  };
+  const db = openDb(filename);
+  try {
+    db.exec(`INSERT INTO trainers(id,name) VALUES ('a','أحمد');
+      INSERT INTO tasks(id,trainer_id,title,due_at) VALUES
+      (1,'a','التكليف الأول','2026-01-15T13:00:00.000Z'),(2,'a','التكليف الثاني','2026-01-15T14:00:00.000Z');
+      INSERT INTO messages(id,message_key,received_at,original_text,type,trainer_id,pending_view)
+      VALUES(7,'7:7','2026-01-15T12:00:00.000Z','بطاقة معلّقة','note','a','{}');`);
+  } finally { db.close(); }
+
+  await assert.rejects(run(options), error => /تعذّر إرسال بعض التذكيرات/u.test(error.message) &&
+    error.errors.some(cause => cause.message === 'Telegram sendMessage: HTTP 429' && !cause.cause));
+  assert.equal(calls.length, 2, 'the second reminder and pending card should not be sent yet');
+  assert.match(calls[0].text, /^ملخص/u);
+  assert.match(calls[1].text, /التكليف الأول/u);
+  const queued = openDb(filename);
+  try { markDirty(queued); } finally { queued.close(); }
+  wall += 89_999;
+  await run(options);
+  assert.equal(calls.length, 2);
+  assert.deepEqual(uploads, ['أرشيف الرسائل.xlsx', 'متابعة التكليفات.xlsx']);
+  wall++;
+  await run(options);
+  await run(options);
+  assert.equal(calls.length, 5);
+  assert.match(calls[2].text, /التكليف الأول/u);
+  assert.match(calls[3].text, /التكليف الثاني/u);
+  assert.match(calls[4].text, /بطاقة معلّقة/u);
+});
+
+test('a button press with two retry delays leaves background cards paused for the longer one', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'trainer-telegram-button-throttle-'));
+  t.after(() => rmSync(dir, { recursive: true }));
+  const filename = join(dir, 'tracker.sqlite');
+  const now = new Date('2026-01-15T12:00:00.000Z');
+  let wall = now.getTime();
+  const calls = [];
+  let limited = true;
+  const api = telegramApi({ helpers: { async httpRequest({ url }) {
+    const method = url.split('/').at(-1);
+    calls.push(method);
+    if (limited) return { statusCode: 429, body: {
+      ok: false, parameters: { retry_after: method === 'answerCallbackQuery' ? 90 : 30 },
+    } };
+    return { statusCode: 200, body: { ok: true, result: { message_id: 100 } } };
+  } } }, { accessToken: 'fixture' }, '7');
+  const options = { filename, now, clock: () => wall, trainers: [{ id: 'a', name: 'أحمد' }],
+    config: { chatId: 7, coordinatorId: 7 }, api };
+  const db = openDb(filename);
+  try {
+    db.exec(`INSERT INTO trainers(id,name) VALUES ('a','أحمد');
+      INSERT INTO messages(id,message_key,received_at,original_text,type,trainer_id,card_id,revision)
+      VALUES(7,'7:7','2026-01-15T11:00:00.000Z','ملاحظة تجريبية','note','a',100,1);`);
+  } finally { db.close(); }
+
+  await assert.rejects(run({ ...options, update: { callback_query: {
+    id: 'click', data: '7:1:text:0', from: { id: 7 }, message: { message_id: 100, chat: { id: 7, type: 'private' } },
+  } } }), /Telegram acknowledgement and card delivery failed/u);
+  assert.deepEqual(calls, ['answerCallbackQuery', 'editMessageText']);
+  limited = false;
+  wall += 30_000;
+  await run(options);
+  wall += 59_999;
+  await run(options);
+  assert.equal(calls.length, 2);
+  wall++;
+  await run(options);
+  await run(options);
+  assert.deepEqual(calls, ['answerCallbackQuery', 'editMessageText', 'editMessageText']);
+});
+
+test('/sync describes queued Telegram work and the retry window without doing that work', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'trainer-telegram-status-'));
+  t.after(() => rmSync(dir, { recursive: true }));
+  const filename = join(dir, 'tracker.sqlite');
+  const now = new Date('2026-01-15T12:00:00.000Z');
+  let wall = now.getTime();
+  const db = openDb(filename);
+  try {
+    db.exec(`INSERT INTO trainers(id,name) VALUES ('a','اسم داخلي');
+      INSERT INTO tasks(id,trainer_id,title,due_at,status,last_reminder_for) VALUES
+      (1,'a','مهمة سرية','2026-01-15T11:00:00.000Z','waiting',NULL),
+      (2,'a','تذكير مرسل','2026-01-15T11:00:00.000Z','waiting','2026-01-15T11:00:00.000Z'),
+      (3,'a','موعد لاحق','2026-01-15T16:00:00.000Z','waiting',NULL),
+      (4,'a','مهمة منجزة','2026-01-15T11:00:00.000Z','done',NULL);
+      INSERT INTO messages(id,message_key,received_at,original_text,type,trainer_id,pending_view)
+      VALUES(7,'7:7','2026-01-15T11:00:00.000Z','ملاحظة خاصة','note','a','{}');`);
+    db.prepare('INSERT INTO settings(key,value) VALUES(?,?)').run('scheduled_telegram_throttle',
+      JSON.stringify({ until: wall + 90_000, attempts: 1 }));
+    db.prepare('INSERT INTO settings(key,value) VALUES(?,?)').run('daily_summary', '{synthetic-corrupt-summary');
+    markDirty(db);
+  } finally { db.close(); }
+
+  const replies = [];
+  const request = message_id => run({ filename, now, clock: () => wall, trainers: [],
+    config: { chatId: 7, coordinatorId: 7 }, update: { message: {
+      message_id, chat: { id: 7, type: 'private' }, from: { id: 7 }, text: '/sync',
+    } }, api: {
+      async send(text) { replies.push(text); },
+      async card() { assert.fail('status must not deliver queued cards'); },
+      async upload() { assert.fail('status must not run exports'); },
+    },
+  });
+  await request(1);
+  assert.match(replies[0], /Telegram[^\n]*\nبطاقات بانتظار الإرسال: 1 · تذكيرات مستحقة لم تُرسل: 1/u);
+  assert.match(replies[0], /الإرسال التلقائي مؤجّل حتى نحو 2026-01-15 14:02/u);
+  assert.match(replies[0], /تعذّر تأكيد إرسال ملخّص اليوم؛ استخدم \/pending/u);
+  assert.doesNotMatch(replies[0], /اسم داخلي|مهمة سرية|ملاحظة خاصة|synthetic-corrupt-summary/u);
+  wall += 90_000;
+  await request(2);
+  assert.match(replies[1], /تذكيرات مستحقة لم تُرسل: 1/u);
+  assert.doesNotMatch(replies[1], /الإرسال التلقائي مؤجّل/u);
+});
+
+test('/sync shows an incomplete daily summary without sending or exposing its pages', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'trainer-summary-status-'));
+  t.after(() => rmSync(dir, { recursive: true }));
+  const filename = join(dir, 'tracker.sqlite');
+  const failedAt = Date.parse('2026-01-15T15:01:00Z');
+  let wall = failedAt;
+  const trainers = [{ id: 'a', name: 'مدرّب تجريبي' }];
+  const db = openDb(filename);
+  try {
+    db.exec("INSERT INTO trainers(id,name) VALUES ('a','مدرّب تجريبي')");
+    const insert = db.prepare("INSERT INTO tasks(id,trainer_id,title) VALUES (?,'a',?)");
+    for (let id = 1; id <= 3; id++) insert.run(id, 'عنوان خاص ' + id + ' ' + 'س'.repeat(3500));
+  } finally { db.close(); }
+  const sendPages = [], reports = [];
+  const options = { filename, trainers, clock: () => wall, config: { chatId: 7, coordinatorId: 7 }, api: {
+    async send(text) {
+      if (sendPages.length === 1 && wall === failedAt) throw new Error('synthetic rejection');
+      sendPages.push(text);
+    },
+  } };
+  const report = message_id => run({ ...options, update: { message: {
+    message_id, text: '/sync', chat: { id: 7, type: 'private' }, from: { id: 7 },
+  } }, api: { async send(text) { reports.push(text); } } });
+  await assert.rejects(run(options), /synthetic rejection/u);
+  assert.equal(sendPages.length, 1);
+  await report(20);
+  assert.match(reports[0], /ملخّص اليوم: الرسائل المؤكّد إرسالها 1 من أصل 3\./u);
+  assert.match(reports[0], /استخدم \/pending/u);
+  assert.doesNotMatch(reports[0], /عنوان خاص|مدرّب تجريبي|synthetic rejection/u);
+  assert.equal(sendPages.length, 1);
+
+  wall += 60_000;
+  await run(options);
+  await report(21);
+  assert.equal(sendPages.length, 3);
+  assert.deepEqual(sendPages.map(page => page.match(/عنوان خاص (\d)/u)?.[1]), ['1', '2', '3']);
+  assert.doesNotMatch(reports[1], /ملخّص اليوم/u);
+});
+
+test('/sync shows when the daily summary is due but Telegram has not started it', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'trainer-summary-not-started-'));
+  t.after(() => rmSync(dir, { recursive: true }));
+  const filename = join(dir, 'tracker.sqlite');
+  const dueAt = Date.parse('2026-07-15T14:00:00Z'); // 17:00 in Jerusalem in summer.
+  const retryAt = dueAt + 90_000;
+  let wall = dueAt - 1000;
+  const db = openDb(filename);
+  try {
+    const save = db.prepare('INSERT INTO settings(key,value) VALUES(?,?)');
+    save.run('daily_summary', JSON.stringify({ date: '2026-07-14' }));
+    save.run('scheduled_telegram_throttle', JSON.stringify({ until: retryAt, attempts: 1 }));
+  } finally { db.close(); }
+  const sent = [], reports = [];
+  const options = { filename, trainers: [], clock: () => wall, config: { chatId: 7, coordinatorId: 7 }, api: {
+    async send(text) { sent.push(text); },
+  } };
+  const report = message_id => run({ ...options, update: { message: {
+    message_id, text: '/sync', chat: { id: 7, type: 'private' }, from: { id: 7 },
+  } }, api: { async send(text) { reports.push(text); } } });
+  await report(31);
+  assert.doesNotMatch(reports[0], /ملخّص اليوم/u);
+
+  wall = dueAt;
+  await run(options);
+  await report(32);
+  assert.match(reports[1], /لم يُسجّل إرسال ملخّص اليوم بعد\./u);
+  assert.match(reports[1], /الإرسال التلقائي مؤجّل/u);
+  assert.match(reports[1], /استخدم \/pending/u);
+  assert.match(reports[1], /انتهى الفحص دون أخطاء مسجّلة/u);
+  assert.deepEqual(sent, []);
+
+  wall = retryAt;
+  await run(options);
+  await report(33);
+  await run(options);
+  assert.equal(sent.length, 1);
+  assert.match(sent[0], /ملخص التكليفات المفتوحة/u);
+  assert.doesNotMatch(reports[2], /ملخّص اليوم/u);
+});
+
+test('/sync distinguishes a recent scheduled check from a stale or missing one', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'trainer-schedule-status-'));
+  t.after(() => rmSync(dir, { recursive: true }));
+  const filename = join(dir, 'tracker.sqlite');
+  const now = new Date('2026-01-15T12:02:00.000Z');
+  let wall = now.getTime();
+  const replies = [];
+  const options = { filename, now, clock: () => wall, trainers: [], config: { chatId: 7, coordinatorId: 7 }, api: {
+    async send(text) { replies.push(text); }, async upload() { assert.fail('no changes to upload'); },
+  } };
+  const report = message_id => run({ ...options, update: { message: {
+    message_id, chat: { id: 7, type: 'private' }, from: { id: 7 }, text: '/sync',
+  } } });
+  await report(1);
+  assert.match(replies[0], /لم يُسجّل فحص مجدول بعد/u);
+  await run(options);
+  await run({ ...options, now: new Date('2026-01-15T11:59:00.000Z') });
+  await report(2);
+  assert.match(replies[1], /آخر فحص مجدول بدأ: 2026-01-15 14:02/u);
+  assert.match(replies[1], /انتهى الفحص دون أخطاء مسجّلة/u);
+  assert.doesNotMatch(replies[1], /تأخّر الفحص|13:59/u);
+  wall += 5 * 60_000 + 1;
+  await report(3);
+  assert.match(replies[2], /آخر فحص مجدول بدأ: 2026-01-15 14:02/u);
+  assert.match(replies[2], /تأخّر الفحص المجدول لأكثر من ٥ دقائق/u);
+  await assert.rejects(run({ ...options, now: new Date(wall), trainers: null }), /Expected an array of trainers/u);
+  await run(options); // A successful replay of an older check cannot hide the latest failure.
+  await report(4);
+  assert.match(replies[3], /آخر فحص مجدول بدأ: 2026-01-15 14:07/u);
+  assert.match(replies[3], /انتهى الفحص مع مشكلة؛ راجع حالة الخدمات وإعدادات n8n/u);
+  assert.match(replies[3], /لا يوجد رفع مؤكّد/u);
+  assert.doesNotMatch(replies[3], /Expected an array of trainers|انتهى الفحص دون أخطاء/u);
+  const db = openDb(filename);
+  try {
+    // Simulate a newer check interrupted after recording its start.
+    db.prepare("UPDATE settings SET value=? WHERE key='scheduled_check_started'").run(String(wall + 1000));
+  } finally { db.close(); }
+  wall += 1000;
+  await report(5);
+  assert.match(replies[4], /لم تُسجّل نتيجة لهذا الفحص/u);
+  assert.doesNotMatch(replies[4], /انتهى الفحص/u);
+  wall += 60_000;
+  await run({ ...options, now: new Date(wall) });
+  await report(6);
+  assert.match(replies[5], /آخر فحص مجدول بدأ: 2026-01-15 14:08/u);
+  assert.match(replies[5], /انتهى الفحص دون أخطاء مسجّلة/u);
+});
+
+test('/sync separates a delayed trigger from the time the check actually started', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'trainer-schedule-delay-'));
+  t.after(() => rmSync(dir, { recursive: true }));
+  const filename = join(dir, 'tracker.sqlite');
+  let wall = Date.parse('2026-01-15T12:08:00Z');
+  const scheduledAt = new Date('2026-01-15T12:00:00Z');
+  const replies = [];
+  const options = { filename, clock: () => wall, scheduledAt, trainers: [], config: { chatId: 7, coordinatorId: 7 },
+    api: { async send(text) { replies.push(text); }, async upload() { assert.fail('no changes to upload'); } } };
+  const report = message_id => run({ ...options, update: { message: {
+    message_id, chat: { id: 7, type: 'private' }, from: { id: 7 }, text: '/sync',
+  } } });
+  await run(options);
+  await report(1);
+  assert.match(replies[0], /آخر فحص مجدول بدأ: 2026-01-15 14:08/u);
+  assert.match(replies[0], /موعد التفعيل المجدول: 2026-01-15 14:00/u);
+  assert.doesNotMatch(replies[0], /تأخّر الفحص المجدول لأكثر/u);
+
+  wall += 5 * 60_000 + 1;
+  await run({ ...options, scheduledAt: new Date('2026-01-15T11:59:00Z') });
+  await report(2);
+  assert.match(replies[1], /آخر فحص مجدول بدأ: 2026-01-15 14:08/u);
+  assert.match(replies[1], /تأخّر الفحص المجدول لأكثر من ٥ دقائق/u);
+  assert.doesNotMatch(replies[1], /13:59|14:13/u);
+
+  const db = openDb(filename);
+  try { recordScheduledCheck(db, scheduledAt, wall); } finally { db.close(); }
+  await report(3);
+  assert.match(replies[2], /آخر فحص مجدول بدأ: 2026-01-15 14:13/u);
+  assert.match(replies[2], /لم تُسجّل نتيجة لهذا الفحص/u);
+  assert.doesNotMatch(replies[2], /انتهى الفحص دون أخطاء/u);
+});
+
+test('/sync reports when the current check ended and rejects a superseded result for the same trigger', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'trainer-schedule-finished-'));
+  t.after(() => rmSync(dir, { recursive: true }));
+  const filename = join(dir, 'tracker.sqlite');
+  const scheduledAt = new Date('2026-01-15T12:00:00Z');
+  let wall = Date.parse('2026-01-15T12:01:00Z');
+  const replies = [];
+  const db = openDb(filename);
+  try { markDirty(db); } finally { db.close(); }
+  const options = { filename, clock: () => wall, scheduledAt, trainers: [], config: { chatId: 7, coordinatorId: 7 }, api: {
+    async send(text) { replies.push(text); },
+    async upload(name) { if (name.startsWith('متابعة')) { wall += 2 * 60_000; throw Error('private provider fixture'); } },
+  } };
+  const report = message_id => run({ ...options, update: { message: {
+    message_id, chat: { id: 7, type: 'private' }, from: { id: 7 }, text: '/sync',
+  } } });
+  await assert.rejects(run(options), /private provider fixture/u);
+  await report(1);
+  assert.match(replies[0], /آخر فحص مجدول بدأ: 2026-01-15 14:01/u);
+  assert.match(replies[0], /انتهى الفحص مع مشكلة/u);
+  assert.match(replies[0], /وقت انتهاء الفحص: 2026-01-15 14:03/u);
+  assert.doesNotMatch(replies[0], /private provider fixture/u);
+
+  // Simulate a retry starting while the previous attempt's result is late.
+  const local = openDb(filename);
+  let current;
+  try {
+    const stale = recordScheduledCheck(local, scheduledAt, wall);
+    wall += 60_000;
+    current = recordScheduledCheck(local, scheduledAt, wall);
+    recordScheduledResult(local, stale, true, wall);
+  } finally { local.close(); }
+  await report(2);
+  assert.match(replies[1], /آخر فحص مجدول بدأ: 2026-01-15 14:04/u);
+  assert.match(replies[1], /لم تُسجّل نتيجة لهذا الفحص/u);
+  assert.doesNotMatch(replies[1], /وقت انتهاء الفحص/u);
+
+  const completed = openDb(filename);
+  try { recordScheduledResult(completed, current, true, wall + 60_000); }
+  finally { completed.close(); }
+  await report(3);
+  assert.doesNotMatch(replies[2], /وقت انتهاء الفحص/u, 'a future end time is not displayed');
+});
+
+test('future schedule timestamps cannot hide subsequent checks or suppress stale detection', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'trainer-future-schedule-'));
+  t.after(() => rmSync(dir, { recursive: true }));
+  const filename = join(dir, 'tracker.sqlite');
+  const future = new Date('2099-01-15T12:01:00Z');
+  const db = openDb(filename);
+  try {
+    const save = db.prepare('INSERT INTO settings(key,value) VALUES(?,?)');
+    save.run('scheduled_check_started', String(future.getTime()));
+    save.run('scheduled_check_result', `${future.getTime()}:ok`);
+  } finally { db.close(); }
+  let wall = Date.parse('2026-01-15T12:00:00Z');
+  const replies = [];
+  const options = { filename, clock: () => wall, trainers: [], config: { chatId: 7, coordinatorId: 7 }, api: {
+    async send(text) { replies.push(text); }, async upload() { assert.fail('no changes to upload'); },
+  } };
+  const report = message_id => run({ ...options, update: { message: {
+    message_id, chat: { id: 7, type: 'private' }, from: { id: 7 }, text: '/sync',
+  } } });
+  await report(1);
+  assert.match(replies[0], /لم يُسجّل فحص مجدول بعد/u);
+  assert.doesNotMatch(replies[0], /2099|انتهى الفحص/u);
+  await run({ ...options, scheduledAt: future });
+  await report(2);
+  assert.match(replies[1], /آخر فحص مجدول بدأ: 2026-01-15 14:00/u);
+  assert.match(replies[1], /انتهى الفحص دون أخطاء مسجّلة/u);
+  wall += 6 * 60_000;
+  await report(3);
+  assert.match(replies[2], /تأخّر الفحص المجدول/u);
+  await run(options);
+  await report(4);
+  assert.match(replies[3], /آخر فحص مجدول بدأ: 2026-01-15 14:06/u);
+  assert.doesNotMatch(replies[3], /تأخّر الفحص/u);
+});
 
 test('a moved completion reopens the original task across restarts and a failed OneDrive upload', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'trainer-runtime-'));
@@ -64,7 +501,7 @@ test('a moved completion reopens the original task across restarts and a failed 
   await assert.rejects(deliver(move), /offline/);
   offline = false;
   await run({ ...options, now: new Date('2025-01-08T15:00Z') });
-  assert.ok(notifications.some(text => text.includes('حان موعد') && text.includes('الحضور')));
+  assert.ok(notifications.some(text => text.includes('فات موعد') && text.includes('الحضور')));
   assert.ok(notifications.some(text => text.includes('ملخص') && text.includes('الحضور') && !text.includes('الموازنة')));
   await deliver(move);
   tracking = await rows('متابعة التكليفات');
@@ -92,4 +529,203 @@ test('a failed card delivery is retried by the next minute tick', async t => {
   await run({ ...options, api });
   assert.equal(sent.length, 1);
   assert.match(sent[0], /ملاحظة/);
+});
+
+test('/sync shows which OneDrive file is pending and when both uploads were confirmed', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'trainer-export-status-'));
+  t.after(() => rmSync(dir, { recursive: true }));
+  const messages = [];
+  const uploads = [];
+  let offline = true;
+  let wall = Date.parse('2025-01-06T10:00Z');
+  const options = {
+    filename: join(dir, 'tracker.sqlite'), trainers: [], config: { chatId: 7, coordinatorId: 7 },
+    now: new Date('2025-01-06T10:00Z'),
+    clock: () => wall,
+    api: {
+      async send(text) { messages.push(text); },
+      async card(id) { return id ?? 101; },
+      async upload(name) {
+        uploads.push(name);
+        if (offline && name.startsWith('متابعة')) throw Error('hidden provider failure');
+        if (name.startsWith('متابعة')) wall += 60_000;
+      },
+    },
+  };
+  const update = message => run({ ...options, update: { message: {
+    chat: { type: 'private', id: 7 }, from: { id: 7 }, ...message,
+  } } });
+  await update({ message_id: 1, text: '/sync' });
+  assert.match(messages[0], /OneDrive[^\n]*\nلا يوجد رفع مؤكّد للملفّين بعد/u);
+
+  await assert.rejects(update({ message_id: 2, text: 'ملاحظة', date: 1736157600,
+    forward_origin: { type: 'hidden_user', sender_user_name: 'مدرب تجريبي' } }), /hidden provider failure/);
+  await update({ message_id: 3, text: '/sync' });
+  assert.match(messages[1], /رُفع الأرشيف؛ ملف المتابعة بانتظار الرفع/u);
+  assert.doesNotMatch(messages[1], /hidden provider failure/u);
+  assert.equal(uploads.length, 2);
+
+  offline = false;
+  wall += 3 * 60_000;
+  await run({ ...options, now: new Date('2025-01-06T09:59Z') });
+  await update({ message_id: 4, text: '/sync' });
+  assert.match(messages[2], /آخر رفع مؤكّد للملفّين: 2025-01-06 12:04/u);
+  assert.doesNotMatch(messages[2], /بانتظار الرفع/u);
+  assert.deepEqual(uploads, ['أرشيف الرسائل.xlsx', 'متابعة التكليفات.xlsx', 'متابعة التكليفات.xlsx']);
+});
+
+test('/sync does not report impossible or future saved timestamps as confirmed provider success', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'trainer-provider-status-dates-'));
+  t.after(() => rmSync(dir, { recursive: true }));
+  const filename = join(dir, 'tracker.sqlite');
+  const wall = Date.parse('2026-03-03T10:00:00Z');
+  const messages = [];
+  const options = { filename, config: { chatId: 7, coordinatorId: 7 }, clock: () => wall,
+    trainers: [{ id: 'a', name: 'مدرّب تجريبي', google_sheets: { '2026-03': 'fake-sheet-march' } }], api: {
+      async send(text) { messages.push(text); },
+      async upload() { assert.fail('reading status must not upload'); },
+      sheets: { async read() { assert.fail('reading status must not contact Google'); } },
+    } };
+  const report = message_id => run({ ...options, update: { message: {
+    message_id, text: '/sync', from: { id: 7 }, chat: { id: 7, type: 'private' },
+  } } });
+  const save = (drive, sheets) => {
+    const db = openDb(filename);
+    try {
+      const put = db.prepare('INSERT OR REPLACE INTO settings(key,value) VALUES (?,?)');
+      put.run('export_last_success', drive);
+      put.run('google_sheets_status:fake-sheet-march', JSON.stringify({ lastSuccess: sheets }));
+    } finally { db.close(); }
+  };
+  for (const [index, bad] of ['2026-02-30T08:00:00.000Z', '2026-03-04T08:00:00.000Z'].entries()) {
+    save(bad, bad);
+    await report(index + 1);
+    assert.match(messages[index], /وقت آخر رفع محفوظ غير صالح/u);
+    assert.match(messages[index], /حالة المزامنة المحفوظة غير قابلة للقراءة/u);
+    assert.doesNotMatch(messages[index], /آخر (?:رفع|نجاح) مؤكّد:|2026-03-0[24]|fake-sheet-march/u);
+  }
+  save('2026-03-03T10:00:00Z', '2026-03-03T10:00:00.000Z');
+  await report(3);
+  assert.match(messages[2], /آخر رفع مؤكّد للملفّين: 2026-03-03 12:00/u);
+  assert.match(messages[2], /آخر نجاح مؤكّد: 2026-03-03 12:00/u);
+});
+
+test('previewing or cancelling a trainer correction does not upload unchanged workbooks', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'trainer-preview-'));
+  t.after(() => rmSync(dir, { recursive: true }));
+  const uploads = [];
+  let card;
+  const options = {
+    filename: join(dir, 'tracker.sqlite'), now: new Date('2025-01-06T10:00Z'), config: { chatId: 7, coordinatorId: 7 },
+    trainers: [{ id: 'a', name: 'أحمد', telegram_id: '22' }, { id: 'b', name: 'سامي', alias: 'سامي' }],
+    api: {
+      async card(id, view) { card = view; return id ?? 101; },
+      async answer() {},
+      async upload(name) { uploads.push(name); },
+    },
+  };
+  const chat = { type: 'private', id: 7 };
+  const from = { id: 7 };
+  const deliver = update => run({ ...options, update });
+  const click = label => {
+    const button = card.reply_markup.inline_keyboard.flat().find(item => item.text.includes(label));
+    assert.ok(button, label);
+    return deliver({ callback_query: { id: 'click', from, data: button.callback_data, message: { chat, message_id: 101 } } });
+  };
+  await deliver({ message: { from, chat, message_id: 1, text: 'يرجى إرسال التقرير', date: 1736157600,
+    forward_origin: { type: 'user', sender_user: { id: 22 }, date: 1736157600 } } });
+  assert.equal(uploads.length, 2);
+  await click('تعديل المدرب');
+  await click('سامي');
+  assert.match(card.text, /راجِع التعديل/u);
+  assert.equal(uploads.length, 2);
+  await click('إلغاء');
+  assert.match(card.text, /أحمد/u);
+  assert.equal(uploads.length, 2);
+
+  await deliver({ message: { from, chat, message_id: 2, text: '#سامي', reply_to_message: { message_id: 101 } } });
+  assert.equal(uploads.length, 2);
+  await click('تأكيد التعديل');
+  assert.match(card.text, /سامي/u);
+  assert.deepEqual(uploads.slice(2), ['أرشيف الرسائل.xlsx', 'متابعة التكليفات.xlsx']);
+});
+
+test('replaying a lookup after an interrupted card edit links once without invalidating its buttons', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'trainer-lookup-'));
+  t.after(() => rmSync(dir, { recursive: true }));
+  const requests = [];
+  const uploads = [];
+  let offline = false;
+  const api = telegramApi({ helpers: { async httpRequest({ url, body }) {
+    const method = url.split('/').at(-1);
+    requests.push({ method, body });
+    if (offline) throw Error('connection reset');
+    return { statusCode: 200, body: { ok: true, result: { message_id: 101 } } };
+  } } }, { accessToken: 'fixture' }, '7');
+  const options = {
+    filename: join(dir, 'tracker.sqlite'), config: { chatId: 7, coordinatorId: 7 },
+    trainers: [{ id: 'a', name: 'أحمد', telegram_id: '22' }],
+    api: { ...api, async upload(name) { uploads.push(name); } },
+    now: new Date('2025-01-06T10:00Z'),
+  };
+  const chat = { id: 7, type: 'private' };
+  const from = { id: 7 };
+  const deliver = message => run({ ...options, update: { message: { chat, from, ...message } } });
+  await deliver({ message_id: 1, text: 'يرجى إرسال الحضور', date: 1736157600,
+    forward_origin: { type: 'user', sender_user: { id: 22 }, date: 1736157600 } });
+  const original = requests[0].body;
+  assert.equal(uploads.length, 2);
+
+  const lookup = { message_id: 2, text: '/task ١' };
+  offline = true;
+  await assert.rejects(deliver(lookup), /editMessageText: connection failed/);
+  assert.deepEqual(requests.map(r => r.method), ['sendMessage', 'editMessageText']);
+  offline = false;
+  await deliver(lookup);
+  await run(options);
+  await deliver(lookup);
+  assert.deepEqual(requests.map(r => r.method), ['sendMessage', 'editMessageText', 'editMessageText', 'sendMessage']);
+  assert.deepEqual(requests[2].body.reply_markup, original.reply_markup);
+  assert.deepEqual(requests[3].body, {
+    chat_id: '7', text: 'بطاقة التكليف #1', reply_parameters: { message_id: 101, allow_sending_without_reply: true },
+  });
+  assert.equal(uploads.length, 2, 'looking up a card does not rewrite either workbook');
+});
+
+test('/task retries a rejected pointer but not one with an uncertain outcome', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'trainer-lookup-pointer-'));
+  t.after(() => rmSync(dir, { recursive: true }));
+  const filename = join(dir, 'tracker.sqlite');
+  const db = openDb(filename);
+  try {
+    db.exec(`INSERT INTO trainers(id,name) VALUES ('a','أحمد');
+      INSERT INTO tasks(id,trainer_id,title) VALUES(1,'a','الحضور');
+      INSERT INTO messages(id,message_key,received_at,original_text,type,trainer_id,task_id,card_id,revision)
+      VALUES(1,'fixture:1','2026-01-15T10:00:00Z','أرسل الحضور','request','a',1,101,1);`);
+  } finally { db.close(); }
+  let failure = 'limited';
+  const pointers = [];
+  const api = telegramApi({ helpers: { async httpRequest({ url, body }) {
+    if (url.endsWith('/sendMessage')) {
+      pointers.push(body);
+      if (failure === 'limited') return { statusCode: 429, body: { ok: false, parameters: { retry_after: 30 } } };
+      if (failure === 'uncertain') throw Error('synthetic reset after send');
+    }
+    return { statusCode: 200, body: { ok: true, result: { message_id: 101 } } };
+  } } }, { accessToken: 'fixture' }, '7');
+  const deliver = message_id => run({ filename, config: { chatId: 7, coordinatorId: 7 }, trainers: [], api,
+    update: { message: { message_id, chat: { id: 7, type: 'private' }, from: { id: 7 }, text: '/task ١' } },
+  });
+  await assert.rejects(deliver(8), /Telegram sendMessage: HTTP 429/u);
+  failure = null;
+  await deliver(8);
+  await deliver(8);
+  assert.equal(pointers.length, 2);
+  assert.deepEqual(pointers[1].reply_parameters, { message_id: 101, allow_sending_without_reply: true });
+
+  failure = 'uncertain';
+  await assert.rejects(deliver(9), /Telegram sendMessage: connection failed/u);
+  failure = null;
+  await deliver(9);
+  assert.equal(pointers.length, 3);
 });

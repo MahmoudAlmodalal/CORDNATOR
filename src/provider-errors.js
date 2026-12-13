@@ -1,0 +1,36 @@
+'use strict';
+
+function retryDate(value) {
+  // Accept the current HTTP date format, not Date.parse's loose guesses.
+  if (value.length !== 29 || !value.endsWith(' GMT')) return null;
+  const timestamp = Date.parse(value);
+  return Number.isFinite(timestamp) && new Date(timestamp).toUTCString() === value ? timestamp : null;
+}
+
+const httpErrorStatus = value => (typeof value === 'string' || typeof value === 'number') &&
+  /^[45]\d\d$/u.test(String(value)) ? Number(value) : null;
+
+class ProviderRequestError extends Error {
+  constructor(action, responseStatus, retryAfter = null) {
+    const status = httpErrorStatus(responseStatus);
+    super(`${action}: ${status ? `HTTP ${status}` : 'request failed'}`);
+    this.status = status;
+    const supplied = typeof retryAfter === 'string' || typeof retryAfter === 'number' ? String(retryAfter).trim() : '';
+    const delay = /^\d{1,10}$/u.test(supplied) ? Number(supplied) : NaN;
+    const retryable = status === 429 || status === 503;
+    this.retryAfterSeconds = retryable && delay <= 0x7fffffff ? delay : null;
+    this.retryAfterAt = retryable ? retryDate(supplied) : null;
+  }
+}
+
+const isRateLimit = error => error instanceof ProviderRequestError && error.status === 429;
+
+class MissingUploadConfirmationError extends Error {
+  constructor() { super('OneDrive upload: missing or invalid confirmation'); }
+}
+
+class MissingSheetsConfirmationError extends Error {
+  constructor() { super('Google Sheets write: missing or invalid confirmation'); }
+}
+
+module.exports = { ProviderRequestError, MissingUploadConfirmationError, MissingSheetsConfirmationError, isRateLimit, httpErrorStatus };

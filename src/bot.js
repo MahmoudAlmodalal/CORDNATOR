@@ -2,18 +2,39 @@
 const { archive, authorized } = require('./archive');
 const { trainerChoices, identify } = require('./trainers');
 const { classify, ensureTask } = require('./assignments');
-const { parseDue, clarifyDue, startDue, enterDueTime } = require('./dates');
+const { parseDue, clarifyDue, startDue, enterDueTime, changeDueDay, readDueDraft } = require('./dates');
 const { renderCard } = require('./cards');
-const { confirmReply, prepareReply } = require('./replies');
-const { stageCorrection, commitCorrection } = require('./corrections');
-const { transaction } = require('./db');
-const { markDirty } = require('./exports');
+const { confirmReply, prepareReply, awaitingReview, excludedFromReview } = require('./replies');
+const { stageCorrection, commitCorrection, readCorrectionDraft } = require('./corrections');
+const { transaction, markDirty } = require('./db');
+const { isRateLimit } = require('./provider-errors');
+const { sqlCalendarInstant, sqlDeadline, instantMillis } = require('./sql-timestamps');
 
-const byId = (db, id) => db.prepare('SELECT * FROM messages WHERE id=?').get(id);
+const byId = (db, id) => db.prepare(`SELECT *, ${sqlCalendarInstant('original_at')} AS original_instant
+  FROM messages WHERE id=?`).get(id);
+
+function readCardView(raw) {
+  // An unreadable menu/page can be reset. The task and edit drafts are
+  // separate records and must not be reset with the display state.
+  if (raw) {
+    try {
+      const view = JSON.parse(raw);
+      if (view && typeof view === 'object' && !Array.isArray(view)) return view;
+    } catch { /* Rebuild the default view below. */ }
+  }
+  return {};
+}
 
 function saveDue(db, taskId, result) {
-  db.prepare('UPDATE tasks SET due_at=?, due_draft=? WHERE id=?').run(result.dueAt,
-    result.draft ? JSON.stringify(result.draft) : null, taskId);
+  if (result.draft) {
+    db.prepare('UPDATE tasks SET due_draft=? WHERE id=?').run(JSON.stringify(result.draft), taskId);
+  } else {
+    // Re-adding an explicitly removed deadline also re-arms reminders for
+    // records cleared before the reminder marker was reset on removal.
+    db.prepare(`UPDATE tasks SET due_at=?, due_draft=NULL, due_cleared=0,
+      last_reminder_for=CASE WHEN due_cleared=1 THEN NULL ELSE last_reminder_for END
+      WHERE id=?`).run(result.dueAt, taskId);
+  }
 }
 
 function resolve(db, m) {
@@ -21,24 +42,41 @@ function resolve(db, m) {
   if (m.type === 'note') db.prepare("UPDATE messages SET review=? WHERE id=?").run(m.trainer_id ? 'recorded' : 'pending', m.id);
   if (m.type === 'request' && m.trainer_id) {
     ensureTask(db, m);
-    const task = db.prepare('SELECT * FROM tasks WHERE id=?').get(m.id);
-    if (!task.due_at && !task.due_draft) saveDue(db, m.id, parseDue(m.original_text, m.original_at || m.received_at));
+    const task = db.prepare(`SELECT t.due_at,t.due_draft,t.due_cleared,
+      COALESCE(${sqlCalendarInstant('m.original_at')}, ${sqlCalendarInstant('m.received_at')}) AS anchor_instant
+      FROM tasks t JOIN messages m ON m.id=t.id WHERE t.id=?`).get(m.id);
+    if (!task.due_at && !task.due_draft && !task.due_cleared && task.anchor_instant != null) {
+      const anchor = new Date(instantMillis(task.anchor_instant)).toISOString();
+      saveDue(db, m.id, parseDue(m.original_text, anchor));
+    }
   }
 }
 
 function change(db, m, field, value) {
   if (m.draft || m.task_id != null || (m.type === 'reply' && m.candidate_id != null)) {
     stageCorrection(db, m.id, { [field]: value });
-  } else {
-    const column = field === 'type' ? 'type' : 'trainer_id';
-    db.prepare(`UPDATE messages SET ${column}=? WHERE id=?`).run(value, m.id);
-    resolve(db, byId(db, m.id));
+    return;
   }
+  const column = field === 'type' ? 'type' : 'trainer_id';
+  if (m[column] === value) return;
+  db.prepare(`UPDATE messages SET ${column}=? WHERE id=?`).run(value, m.id);
+  resolve(db, byId(db, m.id));
+  markDirty(db);
 }
 
 function act(db, m, action, value, now) {
-  const view = m.card_view ? JSON.parse(m.card_view) : {};
+  const view = readCardView(m.card_view);
+  const canEditDue = m.type === 'request' && m.task_id === m.id && !m.draft;
   if (action === 'text') return { ...view, textPage: Number(value) || 0 };
+  if (m.type === 'reply' && m.review === 'excluded') {
+    if (action === 'restoreReview' && db.prepare(`UPDATE messages SET review='pending'
+        WHERE id=? AND ${excludedFromReview('')}`).run(m.id).changes) {
+      prepareReply(db, m);
+      markDirty(db);
+    }
+    return {};
+  }
+  if (m.draft != null && !readCorrectionDraft(m.draft) && action !== 'cancel') return {};
   if (action === 'trainersPage' || action === 'tasksPage') return { ...view, page: Number(value) || 0 };
   if (['trainers', 'tasks', 'types'].includes(action)) return { menu: action, page: Number(value) || 0 };
   switch (action) {
@@ -51,35 +89,110 @@ function act(db, m, action, value, now) {
     case 'target':
       stageCorrection(db, m.id, { task_id: Number(value) });
       break;
-    case 'apply':
-      if (m.draft) resolve(db, commitCorrection(db, m.id));
+    case 'apply': {
+      const corrected = m.draft && commitCorrection(db, m.id);
+      if (corrected && !corrected.draft) {
+        resolve(db, corrected);
+        markDirty(db);
+      }
       break;
+    }
     case 'cancel':
       db.prepare('UPDATE messages SET draft=NULL WHERE id=?').run(m.id);
       break;
-    case 'confirm':
-      if (!m.draft && m.review !== 'confirmed' && m.candidate_id === Number(value)) confirmReply(db, m.id, Number(value));
+    case 'excludeReview':
+      if (db.prepare(`UPDATE messages SET review='excluded',candidate_id=NULL,outcome=NULL
+          WHERE id=? AND type='reply' AND review='pending' AND task_id IS NULL AND draft IS NULL`).run(m.id).changes) markDirty(db);
       break;
-    case 'startDue':
-      if (m.type === 'request' && m.task_id === m.id && !m.draft) {
-        const task = db.prepare('SELECT due_at,due_draft FROM tasks WHERE id=?').get(m.id);
-        if (task && !task.due_at && !task.due_draft) saveDue(db, m.id, startDue(now.toISOString()));
+    case 'confirm':
+      if (!m.draft && m.review === 'pending' && m.candidate_id === Number(value) && confirmReply(db, m.id, Number(value))) {
+        markDirty(db);
       }
       break;
+    case 'startDue':
+      if (canEditDue) {
+        const task = db.prepare(`SELECT ${sqlDeadline('due_at')} AS due_instant,due_draft FROM tasks WHERE id=?`).get(m.id);
+        if (task && !readDueDraft(task.due_draft)) {
+          const anchor = task.due_instant == null ? now.toISOString() : new Date(instantMillis(task.due_instant)).toISOString();
+          saveDue(db, m.id, startDue(anchor));
+        }
+      }
+      return {};
+    case 'cancelDue':
+      if (canEditDue) db.prepare('UPDATE tasks SET due_draft=NULL WHERE id=?').run(m.id);
+      return {};
+    case 'skipDue':
+      if (canEditDue) db.prepare(`UPDATE tasks SET due_draft=NULL, due_cleared=1
+        WHERE id=? AND due_at IS NULL AND due_draft IS NOT NULL`).run(m.id);
+      return {};
+    case 'clearDue': {
+      const task = canEditDue ? db.prepare('SELECT due_at,due_draft FROM tasks WHERE id=?').get(m.id) : null;
+      return task?.due_at && !task.due_draft ? { menu: 'clearDue' } : {};
+    }
+    case 'confirmClearDue':
+      if (canEditDue && view.menu === 'clearDue') {
+        const cleared = db.prepare(`UPDATE tasks SET due_at=NULL,due_cleared=1,last_reminder_for=NULL
+          WHERE id=? AND due_at IS NOT NULL AND due_draft IS NULL`).run(m.id);
+        if (cleared.changes) markDirty(db);
+      }
+      return {};
+    case 'changeDueDay':
     case 'due': {
-      const task = db.prepare('SELECT due_draft FROM tasks WHERE id=?').get(m.id);
-      if (m.type === 'request' && !m.draft && task?.due_draft) saveDue(db, m.id, clarifyDue(JSON.parse(task.due_draft), value));
-      break;
+      const task = canEditDue ? db.prepare('SELECT due_at,due_draft FROM tasks WHERE id=?').get(m.id) : null;
+      const dueDraft = readDueDraft(task?.due_draft);
+      if (dueDraft) {
+        const result = action === 'changeDueDay' ? changeDueDay(dueDraft) : clarifyDue(dueDraft, value);
+        saveDue(db, m.id, result);
+        if (result.dueAt && result.dueAt !== task.due_at) markDirty(db);
+      }
+      return {};
     }
     default: return {};
   }
-  markDirty(db);
   return {};
 }
 
 function queueCard(db, id, view = {}) {
   db.prepare('UPDATE messages SET revision=revision+1, pending_view=? WHERE id=?').run(JSON.stringify(view), id);
   return id;
+}
+
+async function showCard(db, api, message, { kind, id }) {
+  const review = kind === 'review';
+  const key = `${kind}_lookup:${message.chat.id}:${message.message_id}`;
+  const markHandled = db.prepare("INSERT OR IGNORE INTO settings(key,value) VALUES(?,'1')");
+  const result = transaction(db, () => {
+    if (db.prepare('SELECT 1 FROM settings WHERE key=?').get(key)) return;
+    if (!Number.isSafeInteger(id) || id <= 0) return {
+      notice: review ? 'استخدم الأمر مع رقم الردّ، مثل /review 42.' : 'استخدم الأمر مع رقم التكليف، مثل /task 42.',
+    };
+    const row = db.prepare(review ? `SELECT m.id, m.card_id FROM messages m WHERE m.id=?
+      AND ((${awaitingReview()}) OR (${excludedFromReview()}))`
+      : `SELECT m.id, m.card_id
+      FROM tasks t JOIN messages m ON m.id=t.id AND m.type='request' AND m.task_id=t.id
+      WHERE t.id=?`).get(id);
+    if (!row) return { notice: review ? 'لم أجد ردًّا بهذا الرقم بانتظار المراجعة.' : 'لم أجد تكليفًا بهذا الرقم.' };
+    // A lookup does not change the card, so its displayed buttons stay valid
+    // even if Telegram is temporarily unreachable.
+    db.prepare("UPDATE messages SET pending_view=COALESCE(pending_view, card_view, '{}') WHERE id=?").run(row.id);
+    return { row };
+  });
+  if (!result) return;
+  const { row, notice } = result;
+  const cardId = row && await deliverCard(db, api, row.id);
+  // Retry the edit if it failed, but do not replay a one-off notice if its
+  // send may already have reached Telegram before a connection error.
+  if (!markHandled.run(key).changes) return;
+  try {
+    if (notice) await api.send(notice);
+    else if (cardId != null && cardId === row.card_id) {
+      await api.send(`بطاقة ${review ? 'الردّ' : 'التكليف'} #${row.id}`, cardId);
+    }
+  } catch (error) {
+    // A rate-limit response explicitly rejected this send; a timeout didn't.
+    if (isRateLimit(error)) db.prepare('DELETE FROM settings WHERE key=?').run(key);
+    throw error;
+  }
 }
 
 function route(db, update, config, now) {
@@ -93,12 +206,15 @@ function route(db, update, config, now) {
   const message = update.message;
   if (!message.forward_origin && typeof message.text === 'string' && message.reply_to_message) {
     const m = db.prepare('SELECT * FROM messages WHERE card_id=?').get(message.reply_to_message.message_id);
-    if (!m) return;
+    if (!m || m.review === 'excluded' || (m.draft != null && !readCorrectionDraft(m.draft))) return;
     const hashtag = /^#\S/u.test(message.text);
     let due;
-    if (!hashtag && m.type === 'request' && !m.draft) {
-      const task = db.prepare('SELECT due_draft FROM tasks WHERE id=?').get(m.id);
-      if (task?.due_draft) due = enterDueTime(JSON.parse(task.due_draft), message.text);
+    let existingDue;
+    if (!hashtag && m.type === 'request' && m.task_id === m.id && !m.draft) {
+      const task = db.prepare('SELECT due_at,due_draft FROM tasks WHERE id=?').get(m.id);
+      existingDue = task?.due_at;
+      const dueDraft = readDueDraft(task?.due_draft);
+      if (dueDraft) due = enterDueTime(dueDraft, message.text);
     }
     if (!due && !hashtag) return;
     const prefix = hashtag ? 'hashtag:' : 'card_reply:';
@@ -107,13 +223,12 @@ function route(db, update, config, now) {
     if (!applied.changes) return;
     if (due) {
       saveDue(db, m.id, due);
-      markDirty(db);
+      if (due.dueAt && due.dueAt !== existingDue) markDirty(db);
       return queueCard(db, m.id);
     }
     const matches = trainerChoices(db, message.text);
     if (matches.length !== 1) return queueCard(db, m.id, { menu: 'trainers', alias: message.text });
     change(db, m, 'trainer_id', matches[0].id);
-    markDirty(db);
     return queueCard(db, m.id);
   }
   const m = archive(db, message);
@@ -129,18 +244,41 @@ function route(db, update, config, now) {
 async function deliverCard(db, api, id) {
   const m = byId(db, id);
   if (m.pending_view == null) return;
-  const card = renderCard(db, m, JSON.parse(m.pending_view));
+  const view = readCardView(m.pending_view);
+  const card = renderCard(db, m, view);
   const cardId = await api.card(m.card_id, card);
-  db.prepare('UPDATE messages SET card_id=?, card_view=pending_view, pending_view=NULL WHERE id=? AND revision=?')
-    .run(cardId, id, m.revision);
+  db.prepare('UPDATE messages SET card_id=?, card_view=?, pending_view=NULL WHERE id=? AND revision=?')
+    .run(cardId, JSON.stringify(view), id, m.revision);
+  return cardId;
+}
+
+function cardLookupInput(message) {
+  const input = Number.isSafeInteger(message?.message_id) && !message.forward_origin && typeof message.text === 'string'
+    ? message.text.trim() : '';
+  const kind = input.match(/^\/(task|review)(?:\s|$)/u)?.[1];
+  if (!kind) return null;
+  const normalized = input.replace(/[٠-٩۰-۹]/gu, digit => String(digit.charCodeAt(0) & 15));
+  return { kind, id: Number(normalized.match(/^\/(?:task|review)\s+#?(\d+)$/u)?.[1]) };
 }
 
 async function handleUpdate(db, update, config, api, now = new Date()) {
   if (!authorized(update, config)) return false;
+  const input = cardLookupInput(update.message);
+  if (input) {
+    await showCard(db, api, update.message, input);
+    return true;
+  }
   const id = transaction(db, () => route(db, update, config, now));
-  if (update.callback_query) await api.answer(update.callback_query.id);
-  if (id != null) await deliverCard(db, api, id);
+  // Acknowledging the button press and displaying the committed state are
+  // independent. A timeout from one Telegram request must not block the other.
+  const requests = [];
+  if (update.callback_query) requests.push(api.answer(update.callback_query.id));
+  if (id != null) requests.push(deliverCard(db, api, id));
+  const results = await Promise.allSettled(requests);
+  const errors = results.flatMap(result => result.status === 'rejected' ? [result.reason] : []);
+  if (errors.length === 1) throw errors[0];
+  if (errors.length) throw new AggregateError(errors, 'Telegram acknowledgement and card delivery failed');
   return true;
 }
 
-module.exports = { handleUpdate, deliverCard };
+module.exports = { handleUpdate, deliverCard, cardLookupInput };

@@ -1,0 +1,1261 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { mkdtempSync, rmSync } = require('node:fs');
+const { tmpdir } = require('node:os');
+const { join } = require('node:path');
+const { openDb, loadTrainers, markDirty } = require('../src/db');
+const { handleUpdate } = require('../src/bot');
+const { classify } = require('../src/assignments');
+const { confirmReply } = require('../src/replies');
+const { run } = require('../src/runtime');
+const { ProviderRequestError } = require('../src/provider-errors');
+const { sheetTargets, syncTrainerSheets, sheetSyncStatus } = require('../src/trainer-sheets');
+const { sheetRecordsByMonth } = require('../src/trainer-sheet-data');
+const { sendSyncReport } = require('../src/sync-report');
+const { googleSheetsApi } = require('../nodes/TrainerTracking.node');
+
+const criteria = [
+  'الالتزام بالخطة ومواعيد تسليم المحاضرات', 'التعديل على ملاحظات الفيديو', 'جودة الشرح',
+  'جودة التلاخيص', 'خطة الأسبوع من خطة النشر', 'متابعة الأفكار الإبداعية',
+  ...['مشرف الإنتاجية', 'مشرف ضبط الجودة', 'مشرف التسويق الأكاديمي والنمو']
+    .map(name => `الالتزام بالتوجيهات والسلوك المهني مع ${name}`),
+];
+
+test('monthly plans compare deadlines and confirmed completion by instant, not timestamp text', t => {
+  const db = openDb();
+  t.after(() => db.close());
+  loadTrainers(db, [{ id: 'a', name: 'أحمد' }]);
+  const taskMessage = db.prepare(`INSERT INTO messages(id,message_key,received_at,original_text,type,trainer_id)
+    VALUES(?,?,'2026-01-15T08:00:00Z','أرسل التقرير','request','a')`);
+  const task = db.prepare('INSERT INTO tasks(id,trainer_id,title,due_at,status) VALUES(?,\'a\',?,?,?)');
+  for (const [id, deadline, status] of [
+    [1, '2026-01-15T12:00:00.000Z', 'done'], [2, '2026-01-15T12:00:00.000Z', 'done'],
+    [3, '2026-01-15T12:00:00.000Z', 'done'], [4, '2026-01-15T09:00:00-03:00', 'waiting'],
+    [5, '2026-01-15T14:00:00+03:00', 'following'], [6, '2026-01-15T12:00:00.000Z', 'done'],
+  ]) {
+    taskMessage.run(id, `task:${id}`);
+    task.run(id, `تقرير ${id}`, deadline, status);
+  }
+  const reply = db.prepare(`INSERT INTO messages(message_key,received_at,original_at,original_text,type,trainer_id,review,outcome,task_id)
+    VALUES(?,?,?,'تم الإرسال','reply','a','confirmed','done',?)`);
+  reply.run('reply:1', '2026-01-15T15:00:00Z', '2026-01-15T14:00:00+02:00', 1);
+  reply.run('reply:2', '2026-01-15T15:00:00Z', '2026-01-15T07:00:00-06:00', 2);
+  reply.run('reply:3', '2026-01-15T11:30:00Z', '2026-02-30T11:30:00Z', 3);
+  reply.run('reply:4', '2026-01-15T13:30:00Z', '2026-01-15T08:00:00-05:00', 3);
+  reply.run('reply:5', 'invalid-received-date', 'invalid-original-date', 6);
+  const plans = sheetRecordsByMonth(db, 'a', ['2026-01'], new Date('2026-01-15T12:00:00Z')).get('2026-01').plans;
+  assert.deepEqual(plans.map(plan => plan.values[3]), [
+    'تم التسليم قبل الموعد', 'تم التسليم متأخر', 'تم التسليم قبل الموعد', 'لم يبدأ', 'متأخر', null,
+  ]);
+});
+
+test('monthly plans use forwarding time for malformed original dates and keep KPI order', t => {
+  const db = openDb();
+  t.after(() => db.close());
+  loadTrainers(db, [{ id: 'a', name: 'أحمد' }]);
+  db.exec(`INSERT INTO messages(id,message_key,original_text,original_at,received_at,trainer_id,type,review) VALUES
+    (1,'1:1','أرسل الحضور','legacy-invalid','2025-12-31T22:00:00Z','a','request','recorded'),
+    (2,'1:2','تقييم جودة الشرح للأسبوع ١: ٨٠٪','now','2025-12-31T22:10:00Z','a','note','recorded'),
+    (3,'1:3','تقييم جودة الشرح للأسبوع ١: ٦٠٪','2026-01-01T00:20:00+02:00','2026-01-01T08:00:00Z','a','note','recorded');
+    INSERT INTO tasks(id,trainer_id,title) VALUES (1,'a','الحضور');`);
+  const records = sheetRecordsByMonth(db, 'a', ['2025-12', '2026-01'], new Date('2026-01-02T12:00:00Z'));
+  assert.equal(records.get('2025-12').plans.length, 0);
+  assert.deepEqual(records.get('2026-01').plans.map(plan => plan.id), [1]);
+  assert.deepEqual(records.get('2026-01').evaluations.map(entry => entry.score), [0.8, 0.6]);
+});
+
+test('monthly plans ignore a wrong-trainer completion and stale last-reply text', t => {
+  const db = openDb();
+  t.after(() => db.close());
+  loadTrainers(db, [{ id: 'a', name: 'أحمد' }, { id: 'b', name: 'سارة' }]);
+  db.exec(`INSERT INTO messages(id,message_key,trainer_id,type,review,outcome,task_id,original_text,received_at) VALUES
+      (1,'task:1','a','request','recorded',NULL,1,'أرسل الحضور','2026-01-15T08:00:00Z'),
+      (2,'task:2','a','request','recorded',NULL,2,'أرسل الموازنة','2026-01-15T08:00:00Z'),
+      (3,'reply:3','b','reply','confirmed','done',1,'ردّ يخص مدرّبًا آخر','2026-01-15T09:00:00Z'),
+      (4,'reply:4','a','reply','confirmed','done',2,'ردّ صحيح','2026-01-15T13:00:00Z'),
+      (5,'reply:5','b','reply','confirmed','done',2,'ردّ قبل الموعد من مدرّب آخر','2026-01-15T09:00:00Z');
+    INSERT INTO tasks(id,trainer_id,title,status,due_at,last_reply_id) VALUES
+      (1,'a','الحضور','done','2026-01-15T12:00:00Z',3),
+      (2,'a','الموازنة','done','2026-01-15T12:00:00Z',4);`);
+  const sheet = sheetRecordsByMonth(db, 'a', ['2026-01'], new Date('2026-01-15T15:00:00Z')).get('2026-01');
+  assert.deepEqual(sheet.plans.map(({ values }) => values.slice(3)), [[null, null], ['تم التسليم متأخر', 'آخر رد مؤكّد: ردّ صحيح']]);
+});
+
+test('impossible archive dates cannot move a task or KPI note into another month', t => {
+  const db = openDb();
+  t.after(() => db.close());
+  loadTrainers(db, [{ id: 'a', name: 'أحمد' }]);
+  db.exec(`INSERT INTO messages(id,message_key,original_text,original_at,received_at,trainer_id,type,review) VALUES
+    (1,'1:1','أرسل الحضور','2026-02-30T10:00:00Z','2026-02-28T21:00:00Z','a','request','recorded'),
+    (2,'1:2','تقييم جودة الشرح للأسبوع ١: ٨٠٪','2026-02-30T11:00:00Z','2026-02-28T21:10:00Z','a','note','recorded');
+    INSERT INTO tasks(id,trainer_id,title) VALUES (1,'a','الحضور');`);
+  const records = () => sheetRecordsByMonth(db, 'a', ['2026-02', '2026-03'], new Date('2026-03-03T10:00:00Z'));
+  const byMonth = records();
+  assert.deepEqual(byMonth.get('2026-02').plans.map(plan => plan.id), [1]);
+  assert.deepEqual(byMonth.get('2026-02').evaluations.map(entry => entry.score), [0.8]);
+  assert.deepEqual(byMonth.get('2026-03'), { plans: [], evaluations: [] });
+  db.prepare("UPDATE messages SET received_at='2026-02-31T21:10:00Z' WHERE id=2").run();
+  assert.throws(records, /Invalid date in recorded KPI note/u);
+});
+
+test('an unusable deadline holds only its trainer’s Sheets and /sync points to the task', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'trainer-sheets-bad-date-'));
+  t.after(() => rmSync(dir, { recursive: true }));
+  const filename = join(dir, 'tracker.sqlite');
+  const trainers = [
+    { id: 'a', name: 'أحمد', google_sheets: { '2026-01': 'fake-january-a' } },
+    { id: 'b', name: 'سارة', google_sheets: { '2026-01': 'fake-january-b' } },
+  ];
+  const db = openDb(filename);
+  try {
+    loadTrainers(db, trainers);
+    db.exec(`INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review) VALUES
+      (1,'1:1','أرسل الحضور','2026-01-15T10:00:00Z','a','request','recorded'),
+      (2,'1:2','أرسل المراجعة','2026-01-15T10:00:00Z','b','request','recorded');
+      INSERT INTO tasks(id,trainer_id,title,due_at) VALUES
+      (1,'a','الحضور','2026-02-30T13:00:00Z'),(2,'b','المراجعة','2026-01-15T13:00:00Z');
+      UPDATE messages SET task_id=id;`);
+  } finally { db.close(); }
+  const reads = [], writes = [], messages = [];
+  let card;
+  const books = new Map(trainers.map(trainer => [trainer.google_sheets['2026-01'], fakeWorkbook(trainer.name, 1, 2026).workbook]));
+  const options = { filename, trainers, config: { chatId: 7, coordinatorId: 7 }, now: new Date('2026-01-15T12:00:00Z'), api: {
+    async send(text) { messages.push(text); },
+    async card(id, payload) { card = payload; return id ?? 101; },
+    async answer() {},
+    async upload() {},
+    sheets: {
+      async read(id) { reads.push(id); return structuredClone(books.get(id)); },
+      async write(id, changes) { writes.push(id); applyCellChanges(books.get(id), changes); },
+    },
+  } };
+  const report = message_id => run({ ...options, update: { message: {
+    message_id, chat: { id: 7, type: 'private' }, from: { id: 7 }, text: '/sync',
+  } } });
+  await assert.rejects(run(options), /Invalid date for task #1/u);
+  assert.deepEqual(reads, ['fake-january-b']);
+  assert.deepEqual(writes, ['fake-january-b']);
+  await report(1);
+  assert.match(messages[0], /أحمد.+تاريخ غير صالح.+\/task 1/u);
+  assert.doesNotMatch(messages[0], /2026-02-30|2026-03-02|fake-january/u);
+
+  const chat = { id: 7, type: 'private' };
+  const from = { id: 7 };
+  await run({ ...options, update: { message: { message_id: 2, chat, from, text: '/task 1' } } });
+  assert.match(card.text, /الموعد: تاريخ غير صالح/u);
+  const click = label => {
+    const button = card.reply_markup.inline_keyboard.flat().find(option => option.text === label);
+    assert.ok(button, label);
+    return run({ ...options, update: { callback_query: {
+      id: 'fixture', data: button.callback_data, from, message: { message_id: 101, chat },
+    } } });
+  };
+  await assert.rejects(click('تعديل الموعد'), /Invalid date for task #1/u);
+  await assert.rejects(click('2026-01-15'), /Invalid date for task #1/u);
+  await run({ ...options, update: { message: { message_id: 3, chat, from, text: '١٧:٠٠',
+    reply_to_message: { message_id: 101 } } } });
+  assert.match(card.text, /الموعد: 2026-01-15 17:00/u);
+  await run(options);
+  assert.deepEqual(reads, ['fake-january-b', 'fake-january-a']);
+  assert.deepEqual(writes, ['fake-january-b', 'fake-january-a']);
+  await report(4);
+  assert.match(messages[1], /بها مشكلة: 0/u);
+});
+const cell = value => ({ userEnteredValue: typeof value === 'number'
+  ? { numberValue: value } : { stringValue: value } });
+const row = (...values) => ({ values });
+const sheet = (sheetId, title, rowData) => ({
+  properties: { sheetId, title, gridProperties: { rowCount: 100 } }, data: [{ rowData }],
+});
+
+function fakeWorkbook(trainerName, month, year) {
+  const plan = [row(), row({}, cell(trainerName)), row()];
+  for (let week = 1; week <= 4; week += 1) {
+    plan.push(row(cell(`الأسبوع ${week}`)), row(cell('نوع المهمة'), cell('المطلوب بالتحديد')),
+      row(), row(), row(), row());
+  }
+  const formula = { userEnteredValue: { formulaValue: '=B8*D8' } };
+  const manual = { ...cell('ملاحظة كتبها المشرف'), note: 'مدخل يدوي' };
+  const weeks = Array.from({ length: 4 }, (_, index) => {
+    const rows = [row(), row(), row(), row(), row({}, cell(`${month} - ${year}`))];
+    criteria.forEach((criterion, index) => rows.push(row(cell(criterion), cell(index === 2 ? 15 : 5), {}, {},
+      index === 2 ? { ...formula } : { userEnteredValue: { formulaValue: `=B${index + 6}*D${index + 6}` } },
+      index === 2 ? { ...manual } : {})));
+    return sheet(index + 1, `الأسبوع ${index + 1}`, rows);
+  });
+  const workbook = { sheets: [sheet(0, `خطة المهام - شهر ${month}`, plan), ...weeks] };
+  return { workbook, weeks, formula, manual };
+}
+
+function applyCellChanges(workbook, requests) {
+  for (const request of requests) {
+    assert.ok(request.updateCells, 'unexpected structural edit');
+    const { start, rows, fields } = request.updateCells;
+    const target = workbook.sheets.find(candidate => candidate.properties.sheetId === start.sheetId);
+    const values = target.data[0].rowData[start.rowIndex].values;
+    const current = values[start.columnIndex] ??= {};
+    const next = rows[0].values[0];
+    for (const field of fields.split(',')) {
+      if (Object.hasOwn(next, field)) current[field] = next[field];
+      else delete current[field];
+    }
+  }
+}
+
+test('an unmarked manual plan row is not claimed by another task with the same title', async t => {
+  const db = openDb();
+  t.after(() => db.close());
+  const trainer = { id: 'a', name: 'مدرّب تجريبي', google_sheets: { '2025-12': 'fake-plan-december' } };
+  loadTrainers(db, [trainer]);
+  db.exec(`INSERT INTO tasks(id,trainer_id,title,due_at) VALUES (1,'a','تقرير المحاضرات','2025-12-04T16:00:00Z');
+    INSERT INTO messages(id,message_key,trainer_id,type,original_text,received_at,task_id) VALUES
+      (1,'test:1','a','request','أرسل تقرير المحاضرات','2025-12-03T07:00:00Z',1),
+      (2,'test:2','a','reply','تم الإرسال','2025-12-04T09:00:00Z',NULL);`);
+  const { workbook } = fakeWorkbook(trainer.name, 12, 2025);
+  const rows = workbook.sheets[0].data[0].rowData;
+  rows[5] = row({}, cell('تقرير المحاضرات'), cell('2025-12-02 18:00'), {}, cell('مهمة أخرى كتبها المشرف'));
+  const manual = structuredClone(rows[5]);
+  const writes = [];
+  const api = { async read() { return structuredClone(workbook); },
+    async write(id, requests) { writes.push(id); applyCellChanges(workbook, requests); } };
+  const now = new Date('2025-12-03T14:00:00Z');
+  const sync = () => syncTrainerSheets(db, sheetTargets([trainer]), api, now, () => now.getTime());
+  const ownedRows = () => rows.filter(r => r.values?.some(value => value?.note?.includes('|plan:1|')));
+  await sync();
+  assert.deepEqual(rows[5], manual);
+  assert.equal(ownedRows().length, 1);
+  assert.equal(ownedRows()[0].values[1].userEnteredValue.stringValue, 'تقرير المحاضرات');
+  assert.equal(ownedRows()[0].values[2].userEnteredValue.stringValue, '2025-12-04 18:00');
+
+  confirmReply(db, 2, 1);
+  await sync();
+  await sync();
+  assert.deepEqual(rows[5], manual);
+  assert.equal(ownedRows().length, 1);
+  assert.equal(ownedRows()[0].values[3].userEnteredValue.stringValue, 'تم التسليم قبل الموعد');
+  assert.deepEqual(writes, ['fake-plan-december', 'fake-plan-december']);
+});
+
+test('a new plan task does not claim rows with manual notes or formulas outside its columns', async t => {
+  const db = openDb();
+  t.after(() => db.close());
+  const trainer = { id: 'a', name: 'مدرّب تجريبي', google_sheets: { '2025-12': 'fake-plan-december' } };
+  loadTrainers(db, [trainer]);
+  db.exec(`INSERT INTO tasks(id,trainer_id,title,due_at) VALUES (1,'a','تقرير الحضور','2025-12-04T16:00:00Z');
+    INSERT INTO messages(id,message_key,trainer_id,type,original_text,received_at,task_id)
+      VALUES (1,'test:1','a','request','أرسل تقرير الحضور','2025-12-03T07:00:00Z',1);`);
+  const { workbook } = fakeWorkbook(trainer.name, 12, 2025);
+  const rows = workbook.sheets[0].data[0].rowData;
+  rows[5] = row({}, {}, {}, {}, {}, { note: 'ملاحظة جانبية يدوية' });
+  rows[6] = row({}, {}, {}, {}, {}, {}, { userEnteredValue: { formulaValue: '=1+1' } });
+  const reserved = structuredClone(rows.slice(5, 7));
+  const api = { async read() { return structuredClone(workbook); },
+    async write(id, requests) { applyCellChanges(workbook, requests); } };
+  const sync = iso => {
+    const now = new Date(iso);
+    return syncTrainerSheets(db, sheetTargets([trainer]), api, now, () => now.getTime());
+  };
+
+  await sync('2025-12-03T14:00:00Z');
+  assert.deepEqual(rows.slice(5, 7), reserved);
+  assert.match(rows[7].values[1].note, /\|plan:1\|/u);
+  assert.equal(rows[7].values[1].userEnteredValue.stringValue, 'تقرير الحضور');
+  const besideTask = { note: 'ملاحظة خاصة بهذا التكليف' };
+  rows[7].values[5] = besideTask;
+
+  await sync('2025-12-04T17:00:00Z');
+  assert.deepEqual(rows.slice(5, 7), reserved);
+  assert.deepEqual(rows[7].values[5], besideTask);
+  assert.equal(rows[7].values[3].userEnteredValue.stringValue, 'متأخر');
+  assert.equal(rows.filter(r => r.values[1]?.note?.includes('|plan:1|')).length, 1);
+});
+
+test('copied or mixed task markers block writes only in the ambiguous workbook', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'trainer-sheets-copied-row-'));
+  t.after(() => rmSync(dir, { recursive: true }));
+  const filename = join(dir, 'tracker.sqlite');
+  const a = { id: 'a', name: 'مدرّب أول', google_sheets: { '2025-12': 'fake-plan-copied' } };
+  const b = { id: 'b', name: 'مدرّب ثان', google_sheets: { '2025-12': 'fake-plan-normal' } };
+  const books = new Map([['fake-plan-copied', fakeWorkbook(a.name, 12, 2025).workbook],
+    ['fake-plan-normal', fakeWorkbook(b.name, 12, 2025).workbook]]);
+  const rows = books.get('fake-plan-copied').sheets[0].data[0].rowData;
+  const writes = [], messages = [];
+  const api = { async send(text) { messages.push(text); }, async upload() { assert.fail('unexpected OneDrive upload'); },
+    sheets: { async read(id) { return structuredClone(books.get(id)); },
+      async write(id, requests) { writes.push(id); applyCellChanges(books.get(id), requests); } } };
+  const now = new Date('2025-12-03T14:00:00Z');
+  const clock = () => now.getTime();
+  const db = openDb(filename);
+  try {
+    loadTrainers(db, [a, b]);
+    db.exec(`INSERT INTO tasks(id,trainer_id,title,due_at) VALUES
+      (1,'a','تقرير المحاضرات','2025-12-04T14:00:00Z'),(2,'b','تقرير الحضور','2025-12-04T14:00:00Z');
+      INSERT INTO messages(id,message_key,trainer_id,type,original_text,received_at,task_id) VALUES
+      (1,'req:1','a','request','أرسل تقرير المحاضرات','2025-12-03T07:00:00Z',1),
+      (2,'req:2','b','request','أرسل تقرير الحضور','2025-12-03T07:00:00Z',2);`);
+    await syncTrainerSheets(db, sheetTargets([a]), api.sheets, now, clock);
+    db.exec("UPDATE tasks SET due_at='2025-12-05T14:00:00Z' WHERE id=1");
+  } finally { db.close(); }
+  assert.deepEqual(writes, ['fake-plan-copied']);
+  rows[11] = structuredClone(rows[5]);
+  const copied = structuredClone(rows);
+  const options = { filename, trainers: [a, b], config: { chatId: 7, coordinatorId: 7 }, api, now, clock };
+  await assert.rejects(run(options), /same task in B6 and B12/u);
+  assert.deepEqual(writes, ['fake-plan-copied', 'fake-plan-normal']);
+  assert.deepEqual(rows, copied);
+
+  const report = message_id => run({ ...options, update: { message: {
+    chat: { id: 7, type: 'private' }, from: { id: 7 }, message_id, text: '/sync',
+  } } });
+  await report(10);
+  assert.match(messages[0], /صفّين[^\n]+B6[^\n]+B12/u);
+  assert.doesNotMatch(messages[0], /fake-plan-copied|تقرير المحاضرات/u);
+
+  const mixed = rows[11].values[0];
+  mixed.note = mixed.note.replace('|plan:1|', '|plan:9|');
+  await assert.rejects(run(options), /multiple tasks in B12/u);
+  await report(11);
+  assert.match(messages[1], /أكثر من تكليف[^\n]+B12/u);
+  assert.equal(writes.length, 2);
+
+  // The copied row can be retained as a manual row, without its copied notes.
+  for (const value of rows[11].values) delete value.note;
+  const manual = structuredClone(rows[11]);
+  await run(options);
+  await run(options);
+  await report(12);
+  assert.deepEqual(writes, ['fake-plan-copied', 'fake-plan-normal', 'fake-plan-copied']);
+  assert.deepEqual(rows[11], manual);
+  assert.equal(rows[5].values[2].userEnteredValue.stringValue, '2025-12-05 16:00');
+  assert.doesNotMatch(messages[2], /B6|B12/u);
+});
+
+test('moving a confirmed reply between months writes only after confirmation and retries only the failed workbook', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'trainer-sheets-move-'));
+  t.after(() => rmSync(dir, { recursive: true }));
+  const trainer = { id: 'demo', name: 'مدرب تجريبي', telegram_id: '22',
+    google_sheets: { '2025-12': 'fake-december', '2026-01': 'fake-january' } };
+  const books = new Map([
+    ['fake-december', fakeWorkbook(trainer.name, 12, 2025).workbook],
+    ['fake-january', fakeWorkbook(trainer.name, 1, 2026).workbook],
+  ]);
+  const cards = new Map();
+  const attempts = [];
+  const reads = [];
+  let failJanuary = false;
+  const now = new Date('2026-01-02T10:00Z');
+  const chat = { id: 7, type: 'private' };
+  const from = { id: 7 };
+  const options = { filename: join(dir, 'tracker.sqlite'), trainers: [trainer], now,
+    clock: () => now.getTime(), config: { chatId: 7, coordinatorId: 7 },
+    api: {
+      async card(id, view) { const key = id ?? cards.size + 101; cards.set(key, view); return key; },
+      async answer() {}, async send() {}, async upload() {},
+      sheets: {
+        async read(id) { reads.push(id); return structuredClone(books.get(id)); },
+        async write(id, requests) {
+          attempts.push(id);
+          if (failJanuary && id === 'fake-january') throw Error('fixture January upload failed');
+          applyCellChanges(books.get(id), requests);
+        },
+      },
+    },
+  };
+  const deliver = update => run({ ...options, update });
+  const forward = (message_id, text, original) => deliver({ message: { chat, from, message_id, text,
+    date: now.getTime() / 1000, forward_origin: { type: 'user', sender_user: { id: 22 }, date: Date.parse(original) / 1000 },
+  } });
+  const press = label => {
+    const button = cards.get(103).reply_markup.inline_keyboard.flat().find(btn => btn.text.includes(label));
+    assert.ok(button, label);
+    return deliver({ callback_query: { from, id: 'click', data: button.callback_data, message: { chat, message_id: 103 } } });
+  };
+  const select = async id => { await press('اختيار تكليف آخر'); await press(`#${id}`); };
+  const plan = (key, title) => {
+    const matches = books.get(`fake-${key}`).sheets[0].data[0].rowData.filter(entry =>
+      entry.values[1]?.userEnteredValue?.stringValue?.includes(title));
+    assert.equal(matches.length, 1, `one plan row for ${title}`);
+    return [3, 4].map(index => matches[0].values[index]?.userEnteredValue?.stringValue);
+  };
+
+  await forward(1, 'يرجى إرسال تقرير الحضور بتاريخ 2025-12-31 الساعة ١٤', '2025-12-29T10:00Z');
+  await forward(2, 'يرجى إرسال تقرير الموازنة بتاريخ 2026-01-05 الساعة ١٤', '2026-01-01T10:00Z');
+  await forward(3, 'تم الإرسال', '2026-01-02T09:00Z');
+  await select(1);
+  await press('تأكيد الربط والتعديل');
+  assert.deepEqual(plan('december', 'تقرير الحضور'), ['تم التسليم متأخر', 'آخر رد مؤكّد: تم الإرسال']);
+  assert.deepEqual(plan('january', 'تقرير الموازنة'), ['لم يبدأ', undefined]);
+
+  attempts.length = 0;
+  reads.length = 0;
+  await select(2);
+  await press('إلغاء');
+  await select(2);
+  assert.deepEqual(attempts, []);
+  assert.deepEqual(reads, []);
+  failJanuary = true;
+  await assert.rejects(press('تأكيد الربط والتعديل'), /fixture January upload failed/);
+  assert.deepEqual(plan('december', 'تقرير الحضور'), ['متأخر', undefined]);
+  assert.deepEqual(plan('january', 'تقرير الموازنة'), ['لم يبدأ', undefined]);
+  failJanuary = false;
+  await run({ ...options, now: new Date('2026-01-02T10:01Z') });
+  assert.deepEqual(attempts, ['fake-december', 'fake-january', 'fake-january']);
+  assert.deepEqual(reads, attempts);
+  assert.deepEqual(plan('december', 'تقرير الحضور'), ['متأخر', undefined]);
+  assert.deepEqual(plan('january', 'تقرير الموازنة'), ['تم التسليم قبل الموعد', 'آخر رد مؤكّد: تم الإرسال']);
+
+  // Replaying a tick from before the December deadline must not undo "overdue".
+  await run({ ...options, now: new Date('2025-12-30T10:00Z') });
+  assert.deepEqual(plan('december', 'تقرير الحضور'), ['متأخر', undefined]);
+  assert.deepEqual(attempts, ['fake-december', 'fake-january', 'fake-january']);
+  assert.deepEqual(reads, attempts);
+});
+
+function fixture(t) {
+  const db = openDb();
+  t.after(() => db.close());
+  const trainer = { id: 'trainer', name: 'مدرب تجريبي', google_sheets: { '2025-12': 'fake-sheet-01' } };
+  const targets = sheetTargets([trainer]);
+  loadTrainers(db, [trainer]);
+  const date = '2025-12-03T10:00:00.000Z';
+  db.prepare(`INSERT INTO messages (message_key, original_text, received_at, trainer_id, type, review)
+    VALUES (?, ?, ?, ?, 'note', 'recorded')`).run(
+    'test:1', 'تقييم جودة الشرح للأسبوع 2: ٨٠٪\nملاحظة من الرسالة', date, trainer.id,
+  );
+  const { workbook, weeks, formula, manual } = fakeWorkbook(trainer.name, 12, 2025);
+  const calls = { reads: 0, batches: [] };
+  let loseNextResponse = false;
+  let failNextRead = false;
+  const api = {
+    async read(id) {
+      assert.equal(id, 'fake-sheet-01');
+      calls.reads += 1;
+      if (failNextRead) {
+        failNextRead = false;
+        throw Error('fixture sheet read unavailable');
+      }
+      return structuredClone(workbook);
+    },
+    async write(id, requests) {
+      assert.equal(id, 'fake-sheet-01');
+      calls.batches.push(structuredClone(requests));
+      applyCellChanges(workbook, requests);
+      if (loseNextResponse) {
+        loseNextResponse = false;
+        throw Error('response lost after applying writes');
+      }
+    },
+  };
+  return {
+    calls, weeks, formula, manual, db, workbook,
+    sync: () => syncTrainerSheets(db, targets, api, new Date(date), () => Date.parse(date)),
+    loseNextResponse: () => { loseNextResponse = true; },
+    failNextRead: () => { failNextRead = true; },
+  };
+}
+
+test('the Arabic KPI message fills only the correct score, preserving formula and manual notes', async t => {
+  const { sync, calls, weeks, formula, manual } = fixture(t);
+  await sync();
+  assert.equal(calls.batches.length, 1);
+  assert.equal(calls.batches[0].length, 1);
+  const { start } = calls.batches[0][0].updateCells;
+  assert.deepEqual(start, { sheetId: 2, rowIndex: 7, columnIndex: 3 });
+  const values = weeks[1].data[0].rowData[7].values;
+  assert.deepEqual(values[3].userEnteredValue, { numberValue: 0.8 });
+  assert.deepEqual(values[4], formula);
+  assert.deepEqual(values[5], manual);
+  assert.equal(values[1].userEnteredValue.numberValue * values[3].userEnteredValue.numberValue, 12);
+  assert.deepEqual(weeks[0].data[0].rowData[7].values[3], {});
+});
+
+test('a different explicit KPI score reports the protected cell while ordinary writes continue', async t => {
+  const { db, sync, calls, weeks } = fixture(t);
+  const values = week => weeks[week - 1].data[0].rowData[7].values;
+  const protectedCell = (week, score) => { values(week)[3] = { ...cell(score), note: 'private-manual-fixture' }; };
+  const add = (id, week, score, criterion = 'جودة الشرح') => db.prepare(`INSERT INTO messages
+    (message_key, original_text, received_at, trainer_id, type, review)
+    VALUES (?,?,'2025-12-03T10:00:00Z','trainer','note','recorded')`)
+    .run(`score:${id}`, `تقييم ${criterion} للأسبوع ${week}: ${score}٪`);
+  add(1, 1, 0);
+  add(2, 3, 0);
+  add(3, 4, 60);
+  protectedCell(1, 0);
+  protectedCell(2, 0.75);
+  protectedCell(3, 0.35);
+  const originals = [1, 2, 3].map(week => structuredClone(values(week).slice(3)));
+  const status = () => sheetSyncStatus(db, 'fake-sheet-01');
+  const messages = [];
+  const report = message_id => sendSyncReport(db, [{ id: 'trainer', name: 'مدرب تجريبي',
+    google_sheets: { '2025-12': 'fake-sheet-01' } }], { message_id, chat: { id: 7 } }, { month: '' },
+  async text => { messages.push(text); }, () => Date.parse('2025-12-03T10:00:00Z'));
+
+  await sync();
+  await report(10);
+  assert.deepEqual(status().protectedScores, [{ week: 2, cell: 'D8' }, { week: 3, cell: 'D8' }]);
+  assert.equal(status().issue, undefined);
+  assert.match(messages[0], /أُبقيت درجات يدوية عند آخر فحص[^\n]+D8[^\n]+الأسبوع 2[^\n]+D8[^\n]+الأسبوع 3/u);
+  assert.doesNotMatch(messages[0], /الأسبوع 1|fake-sheet-01|private-manual-fixture|0\.75/u);
+  assert.deepEqual([1, 2, 3].map(week => values(week).slice(3)), originals);
+  assert.equal(values(4)[3].userEnteredValue.numberValue, 0.6);
+  await sync();
+  assert.deepEqual([calls.reads, calls.batches.length], [1, 1]);
+
+  protectedCell(2, 0.8);
+  protectedCell(3, 0);
+  values(4)[3].userEnteredValue = cell(0.55).userEnteredValue; // A bot-owned cell manually edited in Sheets.
+  const edited = structuredClone(values(4)[3]);
+  add(4, 4, 65, 'جودة التلاخيص');
+  await sync();
+  assert.deepEqual(status().protectedScores, [{ week: 4, cell: 'D8' }]);
+  assert.deepEqual(values(4)[3], edited);
+  assert.equal(weeks[3].data[0].rowData[8].values[3].userEnteredValue.numberValue, 0.65);
+
+  values(4)[3].userEnteredValue = cell(0.6).userEnteredValue;
+  add(5, 1, 90, 'جودة التلاخيص');
+  await sync();
+  await report(11);
+  assert.equal(status().protectedScores, undefined);
+  assert.doesNotMatch(messages[1], /أُبقيت درجات يدوية/u);
+  assert.deepEqual([calls.reads, calls.batches.length], [3, 3]);
+});
+
+test('two tabs with the same normalized name are not treated as a unique destination', async t => {
+  const { db, sync, calls, weeks, workbook } = fixture(t);
+  const weeklyCopy = structuredClone(weeks[1]);
+  weeklyCopy.properties = { ...weeklyCopy.properties, title: 'الاسبوع ٢', sheetId: 45 };
+  const planCopy = structuredClone(workbook.sheets[0]);
+  planCopy.properties = { ...planCopy.properties, title: 'خُطّة المهام - شهر ١٢', sheetId: 46 };
+  const messages = [];
+  const report = message_id => sendSyncReport(db, [{ id: 'trainer', name: 'مدرب تجريبي',
+    google_sheets: { '2025-12': 'fake-sheet-01' } }], { message_id, chat: { id: 7 } }, { month: '' },
+  async text => { messages.push(text); }, () => Date.parse('2025-12-03T10:00:00Z'));
+
+  workbook.sheets.push(weeklyCopy);
+  await assert.rejects(sync(), /multiple tabs match KPI week 2/u);
+  assert.equal(calls.batches.length, 0);
+  await report(20);
+  assert.match(messages[0], /أكثر من تبويب يطابق «الأسبوع 2»/u);
+  assert.doesNotMatch(messages[0], /fake-sheet-01|الاسبوع ٢/u);
+
+  weeklyCopy.properties.title = 'أرشيف الأسبوع الثاني';
+  workbook.sheets.push(planCopy);
+  await assert.rejects(sync(), /multiple tabs match the plan/u);
+  await report(21);
+  assert.match(messages[1], /أكثر من تبويب يطابق خطة المهام/u);
+  assert.equal(calls.batches.length, 0);
+
+  planCopy.properties.title = 'أرشيف الخطة';
+  await sync();
+  await sync();
+  assert.deepEqual(calls.batches.map(batch => batch[0].updateCells.start.sheetId), [2]);
+  assert.equal(calls.reads, 3);
+  assert.deepEqual(weeklyCopy.data[0].rowData[7].values[3], {});
+  assert.equal(weeks[1].data[0].rowData[7].values[3].userEnteredValue.numberValue, 0.8);
+});
+
+test('Sheets re-reads after an incomplete receipt and does not repeat applied changes', async t => {
+  const { db, workbook, weeks } = fixture(t);
+  const spreadsheetId = 'fake-sheet-01', instant = Date.parse('2025-12-03T10:00:00Z');
+  const trainers = [{ id: 'trainer', name: 'مدرب تجريبي', google_sheets: { '2025-12': spreadsheetId } }];
+  const calls = [];
+  const api = googleSheetsApi({ helpers: { async httpRequestWithAuthentication(_credential, options) {
+    calls.push(options.method);
+    if (options.method === 'GET') return structuredClone(workbook);
+    applyCellChanges(workbook, options.body.requests);
+    return { spreadsheetId, replies: [], untrusted: 'synthetic-private-receipt' };
+  } } });
+  const sync = () => syncTrainerSheets(db, sheetTargets(trainers), api, new Date(instant), () => instant);
+  const status = () => sheetSyncStatus(db, spreadsheetId, instant);
+  await assert.rejects(sync(), error => {
+    assert.match(error.message, /Google Sheets write: missing or invalid confirmation/u);
+    assert.doesNotMatch(error.message, /synthetic-private-receipt/u);
+    return true;
+  });
+  assert.equal(weeks[1].data[0].rowData[7].values[3].userEnteredValue.numberValue, 0.8);
+  assert.deepEqual(status(), { issue: { code: 'write_unconfirmed' } });
+  const report = [];
+  await sendSyncReport(db, trainers, { message_id: 31, chat: { id: 7 } }, { month: '' },
+    async text => { report.push(text); }, () => instant);
+  assert.match(report[0], /لم يصل تأكيد الكتابة[^\n]+لا يوجد نجاح مؤكّد بعد/u);
+  assert.doesNotMatch(report[0], /synthetic-private-receipt|fake-sheet-01/u);
+
+  await sync();
+  await sync();
+  assert.deepEqual(calls, ['GET', 'POST', 'GET']);
+  assert.deepEqual(status(), { lastSuccess: new Date(instant).toISOString() });
+});
+
+test('a verified manual-score observation survives failed writes and unavailable reads', async t => {
+  const { db, sync, calls, weeks, loseNextResponse, failNextRead } = fixture(t);
+  const row = weeks[1].data[0].rowData[7].values;
+  row[3] = { ...cell(0.75), note: 'manual fixture' };
+  db.exec(`INSERT INTO messages (message_key, original_text, received_at, trainer_id, type, review)
+    VALUES ('test:score','تقييم جودة الشرح للأسبوع ٤: ٦٠٪','2025-12-03T10:00:00Z','trainer','note','recorded');`);
+  const status = () => sheetSyncStatus(db, 'fake-sheet-01');
+  loseNextResponse();
+  await assert.rejects(sync(), /response lost after applying writes/u);
+  assert.deepEqual(status(), { protectedScores: [{ week: 2, cell: 'D8' }], issue: { code: 'unavailable' } });
+  assert.deepEqual(row[3], { ...cell(0.75), note: 'manual fixture' });
+  assert.equal(weeks[3].data[0].rowData[7].values[3].userEnteredValue.numberValue, 0.6);
+
+  row[3] = { ...cell(0.8), note: 'manual fixture' };
+  failNextRead();
+  await assert.rejects(sync(), /fixture sheet read unavailable/u);
+  assert.deepEqual(status().protectedScores, [{ week: 2, cell: 'D8' }], 'a failed read cannot clear the saved observation');
+  await sync();
+  assert.deepEqual(status(), { lastSuccess: '2025-12-03T10:00:00.000Z' });
+  assert.deepEqual([calls.reads, calls.batches.length], [3, 1], 'the lost response is reconciled, not repeated');
+});
+
+test('full template criterion names write an explicit zero and a decimal into their correct rows', async t => {
+  const { db, sync, weeks, calls } = fixture(t);
+  const entries = [
+    'تقييم الالتزام بخطة الأسبوع من خطة النشر للأسبوع ٢: ٠٪',
+    'تقييم الالتزام بالتوجيهات والسلوك المهني مع مشرف الإنتاجية للأسبوع ٣: ٦٢٫٥٪',
+  ];
+  const archive = db.prepare(`INSERT INTO messages (message_key, original_text, received_at, trainer_id, type, review)
+    VALUES (?, ?, '2025-12-03T10:00:00.000Z', 'trainer', ?, 'recorded')`);
+  for (const [index, text] of entries.entries()) {
+    const type = classify(text);
+    assert.equal(type, 'note');
+    archive.run(`full-kpi:${index}`, text, type);
+  }
+  assert.equal(classify('تقييم كلام إضافي عن جودة الشرح للأسبوع ٢: ٥٠٪'), 'unknown');
+  await sync();
+  assert.equal(calls.batches.length, 1);
+  assert.deepEqual(weeks[1].data[0].rowData[9].values[3].userEnteredValue, { numberValue: 0 });
+  assert.deepEqual(weeks[2].data[0].rowData[11].values[3].userEnteredValue, { numberValue: 0.625 });
+  assert.deepEqual(weeks[1].data[0].rowData[11].values[3], {});
+});
+
+test('out-of-range scores do not overwrite the last valid evaluation even if archived as notes', async t => {
+  const { db, sync, weeks, calls } = fixture(t);
+  await sync();
+  const archive = db.prepare(`INSERT INTO messages (message_key, original_text, received_at, trainer_id, type, review)
+    VALUES (?, ?, '2025-12-04T10:00:00.000Z', 'trainer', 'note', 'recorded')`);
+  archive.run('invalid:1', 'تقييم جودة الشرح للأسبوع ٢: ١٠٥٪');
+  archive.run('invalid:2', 'تقييم جودة الشرح للأسبوع ٢: −٢٫٥٪');
+  await sync();
+  assert.equal(calls.batches.length, 1);
+  assert.deepEqual(weeks[1].data[0].rowData[7].values[3].userEnteredValue, { numberValue: 0.8 });
+});
+
+test('a lost Sheets response is reconciled without repeating an applied batch', async t => {
+  const { sync, db, calls, loseNextResponse } = fixture(t);
+  const checkpoint = () => db.prepare('SELECT value FROM settings WHERE key=?').get('google_sheets:fake-sheet-01')?.value;
+  loseNextResponse();
+  await assert.rejects(sync(), /response lost after applying writes/);
+  assert.equal(checkpoint(), 'pending');
+  assert.deepEqual(sheetSyncStatus(db, 'fake-sheet-01'), { issue: { code: 'unavailable' } });
+  await sync();
+  assert.match(checkpoint(), /^[a-f0-9]{64}$/u);
+  assert.deepEqual(sheetSyncStatus(db, 'fake-sheet-01'), { lastSuccess: '2025-12-03T10:00:00.000Z' });
+  await sync();
+  assert.equal(calls.reads, 2);
+  assert.equal(calls.batches.length, 1);
+});
+
+test('a broken KPI formula points to its cell and the corrected template syncs once', async t => {
+  const { sync, db, calls, weeks, manual } = fixture(t);
+  const score = weeks[1].data[0].rowData[7].values;
+  const broken = weeks[3].data[0].rowData[7].values;
+  const formula = broken[4];
+  broken[4] = cell('استُبدلت الصيغة بنص');
+
+  await assert.rejects(sync(), /Google Sheets for trainer trainer \(2025-12\): KPI week 4: missing formula in E8/u);
+  assert.deepEqual(calls.batches, [], 'the workbook is not partly updated even though week 2 was valid');
+  assert.deepEqual(score[3], {});
+  assert.equal(db.prepare('SELECT value FROM settings WHERE key=?').get('google_sheets:fake-sheet-01'), undefined);
+  assert.deepEqual(sheetSyncStatus(db, 'fake-sheet-01'), { issue: { code: 'missing_formula', week: 4, cell: 'E8' } });
+
+  broken[4] = formula;
+  await sync();
+  await sync();
+  assert.equal(calls.reads, 2);
+  assert.equal(calls.batches.length, 1);
+  assert.deepEqual(sheetSyncStatus(db, 'fake-sheet-01'), { lastSuccess: '2025-12-03T10:00:00.000Z' });
+  assert.deepEqual(score[3].userEnteredValue, { numberValue: 0.8 });
+  assert.deepEqual(score[5], manual);
+  assert.deepEqual(broken[4], formula);
+});
+
+test('a private /sync reports a broken template and recovery without making extra provider calls', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'trainer-sheets-status-'));
+  t.after(() => rmSync(dir, { recursive: true }));
+  const filename = join(dir, 'tracker.sqlite');
+  const trainer = { id: 'demo', name: 'مدرب تجريبي', google_sheets: { '2025-12': 'fake-private-sheet' } };
+  const db = openDb(filename);
+  loadTrainers(db, [trainer]);
+  db.exec(`INSERT INTO messages (message_key, original_text, received_at, trainer_id, type, review)
+    VALUES ('demo:1','تقييم جودة الشرح للأسبوع ٢: ٨٠٪','2025-12-03T10:00:00.000Z','demo','note','recorded');`);
+  db.close();
+  const { workbook, weeks } = fakeWorkbook(trainer.name, 12, 2025);
+  const damaged = weeks[3].data[0].rowData[7].values;
+  const formula = damaged[4];
+  damaged[4] = cell('fake-private-value');
+  const texts = [];
+  let reads = 0;
+  let writes = 0;
+  let wall = Date.parse('2025-12-03T10:00Z');
+  const options = {
+    filename, trainers: [trainer], config: { chatId: '7', coordinatorId: '7' }, now: new Date('2025-12-03T10:00Z'),
+    clock: () => wall,
+    api: {
+      async send(text) { texts.push(text); },
+      async upload() { assert.fail('unexpected OneDrive upload'); },
+      sheets: {
+        async read() { reads++; return structuredClone(workbook); },
+        async write(id, requests) {
+          assert.equal(id, 'fake-private-sheet');
+          writes++;
+          applyCellChanges(workbook, requests);
+          wall += 2 * 60_000;
+        },
+      },
+    },
+  };
+  const status = (id, actor = 7, type = 'private') => run({ ...options, update: { message: {
+    message_id: id, chat: { id: 7, type }, from: { id: actor }, text: '/sync',
+  } } });
+  await status(1, 99);
+  await status(1, 7, 'group');
+  assert.deepEqual(texts, []);
+  await status(2);
+  assert.match(texts[0], /لا يوجد نجاح مؤكّد بعد/u);
+  assert.equal(reads, 0);
+
+  await assert.rejects(run(options), /missing formula in E8/);
+  await status(3);
+  await status(3);
+  assert.equal(texts.length, 2);
+  assert.match(texts[1], /مدرب تجريبي.*2025-12.*صيغة.*E8.*الأسبوع 4/u);
+  assert.doesNotMatch(texts[1], /fake-private|٨٠٪|missing formula/u);
+  assert.deepEqual([reads, writes], [1, 0]);
+
+  damaged[4] = formula;
+  await run(options);
+  await status(4);
+  assert.match(texts[2], /آخر نجاح مؤكّد: 2025-12-03 12:02/u);
+  assert.doesNotMatch(texts[2], /E8/u);
+  assert.deepEqual([reads, writes], [2, 1]);
+});
+
+test('a mixed-year KPI header blocks only its workbook until an exact month and year are set', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'trainer-sheets-mixed-period-'));
+  t.after(() => rmSync(dir, { recursive: true }));
+  const filename = join(dir, 'tracker.sqlite');
+  const trainers = [
+    { id: 'a', name: 'مدرب أول', google_sheets: { '2026-01': 'fake-sheet-mixed' } },
+    { id: 'b', name: 'مدرب ثان', google_sheets: { '2026-01': 'fake-sheet-valid' } },
+  ];
+  const db = openDb(filename);
+  loadTrainers(db, trainers);
+  db.exec(`INSERT INTO messages (message_key, original_text, received_at, trainer_id, type, review) VALUES
+    ('demo:1','تقييم جودة الشرح للأسبوع ٢: ٨٠٪','2026-01-10T08:00:00Z','a','note','recorded'),
+    ('demo:2','تقييم جودة الشرح للأسبوع ٢: ٨٠٪','2026-01-10T08:00:00Z','b','note','recorded');`);
+  db.close();
+  const mixed = fakeWorkbook(trainers[0].name, 1, 2026);
+  const badHeader = mixed.weeks[1].data[0].rowData[4].values;
+  badHeader[1] = cell('1 - 2025 / 2026');
+  const books = new Map([['fake-sheet-mixed', mixed.workbook],
+    ['fake-sheet-valid', fakeWorkbook(trainers[1].name, 1, 2026).workbook]]);
+  const reads = [], writes = [], messages = [];
+  const now = new Date('2026-01-10T08:00:00Z');
+  const options = { filename, trainers, config: { chatId: 7, coordinatorId: 7 }, now, clock: () => now.getTime(),
+    api: { async send(text) { messages.push(text); }, async upload() { assert.fail('unexpected OneDrive upload'); },
+      sheets: {
+        async read(id) { reads.push(id); return structuredClone(books.get(id)); },
+        async write(id, requests) { writes.push(id); applyCellChanges(books.get(id), requests); },
+      } } };
+  await assert.rejects(run(options), /KPI week 2 does not match 2026-01/u);
+  assert.deepEqual(writes, ['fake-sheet-valid']);
+  const report = message_id => run({ ...options, update: { message: { message_id,
+    chat: { id: 7, type: 'private' }, from: { id: 7 }, text: '/sync #مدرب أول' } } });
+  await report(1);
+  assert.match(messages[0], /الفترة في B5[^\n]+الأسبوع 2/u);
+  assert.doesNotMatch(messages[0], /2025 \/ 2026|fake-sheet/u);
+  assert.deepEqual(reads, ['fake-sheet-mixed', 'fake-sheet-valid']);
+
+  badHeader[1] = cell('٠١ – ۲۰۲۶');
+  await run(options);
+  await report(2);
+  assert.doesNotMatch(messages[1], /الفترة في B5/u);
+  assert.deepEqual(writes, ['fake-sheet-valid', 'fake-sheet-mixed']);
+  assert.deepEqual(reads, ['fake-sheet-mixed', 'fake-sheet-valid', 'fake-sheet-mixed']);
+});
+
+test('/sync works without any configured Google Sheets', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'trainer-sheets-disabled-'));
+  t.after(() => rmSync(dir, { recursive: true }));
+  const messages = [];
+  await run({ filename: join(dir, 'tracker.sqlite'), trainers: [], config: { chatId: '7', coordinatorId: '7' },
+    update: { message: { message_id: 1, chat: { id: 7, type: 'private' }, from: { id: 7 }, text: '/sync' } },
+    api: { async send(text) { messages.push(text); } },
+  });
+  assert.equal(messages.length, 1);
+  assert.match(messages[0], /لا توجد ملفات Google Sheets مرتبطة\.$/u);
+});
+
+test('an unreadable Sheets status repairs itself without rewriting a current file or blocking another', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'trainer-sheets-status-repair-'));
+  t.after(() => rmSync(dir, { recursive: true }));
+  const filename = join(dir, 'tracker.sqlite');
+  const first = 'status-test-first';
+  const second = 'status-test-second';
+  const trainers = [
+    { id: 'a', name: 'أحمد', google_sheets: { '2026-01': first } },
+    { id: 'b', name: 'سارة', google_sheets: { '2026-01': second } },
+  ];
+  const writeLocal = fn => { const db = openDb(filename); try { fn(db); } finally { db.close(); } };
+  const addNote = (db, msg, trainer, score, at) => db.prepare(`INSERT INTO messages(message_key, original_text, received_at,
+    trainer_id, type, review) VALUES(?,?,?,?,'note','recorded')`)
+    .run(msg, `تقييم جودة الشرح للأسبوع ٢: ${score}٪`, at, trainer);
+  writeLocal(db => {
+    loadTrainers(db, trainers);
+    addNote(db, 'a:1', 'a', 80, '2026-01-15T10:00:00Z');
+    addNote(db, 'b:1', 'b', 75, '2026-01-15T10:00:00Z');
+  });
+  const books = new Map(trainers.map(trainer => [trainer.google_sheets['2026-01'], fakeWorkbook(trainer.name, 1, 2026).workbook]));
+  const reads = [], writes = [], messages = [];
+  const options = { filename, trainers, config: { chatId: 7, coordinatorId: 7 }, now: new Date('2026-01-15T12:00:00Z'), api: {
+    async send(text) { messages.push(text); },
+    sheets: {
+      async read(id) { reads.push(id); return structuredClone(books.get(id)); },
+      async write(id, changes) { writes.push(id); applyCellChanges(books.get(id), changes); },
+    },
+  } };
+  const report = message_id => run({ ...options, update: { message: {
+    message_id, chat: { id: 7, type: 'private' }, from: { id: 7 }, text: '/sync',
+  } } });
+  await run(options);
+  assert.deepEqual(writes, [first, second]);
+  reads.length = 0;
+  writes.length = 0;
+  writeLocal(db => {
+    db.prepare('UPDATE settings SET value=? WHERE key=?').run('{broken-private-fixture', `google_sheets_status:${first}`);
+    addNote(db, 'b:2', 'b', 95, '2026-01-15T11:00:00Z');
+  });
+  await report(1);
+  assert.match(messages[0], /أحمد.+حالة المزامنة المحفوظة غير قابلة للقراءة/u);
+  assert.match(messages[0], /سارة.+آخر نجاح مؤكّد/u);
+  assert.doesNotMatch(messages[0], /broken-private-fixture|status-test-first/u);
+  assert.deepEqual(reads, []);
+
+  await run(options);
+  assert.deepEqual(reads, [first, second]);
+  assert.deepEqual(writes, [second]);
+  await report(2);
+  assert.match(messages[1], /بها مشكلة: 0/u);
+});
+
+test('invalid status shapes are treated as unreadable without discarding a valid last success', t => {
+  const db = openDb();
+  t.after(() => db.close());
+  const save = db.prepare("INSERT OR REPLACE INTO settings(key,value) VALUES('google_sheets_status:fixture',?)");
+  for (const input of ['null', '[]', '{"lastSuccess":"not a date"}']) {
+    save.run(input);
+    assert.deepEqual(sheetSyncStatus(db, 'fixture'), { issue: { code: 'status_unreadable' } });
+  }
+  const lastSuccess = '2026-01-15T12:00:00.000Z';
+  save.run(JSON.stringify({ lastSuccess, issue: 'invalid' }));
+  assert.deepEqual(sheetSyncStatus(db, 'fixture'), { lastSuccess, issue: { code: 'status_unreadable' } });
+  save.run(JSON.stringify({ lastSuccess, protectedScores: [null, { week: 5, cell: 'D8' },
+    { week: 1, cell: 'private fixture' }, { week: 1, cell: 'D8', score: 0.8 }, { week: 1, cell: 'D8' }] }));
+  assert.deepEqual(sheetSyncStatus(db, 'fixture'), { lastSuccess, protectedScores: [{ week: 1, cell: 'D8' }] });
+});
+
+test('a Google quota error pauses remaining spreadsheets but not OneDrive, then both sheets catch up', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'trainer-sheets-throttle-'));
+  t.after(() => rmSync(dir, { recursive: true }));
+  const filename = join(dir, 'tracker.sqlite');
+  const first = 'sheet-test-first';
+  const second = 'sheet-test-second';
+  const trainers = [
+    { id: 'a', name: 'أحمد', google_sheets: { '2026-01': first } },
+    { id: 'b', name: 'سارة', google_sheets: { '2026-01': second } },
+  ];
+  const now = new Date('2026-01-15T12:00:00Z');
+  let wall = now.getTime();
+  let reject = true;
+  const workbooks = new Map(trainers.map(trainer => [trainer.google_sheets['2026-01'], fakeWorkbook(trainer.name, 1, 2026).workbook]));
+  const reads = [], writes = [], uploads = [], messages = [];
+  const options = { filename, trainers, now, clock: () => wall, config: { chatId: 7, coordinatorId: 7 }, api: {
+    async send(text) { messages.push(text); },
+    async upload(name) { uploads.push(name); },
+    sheets: {
+      async read(id) { reads.push(id); return structuredClone(workbooks.get(id)); },
+      async write(id, requests) {
+        writes.push(id);
+        if (reject) throw new ProviderRequestError('Google Sheets write', 429, '90');
+        applyCellChanges(workbooks.get(id), requests);
+      },
+    },
+  } };
+  const db = openDb(filename);
+  try {
+    loadTrainers(db, trainers);
+    const add = db.prepare(`INSERT INTO messages(message_key,original_text,received_at,trainer_id,type,review)
+      VALUES(?,'تقييم جودة الشرح للأسبوع ٢: ٨٠٪','2026-01-15T11:00:00Z',?,'note','recorded')`);
+    add.run('a:1', 'a');
+    add.run('b:1', 'b');
+  } finally { db.close(); }
+
+  await assert.rejects(run(options), /Google Sheets write: HTTP 429/u);
+  assert.deepEqual(reads, [first]);
+  assert.deepEqual(writes, [first]);
+  const staged = openDb(filename);
+  try { markDirty(staged); } finally { staged.close(); }
+  wall += 89_999;
+  reject = false;
+  await run(options);
+  assert.deepEqual(reads, [first]);
+  assert.deepEqual(uploads, ['أرشيف الرسائل.xlsx', 'متابعة التكليفات.xlsx']);
+
+  const sync = message_id => run({ ...options, update: { message: {
+    message_id, chat: { id: 7, type: 'private' }, from: { id: 7 }, text: '/sync',
+  } } });
+  await sync(1);
+  assert.match(messages[0], /مزامنة Google Sheets مؤجّلة حتى نحو 2026-01-15 14:02/u);
+  assert.doesNotMatch(messages[0], /sheet-test-first|sheet-test-second/u);
+  wall++;
+  await run(options);
+  assert.deepEqual(reads, [first, first, second]);
+  assert.deepEqual(writes, [first, first, second]);
+  await sync(2);
+  assert.match(messages[1], /بها مشكلة: 0/u);
+  assert.doesNotMatch(messages[1], /مؤجّلة|HTTP 429/u);
+});
+
+test('an unavailable Sheets file backs off without pausing other files or OneDrive', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'trainer-sheets-503-'));
+  t.after(() => rmSync(dir, { recursive: true }));
+  const filename = join(dir, 'tracker.sqlite');
+  const first = 'fixture-unavailable', second = 'fixture-available';
+  const trainers = [
+    { id: 'a', name: 'أحمد', google_sheets: { '2026-01': first } },
+    { id: 'b', name: 'سارة', google_sheets: { '2026-01': second } },
+  ];
+  let wall = Date.parse('2026-01-15T12:00:00Z');
+  const retryAt = wall + 95_000;
+  let blocked = true;
+  const books = new Map(trainers.map(trainer => [trainer.google_sheets['2026-01'], fakeWorkbook(trainer.name, 1, 2026).workbook]));
+  const reads = [], writes = [], uploads = [], messages = [];
+  const options = { filename, trainers, clock: () => wall, config: { chatId: 7, coordinatorId: 7 }, api: {
+    async send(text) { messages.push(text); }, async upload(name) { uploads.push(name); },
+    sheets: {
+      async read(id) { reads.push(id); return structuredClone(books.get(id)); },
+      async write(id, changes) {
+        writes.push(id);
+        if (blocked && id === first) throw new ProviderRequestError('Google Sheets write', 503, new Date(retryAt).toUTCString());
+        applyCellChanges(books.get(id), changes);
+      },
+    },
+  } };
+  const db = openDb(filename);
+  try {
+    loadTrainers(db, trainers);
+    const add = db.prepare(`INSERT INTO messages(message_key,original_text,received_at,trainer_id,type,review)
+      VALUES(?,'تقييم جودة الشرح للأسبوع ٢: ٨٠٪','2026-01-15T11:00:00Z',?,'note','recorded')`);
+    add.run('a:1', 'a');
+    add.run('b:1', 'b');
+    markDirty(db);
+  } finally { db.close(); }
+  await assert.rejects(run(options), /Google Sheets write: HTTP 503/u);
+  assert.deepEqual(reads, [first, second]);
+  assert.deepEqual(writes, [first, second]);
+  assert.equal(uploads.length, 2);
+  blocked = false;
+  wall = retryAt - 1;
+  await run(options);
+  assert.deepEqual(reads, [first, second]);
+  const report = message_id => run({ ...options, update: { message: {
+    message_id, chat: { id: 7, type: 'private' }, from: { id: 7 }, text: '/sync',
+  } } });
+  await report(1);
+  assert.match(messages[0], /أحمد[^\n]+HTTP 503[^\n]+مؤجّل حتى نحو 2026-01-15 14:02/u);
+  assert.match(messages[0], /سارة[^\n]+آخر نجاح مؤكّد/u);
+  assert.doesNotMatch(messages[0], /fixture-|مزامنة Google Sheets مؤجّلة/u);
+  wall = retryAt;
+  await run(options);
+  assert.deepEqual(reads, [first, second, first]);
+  assert.deepEqual(writes, reads);
+  await report(2);
+  assert.doesNotMatch(messages[1], /HTTP 503|مؤجّل/u);
+});
+
+test('/sync can filter one month with Arabic or Western digits without syncing', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'trainer-sheets-filter-'));
+  t.after(() => rmSync(dir, { recursive: true }));
+  const messages = [];
+  const options = { filename: join(dir, 'tracker.sqlite'), config: { chatId: '7', coordinatorId: '7' },
+    trainers: [{ id: 'demo', name: 'مدرب تجريبي', google_sheets: {
+      '2025-12': 'fake-december', '2026-01': 'fake-january',
+    } }],
+    api: { async send(text) { messages.push(text); } },
+  };
+  const request = (id, text) => run({ ...options, update: { message: {
+    message_id: id, chat: { id: 7, type: 'private' }, from: { id: 7 }, text,
+  } } });
+  await request(1, '/sync ٢٠٢٥-١٢');
+  assert.match(messages[0], /مدرب تجريبي · 2025-12/u);
+  assert.doesNotMatch(messages[0], /2026-01/u);
+  assert.match(messages[0], /OneDrive/u);
+  await request(2, '/sync 2026-01');
+  assert.match(messages[1], /مدرب تجريبي · 2026-01/u);
+  assert.doesNotMatch(messages[1], /2025-12/u);
+  await request(3, '/sync 2026-02');
+  assert.match(messages[2], /لا توجد ملفات Google Sheets مرتبطة لشهر 2026-02/u);
+  await request(4, '/sync 2026-13');
+  assert.match(messages[3], /صيغة السنة-الشهر/u);
+});
+
+test('/sync explains unsupported subject mappings without guessing or publishing a workbook', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'trainer-sheets-subject-mapping-'));
+  t.after(() => rmSync(dir, { recursive: true }));
+  const filename = join(dir, 'tracker.sqlite');
+  const messages = [];
+  await run({ filename, config: { chatId: 7, coordinatorId: 7 }, trainers: [{ id: 'a', name: 'مدرّب تجريبي',
+    google_sheets: { '2026-01': { 'مادة خاصة': 'private-sheet-id' } } }], api: {
+    async send(text) { messages.push(text); },
+    async upload() { assert.fail('status should not upload'); },
+    sheets: { async read() { assert.fail('status should not read a remote sheet'); } },
+  }, update: { message: { message_id: 1, chat: { id: 7, type: 'private' }, from: { id: 7 }, text: '/sync' } } });
+  assert.equal(messages.length, 1);
+  assert.match(messages[0], /ملفًا واحدًا لكل مدرّب وشهر/u);
+  assert.match(messages[0], /اترك الشهر دون ربط/u);
+  assert.match(messages[0], /OneDrive/u);
+  assert.doesNotMatch(messages[0], /مادة خاصة|private-sheet-id/u);
+});
+
+test('/sync filters the Sheets status by trainer without hiding OneDrive or changing state', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'trainer-sheets-scope-'));
+  t.after(() => rmSync(dir, { recursive: true }));
+  const messages = [];
+  const trainers = [
+    { id: 'a', name: 'أحمد حسن', alias: 'أحمد', google_sheets: { '2026-01': 'fixture-a-january', '2026-02': 'fixture-a-february' } },
+    { id: 'b', name: 'أحمد علي', alias: 'احمد', google_sheets: { '2026-01': 'fixture-b-january' } },
+    { id: 'c', name: 'هند' },
+  ];
+  for (let i = 0; i < 30; i++) trainers.push({ id: `other${i}`, name: `مدرب آخر ${i} ${'تجريبي '.repeat(16)}`,
+    google_sheets: { '2026-01': `fixture-other-${i}` } });
+  const filename = join(dir, 'tracker.sqlite');
+  const options = { filename, trainers, config: { chatId: '7', coordinatorId: '7' }, api: {
+    async send(text, replyTo) { messages.push([text, replyTo]); },
+    async upload() { assert.fail('status must not upload'); },
+    sheets: { async read() { assert.fail('status must not read remote sheets'); } },
+  } };
+  const request = (id, text, actor = 7) => run({ ...options, update: { message: {
+    message_id: id, chat: { id: 7, type: 'private' }, from: { id: actor }, text,
+  } } });
+  await request(20, '/sync ٢٠٢٦-٠١ #أَحْمَد', 99);
+  await request(20, '/sync ٢٠٢٦-٠١ #أَحْمَد');
+  assert.match(messages[0][0], /\/sync 2026-01 id a/u);
+  assert.match(messages[0][0], /\/sync 2026-01 id b/u);
+  assert.equal(messages[0][1], 20);
+  await request(21, '/sync 2026-01 id b');
+  assert.match(messages[1][0], /أحمد علي · 2026-01/u);
+  assert.doesNotMatch(messages[1][0], /أحمد حسن|مدرب آخر|2026-02|fixture-/u);
+  assert.match(messages[1][0], /OneDrive/u);
+  await request(22, '/sync #أحمد حسن');
+  assert.match(messages[2][0], /أحمد حسن · 2026-01/u);
+  assert.match(messages[2][0], /أحمد حسن · 2026-02/u);
+  await request(23, '/sync #هند');
+  assert.match(messages[3][0], /لا توجد ملفات Google Sheets مرتبطة للمدرّب هند/u);
+  await request(24, '/sync 2026-01');
+  assert.match(messages[4][0], /\/sync 2026-01 #أحمد/u);
+  assert.ok(messages.every(([text]) => text.length <= 4096));
+  const db = openDb(filename);
+  try { assert.equal(db.prepare('SELECT COUNT(*) AS n FROM trainers').get().n, 0); }
+  finally { db.close(); }
+});
+test('a trainer with several monthly files needs one local read per record type', async t => {
+  const db = openDb();
+  t.after(() => db.close());
+  const trainer = { id: 'trainer', name: 'مدرب تجريبي', google_sheets: { '2025-12': 'fake-december', '2026-01': 'fake-january' } };
+  loadTrainers(db, [trainer]);
+  db.exec(`INSERT INTO messages (message_key, original_text, received_at, original_at, trainer_id, type, review) VALUES
+    ('first','تقييم جودة الشرح للأسبوع ٢: ٨٠٪','2026-01-02T10:00:00.000Z','2025-12-15T10:00:00.000Z','trainer','note','recorded'),
+    ('second','تقييم جودة الشرح للأسبوع ٢: ٦٠٪','2026-01-02T10:01:00.000Z','2025-12-31T22:15:00.000Z','trainer','note','recorded');`);
+  const books = new Map([['fake-december', fakeWorkbook(trainer.name, 12, 2025)], ['fake-january', fakeWorkbook(trainer.name, 1, 2026)]]);
+  const reads = { tasks: 0, notes: 0 };
+  const counted = {
+    exec(sql) { db.exec(sql); },
+    prepare(sql) {
+      if (sql.includes('AS requested_at')) reads.tasks++;
+      if (sql.includes('AS sent_at')) reads.notes++;
+      return db.prepare(sql);
+    },
+  };
+  const writes = [];
+  await syncTrainerSheets(counted, sheetTargets([trainer]), {
+    async read(id) { return structuredClone(books.get(id).workbook); },
+    async write(id, changes) { writes.push(id); applyCellChanges(books.get(id).workbook, changes); },
+  }, new Date('2026-01-02T10:15:00.000Z'));
+  assert.deepEqual(reads, { tasks: 1, notes: 1 });
+  assert.deepEqual(writes, ['fake-december', 'fake-january']);
+  assert.deepEqual(writes.map(id => books.get(id).weeks[1].data[0].rowData[7].values[3].userEnteredValue),
+    [{ numberValue: 0.8 }, { numberValue: 0.6 }]);
+});
+
+test('full plan sections get new rows without overwriting manual entries or dropping dropdowns', async t => {
+  const db = openDb();
+  t.after(() => db.close());
+  const trainer = { id: 'trainer', name: 'مدرب تجريبي', google_sheets: { '2025-12': 'fake-plan-01' } };
+  loadTrainers(db, [trainer]);
+  const tasks = [
+    [1, 'ملخص الحضور للأسبوع الأول', '2025-12-03T10:00:00.000Z'],
+    [2, 'ملخص التدريب للأسبوع الثاني', '2025-12-10T10:00:00.000Z'],
+  ];
+  for (const [id, title, time] of tasks) {
+    db.prepare(`INSERT INTO messages(id,message_key,received_at,original_text,trainer_id,type,review)
+      VALUES(?,?,?,?,'trainer','request','recorded')`).run(id, `test:${id}`, time, title);
+    db.prepare("INSERT INTO tasks(id,trainer_id,title) VALUES(?,'trainer',?)").run(id, title);
+  }
+  const { workbook } = fakeWorkbook(trainer.name, 12, 2025);
+  const plan = workbook.sheets[0].data[0].rowData;
+  const choices = value => ({ condition: { type: 'ONE_OF_LIST', values: [{ userEnteredValue: value }] }, strict: true });
+  const typeRule = choices('ملخصات');
+  const statusRule = choices('لم يبدأ');
+  const manualRows = [5, 6, 7, 11, 12, 13].map(index => {
+    const entry = row({ ...cell('مهمة يدوية'), dataValidation: typeRule }, cell(`مدخل يدوي ${index}`),
+      {}, { dataValidation: statusRule });
+    plan[index] = entry;
+    return structuredClone(entry);
+  });
+  const inserted = [];
+  const formats = [];
+  const api = {
+    async read() { return structuredClone(workbook); },
+    async write(id, requests) {
+      assert.equal(id, 'fake-plan-01');
+      for (const request of requests) {
+        if (request.insertDimension) {
+          const { startIndex, endIndex } = request.insertDimension.range;
+          assert.equal(endIndex - startIndex, 1);
+          inserted.push(startIndex);
+          plan.splice(startIndex, 0, row({}, {}, {}, {}, {}));
+        } else if (request.copyPaste) {
+          assert.equal(request.copyPaste.pasteType, 'PASTE_FORMAT');
+          formats.push(request.copyPaste.destination.startRowIndex);
+        } else if (request.setDataValidation) {
+          const { range, rule } = request.setDataValidation;
+          plan[range.startRowIndex].values[range.startColumnIndex].dataValidation = rule;
+        } else {
+          assert.ok(request.updateCells);
+          const { start, rows } = request.updateCells;
+          assert.equal(start.sheetId, 0);
+          Object.assign(plan[start.rowIndex].values[start.columnIndex], rows[0].values[0]);
+        }
+      }
+    },
+  };
+  await syncTrainerSheets(db, sheetTargets([trainer]), api, new Date('2025-12-01T10:00:00.000Z'));
+  assert.deepEqual(inserted, [13, 7], 'the lower section is expanded first');
+  assert.deepEqual(formats, inserted);
+  const at = index => plan[index].values.map(entry => entry.userEnteredValue?.stringValue);
+  assert.deepEqual(at(7).slice(0, 4), ['ملخصات', tasks[0][1], undefined, 'لم يبدأ']);
+  assert.deepEqual(at(14).slice(0, 4), ['ملخصات', tasks[1][1], undefined, 'لم يبدأ']);
+  for (const index of [7, 14]) {
+    assert.deepEqual(plan[index].values[0].dataValidation, typeRule);
+    assert.deepEqual(plan[index].values[3].dataValidation, statusRule);
+  }
+  assert.deepEqual(plan.filter(entry => entry.values[1]?.userEnteredValue?.stringValue?.startsWith('مدخل يدوي')), manualRows);
+});
+
+test('a scheduled tick backfills a cross-year assignment after its destination sheet is added', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'trainer-sheets-rollover-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const filename = join(dir, 'tracker.sqlite');
+  const trainer = { id: 'trainer', name: 'مدرب تجريبي', google_sheets: { '2026-12': 'fake-december' } };
+  const db = openDb(filename);
+  try {
+    loadTrainers(db, [trainer]);
+    db.exec(`INSERT INTO messages(id,message_key,received_at,original_text,trainer_id,type,review)
+      VALUES(1,'1:1','2026-12-28T10:00:00Z','يرجى إرسال تقرير الحضور','trainer','request','recorded');
+      INSERT INTO tasks(id,trainer_id,title,due_at) VALUES(1,'trainer','تقرير الحضور','2026-12-31T23:30:00.000Z');`);
+  } finally { db.close(); }
+  const reads = [];
+  const writes = [];
+  const api = {
+    async send() { assert.fail('unexpected Telegram message'); },
+    async upload() { assert.fail('unexpected OneDrive upload'); },
+    sheets: {
+      async read(id) {
+        reads.push(id);
+        assert.equal(id, 'fake-january');
+        return fakeWorkbook(trainer.name, 1, 2027).workbook;
+      },
+      async write(id, requests) { writes.push({ id, requests }); },
+    },
+  };
+  const tick = minute => run({ filename, trainers: [trainer], api, now: new Date(`2026-12-28T10:${minute}:00Z`) });
+  await tick('00');
+  assert.deepEqual(reads, []);
+  assert.deepEqual(writes, []);
+
+  // This UTC timestamp is January 1 at 01:30 in Jerusalem.
+  trainer.google_sheets['2027-01'] = 'fake-january';
+  await tick('01');
+  await tick('02');
+  assert.deepEqual(reads, ['fake-january']);
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0].id, 'fake-january');
+  const changes = writes[0].requests.map(request => request.updateCells);
+  assert.ok(changes.every(change => change.start.sheetId === 0 && change.start.rowIndex === 5));
+  const column = index => changes.filter(change => change.start.columnIndex === index)
+    .map(change => change.rows[0].values[0].userEnteredValue.stringValue);
+  assert.deepEqual(column(1), ['تقرير الحضور']);
+  assert.deepEqual(column(2), ['2027-01-01 01:30']);
+});
+
+test('editing a deadline into another month moves the plan row and preserves manual edits in the old month', async t => {
+  const db = openDb();
+  t.after(() => db.close());
+  const trainer = { id: 'trainer', name: 'مدرب تجريبي', telegram_id: 42,
+    google_sheets: { '2025-12': 'fake-december', '2026-01': 'fake-january' } };
+  loadTrainers(db, [trainer]);
+  const december = fakeWorkbook(trainer.name, 12, 2025).workbook;
+  const january = fakeWorkbook(trainer.name, 1, 2026).workbook;
+  const books = new Map([['fake-december', december], ['fake-january', january]]);
+  const batches = [];
+  const api = {
+    async read(id) { return structuredClone(books.get(id)); },
+    async write(id, requests) { batches.push(id); applyCellChanges(books.get(id), requests); },
+  };
+  const now = new Date('2025-12-28T10:00:00Z');
+  const sync = () => syncTrainerSheets(db, sheetTargets([trainer]), api, now);
+  let card;
+  const chat = { type: 'private', id: 11 };
+  const from = { id: 11 };
+  const bot = { async card(_id, next) { card = next; return 300; }, async answer() {} };
+  const update = data => handleUpdate(db, data, { chatId: '11', coordinatorId: '11' }, bot, now);
+  const press = text => {
+    const button = card.reply_markup.inline_keyboard.flat().find(candidate => candidate.text === text);
+    assert.ok(button, `missing ${text}`);
+    return update({ callback_query: { id: 'test', from, data: button.callback_data, message: { chat, message_id: 300 } } });
+  };
+  const date = now.getTime() / 1000;
+  await update({ message: { chat, from, message_id: 1, date, text: 'يرجى إرسال تقرير الحضور بتاريخ 2025-12-30 الساعة ١٧:٠٠',
+    forward_origin: { type: 'user', sender_user: { id: 42 }, date } } });
+  await sync();
+  assert.deepEqual(batches, ['fake-december']);
+  const old = december.sheets[0].data[0].rowData[23].values;
+  const originalTitle = old[1].userEnteredValue.stringValue;
+  assert.equal(old[2].userEnteredValue.stringValue, '2025-12-30 17:00');
+  old[1].userEnteredValue = cell('عنوان حرّره المنسّق يدويًا').userEnteredValue;
+
+  await press('تعديل الموعد');
+  await press('2026-01-02');
+  await update({ message: { chat, from, message_id: 2, text: '١٨:٣٠', reply_to_message: { message_id: 300 } } });
+  await sync();
+  await sync();
+  assert.deepEqual(batches, ['fake-december', 'fake-december', 'fake-january']);
+  assert.deepEqual(old[1], cell('عنوان حرّره المنسّق يدويًا'));
+  assert.deepEqual(old[2], {});
+  const moved = january.sheets[0].data[0].rowData[5].values;
+  assert.equal(moved[1].userEnteredValue.stringValue, originalTitle);
+  assert.equal(moved[2].userEnteredValue.stringValue, '2026-01-02 18:30');
+});

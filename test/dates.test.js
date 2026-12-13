@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { parseDue, duePrompt, clarifyDue, startDue, enterDueTime } = require('../src/dates');
+const { parseDue, duePrompt, clarifyDue, startDue, enterDueTime, changeDueDay, readDueDraft } = require('../src/dates');
 
 test('tomorrow is based on the original message’s Jerusalem calendar day', () => {
   // Sunday evening UTC, already Monday in Jerusalem.
@@ -13,11 +13,165 @@ test('tomorrow is based on the original message’s Jerusalem calendar day', () 
   });
 });
 
+test('saved deadline drafts require a valid calendar page, clock and choice shape', () => {
+  const { draft } = startDue('2025-01-06T10:00:00Z');
+  assert.deepEqual(readDueDraft(JSON.stringify(draft)), draft);
+  for (const broken of [null, [], { ...draft, page: '2026-02-30' }, { ...draft, minute: 90 },
+    { ...draft, day: 'not a date' }, { ...draft, period: 'invalid' }, { ...draft, alternatives: 'invalid' },
+    { ...draft, alternatives: ['2026-02-30T12:00:00.000Z'] }]) {
+    assert.equal(readDueDraft(JSON.stringify(broken)), null);
+  }
+});
+
+test('dates are not inferred from words that only contain a day name', () => {
+  const anchor = '2025-01-06T10:00:00Z';
+  for (const text of [
+    'يرجى إرسال التقارير اليومية',
+    'يرجى مراجعة الخطة المبكرة',
+    'راجع الملاحظات الأسبوعية على اجتماع الاثنينية',
+  ]) {
+    assert.deepEqual(parseDue(text, anchor), { dueAt: null, draft: null }, text);
+  }
+});
+
+test('standalone formal and colloquial day phrases work with Arabic conjunctions', () => {
+  const anchor = '2025-01-06T10:00:00Z';
+  assert.equal(parseDue('أرسل التقرير غدٍ', anchor).dueAt, '2025-01-07T21:59:00.000Z');
+  assert.equal(parseDue('فبعد غدٍ أرسل التقرير', anchor).dueAt, '2025-01-08T21:59:00.000Z');
+  assert.equal(parseDue('واليوم، أرسل التقرير', anchor).dueAt, '2025-01-06T21:59:00.000Z');
+  assert.equal(parseDue('والخميس، أرسل التقرير', anchor).dueAt, '2025-01-09T21:59:00.000Z');
+});
+
 test('explicit Arabic dates and times resolve in the Jerusalem zone', () => {
   const anchor = '2025-03-27T08:00:00Z';
   assert.equal(parseDue('يوم الجمعة الساعة ١٧:٣٠', anchor).dueAt, '2025-03-28T14:30:00.000Z');
   assert.equal(parseDue('بتاريخ ٢٨/٣/٢٠٢٥ الساعة ١٢ ظهرًا', anchor).dueAt, '2025-03-28T09:00:00.000Z');
   assert.equal(parseDue('بعد بكرا 09:00 صباحا', anchor).dueAt, '2025-03-29T06:00:00.000Z');
+});
+
+test('Arabic half and quarter hours retain their minutes without guessing the period', () => {
+  const anchor = '2025-01-06T10:00:00Z';
+  assert.equal(parseDue('أرسل التقرير بكرا الساعة ٥ ونص مساءً', anchor).dueAt, '2025-01-07T15:30:00.000Z');
+  assert.equal(parseDue('بكرا الساعة ١٧ وربع', anchor).dueAt, '2025-01-07T15:15:00.000Z');
+  assert.equal(parseDue('بكرا الساعة ۷والنصف صباحًا', anchor).dueAt, '2025-01-07T05:30:00.000Z');
+  const ambiguous = parseDue('بكرا الساعة ٥ والربع', anchor);
+  assert.equal(ambiguous.dueAt, null);
+  assert.equal(clarifyDue(ambiguous.draft, 'pm').dueAt, '2025-01-07T15:15:00.000Z');
+  const conflict = parseDue('بكرا الساعة ٥:١٥ ونص مساءً', anchor);
+  assert.equal(conflict.dueAt, null);
+  assert.equal(conflict.draft.day, '2025-01-07');
+  assert.equal(enterDueTime(conflict.draft, '١٧:٣٠').dueAt, '2025-01-07T15:30:00.000Z');
+});
+
+test('Arabic written hours can set a deadline or ask for its missing period', () => {
+  const anchor = '2025-01-06T10:00:00Z';
+  assert.equal(parseDue('بكرا الساعة الخامسة والنصف مساءً', anchor).dueAt, '2025-01-07T15:30:00.000Z');
+  assert.equal(parseDue('بكرا الساعة الثّانية عشرة ظهرًا', anchor).dueAt, '2025-01-07T10:00:00.000Z');
+  assert.equal(parseDue('بكرا الساعة الثانية عشرة إلا ربع ظهرًا', anchor).dueAt, '2025-01-07T09:45:00.000Z');
+  assert.equal(parseDue('بكرا الساعة الخامسة عشرة', anchor).dueAt, '2025-01-07T13:00:00.000Z');
+  assert.equal(parseDue('بكرا الساعة الثانية عشرة ليلًا', anchor).dueAt, null);
+  assert.equal(parseDue('بكرا الساعة ١٢ ليلًا', anchor).dueAt, null);
+  const uncertain = parseDue('بكرا الساعة تلاتة وربع', anchor);
+  assert.equal(uncertain.dueAt, null);
+  assert.equal(uncertain.draft.day, '2025-01-07');
+  assert.equal(clarifyDue(uncertain.draft, 'pm').dueAt, '2025-01-07T13:15:00.000Z');
+  const day = clarifyDue(startDue(anchor).draft, '2025-01-07').draft;
+  assert.equal(enterDueTime(day, 'السادسة إلا ربع مساءً').dueAt, '2025-01-07T15:45:00.000Z');
+  assert.equal(enterDueTime(day, 'الثانية عشرة ليلًا').dueAt, null);
+  assert.equal(enterDueTime(day, 'خمسة'), null, 'an ordinary reply should not replace a deadline');
+  assert.equal(parseDue('بكرا أرسل تقرير الساعة الذكية', anchor).dueAt, '2025-01-07T21:59:00.000Z');
+});
+
+test('midnight wording offers both dated choices across a year boundary', () => {
+  const anchor = '2026-12-31T10:00:00Z';
+  const parsed = parseDue('أرسل التقرير اليوم الساعة الثانية عشرة ليلًا', anchor);
+  assert.equal(parsed.dueAt, null);
+  const draft = readDueDraft(JSON.stringify(parsed.draft));
+  const choices = duePrompt(draft).options;
+  assert.deepEqual(choices.map(choice => choice.label), [
+    'بداية اليوم · 2026-12-31 00:00', 'نهاية اليوم · 2027-01-01 00:00',
+  ]);
+  assert.deepEqual(choices.map(choice => clarifyDue(draft, choice.value).dueAt), [
+    '2026-12-30T22:00:00.000Z', '2026-12-31T22:00:00.000Z',
+  ]);
+  assert.equal(clarifyDue(draft, 'pm').dueAt, null, 'an earlier period option cannot set noon');
+  assert.equal(enterDueTime(draft, '٠٠:٢٠').dueAt, '2026-12-30T22:20:00.000Z');
+  assert.equal(readDueDraft(JSON.stringify({ ...draft, hour: 5 })), null);
+
+  const quarterTo = parseDue('اليوم الساعة ١٢ إلا ربع ليلًا', anchor).draft;
+  const end = duePrompt(quarterTo).options.at(-1);
+  assert.equal(end.label, 'نهاية اليوم · 2026-12-31 23:45');
+  assert.equal(clarifyDue(quarterTo, end.value).dueAt, '2026-12-31T21:45:00.000Z');
+});
+
+test('unrelated morning or evening words do not decide an ambiguous clock time', () => {
+  const anchor = '2025-01-06T10:00:00Z';
+  const ambiguous = parseDue('ارفع تقرير الفترة الصباحية بكرا الساعة ٥', anchor);
+  assert.equal(ambiguous.dueAt, null);
+  assert.equal(ambiguous.draft.day, '2025-01-07');
+  assert.deepEqual(duePrompt(ambiguous.draft).options.map(o => o.value), ['am', 'pm']);
+  assert.equal(parseDue('ارفع تقرير صباح بكرا الساعة ٥ مساءً', anchor).dueAt, '2025-01-07T15:00:00.000Z');
+  assert.equal(parseDue('بكرا مساءً عند الساعة ٥', anchor).dueAt, '2025-01-07T15:00:00.000Z');
+  const conflict = parseDue('بكرا صباحًا الساعة ٥ مساءً', anchor);
+  assert.equal(conflict.dueAt, null);
+  assert.deepEqual(duePrompt(conflict.draft).options.map(o => o.value), ['am', 'pm']);
+});
+
+test('competing deadline days ask for a choice without borrowing a conflicting clock time', () => {
+  const anchor = '2025-01-06T10:00:00Z';
+  const sameClock = parseDue('أرسل التقرير اليوم أو بكرا الساعة ١٧', anchor);
+  assert.equal(sameClock.dueAt, null);
+  assert.equal(sameClock.draft.day, null);
+  assert.equal(sameClock.draft.hour, 17);
+  assert.deepEqual(clarifyDue(sameClock.draft, '2025-01-07'), {
+    dueAt: '2025-01-07T15:00:00.000Z', draft: null,
+  });
+  const explicit = parseDue('قبل 2025-02-03 أو ٤/٢/٢٠٢٥', anchor);
+  assert.equal(explicit.dueAt, null);
+  assert.equal(duePrompt(explicit.draft).options[0].value, '2025-02-03');
+  const twoTimes = parseDue('الخميس الساعة ١٦ أو الجمعة الساعة ١٧', anchor);
+  assert.equal(twoTimes.dueAt, null);
+  assert.equal(twoTimes.draft.hour, null);
+  assert.equal(clarifyDue(twoTimes.draft, '2025-01-10').dueAt, null);
+  assert.equal(parseDue('أرسل التقرير أو الملف بعد بكرا الساعة ١٧', anchor).dueAt, '2025-01-08T15:00:00.000Z');
+  assert.equal(parseDue('بكرا أو 2025-01-07 الساعة ١٧', anchor).dueAt, '2025-01-07T15:00:00.000Z');
+});
+
+test('a quarter to the hour uses the previous hour or date after the period is known', () => {
+  const anchor = '2025-01-06T10:00:00Z';
+  assert.equal(parseDue('بكرا الساعة ٥ إلّا ربع مساءً', anchor).dueAt, '2025-01-07T14:45:00.000Z');
+  assert.equal(parseDue('بكرا الساعة ١٧ إلا ربع', anchor).dueAt, '2025-01-07T14:45:00.000Z');
+  const ambiguous = parseDue('بكرا الساعة ١٢ إلا ربع', anchor);
+  assert.equal(ambiguous.dueAt, null);
+  const restored = JSON.parse(JSON.stringify(ambiguous.draft));
+  assert.equal(clarifyDue(restored, 'am').dueAt, '2025-01-06T21:45:00.000Z');
+  assert.equal(clarifyDue(restored, 'pm').dueAt, '2025-01-07T09:45:00.000Z');
+  const mixed = parseDue('بكرا الساعة ٥:٣٠ إلا ربع مساءً', anchor);
+  assert.equal(mixed.dueAt, null);
+  assert.equal(enterDueTime(mixed.draft, '١٧:٣٠').dueAt, '2025-01-07T15:30:00.000Z');
+});
+
+test('a malformed planned time is clarified instead of defaulting to the end of the day', () => {
+  const anchor = '2025-01-06T10:00:00Z';
+  for (const text of ['بكرا الساعة ٥:٣', 'بكرا ١٧:', 'بكرا الساعة ٢٥:٠٠', 'بكرا ١٧:٧٠', 'بكرا ٥::٣٠']) {
+    const result = parseDue(text, anchor);
+    assert.equal(result.dueAt, null, text);
+    assert.equal(result.draft?.day, '2025-01-07', text);
+    assert.match(duePrompt(result.draft).text, /وقت دقيق/);
+    assert.equal(enterDueTime(result.draft, '١٧:٣٠').dueAt, '2025-01-07T15:30:00.000Z');
+  }
+  assert.equal(parseDue('بكرا', anchor).dueAt, '2025-01-07T21:59:00.000Z');
+  assert.deepEqual(parseDue('نتيجة المباراة ٢:٣', anchor), { dueAt: null, draft: null });
+});
+
+test('a reply on a chosen-day card accepts spoken times but not arbitrary text', () => {
+  const draft = clarifyDue(startDue('2025-01-06T10:00:00Z').draft, '2025-01-07').draft;
+  assert.equal(enterDueTime(draft, '٥ ونص مساءً').dueAt, '2025-01-07T15:30:00.000Z');
+  assert.equal(enterDueTime(draft, 'الساعة ١٧ وربع').dueAt, '2025-01-07T15:15:00.000Z');
+  assert.equal(enterDueTime(draft, '٥ إلا ربع مساءً').dueAt, '2025-01-07T14:45:00.000Z');
+  assert.equal(enterDueTime(draft, '٥ والربع').dueAt, null);
+  assert.equal(enterDueTime(draft, 'أرسلت الساعة ٥ ونص مساءً'), null);
+  assert.equal(enterDueTime(draft, 'الساعة ٥:٣'), null);
 });
 
 test('DST gaps and overlapping hours present the valid alternatives', () => {
@@ -30,6 +184,16 @@ test('DST gaps and overlapping hours present the valid alternatives', () => {
   assert.deepEqual(options.map(option => clarifyDue(overlap.draft, option.value).dueAt), [
     '2025-10-25T22:30:00.000Z', '2025-10-25T23:30:00.000Z',
   ]);
+});
+
+test('changing the day discards old DST alternatives but preserves the requested time', () => {
+  const overlap = parseDue('اليوم الساعة ١:٣٠ صباحًا', '2025-10-26T09:30:00Z');
+  assert.equal(overlap.draft.alternatives.length, 2);
+  const { draft } = changeDueDay(overlap.draft);
+  assert.equal(draft.day, null);
+  assert.equal(draft.alternatives, undefined);
+  assert.equal(duePrompt(draft).options[0].value, '2025-10-26');
+  assert.deepEqual(clarifyDue(draft, '2025-10-27'), { dueAt: '2025-10-26T23:30:00.000Z', draft: null });
 });
 
 test('a morning or evening without a clock asks for the missing hour', () => {

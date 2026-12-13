@@ -2,24 +2,20 @@
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { DatabaseSync } = require('node:sqlite');
+const { openDb, initSchema } = require('../src/db');
 const { candidates, prepareReply, confirmReply } = require('../src/replies');
 
 function fixture(t) {
-  const db = new DatabaseSync(':memory:');
+  const db = openDb();
   t.after(() => db.close());
   db.exec(`
-    CREATE TABLE tasks (id INTEGER PRIMARY KEY, trainer_id TEXT, title TEXT, due_at TEXT,
-      status TEXT DEFAULT 'waiting', last_reply_id INTEGER);
-    CREATE TABLE messages (id INTEGER PRIMARY KEY, trainer_id TEXT, type TEXT, original_text TEXT,
-      received_at TEXT, review TEXT DEFAULT 'pending', task_id INTEGER, candidate_id INTEGER,
-      outcome TEXT);
+    INSERT INTO trainers (id, name) VALUES ('a', 'أحمد'), ('b', 'سامي');
     INSERT INTO tasks (id, trainer_id, title) VALUES (1, 'a', 'تقرير الحضور');
   `);
-  const incoming = (id, text, trainer = 'a') => db.prepare(`
-    INSERT INTO messages (id, trainer_id, type, original_text, received_at)
-    VALUES (?, ?, 'reply', ?, '2026-05-10T08:00:00.000Z') RETURNING *
-  `).get(id, trainer, text);
+  const incoming = (id, text, trainer = 'a', original = null, received = '2026-05-10T08:00:00.000Z') => db.prepare(`
+    INSERT INTO messages (id, message_key, trainer_id, type, original_text, original_at, received_at)
+    VALUES (?, ?, ?, 'reply', ?, ?, ?) RETURNING *
+  `).get(id, `test:${id}`, trainer, text, original, received);
   return { db, incoming };
 }
 
@@ -53,6 +49,117 @@ test('only confirmed replies determine status and the last reply, even after red
   assert.equal(prepareReply(db, completion).review, 'confirmed');
   confirmReply(db, 3, 1);
   assert.equal(task().last_reply_id, 4);
+});
+
+test('a reply forwarded later does not replace a more recent original reply', t => {
+  const { db, incoming } = fixture(t);
+  const task = () => candidates(db, 'a')[0];
+  incoming(2, 'تم إرسال النسخة المحدّثة', 'a', '2026-05-10T09:00:00.000Z', '2026-05-10T10:00:00.000Z');
+  incoming(3, 'لسه ما أرسلت النسخة', 'a', '2026-05-10T08:00:00.000Z', '2026-05-10T11:00:00.000Z');
+  confirmReply(db, 2, 1);
+  confirmReply(db, 3, 1);
+  assert.equal(task().last_reply_id, 2);
+  assert.equal(task().status, 'done');
+  incoming(4, 'تم إرسال نسخة أخرى', 'a', null, '2026-05-10T12:00:00.000Z');
+  confirmReply(db, 4, 1);
+  assert.equal(task().last_reply_id, 4, 'forwarding time is used if the original timestamp is unavailable');
+});
+
+test('an older database refreshes stale last-reply pointers once without changing status', t => {
+  const { db, incoming } = fixture(t);
+  incoming(2, 'تم إرسال النسخة المحدّثة', 'a', '2026-05-10T08:00:00-03:00', '2026-05-10T12:00:00.000Z');
+  incoming(3, 'لسه ما أرسلت النسخة', 'a', '2026-05-10T12:00:00+03:00', '2026-05-10T11:00:00.000Z');
+  db.exec(`UPDATE messages SET task_id=1, review='confirmed';
+    UPDATE tasks SET status='done', last_reply_id=3 WHERE id=1;
+    INSERT OR REPLACE INTO settings(key,value) VALUES('last_reply_original_time_v1','1');
+    DELETE FROM settings WHERE key='last_reply_same_trainer_v4';`);
+  const pending = () => db.prepare("SELECT value FROM settings WHERE key='export_pending'").get()?.value;
+  initSchema(db);
+  assert.equal(candidates(db, 'a')[0].last_reply_id, 2);
+  assert.equal(candidates(db, 'a')[0].status, 'done');
+  assert.equal(pending(), '1');
+  initSchema(db);
+  assert.equal(pending(), '1');
+});
+
+test('a malformed original reply date falls back to forwarding time instead of becoming newest', t => {
+  const { db, incoming } = fixture(t);
+  incoming(2, 'تم إرسال التقرير', 'a', '2026-05-10T09:00:00Z', '2026-05-10T12:00:00Z');
+  incoming(3, 'سؤال أقدم', 'a', 'invalid-original', '2026-05-10T08:00:00Z');
+  confirmReply(db, 2, 1);
+  confirmReply(db, 3, 1);
+  assert.equal(candidates(db, 'a')[0].last_reply_id, 2);
+});
+
+test('impossible reply dates use valid forwarding times both on confirmation and upgrade', t => {
+  const { db, incoming } = fixture(t);
+  incoming(2, 'تم إرسال التقرير', 'a', '2026-02-28T08:00:00Z', '2026-02-28T10:00:00Z');
+  incoming(3, 'سؤال قديم', 'a', '2026-02-30T11:00:00+02:00', '2026-02-27T08:00:00Z');
+  incoming(4, 'سؤال آخر', 'a', '2026-02-28T08:00:00Z', '2026-02-30T12:00:00Z');
+  for (const id of [2, 3, 4]) confirmReply(db, id, 1);
+  const current = () => candidates(db, 'a')[0];
+  assert.equal(current().last_reply_id, 2);
+  assert.equal(current().status, 'done');
+
+  db.exec(`UPDATE tasks SET last_reply_id=3 WHERE id=1;
+    INSERT OR REPLACE INTO settings(key,value) VALUES('last_reply_absolute_time_v2','1');
+    DELETE FROM settings WHERE key='last_reply_same_trainer_v4';`);
+  initSchema(db);
+  assert.equal(current().last_reply_id, 2);
+  assert.equal(current().status, 'done');
+  assert.deepEqual(db.prepare("SELECT task_id FROM messages WHERE review='confirmed' ORDER BY id").all().map(row => row.task_id),
+    [1, 1, 1]);
+  const pending = () => db.prepare("SELECT value FROM settings WHERE key='export_pending'").get()?.value;
+  assert.equal(pending(), '1');
+  initSchema(db);
+  assert.equal(pending(), '1');
+});
+
+test('reply suggestions compare original times before choosing a task across timezones', t => {
+  const { db, incoming } = fixture(t);
+  db.exec(`INSERT INTO tasks(id,trainer_id,title) VALUES (2,'a','تكليف وصل بعد الرد');
+    INSERT INTO messages(id,message_key,trainer_id,type,original_text,original_at,received_at) VALUES
+    (1,'req:1','a','request','الحضور','2026-05-10T07:00:00Z','2026-05-10T12:00:00Z'),
+    (2,'req:2','a','request','تكليف آخر','2026-05-10T08:30:00-03:00','2026-05-10T12:00:00Z');`);
+  const reply = prepareReply(db, incoming(3, 'تم الإرسال', 'a', '2026-05-10T10:00:00+02:00'));
+  assert.equal(reply.candidate_id, 1);
+});
+
+test('a wrong-trainer confirmation never completes a task or repopulates its last reply', t => {
+  const { db, incoming } = fixture(t);
+  incoming(2, 'تم الإرسال', 'b', '2026-05-10T10:00:00Z');
+  db.exec("UPDATE messages SET review='confirmed',task_id=1,outcome='done' WHERE id=2");
+  incoming(3, 'متى بدك التقرير؟', 'a', '2026-05-10T09:00:00Z');
+  confirmReply(db, 3, 1);
+  const task = () => candidates(db, 'a')[0];
+  assert.equal(task().status, 'following');
+  assert.equal(task().last_reply_id, 3);
+  db.exec(`UPDATE tasks SET last_reply_id=2 WHERE id=1;
+    INSERT OR REPLACE INTO settings(key,value) VALUES('last_reply_calendar_time_v3','1');
+    DELETE FROM settings WHERE key='last_reply_same_trainer_v4';`);
+  initSchema(db);
+  assert.equal(task().last_reply_id, 3);
+  assert.equal(task().status, 'following');
+  assert.deepEqual({ ...db.prepare('SELECT review, task_id FROM messages WHERE id=2').get() },
+    { review: 'confirmed', task_id: 1 }, 'upgrade repairs the display pointer, not archived links');
+});
+
+test('a late forward of an older request cannot outrank a newer eligible request', t => {
+  const { db, incoming } = fixture(t);
+  db.exec(`INSERT INTO tasks(id,trainer_id,title,status) VALUES
+    (2,'a','قديم حُوّل لاحقًا','waiting'),(3,'a','بلا وقت أصلي','waiting'),
+    (4,'a','صدر بعد الرد','waiting'),(5,'a','تكليف مكتمل','done');
+    INSERT INTO messages(id,message_key,trainer_id,type,original_text,original_at,received_at) VALUES
+    (1,'req:1','a','request','الحضور','2026-05-10T07:50:00Z','2026-05-10T09:00:00Z'),
+    (2,'req:2','a','request','قديم','2026-05-10T09:10:00+02:00','2026-05-10T10:00:00Z'),
+    (3,'req:3','a','request','غير معروف',NULL,'2026-05-10T11:00:00Z'),
+    (4,'req:4','a','request','لاحق','2026-05-10T11:05:00+03:00','2026-05-10T12:00:00Z'),
+    (5,'req:5','a','request','مكتمل','2026-05-10T07:59:00Z','2026-05-10T12:15:00Z');`);
+  const reply = prepareReply(db, incoming(6, 'تم الإرسال', 'a', '2026-05-10T08:00:00Z'));
+  assert.equal(reply.candidate_id, 1);
+  assert.equal(reply.task_id, null);
+  assert.equal(reply.review, 'pending');
+  assert.deepEqual(candidates(db, 'a').map(task => task.id), [4, 1, 2, 3, 5]);
 });
 
 test('a reply can target another matching task, but never a different trainer', t => {

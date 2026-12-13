@@ -1,60 +1,304 @@
 'use strict';
 const { statuses } = require('./labels');
+const { formatDeadline, readDueDraft } = require('./dates');
+const { trainerChoices, parseTrainerScope } = require('./trainers');
+const { sqlDeadline, sqlInstant, instantMillis } = require('./sql-timestamps');
+const { awaitingReview, excludedFromReview } = require('./replies');
+const timeZone = 'Asia/Jerusalem';
 const localClock = new Intl.DateTimeFormat('en-CA', {
-  timeZone: 'Asia/Jerusalem', year: 'numeric', month: '2-digit', day: '2-digit',
-  hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  timeZone, year: 'numeric', month: '2-digit', day: '2-digit',
+  hour: '2-digit', hourCycle: 'h23',
 });
+const limit = 4096;
 
-function summaryPages(db) {
+function summarySchedule(now) {
+  const local = Object.fromEntries(localClock.formatToParts(now).map(({ type, value }) => [type, value]));
+  return { date: [local.year, local.month, local.day].join('-'), due: Number(local.hour) >= 17 };
+}
+
+function preview(text, max) {
+  const line = text.replace(/\s+/gu, ' ').trim();
+  return line.length <= max ? line : line.slice(0, max - 1).replace(/[\uD800-\uDBFF]$/u, '') + '…';
+}
+
+function summaryPages(db, now, {
+  heading = 'ملخص التكليفات المفتوحة', empty = 'لا توجد تكليفات مفتوحة.', filter = 'all', onlyTrainer = null,
+} = {}) {
+  const continuation = `${heading} (متابعة)`;
+  const deadlineChoices = filter === 'deadline_draft';
   const rows = db.prepare(`
-    SELECT tasks.trainer_id, trainers.name, tasks.title, tasks.status
+    SELECT tasks.id, tasks.trainer_id, trainers.name, tasks.title, tasks.status, tasks.due_at, tasks.due_draft,
+      ${sqlDeadline('tasks.due_at')} AS due_instant,
+      request.draft IS NOT NULL AS correction_pending,
+      EXISTS (SELECT 1 FROM messages m WHERE ${awaitingReview()}
+        AND m.candidate_id=tasks.id AND m.trainer_id=tasks.trainer_id) AS review_pending
     FROM tasks JOIN trainers ON trainers.id = tasks.trainer_id
-    WHERE tasks.status IN ('waiting', 'following')
-    ORDER BY trainers.name, tasks.trainer_id, tasks.id
-  `).all();
-  let body = 'ملخص التكليفات المفتوحة';
-  let trainerId;
-  for (const row of rows) {
-    if (trainerId !== row.trainer_id) {
-      body += '\n\n' + row.name;
-      trainerId = row.trainer_id;
-    }
-    body += `\n• ${row.title} — ${statuses[row.status]}`;
-  }
-  if (rows.length === 0) body += '\nلا توجد تكليفات مفتوحة.';
+    LEFT JOIN messages request ON request.id=tasks.id AND request.type='request' AND request.task_id=tasks.id
+    WHERE tasks.status IN ('waiting', 'following') ${onlyTrainer == null ? '' : 'AND tasks.trainer_id = ?'}
+      ${deadlineChoices ? 'AND tasks.due_draft IS NOT NULL' : ''}
+    ORDER BY trainers.name, tasks.trainer_id, due_instant IS NULL, due_instant, tasks.id
+  `).all(...(onlyTrainer == null ? [] : [onlyTrainer]));
+
   const pages = [];
-  const limit = 4096;
-  while (body.length > limit) {
-    let cut = body.lastIndexOf('\n', limit);
-    if (cut <= 0) {
-      cut = limit;
-      if (/[\uD800-\uDBFF]/u.test(body.charAt(cut - 1))) cut--;
+  let body = heading;
+  let trainerId;
+  const asOf = now.getTime();
+  const today = filter === 'today' ? formatDeadline(asOf).slice(0, 10) : null;
+  for (const row of rows) {
+    const dated = row.due_instant != null;
+    const due = dated ? Math.round(row.due_instant * 1000) : NaN;
+    if (filter === 'overdue' && !(dated && due < asOf)) continue;
+    if (filter === 'undated' && dated) continue;
+    const localDeadline = dated ? formatDeadline(due) : null;
+    if (today && localDeadline?.slice(0, 10) !== today) continue;
+    const draft = readDueDraft(row.due_draft);
+    // A correction preview disables deadline actions on the card until it is resolved.
+    if (deadlineChoices && (!draft || row.correction_pending)) continue;
+    let when = dated ? localDeadline + (due < asOf ? ' (متأخر)' : '')
+      : row.due_at ? 'موعد غير صالح' : 'بلا موعد';
+    // Keep the saved date (and its overdue status) authoritative during edits.
+    if (row.due_draft != null) {
+      if (!draft) when += ' · مسودّة الموعد بحاجة إلى مراجعة';
+      else if (row.due_at) when += ' · تعديل الموعد بانتظار الاختيار';
+      else when = 'موعد بانتظار التحديد';
+      if (row.correction_pending) when += ' · راجع تصحيح البطاقة أولًا';
     }
-    pages.push(body.slice(0, cut));
-    body = body.slice(cut).replace(/^\n/, '');
+    const trainer = `\n\n${preview(row.name, 250)}`;
+    const prefix = '\n• ';
+    const review = !deadlineChoices && row.review_pending ? ' · ردّ مقترح بانتظار التأكيد' : '';
+    const reference = (deadlineChoices ? '/task ' : '#') + row.id;
+    const suffix = ` — ${statuses[row.status]} · ${when}${review} · ${reference}`;
+    // Reserve room for the trainer and deadline even when one title fills a page.
+    const maxTitle = limit - continuation.length - trainer.length - prefix.length - suffix.length;
+    const item = prefix + preview(row.title, maxTitle) + suffix;
+    let group = trainerId === row.trainer_id ? '' : trainer;
+    if (body.length + group.length + item.length > limit) {
+      pages.push(body);
+      body = continuation;
+      group = trainer;
+    }
+    body += group + item;
+    trainerId = row.trainer_id;
   }
-  if (body) pages.push(body);
+  pages.push(trainerId === undefined ? `${heading}\n${empty}` : body);
   return pages;
 }
 
-async function sendSummary(db, now, send) {
-  const local = Object.fromEntries(localClock.formatToParts(now).map(({ type, value }) => [type, value]));
-  const date = [local.year, local.month, local.day].join('-');
-  const previous = db.prepare("SELECT value FROM settings WHERE key = 'daily_summary'").get();
-  let progress = previous ? JSON.parse(previous.value) : null;
-  const save = db.prepare("INSERT OR REPLACE INTO settings(key,value) VALUES ('daily_summary', ?)");
-  if (progress?.date !== date) {
-    if (local.hour !== '17' || local.minute !== '00') return;
-    progress = { date, pages: summaryPages(db), next: 0 };
-    save.run(JSON.stringify(progress));
-  }
+async function deliverPages(progress, send, save) {
   if (!progress.pages) return;
   while (progress.next < progress.pages.length) {
     await send(progress.pages[progress.next]);
     progress.next++;
-    const complete = progress.next === progress.pages.length;
-    save.run(JSON.stringify(complete ? { date } : progress));
+    save(progress.next === progress.pages.length ? null : progress);
   }
 }
 
-module.exports = { sendSummary };
+function validPageProgress(saved) {
+  const { pages, next } = saved ?? {};
+  return Array.isArray(pages) && Number.isSafeInteger(next) && next >= 0 && next < pages.length &&
+    pages.every(page => typeof page === 'string' && page.length > 0 && page.length <= limit);
+}
+
+function dailySummaryProgress(db) {
+  const row = db.prepare("SELECT value FROM settings WHERE key = 'daily_summary'").get();
+  if (!row) return null;
+  let saved;
+  try { saved = JSON.parse(row.value); } catch { return { unreadable: true }; }
+  const date = saved?.date;
+  const midnight = typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/u.test(date) ? Date.parse(`${date}T00:00:00Z`) : NaN;
+  if (!Number.isFinite(midnight) || new Date(midnight).toISOString().slice(0, 10) !== date) return { unreadable: true };
+  if (!Object.hasOwn(saved, 'pages') && !Object.hasOwn(saved, 'next')) return { date, recovered: saved.recovered === true };
+  const { pages, next } = saved;
+  if (!validPageProgress(saved)) return { date, unreadable: true };
+  return { date, pages, next };
+}
+
+function summaryDeliveryStatus(db, asOf) {
+  const state = dailySummaryProgress(db);
+  const { date, due } = summarySchedule(asOf);
+  if (state?.unreadable && (!state.date || state.date === date)) return { kind: 'unreadable' };
+  if (state?.date !== date) return due ? { kind: 'not_recorded' } : null;
+  if (state.recovered) return { kind: 'unreadable' };
+  return state.pages ? { kind: 'pending', confirmed: state.next, total: state.pages.length } : null;
+}
+
+async function sendSummary(db, now, send) {
+  const { date, due } = summarySchedule(now);
+  let progress = dailySummaryProgress(db);
+  // A replayed n8n execution can carry yesterday's timestamp. Never replace
+  // the saved state for a newer day with a stale summary.
+  if (progress?.date > date) return;
+  const save = db.prepare("INSERT OR REPLACE INTO settings(key,value) VALUES ('daily_summary', ?)");
+  if (progress?.unreadable && (!progress.date || progress.date === date)) {
+    // We cannot tell which pages reached Telegram. Let the coordinator use
+    // /pending today, then resume with tomorrow's fresh summary.
+    save.run(JSON.stringify({ date, recovered: true }));
+    return;
+  }
+  if (progress?.date !== date) {
+    // A delayed or missed tick can still deliver today's summary once.
+    if (!due) return;
+    progress = { date, pages: summaryPages(db, now), next: 0 };
+    save.run(JSON.stringify(progress));
+  }
+  await deliverPages(progress, send, state => save.run(JSON.stringify(state ?? { date })));
+}
+
+const filterLabel = argument => argument.replace(/[\u064B-\u065F\u0670ـ]/gu, '').replace(/[أإآ]/gu, 'ا')
+  .trim().replace(/\s+/gu, ' ').toLowerCase();
+
+function parseDeadlineFilter(argument) {
+  const label = filterLabel(argument);
+  if (label === 'overdue' || label === 'متاخر') return 'overdue';
+  if (label === 'undated' || label === 'بلا موعد') return 'undated';
+  if (label === 'today' || label === 'اليوم') return 'today';
+  if (label === 'deadline choices' || label === 'توضيح الموعد') return 'deadline_draft';
+  return null;
+}
+
+function parsePendingRequest(message) {
+  if (!Number.isSafeInteger(message?.message_id) || message.forward_origin || typeof message.text !== 'string') return null;
+  const input = message.text.trim();
+  if (input === '/pending') return { filter: 'all' };
+  const argument = input.match(/^\/pending\s+([\s\S]+)$/u)?.[1];
+  if (argument == null) return null;
+  const scope = parseTrainerScope(argument);
+  if (scope) return { filter: 'all', ...scope };
+  // Put the filter before the selector so a trainer's multiword name is unambiguous.
+  const split = argument.search(/\s(?=#\S|id\s)/iu);
+  const filterText = split === -1 ? argument : argument.slice(0, split);
+  const scoped = split === -1 ? null : parseTrainerScope(argument.slice(split + 1));
+  if (split !== -1 && !scoped) return { filter: 'invalid' };
+  const review = filterLabel(filterText).match(/^(مراجعة|review|خارج المراجعة|excluded)(?: (?:بعد|after) (.+))?$/u);
+  if (review) {
+    const digits = review[2]?.replace(/[٠-٩۰-۹]/gu, digit => String(digit.charCodeAt(0) & 15));
+    const after = digits === undefined ? undefined : /^\d+$/u.test(digits) ? Number(digits) : NaN;
+    return { filter: ['خارج المراجعة', 'excluded'].includes(review[1]) ? 'excluded' : 'review', after, ...scoped };
+  }
+  const filter = parseDeadlineFilter(filterText);
+  if (filter && split === -1) return { filter };
+  return filter && scoped ? { filter, ...scoped } : { filter: 'invalid' };
+}
+
+const pendingViews = {
+  all: { heading: 'التكليفات المفتوحة الآن', empty: 'لا توجد تكليفات مفتوحة', prefix: '' },
+  overdue: { heading: 'التكليفات المتأخّرة', empty: 'لا توجد تكليفات متأخّرة', prefix: 'متأخر ' },
+  undated: { heading: 'التكليفات بلا موعد', empty: 'لا توجد تكليفات بلا موعد', prefix: 'بلا موعد ' },
+  today: { heading: 'تكليفات اليوم (بتوقيت القدس)', empty: 'لا توجد تكليفات تستحق اليوم', prefix: 'اليوم ' },
+  deadline_draft: { heading: 'مواعيد بانتظار اختيار المنسّق (بتوقيت القدس)', empty: 'لا توجد مواعيد تنتظر اختيارًا', prefix: 'توضيح الموعد ' },
+};
+
+const replyViews = {
+  review: { name: 'مراجعة', label: 'بانتظار تأكيد الربط', predicate: awaitingReview },
+  excluded: { name: 'خارج المراجعة', label: 'خارج المراجعة', predicate: excludedFromReview },
+};
+
+function reviewCommand(view, after, trainerId) {
+  return `/pending ${view.name}${after === undefined ? '' : ` بعد ${after}`}${trainerId == null ? '' : ` id ${trainerId}`}`;
+}
+
+function reviewReport(db, view, after, trainer) {
+  const received = sqlInstant('m.received_at', { validateDay: true });
+  const restart = reviewCommand(view, undefined, trainer?.id);
+  let anchor;
+  if (after !== undefined) {
+    // A reply stays a usable bookmark after it is confirmed or reclassified.
+    anchor = db.prepare(`SELECT ${received} AS received FROM messages m WHERE m.id=?`).get(after);
+    if (!anchor) return `رقم المتابعة غير متاح. ابدأ من جديد بالأمر ${restart}.`;
+  }
+  const scope = trainer ? 'AND m.trainer_id=?' : '';
+  const scopeParams = trainer ? [trainer.id] : [];
+  const predicate = view.predicate();
+  const { total } = db.prepare(`SELECT COUNT(*) AS total FROM messages m WHERE ${predicate} ${scope}`).get(...scopeParams);
+  const heading = `الردود ${view.label}: ${total}${trainer ? ` · ${preview(trainer.name, 100)}` : ''}`;
+  if (!total) return `لا توجد ردود ${view.label}${trainer ? ` لهذا المدرّب: ${preview(trainer.name, 100)}` : ''}.`;
+  const maxRows = 20;
+  // Continue by the last row's position in chronological order, not an offset
+  // in a queue that can shrink as the coordinator confirms replies.
+  const cursor = !anchor ? '' : anchor.received == null ? `AND ${received} IS NULL AND m.id > ?`
+    : `AND (${received} IS NULL OR (${received}, m.id) > (?, ?))`;
+  const cursorParams = !anchor ? [] : anchor.received == null ? [after] : [anchor.received, after];
+  const nextRows = db.prepare(`
+    SELECT m.id, m.card_id, tr.name, t.id AS candidate,
+      ${received} AS received
+    FROM messages m
+    LEFT JOIN trainers tr ON tr.id=m.trainer_id
+    LEFT JOIN tasks t ON t.id=m.candidate_id AND t.trainer_id=m.trainer_id
+    WHERE ${predicate} ${scope} ${cursor}
+    ORDER BY received IS NULL, received, m.id LIMIT ?
+  `).all(...scopeParams, ...cursorParams, maxRows + 1);
+  const rows = nextRows.slice(0, maxRows);
+  if (!rows.length) return `لا توجد ردود أخرى بعد هذا الرقم. للعودة إلى البداية، أرسل ${restart}.\n${heading}`;
+  const lines = [heading];
+  if (!anchor && nextRows.length > maxRows) lines.push(`عرض أقدم ${maxRows} ردًّا.`);
+  for (const row of rows) {
+    const trainer = preview(row.name ?? 'مدرّب غير محدد', 60);
+    const time = row.received == null ? 'وقت التحويل غير متاح' : formatDeadline(instantMillis(row.received));
+    const candidate = view === replyViews.excluded ? 'محفوظ دون ربط' : row.candidate == null
+      ? 'يحتاج اختيار تكليف' : `التكليف المقترح #${row.candidate}`;
+    const card = row.card_id > 0 ? '' : ' · لم تُرسل البطاقة بعد';
+    lines.push(`• رسالة #${row.id} · ${trainer} · ${time} · ${candidate}${card}`);
+  }
+  lines.push(`أوقات التحويل بتوقيت القدس. لفتح بطاقة، أرسل /review ${rows[0].id} مع رقم الرد المطلوب.`);
+  if (nextRows.length > maxRows) lines.push(`لبقية الردود: ${reviewCommand(view, rows.at(-1).id, trainer?.id)}`);
+  return lines.join('\n');
+}
+
+function pendingPages(db, now, { filter, alias, localId, after }) {
+  const replyView = replyViews[filter];
+  if (replyView && after !== undefined && (!Number.isSafeInteger(after) || after <= 0)) {
+    return [`رقم المتابعة غير صالح. ابدأ من جديد بالأمر ${reviewCommand(replyView, undefined, localId)}.`];
+  }
+  if (filter === 'invalid') return ['استخدم /pending لعرض الكل، أو /pending اليوم، أو /pending متأخر، أو /pending بلا موعد، أو /pending توضيح الموعد لاختيارات المواعيد، أو /pending مراجعة للردود المنتظرة. مثال لتصفية التكليفات: /pending اليوم #أحمد.'];
+  const view = pendingViews[filter];
+  let trainer;
+  if (alias || localId) {
+    const matches = alias ? trainerChoices(db, alias, {
+      includeInactiveWithOpenTasks: !replyView, includeInactiveWithReplyState: replyView ? filter : null,
+    })
+      : db.prepare('SELECT id,name FROM trainers WHERE id=?').all(localId);
+    if (!matches.length) return ['لم أجد مدربًا مطابقًا. جرّب وسم المدرب أو معرّفه المحلي.'];
+    if (matches.length > 1) {
+      const choices = matches.slice(0, 12).map(option => {
+        const retired = option.active === 0 ? ' (غير نشط)' : '';
+        const command = replyView ? reviewCommand(replyView, after, option.id) : `/pending ${view.prefix}id ${option.id}`;
+        return `${preview(option.name, 100)}${retired}: ${command}`;
+      });
+      if (matches.length > choices.length) choices.push('استخدم الاسم الكامل لتضييق البحث.');
+      return [`وجدت أكثر من مدرب. اختر بالمعرّف المحلي:\n${choices.join('\n')}`];
+    }
+    trainer = matches[0];
+  }
+  if (replyView) return [reviewReport(db, replyView, after, trainer)];
+  const scopeText = trainer ? ` لهذا المدرب: ${preview(trainer.name, 100)}` : '';
+  const heading = filter === 'today' ? `${view.heading} · ${formatDeadline(now).slice(0, 10)}` : view.heading;
+  return summaryPages(db, now, {
+    filter, heading, onlyTrainer: trainer?.id, empty: `${view.empty}${scopeText}.`,
+  });
+}
+
+async function sendOpenTasks(db, now, message, request, send) {
+  const key = `pending_report:${message.chat.id}:${message.message_id}`;
+  const saved = db.prepare('SELECT value FROM settings WHERE key=?').get(key);
+  const save = state => db.prepare('INSERT OR REPLACE INTO settings(key,value) VALUES (?,?)')
+    .run(key, JSON.stringify(state ?? {}));
+  let progress;
+  if (saved) {
+    try { progress = JSON.parse(saved.value); } catch { /* Handle as unreadable below. */ }
+    const complete = progress && typeof progress === 'object' && !Array.isArray(progress) &&
+      Object.keys(progress).length === 0;
+    if (complete) return;
+    if (!validPageProgress(progress)) {
+      // Do not guess which old pages were sent or reuse a damaged snapshot.
+      await send('تعذّر استئناف هذا التقرير. أرسل الأمر نفسه كرسالة جديدة لعرض القائمة الحالية.');
+      save(null);
+      return;
+    }
+  } else {
+    progress = { pages: pendingPages(db, now, request), next: 0 };
+    save(progress);
+  }
+  await deliverPages(progress, send, save);
+}
+
+module.exports = { sendSummary, summaryDeliveryStatus, parsePendingRequest, sendOpenTasks };

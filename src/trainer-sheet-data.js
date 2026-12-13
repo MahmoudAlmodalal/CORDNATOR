@@ -1,5 +1,14 @@
 'use strict';
 
+const { sqlInstant, sqlDeadline } = require('./sql-timestamps');
+const { confirmedLink } = require('./replies');
+
+function messageInstant(alias = '') {
+  const prefix = alias ? `${alias}.` : '';
+  const read = column => sqlInstant(prefix + column, { validateDay: true });
+  return `COALESCE(${read('original_at')}, ${read('received_at')})`;
+}
+
 const localDay = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jerusalem',
   year: 'numeric', month: '2-digit', day: '2-digit' });
 const localTime = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Jerusalem',
@@ -24,41 +33,66 @@ const kpiCriteria = [
   'جودة التلاخيص', 'خطة الأسبوع من خطة النشر', 'متابعة الأفكار الإبداعية',
   'مشرف الإنتاجية', 'مشرف ضبط الجودة', 'مشرف التسويق الأكاديمي والنمو',
 ].map(sheetText);
+const supervisorPrefix = 'الالتزام بالتوجيهات والسلوك المهني مع ';
+const criterionNames = new Map(kpiCriteria.map((name, index) => [name, index]));
+// Accept the template's full labels as well as the short names used in chat.
+// Keep the match exact so a similar phrase cannot write to the wrong KPI.
+const fullCriteria = [
+  kpiCriteria[0], 'التعديل على ملاحظات الفيديو والتلاخيص ومحتوى المراجعة',
+  'جودة الشرح، بما فيها الصوت والفيديو وأسلوب التدريب وتوصيل المعلومة',
+  'جودة التلاخيص وملحقات المراجعة عند وجودها', 'الالتزام بخطة الأسبوع من خطة النشر',
+  'متابعة الأفكار الإبداعية المعتمدة', ...kpiCriteria.slice(6).map(name => supervisorPrefix + name),
+];
+fullCriteria.forEach((label, index) => criterionNames.set(sheetText(label), index));
 
-function kpiEntry(text) {
+function inspectKpi(text) {
   const pieces = String(text ?? '').trim().split(/\r?\n/u);
   const firstLine = pieces.shift();
   const title = sheetText(firstLine);
-  const score = title.match(/^(?:تقييم|KPI)\s+(.+?)\s*[:=]?\s*(\d{1,3}(?:[.,٫]\d+)?)\s*[%٪]$/iu);
+  const score = title.match(/^(?:تقييم|KPI)\s+(.+?)\s*[:=]?\s*([-−]?\d{1,9}(?:[.,٫]\d+)?)\s*[%٪]$/iu);
   const comment = firstLine.match(/^(خطة|ملاحظة)\s+([^:]+):\s*(.*)$/u);
   const reference = score?.[1] ?? comment?.[2];
   if (!reference) return null;
   const name = sheetText(reference).replace(weekPattern, '').trim().replace(/\s*[:=]$/u, '');
-  const criterion = kpiCriteria.indexOf(name);
-  if (criterion < 0) return null;
+  const criterion = criterionNames.get(name);
+  if (criterion == null) return null;
   const entry = { criterion, week: sheetWeek(reference) };
   if (score) {
-    const value = Number(score[2].replace(/[,٫]/u, '.'));
-    if (value > 100) return null;
+    const value = Number(score[2].replace(/[,٫]/u, '.').replace('−', '-'));
+    if (value < 0 || value > 100) return { invalidKpiScore: true };
     const notes = pieces.join('\n').trim();
-    return { ...entry, score: value / 100, ...(notes ? { notes } : {}) };
+    return { entry: { ...entry, score: value / 100, ...(notes ? { notes } : {}) } };
   }
   const body = [comment[3], ...pieces].join('\n').trim();
-  return body ? { ...entry, [comment[1] === 'خطة' ? 'plan' : 'notes']: body } : null;
+  return body ? { entry: { ...entry, [comment[1] === 'خطة' ? 'plan' : 'notes']: body } } : null;
 }
+
+const kpiEntry = text => inspectKpi(text)?.entry ?? null;
+const invalidKpiScore = text => inspectKpi(text)?.invalidKpiScore === true;
 
 function kpiRow(label) {
   const text = sheetText(label);
   // Supervisor names also occur in the section headers and the video criterion.
-  if (text.startsWith('الالتزام بالتوجيهات والسلوك المهني مع ')) {
-    return kpiCriteria.indexOf(text.slice('الالتزام بالتوجيهات والسلوك المهني مع '.length));
+  if (text.startsWith(supervisorPrefix)) {
+    return kpiCriteria.indexOf(text.slice(supervisorPrefix.length));
   }
   return kpiCriteria.slice(0, 6).findIndex(criterion => text.includes(criterion));
 }
 
-function period(date, week) {
-  const day = localDay.format(new Date(date));
+function localDate(seconds) {
+  return Math.round(seconds * 1000);
+}
+
+function period(seconds, week) {
+  const day = localDay.format(localDate(seconds));
   return { month: day.slice(0, 7), week: week || Math.min(4, Math.ceil(Number(day.slice(-2)) / 7)) };
+}
+
+class RecordDateError extends Error {
+  constructor(taskId = null) {
+    super(taskId == null ? 'Invalid date in recorded KPI note' : `Invalid date for task #${taskId}`);
+    this.issue = { code: 'record_date', taskId };
+  }
 }
 
 function taskType(title) {
@@ -71,47 +105,55 @@ function taskType(title) {
 
 function taskStatus(task, now) {
   if (task.status === 'done') {
-    if (!task.due_at || !task.completed_at) return null;
-    return task.completed_at <= task.due_at ? 'تم التسليم قبل الموعد' : 'تم التسليم متأخر';
+    if (task.due_instant == null || task.completed_instant == null) return null;
+    return task.completed_instant <= task.due_instant ? 'تم التسليم قبل الموعد' : 'تم التسليم متأخر';
   }
-  if (task.due_at && task.due_at < now.toISOString()) return 'متأخر';
+  if (task.due_instant != null && task.due_instant < now.getTime() / 1000) return 'متأخر';
   return task.status === 'following' ? 'قيد التنفيذ' : 'لم يبدأ';
 }
 
-function sheetRecords(db, trainerId, month, now) {
-  const plans = [];
-  const evaluations = [];
+function sheetRecordsByMonth(db, trainerId, months, now) {
+  const byMonth = new Map(months.map(month => [month, { plans: [], evaluations: [] }]));
   const tasks = db.prepare(`
     SELECT t.id, t.title, t.due_at, t.status, m.original_text,
-      COALESCE(m.original_at,m.received_at) AS requested_at,
+      ${sqlDeadline('t.due_at')} AS due_instant,
+      ${messageInstant('m')} AS requested_at,
       reply.original_text AS last_reply, (
-        SELECT MIN(COALESCE(done.original_at,done.received_at)) FROM messages done
-        WHERE done.type='reply' AND done.review='confirmed' AND done.outcome='done' AND done.task_id=t.id
-      ) AS completed_at
+        SELECT MIN(${messageInstant('done')}) FROM messages done
+        WHERE ${confirmedLink('done', 't')} AND done.outcome='done'
+      ) AS completed_instant
     FROM tasks t JOIN messages m ON m.id=t.id
-    LEFT JOIN messages reply ON reply.id=t.last_reply_id
+    LEFT JOIN messages reply ON reply.id=t.last_reply_id AND ${confirmedLink('reply', 't')}
     WHERE t.trainer_id=? ORDER BY requested_at,t.id
   `).all(trainerId);
   for (const task of tasks) {
-    const date = task.due_at || task.requested_at;
+    const date = task.due_at ? task.due_instant : task.requested_at;
+    if (date == null) throw new RecordDateError(task.id);
     const destination = period(date, sheetWeek(task.original_text));
-    if (destination.month !== month) continue;
+    const records = byMonth.get(destination.month);
+    if (!records) continue;
     const type = taskType(sheetText(task.title));
     const notes = task.last_reply ? `آخر رد مؤكّد: ${task.last_reply}` : null;
-    const due = task.due_at ? `${localDay.format(new Date(task.due_at))} ${localTime.format(new Date(task.due_at))}` : null;
+    const due = task.due_instant == null ? null
+      : `${localDay.format(localDate(task.due_instant))} ${localTime.format(localDate(task.due_instant))}`;
     const criterion = /(?:نشر|منشور)/u.test(task.original_text) ? 4 : type === 'شرح شباتر' ? 0 : null;
-    plans.push({ id: task.id, week: destination.week, criterion,
+    records.plans.push({ id: task.id, week: destination.week, criterion,
       values: [type, task.title, due, taskStatus(task, now), notes] });
   }
-  const messages = db.prepare(`SELECT id, original_text, COALESCE(original_at,received_at) AS sent_at
+  const messages = db.prepare(`SELECT id, original_text, COALESCE(original_at,received_at) AS sent_at,
+    ${messageInstant()} AS sent_instant
     FROM messages WHERE type='note' AND review='recorded' AND trainer_id=? ORDER BY sent_at,id`).all(trainerId);
-  for (const message of messages) {
-    const evaluation = kpiEntry(message.original_text);
-    if (!evaluation) continue;
-    const destination = period(message.sent_at, evaluation.week);
-    if (destination.month === month) evaluations.push({ ...evaluation, week: destination.week });
+  const evaluations = messages.flatMap(message => {
+    const entry = kpiEntry(message.original_text);
+    if (!entry) return [];
+    if (message.sent_instant == null) throw new RecordDateError();
+    return [{ entry, sent: message.sent_instant, id: message.id }];
+  }).sort((a, b) => a.sent - b.sent || a.id - b.id);
+  for (const { entry: evaluation, sent } of evaluations) {
+    const destination = period(sent, evaluation.week);
+    byMonth.get(destination.month)?.evaluations.push({ ...evaluation, week: destination.week });
   }
-  return { plans, evaluations };
+  return byMonth;
 }
 
-module.exports = { kpiEntry, kpiRow, sheetRecords, sheetText, sheetWeek };
+module.exports = { RecordDateError, kpiEntry, invalidKpiScore, kpiRow, sheetRecordsByMonth, sheetText, sheetWeek };

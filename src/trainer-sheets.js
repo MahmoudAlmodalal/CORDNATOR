@@ -1,7 +1,75 @@
 'use strict';
 
 const { createHash } = require('node:crypto');
-const { kpiRow, sheetRecords, sheetText, sheetWeek } = require('./trainer-sheet-data');
+const { RecordDateError, kpiRow, sheetRecordsByMonth, sheetText, sheetWeek } = require('./trainer-sheet-data');
+const { transaction } = require('./db');
+const { ProviderRequestError, MissingSheetsConfirmationError } = require('./provider-errors');
+const { readThrottle, nextThrottle } = require('./provider-throttle');
+const { confirmedAtMillis } = require('./sql-timestamps');
+
+class TemplateError extends Error {
+  constructor(message, code, week = null, cell = null, otherCell = null) {
+    super(message);
+    this.issue = { code, week, cell, ...(otherCell == null ? {} : { otherCell }) };
+  }
+}
+
+class UnsupportedSubjectRoutingError extends Error {
+  constructor(month) {
+    super(`Google Sheets supports only one workbook per trainer and month; subject routing is not supported (${month}).`);
+  }
+}
+
+function syncIssue(error) {
+  if (error instanceof TemplateError || error instanceof RecordDateError) return error.issue;
+  if (error instanceof MissingSheetsConfirmationError) return { code: 'write_unconfirmed' };
+  if (error instanceof ProviderRequestError) {
+    const status = error.status;
+    if (status === 401 || status === 403) return { code: 'access', status };
+    if (status === 404) return { code: 'not_found', status };
+    if (status === 429) return { code: 'rate_limit', status };
+    if (status) return { code: 'unavailable', status };
+  }
+  return { code: 'unavailable' };
+}
+
+const statusKey = spreadsheetId => `google_sheets_status:${spreadsheetId}`;
+const throttleKey = 'google_sheets_throttle';
+const fileThrottleKey = spreadsheetId => `google_sheets_file_throttle:${spreadsheetId}`;
+function safeProtectedScores(value) {
+  const cells = new Map();
+  if (Array.isArray(value)) for (const entry of value.slice(0, 36)) {
+    if ([1, 2, 3, 4].includes(entry?.week) && typeof entry.cell === 'string' && /^D[1-9]\d{0,6}$/u.test(entry.cell)) {
+      cells.set(`${entry.week}:${entry.cell}`, { week: entry.week, cell: entry.cell });
+    }
+  }
+  return [...cells.values()];
+}
+
+/** @returns {{lastSuccess?: string, issue?: {code: string}, protectedScores?: Array<{week: number, cell: string}>}} */
+function sheetSyncStatus(db, spreadsheetId, asOf = Date.now()) {
+  const row = db.prepare('SELECT value FROM settings WHERE key=?').get(statusKey(spreadsheetId));
+  if (!row) return {};
+  const unreadable = { issue: { code: 'status_unreadable' } };
+  let saved;
+  try { saved = JSON.parse(row.value); } catch { return unreadable; }
+  if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return unreadable;
+  const { lastSuccess, issue } = saved;
+  const validTime = confirmedAtMillis(lastSuccess, asOf) != null;
+  const protectedScores = safeProtectedScores(saved.protectedScores);
+  const previous = { ...(validTime ? { lastSuccess } : {}), ...(protectedScores.length ? { protectedScores } : {}) };
+  if ((lastSuccess != null && !validTime) || (issue != null && typeof issue.code !== 'string')) {
+    return { ...previous, ...unreadable };
+  }
+  return issue ? { ...previous, issue } : previous;
+}
+
+function sheetRetryAt(db, asOf, spreadsheetId = null) {
+  const key = spreadsheetId == null ? throttleKey : fileThrottleKey(spreadsheetId);
+  const value = db.prepare('SELECT value FROM settings WHERE key=?').get(key)?.value;
+  const until = readThrottle(value)?.until;
+  return until > asOf ? until : null;
+}
 
 const notePrefix = 'متابعة المدربين';
 const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -18,9 +86,9 @@ function owner(cell) {
 
 function writeCell(requests, sheetId, rowIndex, columnIndex, cell, key, value) {
   const marker = owner(cell);
-  if (marker?.key !== key && occupied(cell)) return;
+  if (marker?.key !== key && occupied(cell)) return 'protected';
   const manuallyChanged = marker && marker.checksum !== digest(cell.userEnteredValue ?? null);
-  if (value != null && manuallyChanged) return;
+  if (value != null && manuallyChanged) return 'protected';
   const next = value == null ? null : scalar(value);
   const note = next ? `${notePrefix}|${key}|${digest(next)}` : null;
   if (cell?.note === note || (!note && !marker)) return;
@@ -75,25 +143,42 @@ function extraPlanRows(requests, insertions, sheet, index, plans, seed) {
 function writePlan(requests, sheet, plans) {
   const rows = rowsOf(sheet);
   const sections = planSections(rows);
-  if (sections.map(section => section.week).join(',') !== '1,2,3,4') throw Error('Invalid trainer plan sections');
+  if (sections.map(section => section.week).join(',') !== '1,2,3,4') {
+    throw new TemplateError('Invalid trainer plan sections', 'plan_sections');
+  }
+  const seen = new Map();
+  const checked = sections.map(section => ({ ...section,
+    slots: Array.from({ length: section.end - section.start }, (_, offset) => {
+      const row = section.start + offset;
+      const allCells = cellsOf(rows, row);
+      const cells = allCells.slice(0, 5);
+      // Repeated notes for the same task in one row are normal. Mixed keys
+      // or a second row with the same key can be a copy/paste conflict.
+      const keys = new Set(cells.map(owner).map(marker => marker?.key).filter(key => key?.startsWith('plan:')));
+      const cell = `B${row + 1}`;
+      if (keys.size > 1) throw new TemplateError(`Plan row has multiple tasks in ${cell}`, 'plan_row_mixed', null, cell);
+      const [key] = keys;
+      if (key && seen.has(key)) {
+        const otherCell = seen.get(key);
+        throw new TemplateError(`Plan rows have the same task in ${otherCell} and ${cell}`,
+          'plan_row_duplicate', null, otherCell, cell);
+      }
+      if (key) seen.set(key, cell);
+      return { row, cells, key, empty: !allCells.some(occupied), used: false };
+    }),
+  }));
   const insertions = [];
   // Work bottom up so inserts cannot change coordinates for another week's inserts.
-  for (const { week, start, end } of sections.reverse()) {
+  for (const { week, end, slots } of checked.reverse()) {
     const tasks = plans.filter(plan => plan.week === week);
     const desired = new Set(tasks.map(task => `plan:${task.id}`));
-    const slots = Array.from({ length: end - start }, (_, offset) => {
-      const row = start + offset;
-      const cells = cellsOf(rows, row).slice(0, 5);
-      const key = cells.map(owner).find(marker => marker?.key.startsWith('plan:'))?.key;
-      return { row, cells, key, used: false };
-    });
     const extra = [];
     for (const plan of tasks) {
       const key = `plan:${plan.id}`;
       const available = slots.filter(slot => !slot.used);
-      const slot = available.find(slot => slot.key === key) ??
-        available.find(slot => !slot.key && sheetText(textOf(slot.cells[1])) === sheetText(plan.values[1])) ??
-        available.find(slot => !slot.cells.some(occupied));
+      // Notes, formulas, or values anywhere in the row can belong to a
+      // manual entry. Only our own task marker authorizes reusing that row.
+      const slot = available.find(slot => slot.key === key) ?? available.find(slot => slot.empty);
       if (!slot) { extra.push(plan); continue; }
       slot.used = true;
       plan.values.forEach((value, column) => writeCell(requests, sheet.properties.sheetId, slot.row,
@@ -109,7 +194,7 @@ function writePlan(requests, sheet, plans) {
   requests.push(...insertions);
 }
 
-function writeEvaluations(requests, sheet, week, { plans, evaluations }) {
+function writeEvaluations(requests, protectedScores, sheet, week, { plans, evaluations }) {
   const rows = rowsOf(sheet);
   const criteria = new Set();
   const current = new Map();
@@ -121,37 +206,62 @@ function writeEvaluations(requests, sheet, week, { plans, evaluations }) {
     const cells = cellsOf(rows, index);
     const criterion = kpiRow(textOf(cells[0]));
     if (criterion < 0) continue;
-    if (criteria.has(criterion) || !cells[4]?.userEnteredValue?.formulaValue) throw Error('Invalid trainer KPI rows');
+    if (criteria.has(criterion)) {
+      const cell = `A${index + 1}`;
+      throw new TemplateError(`KPI week ${week}: duplicate criterion in ${cell}`, 'duplicate_criterion', week, cell);
+    }
+    if (!cells[4]?.userEnteredValue?.formulaValue) {
+      const cell = `E${index + 1}`;
+      throw new TemplateError(`KPI week ${week}: missing formula in ${cell}`, 'missing_formula', week, cell);
+    }
     criteria.add(criterion);
     const evaluation = current.get(criterion);
     const tasks = plans.filter(plan => plan.week === week && plan.criterion === criterion);
     const plan = evaluation?.plan ?? [...new Set(tasks.map(task => task.values[1]))].join('\n');
     const key = `kpi:${criterion}`;
     writeCell(requests, sheet.properties.sheetId, index, 2, cells[2], key, plan || null);
-    writeCell(requests, sheet.properties.sheetId, index, 3, cells[3], key, evaluation?.score ?? null);
+    const score = evaluation?.score ?? null;
+    const existing = cells[3]?.userEnteredValue?.numberValue;
+    const result = writeCell(requests, sheet.properties.sheetId, index, 3, cells[3], key, score);
+    if (result === 'protected' && score != null && Number.isFinite(existing) && existing !== score) {
+      protectedScores.push({ week, cell: `D${index + 1}` });
+    }
     writeCell(requests, sheet.properties.sheetId, index, 5, cells[5], key, evaluation?.notes || null);
   }
-  if (criteria.size !== 9) throw Error('Trainer KPI sheet must contain all nine criteria');
+  if (criteria.size !== 9) {
+    throw new TemplateError(`KPI week ${week}: expected nine criteria in column A, found ${criteria.size}`, 'criteria_count', week);
+  }
+}
+
+function uniqueTab(sheets, title, week = null) {
+  const matches = sheets.filter(sheet => sheetText(sheet?.properties?.title) === title);
+  if (matches.length > 1) {
+    const target = week == null ? 'the plan' : `KPI week ${week}`;
+    throw new TemplateError(`Workbook: multiple tabs match ${target}`, 'duplicate_sheet_tab', week);
+  }
+  return matches[0];
 }
 
 function workbookChanges(workbook, trainer, month, records) {
   const [year, monthNumber] = month.split('-');
   const requests = [];
+  const protectedScores = [];
   const sheets = workbook.sheets ?? [];
-  const plan = sheets.find(sheet => sheetText(sheet.properties.title) === `خطة المهام - شهر ${Number(monthNumber)}`);
+  const plan = uniqueTab(sheets, `خطة المهام - شهر ${Number(monthNumber)}`);
   if (!plan || sheetText(textOf(cellsOf(rowsOf(plan), 1)[1])) !== sheetText(trainer.name)) {
-    throw Error(`Trainer ${trainer.id}: plan tab or trainer name does not match ${month}`);
+    throw new TemplateError(`Trainer ${trainer.id}: plan tab or trainer name does not match ${month}`, 'plan_header');
   }
   writePlan(requests, plan, records.plans);
   for (let week = 1; week <= 4; week += 1) {
-    const sheet = sheets.find(candidate => sheetText(candidate.properties.title) === `الاسبوع ${week}`);
+    const sheet = uniqueTab(sheets, `الاسبوع ${week}`, week);
     const displayedPeriod = sheetText(sheet && textOf(cellsOf(rowsOf(sheet), 4)[1]));
-    if (!sheet || !displayedPeriod.startsWith(`${Number(monthNumber)} -`) || !displayedPeriod.endsWith(year)) {
-      throw Error(`Trainer ${trainer.id}: KPI week ${week} does not match ${month}`);
+    const period = /^(\d{1,2})\s*[-‐‑‒–—−]\s*(\d{4})$/u.exec(displayedPeriod);
+    if (!period || Number(period[1]) !== Number(monthNumber) || period[2] !== year) {
+      throw new TemplateError(`Trainer ${trainer.id}: KPI week ${week} does not match ${month}`, 'kpi_period', week);
     }
-    writeEvaluations(requests, sheet, week, records);
+    writeEvaluations(requests, protectedScores, sheet, week, records);
   }
-  return requests;
+  return { requests, protectedScores };
 }
 
 function sheetTargets(trainers) {
@@ -163,8 +273,13 @@ function sheetTargets(trainers) {
       throw Error(`Trainer ${trainer.id}: google_sheets must map YYYY-MM to spreadsheet IDs`);
     }
     for (const [month, spreadsheetId] of Object.entries(trainer.google_sheets)) {
-      if (!/^\d{4}-(?:0[1-9]|1[0-2])$/u.test(month) || typeof spreadsheetId !== 'string' ||
-          !/^[\w-]{10,}$/u.test(spreadsheetId) || seen.has(spreadsheetId)) {
+      if (!/^\d{4}-(?:0[1-9]|1[0-2])$/u.test(month)) {
+        throw Error(`Trainer ${trainer.id}: Google Sheets month must use YYYY-MM (01–12)`);
+      }
+      if (spreadsheetId != null && typeof spreadsheetId === 'object') {
+        throw new UnsupportedSubjectRoutingError(month);
+      }
+      if (typeof spreadsheetId !== 'string' || !/^[\w-]{10,}$/u.test(spreadsheetId) || seen.has(spreadsheetId)) {
         throw Error(`Trainer ${trainer.id}: invalid or duplicate Google Sheets mapping for ${month}`);
       }
       seen.add(spreadsheetId);
@@ -174,34 +289,92 @@ function sheetTargets(trainers) {
   return targets;
 }
 
-async function syncTrainerSheets(db, targets, api, now) {
+async function syncTrainerSheets(db, targets, api, now, clock = Date.now) {
   if (!targets.length) return;
   if (!api) throw Error('Connect Google Sheets OAuth2 on both Trainer Tracking nodes');
   const failures = [];
   const get = db.prepare('SELECT value FROM settings WHERE key=?');
+  const throttle = readThrottle(get.get(throttleKey)?.value);
+  if (throttle?.until > clock()) return;
   const save = db.prepare('INSERT INTO settings(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value');
+  const remove = db.prepare('DELETE FROM settings WHERE key=?');
+  const monthsByTrainer = new Map();
+  const recordsByTrainer = new Map();
+  let limited = false;
+  for (const { trainer, month } of targets) {
+    if (!monthsByTrainer.has(trainer.id)) monthsByTrainer.set(trainer.id, []);
+    monthsByTrainer.get(trainer.id).push(month);
+  }
   for (const { trainer, month, spreadsheetId } of targets) {
+    const fileKey = fileThrottleKey(spreadsheetId);
+    const storedFileThrottle = get.get(fileKey)?.value;
+    const fileThrottle = readThrottle(storedFileThrottle);
+    if (fileThrottle?.until > clock()) continue;
+    const clearFileThrottle = () => { if (storedFileThrottle != null) remove.run(fileKey); };
+    const status = sheetSyncStatus(db, spreadsheetId, clock());
+    const saveStatus = value => save.run(statusKey(spreadsheetId), JSON.stringify(value));
+    let observedScores = status.protectedScores;
     try {
       const key = `google_sheets:${spreadsheetId}`;
       const previous = get.get(key)?.value;
-      const records = sheetRecords(db, trainer.id, month, now);
-      if (!previous && !records.plans.length && !records.evaluations.length) continue;
+      if (!recordsByTrainer.has(trainer.id)) {
+        try {
+          recordsByTrainer.set(trainer.id, { months: sheetRecordsByMonth(db, trainer.id, monthsByTrainer.get(trainer.id), now) });
+        } catch (error) {
+          recordsByTrainer.set(trainer.id, { error });
+        }
+      }
+      const snapshot = recordsByTrainer.get(trainer.id);
+      if ('error' in snapshot) throw snapshot.error;
+      const records = snapshot.months.get(month);
+      if (!previous && !records.plans.length && !records.evaluations.length) {
+        if (status.issue) saveStatus({ lastSuccess: status.lastSuccess, protectedScores: status.protectedScores });
+        clearFileThrottle();
+        continue;
+      }
       const fingerprint = digest([1, trainer.id, trainer.name, month, records]);
-      if (previous === fingerprint) continue;
+      if (previous === fingerprint && !status.issue) {
+        clearFileThrottle();
+        continue;
+      }
       const workbook = await api.read(spreadsheetId);
-      const requests = workbookChanges(workbook, trainer, month, records);
+      const { requests, protectedScores } = workbookChanges(workbook, trainer, month, records);
+      // A successful read establishes which manual scores were kept, even
+      // if a later write to other cells fails. A failed read proves nothing.
+      observedScores = protectedScores.length ? protectedScores : undefined;
       if (requests.length) {
         // A response can be lost after Google applies the write. Re-read even
         // if a subsequent Telegram correction returns to the prior snapshot.
         save.run(key, 'pending');
         await api.write(spreadsheetId, requests);
       }
-      save.run(key, fingerprint);
+      transaction(db, () => {
+        save.run(key, fingerprint);
+        saveStatus({ lastSuccess: new Date(clock()).toISOString(), protectedScores: observedScores });
+        clearFileThrottle();
+      });
     } catch (error) {
+      const issue = syncIssue(error);
+      limited = issue.code === 'rate_limit';
+      transaction(db, () => {
+        saveStatus({ lastSuccess: status.lastSuccess, protectedScores: observedScores, issue });
+        // 503 can be specific to a complex spreadsheet. Back off just that file.
+        if ('status' in issue && issue.status === 503) {
+          save.run(fileKey, JSON.stringify(nextThrottle(fileThrottle, error.retryAfterSeconds, clock(), error.retryAfterAt)));
+        } else {
+          clearFileThrottle();
+          if (limited) {
+            save.run(throttleKey, JSON.stringify(nextThrottle(throttle, error.retryAfterSeconds, clock(), error.retryAfterAt)));
+          }
+        }
+      });
       failures.push(new Error(`Google Sheets for trainer ${trainer.id} (${month}): ${error.message}`));
+      // The same Sheets credential serves every target. Don't amplify a quota error.
+      if (limited) break;
     }
   }
+  if (throttle && !limited) remove.run(throttleKey);
   if (failures.length) throw new AggregateError(failures, failures.map(error => error.message).join('\n'));
 }
 
-module.exports = { sheetTargets, syncTrainerSheets };
+module.exports = { sheetTargets, syncTrainerSheets, sheetSyncStatus, sheetRetryAt, UnsupportedSubjectRoutingError };

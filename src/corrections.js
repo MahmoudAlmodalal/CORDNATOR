@@ -1,20 +1,34 @@
 'use strict';
 
-const { candidates, confirmReply, prepareReply, recompute } = require('./replies');
+const { candidates, suggestTask, confirmReply, prepareReply, recompute } = require('./replies');
 const { ensureTask } = require('./assignments');
+const { sqlCalendarInstant } = require('./sql-timestamps');
 
 function getMessage(db, id) {
-  return db.prepare('SELECT * FROM messages WHERE id = ?').get(id);
+  return db.prepare(`SELECT *, ${sqlCalendarInstant('original_at')} AS original_instant FROM messages WHERE id = ?`).get(id);
+}
+
+function readCorrectionDraft(raw) {
+  if (!raw) return null;
+  let draft;
+  try { draft = JSON.parse(raw); } catch { return null; }
+  if (!draft || !['request', 'reply', 'note', 'unknown'].includes(draft.type) ||
+      !(draft.trainer_id === null || typeof draft.trainer_id === 'string') ||
+      !(draft.task_id === null || (draft.type === 'reply' && Number.isSafeInteger(draft.task_id) && draft.task_id > 0))) {
+    return null;
+  }
+  return draft;
 }
 
 function stageCorrection(db, messageId, changes) {
   const message = getMessage(db, messageId);
-  if (!message) return;
-  const draft = message.draft ? JSON.parse(message.draft) : {
+  if (!message || message.review === 'excluded') return;
+  const draft = message.draft != null ? readCorrectionDraft(message.draft) : {
     trainer_id: message.trainer_id,
     type: message.type,
     task_id: message.type === 'reply' ? (message.task_id ?? message.candidate_id) : null,
   };
+  if (!draft) return;
   if ('trainer_id' in changes) {
     if (!db.prepare('SELECT id FROM trainers WHERE id = ? AND active=1').get(changes.trainer_id)) return;
     draft.trainer_id = changes.trainer_id;
@@ -30,7 +44,7 @@ function stageCorrection(db, messageId, changes) {
       if (!choices.some(task => task.id === changes.task_id)) return;
       draft.task_id = changes.task_id;
     } else if (!choices.some(task => task.id === draft.task_id)) {
-      draft.task_id = choices[0]?.id ?? null;
+      draft.task_id = suggestTask(choices, message)?.id ?? null;
     }
   } else {
     draft.task_id = null;
@@ -42,8 +56,8 @@ function stageCorrection(db, messageId, changes) {
 // The caller wraps this transition and its dependent row updates in one transaction.
 function commitCorrection(db, messageId) {
   const message = getMessage(db, messageId);
-  if (!message?.draft) return message;
-  const draft = JSON.parse(message.draft);
+  const draft = readCorrectionDraft(message?.draft);
+  if (!draft) return message;
   if (draft.trainer_id !== message.trainer_id && draft.trainer_id != null &&
       !db.prepare('SELECT 1 FROM trainers WHERE id=? AND active=1').get(draft.trainer_id)) {
     db.prepare('UPDATE messages SET draft=NULL WHERE id=?').run(messageId);
@@ -82,4 +96,4 @@ function commitCorrection(db, messageId) {
   return getMessage(db, messageId);
 }
 
-module.exports = { stageCorrection, commitCorrection };
+module.exports = { stageCorrection, commitCorrection, readCorrectionDraft };

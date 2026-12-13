@@ -1,0 +1,153 @@
+'use strict';
+
+const { copyFileSync, mkdtempSync, rmSync, statSync } = require('node:fs');
+const { tmpdir } = require('node:os');
+const { join } = require('node:path');
+const { DatabaseSync } = require('node:sqlite');
+const { openDb, additiveColumns } = require('../src/db');
+const { readCorrectionDraft } = require('../src/corrections');
+const { readDueDraft } = require('../src/dates');
+
+class BackupCheckError extends Error {}
+
+function uniqueKeys(db, table) {
+  const indexes = new Map();
+  const columns = db.prepare(`SELECT idx.name AS index_name, col.name AS column_name, col.coll AS collation
+    FROM pragma_index_list(?) AS idx JOIN pragma_index_xinfo(idx.name) AS col
+    WHERE idx."unique"=1 AND idx.partial=0 AND idx.origin <> 'pk' AND col."key"=1
+    ORDER BY idx.name, col.seqno`).all(table);
+  for (const { index_name, column_name, collation } of columns) {
+    if (!indexes.has(index_name)) indexes.set(index_name, []);
+    indexes.get(index_name).push([column_name, collation]);
+  }
+  // A matching explicit index is enough; names of SQLite's auto-indexes may differ.
+  return [...indexes.values()].map(columns => JSON.stringify(columns));
+}
+
+function checkSchema(db) {
+  const expected = openDb();
+  try {
+    const actualInfo = db.prepare('SELECT name, pk FROM pragma_table_info(?)');
+    const expectedInfo = expected.prepare('SELECT name, pk FROM pragma_table_info(?)');
+    const allowed = new Set(additiveColumns.map(([table, column]) => `${table}.${column}`));
+    for (const table of ['trainers', 'messages', 'tasks', 'settings']) {
+      const actual = actualInfo.all(table);
+      const required = expectedInfo.all(table);
+      const keys = rows => rows.filter(column => column.pk).sort((a, b) => a.pk - b.pk).map(column => column.name);
+      const missing = required.some(column => !actual.some(found => found.name === column.name) &&
+        !allowed.has(`${table}.${column.name}`));
+      if (missing || JSON.stringify(keys(actual)) !== JSON.stringify(keys(required))) {
+        throw new BackupCheckError('Tracking database schema is missing required fields or keys.');
+      }
+      const actualUnique = new Set(uniqueKeys(db, table));
+      if (uniqueKeys(expected, table).some(key => !actualUnique.has(key))) {
+        throw new BackupCheckError('Tracking database schema is missing required unique constraints.');
+      }
+    }
+  } finally { expected.close(); }
+}
+
+function usableCardView(raw) {
+  if (typeof raw !== 'string') return false;
+  try {
+    const state = JSON.parse(raw);
+    return state && typeof state === 'object' && !Array.isArray(state);
+  } catch { return false; }
+}
+
+function checkCardState(db) {
+  const fields = db.prepare('SELECT name FROM pragma_table_info(?)');
+  for (const [table, columns] of [
+    ['messages', ['draft', 'pending_view', 'card_view']],
+    ['tasks', ['due_draft']],
+  ]) {
+    // Older backups may omit card_view; checkSchema already checks all required fields.
+    const present = new Set(fields.all(table).map(({ name }) => name));
+    const names = columns.filter(name => present.has(name));
+    const rows = db.prepare(`SELECT ${names.join(', ')} FROM ${table}
+      WHERE ${names.map(name => `${name} IS NOT NULL`).join(' OR ')}`).iterate();
+    for (const row of rows) {
+      for (const [name, value] of Object.entries(row)) {
+        if (value === null) continue;
+        // Drafts must be usable by the runtime, not just syntactically valid JSON.
+        const canRead = name === 'draft' ? readCorrectionDraft
+          : name === 'due_draft' ? readDueDraft : usableCardView;
+        if (typeof value !== 'string' || !canRead(value)) {
+          throw new BackupCheckError('Tracking database contains unreadable card state or drafts.');
+        }
+      }
+    }
+  }
+}
+
+function checkConfirmedLinks(db) {
+  // task_id is managed by the bot, not a declared foreign key. A pending
+  // suggestion may be stale, but a confirmed reply must have its own task.
+  const invalid = db.prepare(`SELECT 1 FROM messages AS reply
+    LEFT JOIN tasks AS task ON task.id=reply.task_id
+    WHERE reply.type='reply' AND reply.review='confirmed'
+      AND (task.id IS NULL OR reply.trainer_id IS NOT task.trainer_id)
+    LIMIT 1`).get();
+  if (invalid) {
+    throw new BackupCheckError('A confirmed reply is missing its task or points to a different trainer.');
+  }
+}
+
+function checkExcludedReview(db) {
+  // Exclusion keeps the original reply, but clears its suggested task and
+  // unconfirmed outcome. A partial record can otherwise be impossible to reopen.
+  const invalid = db.prepare(`SELECT 1 FROM messages WHERE review='excluded'
+    AND (type IS NOT 'reply' OR task_id IS NOT NULL OR candidate_id IS NOT NULL
+      OR draft IS NOT NULL OR outcome IS NOT NULL) LIMIT 1`).get();
+  if (invalid) throw new BackupCheckError('An excluded review record has an invalid type, link, draft, or outcome.');
+}
+
+function checkBackup(args) {
+  if (args.length !== 1) throw new BackupCheckError('Usage: npm run check:backup -- <trainer-tracking.sqlite>');
+  const [filename] = args;
+  const dir = mkdtempSync(join(tmpdir(), 'cordnator-backup-check-'));
+  const staged = join(dir, 'tracker.sqlite');
+  try {
+    try {
+      if (!statSync(filename).isFile()) throw Error();
+      copyFileSync(filename, staged);
+      try {
+        if (!statSync(`${filename}-wal`).isFile()) throw Error();
+        copyFileSync(`${filename}-wal`, `${staged}-wal`);
+      } catch (error) {
+        if (error.code !== 'ENOENT') throw error;
+      }
+    } catch {
+      throw new BackupCheckError('Cannot copy the backup file or its SQLite journal.');
+    }
+
+    // Read a disposable copy so SQLite cannot create journal files beside the backup.
+    const db = new DatabaseSync(staged, { readOnly: true });
+    try {
+      const required = db.prepare(`SELECT count(*) AS total FROM sqlite_schema WHERE type='table'
+        AND name IN ('trainers', 'messages', 'tasks', 'settings')`).get().total;
+      if (required !== 4) throw new BackupCheckError('This is not a CORDNATOR tracking database.');
+      checkSchema(db);
+      if (db.prepare('PRAGMA quick_check(1)').get()?.quick_check !== 'ok' ||
+          db.prepare('PRAGMA foreign_key_check').get()) {
+        throw new BackupCheckError('The database or its record links failed the integrity check.');
+      }
+      checkCardState(db);
+      checkConfirmedLinks(db);
+      checkExcludedReview(db);
+      console.log('Tracking database passed its local integrity check.');
+    } finally {
+      db.close();
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+try {
+  checkBackup(process.argv.slice(2));
+} catch (error) {
+  // Do not echo the filename, SQL errors, or backup contents.
+  console.error(error instanceof BackupCheckError ? error.message : 'Cannot read this backup as a valid SQLite database.');
+  process.exitCode = 1;
+}

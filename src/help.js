@@ -1,0 +1,38 @@
+'use strict';
+
+const { sendCommandReply } = require('./command-reply');
+
+const guide = [
+  'أوامر المنسّق في المحادثة الخاصة',
+  '',
+  'متابعة التكليفات',
+  '/pending: عرض التكليفات المفتوحة الآن.',
+  '/pending اليوم: عرض التكليفات المفتوحة التي موعدها اليوم بتوقيت القدس.',
+  '/pending متأخر: عرض التكليفات التي فات موعدها.',
+  '/pending بلا موعد: عرض التكليفات التي تحتاج إلى تحديد موعد أو تصحيحه.',
+  '/pending توضيح الموعد: عرض المواعيد التي تنتظر اختيارك، حتى لو كان لها موعد سابق فعّال. ضيّقها بوسم مثل #أحمد.',
+  '/pending مراجعة: عرض الردود التي تنتظر تأكيد الربط. يظهر أمر المتابعة إذا بقيت ردود أخرى.',
+  '/pending مراجعة #أحمد: عرض الردود المنتظرة لمدرّب واحد.',
+  '/pending خارج المراجعة: العثور على الردود المحفوظة دون ربط.',
+  '/review ٤٢: فتح بطاقة ردّ من قائمة المراجعة من دون تأكيد الربط.',
+  '/pending #أحمد: عرض تكليفات مدرّب واحد. إذا تشابهت الوسوم، اختر المعرّف المحلي الذي يظهر في الرد.',
+  '/pending متأخر #أحمد: عرض المتأخّر لمدرّب واحد. يمكنك استخدام «بلا موعد» بدل «متأخر».',
+  '/task ٤٢: فتح بطاقة التكليف بهذا الرقم أو استعادتها إن حُذفت.',
+  '',
+  'المزامنة والرفع',
+  '/sync: عرض حالة Google Sheets وOneDrive وأي إرسال مؤجّل في Telegram دون إعادة المزامنة.',
+  '/sync ٢٠٢٦-١٢: عرض ملفات Google Sheets لشهرٍ معين مع بقاء حالة OneDrive.',
+  '/sync ٢٠٢٦-١٢ #أحمد: عرض ملفات Google Sheets لشهرٍ ومدرّب محدّدَين.',
+].join('\n');
+
+function isHelpRequest(message) {
+  return Number.isSafeInteger(message?.message_id) && !message.forward_origin &&
+    typeof message.text === 'string' && message.text.trim() === '/help';
+}
+
+function sendHelp(db, message, send) {
+  const key = `help:${message.chat.id}:${message.message_id}`;
+  return sendCommandReply(db, key, send, () => guide);
+}
+
+module.exports = { isHelpRequest, sendHelp };

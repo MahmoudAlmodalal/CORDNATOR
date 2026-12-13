@@ -1,11 +1,15 @@
 'use strict';
 const { openDb, loadTrainers } = require('./db');
-const { handleUpdate, deliverCard } = require('./bot');
+const { handleUpdate, deliverCard, cardLookupInput } = require('./bot');
 const { authorized } = require('./archive');
-const { sendSummary } = require('./summary');
+const { sendSummary, parsePendingRequest, sendOpenTasks } = require('./summary');
 const { sendReminders } = require('./reminders');
 const { exportPending } = require('./exports');
 const { sheetTargets, syncTrainerSheets } = require('./trainer-sheets');
+const { parseSyncRequest, sendSyncReport } = require('./sync-report');
+const { isHelpRequest, sendHelp } = require('./help');
+const { telegramDelivery } = require('./telegram-delivery');
+const { recordScheduledCheck, recordScheduledResult } = require('./schedule-status');
 
 // Both n8n triggers share one regular-mode process. Keep external writes in
 // execution order, including when an earlier Telegram or OneDrive call fails.
@@ -16,29 +20,66 @@ function run(options) {
   return next;
 }
 
-async function execute({ filename, trainers, config, update, api, now = new Date() }) {
+async function execute({
+  filename, trainers, config, update, api, clock = Date.now, now = new Date(clock()), scheduledAt = now,
+}) {
   if (update !== undefined && !authorized(update, config)) return;
   const db = openDb(filename);
+  const scheduled = update === undefined;
+  let started = null;
   try {
+    if (scheduled) started = recordScheduledCheck(db, scheduledAt, clock());
+    const message = update?.message;
+    const telegram = telegramDelivery(db, api, clock);
+    const reply = text => telegram.send(text, message.message_id);
+    if (isHelpRequest(message)) {
+      await sendHelp(db, message, reply);
+      return;
+    }
+    const syncRequest = parseSyncRequest(message);
+    if (syncRequest) {
+      await sendSyncReport(db, trainers, message, syncRequest, reply, clock);
+      return;
+    }
+    const pendingRequest = parsePendingRequest(message);
+    if (pendingRequest) {
+      await sendOpenTasks(db, now, message, pendingRequest, reply);
+      return;
+    }
+    if (cardLookupInput(message)) {
+      // Opening one card should not run retries for unrelated cards or exports.
+      await handleUpdate(db, update, config, telegram, now);
+      return;
+    }
     loadTrainers(db, trainers);
     const errors = [];
     async function attempt(action) {
       try { await action(); } catch (error) { errors.push(error); }
     }
     if (update !== undefined) {
-      await attempt(() => handleUpdate(db, update, config, api, now));
-    } else {
-      await attempt(() => sendSummary(db, now, api.send));
-      await attempt(() => sendReminders(db, now, api.send));
+      await attempt(() => handleUpdate(db, update, config, telegram, now));
+    } else if (telegram.ready()) {
+      await attempt(() => sendSummary(db, now, telegram.send));
+      if (telegram.ready()) await attempt(() => sendReminders(db, now, telegram.send));
     }
-    if (update === undefined || !errors.length) {
+    if ((update === undefined || !errors.length) && telegram.ready()) {
       for (const message of db.prepare('SELECT id FROM messages WHERE pending_view IS NOT NULL ORDER BY id').all()) {
-        await attempt(() => deliverCard(db, api, message.id));
+        await attempt(() => deliverCard(db, telegram, message.id));
+        if (!telegram.ready()) break;
       }
     }
-    await attempt(() => exportPending(db, api.upload));
-    await attempt(() => syncTrainerSheets(db, sheetTargets(trainers), api.sheets, now));
+    telegram.finish();
+    await attempt(() => exportPending(db, api.upload, clock));
+    // Sheets reflects current deadlines, even when n8n replays an old tick.
+    await attempt(() => syncTrainerSheets(db, sheetTargets(trainers), api.sheets, new Date(clock()), clock));
     if (errors.length) throw errors[0];
+    if (started != null) recordScheduledResult(db, started, true, clock());
+  } catch (error) {
+    if (started != null) {
+      // A failed status write must not swallow the initial error.
+      try { recordScheduledResult(db, started, false, clock()); } catch { /* Preserve the initial failure. */ }
+    }
+    throw error;
   } finally {
     db.close();
   }

@@ -8,6 +8,10 @@
   },
   "scripts": {
     "test": "node --test",
+    "test:package": "node --test test/package.test.js",
+    "demo:local": "node scripts/demo-local.js",
+    "check:config": "node scripts/check-config.js",
+    "check:backup": "node scripts/check-backup.js",
     "typecheck": "tsc --noEmit"
   },
   "n8n": {

@@ -1,0 +1,232 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { mkdtempSync, rmSync } = require('node:fs');
+const { tmpdir } = require('node:os');
+const { join, resolve } = require('node:path');
+const manifest = require('../package.json');
+const workflow = require('../workflows/trainer-tracking.json');
+
+test('the packaged node matches both operations in the inactive, credential-free n8n workflow', () => {
+  assert.equal(workflow.active, false);
+  assert.ok(workflow.nodes.every(node => !Object.keys(node.credentials ?? {}).length));
+  assert.deepEqual(manifest.n8n.nodes, ['nodes/TrainerTracking.node.js']);
+  const { TrainerTracking } = require(resolve(__dirname, '..', manifest.n8n.nodes[0]));
+  const node = new TrainerTracking();
+  assert.equal(typeof node.execute, 'function');
+  const custom = workflow.nodes.filter(entry => entry.type.startsWith('CUSTOM.'));
+  assert.equal(custom.length, 2);
+  assert.deepEqual(custom.map(entry => entry.parameters.operation).sort(), ['tick', 'update']);
+  const operation = node.description.properties.find(property => property.name === 'operation');
+  for (const entry of custom) {
+    assert.equal(entry.type, `CUSTOM.${node.description.name}`);
+    assert.equal(entry.typeVersion, node.description.version);
+    assert.ok(operation.options.some(option => option.value === entry.parameters.operation));
+  }
+  for (const [triggerType, expected] of [
+    ['n8n-nodes-base.telegramTrigger', 'update'], ['n8n-nodes-base.scheduleTrigger', 'tick'],
+  ]) {
+    const trigger = workflow.nodes.find(entry => entry.type === triggerType);
+    assert.ok(trigger, `missing ${triggerType}`);
+    const next = workflow.connections[trigger.name].main.flat().map(connection => connection.node);
+    assert.deepEqual(next, [custom.find(entry => entry.parameters.operation === expected).name]);
+  }
+});
+
+test('the n8n template disables execution history and per-node progress snapshots', () => {
+  assert.equal(workflow.settings.saveDataSuccessExecution, 'none');
+  assert.equal(workflow.settings.saveDataErrorExecution, 'none');
+  assert.equal(workflow.settings.saveManualExecutions, false);
+  assert.equal(workflow.settings.saveExecutionProgress, false);
+  assert.deepEqual(Object.keys(workflow.pinData ?? {}), [], 'never export pinned message samples');
+});
+
+test('the n8n template uses Jerusalem time, checks every minute, and receives card button presses', () => {
+  const timer = workflow.nodes.find(entry => entry.type === 'n8n-nodes-base.scheduleTrigger');
+  const telegram = workflow.nodes.find(entry => entry.type === 'n8n-nodes-base.telegramTrigger');
+  assert.equal(workflow.settings.timezone, 'Asia/Jerusalem');
+  assert.deepEqual(timer.parameters.rule.interval, [{ field: 'minutes', minutesInterval: 1 }]);
+  assert.deepEqual([...telegram.parameters.updates].sort(), ['callback_query', 'message']);
+});
+
+test('an empty Telegram input cannot run the scheduled path or request credentials', async () => {
+  const { TrainerTracking } = require('../nodes/TrainerTracking.node');
+  for (const input of [[], [{}], [{ json: null }], [{ json: [] }]]) {
+    const context = {
+      getNodeParameter: () => 'update', getInputData: () => input,
+      async getCredentials() { assert.fail('invalid input must not reach credentials'); },
+    };
+    await assert.rejects(TrainerTracking.prototype.execute.call(context), /Telegram update must be an object/u);
+  }
+  const unrecognized = { getNodeParameter: () => 'unexpected', getInputData() { assert.fail('must validate the operation first'); } };
+  await assert.rejects(TrainerTracking.prototype.execute.call(unrecognized), /Unsupported Trainer Tracking operation/u);
+});
+
+test('the packaged execution paths deliver a synthetic card, export, and scheduled summary', async t => {
+  const { executeTracker } = require('../nodes/TrainerTracking.node');
+  const { openDb } = require('../src/db');
+  const dir = mkdtempSync(join(tmpdir(), 'trainer-packaged-execution-'));
+  t.after(() => rmSync(dir, { recursive: true }));
+  let wall = Date.parse('2026-01-15T13:40:00.000Z');
+  const settings = { filename: join(dir, 'tracker.sqlite'), clock: () => wall,
+    env: { COORDINATOR_CHAT_ID: '7', COORDINATOR_TELEGRAM_ID: '7' },
+    readTrainers: () => [{ id: 'a', name: 'أحمد', telegram_id: '22' }],
+  };
+  const messages = [], uploads = [];
+  const context = (operation, json) => ({
+    getNodeParameter: () => operation, getInputData: () => [{ json }],
+    async getCredentials(id) {
+      assert.equal(id, 'telegramApi');
+      return { accessToken: 'fixture' };
+    },
+    helpers: {
+      async httpRequest({ url, body }) {
+        assert.ok(url.endsWith('/sendMessage'));
+        assert.equal(body.chat_id, '7');
+        messages.push(body.text);
+        return { statusCode: 200, body: { ok: true, result: { message_id: 100 + messages.length } } };
+      },
+      async httpRequestWithAuthentication(id, { url, method, body }) {
+        assert.equal(id, 'microsoftOAuth2Api');
+        assert.equal(method, 'PUT');
+        assert.equal(body.readUInt32LE(0), 0x04034b50);
+        const name = url.split('/').at(-2).replace(/:$/u, '');
+        uploads.push(decodeURIComponent(name));
+        return { id: 'synthetic-drive-item' };
+      },
+    },
+  });
+  const update = { message: { message_id: 1, text: 'يرجى إرسال تقرير الحضور بتاريخ 2026-01-15 الساعة ١٥', date: 1768471200,
+    chat: { id: 7, type: 'private' }, from: { id: 7 }, forward_origin: { type: 'user', sender_user: { id: 22 } },
+  } };
+  assert.deepEqual(await executeTracker(context('update', update), settings), [[{ json: { operation: 'update' } }]]);
+  assert.match(messages[0], /تقرير الحضور/u);
+  assert.deepEqual(uploads, ['أرشيف الرسائل.xlsx', 'متابعة التكليفات.xlsx']);
+  const replay = context('tick', { timestamp: '2026-01-14T15:00:00.000Z' });
+  assert.deepEqual(await executeTracker(replay, settings),
+    [[{ json: { operation: 'tick' } }]]);
+  assert.match(messages[1], /^فات موعد[\s\S]+تقرير الحضور/u);
+  assert.equal(messages.length, 2, 'the old tick must not send a summary before 17:00 today');
+  wall = Date.parse('2026-01-15T15:00:00.000Z');
+  await executeTracker(replay, settings);
+  await executeTracker(replay, settings);
+  assert.match(messages[2], /^ملخص التكليفات المفتوحة[\s\S]+تقرير الحضور/u);
+  assert.equal(messages.length, 3, 'the current summary and reminder each reach Telegram once');
+  const db = openDb(settings.filename);
+  try {
+    const status = db.prepare('SELECT value FROM settings WHERE key=?');
+    assert.deepEqual(JSON.parse(status.get('daily_summary').value), { date: '2026-01-15' });
+    assert.equal(Number(status.get('scheduled_check_started').value), Date.parse('2026-01-14T15:00:00.000Z'));
+  } finally { db.close(); }
+  assert.equal(uploads.length, 2, 'the scheduled run reuses unchanged exports');
+});
+
+test('an unreadable trainer file still allows private status without altering stored trainers', async t => {
+  const { executeTracker } = require('../nodes/TrainerTracking.node');
+  const { openDb, markDirty } = require('../src/db');
+  const dir = mkdtempSync(join(tmpdir(), 'trainer-directory-status-'));
+  t.after(() => rmSync(dir, { recursive: true }));
+  const filename = join(dir, 'tracker.sqlite');
+  const db = openDb(filename);
+  try {
+    db.exec("INSERT INTO trainers(id,name,telegram_id) VALUES ('fixture','اسم خاص','22')");
+    markDirty(db);
+  } finally { db.close(); }
+  const settings = { filename, clock: () => Date.parse('2026-01-15T12:00:00Z'),
+    env: { COORDINATOR_CHAT_ID: '7', COORDINATOR_TELEGRAM_ID: '7' },
+    readTrainers() { throw new SyntaxError('synthetic sensitive directory contents'); },
+  };
+  const replies = [];
+  const context = (operation, json) => ({
+    getNodeParameter: () => operation, getInputData: () => [{ json }],
+    async getCredentials() { return { accessToken: 'fixture' }; },
+    helpers: {
+      async httpRequest({ url, body }) {
+        assert.ok(url.endsWith('/sendMessage'));
+        replies.push(body);
+        return { statusCode: 200, body: { ok: true, result: { message_id: 101 } } };
+      },
+      async httpRequestWithAuthentication() { assert.fail('invalid configuration cannot upload'); },
+    },
+  });
+  await assert.rejects(executeTracker(context('tick', {}), settings), /trainers\.json/u);
+  assert.deepEqual(replies, []);
+  const message = { message_id: 1, chat: { id: 7, type: 'private' }, from: { id: 99 }, text: '/sync' };
+  await executeTracker(context('update', { message }), settings);
+  assert.deepEqual(replies, []);
+  await executeTracker(context('update', { message: { ...message, from: { id: 7 } } }), settings);
+  assert.equal(replies.length, 1);
+  assert.match(replies[0].text, /دليل المدربين[^\n]+trainers\.json/u);
+  assert.match(replies[0].text, /انتهى الفحص مع مشكلة/u);
+  assert.doesNotMatch(replies[0].text, /synthetic sensitive|اسم خاص/u);
+  await executeTracker(context('update', { message: { ...message, message_id: 2, from: { id: 7 } } }), {
+    ...settings, readTrainers: () => [{ id: 'a', name: 'private fixture A', telegram_id: '559999991' },
+      { id: 'b', name: 'private fixture B', telegram_id: '559999991' }],
+  });
+  assert.match(replies[1].text, /دليل المدربين[^\n]+trainers\.json/u);
+  assert.doesNotMatch(replies[1].text, /private fixture|559999991/u);
+  const restored = openDb(filename);
+  try {
+    assert.equal(restored.prepare("SELECT active FROM trainers WHERE id='fixture'").get().active, 1);
+    assert.equal(restored.prepare("SELECT value FROM settings WHERE key='export_pending'").get().value, '1');
+  } finally { restored.close(); }
+});
+
+test('OneDrive uploads can finish while loading the Telegram credential fails', async t => {
+  const { executeTracker } = require('../nodes/TrainerTracking.node');
+  const { openDb, markDirty } = require('../src/db');
+  const dir = mkdtempSync(join(tmpdir(), 'trainer-telegram-credential-'));
+  t.after(() => rmSync(dir, { recursive: true }));
+  const filename = join(dir, 'tracker.sqlite');
+  const db = openDb(filename);
+  try {
+    db.exec(`INSERT INTO trainers(id,name) VALUES ('a','أحمد');
+      INSERT INTO tasks(id,trainer_id,title,due_at) VALUES
+      (1,'a','التكليف الأول','2026-01-15T11:00:00Z'),(2,'a','التكليف الثاني','2026-01-15T11:30:00Z');`);
+    markDirty(db);
+  } finally { db.close(); }
+  const settings = { filename, clock: () => Date.parse('2026-01-15T12:00:00Z'),
+    env: { COORDINATOR_CHAT_ID: '7', COORDINATOR_TELEGRAM_ID: '7' },
+    readTrainers: () => [{ id: 'a', name: 'أحمد' }],
+  };
+  let reads = 0, unavailable = true;
+  const notices = [], uploads = [];
+  const context = {
+    getNodeParameter: () => 'tick', getInputData: () => [{}],
+    async getCredentials(id) {
+      assert.equal(id, 'telegramApi');
+      reads++;
+      if (unavailable) throw Error('private synthetic credential details');
+      return { accessToken: 'fixture' };
+    },
+    helpers: {
+      async httpRequest({ url, body }) {
+        assert.ok(url.endsWith('/sendMessage'));
+        notices.push(body.text);
+        return { statusCode: 200, body: { ok: true, result: { message_id: 101 + notices.length } } };
+      },
+      async httpRequestWithAuthentication(id, { method, body }) {
+        assert.equal(id, 'microsoftOAuth2Api');
+        assert.equal(method, 'PUT');
+        assert.equal(body.readUInt32LE(0), 0x04034b50);
+        uploads.push(id);
+        return { id: 'synthetic-drive-item' };
+      },
+    },
+  };
+  await assert.rejects(executeTracker(context, settings), error =>
+    /تعذّر إرسال بعض التذكيرات/u.test(error.message) &&
+    error.errors.length === 2 && error.errors.every(cause => cause.message === 'Telegram credential unavailable'));
+  assert.equal(reads, 1, 'load the credential at most once per run');
+  assert.equal(uploads.length, 2);
+  assert.deepEqual(notices, []);
+  unavailable = false;
+  await executeTracker(context, settings);
+  await executeTracker(context, settings);
+  assert.equal(reads, 2, 'an idle check does not need Telegram credentials');
+  assert.equal(uploads.length, 2);
+  assert.equal(notices.length, 2);
+  assert.match(notices[0], /التكليف الأول/u);
+  assert.match(notices[1], /التكليف الثاني/u);
+});

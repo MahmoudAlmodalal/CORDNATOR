@@ -2,6 +2,9 @@
 
 const { readFileSync } = require('node:fs');
 const { run } = require('../src/runtime');
+const { coordinatorConfig } = require('../src/coordinator-config');
+const { ProviderRequestError, MissingUploadConfirmationError, MissingSheetsConfirmationError, httpErrorStatus } = require('../src/provider-errors');
+const { usableMessageId } = require('../src/archive');
 const deletedCard = Symbol('deleted Telegram card');
 
 function telegramApi(context, credential, chatId) {
@@ -22,13 +25,26 @@ function telegramApi(context, credential, chatId) {
       // The underlying request URL contains the bot token.
       throw new Error(`Telegram ${method}: connection failed`);
     }
-    if (response.body?.ok) return response.body.result;
+    if (!response || typeof response !== 'object') throw new Error(`Telegram ${method}: invalid response`);
+    if (response.body?.ok === true) {
+      const sent = response.body.result;
+      if (method === 'sendMessage' && !usableMessageId(sent?.message_id)) {
+        throw new Error('Telegram sendMessage: missing or invalid message ID');
+      }
+      return sent;
+    }
+    const transportStatus = httpErrorStatus(response.statusCode);
+    const telegramStatus = httpErrorStatus(response.body?.error_code);
+    if (transportStatus === 429 || telegramStatus === 429) {
+      throw new ProviderRequestError(`Telegram ${method}`, 429, response.body?.parameters?.retry_after);
+    }
+    const status = transportStatus ?? telegramStatus;
     const description = String(response.body?.description || '');
-    if (response.statusCode === 400 && method === 'editMessageText' && /message to edit not found/i.test(description)) {
+    if (status === 400 && method === 'editMessageText' && /message to edit not found/i.test(description)) {
       return deletedCard;
     }
-    if (response.statusCode === 400 && ignorable?.test(description)) return;
-    throw new Error(`Telegram ${method}: HTTP ${response.statusCode}`);
+    if (status === 400 && ignorable?.test(description)) return;
+    throw new ProviderRequestError(`Telegram ${method}`, status);
   }
   return {
     async card(id, card) {
@@ -42,27 +58,117 @@ function telegramApi(context, credential, chatId) {
     async answer(queryId) {
       await post('answerCallbackQuery', { callback_query_id: queryId }, /query is too old|query ID is invalid/i);
     },
-    async send(text) {
-      await post('sendMessage', { chat_id: chatId, text });
+    async send(text, replyTo = null) {
+      const reply = usableMessageId(replyTo)
+        ? { reply_parameters: { message_id: replyTo, allow_sending_without_reply: true } }
+        : {};
+      await post('sendMessage', { chat_id: chatId, text, ...reply });
     },
   };
+}
+
+async function providerRequest(context, credential, action, options) {
+  try {
+    return await context.helpers.httpRequestWithAuthentication.call(context, credential, options);
+  } catch (error) {
+    // Never pass through an error carrying the authenticated URL, headers or payload.
+    const status = [error?.statusCode, error?.httpCode, error?.response?.statusCode, error?.response?.status]
+      .map(httpErrorStatus).find(value => value != null);
+    const headers = error?.response?.headers ?? error?.headers ?? {};
+    const retryAfter = [429, 503].includes(status)
+      ? Object.entries(headers).find(([key]) => key.toLowerCase() === 'retry-after')?.[1] : null;
+    throw new ProviderRequestError(action, status, retryAfter);
+  }
 }
 
 function googleSheetsApi(context) {
   const endpoint = 'https://sheets.googleapis.com/v4/spreadsheets/';
   const credential = 'googleSheetsOAuth2Api';
-  const request = options => context.helpers.httpRequestWithAuthentication.call(context, credential, {
+  const request = (action, options) => providerRequest(context, credential, action, {
     ...options, timeout: 30000, json: true,
   });
   return {
-    read: id => request({
+    read: id => request('Google Sheets read', {
       method: 'GET', url: endpoint + encodeURIComponent(id),
       qs: { fields: 'sheets(properties(sheetId,title,gridProperties(rowCount)),data(rowData(values(userEnteredValue,note,dataValidation))))' },
     }),
-    write: (id, requests) => request({
-      method: 'POST', url: endpoint + encodeURIComponent(id) + ':batchUpdate', body: { requests },
-    }),
+    async write(id, requests) {
+      const receipt = await request('Google Sheets write', {
+        method: 'POST', url: endpoint + encodeURIComponent(id) + ':batchUpdate', body: { requests },
+      });
+      // Google returns one response object per request, even when empty.
+      if (receipt?.spreadsheetId !== id || !Array.isArray(receipt.replies) || receipt.replies.length !== requests.length ||
+          receipt.replies.some(reply => reply === null || typeof reply !== 'object' || Array.isArray(reply))) {
+        throw new MissingSheetsConfirmationError();
+      }
+      return receipt;
+    },
   };
+}
+
+function oneDriveUpload(context) {
+  return async (filename, buffer) => {
+    const path = ['متابعة المدربين', filename].map(encodeURIComponent).join('/');
+    let receipt = await providerRequest(context, 'microsoftOAuth2Api', 'OneDrive upload', {
+      method: 'PUT', url: `https://graph.microsoft.com/v1.0/me/drive/root:/${path}:/content`,
+      headers: { 'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' },
+      body: buffer, timeout: 30000,
+    });
+    // Graph confirms a content PUT with a driveItem. A bare success from
+    // a proxy is not enough to clear this workbook's place in the queue.
+    if (typeof receipt === 'string' || Buffer.isBuffer(receipt)) {
+      try { receipt = JSON.parse(receipt.toString()); } catch { receipt = null; }
+    }
+    if (typeof receipt?.id !== 'string' || !receipt.id.trim()) throw new MissingUploadConfirmationError();
+  };
+}
+
+/** @param {{getCredentials: Function, helpers: {httpRequest: Function, httpRequestWithAuthentication: Function}, getNodeParameter: Function, getInputData: Function}} context */
+async function executeTracker(context, {
+  filename = '/home/node/.n8n/trainer-tracking.sqlite',
+  env = process.env,
+  readTrainers = () => JSON.parse(readFileSync('/etc/tracker/trainers.json', 'utf8')),
+  clock = Date.now,
+} = {}) {
+  const operation = context.getNodeParameter('operation', 0);
+  if (operation !== 'update' && operation !== 'tick') throw Error('Unsupported Trainer Tracking operation');
+  const input = context.getInputData()?.[0]?.json;
+  if (operation === 'update' && (!input || typeof input !== 'object' || Array.isArray(input))) {
+    throw Error('Telegram update must be an object');
+  }
+  const config = coordinatorConfig(env);
+  let trainers;
+  // A missing or malformed file is not an empty directory. Keep private
+  // diagnostics available; runtime rejects processing with this value.
+  try { trainers = readTrainers(); } catch { trainers = null; }
+  // Resolve the credential only when Telegram has work. A lookup failure
+  // should be a Telegram delivery error, not an aborted OneDrive/Sheets run.
+  let telegramClient;
+  const telegram = () => telegramClient ??= (async () => {
+    let credential;
+    try { credential = await context.getCredentials('telegramApi'); } catch {
+      throw new Error('Telegram credential unavailable');
+    }
+    if (typeof credential?.accessToken !== 'string' || !credential.accessToken.trim()) {
+      throw new Error('Telegram credential unavailable');
+    }
+    return telegramApi(context, credential, config.chatId);
+  })();
+  const api = {
+    card: async (id, payload) => (await telegram()).card(id, payload),
+    answer: async id => (await telegram()).answer(id),
+    send: async (text, replyTo) => (await telegram()).send(text, replyTo),
+    sheets: googleSheetsApi(context),
+    upload: oneDriveUpload(context),
+  };
+  const timestamp = operation === 'tick' ? input?.timestamp : null;
+  const scheduledAt = typeof timestamp === 'string' || typeof timestamp === 'number' ? new Date(timestamp) : null;
+  await run({
+    filename, trainers, config, update: operation === 'tick' ? undefined : input, api, clock,
+    // Keep the trigger's timestamp for /sync only; reminders use execution time.
+    scheduledAt: scheduledAt && Number.isFinite(scheduledAt.getTime()) ? scheduledAt : undefined,
+  });
+  return [[{ json: { operation } }]];
 }
 
 class TrainerTracking {
@@ -94,35 +200,8 @@ class TrainerTracking {
 
   /** @this {{getCredentials: Function, helpers: {httpRequest: Function, httpRequestWithAuthentication: Function}, getNodeParameter: Function, getInputData: Function}} */
   async execute() {
-    const coordinatorId = process.env.COORDINATOR_TELEGRAM_ID;
-    const chatId = process.env.COORDINATOR_CHAT_ID;
-    if (!/^\d+$/.test(coordinatorId || '') || !/^\d+$/.test(chatId || '') || chatId !== coordinatorId) {
-      throw new Error('Set both coordinator IDs to the same positive private Telegram ID');
-    }
-    const credential = await this.getCredentials('telegramApi');
-    const api = {
-      ...telegramApi(this, credential, chatId),
-      sheets: googleSheetsApi(this),
-      upload: async (filename, buffer) => {
-        const path = ['متابعة المدربين', filename].map(encodeURIComponent).join('/');
-        await this.helpers.httpRequestWithAuthentication.call(this, 'microsoftOAuth2Api', {
-          method: 'PUT', url: `https://graph.microsoft.com/v1.0/me/drive/root:/${path}:/content`,
-          headers: { 'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' },
-          body: buffer, timeout: 30000,
-        });
-      },
-    };
-    const trainers = JSON.parse(readFileSync('/etc/tracker/trainers.json', 'utf8'));
-    const operation = this.getNodeParameter('operation', 0);
-    const item = this.getInputData()[0];
-    const scheduledAt = operation === 'tick' && item.json.timestamp ? new Date(item.json.timestamp) : null;
-    await run({
-      filename: '/home/node/.n8n/trainer-tracking.sqlite',
-      trainers, config: { coordinatorId, chatId }, update: operation === 'tick' ? undefined : item.json, api,
-      now: scheduledAt && Number.isFinite(scheduledAt.getTime()) ? scheduledAt : undefined,
-    });
-    return [[{ json: { operation } }]];
+    return executeTracker(this);
   }
 }
 
-module.exports = { TrainerTracking, telegramApi };
+module.exports = { TrainerTracking, executeTracker, telegramApi, googleSheetsApi, oneDriveUpload };

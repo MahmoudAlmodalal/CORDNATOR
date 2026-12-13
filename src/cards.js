@@ -1,23 +1,51 @@
 'use strict';
 const { trainerChoices, trainerLabel } = require('./trainers');
-const { candidates } = require('./replies');
-const { duePrompt } = require('./dates');
+const { candidates, requestAfterReply, confirmedLink } = require('./replies');
+const { duePrompt, formatDeadline, readDueDraft } = require('./dates');
+const { invalidKpiScore } = require('./trainer-sheet-data');
+const { sqlCalendarInstant, sqlDeadline, instantMillis } = require('./sql-timestamps');
+const { readCorrectionDraft } = require('./corrections');
 
 const { statuses, types } = require('./labels');
-const local = new Intl.DateTimeFormat('sv-SE', {
-  timeZone: 'Asia/Jerusalem', dateStyle: 'short', timeStyle: 'short',
-});
+
+function clipText(text, limit) {
+  if (text.length <= limit) return text;
+  // Keep the UTF-16 length limit without emitting half of a surrogate pair.
+  return text.slice(0, limit).replace(/[\uD800-\uDBFF]$/u, '');
+}
+
+function displayName(name, limit) {
+  const line = name.replace(/\s+/gu, ' ').trim();
+  return line.length <= limit ? line : clipText(line, limit - 1) + '…';
+}
+
+function taskOptionLabel(task) {
+  const day = instant => formatDeadline(instantMillis(instant)).slice(0, 10);
+  const hint = task.due_instant != null ? `موعد ${day(task.due_instant)}`
+    : task.due_at ? 'موعد غير صالح'
+    : task.requested_instant != null ? `أُرسل ${day(task.requested_instant)}`
+    : task.forwarded_instant != null ? `حُوّل ${day(task.forwarded_instant)}` : 'بلا موعد';
+  const prefix = `#${task.id} ${hint} · `;
+  // Keep the date and task number visible on the button even for long titles.
+  return prefix + displayName(task.title, 64 - prefix.length);
+}
 
 function renderCard(db, m, view = {}) {
-  const draft = m.draft ? JSON.parse(m.draft) : null;
+  const draft = readCorrectionDraft(m.draft);
+  const damagedDraft = m.draft != null && !draft;
   const trainer = draft ? draft.trainer_id : m.trainer_id;
   const type = draft ? draft.type : m.type;
   const link = draft ? draft.task_id : (m.task_id ?? m.candidate_id);
-  const task = link == null ? null : db.prepare('SELECT * FROM tasks WHERE id=?').get(link);
+  const task = link == null ? null : db.prepare(`SELECT t.*, ${sqlCalendarInstant('m.original_at')} AS requested_instant,
+    ${sqlDeadline('t.due_at')} AS due_instant, reply.original_text AS last_reply_text FROM tasks t
+    LEFT JOIN messages m ON m.id=t.id AND m.type='request'
+    LEFT JOIN messages reply ON reply.id=t.last_reply_id AND ${confirmedLink('reply', 't')}
+    WHERE t.id=?`).get(link);
+  const deadline = instantMillis(task?.due_instant);
   const pages = m.original_text.match(/[\s\S]{1,1500}/gu) || [''];
   const textPage = Math.min(Math.max(view.textPage || 0, 0), pages.length - 1);
   const lines = [`رسالة #${m.id} · ${types[type]}`, pages[textPage],
-    'المدرب: ' + trainerLabel(db, trainer)];
+    'المدرب: ' + displayName(trainerLabel(db, trainer), 160)];
   const rows = [];
   const button = (label, action, value = '') => ({
     text: label, callback_data: [m.id, m.revision, action, value].join(':'),
@@ -29,21 +57,35 @@ function renderCard(db, m, view = {}) {
     if (textPage + 1 < pages.length) nav.push(button('بقية النص', 'text', String(textPage + 1)));
     rows.push(nav);
   }
+  if (m.type === 'reply' && m.review === 'excluded') {
+    lines.push('محفوظ في الأرشيف دون ربط بتكليف. أُخرج من قائمة المراجعة.');
+    rows.push([button('إرجاع إلى المراجعة', 'restoreReview')]);
+    return { text: clipText(lines.join('\n'), 4096), reply_markup: { inline_keyboard: rows } };
+  }
   if (!trainer) {
-    if (m.origin_name && !m.origin_user_id) lines.push('اسم المصدر المقترح: ' + m.origin_name);
-    lines.push('حدّد المدرب المعني، أو ردّ على هذه البطاقة بوسم المدرب.');
+    if (m.origin_name && !m.origin_user_id) lines.push('اسم المصدر المقترح: ' + displayName(m.origin_name, 160));
+    if (!damagedDraft) lines.push('حدّد المدرب المعني، أو ردّ على هذه البطاقة بوسم المدرب.');
   }
   if (task) {
-    lines.push(`التكليف #${task.id}: ${task.title.slice(0, 300)}`, statuses[task.status],
-      'الموعد: ' + (task.due_at ? local.format(new Date(task.due_at)) : 'غير محدد'));
-    if (task.last_reply_id != null) {
-      const reply = db.prepare('SELECT original_text FROM messages WHERE id=?').get(task.last_reply_id);
-      if (reply) lines.push('آخر ردّ مؤكّد: ' + reply.original_text.slice(0, 300));
+    lines.push(`التكليف #${task.id}: ${clipText(task.title, 300)}`, statuses[task.status],
+      'الموعد: ' + (Number.isFinite(deadline) ? formatDeadline(deadline)
+        : task.due_at ? 'تاريخ غير صالح؛ عدّل الموعد أو أزله.' : 'غير محدد'));
+    if (type === 'reply' && (draft || m.review !== 'confirmed') && requestAfterReply(task, m)) {
+      lines.push('تنبيه: هذا التكليف أُرسل بعد هذا الرد. تأكّد من الاختيار قبل الربط.');
     }
+    if (task.last_reply_text != null) lines.push('آخر ردّ مؤكّد: ' + clipText(task.last_reply_text, 300));
+  }
+  if (damagedDraft) {
+    lines.push('تعذّر قراءة مسودّة التصحيح؛ لم تتغيّر البيانات المؤكّدة.');
+    rows.push([button('إلغاء مسودّة التصحيح', 'cancel')]);
+    return { text: clipText(lines.join('\n'), 4096), reply_markup: { inline_keyboard: rows } };
   }
   if (draft) lines.push('راجِع التعديل ثم أكّده لتطبيقه.');
   else if (type === 'reply') lines.push(m.review === 'confirmed' ? 'تم تأكيد الربط' : 'بانتظار التأكيد');
   if (type === 'reply' && !task) lines.push('لا يوجد تكليف محدد للربط.');
+  if ((type === 'unknown' || type === 'note') && invalidKpiScore(m.original_text)) {
+    lines.push('لم تُسجّل الدرجة: اكتب نسبة بين ٠٪ و١٠٠٪، ثم حوّل الرسالة المصحّحة.');
+  }
   if (view.notice) lines.push(view.notice);
 
   const menu = view.menu || (!trainer ? 'trainers' : type === 'unknown' ? 'types' : '');
@@ -52,7 +94,7 @@ function renderCard(db, m, view = {}) {
     const choices = people ? trainerChoices(db, view.alias) : candidates(db, trainer).filter(t => t.id !== m.id);
     const page = Math.max(0, Math.min(view.page || 0, Math.ceil(choices.length / 8) - 1));
     for (const item of choices.slice(page * 8, page * 8 + 8)) {
-      rows.push([button(people ? `${item.name} (${item.id})` : `#${item.id} ${item.title.slice(0, 45)}`,
+      rows.push([button(people ? `${displayName(item.name, 45)} (${item.id})` : taskOptionLabel(item),
         people ? 'person' : 'target', item.id)]);
     }
     if (!choices.length) lines.push(people ? 'لم يُعثر على مدرب مطابق.' : 'لا توجد تكليفات لهذا المدرب.');
@@ -67,19 +109,37 @@ function renderCard(db, m, view = {}) {
       lines.push('ستحتاج ردود هذا التكليف إلى تأكيد ربط جديد.');
     }
     rows.push([button(type === 'reply' && task ? 'تأكيد الربط والتعديل' : 'تأكيد التعديل', 'apply'), button('إلغاء', 'cancel')]);
-  } else if (type === 'reply' && m.review !== 'confirmed' && task) {
+  } else if (type === 'reply' && m.review === 'pending' && task) {
     rows.push([button('تأكيد الربط', 'confirm', task.id)]);
   }
-  if (type === 'reply' && trainer) rows.push([button('اختيار تكليف آخر', 'tasks')]);
-  if (task?.due_draft && type === 'request' && !draft) {
-    const prompt = duePrompt(JSON.parse(task.due_draft));
+  if (type === 'reply' && trainer) rows.push([button(task ? 'اختيار تكليف آخر' : 'اختيار تكليف', 'tasks')]);
+  if (type === 'reply' && m.review === 'pending' && !draft && m.task_id == null) {
+    rows.push([button('إخراج من قائمة المراجعة', 'excludeReview')]);
+  }
+  const dueDraft = type === 'request' && !draft ? readDueDraft(task?.due_draft) : null;
+  const dismissDue = task?.due_at == null ? button('ترك التكليف بلا موعد', 'skipDue')
+    : button('إلغاء تعديل الموعد', 'cancelDue');
+  if (dueDraft) {
+    const prompt = duePrompt(dueDraft);
+    if (Number.isFinite(deadline)) lines.push('يبقى الموعد الحالي قائمًا حتى تختار موعدًا جديدًا.');
     lines.push(prompt.text);
     for (const option of prompt.options) rows.push([button(option.label, 'due', option.value)]);
-  } else if (task && !task.due_at && type === 'request' && !draft) {
-    rows.push([button('تحديد الموعد', 'startDue')]);
+    if (dueDraft.day) rows.push([button('تغيير اليوم', 'changeDueDay')]);
+    rows.push([dismissDue]);
+  } else if (task && type === 'request' && !draft) {
+    if (task.due_draft != null) {
+      lines.push('تعذّر قراءة مسودّة الموعد. أعد اختيار الموعد أو ألغِ المسودّة.');
+      rows.push([button('إعادة اختيار الموعد', 'startDue'), dismissDue]);
+    } else if (task.due_at && view.menu === 'clearDue') {
+      lines.push('إزالة الموعد توقف التذكير، وتبقى حالة التكليف كما هي.');
+      rows.push([button('تأكيد إزالة الموعد', 'confirmClearDue'), button('الاحتفاظ بالموعد', 'cancelClearDue')]);
+    } else {
+      rows.push(task.due_at ? [button('تعديل الموعد', 'startDue'), button('إزالة الموعد', 'clearDue')]
+        : [button('تحديد الموعد', 'startDue')]);
+    }
   }
   rows.push([button('تعديل المدرب', 'trainers'), button('تعديل النوع', 'types')]);
-  return { text: lines.join('\n').slice(0, 4096), reply_markup: { inline_keyboard: rows } };
+  return { text: clipText(lines.join('\n'), 4096), reply_markup: { inline_keyboard: rows } };
 }
 
 module.exports = { renderCard };

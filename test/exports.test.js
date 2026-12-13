@@ -1,11 +1,14 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { mkdtempSync, rmSync } = require('node:fs');
+const { tmpdir } = require('node:os');
+const { join } = require('node:path');
 const ExcelJS = require('exceljs');
-const { openDb, loadTrainers } = require('../src/db');
+const { openDb, loadTrainers, markDirty } = require('../src/db');
 const { confirmReply } = require('../src/replies');
 const { stageCorrection, commitCorrection } = require('../src/corrections');
-const { markDirty, exportPending } = require('../src/exports');
+const { exportPending, trackingWorkbook } = require('../src/exports');
 
 const archive = 'أرشيف الرسائل.xlsx';
 const tracking = 'متابعة التكليفات.xlsx';
@@ -15,6 +18,70 @@ async function rows(file) {
   await workbook.xlsx.load(file);
   return workbook.worksheets[0].getSheetValues().filter(Boolean).map(row => row.slice(1));
 }
+
+test('tracking shows the original time of the same confirmed reply, with a forwarding-time fallback', async t => {
+  const db = openDb();
+  t.after(() => db.close());
+  loadTrainers(db, [{ id: 'a', name: 'أحمد' }]);
+  db.exec(`INSERT INTO tasks(id,trainer_id,title) VALUES
+    (1,'a','تقرير الحضور'),(2,'a','تقرير الغياب'),(3,'a','مراجعة');
+    INSERT INTO messages(id,message_key,received_at,original_at,original_text,type,trainer_id) VALUES
+    (4,'1:4','2026-07-10T13:00:00.000Z','2026-07-10T10:15:00.000Z','أحدث رد مؤكّد','reply','a'),
+    (5,'1:5','2026-07-10T14:00:00.000Z','2026-07-09T11:00:00.000Z','رد أقدم وصل لاحقًا','reply','a'),
+    (6,'1:6','2026-07-10T15:00:00.000Z','2026-07-10T14:00:00.000Z','رد لم يتأكد','reply','a'),
+    (7,'1:7','2026-01-10T10:45:00.000Z',NULL,'رد بلا وقت أصلي','reply','a');`);
+  confirmReply(db, 4, 1);
+  confirmReply(db, 5, 1);
+  confirmReply(db, 7, 2);
+  db.prepare('UPDATE messages SET candidate_id=1 WHERE id=6').run();
+  const sheet = await rows(await trackingWorkbook(db));
+  const textCol = sheet[0].indexOf('آخر رد مؤكّد');
+  const timeCol = sheet[0].indexOf('وقت آخر رد مؤكّد (القدس)');
+  assert.equal(timeCol, textCol + 1);
+  assert.equal(sheet[1][textCol], 'أحدث رد مؤكّد');
+  assert.equal(sheet[1][timeCol], '2026-07-10 13:15:00');
+  assert.equal(sheet[2][timeCol], '2026-01-10 12:45:00');
+  assert.equal(sheet[3][timeCol] ?? null, null);
+  assert.ok(sheet.every(row => !row.includes('رد لم يتأكد')));
+});
+
+test('tracking omits mismatched last replies and uses valid forwarding dates instead of impossible originals', async t => {
+  const db = openDb();
+  t.after(() => db.close());
+  loadTrainers(db, [{ id: 'a', name: 'أحمد' }, { id: 'b', name: 'سارة' }]);
+  db.exec(`INSERT INTO tasks(id,trainer_id,title,last_reply_id) VALUES
+    (1,'a','له ردّ مطابق',10),(2,'a','مرجع لتكليف آخر',10),(3,'a','مرجع لمدرب آخر',11),
+    (4,'a','مرجع غير مؤكد',12),(5,'a','ردّ بلا وقت صالح',13);
+    INSERT INTO messages(id,message_key,trainer_id,original_text,type,review,task_id,original_at,received_at) VALUES
+    (10,'test:10','a','رد مطابق','reply','confirmed',1,'2026-02-30T10:00:00Z','2026-02-27T08:00:00Z'),
+    (11,'test:11','b','رد مدرب آخر','reply','confirmed',3,'2026-02-27T07:00:00Z','2026-02-27T08:00:00Z'),
+    (12,'test:12','a','رد غير مؤكد','reply','pending',4,'2026-02-27T07:00:00Z','2026-02-27T08:00:00Z'),
+    (13,'test:13','a','رد دون وقت','reply','confirmed',5,'2026-02-30T11:00:00Z','2026-02-30T12:00:00Z');`);
+  const sheet = await rows(await trackingWorkbook(db));
+  const reply = sheet[0].indexOf('آخر رد مؤكّد');
+  const time = sheet[0].indexOf('وقت آخر رد مؤكّد (القدس)');
+  assert.equal(sheet[1][reply], 'رد مطابق');
+  assert.equal(sheet[1][time], '2026-02-27 10:00:00');
+  for (const row of sheet.slice(2, 5)) {
+    assert.equal(row[reply] ?? null, null);
+    assert.equal(row[time] ?? null, null);
+  }
+  assert.equal(sheet[5][reply], 'رد دون وقت');
+  assert.equal(sheet[5][time] ?? null, null);
+});
+
+test('tracking leaves an impossible deadline blank instead of rolling it into the next month', async t => {
+  const db = openDb();
+  t.after(() => db.close());
+  loadTrainers(db, [{ id: 'a', name: 'أحمد' }]);
+  db.exec(`INSERT INTO tasks(id,trainer_id,title,due_at) VALUES
+    (1,'a','تاريخ يحتاج تصحيحًا','2026-02-30T10:00:00Z'),
+    (2,'a','تاريخ كبيس','2024-02-29T10:00:00+02:00');`);
+  const sheet = await rows(await trackingWorkbook(db));
+  const due = sheet[0].indexOf('الموعد (القدس)');
+  assert.equal(sheet[1][due] ?? null, null);
+  assert.equal(sheet[2][due], '2024-02-29 10:00:00');
+});
 
 test('retry replaces both OneDrive workbooks with the latest confirmed links', async t => {
   const db = openDb();
@@ -26,8 +93,10 @@ test('retry replaces both OneDrive workbooks with the latest confirmed links', a
   message.run(2, '1:2', 'أرسل تقرير الغياب', 'request');
   message.run(3, '1:3', 'تم إرسال التقرير', 'reply');
   message.run(4, '1:4', 'أي فترة؟', 'reply');
+  message.run(5, '1:5', 'ردّ خارج المراجعة', 'reply');
   db.exec(`INSERT INTO tasks(id,trainer_id,title) VALUES
-    (1,'a','تقرير الحضور'),(2,'a','تقرير الغياب')`);
+    (1,'a','تقرير الحضور'),(2,'a','تقرير الغياب');
+    UPDATE messages SET review='excluded' WHERE id=5;`);
   confirmReply(db, 3, 1);
   const remote = new Map();
   const files = [];
@@ -56,6 +125,35 @@ test('retry replaces both OneDrive workbooks with the latest confirmed links', a
   const archived = await rows(remote.get(archive));
   assert.equal(archived.filter(row => row.includes('تم إرسال التقرير')).length, 1);
   assert.ok(archived.some(row => row.includes('أي فترة؟')));
+  assert.ok(archived.some(row => row.includes('ردّ خارج المراجعة') && row.includes('خارج المراجعة · دون ربط')));
+  assert.ok(published.every(row => !row.includes('ردّ خارج المراجعة')));
+});
+
+test('the same export resumes after restart without uploading the successful archive again', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'trainer-export-retry-'));
+  const filename = join(dir, 'tracker.sqlite');
+  let db = openDb(filename);
+  t.after(() => { db.close(); rmSync(dir, { recursive: true, force: true }); });
+  const attempts = [];
+  let trackingUnavailable = true;
+  const upload = async name => {
+    attempts.push(name);
+    if (trackingUnavailable && name === tracking) throw new Error('tracking upload unavailable');
+  };
+  markDirty(db);
+  await assert.rejects(exportPending(db, upload), /tracking upload unavailable/);
+  assert.deepEqual(attempts, [archive, tracking]);
+
+  db.close();
+  db = openDb(filename);
+  trackingUnavailable = false;
+  await exportPending(db, upload);
+  await exportPending(db, upload);
+  assert.deepEqual(attempts, [archive, tracking, tracking]);
+
+  markDirty(db);
+  await exportPending(db, upload);
+  assert.deepEqual(attempts, [archive, tracking, tracking, archive, tracking]);
 });
 
 test('a change during an upload remains eligible for the next export', async t => {
@@ -75,4 +173,32 @@ test('a change during an upload remains eligible for the next export', async t =
   assert.deepEqual(published.map(([file]) => file), [archive, tracking, archive, tracking]);
   assert.equal((await rows(published[0][1])).length, 1);
   assert.ok((await rows(published[2][1])).some(row => row.includes('ملاحظة جديدة')));
+});
+
+test('renaming a referenced trainer refreshes both workbooks without another message', async t => {
+  const db = openDb();
+  t.after(() => db.close());
+  loadTrainers(db, [{ id: 'a', name: 'الاسم السابق' }]);
+  db.exec(`INSERT INTO messages(id,message_key,received_at,original_text,trainer_id)
+    VALUES(1,'1:1','2026-12-10T12:00:00Z','أرسل تقرير الحضور','a');
+    INSERT INTO tasks(id,trainer_id,title) VALUES(1,'a','تقرير الحضور');`);
+  const published = new Map();
+  let uploads = 0;
+  const upload = async (name, data) => { uploads++; published.set(name, data); };
+  markDirty(db);
+  await exportPending(db, upload);
+  assert.equal(uploads, 2);
+
+  loadTrainers(db, [{ id: 'a', name: 'الاسم الجديد' }]);
+  await exportPending(db, upload);
+  assert.equal(uploads, 4);
+  for (const filename of [archive, tracking]) {
+    const cells = (await rows(published.get(filename)))[1];
+    assert.ok(cells.includes('الاسم الجديد'), filename);
+    assert.ok(!cells.includes('الاسم السابق'), filename);
+  }
+
+  loadTrainers(db, [{ id: 'a', name: 'الاسم الجديد', alias: 'وسم جديد' }]);
+  await exportPending(db, upload);
+  assert.equal(uploads, 4);
 });

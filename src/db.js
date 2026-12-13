@@ -1,6 +1,23 @@
 'use strict';
+const { confirmedReplyOrder, confirmedLink, awaitingReview, excludedFromReview } = require('./replies');
+const { reminderQueue } = require('./reminder-query');
+
+const markDirtySql = `INSERT INTO settings(key, value) VALUES ('export_pending', '1')
+  ON CONFLICT(key) DO UPDATE SET value = CAST(value AS INTEGER) + 1`;
+
+// Older backups may omit these fields; the runtime adds them on open.
+const additiveColumns = [
+  ['trainers', 'active', 'INTEGER NOT NULL DEFAULT 1'],
+  ['messages', 'card_view', 'TEXT'],
+  ['tasks', 'due_cleared', 'INTEGER NOT NULL DEFAULT 0'],
+];
+
+function markDirty(db) {
+  db.prepare(markDirtySql).run();
+}
 
 function initSchema(db) {
+  const reminders = reminderQueue();
   db.exec(`
     CREATE TABLE IF NOT EXISTS trainers (
       id TEXT PRIMARY KEY, name TEXT NOT NULL, alias TEXT, telegram_id TEXT UNIQUE,
@@ -16,10 +33,29 @@ function initSchema(db) {
     CREATE TABLE IF NOT EXISTS tasks (
       id INTEGER PRIMARY KEY, trainer_id TEXT NOT NULL REFERENCES trainers(id), title TEXT NOT NULL,
       due_at TEXT, status TEXT NOT NULL DEFAULT 'waiting', last_reply_id INTEGER,
-      last_reminder_for TEXT, due_draft TEXT
+      last_reminder_for TEXT, due_draft TEXT, due_cleared INTEGER NOT NULL DEFAULT 0
     );
     CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
     CREATE INDEX IF NOT EXISTS confirmed_replies ON messages(task_id,type,review);
+    CREATE INDEX IF NOT EXISTS reply_review_candidates ON messages(candidate_id,trainer_id)
+      WHERE ${awaitingReview('')};
+    CREATE INDEX IF NOT EXISTS reply_review_excluded ON messages(trainer_id,id) WHERE ${excludedFromReview('')};
+    CREATE INDEX IF NOT EXISTS pending_cards ON messages(id) WHERE pending_view IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS unsent_reminders_calendar ON tasks(${reminders.due},id)
+      WHERE ${reminders.unsent};
+    DROP INDEX IF EXISTS unsent_reminders_instant;
+    DROP INDEX IF EXISTS unsent_reminders;
+    CREATE INDEX IF NOT EXISTS tasks_by_trainer ON tasks(trainer_id);
+    CREATE INDEX IF NOT EXISTS trainer_recorded_notes ON messages(trainer_id,COALESCE(original_at,received_at),id)
+      WHERE type='note' AND review='recorded';
+    CREATE TRIGGER IF NOT EXISTS refresh_exports_after_trainer_rename AFTER UPDATE OF name ON trainers
+    WHEN NEW.name IS NOT OLD.name AND (
+      EXISTS (SELECT 1 FROM messages WHERE trainer_id=NEW.id) OR
+      EXISTS (SELECT 1 FROM tasks WHERE trainer_id=NEW.id)
+    )
+    BEGIN
+      ${markDirtySql};
+    END;
     CREATE TRIGGER IF NOT EXISTS refresh_request_card AFTER UPDATE OF status,last_reply_id ON tasks
     WHEN NEW.status IS NOT OLD.status OR NEW.last_reply_id IS NOT OLD.last_reply_id
     BEGIN
@@ -35,11 +71,24 @@ function initSchema(db) {
     END;
   `);
   transaction(db, () => {
-    if (!db.prepare("SELECT 1 FROM pragma_table_info('trainers') WHERE name='active'").get()) {
-      db.exec('ALTER TABLE trainers ADD COLUMN active INTEGER NOT NULL DEFAULT 1');
+    const hasColumn = db.prepare('SELECT 1 FROM pragma_table_info(?) WHERE name=?');
+    for (const [table, name, definition] of additiveColumns) {
+      if (!hasColumn.get(table, name)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${definition}`);
     }
-    if (!db.prepare("SELECT 1 FROM pragma_table_info('messages') WHERE name='card_view'").get()) {
-      db.exec('ALTER TABLE messages ADD COLUMN card_view TEXT');
+    const marker = 'last_reply_same_trainer_v4';
+    if (!db.prepare('SELECT 1 FROM settings WHERE key=?').get(marker)) {
+      const updated = db.prepare(`
+        WITH latest AS (
+          SELECT t.id AS task_id, (
+            SELECT reply.id FROM messages reply WHERE ${confirmedLink('reply', 't')}
+            ORDER BY ${confirmedReplyOrder('reply')} LIMIT 1
+          ) AS reply_id FROM tasks t
+        )
+        UPDATE tasks SET last_reply_id=latest.reply_id FROM latest
+        WHERE tasks.id=latest.task_id AND tasks.last_reply_id IS NOT latest.reply_id
+      `).run();
+      if (updated.changes) markDirty(db);
+      db.prepare("INSERT INTO settings(key,value) VALUES(?,'1')").run(marker);
     }
   });
 }
@@ -68,8 +117,9 @@ function transaction(db, work) {
 }
 
 function readDirectory(trainers) {
-  if (!Array.isArray(trainers)) throw new Error('Expected an array of trainers');
+  if (!Array.isArray(trainers)) throw new Error('Expected an array of trainers in trainers.json');
   const directory = new Map();
+  const telegramOwners = new Map();
   for (const trainer of trainers) {
     if (typeof trainer?.id !== 'string' || !/^[\w-]{1,24}$/.test(trainer.id) || directory.has(trainer.id)
         || typeof trainer.name !== 'string' || !trainer.name.trim()) {
@@ -81,7 +131,13 @@ function readDirectory(trainers) {
       throw new Error(`Invalid Telegram user ID for trainer ${trainer.id}`);
     }
     if (trainer.alias != null && typeof trainer.alias !== 'string') throw new Error(`Invalid alias for ${trainer.id}`);
-    directory.set(trainer.id, { ...trainer, telegram_id: identity == null ? null : String(identity) });
+    const telegramId = identity == null ? null : String(identity);
+    if (telegramId != null) {
+      const owner = telegramOwners.get(telegramId);
+      if (owner) throw new Error(`Trainers ${owner} and ${trainer.id} share a Telegram user ID`);
+      telegramOwners.set(telegramId, trainer.id);
+    }
+    directory.set(trainer.id, { ...trainer, telegram_id: telegramId });
   }
   return directory;
 }
@@ -107,4 +163,4 @@ function loadTrainers(db, trainers) {
   });
 }
 
-module.exports = { openDb, initSchema, transaction, loadTrainers };
+module.exports = { openDb, initSchema, transaction, readDirectory, loadTrainers, markDirty, additiveColumns };

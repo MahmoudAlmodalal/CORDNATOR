@@ -1,0 +1,254 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { mkdtempSync, rmSync } = require('node:fs');
+const { tmpdir } = require('node:os');
+const { join } = require('node:path');
+const { openDb, markDirty } = require('../src/db');
+const { run } = require('../src/runtime');
+const { googleSheetsApi, oneDriveUpload } = require('../nodes/TrainerTracking.node');
+const { ProviderRequestError } = require('../src/provider-errors');
+
+test('authenticated adapter failures keep operation and HTTP status without retaining request or response details', async () => {
+  const fixture = 'synthetic-secret-request-details';
+  const context = { helpers: { async httpRequestWithAuthentication(_credential, options) {
+    throw Object.assign(new Error(fixture), {
+      response: { status: options.method === 'GET' ? 403 : options.method === 'PUT' ? 503 : fixture, body: fixture },
+      request: { body: options.body, headers: { authorization: fixture } },
+    });
+  } } };
+  const safe = (message, status) => error => {
+    assert.equal(error.message, message);
+    assert.equal(error.status, status);
+    assert.equal(error.cause, undefined);
+    assert.equal(error.request, undefined);
+    assert.equal(error.response, undefined);
+    assert.doesNotMatch(error.stack, new RegExp(fixture));
+    return true;
+  };
+  const sheets = googleSheetsApi(context);
+  await assert.rejects(sheets.read(fixture), safe('Google Sheets read: HTTP 403', 403));
+  await assert.rejects(sheets.write(fixture, [fixture]), safe('Google Sheets write: request failed', null));
+  await assert.rejects(oneDriveUpload(context)('synthetic.xlsx', Buffer.from(fixture)), safe('OneDrive upload: HTTP 503', 503));
+});
+
+test('successful adapters preserve the Sheets payload and upload the original workbook', async () => {
+  const calls = [];
+  const sample = { sheets: [] };
+  const receipt = { spreadsheetId: 'synthetic-file', replies: [{}] };
+  const book = Buffer.from('synthetic workbook');
+  const context = { helpers: { async httpRequestWithAuthentication(credential, options) {
+    calls.push({ credential, ...options });
+    return options.method === 'PUT' ? Buffer.from('{"id":"synthetic-drive-item"}')
+      : options.method === 'POST' ? receipt : sample;
+  } } };
+  const sheets = googleSheetsApi(context);
+  assert.deepEqual(await sheets.read('synthetic-file'), sample);
+  const requests = [{ updateCells: {} }];
+  assert.deepEqual(await sheets.write('synthetic-file', requests), receipt);
+  await oneDriveUpload(context)('اختبار.xlsx', book);
+  assert.deepEqual(calls.map(({ credential, method }) => [credential, method]), [
+    ['googleSheetsOAuth2Api', 'GET'], ['googleSheetsOAuth2Api', 'POST'], ['microsoftOAuth2Api', 'PUT'],
+  ]);
+  assert.equal(calls[2].body, book);
+  assert.deepEqual(calls[1].body, { requests });
+});
+
+function setup(t, trainers, api, clock) {
+  const dir = mkdtempSync(join(tmpdir(), 'trainer-provider-status-'));
+  t.after(() => rmSync(dir, { recursive: true }));
+  const filename = join(dir, 'tracker.sqlite');
+  const messages = [];
+  const opts = { filename, trainers, config: { chatId: 7, coordinatorId: 7 }, now: new Date('2026-01-15T12:00:00.000Z'), clock,
+    api: { ...api, async send(text) { messages.push(text); } },
+  };
+  const report = async message_id => {
+    await run({ ...opts, update: { message: {
+      message_id, chat: { id: 7, type: 'private' }, from: { id: 7 }, text: '/sync',
+    } } });
+    return messages.at(-1);
+  };
+  return { filename, report, tick: () => run(opts) };
+}
+
+test('Google Sheets write confirmation must match the spreadsheet and acknowledge every request', async () => {
+  const spreadsheetId = 'synthetic-file';
+  const requests = [{ updateCells: {} }, { setDataValidation: {} }];
+  let receipt;
+  const api = googleSheetsApi({ helpers: { async httpRequestWithAuthentication() { return receipt; } } });
+  for (const invalid of [undefined, { spreadsheetId: 'different-file', replies: [{}, {}] },
+    { spreadsheetId, replies: [{}] }, { spreadsheetId, replies: [{}, null] }]) {
+    receipt = invalid;
+    await assert.rejects(api.write(spreadsheetId, requests), /Google Sheets write: missing or invalid confirmation/u);
+  }
+  receipt = { spreadsheetId, replies: [{}, {}] };
+  assert.deepEqual(await api.write(spreadsheetId, requests), receipt);
+});
+
+test('a malformed OneDrive receipt leaves only the unconfirmed workbook pending', async t => {
+  const wall = Date.parse('2026-01-15T12:00:00Z');
+  const uploads = [];
+  let unconfirmed = true;
+  const { filename, report, tick } = setup(t, [], {
+    upload: oneDriveUpload({ helpers: { async httpRequestWithAuthentication(_credential, { url }) {
+      const file = decodeURIComponent(url.split('/').at(-2).replace(/:$/u, ''));
+      uploads.push(file);
+      if (file.startsWith('أرشيف')) return { id: 'synthetic-private-archive-id' };
+      if (unconfirmed) return '<html>synthetic-private-proxy-response</html>';
+      return JSON.stringify({ id: 'synthetic-private-tracking-id' });
+    } } }),
+  }, () => wall);
+  const db = openDb(filename);
+  try { markDirty(db); } finally { db.close(); }
+
+  await assert.rejects(tick(), error => {
+    assert.equal(error.message, 'OneDrive upload: missing or invalid confirmation');
+    assert.doesNotMatch(error.stack, /synthetic-private/u);
+    return true;
+  });
+  const pending = await report(30);
+  assert.match(pending, /لا يوجد رفع مؤكّد للملفّين بعد/u);
+  assert.match(pending, /ملف المتابعة: لم يصل تأكيد الرفع/u);
+  assert.doesNotMatch(pending, /synthetic-private/u);
+  assert.deepEqual(uploads, ['أرشيف الرسائل.xlsx', 'متابعة التكليفات.xlsx']);
+  unconfirmed = false;
+  await tick();
+  assert.deepEqual(uploads, ['أرشيف الرسائل.xlsx', 'متابعة التكليفات.xlsx', 'متابعة التكليفات.xlsx']);
+  assert.match(await report(31), /آخر رفع مؤكّد للملفّين: 2026-01-15 14:00/u);
+});
+
+test('/sync distinguishes access, missing file and rate limit errors from Google without exposing request data', async t => {
+  let status = 403;
+  const sheet = 'synthetic-private-file';
+  const { filename, report, tick } = setup(t, [{ id: 'a', name: 'أحمد', google_sheets: { '2026-01': sheet } }], {
+    sheets: googleSheetsApi({ helpers: { async httpRequestWithAuthentication() {
+      throw Object.assign(new Error('synthetic failure'), { response: { status } });
+    } } }),
+  });
+  const db = openDb(filename);
+  try {
+    db.exec(`INSERT INTO trainers(id,name) VALUES ('a','أحمد');
+      INSERT INTO messages(message_key, original_text, received_at, trainer_id, type, review)
+      VALUES ('fixture:1','تقييم جودة الشرح للأسبوع ٢: ٨٠٪','2026-01-15T10:00:00.000Z','a','note','recorded');`);
+  } finally { db.close(); }
+  for (const [code, hint] of [[403, /صلاحية تعديل الملف/u], [404, /راجع معرّف ملف/u], [429, /حدّ الطلبات/u]]) {
+    status = code;
+    await assert.rejects(tick(), new RegExp(`Google Sheets read: HTTP ${code}`));
+    const text = await report(code);
+    assert.match(text, hint);
+    assert.match(text, new RegExp(`HTTP ${code}`));
+    assert.doesNotMatch(text, /synthetic/u);
+  }
+});
+
+for (const [status, format] of [[429, 'seconds'], [503, 'seconds'], [503, 'date']]) test(`OneDrive waits for Retry-After (HTTP ${status}, ${format}) before retrying just the failed workbook`, async t => {
+  const start = Date.parse('2026-01-15T12:00:00Z');
+  let wall = start;
+  let rejected = true;
+  const uploads = [];
+  const { filename, report, tick } = setup(t, [], {
+    upload: oneDriveUpload({ helpers: { async httpRequestWithAuthentication(_credential, { url }) {
+      const file = decodeURIComponent(url.split('/').at(-2).replace(/:$/u, ''));
+      uploads.push(file);
+      if (rejected && file.startsWith('متابعة')) {
+        // The wait starts when the response arrives, not when the tick began.
+        wall += 5000;
+        throw Object.assign(new Error('sensitive header details'), {
+          response: { status, headers: { 'Retry-After': format === 'date'
+            ? new Date(start + 125000).toUTCString() : '120', authorization: 'sensitive' } },
+        });
+      }
+      return { id: 'synthetic-drive-item' };
+    } } }),
+  }, () => wall);
+  const db = openDb(filename);
+  try { markDirty(db); } finally { db.close(); }
+  await assert.rejects(tick(), new RegExp(`OneDrive upload: HTTP ${status}`, 'u'));
+  rejected = false;
+  wall = start + 124999;
+  await tick();
+  assert.deepEqual(uploads, ['أرشيف الرسائل.xlsx', 'متابعة التكليفات.xlsx']);
+  const waiting = await report(10);
+  assert.match(waiting, /مؤجّل حتى نحو 2026-01-15 14:03/u);
+  if (status === 503) assert.match(waiting, /OneDrive غير متاح مؤقّتًا[^\n]+HTTP 503/u);
+  assert.doesNotMatch(waiting, /sensitive/u);
+  wall = start + 125000;
+  await tick();
+  assert.deepEqual(uploads, ['أرشيف الرسائل.xlsx', 'متابعة التكليفات.xlsx', 'متابعة التكليفات.xlsx']);
+  assert.doesNotMatch(await report(11), /HTTP (?:429|503)|مؤجّل/u);
+});
+
+test('a Retry-After date is retained only for retryable statuses and valid GMT dates', () => {
+  const valid = new Date('2026-02-28T12:00:00.000Z').toUTCString();
+  assert.equal(new ProviderRequestError('fixture', 503, valid).retryAfterAt, Date.parse(valid));
+  assert.equal(new ProviderRequestError('fixture', 403, valid).retryAfterAt, null);
+  assert.equal(new ProviderRequestError('fixture', 503, 'Mon, 30 Feb 2026 12:00:00 GMT').retryAfterAt, null);
+  assert.equal(new ProviderRequestError('fixture', 503, '2026-02-28').retryAfterAt, null);
+});
+
+test('/sync keeps the OneDrive issue tied to the failed snapshot and retries only its tracking file', async t => {
+  let wall = Date.parse('2026-01-15T12:00:00Z');
+  let failure = 403;
+  const uploads = [];
+  const { filename, report, tick } = setup(t, [], {
+    upload: oneDriveUpload({ helpers: { async httpRequestWithAuthentication(_credential, { url }) {
+      const file = decodeURIComponent(url.split('/').at(-2).replace(/:$/u, ''));
+      uploads.push(file);
+      if (file.startsWith('متابعة') && failure) {
+        throw Object.assign(new Error('synthetic detail'), {
+          statusCode: failure, headers: { 'retry-after': 'synthetic invalid delay' },
+        });
+      }
+      return { id: 'synthetic-drive-item' };
+    } } }),
+  }, () => wall);
+  const mark = () => { const db = openDb(filename); try { markDirty(db); } finally { db.close(); } };
+  mark();
+  await assert.rejects(tick(), /OneDrive upload: HTTP 403/u);
+  const text = await report(1);
+  assert.match(text, /رُفع الأرشيف؛ ملف المتابعة بانتظار الرفع/u);
+  assert.match(text, /ملف المتابعة: راجع صلاحية حساب Microsoft.+HTTP 403/u);
+  assert.doesNotMatch(text, /synthetic/u);
+  failure = 0;
+  await tick();
+  assert.deepEqual(uploads, ['أرشيف الرسائل.xlsx', 'متابعة التكليفات.xlsx', 'متابعة التكليفات.xlsx']);
+  assert.doesNotMatch(await report(2), /HTTP 403|بانتظار الرفع/u);
+
+  mark();
+  failure = 429;
+  await assert.rejects(tick(), /OneDrive upload: HTTP 429/u);
+  assert.match(await report(3), /حدّ الطلبات/u);
+  mark();
+  const newSnapshot = await report(4);
+  assert.doesNotMatch(newSnapshot, /HTTP 429|synthetic/u);
+  assert.match(newSnapshot, /الرفع مؤجّل/u);
+  const previous = uploads.length;
+  wall += 59_999;
+  await tick();
+  assert.equal(uploads.length, previous);
+  wall++;
+  await assert.rejects(tick(), /OneDrive upload: HTTP 429/u);
+  assert.deepEqual(uploads.slice(previous), ['أرشيف الرسائل.xlsx', 'متابعة التكليفات.xlsx']);
+  failure = 0;
+  wall += 119_999;
+  await tick();
+  assert.equal(uploads.length, previous + 2);
+  wall++;
+  await tick();
+  assert.deepEqual(uploads.slice(previous + 2), ['متابعة التكليفات.xlsx']);
+});
+
+test('/sync points to the OneDrive folder when the first file cannot be uploaded', async t => {
+  const files = [];
+  const { filename, report, tick } = setup(t, [], {
+    upload: oneDriveUpload({ helpers: { async httpRequestWithAuthentication(_credential, { url }) {
+      files.push(decodeURIComponent(url.split('/').at(-2).replace(/:$/u, '')));
+      throw Object.assign(new Error('synthetic endpoint'), { response: { status: 404 } });
+    } } }),
+  });
+  const db = openDb(filename);
+  try { markDirty(db); } finally { db.close(); }
+  await assert.rejects(tick(), /OneDrive upload: HTTP 404/u);
+  assert.match(await report(1), /ملف الأرشيف: تحقّق من وجود مجلد.+HTTP 404/u);
+  assert.deepEqual(files, ['أرشيف الرسائل.xlsx']);
+});

@@ -1,27 +1,57 @@
 'use strict';
 
+const { sqlCalendarInstant, sqlDeadline } = require('./sql-timestamps');
+
+function confirmedReplyOrder(alias) {
+  const received = sqlCalendarInstant(`${alias}.received_at`);
+  return `COALESCE(${sqlCalendarInstant(`${alias}.original_at`)}, ${received}) DESC, ${received} DESC, ${alias}.id DESC`;
+}
+const awaitingReview = (prefix = 'm.') => `${prefix}type='reply' AND ${prefix}review='pending' AND ${prefix}draft IS NULL`;
+const excludedFromReview = (prefix = 'm.') => `${prefix}type='reply' AND ${prefix}review='excluded'
+  AND ${prefix}task_id IS NULL AND ${prefix}draft IS NULL`;
+const confirmedLink = (reply, task) => `${reply}.type='reply' AND ${reply}.review='confirmed'
+  AND ${reply}.task_id=${task}.id AND ${reply}.trainer_id=${task}.trainer_id`;
+
 function replyOutcome(text) {
   const words = text.normalize('NFKC').replace(/[\u064B-\u065F\u0670ـ]/gu, '')
     .replace(/[أإآ]/gu, 'ا').replace(/\s+/gu, ' ').trim();
-  if (/(?:^|[^\p{L}])(?:ما|لم|لن|مش|مو|لا|لسه|لسا|لسى|لمّا)(?=$|[^\p{L}])/u.test(words)
+  if (/(?:^|[^\p{L}])(?:ما|لم|لن|مش|مو|لا|لسه|لسا|لسى|لمّا|رفعتش)(?=$|[^\p{L}])/u.test(words)
       || /[؟?]/u.test(words)) return 'followup';
-  const completion = /(?:^|[^\p{L}])(?:تم (?:ال)?(?:ارسال|تسليم|انجاز|رفع)|ارسلت|بعثت|سلمت|انجزت)(?=$|[^\p{L}])/u;
+  const completion = /(?:^|[^\p{L}])(?:تم (?:ال)?(?:ارسال|تسليم|انجاز|رفع)|ارسلت|بعثت|رفعت|سلمت|انجزت)(?=$|[^\p{L}])/u;
   return completion.test(words) ? 'done' : 'followup';
 }
 
 function candidates(db, trainerId) {
+  // Keep open tasks first. Among them prefer known original times, since
+  // forwarding an older request later does not make it a newer assignment.
   return db.prepare(`
-    SELECT * FROM tasks WHERE trainer_id = ?
-    ORDER BY (status = 'done'), id DESC
+    SELECT t.*, ${sqlCalendarInstant('m.original_at')} AS requested_instant,
+      ${sqlCalendarInstant('m.received_at')} AS forwarded_instant, ${sqlDeadline('t.due_at')} AS due_instant
+    FROM tasks t
+    LEFT JOIN messages m ON m.id = t.id AND m.type = 'request'
+    WHERE t.trainer_id = ?
+    ORDER BY (t.status = 'done'), requested_instant DESC, forwarded_instant DESC, t.id DESC
   `).all(trainerId ?? null);
+}
+
+// Only compare chronology when both original timestamps are known.
+function requestAfterReply(task, reply) {
+  return task.requested_instant != null && reply.original_instant != null &&
+    task.requested_instant > reply.original_instant;
+}
+
+function suggestTask(options, reply) {
+  // The full list remains available for the coordinator's manual choice.
+  return options.find(task => !requestAfterReply(task, reply));
 }
 
 function prepareReply(db, message) {
   // Read through retries, including delivery of an update whose link was already confirmed.
-  const reply = db.prepare("SELECT * FROM messages WHERE id = ? AND type = 'reply'").get(message.id);
-  if (!reply || reply.review === 'confirmed') return reply;
+  const reply = db.prepare(`SELECT *, ${sqlCalendarInstant('original_at')} AS original_instant
+    FROM messages WHERE id = ? AND type = 'reply'`).get(message.id);
+  if (!reply || reply.review !== 'pending') return reply;
   const options = candidates(db, reply.trainer_id);
-  const candidate = options.find(task => task.id === reply.candidate_id) || options[0];
+  const candidate = options.find(task => task.id === reply.candidate_id) ?? suggestTask(options, reply);
   return db.prepare(`
     UPDATE messages SET outcome = ?, review = 'pending', candidate_id = ?
     WHERE id = ? RETURNING *
@@ -31,9 +61,9 @@ function prepareReply(db, message) {
 function recompute(db, taskId) {
   if (taskId == null) return;
   const replies = db.prepare(`
-    SELECT id, outcome FROM messages
-    WHERE type = 'reply' AND review = 'confirmed' AND task_id = ?
-    ORDER BY received_at DESC, id DESC
+    SELECT reply.id, reply.outcome FROM tasks t
+    JOIN messages reply ON ${confirmedLink('reply', 't')}
+    WHERE t.id=? ORDER BY ${confirmedReplyOrder('reply')}
   `).all(taskId);
   let status = 'waiting';
   if (replies.length) status = replies.some(reply => reply.outcome === 'done') ? 'done' : 'following';
@@ -43,7 +73,7 @@ function recompute(db, taskId) {
 
 function confirmReply(db, messageId, taskId) {
   const reply = db.prepare("SELECT * FROM messages WHERE id = ? AND type = 'reply'").get(messageId);
-  if (!reply || !db.prepare('SELECT id FROM tasks WHERE id = ? AND trainer_id = ?')
+  if (!reply || reply.review === 'excluded' || !db.prepare('SELECT id FROM tasks WHERE id = ? AND trainer_id = ?')
     .get(taskId, reply.trainer_id)) return undefined;
   const confirmed = db.prepare(`
     UPDATE messages SET review = 'confirmed', task_id = ?, candidate_id = ?, outcome = ?
@@ -54,4 +84,5 @@ function confirmReply(db, messageId, taskId) {
   return confirmed;
 }
 
-module.exports = { replyOutcome, candidates, prepareReply, confirmReply, recompute };
+module.exports = { replyOutcome, candidates, suggestTask, requestAfterReply, prepareReply, confirmReply, recompute,
+  confirmedReplyOrder, confirmedLink, awaitingReview, excludedFromReview };

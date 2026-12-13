@@ -4,6 +4,33 @@ const jerusalem = new Intl.DateTimeFormat('sv-SE', {
 });
 const DAY = 86_400_000;
 
+const formatDeadline = timestamp => jerusalem.format(timestamp);
+
+function validCalendarDay(value) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/u.test(value)) return false;
+  const timestamp = Date.parse(value + 'T00:00:00Z');
+  return Number.isFinite(timestamp) && new Date(timestamp).toISOString().slice(0, 10) === value;
+}
+
+function readDueDraft(raw) {
+  if (!raw) return null;
+  let draft;
+  try { draft = JSON.parse(raw); } catch { return null; }
+  if (!draft || !validCalendarDay(draft.page) || (draft.day != null && !validCalendarDay(draft.day)) ||
+      (draft.hour !== null && (!Number.isInteger(draft.hour) || draft.hour < 0 || draft.hour > 23)) ||
+      !Number.isInteger(draft.minute) || draft.minute < 0 || draft.minute > 59 ||
+      (draft.beforeHour != null && typeof draft.beforeHour !== 'boolean') ||
+      ![null, 'am', 'pm', '24h'].includes(draft.period)) return null;
+  if (draft.nightBoundary != null && (draft.nightBoundary !== true || draft.hour !== 12 ||
+      draft.period !== null || draft.alternatives != null)) return null;
+  if (draft.alternatives != null && (!Array.isArray(draft.alternatives) ||
+      !draft.alternatives.every(value => {
+        const timestamp = typeof value === 'string' ? Date.parse(value) : NaN;
+        return Number.isFinite(timestamp) && new Date(timestamp).toISOString() === value;
+      }))) return null;
+  return draft;
+}
+
 function shiftDay(day, offset) {
   return new Date(Date.parse(day + 'T00:00:00Z') + offset * DAY).toISOString().slice(0, 10);
 }
@@ -30,20 +57,67 @@ function normalize(text) {
     .replace(/[\u064b-\u065f\u0670ـ]/g, '').replace(/[أإآ]/g, 'ا');
 }
 
+// JavaScript's \b does not recognize Arabic letters as word characters.
+// Allow attached conjunctions, but not fragments of words such as اليومية.
+function dayPhrase(pattern) {
+  return new RegExp(String.raw`(?<![\p{L}\p{M}\p{N}_])[وف]?(?:${pattern})(?![\p{L}\p{M}\p{N}_])`, 'u');
+}
+
+const tomorrowWords = 'بكرا|بكرة|غدا?';
+const afterTomorrow = dayPhrase(String.raw`بعد\s+(?:${tomorrowWords})`);
+const tomorrow = dayPhrase(tomorrowWords);
+const today = dayPhrase('اليوم');
+const weekdays = ['الاحد', 'الاثنين', 'الثلاثاء', 'الاربعاء', 'الخميس', 'الجمعة', 'السبت'].map(dayPhrase);
+const morningWords = 'صباحا?|فجرا?';
+const eveningWords = 'مساء|عصرا?|ظهرا?|ليلا?';
+const periodWords = `${morningWords}|${eveningWords}`;
+const writtenHours = new Map([
+  'الواحدة|واحدة|واحد', 'الثانية|اثنين|ثنتين|تنتين', 'الثالثة|ثلاثة|تلاتة',
+  'الرابعة|اربعة', 'الخامسة|خمسة', 'السادسة|ستة', 'السابعة|سبعة',
+  'الثامنة|ثمانية|تمانية', 'التاسعة|تسعة', 'العاشرة|عشرة',
+  'الحادية عشرة|حداش', 'الثانية عشرة|تناش', 'الثالثة عشرة', 'الرابعة عشرة',
+  'الخامسة عشرة', 'السادسة عشرة', 'السابعة عشرة', 'الثامنة عشرة', 'التاسعة عشرة',
+  'العشرون', 'الحادية والعشرون', 'الثانية والعشرون', 'الثالثة والعشرون',
+].flatMap((names, i) => names.split('|').map(name => [name, i + 1])));
+// Prefer compound hours over their prefixes, and don't accept a partial word.
+const hourWords = [...writtenHours.keys()].sort((a, b) => b.length - a.length)
+  .map(name => name.replaceAll(' ', '\\s+')).join('|');
+const namedHour = String.raw`(?:${hourWords})(?![\p{L}\p{M}\p{N}_])`;
+const clockFraction = String.raw`و\s*(?:ال)?(?:نصف?|ربع)|الا\s+ربع`;
+const hourName = word => writtenHours.get(word?.replace(/\s+/gu, ' '));
+const labeledClock = new RegExp(String.raw`الساع[ةه]\s*(\d[\d:]*|${namedHour})(?:\s*(${clockFraction})(?![\p{L}\p{M}\p{N}_]))?`, 'u');
+const standaloneClock = new RegExp(String.raw`^(?:(الساع[ةه])\s*)?(\d{1,2}|${namedHour})(?:\s*(${clockFraction}))?(?:\s*(${periodWords}))?$`, 'u');
+const clockPeriodBefore = new RegExp(String.raw`(?<![\p{L}\p{M}\p{N}_])(${periodWords})\s+(?:عند\s+)?$`, 'u');
+const clockPeriodAfter = new RegExp(String.raw`^\s*(${periodWords})(?![\p{L}\p{M}\p{N}_])`, 'u');
+const morningPhrase = dayPhrase(morningWords);
+const eveningPhrase = dayPhrase(eveningWords);
+const periodOf = word => !word ? null : /^(?:صباح|فجر)/u.test(word) ? 'am' : 'pm';
+const isNightBoundary = (word, hour) => hour === 12 && word?.startsWith('ليل');
+
+function clockPeriod(text, match, hour) {
+  const beforeWord = text.slice(0, match.index).match(clockPeriodBefore)?.[1];
+  const afterWord = text.slice(match.index + match[0].length).match(clockPeriodAfter)?.[1];
+  // "12 at night" may refer to either end of the named date, never noon.
+  if (isNightBoundary(beforeWord, hour) || isNightBoundary(afterWord, hour)) return { period: null, nightBoundary: true };
+  const before = periodOf(beforeWord);
+  const after = periodOf(afterWord);
+  // A qualifier elsewhere in the forwarded message may describe its subject,
+  // not the deadline. Competing qualifiers next to the clock need clarification.
+  return { period: before && after && before !== after ? null : after ?? before };
+}
+
 function calendarDay(text, anchor) {
   const iso = text.match(/\b(\d{4})-(\d{1,2})-(\d{1,2})\b/);
   const arabic = text.match(/\b(\d{1,2})\/(\d{1,2})\/(\d{4})\b/);
   if (iso || arabic) {
     const [, year, month, day] = iso || [null, arabic[3], arabic[2], arabic[1]];
     const value = year + '-' + month.padStart(2, '0') + '-' + day.padStart(2, '0');
-    const stamp = Date.parse(value + 'T00:00:00Z');
-    return Number.isFinite(stamp) && new Date(stamp).toISOString().startsWith(value) ? value : null;
+    return validCalendarDay(value) ? value : null;
   }
-  if (/بعد\s+(?:بكرا|بكرة|غد)/.test(text)) return shiftDay(anchor, 2);
-  if (/بكرا|بكرة|غدا/.test(text)) return shiftDay(anchor, 1);
-  if (/اليوم/.test(text)) return anchor;
-  const weekdays = ['الاحد', 'الاثنين', 'الثلاثاء', 'الاربعاء', 'الخميس', 'الجمعة', 'السبت'];
-  const weekday = weekdays.findIndex(word => text.includes(word));
+  if (afterTomorrow.test(text)) return shiftDay(anchor, 2);
+  if (tomorrow.test(text)) return shiftDay(anchor, 1);
+  if (today.test(text)) return anchor;
+  const weekday = weekdays.findIndex(pattern => pattern.test(text));
   if (weekday < 0) return null;
   const currentDay = new Date(anchor + 'T00:00:00Z').getUTCDay();
   return shiftDay(anchor, (weekday + 7 - currentDay) % 7);
@@ -51,16 +125,22 @@ function calendarDay(text, anchor) {
 
 function finish(draft) {
   if (draft.day && draft.period && draft.hour !== null) {
+    let day = draft.day;
     let hour = draft.hour;
     if (draft.period === 'am') hour %= 12;
     if (draft.period === 'pm') hour = hour % 12 + 12;
-    const matches = instants(draft.day, hour, draft.minute);
+    if (draft.beforeHour) {
+      // A quarter to midnight belongs to the preceding local date.
+      if (hour === 0) day = shiftDay(day, -1);
+      hour = (hour + 23) % 24;
+    }
+    const matches = instants(day, hour, draft.minute);
     if (matches.length === 1) return { dueAt: matches[0], draft: null };
     // A repeated local hour needs an explicit choice. For a skipped hour,
     // offer the same minute in the adjacent valid hours.
     const alternatives = matches.length ? matches : [
-      ...instants(draft.day, hour - 1, draft.minute),
-      ...instants(draft.day, hour + 1, draft.minute),
+      ...instants(day, hour - 1, draft.minute),
+      ...instants(day, hour + 1, draft.minute),
     ];
     return { dueAt: null, draft: { ...draft, alternatives, repeated: matches.length > 1 } };
   }
@@ -75,10 +155,35 @@ function startDue(anchorIso) {
 }
 
 function enterDueTime(draft, text) {
-  if (!draft?.day || draft.alternatives || draft.hour !== null || typeof text !== 'string') return null;
-  const clock = normalize(text.trim()).match(/^([01]?\d|2[0-3]):([0-5]\d)$/);
-  if (!clock) return null;
-  return finish({ ...draft, hour: Number(clock[1]), minute: Number(clock[2]), period: '24h' });
+  if (!draft?.day || draft.alternatives || typeof text !== 'string') return null;
+  if (draft.hour !== null && !draft.nightBoundary) return null;
+  const normalized = normalize(text.trim());
+  const clock = normalized.match(/^([01]?\d|2[0-3]):([0-5]\d)$/u);
+  if (clock) {
+    const { beforeHour, nightBoundary, ...base } = draft;
+    return finish({ ...base, hour: Number(clock[1]), minute: Number(clock[2]), period: '24h' });
+  }
+  if (draft.nightBoundary) return null;
+  // Accept only a standalone time in a reply; don't treat other messages as a deadline.
+  const spoken = normalized.match(standaloneClock);
+  if (!spoken) return null;
+  const [, label, rawHour, fraction, qualifier] = spoken;
+  if (!label && !fraction && !qualifier && !draft.period) return null;
+  const hour = hourName(rawHour) ?? Number(rawHour);
+  if (hour > 23) return null;
+  const beforeHour = fraction?.startsWith('الا');
+  const minute = beforeHour ? 45 : fraction?.endsWith('ربع') ? 15 : fraction ? 30 : 0;
+  const nightBoundary = isNightBoundary(qualifier, hour);
+  const period = hour === 0 || hour > 12 ? '24h' : nightBoundary ? null : periodOf(qualifier) ?? draft.period;
+  return finish({ ...draft, hour, minute, period, ...(beforeHour ? { beforeHour } : {}),
+    ...(nightBoundary ? { nightBoundary: true } : {}) });
+}
+
+function findClock(text) {
+  // Read the whole clock token before validating it, so a typo cannot look
+  // like a day-only deadline or a valid substring of the time.
+  return text.match(labeledClock)
+    ?? text.match(/(?<!:)\b(\d{1,2}:[\d:]*)(?![\w:])/);
 }
 
 function parseDue(text, anchorIso) {
@@ -86,22 +191,36 @@ function parseDue(text, anchorIso) {
   if (!Number.isFinite(anchorTime)) return { dueAt: null, draft: null };
   const anchor = jerusalem.format(anchorTime).slice(0, 10);
   const normalized = normalize(text);
-  const day = calendarDay(normalized, anchor);
-  const clock = normalized.match(/الساع[ةه]\s*(\d{1,2})(?::(\d{2}))?(?![\d:])/) ||
-    normalized.match(/\b(\d{1,2}):(\d{2})\b/);
-  let period = null;
-  if (/صباح|فجرا/.test(normalized)) period = 'am';
-  else if (/مساء|عصرا|ظهرا|ليلا/.test(normalized)) period = 'pm';
-  if (!clock) {
-    if (period) return finish({ page: anchor, day, hour: null, minute: 0, period });
-    if (day) return finish({ page: anchor, day, hour: 23, minute: 59, period: '24h' });
+  const clauses = normalized.split(/(?<![\p{L}\p{M}\p{N}_])او(?![\p{L}\p{M}\p{N}_])/u);
+  const alternatives = clauses.length > 1
+    ? [...new Set(clauses.map(clause => calendarDay(clause, anchor)).filter(Boolean))].sort() : [];
+  const ambiguousDay = alternatives.length > 1;
+  const day = ambiguousDay ? null : calendarDay(normalized, anchor);
+  const page = ambiguousDay ? alternatives[0] : anchor;
+  const clockMatch = findClock(normalized);
+  if (ambiguousDay && (!clockMatch || clauses.filter(findClock).length > 1)) {
+    // Distinct dates may have distinct hours. Don't apply the first hour to
+    // whichever date the coordinator ultimately chooses.
+    return finish({ page, day: null, hour: null, minute: 0, period: null });
+  }
+  const clockText = clockMatch?.[1];
+  const clock = clockText?.match(/^(\d{1,2})(?::(\d{2}))?$/);
+  const hour = hourName(clockText) ?? Number(clock?.[1]);
+  const fraction = clockMatch?.[2];
+  const beforeHour = fraction?.startsWith('الا');
+  const minute = Number(clock?.[2] ?? (beforeHour ? 45 : fraction?.endsWith('ربع') ? 15 : fraction ? 30 : 0));
+  const conflictingMinutes = clock?.[2] != null && fraction != null;
+  const choice = clockMatch ? clockPeriod(normalized, clockMatch, hour)
+    : { period: morningPhrase.test(normalized) ? 'am' : eveningPhrase.test(normalized) ? 'pm' : null };
+  let { period } = choice;
+  if (!Number.isInteger(hour) || hour > 23 || minute > 59 || conflictingMinutes) {
+    if (period || (clockText && (day || ambiguousDay))) return finish({ page, day, hour: null, minute: 0, period });
+    if (day) return finish({ page, day, hour: 23, minute: 59, period: '24h' });
     return { dueAt: null, draft: null };
   }
-  const hour = Number(clock[1]);
-  const minute = Number(clock[2] || 0);
-  if (hour > 23 || minute > 59) return { dueAt: null, draft: null };
   if (hour === 0 || hour > 12) period = '24h';
-  return finish({ page: anchor, day, hour, minute, period });
+  return finish({ page, day, hour, minute, period, ...(beforeHour ? { beforeHour } : {}),
+    ...(choice.nightBoundary ? { nightBoundary: true } : {}) });
 }
 
 function duePrompt(draft) {
@@ -118,18 +237,30 @@ function duePrompt(draft) {
       const day = shiftDay(draft.page, i);
       return { label: day, value: day };
     });
-    options.push({ label: 'الأسبوع التالي', value: 'w' + shiftDay(draft.page, 7) });
+    options.push({ label: 'الأسبوع السابق', value: 'w' + shiftDay(draft.page, -7) },
+      { label: 'الأسبوع التالي', value: 'w' + shiftDay(draft.page, 7) });
     return { text: 'في أي يوم يحين الموعد؟', options };
+  }
+  if (draft.nightBoundary) {
+    const date = offset => shiftDay(draft.day, offset - (draft.beforeHour ? 1 : 0));
+    const time = (draft.beforeHour ? '23:' : '00:') + String(draft.minute).padStart(2, '0');
+    return {
+      text: 'أيّ منتصف ليل تقصد؟ اختر التاريخ والوقت، أو ردّ بوقت دقيق لليوم المحدّد.',
+      options: [
+        { label: 'بداية اليوم · ' + date(0) + ' ' + time, value: 'midStart' },
+        { label: 'نهاية اليوم · ' + date(1) + ' ' + time, value: 'midEnd' },
+      ],
+    };
   }
   if (draft.hour === null && draft.period) {
     const options = Array.from({ length: 12 }, (_, i) => {
       const hour = draft.period === 'pm' ? i + 12 : i;
       return { label: String(hour).padStart(2, '0') + ':00', value: 'h' + hour };
     });
-    return { text: 'في أي ساعة يحين الموعد؟ يمكنك الرد على البطاقة بوقت دقيق مثل 17:30.', options };
+    return { text: 'في أي ساعة يحين الموعد؟ ردّ بوقت دقيق مثل 17:30 أو ٥ ونص مساءً.', options };
   }
   return {
-    text: draft.hour === null ? 'اختر الفترة أو ردّ على البطاقة بوقت دقيق مثل 17:30.' : 'في أي فترة يحين الموعد؟',
+    text: draft.hour === null ? 'اختر الفترة أو ردّ على البطاقة بوقت دقيق مثل 17:30 أو ٥ ونص مساءً.' : 'في أي فترة يحين الموعد؟',
     options: [{ label: 'صباحًا', value: 'am' }, { label: 'مساءً', value: 'pm' }],
   };
 }
@@ -141,8 +272,19 @@ function clarifyDue(draft, value) {
   if (draft.alternatives) return { dueAt: draft.alternatives[Number(value.slice(3))], draft: null };
   if (value.startsWith('w')) return { dueAt: null, draft: { ...draft, page: value.slice(1) } };
   if (!draft.day) return finish({ ...draft, day: value });
+  if (draft.nightBoundary) {
+    const { nightBoundary, ...base } = draft;
+    return finish({ ...base, day: value === 'midEnd' ? shiftDay(base.day, 1) : base.day, period: 'am' });
+  }
   if (value.startsWith('h')) return finish({ ...draft, hour: Number(value.slice(1)), period: '24h' });
   return finish({ ...draft, period: value });
 }
 
-module.exports = { parseDue, duePrompt, clarifyDue, startDue, enterDueTime };
+function changeDueDay(draft) {
+  if (!draft?.day) return { dueAt: null, draft };
+  // Clock-change alternatives apply only to the old day, not the requested time.
+  const { day, alternatives, repeated, ...fields } = draft;
+  return { dueAt: null, draft: { ...fields, page: day, day: null } };
+}
+
+module.exports = { parseDue, duePrompt, clarifyDue, startDue, enterDueTime, changeDueDay, formatDeadline, readDueDraft };

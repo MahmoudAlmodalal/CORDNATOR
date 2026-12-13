@@ -12,6 +12,25 @@ test('Arabic notes, replies and ambiguous forwards stay distinguishable from req
   assert.equal(classify('يرجى تحضير كشف الحضور'), 'request');
 });
 
+test('the colloquial sent and not-yet-sent replies are distinct from the send request', () => {
+  assert.equal(classify('بعثت التقرير'), 'reply');
+  assert.equal(classify('ما بعثت التقرير'), 'reply');
+  assert.equal(classify('لسا ما بعثت التقرير'), 'reply');
+  assert.equal(classify('لسّى ما أرسلت التقرير'), 'reply');
+  assert.equal(classify('ابعث التقرير'), 'request');
+});
+
+test('upload requests, confirmations and colloquial negatives are distinct', () => {
+  assert.equal(classify('ارفع التقرير'), 'request');
+  assert.equal(classify('رَفعت الملف'), 'reply');
+  assert.equal(classify('لسّا ما رفعت التقرير'), 'reply');
+  assert.equal(classify('ما رفعتش التقرير'), 'reply');
+  assert.equal(classify('رفعتش التقرير بعد'), 'reply');
+  assert.equal(classify('رفعت التقرير؟'), 'reply');
+  assert.equal(classify('ملاحظة: رفعت جودة الشرح'), 'note');
+  assert.equal(classify('رفعنا الميزانية'), 'unknown');
+});
+
 function setup(t) {
   const db = new DatabaseSync(':memory:');
   t.after(() => db.close());

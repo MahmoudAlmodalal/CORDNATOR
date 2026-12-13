@@ -8,7 +8,7 @@ function analysisText(text) {
 }
 
 const politeRequest = /^(?:يرجى|الرجاء|برجاء|نرجو|من فضلك|لو سمحت)\s+/u;
-const requestAction = /^(?:[اإأ]رسال|[اإأ]رسل|ابعث|[إا]عداد|تحضير|تجهيز|تقديم|تسليم|زودني)\s+/u;
+const requestAction = /^(?:[اإأ]رسال|[اإأ]رسل|ابعث|[اإأ]رفع|[إا]عداد|تحضير|تجهيز|تقديم|تسليم|زودني)\s+/u;
 
 function classify(text) {
   const copy = analysisText(text);
@@ -16,7 +16,7 @@ function classify(text) {
   if (/^(?:ملاحظة|للعلم|للتذكير)(?:$|[\s:،])/u.test(copy)) return 'note';
   if (politeRequest.test(copy) || requestAction.test(copy) || /^(?:[اأ]نشر|نشر)\s+/u.test(copy)) return 'request';
   if (/[؟?]/u.test(copy) || /^(?:أي|اي|هل|متى|كيف|ماذا|شو|وين)\s/u.test(copy)) return 'reply';
-  if (/^(?:(?:ما|لم|لسه ما)\s+)?(?:تم|يتم|[أا]رسلت|[أا]نجزت|سلمت)(?:\s|$|[.!،])/u.test(copy)) return 'reply';
+  if (/^(?:(?:ما|لم|(?:لسه|لسا|لسى) ما)\s+)?(?:تم|يتم|[أا]رسلت|بعثت|رفعتش?|[أا]نجزت|سلمت)(?:\s|$|[.!،])/u.test(copy)) return 'reply';
   return 'unknown';
 }
 

@@ -1,0 +1,50 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { spawnSync } = require('node:child_process');
+const { mkdtempSync, readFileSync, readdirSync, rmSync } = require('node:fs');
+const { tmpdir } = require('node:os');
+const { join, resolve } = require('node:path');
+const ExcelJS = require('exceljs');
+
+test('the offline demo produces a before-and-after transcript and real synthetic exports', async t => {
+  const work = mkdtempSync(join(tmpdir(), 'cordnator-demo-test-'));
+  t.after(() => rmSync(work, { recursive: true, force: true }));
+  const output = join(work, 'example');
+  const run = () => spawnSync(process.execPath, [resolve(__dirname, '../scripts/demo-local.js'), output], {
+    cwd: work, env: {}, encoding: 'utf8',
+  });
+  const result = run();
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(readdirSync(output).sort(), ['أرشيف الرسائل.xlsx', 'اقرأني.txt', 'متابعة التكليفات.xlsx'].sort());
+  const transcript = readFileSync(join(output, 'اقرأني.txt'), 'utf8');
+  const [before, after] = transcript.split('بعد التأكيد (17:05)');
+  assert.match(before, /بيانات تجريبية فقط/u);
+  assert.match(before, /الردود بانتظار تأكيد الربط: 1/u);
+  assert.match(before, /بانتظار الرد/u);
+  assert.match(after, /آخر ردّ مؤكّد: تم الإرسال/u);
+  assert.match(after, /لا توجد تكليفات مفتوحة/u);
+  assert.match(after, /17:31: لم يصدر تذكير/u);
+
+  async function sheet(name) {
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.readFile(join(output, name + '.xlsx'));
+    const first = workbook.getWorksheet(name);
+    assert.ok(first);
+    return first;
+  }
+  const archive = await sheet('أرشيف الرسائل');
+  assert.equal(archive.rowCount, 3, 'the replay did not archive a second copy of the reply');
+  assert.equal(archive.getCell('B3').value, 'تم الإرسال');
+  assert.equal(archive.getCell('G3').value, 'مؤكد');
+  assert.equal(archive.getCell('H3').value, 1);
+  const tracker = await sheet('متابعة التكليفات');
+  assert.equal(tracker.rowCount, 2);
+  assert.equal(tracker.getCell('A2').value, 1);
+  assert.equal(tracker.getCell('D2').value, '2026-12-13 17:30:00');
+  assert.equal(tracker.getCell('E2').value, 'أبلغ بالإنجاز');
+  assert.equal(tracker.getCell('F2').value, 'تم الإرسال');
+  assert.equal(run().status, 1, 'an existing output directory must not be overwritten');
+  assert.equal(readFileSync(join(output, 'اقرأني.txt'), 'utf8'), transcript);
+});

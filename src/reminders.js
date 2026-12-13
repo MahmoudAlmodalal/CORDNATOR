@@ -1,21 +1,35 @@
 'use strict';
+const { formatDeadline } = require('./dates');
+const { isRateLimit } = require('./provider-errors');
+const { dueRemindersSql, dueReminderCountSql } = require('./reminder-query');
+
+function clip(text, limit) {
+  return text.length <= limit ? text : text.slice(0, limit - 1).replace(/[\uD800-\uDBFF]$/u, '') + '…';
+}
+
+function dueReminderCount(db, now) {
+  return db.prepare(dueReminderCountSql).get(now.getTime() / 1000).total;
+}
 
 async function sendReminders(db, now, send) {
-  const due = db.prepare(`
-    SELECT t.id, t.title, t.due_at, r.name AS trainer
-    FROM tasks t JOIN trainers r ON r.id = t.trainer_id
-    WHERE t.status IN ('waiting', 'following')
-      AND t.due_at <= ? AND t.last_reminder_for IS NOT t.due_at
-    ORDER BY t.due_at, t.id
-  `).all(now.toISOString());
+  const due = db.prepare(dueRemindersSql).all(now.getTime() / 1000);
   const markSent = db.prepare('UPDATE tasks SET last_reminder_for = ? WHERE id = ? AND due_at = ?');
   const failures = [];
   for (const task of due) {
     try {
-      const text = `حان موعد تكليف ${task.trainer} (#${task.id})\n${task.title}`;
-      await send(text.length > 4096 ? text.slice(0, 4095).replace(/[\uD800-\uDBFF]$/u, '') + '…' : text);
+      const dueAt = Math.round(task.due_instant * 1000);
+      // Seconds of jitter are normal for the once-per-minute schedule.
+      const headline = now.getTime() - dueAt >= 60_000 ? 'فات موعد' : 'حان موعد';
+      const trainer = clip(task.trainer.replace(/\s+/gu, ' ').trim() || 'غير محدد', 250);
+      const deadline = `\nالموعد: ${formatDeadline(dueAt)} بتوقيت القدس`;
+      const header = `${headline} تكليف ${trainer} (#${task.id})${deadline}\n`;
+      // Reserve the task number and deadline before truncating free-text fields.
+      const message = header + clip(task.title, 4096 - header.length);
+      if (task.card_id == null) await send(message);
+      else await send(message, task.card_id);
     } catch (error) {
       failures.push(error);
+      if (isRateLimit(error)) break;
       continue;
     }
     markSent.run(task.due_at, task.id, task.due_at);
@@ -23,4 +37,4 @@ async function sendReminders(db, now, send) {
   if (failures.length) throw new AggregateError(failures, 'تعذّر إرسال بعض التذكيرات');
 }
 
-module.exports = { sendReminders };
+module.exports = { sendReminders, dueReminderCount };

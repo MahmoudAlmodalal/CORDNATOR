@@ -19,12 +19,17 @@ test('only the coordinator in the configured private chat may send messages or p
     [123, group, false],
     [123, { id: 123, type: 'group' }, false],
   ]) {
-    assert.equal(authorized({ message: { from: { id: from }, chat } }, config), allowed);
-    const callback_query = { from: { id: from }, message: { from: { id: 999 }, chat } };
+    assert.equal(authorized({ message: { from: { id: from }, chat, message_id: 10 } }, config), allowed);
+    const callback_query = { from: { id: from }, message: { from: { id: 999 }, chat, message_id: 10 } };
     assert.equal(authorized({ callback_query }, config), allowed);
   }
   assert.equal(authorized({ callback_query: { from: { id: 123 } } }, config), false);
   assert.equal(authorized({ message: { chat: { type: 'private' } } }, {}), false);
+  for (const message_id of [0, -1, 1.5, undefined]) {
+    const message = { from: { id: 123 }, chat: privateChat, message_id };
+    assert.equal(authorized({ message }, config), false);
+    assert.equal(authorized({ callback_query: { from: { id: 123 }, message } }, config), false);
+  }
 });
 
 test('forwarded notes retain verbatim captions, text and both timestamps after a restart', (t) => {
@@ -55,4 +60,5 @@ test('forwarded notes retain verbatim captions, text and both timestamps after a
   assert.equal(second.original_at, null);
   assert.equal(archive(db, { ...text, message_id: 14, forward_origin: undefined }), undefined);
   assert.equal(archive(db, { ...text, message_id: 15, text: undefined }), undefined);
+  assert.equal(archive(db, { ...text, message_id: 0 }), undefined);
 });

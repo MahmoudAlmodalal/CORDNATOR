@@ -95,6 +95,8 @@
     "executionOrder": "v1",
     "timezone": "Asia/Jerusalem",
     "saveDataSuccessExecution": "none",
-    "saveDataErrorExecution": "none"
+    "saveDataErrorExecution": "none",
+    "saveManualExecutions": false,
+    "saveExecutionProgress": false
   }
 }

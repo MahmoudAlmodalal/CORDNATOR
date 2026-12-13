@@ -42,3 +42,36 @@ test('whole archive keeps original content and pending records on successive exp
     assert.ok(reply.includes(value), value);
   }
 });
+
+test('a malformed historical date does not block the remaining archive export', async t => {
+  const db = openDb();
+  t.after(() => db.close());
+  db.exec(`INSERT INTO messages(id,message_key,received_at,original_at,original_text) VALUES
+    (1,'1:1','2026-01-01T10:00:00Z','invalid-fixture-date','نص يبقى في الأرشيف'),
+    (2,'1:2','2026-01-01T11:00:00Z','2026-01-01T10:30:00Z','سجل آخر');`);
+  const book = new ExcelJS.Workbook();
+  await book.xlsx.load(await archiveWorkbook(db));
+  const sheet = book.getWorksheet('أرشيف الرسائل');
+  assert.equal(sheet.getCell(2, 2).value, 'نص يبقى في الأرشيف');
+  assert.equal(sheet.getCell(2, 4).value, null);
+  assert.equal(sheet.getCell(3, 4).value, '2026-01-01 12:30:00');
+});
+
+test('archive ordering uses actual forwarding time and keeps unreadable dates blank', async t => {
+  const db = openDb();
+  t.after(() => db.close());
+  db.exec(`INSERT INTO messages(id,message_key,received_at,original_at,original_text) VALUES
+    (1,'1:1','2026-01-01T20:00:00-04:00',NULL,'وصل لاحقًا'),
+    (2,'1:2','2026-01-02T00:30:00+02:00','2026-02-30T13:00:00Z','وصل أولًا'),
+    (3,'1:3','2026-01-01T22:30:00Z',NULL,'نفس وقت التحويل'),
+    (4,'1:4','2026-02-30T12:00:00Z',NULL,'لا يُسقط من الأرشيف');`);
+  const book = new ExcelJS.Workbook();
+  await book.xlsx.load(await archiveWorkbook(db));
+  const sheet = book.getWorksheet('أرشيف الرسائل');
+  assert.deepEqual([2, 3, 4, 5].map(row => sheet.getCell(row, 1).value), ['1:2', '1:3', '1:1', '1:4']);
+  assert.deepEqual([2, 3, 4, 5].map(row => sheet.getCell(row, 3).value), [
+    '2026-01-02 00:30:00', '2026-01-02 00:30:00', '2026-01-02 02:00:00', null,
+  ]);
+  assert.equal(sheet.getCell(2, 4).value, null);
+  assert.equal(sheet.getCell(5, 2).value, 'لا يُسقط من الأرشيف');
+});

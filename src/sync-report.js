@@ -1,0 +1,186 @@
+'use strict';
+
+const { formatDeadline } = require('./dates');
+const { sheetTargets, sheetSyncStatus, sheetRetryAt, UnsupportedSubjectRoutingError } = require('./trainer-sheets');
+const { exportStatus } = require('./exports');
+const { sendCommandReply } = require('./command-reply');
+const { telegramRetryAt } = require('./telegram-delivery');
+const { dueReminderCount } = require('./reminders');
+const { summaryDeliveryStatus } = require('./summary');
+const { lastScheduledCheck, scheduledExecutionStart, scheduledResult } = require('./schedule-status');
+const { readDirectory } = require('./db');
+const { parseTrainerScope, trainersMatchingAlias } = require('./trainers');
+
+function parseSyncRequest(message) {
+  if (!Number.isSafeInteger(message?.message_id) || message.forward_origin || typeof message.text !== 'string') return null;
+  const input = message.text.trim();
+  if (input === '/sync') return { month: '' };
+  const argument = input.match(/^\/sync\s+([\s\S]+)$/u)?.[1];
+  if (argument == null) return null;
+  const scope = parseTrainerScope(argument);
+  if (scope) return { month: '', ...scope };
+  const [, monthPart, filter] = argument.match(/^(\S+)(?:\s+([\s\S]+))?$/u) ?? [];
+  const month = monthPart?.replace(/[٠-٩۰-۹]/gu, digit => String(digit.charCodeAt(0) & 15));
+  const scoped = filter == null ? null : parseTrainerScope(filter);
+  return /^\d{4}-(?:0[1-9]|1[0-2])$/u.test(month) && (filter == null || scoped)
+    ? { month, ...scoped } : { month: null };
+}
+
+function describeIssue(issue) {
+  const week = [1, 2, 3, 4].includes(issue.week) ? `، تبويب «الأسبوع ${issue.week}»` : '';
+  const cell = typeof issue.cell === 'string' && /^[ABE][1-9]\d{0,6}$/u.test(issue.cell) ? ` في ${issue.cell}` : '';
+  const other = typeof issue.otherCell === 'string' && /^B[1-9]\d{0,6}$/u.test(issue.otherCell) ? ` و${issue.otherCell}` : '';
+  const status = Number.isInteger(issue.status) && issue.status >= 400 && issue.status <= 599 ? ` (HTTP ${issue.status})` : '';
+  switch (issue.code) {
+    case 'missing_formula': return `صيغة مفقودة${cell}${week}`;
+    case 'duplicate_criterion': return `معيار مكرّر${cell}${week}`;
+    case 'criteria_count': return `تحقّق من وجود المعايير التسعة في العمود A${week}`;
+    case 'duplicate_sheet_tab': return `أكثر من تبويب يطابق ${week ? `«الأسبوع ${issue.week}»` : 'خطة المهام'}؛ أعد تسمية التبويب الزائد إن كان نسخة أرشيفية`;
+    case 'kpi_period': return `راجع اسم تبويب التقييم والفترة في B5 بصيغة «الشهر - السنة»${week}`;
+    case 'plan_header': return 'راجع اسم تبويب الخطة واسم المدرب في B2';
+    case 'plan_sections': return 'راجع ترتيب أقسام الأسابيع الأربعة وعناوينها في الخطة';
+    case 'plan_row_duplicate': return `نفس التكليف مرتبط بصفّين في خطة المهام${cell}${other}؛ راجع ملاحظات الربط`;
+    case 'plan_row_mixed': return `أكثر من تكليف مرتبط بصف واحد في خطة المهام${cell}؛ راجع ملاحظات الربط`;
+    case 'record_date': return Number.isSafeInteger(issue.taskId) && issue.taskId > 0
+      ? `تاريخ غير صالح للتكليف #${issue.taskId}؛ راجع البطاقة عبر /task ${issue.taskId}`
+      : 'تاريخ غير صالح في ملاحظة تقييم؛ راجع أرشيف المدرب';
+    case 'status_unreadable': return 'حالة المزامنة المحفوظة غير قابلة للقراءة؛ سيُعاد التحقق في الجدولة';
+    case 'access': return `راجع اعتماد Google وصلاحية تعديل الملف${status}`;
+    case 'not_found': return `راجع معرّف ملف Google Sheets وصلاحية الوصول إليه${status}`;
+    case 'write_unconfirmed': return 'لم يصل تأكيد الكتابة؛ سيُعاد التحقّق من الملف قبل تكرارها';
+    case 'rate_limit': return `بلغت المزامنة حدّ الطلبات، وستُعاد المحاولة ضمن الجدولة${status}`;
+    default: return issue.status === 503 ? `الملف غير متاح مؤقّتًا${status}`
+      : `تعذّرت المزامنة${status}. راجع الاتصال إن استمر العطل`;
+  }
+}
+
+function oneDriveStatusText(db, asOf) {
+  const { pending, archiveUploaded, lastSuccess, lastSuccessUnreadable, issue, retryAt } = exportStatus(db, asOf);
+  const lines = ['OneDrive (بتوقيت القدس)', lastSuccess != null
+    ? `آخر رفع مؤكّد للملفّين: ${formatDeadline(lastSuccess)}`
+    : lastSuccessUnreadable ? 'وقت آخر رفع محفوظ غير صالح؛ سيظهر الوقت بعد رفع ناجح.' : 'لا يوجد رفع مؤكّد للملفّين بعد'];
+  if (pending) lines.push(archiveUploaded
+    ? 'رُفع الأرشيف؛ ملف المتابعة بانتظار الرفع.' : 'ملفّا الأرشيف والمتابعة بانتظار الرفع.');
+  if (issue) {
+    const file = issue.file === 'tracking' ? 'ملف المتابعة' : 'ملف الأرشيف';
+    const { status } = issue;
+    const code = status ? ` (HTTP ${status})` : '';
+    let detail = 'تعذّر الرفع. راجع الاتصال إذا استمر العطل';
+    if (issue.unconfirmed) detail = 'لم يصل تأكيد الرفع؛ بقي الملف بانتظار المحاولة التالية';
+    if (status === 401 || status === 403) detail = 'راجع صلاحية حساب Microsoft للكتابة في مجلد «متابعة المدربين»';
+    if (status === 404) detail = 'تحقّق من وجود مجلد «متابعة المدربين» في OneDrive للحساب المتصل';
+    if (status === 429) detail = 'بلغ الرفع حدّ الطلبات، وستُعاد المحاولة ضمن الجدولة';
+    if (status === 503) detail = 'OneDrive غير متاح مؤقّتًا، وستُعاد المحاولة بعد المهلة';
+    lines.push(`${file}: ${detail}${code}.`);
+  }
+  if (retryAt) lines.push(`الرفع مؤجّل حتى نحو ${formatDeadline(Math.ceil(retryAt / 60_000) * 60_000)}.`);
+  return lines.join('\n');
+}
+
+function telegramStatusText(db, asOf) {
+  const cards = db.prepare('SELECT count(*) AS total FROM messages WHERE pending_view IS NOT NULL').get().total;
+  const reminders = dueReminderCount(db, new Date(asOf));
+  const retryAt = telegramRetryAt(db, asOf);
+  const summary = summaryDeliveryStatus(db, asOf);
+  if (!cards && !reminders && !retryAt && !summary) return '';
+  const lines = ['Telegram (بتوقيت القدس)', `بطاقات بانتظار الإرسال: ${cards} · تذكيرات مستحقة لم تُرسل: ${reminders}`];
+  if (retryAt) lines.push(`الإرسال التلقائي مؤجّل حتى نحو ${formatDeadline(Math.ceil(retryAt / 60_000) * 60_000)}.`);
+  if (summary?.kind === 'unreadable') lines.push('تعذّر تأكيد إرسال ملخّص اليوم؛ استخدم /pending لعرض التكليفات المفتوحة.');
+  else if (summary?.kind === 'not_recorded') lines.push('لم يُسجّل إرسال ملخّص اليوم بعد. استخدم /pending لعرض التكليفات المفتوحة.');
+  else if (summary?.kind === 'pending') lines.push(
+    `ملخّص اليوم: الرسائل المؤكّد إرسالها ${summary.confirmed} من أصل ${summary.total}. استخدم /pending لعرض التكليفات المفتوحة.`);
+  return lines.join('\n');
+}
+
+function scheduleStatusText(db, asOf) {
+  const last = lastScheduledCheck(db, asOf);
+  const lines = ['الفحص الدوري (بتوقيت القدس)'];
+  if (last == null) lines.push('لم يُسجّل فحص مجدول بعد.');
+  else {
+    const began = scheduledExecutionStart(db, last, asOf);
+    const actual = formatDeadline(began);
+    const trigger = formatDeadline(last);
+    lines.push(`آخر فحص مجدول بدأ: ${actual}`);
+    if (trigger !== actual) lines.push(`موعد التفعيل المجدول: ${trigger}`);
+    const result = scheduledResult(db, last, began, asOf);
+    if (result?.outcome === 'ok') lines.push('انتهى الفحص دون أخطاء مسجّلة؛ راجع حالة كل خدمة في التقرير.');
+    else if (result?.outcome === 'failed') lines.push('انتهى الفحص مع مشكلة؛ راجع حالة الخدمات وإعدادات n8n.');
+    else lines.push('لم تُسجّل نتيجة لهذا الفحص.');
+    if (result?.endedAt != null) lines.push(`وقت انتهاء الفحص: ${formatDeadline(result.endedAt)}`);
+    if (asOf - began > 5 * 60_000) lines.push('تأخّر الفحص المجدول لأكثر من ٥ دقائق؛ راجع الجدولة في n8n.');
+  }
+  return lines.join('\n');
+}
+
+const trainerName = name => name.replace(/\s+/gu, ' ').trim().slice(0, 160).replace(/[\uD800-\uDBFF]$/u, '');
+
+function protectedScoreText(protectedScores) {
+  if (!protectedScores?.length) return '';
+  const cells = protectedScores.slice(0, 3).map(({ week, cell }) => `${cell} (الأسبوع ${week})`).join('، ');
+  const more = protectedScores.length > 3 ? `، و${protectedScores.length - 3} أخرى` : '';
+  return `؛ أُبقيت درجات يدوية عند آخر فحص: ${cells}${more}`;
+}
+
+function buildReport(db, trainers, { month, alias, localId }, asOf) {
+  if (month === null) return 'اكتب الشهر بصيغة السنة-الشهر مثل /sync 2026-01، أو اختر مدرّبًا مثل /sync #أحمد. استخدم /sync لعرض الكل.';
+  const status = [oneDriveStatusText(db, asOf), telegramStatusText(db, asOf), scheduleStatusText(db, asOf)]
+    .filter(Boolean).join('\n\n');
+  let directory;
+  try { directory = readDirectory(trainers); } catch {
+    return `${status}\n\nتعذّر قراءة دليل المدربين أو أن بياناته غير صالحة. افحص ملف trainers.json قبل استئناف المعالجة.`;
+  }
+  let targets;
+  try { targets = sheetTargets(trainers); } catch (error) {
+    if (error instanceof UnsupportedSubjectRoutingError) {
+      return `${status}\n\nيدعم CORDNATOR حاليًا ملفًا واحدًا لكل مدرّب وشهر في Google Sheets، ولا يختار الملف حسب المادة. إذا كانت الملفات منفصلة حسب المادة، اترك الشهر دون ربط لتجنب الكتابة في ملف غير مقصود.`;
+    }
+    return `${status}\n\nإعدادات ربط Google Sheets غير صالحة. راجع دليل المدربين.`;
+  }
+  let trainer;
+  if (alias || localId) {
+    const matches = alias ? trainersMatchingAlias([...directory.values()], alias) : [directory.get(localId)].filter(Boolean);
+    if (!matches.length) return `${status}\n\nلم أجد مدرّبًا مطابقًا في الإعدادات. جرّب وسمه أو معرّفه المحلي.`;
+    if (matches.length > 1) {
+      const choices = matches.slice(0, 12).map(match => `${trainerName(match.name)}: /sync${month ? ` ${month}` : ''} id ${match.id}`);
+      if (matches.length > choices.length) choices.push('استخدم الاسم الكامل لتضييق البحث.');
+      return `${status}\n\nوجدت أكثر من مدرّب. اختر بالمعرّف المحلي:\n${choices.join('\n')}`;
+    }
+    trainer = matches[0];
+    targets = targets.filter(target => target.trainer.id === trainer.id);
+  }
+  if (!targets.length && !trainer) return `${status}\n\nلا توجد ملفات Google Sheets مرتبطة.`;
+  if (month) targets = targets.filter(target => target.month === month);
+  if (!targets.length) return `${status}\n\nلا توجد ملفات Google Sheets مرتبطة${month ? ` لشهر ${month}` : ''}${trainer ? ` للمدرّب ${trainerName(trainer.name)}` : ''}.`;
+  const states = targets.map(target => ({ ...target, state: sheetSyncStatus(db, target.spreadsheetId, asOf) }));
+  const failures = states.filter(({ state }) => !!state.issue).length;
+  states.sort((a, b) => Number(!!b.state.issue) - Number(!!a.state.issue) ||
+    Number(!!b.state.protectedScores?.length) - Number(!!a.state.protectedScores?.length) || b.month.localeCompare(a.month));
+  const period = (month ? ` · ${month}` : '') + (trainer ? ` · ${trainerName(trainer.name)}` : '');
+  const retryAt = sheetRetryAt(db, asOf);
+  let text = `${status}\n\nآخر حالة مسجّلة لمزامنة Google Sheets (بتوقيت القدس)${period}\nالملفات: ${states.length} · بها مشكلة: ${failures}`;
+  if (retryAt) text += `\nمزامنة Google Sheets مؤجّلة حتى نحو ${formatDeadline(Math.ceil(retryAt / 60_000) * 60_000)}.`;
+  for (const [index, { trainer: targetTrainer, month: fileMonth, state, spreadsheetId }] of states.entries()) {
+    const name = trainerName(targetTrainer.name);
+    const success = Date.parse(state.lastSuccess);
+    const result = Number.isFinite(success) ? `آخر نجاح مؤكّد: ${formatDeadline(success)}` : 'لا يوجد نجاح مؤكّد بعد';
+    const issue = state.issue ? `${describeIssue(state.issue)}. ` : '';
+    const fileRetryAt = sheetRetryAt(db, asOf, spreadsheetId);
+    const retry = fileRetryAt != null && fileRetryAt > (retryAt ?? 0)
+      ? `؛ مؤجّل حتى نحو ${formatDeadline(Math.ceil(fileRetryAt / 60_000) * 60_000)}` : '';
+    const line = `\n• ${name} · ${fileMonth}: ${issue}${result}${retry}${protectedScoreText(state.protectedScores)}`;
+    if (text.length + line.length > 3980) {
+      const hint = trainer ? ` أضف الشهر، مثل /sync 2026-01 id ${trainer.id}، لتضييق العرض.`
+        : ` أضف وسم المدرّب، مثل /sync ${month || '2026-01'} #أحمد.`;
+      return `${text}\nو${states.length - index} ملفات أخرى.${hint}`;
+    }
+    text += line;
+  }
+  return text;
+}
+
+function sendSyncReport(db, trainers, message, request, send, clock = Date.now) {
+  const key = `sync_report:${message.chat.id}:${message.message_id}`;
+  return sendCommandReply(db, key, send, () => buildReport(db, trainers, request, clock()));
+}
+
+module.exports = { parseSyncRequest, sendSyncReport };

@@ -1,3 +1,5 @@
+const { awaitingReview, excludedFromReview } = require('./replies');
+
 function identify(db, message, config) {
   const origin = message.origin_user_id;
   if (!origin || String(origin) === String(config.coordinatorId)) return null;
@@ -11,16 +13,35 @@ function aliasKey(value) {
     .replace(/[أإآٱ]/gu, 'ا').replace(/[_\s]+/gu, ' ').trim().toLowerCase();
 }
 
-function trainerChoices(db, alias) {
-  const rows = db.prepare('SELECT id, name, alias, telegram_id FROM trainers WHERE active=1 ORDER BY name, id').all();
+function parseTrainerScope(argument) {
+  if (/^#\S/u.test(argument)) return { alias: argument };
+  const localId = argument.match(/^id\s+([\w-]{1,24})$/iu)?.[1];
+  return localId ? { localId } : null;
+}
+
+function trainersMatchingAlias(rows, alias) {
   if (alias == null) return rows;
   const key = aliasKey(alias);
   if (!key) return [];
   return rows.filter(row => key === aliasKey(row.alias) || key === aliasKey(row.name));
 }
 
+function trainerChoices(db, alias, { includeInactiveWithOpenTasks = false, includeInactiveWithReplyState = null } = {}) {
+  const openHistory = includeInactiveWithOpenTasks ? `OR EXISTS (
+    SELECT 1 FROM tasks WHERE trainer_id= trainers.id AND status IN ('waiting','following')
+  )` : '';
+  const replyFilter = includeInactiveWithReplyState === 'review' ? awaitingReview()
+    : includeInactiveWithReplyState === 'excluded' ? excludedFromReview() : null;
+  const replyHistory = replyFilter ? `OR EXISTS (
+    SELECT 1 FROM messages m WHERE m.trainer_id=trainers.id AND ${replyFilter}
+  )` : '';
+  const rows = db.prepare(`SELECT id, name, alias, telegram_id, active FROM trainers
+    WHERE active=1 ${openHistory} ${replyHistory} ORDER BY name, id`).all();
+  return trainersMatchingAlias(rows, alias);
+}
+
 function trainerLabel(db, id) {
   return db.prepare('SELECT name FROM trainers WHERE id = ?').get(id ?? null)?.name ?? 'غير محدد';
 }
 
-module.exports = { identify, trainerChoices, trainerLabel };
+module.exports = { identify, trainerChoices, trainerLabel, parseTrainerScope, trainersMatchingAlias };

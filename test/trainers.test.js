@@ -35,6 +35,16 @@ test('editing the directory transfers identities and keeps retired trainer names
   assert.equal(trainerLabel(db, 'a1'), 'أحمد حسن');
 });
 
+test('two existing trainers can swap valid Telegram identities in one directory replacement', t => {
+  const db = directory(t);
+  const config = { coordinatorId: 90 };
+  loadTrainers(db, [{ id: 'a1', name: 'أحمد حسن', telegram_id: '42' },
+    { id: 'c1', name: 'المنسّق', telegram_id: 1450 }]);
+  assert.equal(identify(db, { origin_user_id: '1450' }, config), 'c1');
+  assert.equal(identify(db, { origin_user_id: '42' }, config), 'a1');
+  assert.equal(trainerLabel(db, 'a2'), 'أحمد علي');
+});
+
 test('invalid directory replacements leave the previous trainers available', t => {
   const db = directory(t);
   const trainer = { id: 'new', name: 'سامي', telegram_id: '80' };
@@ -58,12 +68,16 @@ test('opening an older directory keeps trainer history and upgrades card storage
   const old = openDb(path);
   old.exec(`ALTER TABLE trainers DROP COLUMN active;
     ALTER TABLE messages DROP COLUMN card_view;
-    INSERT INTO trainers(id,name) VALUES('old','خالد');`);
+    ALTER TABLE tasks DROP COLUMN due_cleared;
+    INSERT INTO trainers(id,name) VALUES('old','خالد');
+    INSERT INTO tasks(id,trainer_id,title,due_at) VALUES(1,'old','تقرير الحضور','2025-01-07T15:00:00.000Z');`);
   old.close();
   const db = openDb(path);
   try {
     assert.equal(trainerChoices(db)[0].name, 'خالد');
     assert.deepEqual(db.prepare('SELECT card_view FROM messages').all(), []);
+    assert.deepEqual({ ...db.prepare('SELECT due_at,due_cleared FROM tasks WHERE id=1').get() },
+      { due_at: '2025-01-07T15:00:00.000Z', due_cleared: 0 });
     loadTrainers(db, []);
     assert.equal(trainerLabel(db, 'old'), 'خالد');
   } finally {

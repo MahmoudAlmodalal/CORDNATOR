@@ -35,3 +35,50 @@ test('a lost connection leaves delivery retryable without sending a replacement'
   await assert.rejects(api.card(83, { text: 'ملاحظة' }), /connection failed/);
   assert.equal(requests.length, 1);
 });
+
+test('an optional reminder reply still allows delivery when the original card is missing', async () => {
+  const { requests, api } = telegram(() => ({ statusCode: 200, body: { ok: true, result: { message_id: 91 } } }));
+  await api.send('تذكير', 83);
+  await api.send('الملخص اليومي');
+  assert.deepEqual(requests.map(request => request.body), [
+    { chat_id: '123', text: 'تذكير', reply_parameters: { message_id: 83, allow_sending_without_reply: true } },
+    { chat_id: '123', text: 'الملخص اليومي' },
+  ]);
+});
+
+test('a send response without a usable message ID is not treated as delivery', async () => {
+  for (const result of [undefined, {}, { message_id: 0 }, { message_id: '91' }, { message_id: -2 }]) {
+    const { requests, api } = telegram(() => ({ statusCode: 200, body: { ok: true, result, diagnostic: 'private fixture' } }));
+    const error = /Telegram sendMessage: missing or invalid message ID/u;
+    await assert.rejects(api.send('تذكير'), error);
+    await assert.rejects(api.card(null, { text: 'بطاقة' }), error);
+    assert.equal(requests.length, 2);
+  }
+});
+
+test('card recovery understands Telegram errors wrapped in another HTTP status or represented as strings', async () => {
+  for (const response of [
+    { statusCode: '400', body: { ok: false, description: 'Bad Request: message to edit not found' } },
+    { statusCode: 200, body: { ok: false, error_code: '400', description: 'Bad Request: message to edit not found' } },
+  ]) {
+    const { api, requests } = telegram(n => n === 1 ? response
+      : { statusCode: 200, body: { ok: true, result: { message_id: 91 } } });
+    assert.equal(await api.card(83, { text: 'بطاقة' }), 91);
+    assert.deepEqual(requests.map(r => r.url.split('/').pop()), ['editMessageText', 'sendMessage']);
+  }
+  const { api, requests } = telegram(() => ({ statusCode: 200,
+    body: { ok: false, error_code: 400, description: 'Bad Request: message is not modified' } }));
+  assert.equal(await api.card(83, { text: 'بطاقة' }), 83);
+  assert.equal(requests.length, 1);
+});
+
+test('a wrapped Telegram error preserves a safe status and rate-limit delay without raw provider text', async () => {
+  const limited = telegram(() => ({ statusCode: 200, body: { ok: false, error_code: '429', parameters: { retry_after: 120 } } }));
+  await assert.rejects(limited.api.send('تذكير'), error => error.status === 429 && error.retryAfterSeconds === 120);
+  const rejected = telegram(() => ({ statusCode: 200, body: { ok: false, error_code: 403, description: 'private fixture' } }));
+  await assert.rejects(rejected.api.send('تذكير'), error => {
+    assert.equal(error.message, 'Telegram sendMessage: HTTP 403');
+    assert.doesNotMatch(error.stack, /private fixture/u);
+    return true;
+  });
+});
