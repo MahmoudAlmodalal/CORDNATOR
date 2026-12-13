@@ -346,12 +346,14 @@ test('confirming a conditional completion reply leaves the task open', async t =
   const status = () => db.prepare('SELECT status FROM tasks WHERE id=1').get().status;
   await forward(1, 'ارفع تقرير الحضور', 42);
   const replies = ['إذا رفعت التقرير بخبرك', 'تمام، لو تم إرسال التقرير بخبرك',
+    'إذا كنت رفعت التقرير خبرني', 'لو أنت كنت قد بعثت الملف ابعثلي الرابط',
+    'في حال كان قد تم إرسال التقرير خلّيني أعرف',
     'رفعت التقرير، إذا بدك نسخة ثانية خبرني'];
   for (const [index, text] of replies.entries()) {
     const id = index + 2;
     await forward(id, text, 42);
     const saved = db.prepare('SELECT type, original_text, outcome FROM messages WHERE id=?').get(id);
-    const done = index === 2;
+    const done = index === replies.length - 1;
     assert.equal(saved.type, 'reply', text);
     assert.equal(saved.original_text, text);
     assert.equal(saved.outcome, done ? 'done' : 'followup', text);

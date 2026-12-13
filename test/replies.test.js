@@ -71,10 +71,13 @@ test('confirming an unpunctuated status question does not close the task', t => 
 
 test('a manually linked conditional statement is still not a completion', t => {
   const { db, incoming } = fixture(t);
-  const reply = incoming(2, 'في حال سلّمت التقرير بخبرك');
-  assert.equal(prepareReply(db, reply).outcome, 'followup');
-  assert.equal(confirmReply(db, reply.id, 1).outcome, 'followup');
-  assert.equal(candidates(db, 'a')[0].status, 'following');
+  for (const [i, text] of ['في حال سلّمت التقرير بخبرك', 'لو كنت قد بعثت التقرير خبرني'].entries()) {
+    const reply = incoming(i + 2, text);
+    assert.equal(prepareReply(db, reply).outcome, 'followup');
+    assert.equal(confirmReply(db, reply.id, 1).outcome, 'followup');
+    assert.equal(candidates(db, 'a')[0].status, 'following');
+  }
+  assert.equal(classify('لو كنت بحاجة للملف خبرني'), 'unknown');
 });
 
 test('uncertain Arabic completion reports stay in follow-up even after the coordinator links them', t => {
