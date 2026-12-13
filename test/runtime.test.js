@@ -284,6 +284,43 @@ test('/sync shows an incomplete daily summary without sending or exposing its pa
   assert.doesNotMatch(reports[1], /ملخّص اليوم/u);
 });
 
+test('/sync reports a partially delivered summary after midnight without replaying old pages', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'trainer-expired-summary-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const filename = join(dir, 'tracker.sqlite');
+  let wall = Date.parse('2026-12-31T22:01:00Z'); // January 1 in Jerusalem.
+  const old = JSON.stringify({ date: '2026-12-31', pages: ['synthetic old page 1', 'synthetic old page 2'], next: 1 });
+  const db = openDb(filename);
+  try { db.prepare("INSERT INTO settings(key,value) VALUES('daily_summary',?)").run(old); }
+  finally { db.close(); }
+  const scheduled = [], reports = [];
+  const options = { filename, trainers: [], clock: () => wall, config: { chatId: 7, coordinatorId: 7 }, api: {
+    async send(text) { scheduled.push(text); }, async upload() { assert.fail('this check must not upload'); },
+  } };
+  const report = message_id => run({ ...options, update: { message: {
+    message_id, text: '/sync', chat: { id: 7, type: 'private' }, from: { id: 7 },
+  } }, api: { async send(text) { reports.push(text); }, async upload() { assert.fail('/sync must not upload'); } } });
+  await report(20);
+  assert.match(reports[0], /ملخّص 2026-12-31 لم يكتمل: أُكّد إرسال 1 من 2\./u);
+  assert.match(reports[0], /استخدم \/pending/u);
+  assert.doesNotMatch(reports[0], /synthetic old page|لم يُسجّل إرسال ملخّص اليوم/u);
+  assert.deepEqual(scheduled, []);
+  await run(options);
+  const afterMidnight = openDb(filename);
+  try { assert.equal(afterMidnight.prepare("SELECT value FROM settings WHERE key='daily_summary'").get().value, old); }
+  finally { afterMidnight.close(); }
+  wall = Date.parse('2027-01-01T15:00:00Z');
+  await report(21);
+  assert.match(reports[1], /ملخّص 2026-12-31 لم يكتمل/u);
+  assert.match(reports[1], /لم يُسجّل إرسال ملخّص اليوم بعد/u);
+  await run(options);
+  await report(22);
+  assert.equal(scheduled.length, 1);
+  assert.match(scheduled[0], /2027-01-01 17:00/u);
+  assert.doesNotMatch(scheduled[0], /synthetic old page/u);
+  assert.doesNotMatch(reports[2], /لم يكتمل|لم يُسجّل إرسال ملخّص اليوم/u);
+});
+
 test('/sync shows when the daily summary is due but Telegram has not started it', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'trainer-summary-not-started-'));
   t.after(() => rmSync(dir, { recursive: true }));
