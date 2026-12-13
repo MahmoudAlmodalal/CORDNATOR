@@ -37,4 +37,16 @@ async function sendReminders(db, now, send) {
   if (failures.length) throw new AggregateError(failures, 'تعذّر إرسال بعض التذكيرات');
 }
 
-module.exports = { sendReminders, dueReminderCount };
+async function remindDuringDirectoryFailure(db, now, telegram, directoryError) {
+  // Previously saved deadlines can still remind the private coordinator.
+  // Neither a successful send nor a Telegram deferral clears the configuration failure.
+  try {
+    if (telegram.ready()) await sendReminders(db, now, telegram.send);
+    telegram.finish();
+  } catch (deliveryError) {
+    throw new AggregateError([directoryError, deliveryError], `${directoryError.message}; reminder delivery also failed`);
+  }
+  throw directoryError;
+}
+
+module.exports = { sendReminders, dueReminderCount, remindDuringDirectoryFailure };

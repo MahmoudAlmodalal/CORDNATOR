@@ -3,7 +3,7 @@ const { openDb, loadTrainers, TrainerDirectoryError } = require('./db');
 const { handleUpdate, deliverCard, cardLookupInput } = require('./bot');
 const { authorized } = require('./archive');
 const { sendSummary, parsePendingRequest, sendOpenTasks } = require('./summary');
-const { sendReminders } = require('./reminders');
+const { sendReminders, remindDuringDirectoryFailure } = require('./reminders');
 const { exportPending } = require('./exports');
 const { sheetTargets, syncTrainerSheets } = require('./trainer-sheets');
 const { parseSyncRequest, sendSyncReport } = require('./sync-report');
@@ -53,15 +53,9 @@ async function execute({
     }
     try { loadTrainers(db, trainers); } catch (error) {
       // Don't classify messages or write provider files against an invalid
-      // directory. Previously saved deadlines can still remind the coordinator.
+      // directory. Keep the failure visible even if stored reminders work.
       if (!scheduled || !(error instanceof TrainerDirectoryError)) throw error;
-      try {
-        if (telegram.ready()) await sendReminders(db, now, telegram.send);
-        telegram.finish();
-      } catch (deliveryError) {
-        throw new AggregateError([error, deliveryError], 'Invalid trainers.json and a reminder delivery failure');
-      }
-      throw error; // Keep the configuration failure visible in /sync and n8n.
+      return await remindDuringDirectoryFailure(db, now, telegram, error);
     }
     const errors = [];
     async function attempt(action) {

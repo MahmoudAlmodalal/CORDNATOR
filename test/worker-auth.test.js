@@ -477,6 +477,47 @@ for (const [kind, directory] of [
   assert.equal(db.prepare("SELECT value FROM settings WHERE key='export_pending'").get().value, '1');
 });
 
+test('Worker can retry stored deadline reminders when its trainer directory cannot be read', async t => {
+  let wall = Date.parse('2026-12-13T12:00:00Z');
+  t.mock.method(Date, 'now', () => wall);
+  const { db, call } = workerTracker(t, { TRAINERS_JSON: '{synthetic-invalid-directory',
+    MS_CLIENT_ID: 'fixture', MS_CLIENT_SECRET: 'fixture', MS_REFRESH_TOKEN: 'fixture' });
+  const deadline = '2026-12-13T11:30:00Z';
+  db.exec(`INSERT INTO trainers(id,name) VALUES ('a','أحمد');
+    INSERT INTO tasks(id,trainer_id,title,due_at) VALUES (1,'a','تقرير الحضور','${deadline}');
+    INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,task_id,card_id)
+      VALUES (1,'fixture:1','أرسل تقرير الحضور','2026-12-13T10:00:00Z','a','request','recorded',1,101);`);
+  markDirty(db);
+  const sent = [];
+  fixtureFetch = async (address, options) => {
+    const url = new URL(address);
+    assert.equal(url.hostname, 'api.telegram.org', 'invalid configuration must not start file exports');
+    assert.ok(url.pathname.endsWith('/sendMessage'));
+    const body = JSON.parse(options.body);
+    assert.equal(body.chat_id, '1');
+    assert.equal(body.reply_parameters.message_id, 101);
+    sent.push(body.text);
+    if (sent.length === 1) return Response.json({ ok: false, error_code: 429, parameters: { retry_after: 90 } });
+    return Response.json({ ok: true, result: { message_id: 202, chat: { id: 1 } } });
+  };
+  const tick = () => call('/tick', { scheduledTime: wall });
+  const last = () => db.prepare('SELECT last_reminder_for FROM tasks WHERE id=1').get().last_reminder_for;
+  await assert.rejects(tick(), /TRAINERS_JSON/u);
+  assert.equal(sent.length, 1, 'already scheduled work is attempted');
+  assert.equal(last(), null, 'a rejected reminder remains pending');
+  wall += 89_000;
+  await assert.rejects(tick(), /TRAINERS_JSON/u);
+  assert.equal(sent.length, 1, 'the saved Telegram delay is respected');
+  wall += 1000;
+  await assert.rejects(tick(), /TRAINERS_JSON/u);
+  await assert.rejects(tick(), /TRAINERS_JSON/u);
+  assert.equal(sent.length, 2, 'the confirmed retry is not repeated');
+  assert.match(sent[1], /فات موعد تكليف أحمد[^\n]+#1[^]*تقرير الحضور/u);
+  assert.equal(last(), deadline);
+  assert.equal(db.prepare("SELECT value FROM settings WHERE key='export_pending'").get().value, '1');
+  assert.equal(db.prepare('SELECT count(*) AS total FROM messages').get().total, 1);
+});
+
 test('Worker defers Telegram reminders on a rate limit without blocking OneDrive', async t => {
   let wall = Date.parse('2026-12-13T12:00:00Z');
   t.mock.method(Date, 'now', () => wall);

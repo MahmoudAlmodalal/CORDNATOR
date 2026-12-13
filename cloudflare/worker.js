@@ -4,7 +4,7 @@ import { initSchema, loadTrainers, TrainerDirectoryError } from '../src/db.js';
 import { handleUpdate, deliverCard, cardLookupInput } from '../src/bot.js';
 import { authorized, usableMessageId } from '../src/archive.js';
 import { sendSummary, parsePendingRequest, sendOpenTasks } from '../src/summary.js';
-import { sendReminders } from '../src/reminders.js';
+import { sendReminders, remindDuringDirectoryFailure } from '../src/reminders.js';
 import { exportPending, trackingWorkbook } from '../src/exports.js';
 import { archiveSnapshot } from '../src/archive-export.js';
 import { isHelpRequest, sendHelp } from '../src/help.js';
@@ -296,8 +296,13 @@ export class TrainerTrackerDO extends DurableObject {
     try {
       const sync = parseSyncRequest(message);
       let trainers;
-      try { trainers = parseTrainers(this.env); } catch (error) {
-        if (!sync || !(error instanceof TrainerDirectoryError)) throw error;
+      try {
+        trainers = parseTrainers(this.env);
+        if (!sync) this.ensureReady(trainers);
+      } catch (error) {
+        if (!(error instanceof TrainerDirectoryError)) throw error;
+        if (scheduled) return await remindDuringDirectoryFailure(this.db, now, telegram, error);
+        if (!sync) throw error;
         trainers = null;
       }
       // Diagnostics can inspect existing queues without loading a malformed
@@ -308,7 +313,6 @@ export class TrainerTrackerDO extends DurableObject {
         });
         return { ok: true };
       }
-      this.ensureReady(trainers);
       if (message && !message.forward_origin && text && /^(\/export|اكسل|إكسل|تصدير|excel)$/i.test(text)) {
         await this.sendExcelToTelegram(telegram, message);
         telegram.finish();

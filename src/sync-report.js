@@ -152,7 +152,7 @@ function buildReport(db, trainers, { month, alias, localId }, asOf, { runtime = 
   if (runtime === 'Cloudflare') {
     let directoryIssue = '';
     try { readDirectory(trainers); } catch {
-      directoryIssue = '\n\nدليل المدربين في Cloudflare غير صالح أو تعذّر قراءته. افحص إعداد TRAINERS_JSON قبل استئناف المعالجة أو التصدير.';
+      directoryIssue = '\n\nدليل المدربين في Cloudflare غير صالح أو تعذّر قراءته. افحص إعداد TRAINERS_JSON قبل استئناف المعالجة أو التصدير.\nتظلّ تذكيرات المواعيد المحفوظة متاحة في المحادثة الخاصة.';
     }
     return `${status}${directoryIssue}\n\nمزامنة Google Sheets غير متاحة في نسخة Cloudflare.`;
   }
