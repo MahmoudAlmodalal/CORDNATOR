@@ -82,7 +82,7 @@ test('/sync separates intake, reply review, and saved corrections from undeliver
   assert.deepEqual(inbox, []);
   await request('/sync', api, 51);
   assert.equal(inbox[0].replyTo, 51);
-  assert.match(inbox[0].text, /بطاقات بانتظار الإرسال: 1/u);
+  assert.match(inbox[0].text, /بطاقات بانتظار الإرسال: 1[^]*لعرض البطاقات بانتظار الإرسال أو التحديث: \/pending بطاقات/u);
   assert.match(inbox[0].text, /بانتظار قرار المنسّق\nرسائل بانتظار الفرز: 2 · \/pending فرز\nردود بانتظار تأكيد الربط: 1 · \/pending مراجعة/u);
   assert.match(inbox[0].text, /مسودّات تصحيح معلّقة: 1 · \/pending تصحيح/u);
   assert.doesNotMatch(inbox[0].text, /private |اسم خاص تجريبي/u);
@@ -102,6 +102,48 @@ test('/sync separates intake, reply review, and saved corrections from undeliver
   await request('/sync', api, 53);
   assert.match(inbox[2].text, /بطاقات بانتظار الإرسال: 1/u);
   assert.doesNotMatch(inbox[2].text, /بانتظار قرار المنسّق/u);
+});
+
+test('the delivery queue shows unsent cards and pending updates without retrying them', async t => {
+  const { request, filename } = fixture(t, db => db.exec(`
+    INSERT INTO trainers(id,name) VALUES ('a','اسم خاص');
+    WITH RECURSIVE records(id) AS (VALUES(1) UNION ALL SELECT id+1 FROM records WHERE id<22)
+      INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,card_id,pending_view)
+      SELECT id,'fixture:'||id,'نص خاص','2026-01-15T10:00:00Z','a','note','recorded',
+        CASE WHEN id<>1 THEN id+100 END, CASE WHEN id<22 THEN '{}' END FROM records;
+    INSERT INTO tasks(id,trainer_id,title) VALUES (2,'a','عنوان خاص');
+    UPDATE messages SET type='request',task_id=2 WHERE id=2;
+    UPDATE messages SET type='reply',review='pending' WHERE id=3;
+    INSERT INTO settings(key,value) VALUES ('export_pending','1');`));
+  const reports = [];
+  const api = { async send(text, replyTo) { reports.push({ text, replyTo }); },
+    async card() { assert.fail('the report must not retry a card'); },
+    async upload() { assert.fail('the report must not export'); } };
+  const ids = report => [...report.matchAll(/• رسالة #(\d+)/gu)].map(match => Number(match[1]));
+  await request('/pending بطاقات', api, 51, 99);
+  await request('/pending بطاقات', api, 51, 7, 'group');
+  assert.deepEqual(reports, []);
+  await request('/pending بطاقات', api, 51);
+  await request('/pending بطاقات', api, 51);
+  assert.equal(reports.length, 1);
+  assert.equal(reports[0].replyTo, 51);
+  assert.match(reports[0].text, /بطاقات بانتظار الإرسال أو التحديث: 21/u);
+  assert.match(reports[0].text, /رسالة #1 · لم تُرسل بعد/u);
+  assert.match(reports[0].text, /رسالة #2 · تحديث معلّق · \/task 2/u);
+  assert.match(reports[0].text, /رسالة #3 · تحديث معلّق · \/review 3/u);
+  assert.match(reports[0].text, /\/pending بطاقات بعد 20/u);
+  assert.deepEqual(ids(reports[0].text), Array.from({ length: 20 }, (_, i) => i + 1));
+  const db = openDb(filename);
+  try {
+    assert.equal(db.prepare('SELECT count(*) AS n FROM messages WHERE pending_view IS NOT NULL').get().n, 21);
+    assert.equal(db.prepare("SELECT value FROM settings WHERE key='export_pending'").get().value, '1');
+    db.exec('UPDATE messages SET pending_view=NULL WHERE id=20');
+  } finally { db.close(); }
+  await request('/pending بطاقات بعد ٢٠', api, 52);
+  assert.deepEqual(ids(reports[1].text), [21]);
+  await request('/pending بطاقات بعد ٢٢', api, 53);
+  assert.match(reports[2].text, /لا توجد بطاقات أخرى بعد هذا الرقم/u);
+  assert.ok(reports.every(({ text }) => !/نص خاص|اسم خاص|عنوان خاص|fixture:/u.test(text)));
 });
 
 test('/pending combines trainer and deadline filters without losing the filter on shared tags', async t => {

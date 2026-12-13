@@ -193,6 +193,8 @@ function parsePendingRequest(message) {
   if (argument == null) return null;
   const intake = filterLabel(argument).match(/^(?:فرز|intake)(?: (?:بعد|after) (.+))?$/u);
   if (intake) return { filter: 'intake', after: readCursorNumber(intake[1]) };
+  const cards = filterLabel(argument).match(/^(?:بطاقات|cards)(?: (?:بعد|after) (.+))?$/u);
+  if (cards) return { filter: 'card_queue', after: readCursorNumber(cards[1]) };
   const scope = parseTrainerScope(argument);
   if (scope) return { filter: 'all', ...scope };
   // Put the filter before the selector so a trainer's multiword name is unambiguous.
@@ -332,8 +334,35 @@ function unresolvedMessageReport(db, after, correction, trainer) {
   return lines.join('\n');
 }
 
+function pendingCardReport(db, after) {
+  const command = '/pending بطاقات';
+  if (after !== undefined && (!Number.isSafeInteger(after) || after <= 0)) {
+    return `رقم المتابعة غير صالح. ابدأ من جديد بالأمر ${command}.`;
+  }
+  const { total } = db.prepare('SELECT count(*) AS total FROM messages WHERE pending_view IS NOT NULL').get();
+  if (!total) return 'لا توجد بطاقات بانتظار الإرسال أو التحديث.';
+  const max = 20;
+  const rows = db.prepare(`SELECT m.id, m.card_id, CASE
+      WHEN ${awaitingCorrection()} THEN 'correction'
+      WHEN m.type='request' AND m.task_id=m.id AND EXISTS (SELECT 1 FROM tasks WHERE id=m.id) THEN 'task'
+      WHEN (${awaitingReview()}) OR (${excludedFromReview()}) THEN 'review'
+      WHEN ${awaitingIntake()} THEN 'intake'
+    END AS lookup
+    FROM messages m WHERE m.pending_view IS NOT NULL AND m.id>? ORDER BY m.id LIMIT ?`).all(after ?? 0, max + 1);
+  const lines = [`بطاقات بانتظار الإرسال أو التحديث: ${total}`];
+  if (!rows.length) return `لا توجد بطاقات أخرى بعد هذا الرقم. للعودة إلى البداية، أرسل ${command}.\n${lines[0]}`;
+  for (const { id, card_id, lookup } of rows.slice(0, max)) {
+    const state = card_id > 0 ? 'تحديث معلّق' : 'لم تُرسل بعد';
+    lines.push(`• رسالة #${id} · ${state}${lookup ? ` · /${lookup} ${id}` : ''}`);
+  }
+  lines.push('هذه القائمة لا تعيد الإرسال؛ تحاول الجدولة تسليم البطاقات المعلّقة.');
+  if (rows.length > max) lines.push(`لبقية البطاقات: ${command} بعد ${rows[max - 1].id}`);
+  return lines.join('\n');
+}
+
 function pendingPages(db, now, { filter, alias, localId, after, day }) {
   if (filter === 'intake') return [unresolvedMessageReport(db, after, false)];
+  if (filter === 'card_queue') return [pendingCardReport(db, after)];
   const correction = filter === 'correction';
   const replyView = replyViews[filter];
   const queueCommand = correction ? (cursor, id) => unresolvedCommand(true, cursor, id)

@@ -18,6 +18,7 @@ async function check(bundle, tooling) {
   const edits = [];
   const downloads = [];
   let rejectTracking = false;
+  let rejectNextCard = false;
   const bindings = Object.fromEntries(Object.entries({
     TELEGRAM_BOT_TOKEN: 'synthetic',
     TELEGRAM_WEBHOOK_SECRET: token,
@@ -64,6 +65,10 @@ async function check(bundle, tooling) {
             return Response.json({ ok: true, result: { message_id: message.message_id, chat: { id: 7 } } });
           }
           assert.equal(url.pathname, '/botsynthetic/sendMessage');
+          if (rejectNextCard && message.reply_markup) {
+            rejectNextCard = false;
+            return Response.json({ ok: false, error_code: 503 }, { status: 503 });
+          }
           sends.push(message);
           return Response.json({ ok: true, result: { message_id: 100 + sends.length, chat: { id: 7 } } });
         } } },
@@ -178,6 +183,13 @@ async function check(bundle, tooling) {
     assert.match(edits.at(-1).text, /راجِع التعديل ثم أكّده/u);
     assert.equal(sends.at(-1).reply_parameters?.message_id, replyCardId);
     assert.deepEqual(downloads, [...bothFiles, ...bothFiles, bothFiles[1]], 'intake did not trigger downloads');
+    rejectNextCard = true;
+    await webhook({ ...forward, message_id: 26, text: 'أرسل التقرير الخاص بقائمة التسليم' }, null);
+    const sentBeforeReport = sends.length;
+    await webhook({ message_id: 27, text: '/pending بطاقات' });
+    assert.equal(sends.length, sentBeforeReport + 1, 'viewing the queue must not resend cards');
+    assert.match(sends.at(-1).text, /رسالة #26 · لم تُرسل بعد · \/task 26/u);
+    assert.doesNotMatch(sends.at(-1).text, /التقرير الخاص بقائمة التسليم/u);
     await runtime.dispose();
     runtime = undefined;
     runtime = boot({ TRAINERS_JSON: { type: 'json', value: '{synthetic-invalid-directory' } });
