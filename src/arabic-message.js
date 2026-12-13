@@ -1,0 +1,23 @@
+'use strict';
+
+// Normalize for interpretation only: the archived text remains untouched.
+function analysisText(text) {
+  return (text ?? '').normalize('NFKC').replace(/[\u064b-\u065f\u0670\u0640]/gu, '')
+    .replace(/\s+/gu, ' ').trim();
+}
+
+const politeRequest = /^(?:يرجى|الرجاء|برجاء|نرجو|من فضلك|لو سمحت)(?:\s*[:،,]\s*|\s+)/u;
+const questionLead = /^(?:أي|اي|هل|متى|كيف|ماذا|شو|وين|(?:ممكن|فيكي?)\s+(?:[أا]عرف|[أا]ت[أا]كد|[أا]س[أا]ل))(?=\s|[؟?]|$)/u;
+const completionReport = /(?:^|[^\p{L}])(?:تم (?:ال)?(?:[اأإآ]رسال|تسليم|[اأإآ]نجاز|رفع)|[اأإآ]رسلت|بعثت|رفعت|سلمت|[اأإآ]نجزت)(?=$|[^\p{L}])/u;
+const conditionalLead = /^(?:(?:تمام|حاضر)(?:\s*[،,:]\s*|\s+))?(?:[اإ]ذا|لو|في حال)\s+/u;
+
+// This is independent of punctuation so classification and reply outcome agree.
+const startsWithQuestion = normalized => questionLead.test(normalized.replace(politeRequest, ''));
+
+function startsWithConditionalCompletion(normalized) {
+  const lead = conditionalLead.exec(normalized.replace(politeRequest, ''));
+  // A condition after an actual completion report does not undo that report.
+  return lead != null && completionReport.exec(lead.input.slice(lead[0].length))?.index === 0;
+}
+
+module.exports = { analysisText, politeRequest, startsWithQuestion, completionReport, startsWithConditionalCompletion };

@@ -29,11 +29,13 @@ function telegramApi(context, credential, chatId) {
     if (!response || typeof response !== 'object') throw new Error(`Telegram ${method}: invalid response`);
     if (response.body?.ok === true) {
       const sent = response.body.result;
-      if (method === 'sendMessage' && !usableMessageId(sent?.message_id)) {
-        throw new Error('Telegram sendMessage: missing or invalid message ID');
+      const recipient = sent?.chat?.id;
+      const sameChat = Number.isSafeInteger(recipient) && String(recipient) === String(body.chat_id);
+      if (method === 'sendMessage') {
+        if (!usableMessageId(sent?.message_id)) throw new Error('Telegram sendMessage: missing or invalid message ID');
+        if (!sameChat) throw new Error('Telegram sendMessage: missing or mismatched chat confirmation');
       }
-      if (method === 'editMessageText' &&
-          (sent?.message_id !== body.message_id || String(sent?.chat?.id) !== String(body.chat_id))) {
+      if (method === 'editMessageText' && (sent?.message_id !== body.message_id || !sameChat)) {
         throw new Error('Telegram editMessageText: missing or mismatched card confirmation');
       }
       return sent;

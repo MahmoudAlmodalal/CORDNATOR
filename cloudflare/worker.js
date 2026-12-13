@@ -14,6 +14,13 @@ import { recordScheduledCheck, recordScheduledResult } from '../src/schedule-sta
 import { ProviderRequestError, httpErrorStatus } from '../src/provider-errors.js';
 
 const deletedCard = Symbol('deleted Telegram card');
+const protectedRoutes = new Set(['/webhook', '/tick', '/reset-db', '/setup-webhook']);
+
+function webhookSecret(env) {
+  const secret = env.TELEGRAM_WEBHOOK_SECRET;
+  // Use the same format Telegram accepts when registering the webhook.
+  return typeof secret === 'string' && /^[A-Za-z0-9_-]{1,256}$/u.test(secret) ? secret : null;
+}
 
 function createDoDb(storage) {
   const sql = storage.sql;
@@ -322,22 +329,27 @@ export class TrainerTrackerDO extends DurableObject {
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
+    const secret = webhookSecret(env);
 
     if (request.method === 'GET' && (url.pathname === '/' || url.pathname === '/health')) {
       return Response.json({
         ok: true,
         service: 'trainer-tracking',
-        configured: Boolean(env.TELEGRAM_BOT_TOKEN && env.COORDINATOR_TELEGRAM_ID),
+        configured: Boolean(secret && env.TELEGRAM_BOT_TOKEN && env.COORDINATOR_TELEGRAM_ID),
       });
     }
 
-    if (request.method === 'POST' && url.pathname === '/webhook') {
-      if (env.TELEGRAM_WEBHOOK_SECRET) {
-        const header = request.headers.get('X-Telegram-Bot-Api-Secret-Token');
-        if (header !== env.TELEGRAM_WEBHOOK_SECRET) {
-          return new Response('Unauthorized', { status: 401 });
-        }
-      }
+    if (request.method !== 'POST' || !protectedRoutes.has(url.pathname)) {
+      return new Response('Not found', { status: 404 });
+    }
+    // Reject before reading the request or accessing any state.
+    if (secret === null) return new Response('Service not configured', { status: 503 });
+    const isAuthenticated = url.pathname === '/webhook'
+      ? request.headers.get('X-Telegram-Bot-Api-Secret-Token') === secret
+      : request.headers.get('Authorization') === `Bearer ${secret}`;
+    if (!isAuthenticated) return new Response('Unauthorized', { status: 401 });
+
+    if (url.pathname === '/webhook') {
       const update = await request.json();
       const stub = env.TRACKER.get(env.TRACKER.idFromName('default'));
       const res = await stub.fetch('https://tracker/update', {
@@ -348,13 +360,7 @@ export default {
       return new Response(res.body, { status: res.status, headers: res.headers });
     }
 
-    if (request.method === 'POST' && url.pathname === '/tick') {
-      if (env.TELEGRAM_WEBHOOK_SECRET) {
-        const auth = request.headers.get('Authorization');
-        if (auth !== `Bearer ${env.TELEGRAM_WEBHOOK_SECRET}`) {
-          return new Response('Unauthorized', { status: 401 });
-        }
-      }
+    if (url.pathname === '/tick') {
       const stub = env.TRACKER.get(env.TRACKER.idFromName('default'));
       const res = await stub.fetch('https://tracker/tick', {
         method: 'POST',
@@ -364,25 +370,13 @@ export default {
       return new Response(res.body, { status: res.status, headers: res.headers });
     }
 
-    if (request.method === 'POST' && url.pathname === '/reset-db') {
-      if (env.TELEGRAM_WEBHOOK_SECRET) {
-        const auth = request.headers.get('Authorization');
-        if (auth !== `Bearer ${env.TELEGRAM_WEBHOOK_SECRET}`) {
-          return new Response('Unauthorized', { status: 401 });
-        }
-      }
+    if (url.pathname === '/reset-db') {
       const stub = env.TRACKER.get(env.TRACKER.idFromName('default'));
       const res = await stub.fetch('https://tracker/reset-db', { method: 'POST' });
       return new Response(res.body, { status: res.status, headers: res.headers });
     }
 
-    if (request.method === 'POST' && url.pathname === '/setup-webhook') {
-      if (env.TELEGRAM_WEBHOOK_SECRET) {
-        const auth = request.headers.get('Authorization');
-        if (auth !== `Bearer ${env.TELEGRAM_WEBHOOK_SECRET}`) {
-          return new Response('Unauthorized', { status: 401 });
-        }
-      }
+    if (url.pathname === '/setup-webhook') {
       if (!env.TELEGRAM_BOT_TOKEN) {
         return Response.json({ ok: false, error: 'Missing TELEGRAM_BOT_TOKEN' }, { status: 400 });
       }
@@ -390,7 +384,7 @@ export default {
       const payload = {
         url: webhookUrl,
         allowed_updates: ['message', 'callback_query'],
-        ...(env.TELEGRAM_WEBHOOK_SECRET ? { secret_token: env.TELEGRAM_WEBHOOK_SECRET } : {}),
+        secret_token: secret,
       };
       const tgRes = await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/setWebhook`, {
         method: 'POST',

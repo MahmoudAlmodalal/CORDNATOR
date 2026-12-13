@@ -241,6 +241,24 @@ test('colloquial send replies require confirmation and a negated reply leaves th
   assert.equal(task(), 'done');
 });
 
+test('a courteous request keeps its deadline and a status question creates no second task', async t => {
+  const now = new Date('2025-01-06T10:00:00Z');
+  const { db, cards, forward, press } = fixture(t, now);
+  const text = 'لو سمحت ممكن تبعت تقرير الحضور بكرا الساعة الخامسة و٢٠ دقيقة مساءً؟';
+  await forward(1, text, 42, now.getTime() / 1000);
+  const saved = db.prepare('SELECT title,due_at,status FROM tasks WHERE id=1').get();
+  assert.match(saved.title, /^تقرير الحضور/u);
+  assert.doesNotMatch(saved.title, /ممكن|[؟?]$/u);
+  assert.equal(saved.due_at, '2025-01-07T15:20:00.000Z');
+  assert.equal(db.prepare('SELECT original_text FROM messages WHERE id=1').get().original_text, text);
+  assert.match(cards.get(1000).text, /2025-01-07 17:20/u);
+  await forward(2, 'لو سمحت ممكن أعرف إذا تم إرسال التقرير', 42, now.getTime() / 1000 + 60);
+  assert.equal(db.prepare('SELECT count(*) AS count FROM tasks').get().count, 1);
+  await press(1001, 'تأكيد الربط');
+  assert.deepEqual({ ...db.prepare('SELECT title,due_at,status FROM tasks WHERE id=1').get() },
+    { ...saved, status: 'following' });
+});
+
 test('an upload request is completed only by a confirmed positive upload reply', async t => {
   const { db, forward, press } = fixture(t);
   const task = () => db.prepare('SELECT title,status FROM tasks WHERE id=1').get();
@@ -256,6 +274,26 @@ test('an upload request is completed only by a confirmed positive upload reply',
   }
   assert.deepEqual(db.prepare('SELECT original_text FROM messages WHERE type=\'reply\' ORDER BY id').all().map(x => x.original_text),
     ['ما رفعتش التقرير', 'رفعت التقرير؟', 'رفعتش التقرير بس رفعت الفيديو', 'رَفعت التقرير']);
+});
+
+test('confirming a conditional completion reply leaves the task open', async t => {
+  const { db, forward, press } = fixture(t);
+  const status = () => db.prepare('SELECT status FROM tasks WHERE id=1').get().status;
+  await forward(1, 'ارفع تقرير الحضور', 42);
+  const replies = ['إذا رفعت التقرير بخبرك', 'تمام، لو تم إرسال التقرير بخبرك',
+    'رفعت التقرير، إذا بدك نسخة ثانية خبرني'];
+  for (const [index, text] of replies.entries()) {
+    const id = index + 2;
+    await forward(id, text, 42);
+    const saved = db.prepare('SELECT type, original_text, outcome FROM messages WHERE id=?').get(id);
+    const done = index === 2;
+    assert.equal(saved.type, 'reply', text);
+    assert.equal(saved.original_text, text);
+    assert.equal(saved.outcome, done ? 'done' : 'followup', text);
+    assert.equal(status(), index === 0 ? 'waiting' : 'following');
+    await press(999 + id, 'تأكيد الربط');
+    assert.equal(status(), done ? 'done' : 'following', text);
+  }
 });
 
 test('relative deadlines use the valid forwarding date when original archive dates are unusable', async t => {

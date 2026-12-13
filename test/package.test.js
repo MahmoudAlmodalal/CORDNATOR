@@ -85,7 +85,7 @@ test('the packaged execution paths deliver a synthetic card, export, and schedul
         assert.ok(url.endsWith('/sendMessage'));
         assert.equal(body.chat_id, '7');
         messages.push(body.text);
-        return { statusCode: 200, body: { ok: true, result: { message_id: 100 + messages.length } } };
+        return { statusCode: 200, body: { ok: true, result: { message_id: 100 + messages.length, chat: { id: 7 } } } };
       },
       async httpRequestWithAuthentication(id, { url, method, body }) {
         assert.equal(id, 'microsoftOAuth2Api');
@@ -145,7 +145,7 @@ test('an unreadable trainer file still allows private status without altering st
       async httpRequest({ url, body }) {
         assert.ok(url.endsWith('/sendMessage'));
         replies.push(body);
-        return { statusCode: 200, body: { ok: true, result: { message_id: 101 } } };
+        return { statusCode: 200, body: { ok: true, result: { message_id: 101, chat: { id: 7 } } } };
       },
       async httpRequestWithAuthentication() { assert.fail('invalid configuration cannot upload'); },
     },
@@ -204,7 +204,7 @@ test('OneDrive uploads can finish while loading the Telegram credential fails', 
       async httpRequest({ url, body }) {
         assert.ok(url.endsWith('/sendMessage'));
         notices.push(body.text);
-        return { statusCode: 200, body: { ok: true, result: { message_id: 101 + notices.length } } };
+        return { statusCode: 200, body: { ok: true, result: { message_id: 101 + notices.length, chat: { id: 7 } } } };
       },
       async httpRequestWithAuthentication(id, { method, body }) {
         assert.equal(id, 'microsoftOAuth2Api');

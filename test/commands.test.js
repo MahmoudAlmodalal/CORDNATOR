@@ -33,7 +33,7 @@ for (const [command, heading] of [['/help', /\/pending متأخر #أحمد/u], 
       assert.equal(body.chat_id, '7');
       attempts.push(body);
       return attempts.length === 1 ? { statusCode: 429, body: { ok: false } }
-        : { statusCode: 200, body: { ok: true, result: { message_id: 101 } } };
+        : { statusCode: 200, body: { ok: true, result: { message_id: 101, chat: { id: 7 } } } };
     } } }, { accessToken: 'synthetic' }, '7'), async upload() { assert.fail('command must not upload'); } };
     await request(command, api, 8, 99);
     await request(command, api, 8, 7, 'group');
@@ -547,6 +547,49 @@ for (const timestamp of ['2026-01-15T22:15:00.000Z', '2026-07-15T21:15:00.000Z']
     await request(2, '/pending today');
     assert.match(messages[1], /مطلوب من سارة[^\n]+#7/u);
     assert.doesNotMatch(messages[1], /#1|#4|#5|#6/u);
+  });
+}
+
+for (const [timestamp, begins, day] of [
+  ['2026-10-24T21:10:00Z', '2026-10-25T22:00:00Z', '2026-10-26'],
+  ['2026-12-31T21:50:00Z', '2026-12-31T22:00:00Z', '2027-01-01'],
+]) {
+  test(`/pending بكرا uses the next local calendar day (${day})`, async t => {
+    const boundary = Date.parse(begins);
+    const expiry = seconds => new Date(boundary + seconds * 1000).toISOString();
+    const { options } = fixture(t, db => {
+      db.exec(`INSERT INTO trainers(id,name,alias) VALUES
+        ('a','أحمد حسن','أحمد'),('b','أحمد علي','احمد');
+        INSERT INTO settings(key,value) VALUES('export_pending','1');`);
+      const insert = db.prepare('INSERT INTO tasks(id,trainer_id,title,status,due_at) VALUES(?,?,?,?,?)');
+      insert.run(1, 'a', 'آخر اليوم الحالي', 'waiting', expiry(-1));
+      insert.run(2, 'a', 'بداية بكرا', 'waiting', expiry(0));
+      insert.run(3, 'a', 'نهاية بكرا', 'following', expiry(24 * 60 * 60 - 1));
+      insert.run(4, 'a', 'أول بعد بكرا', 'waiting', expiry(24 * 60 * 60));
+      insert.run(5, 'a', 'مكتمل', 'done', expiry(1));
+      insert.run(6, 'a', 'بلا موعد', 'waiting', null);
+      insert.run(7, 'b', 'تكليف للثاني', 'waiting', expiry(2));
+    });
+    const messages = [];
+    const request = (message_id, text) => run({
+      ...options, now: new Date(timestamp),
+      update: { message: { message_id, chat: { id: 7, type: 'private' }, from: { id: 7 }, text } },
+      api: {
+        async send(text, replyTo) { messages.push({ text, replyTo }); },
+        async upload() { assert.fail('read-only report must not upload'); },
+      },
+    });
+    await request(1, '/pending بُكرا #أحمد');
+    assert.match(messages[0].text, /\/pending بكرا id a/u);
+    assert.match(messages[0].text, /\/pending بكرا id b/u);
+    await request(2, '/pending غدًا id a');
+    assert.ok(messages[1].text.startsWith(`تكليفات بكرا (بتوقيت القدس) · ${day}`));
+    assert.match(messages[1].text, /بداية بكرا[^\n]+00:00 · #2/u);
+    assert.match(messages[1].text, /نهاية بكرا[^\n]+23:59 · #3/u);
+    assert.doesNotMatch(messages[1].text, /#1|#4|#5|#6|#7/u);
+    await request(3, '/pending tomorrow');
+    assert.match(messages[2].text, /تكليف للثاني[^\n]+#7/u);
+    assert.deepEqual(messages.map(message => message.replyTo), [1, 2, 3]);
   });
 }
 

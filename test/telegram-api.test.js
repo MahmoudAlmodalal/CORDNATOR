@@ -15,7 +15,7 @@ function telegram(reply) {
 test('a deleted card is sent again in the private chat with its current inline buttons', async () => {
   const { requests, api } = telegram(n => n === 1
     ? { statusCode: 400, body: { description: 'Bad Request: message to edit not found' } }
-    : { statusCode: 200, body: { ok: true, result: { message_id: 91 } } });
+    : { statusCode: 200, body: { ok: true, result: { message_id: 91, chat: { id: 123 } } } });
   const card = { text: 'تكليف', reply_markup: { inline_keyboard: [[{ text: 'تعديل', callback_data: '2:0:types:' }]] } };
   assert.equal(await api.card(83, card), 91);
   assert.deepEqual(requests.map(r => r.url.split('/').pop()), ['editMessageText', 'sendMessage']);
@@ -37,7 +37,9 @@ test('a lost connection leaves delivery retryable without sending a replacement'
 });
 
 test('an optional reminder reply still allows delivery when the original card is missing', async () => {
-  const { requests, api } = telegram(() => ({ statusCode: 200, body: { ok: true, result: { message_id: 91 } } }));
+  const { requests, api } = telegram(() => ({
+    statusCode: 200, body: { ok: true, result: { message_id: 91, chat: { id: 123 } } },
+  }));
   await api.send('تذكير', 83);
   await api.send('الملخص اليومي');
   assert.deepEqual(requests.map(request => request.body), [
@@ -53,6 +55,18 @@ test('a send response without a usable message ID is not treated as delivery', a
     await assert.rejects(api.send('تذكير'), error);
     await assert.rejects(api.card(null, { text: 'بطاقة' }), error);
     assert.equal(requests.length, 2);
+  }
+});
+
+test('new messages require a confirmation from the intended chat', async () => {
+  for (const chat of [undefined, { id: 321 }, { id: [123] }]) {
+    const { requests, api } = telegram(() => ({
+      statusCode: 200, body: { ok: true, result: { message_id: 91, chat } },
+    }));
+    const error = /^Error: Telegram sendMessage: missing or mismatched chat confirmation$/u;
+    await assert.rejects(api.send('تذكير'), error);
+    await assert.rejects(api.card(null, { text: 'بطاقة' }), error);
+    assert.equal(requests.length, 2, 'no automatic fallback request');
   }
 });
 
@@ -75,7 +89,7 @@ test('card recovery understands Telegram errors wrapped in another HTTP status o
     { statusCode: 200, body: { ok: false, error_code: '400', description: 'Bad Request: message to edit not found' } },
   ]) {
     const { api, requests } = telegram(n => n === 1 ? response
-      : { statusCode: 200, body: { ok: true, result: { message_id: 91 } } });
+      : { statusCode: 200, body: { ok: true, result: { message_id: 91, chat: { id: 123 } } } });
     assert.equal(await api.card(83, { text: 'بطاقة' }), 91);
     assert.deepEqual(requests.map(r => r.url.split('/').pop()), ['editMessageText', 'sendMessage']);
   }

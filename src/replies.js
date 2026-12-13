@@ -1,6 +1,7 @@
 'use strict';
 
 const { sqlCalendarInstant, sqlDeadline } = require('./sql-timestamps');
+const { analysisText, startsWithQuestion, completionReport, startsWithConditionalCompletion } = require('./arabic-message');
 
 function confirmedReplyOrder(alias) {
   const received = sqlCalendarInstant(`${alias}.received_at`);
@@ -13,12 +14,10 @@ const confirmedLink = (reply, task) => `${reply}.type='reply' AND ${reply}.revie
   AND ${reply}.task_id=${task}.id AND ${reply}.trainer_id=${task}.trainer_id`;
 
 function replyOutcome(text) {
-  const words = text.normalize('NFKC').replace(/[\u064B-\u065F\u0670ـ]/gu, '')
-    .replace(/[أإآ]/gu, 'ا').replace(/\s+/gu, ' ').trim();
+  const words = analysisText(text).replace(/[أإآ]/gu, 'ا');
   if (/(?:^|[^\p{L}])(?:ما|لم|لن|مش|مو|لا|لسه|لسا|لسى|لمّا|رفعتش)(?=$|[^\p{L}])/u.test(words)
-      || /[؟?]/u.test(words)) return 'followup';
-  const completion = /(?:^|[^\p{L}])(?:تم (?:ال)?(?:ارسال|تسليم|انجاز|رفع)|ارسلت|بعثت|رفعت|سلمت|انجزت)(?=$|[^\p{L}])/u;
-  return completion.test(words) ? 'done' : 'followup';
+      || startsWithQuestion(words) || startsWithConditionalCompletion(words) || /[؟?]/u.test(words)) return 'followup';
+  return completionReport.test(words) ? 'done' : 'followup';
 }
 
 function candidates(db, trainerId) {
