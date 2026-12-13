@@ -48,6 +48,7 @@ function describeIssue(issue) {
     case 'access': return `راجع اعتماد Google وصلاحية تعديل الملف${status}`;
     case 'not_found': return `راجع معرّف ملف Google Sheets وصلاحية الوصول إليه${status}`;
     case 'write_unconfirmed': return 'لم يصل تأكيد الكتابة؛ سيُعاد التحقّق من الملف قبل تكرارها';
+    case 'read_identity_unverified': return 'تعذّر التحقّق من هوية الملف المقروء؛ لم تُكتب تغييرات';
     case 'rate_limit': return `بلغت المزامنة حدّ الطلبات، وستُعاد المحاولة ضمن الجدولة${status}`;
     default: return issue.status === 503 ? `الملف غير متاح مؤقّتًا${status}`
       : `تعذّرت المزامنة${status}. راجع الاتصال إن استمر العطل`;

@@ -556,6 +556,36 @@ test('two tabs with the same normalized name are not treated as a unique destina
   assert.equal(weeks[1].data[0].rowData[7].values[3].userEnteredValue.numberValue, 0.8);
 });
 
+test('Sheets does not plan or write changes using a different workbook response', async t => {
+  const { db, workbook, weeks } = fixture(t);
+  const spreadsheetId = 'fake-sheet-01', instant = Date.parse('2025-12-03T10:00:00Z');
+  const trainers = [{ id: 'trainer', name: 'مدرب تجريبي', google_sheets: { '2025-12': spreadsheetId } }];
+  let returnedId = 'synthetic-wrong-workbook';
+  const calls = [];
+  const api = googleSheetsApi({ helpers: { async httpRequestWithAuthentication(_credential, options) {
+    calls.push(options.method);
+    if (options.method === 'GET') return { ...structuredClone(workbook), spreadsheetId: returnedId };
+    assert.equal(returnedId, spreadsheetId, 'must not write based on a different file');
+    applyCellChanges(workbook, options.body.requests);
+    return { spreadsheetId, replies: options.body.requests.map(() => ({})) };
+  } } });
+  const sync = () => syncTrainerSheets(db, sheetTargets(trainers), api, new Date(instant), () => instant);
+  await assert.rejects(sync(), /Google Sheets read: spreadsheet identity could not be verified/u);
+  assert.deepEqual(calls, ['GET']);
+  assert.deepEqual(weeks[1].data[0].rowData[7].values[3], {});
+  const report = [];
+  await sendSyncReport(db, trainers, { message_id: 30, chat: { id: 7 } }, { month: '' },
+    async text => { report.push(text); }, () => instant);
+  assert.match(report[0], /تعذّر التحقّق من هوية الملف المقروء[^\n]+لم تُكتب تغييرات/u);
+  assert.doesNotMatch(report[0], /synthetic-wrong-workbook|fake-sheet-01/u);
+
+  returnedId = spreadsheetId;
+  await sync();
+  assert.deepEqual(calls, ['GET', 'GET', 'POST']);
+  assert.equal(weeks[1].data[0].rowData[7].values[3].userEnteredValue.numberValue, 0.8);
+  assert.deepEqual(sheetSyncStatus(db, spreadsheetId, instant), { lastSuccess: new Date(instant).toISOString() });
+});
+
 test('Sheets re-reads after an incomplete receipt and does not repeat applied changes', async t => {
   const { db, workbook, weeks } = fixture(t);
   const spreadsheetId = 'fake-sheet-01', instant = Date.parse('2025-12-03T10:00:00Z');
@@ -563,7 +593,7 @@ test('Sheets re-reads after an incomplete receipt and does not repeat applied ch
   const calls = [];
   const api = googleSheetsApi({ helpers: { async httpRequestWithAuthentication(_credential, options) {
     calls.push(options.method);
-    if (options.method === 'GET') return structuredClone(workbook);
+    if (options.method === 'GET') return { ...structuredClone(workbook), spreadsheetId };
     applyCellChanges(workbook, options.body.requests);
     return { spreadsheetId, replies: [], untrusted: 'synthetic-private-receipt' };
   } } });

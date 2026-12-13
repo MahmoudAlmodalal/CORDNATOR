@@ -33,4 +33,9 @@ class MissingSheetsConfirmationError extends Error {
   constructor() { super('Google Sheets write: missing or invalid confirmation'); }
 }
 
-module.exports = { ProviderRequestError, MissingUploadConfirmationError, MissingSheetsConfirmationError, isRateLimit, httpErrorStatus };
+class UnverifiedSpreadsheetError extends Error {
+  constructor() { super('Google Sheets read: spreadsheet identity could not be verified'); }
+}
+
+module.exports = { ProviderRequestError, MissingUploadConfirmationError, MissingSheetsConfirmationError, UnverifiedSpreadsheetError,
+  isRateLimit, httpErrorStatus };

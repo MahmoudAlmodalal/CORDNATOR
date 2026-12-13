@@ -34,7 +34,7 @@ test('authenticated adapter failures keep operation and HTTP status without reta
 
 test('successful adapters preserve the Sheets payload and upload the original workbook', async () => {
   const calls = [];
-  const sample = { sheets: [] };
+  const sample = { spreadsheetId: 'synthetic-file', sheets: [] };
   const receipt = { spreadsheetId: 'synthetic-file', replies: [{}] };
   const book = Buffer.from('synthetic workbook');
   const context = { helpers: { async httpRequestWithAuthentication(credential, options) {
@@ -52,6 +52,7 @@ test('successful adapters preserve the Sheets payload and upload the original wo
   ]);
   assert.equal(calls[2].body, book);
   assert.deepEqual(calls[1].body, { requests });
+  assert.match(calls[0].qs.fields, /^spreadsheetId,/u);
 });
 
 function setup(t, trainers, api, clock) {

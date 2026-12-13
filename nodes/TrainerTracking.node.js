@@ -3,7 +3,8 @@
 const { readFileSync } = require('node:fs');
 const { run } = require('../src/runtime');
 const { coordinatorConfig } = require('../src/coordinator-config');
-const { ProviderRequestError, MissingUploadConfirmationError, MissingSheetsConfirmationError, httpErrorStatus } = require('../src/provider-errors');
+const { ProviderRequestError, MissingUploadConfirmationError, MissingSheetsConfirmationError,
+  UnverifiedSpreadsheetError, httpErrorStatus } = require('../src/provider-errors');
 const { usableMessageId } = require('../src/archive');
 const deletedCard = Symbol('deleted Telegram card');
 
@@ -88,10 +89,15 @@ function googleSheetsApi(context) {
     ...options, timeout: 30000, json: true,
   });
   return {
-    read: id => request('Google Sheets read', {
-      method: 'GET', url: endpoint + encodeURIComponent(id),
-      qs: { fields: 'sheets(properties(sheetId,title,gridProperties(rowCount)),data(rowData(values(userEnteredValue,note,dataValidation))))' },
-    }),
+    async read(id) {
+      const workbook = await request('Google Sheets read', {
+        method: 'GET', url: endpoint + encodeURIComponent(id),
+        qs: { fields: 'spreadsheetId,sheets(properties(sheetId,title,gridProperties(rowCount)),data(rowData(values(userEnteredValue,note,dataValidation))))' },
+      });
+      // A workbook with similar tabs is not proof that it is the requested file.
+      if (workbook?.spreadsheetId !== id) throw new UnverifiedSpreadsheetError();
+      return workbook;
+    },
     async write(id, requests) {
       const receipt = await request('Google Sheets write', {
         method: 'POST', url: endpoint + encodeURIComponent(id) + ':batchUpdate', body: { requests },
