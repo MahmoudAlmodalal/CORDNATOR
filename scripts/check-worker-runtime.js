@@ -128,7 +128,17 @@ async function check(bundle, tooling) {
     assert.deepEqual(downloads, [...bothFiles, ...bothFiles]);
     await webhook(partialExport, { ok: true, exported: true });
     assert.deepEqual(downloads, [...bothFiles, ...bothFiles, bothFiles[1]]);
+    await webhook({ message_id: 9, text: '/pending رد مقترح #أحمد' });
+    assert.match(sends.at(-1).text, /لا توجد تكليفات مفتوحة لها ردّ مقترح/u);
+    await webhook({ ...forward, message_id: 10, text: 'رفعت تقرير الحضور',
+      date: forward.date + 60, forward_origin: { ...forward.forward_origin, date: forward.date + 60 } });
+    await webhook({ message_id: 11, text: '/pending رد مقترح #أحمد' });
+    assert.match(sends.at(-1).text, /تقرير الحضور[^\n]+بانتظار الرد[^\n]+ردّ مقترح بانتظار التأكيد[^\n]+#1/u);
+    assert.doesNotMatch(sends.at(-1).text, /رفعت تقرير الحضور/u);
+    assert.equal(sends.at(-1).reply_parameters?.message_id, 11);
+    assert.deepEqual(downloads, [...bothFiles, ...bothFiles, bothFiles[1]], 'the task report did not trigger downloads');
     console.log('Local workerd restart kept the original task and card and resumed only its undelivered Excel file.');
+    console.log('The proposed-reply task filter showed only the matching open task without exposing reply text.');
   } finally {
     try { await runtime?.dispose(); } finally { rmSync(dataDir, { recursive: true, force: true }); }
   }

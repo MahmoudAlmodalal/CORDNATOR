@@ -27,6 +27,9 @@ function summaryPages(db, now, {
   const firstHeading = heading + asOfLabel;
   const continuation = `${heading} (متابعة)${asOfLabel}`;
   const deadlineChoices = filter === 'deadline_draft';
+  const proposedReplies = filter === 'proposed_reply';
+  const hasProposedReply = `EXISTS (SELECT 1 FROM messages m WHERE ${awaitingReview()}
+    AND m.candidate_id=tasks.id AND m.trainer_id=tasks.trainer_id)`;
   const dueInstant = sqlDeadline('tasks.due_at');
   const first = dayRange ? calendarMidnight(dayRange.first) : null;
   const afterLast = dayRange ? calendarMidnight(shiftDay(dayRange.last, 1)) : null;
@@ -36,12 +39,12 @@ function summaryPages(db, now, {
     SELECT tasks.id, tasks.trainer_id, trainers.name, tasks.title, tasks.status, tasks.due_at, tasks.due_draft,
       ${dueInstant} AS due_instant,
       request.draft IS NOT NULL AS correction_pending,
-      EXISTS (SELECT 1 FROM messages m WHERE ${awaitingReview()}
-        AND m.candidate_id=tasks.id AND m.trainer_id=tasks.trainer_id) AS review_pending
+      ${proposedReplies ? '1' : hasProposedReply} AS review_pending
     FROM tasks JOIN trainers ON trainers.id = tasks.trainer_id
     LEFT JOIN messages request ON request.id=tasks.id AND request.type='request' AND request.task_id=tasks.id
     WHERE tasks.status IN ('waiting', 'following') ${onlyTrainer == null ? '' : 'AND tasks.trainer_id = ?'}
       ${deadlineChoices ? 'AND tasks.due_draft IS NOT NULL' : ''}
+      ${proposedReplies ? `AND ${hasProposedReply}` : ''}
       ${bounded ? `AND ${dueInstant} >= ? AND ${dueInstant} < ?` : ''}
     ORDER BY trainers.name, tasks.trainer_id, due_instant IS NULL, due_instant, tasks.id
   `).all(...(onlyTrainer == null ? [] : [onlyTrainer]), ...(bounded ? [first, afterLast] : []));
@@ -157,7 +160,7 @@ const filterLabel = argument => argument.replace(/[\u064B-\u065F\u0670ـ]/gu, ''
   .trim().replace(/\s+/gu, ' ').toLowerCase();
 const westernDigits = text => text.replace(/[٠-٩۰-۹]/gu, digit => String(digit.charCodeAt(0) & 15));
 
-function parseDeadlineFilter(argument) {
+function parseTaskFilter(argument) {
   const label = westernDigits(filterLabel(argument));
   if (label === 'overdue' || label === 'متاخر') return 'overdue';
   if (label === 'undated' || label === 'بلا موعد') return 'undated';
@@ -165,6 +168,7 @@ function parseDeadlineFilter(argument) {
   if (['tomorrow', 'بكرا', 'بكرة', 'غدا', 'الغد'].includes(label)) return 'tomorrow';
   if (['7 ايام', '7 days', 'سبعة ايام', 'سبع ايام'].includes(label)) return 'next_week';
   if (label === 'deadline choices' || label === 'توضيح الموعد') return 'deadline_draft';
+  if (label === 'proposed reply' || label === 'رد مقترح') return 'proposed_reply';
   return null;
 }
 
@@ -191,7 +195,7 @@ function parsePendingRequest(message) {
     const after = digits === undefined ? undefined : /^\d+$/u.test(digits) ? Number(digits) : NaN;
     return { filter: ['خارج المراجعة', 'excluded'].includes(review[1]) ? 'excluded' : 'review', after, ...scoped };
   }
-  const filter = parseDeadlineFilter(filterText);
+  const filter = parseTaskFilter(filterText);
   if (filter && split === -1) return { filter };
   return filter && scoped ? { filter, ...scoped } : { filter: 'invalid' };
 }
@@ -205,6 +209,7 @@ const pendingViews = {
   next_week: { heading: 'تكليفات الأيام السبعة القادمة (بتوقيت القدس)', empty: 'لا توجد تكليفات تستحق في هذه الفترة', prefix: '٧ أيام ' },
   date: { heading: 'تكليفات التاريخ المحدّد (بتوقيت القدس)', empty: 'لا توجد تكليفات تستحق في هذا التاريخ', prefix: '' },
   deadline_draft: { heading: 'مواعيد بانتظار اختيار المنسّق (بتوقيت القدس)', empty: 'لا توجد مواعيد تنتظر اختيارًا', prefix: 'توضيح الموعد ' },
+  proposed_reply: { heading: 'تكليفات لها ردّ مقترح بانتظار التأكيد', empty: 'لا توجد تكليفات مفتوحة لها ردّ مقترح بانتظار التأكيد', prefix: 'رد مقترح ' },
 };
 
 const replyViews = {
@@ -279,7 +284,7 @@ function pendingPages(db, now, { filter, alias, localId, after, day }) {
     return [`رقم المتابعة غير صالح. ابدأ من جديد بالأمر ${reviewCommand(replyView, undefined, localId)}.`];
   }
   if (filter === 'invalid_date') return ['التاريخ غير صالح. اكتب تاريخًا موجودًا بصيغة السنة-الشهر-اليوم. مثال: /pending 2026-01-15.'];
-  if (filter === 'invalid') return ['استخدم /pending لعرض الكل، أو /pending اليوم، أو /pending بكرا، أو /pending ٧ أيام، أو /pending 2026-01-15، أو /pending متأخر، أو /pending بلا موعد، أو /pending توضيح الموعد لاختيارات المواعيد، أو /pending مراجعة للردود المنتظرة. مثال لتصفية التكليفات: /pending اليوم #أحمد.'];
+  if (filter === 'invalid') return ['استخدم /pending لعرض الكل، أو /pending اليوم، أو /pending بكرا، أو /pending ٧ أيام، أو /pending 2026-01-15، أو /pending متأخر، أو /pending بلا موعد، أو /pending توضيح الموعد لاختيارات المواعيد، أو /pending رد مقترح للتكليفات التي لها ردّ ينتظر التأكيد، أو /pending مراجعة لقائمة الردود. مثال لتصفية التكليفات: /pending اليوم #أحمد.'];
   const view = pendingViews[filter];
   let trainer;
   if (alias || localId) {

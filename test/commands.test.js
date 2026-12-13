@@ -266,6 +266,53 @@ test('open-task lists distinguish a proposed reply without treating it as confir
   assert.ok(inbox.slice(2).some(text => /^فات موعد[^\n]+#1/u.test(text)), 'reminders are not suppressed');
 });
 
+test('/pending رد مقترح shows only open tasks with an actionable reply from the same trainer', async t => {
+  const { request, filename } = fixture(t, db => db.exec(`
+    INSERT INTO trainers(id,name,alias,active) VALUES ('a','أحمد','أحمد',1),('b','أحمد السابق','أحمد',0);
+    INSERT INTO tasks(id,trainer_id,title,status,due_at,last_reminder_for) VALUES
+      (1,'a','الحضور','waiting','2026-01-15T11:00:00Z','2026-01-15T11:00:00Z'),
+      (2,'a','التقرير','following',NULL,NULL), (3,'a','المراجعة','waiting',NULL,NULL),
+      (4,'a','تكليف مغلق','done',NULL,NULL), (5,'a','تكليف سابق','following',NULL,NULL),
+      (6,'b','مهمة المدرب السابق','following',NULL,NULL);
+    INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,candidate_id,draft) VALUES
+      (11,'fixture:11','private text','2026-01-15T11:30:00Z','a','reply','pending',1,NULL),
+      (12,'fixture:12','private text','2026-01-15T11:30:00Z','a','reply','pending',1,NULL),
+      (13,'fixture:13','private text','2026-01-15T11:30:00Z','b','reply','pending',2,NULL),
+      (14,'fixture:14','private text','2026-01-15T11:30:00Z','a','reply','pending',3,'{}'),
+      (15,'fixture:15','private text','2026-01-15T11:30:00Z','a','reply','pending',4,NULL),
+      (16,'fixture:16','private text','2026-01-15T11:30:00Z','a','reply','excluded',5,NULL),
+      (17,'fixture:17','private text','2026-01-15T11:30:00Z','a','reply','confirmed',5,NULL),
+      (18,'fixture:18','private text','2026-01-15T11:30:00Z','a','reply','pending',NULL,NULL),
+      (19,'fixture:19','private text','2026-01-15T11:30:00Z','b','reply','pending',6,NULL);
+    INSERT INTO settings(key,value) VALUES ('export_pending','1');`));
+  const snapshot = () => {
+    const db = openDb(filename);
+    try { return ['tasks', 'messages'].map(table => db.prepare(`SELECT * FROM ${table} ORDER BY id`).all()); }
+    finally { db.close(); }
+  };
+  const before = snapshot(), inbox = [];
+  const api = { async send(text, replyTo) { inbox.push({ text, replyTo }); },
+    async card() { assert.fail('the report must not edit cards'); },
+    async upload() { assert.fail('the report must not upload'); } };
+  await request('/pending رد مقترح', api, 90, 99);
+  await request('/pending رد مقترح', api, 90, 7, 'group');
+  assert.equal(inbox.length, 0);
+  await request('/pending رد مقترح', api, 90);
+  await request('/pending رد مقترح', api, 90);
+  assert.equal(inbox.length, 1);
+  assert.equal(inbox[0].replyTo, 90);
+  assert.deepEqual([...inbox[0].text.matchAll(/ · #(\d+)$/gmu)].map(row => row[1]), ['1', '6']);
+  assert.match(inbox[0].text, /الحضور[^\n]+بانتظار الرد[^\n]+ردّ مقترح بانتظار التأكيد/u);
+  assert.doesNotMatch(inbox[0].text, /private/u);
+  await request('/pending ردّ مقترح #أحمد', api, 91);
+  assert.match(inbox[1].text, /\/pending رد مقترح id a/u);
+  assert.match(inbox[1].text, /أحمد السابق \(غير نشط\): \/pending رد مقترح id b/u);
+  await request('/pending رد مقترح id b', api, 92);
+  assert.match(inbox[2].text, /مهمة المدرب السابق[^\n]+#6/u);
+  assert.doesNotMatch(inbox[2].text, /#1/u);
+  assert.deepEqual(snapshot(), before);
+});
+
 test('/pending مراجعة lists unconfirmed replies without changing tasks or publishing reply text', async t => {
   const { request, filename } = fixture(t, db => db.exec(`
     INSERT INTO trainers(id,name) VALUES ('a','أحمد'),('b','سارة');
