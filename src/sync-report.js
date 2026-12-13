@@ -149,7 +149,13 @@ function buildReport(db, trainers, { month, alias, localId }, asOf, { runtime = 
   const status = [oneDriveStatusText(db, asOf, oneDriveConfigured), telegramStatusText(db, asOf),
     coordinatorQueueText(db), scheduleStatusText(db, asOf, runtime)]
     .filter(Boolean).join('\n\n');
-  if (runtime === 'Cloudflare') return `${status}\n\nمزامنة Google Sheets غير متاحة في نسخة Cloudflare.`;
+  if (runtime === 'Cloudflare') {
+    let directoryIssue = '';
+    try { readDirectory(trainers); } catch {
+      directoryIssue = '\n\nدليل المدربين في Cloudflare غير صالح أو تعذّر قراءته. افحص إعداد TRAINERS_JSON قبل استئناف المعالجة أو التصدير.';
+    }
+    return `${status}${directoryIssue}\n\nمزامنة Google Sheets غير متاحة في نسخة Cloudflare.`;
+  }
   let directory;
   try { directory = readDirectory(trainers); } catch {
     return `${status}\n\nتعذّر قراءة دليل المدربين أو أن بياناته غير صالحة. افحص ملف trainers.json قبل استئناف المعالجة.\nتظلّ تذكيرات المواعيد المحفوظة متاحة في المحادثة الخاصة؛ تتوقّف معالجة الرسائل الجديدة والرفع والمزامنة حتى تصحيح الدليل.`;

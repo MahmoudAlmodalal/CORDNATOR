@@ -437,6 +437,46 @@ for (const [env, configured] of [
   });
 }
 
+for (const [kind, directory] of [
+  ['unreadable JSON', '{"synthetic-private-trainer":'],
+  ['invalid records', JSON.stringify([{ id: 'private-fixture', name: 'synthetic-private-trainer', telegram_id: 0 }])],
+]) test(`Worker /sync diagnoses ${kind} without replacing the stored directory`, async t => {
+  const wall = Date.parse('2026-12-13T12:00:00Z');
+  t.mock.method(Date, 'now', () => wall);
+  const { db, call } = workerTracker(t, { TRAINERS_JSON: directory,
+    MS_CLIENT_ID: 'fixture', MS_CLIENT_SECRET: 'fixture', MS_REFRESH_TOKEN: 'fixture' });
+  db.exec("INSERT INTO trainers(id,name,telegram_id) VALUES ('saved','اسم محفوظ خاص','22')");
+  markDirty(db);
+  const sent = [];
+  fixtureFetch = async (address, options) => {
+    const url = new URL(address);
+    assert.equal(url.hostname, 'api.telegram.org', 'a bad directory must not trigger a provider upload');
+    assert.ok(url.pathname.endsWith('/sendMessage'));
+    const body = JSON.parse(options.body);
+    assert.equal(body.chat_id, '1');
+    sent.push(body);
+    return Response.json({ ok: true, result: { message_id: 102, chat: { id: 1 } } });
+  };
+  const command = (message_id, text, actor = 1) => call('/update', { message: {
+    message_id, text, from: { id: actor }, chat: { id: 1, type: 'private' },
+  } });
+  assert.deepEqual(await (await command(1, '/sync', 2)).json(), { ok: true, ignored: true });
+  await assert.rejects(call('/tick', { scheduledTime: wall }), /TRAINERS_JSON/u);
+  await assert.rejects(command(2, '/export'), /TRAINERS_JSON/u);
+  assert.deepEqual(sent, []);
+  await command(3, '/sync');
+  await command(3, '/sync');
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].reply_parameters.message_id, 3);
+  assert.match(sent[0].text, /دليل المدربين في Cloudflare غير صالح[^\n]+TRAINERS_JSON/u);
+  assert.match(sent[0].text, /انتهى الفحص مع مشكلة/u);
+  assert.match(sent[0].text, /مزامنة Google Sheets غير متاحة في نسخة Cloudflare/u);
+  assert.doesNotMatch(sent[0].text, /synthetic-private-trainer|private-fixture|اسم محفوظ خاص/u);
+  assert.deepEqual(db.prepare('SELECT id,active,telegram_id FROM trainers').all().map(row => ({ ...row })),
+    [{ id: 'saved', active: 1, telegram_id: '22' }]);
+  assert.equal(db.prepare("SELECT value FROM settings WHERE key='export_pending'").get().value, '1');
+});
+
 test('Worker defers Telegram reminders on a rate limit without blocking OneDrive', async t => {
   let wall = Date.parse('2026-12-13T12:00:00Z');
   t.mock.method(Date, 'now', () => wall);

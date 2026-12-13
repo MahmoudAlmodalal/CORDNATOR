@@ -1,6 +1,6 @@
 import { DurableObject } from 'cloudflare:workers';
 import defaultTrainers from '../config/trainers.example.json';
-import { initSchema, loadTrainers } from '../src/db.js';
+import { initSchema, loadTrainers, TrainerDirectoryError } from '../src/db.js';
 import { handleUpdate, deliverCard, cardLookupInput } from '../src/bot.js';
 import { authorized, usableMessageId } from '../src/archive.js';
 import { sendSummary, parsePendingRequest, sendOpenTasks } from '../src/summary.js';
@@ -190,7 +190,8 @@ function createUploader(env) {
 
 function parseTrainers(env) {
   if (env.TRAINERS_JSON) {
-    return JSON.parse(env.TRAINERS_JSON);
+    try { return JSON.parse(env.TRAINERS_JSON); }
+    catch { throw new TrainerDirectoryError('TRAINERS_JSON is not valid JSON'); }
   }
   return defaultTrainers;
 }
@@ -231,12 +232,19 @@ export class TrainerTrackerDO extends DurableObject {
     return next;
   }
 
-  ensureReady(trainers) {
+  ensureSchema() {
     if (!this.initialized) {
       initSchema(this.db);
       this.initialized = true;
     }
-    loadTrainers(this.db, trainers);
+  }
+
+  ensureReady(trainers) {
+    this.ensureSchema();
+    try { loadTrainers(this.db, trainers); } catch (error) {
+      if (!(error instanceof TrainerDirectoryError)) throw error;
+      throw new TrainerDirectoryError('TRAINERS_JSON contains an invalid trainer directory');
+    }
   }
 
   async sendExcelToTelegram(tgApi, message) {
@@ -272,18 +280,11 @@ export class TrainerTrackerDO extends DurableObject {
     if (update !== undefined && !authorized(update, config)) {
       return { ok: true, ignored: true };
     }
-    const trainers = parseTrainers(this.env);
-    this.ensureReady(trainers);
+    this.ensureSchema();
     const clock = Date.now;
     const telegram = telegramDelivery(this.db, telegramApi(config.token, config.chatId), clock);
     const message = update?.message;
     const text = message?.text?.trim();
-    if (message && !message.forward_origin && text && /^(\/export|اكسل|إكسل|تصدير|excel)$/i.test(text)) {
-      await this.sendExcelToTelegram(telegram, message);
-      telegram.finish();
-      return { ok: true, exported: true };
-    }
-
     const uploader = createUploader(this.env);
     const now = new Date(clock());
     const trigger = typeof scheduledTime === 'number' ? new Date(scheduledTime) : now;
@@ -293,15 +294,28 @@ export class TrainerTrackerDO extends DurableObject {
       : null;
     const reply = response => telegram.send(response, message.message_id);
     try {
-      if (isHelpRequest(message)) {
-        await sendHelp(this.db, message, reply, 'Cloudflare');
-        return { ok: true };
-      }
       const sync = parseSyncRequest(message);
+      let trainers;
+      try { trainers = parseTrainers(this.env); } catch (error) {
+        if (!sync || !(error instanceof TrainerDirectoryError)) throw error;
+        trainers = null;
+      }
+      // Diagnostics can inspect existing queues without loading a malformed
+      // directory or making any changes to the saved trainer records.
       if (sync) {
         await sendSyncReport(this.db, trainers, message, sync, reply, clock, {
           runtime: 'Cloudflare', oneDriveConfigured: uploader !== null,
         });
+        return { ok: true };
+      }
+      this.ensureReady(trainers);
+      if (message && !message.forward_origin && text && /^(\/export|اكسل|إكسل|تصدير|excel)$/i.test(text)) {
+        await this.sendExcelToTelegram(telegram, message);
+        telegram.finish();
+        return { ok: true, exported: true };
+      }
+      if (isHelpRequest(message)) {
+        await sendHelp(this.db, message, reply, 'Cloudflare');
         return { ok: true };
       }
       const pending = parsePendingRequest(message);

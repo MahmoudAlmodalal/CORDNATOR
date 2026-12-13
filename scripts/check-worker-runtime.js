@@ -26,7 +26,7 @@ async function check(bundle, tooling) {
   }).map(([key, value]) => [key, { type: 'json', value }]));
   let runtime;
   try {
-    const boot = () => new Miniflare({
+    const boot = (override = {}) => new Miniflare({
       host: '127.0.0.1', port: 0, cf: false, enableDevRegistry: false,
       telemetry: { enabled: false }, resourcePersistencePath: dataDir,
       workers: [{
@@ -36,7 +36,7 @@ async function check(bundle, tooling) {
           compatibilityFlags: config.compatibility_flags,
           manifest: { mainModule: 'worker.js', modules: { 'worker.js': { type: 'esm', contents } } },
           exports: { TrainerTrackerDO: { type: 'durable-object', storage: 'sqlite', state: 'created' } },
-          env: { ...bindings, TRACKER: { type: 'durable-object', worker: name, exportName: 'TrainerTrackerDO' } },
+          env: { ...bindings, ...override, TRACKER: { type: 'durable-object', worker: name, exportName: 'TrainerTrackerDO' } },
         },
         dev: { outboundService: { type: 'fetcher', async handler(request) {
           // Never pass an outbound request through to a provider.
@@ -155,9 +155,19 @@ async function check(bundle, tooling) {
     assert.match(sends.at(-1).text, /ردود بانتظار تأكيد الربط: 1[^\n]+\/pending مراجعة/u);
     assert.doesNotMatch(sends.at(-1).text, /تقرير الفرز التجريبي|رفعت تقرير الحضور/u);
     assert.deepEqual(downloads, [...bothFiles, ...bothFiles, bothFiles[1]], 'intake did not trigger downloads');
+    await runtime.dispose();
+    runtime = undefined;
+    runtime = boot({ TRAINERS_JSON: { type: 'json', value: '{synthetic-invalid-directory' } });
+    await webhook({ message_id: 17, text: '/sync' });
+    assert.match(sends.at(-1).text, /دليل المدربين في Cloudflare غير صالح[^\n]+TRAINERS_JSON/u);
+    assert.match(sends.at(-1).text, /رسائل بانتظار الفرز: 1/u, 'an invalid new directory did not replace persisted work');
+    assert.doesNotMatch(sends.at(-1).text, /synthetic-invalid-directory/u);
+    await webhook({ message_id: 18, text: '/export' }, null);
+    assert.deepEqual(downloads, [...bothFiles, ...bothFiles, bothFiles[1]], 'the invalid directory blocks exports');
     console.log('Local workerd restart kept the original task and card and resumed only its undelivered Excel file.');
     console.log('The proposed-reply task filter showed only the matching open task without exposing reply text.');
     console.log('Unassigned forwarded requests stayed discoverable through intake and their card could be reopened.');
+    console.log('Private sync diagnostics remained available with an invalid trainer directory, without exporting.');
   } finally {
     try { await runtime?.dispose(); } finally { rmSync(dataDir, { recursive: true, force: true }); }
   }
