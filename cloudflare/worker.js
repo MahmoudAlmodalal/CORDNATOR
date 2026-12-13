@@ -131,8 +131,10 @@ function telegramApi(token, chatId) {
       }
       const data = await res.json().catch(() => null);
       if (!res.ok || data?.ok !== true) {
-        throw new ProviderRequestError('Telegram sendDocument',
-          httpErrorStatus(res.status) ?? httpErrorStatus(data?.error_code), data?.parameters?.retry_after);
+        const transportStatus = httpErrorStatus(res.status);
+        const telegramStatus = httpErrorStatus(data?.error_code);
+        const status = transportStatus === 429 || telegramStatus === 429 ? 429 : transportStatus ?? telegramStatus;
+        throw new ProviderRequestError('Telegram sendDocument', status, data?.parameters?.retry_after);
       }
       if (!usableMessageId(data.result?.message_id)) throw new Error('Telegram sendDocument: missing or invalid message ID');
       if (!sentToChat(data.result)) throw new Error('Telegram sendDocument: missing or mismatched chat confirmation');
@@ -272,23 +274,23 @@ export class TrainerTrackerDO extends DurableObject {
     }
     const trainers = parseTrainers(this.env);
     this.ensureReady(trainers);
-    const tgApi = telegramApi(config.token, config.chatId);
-    const uploader = createUploader(this.env);
+    const clock = Date.now;
+    const telegram = telegramDelivery(this.db, telegramApi(config.token, config.chatId), clock);
     const message = update?.message;
     const text = message?.text?.trim();
     if (message && !message.forward_origin && text && /^(\/export|اكسل|إكسل|تصدير|excel)$/i.test(text)) {
-      await this.sendExcelToTelegram(tgApi, message);
+      await this.sendExcelToTelegram(telegram, message);
+      telegram.finish();
       return { ok: true, exported: true };
     }
 
-    const clock = Date.now;
+    const uploader = createUploader(this.env);
     const now = new Date(clock());
     const trigger = typeof scheduledTime === 'number' ? new Date(scheduledTime) : now;
     const scheduled = update === undefined;
     const started = scheduled
       ? recordScheduledCheck(this.db, Number.isFinite(trigger.getTime()) ? trigger : now, now.getTime())
       : null;
-    const telegram = telegramDelivery(this.db, tgApi, clock);
     const reply = response => telegram.send(response, message.message_id);
     try {
       if (isHelpRequest(message)) {

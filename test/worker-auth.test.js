@@ -292,6 +292,59 @@ for (const archiveChanged of [false, true]) {
   });
 }
 
+test('a Telegram export retry delay also defers scheduled reminders without blocking OneDrive', async t => {
+  let wall = Date.parse('2026-12-13T12:00:00Z');
+  t.mock.method(Date, 'now', () => wall);
+  const trainers = [{ id: 'a', name: 'مدرّب تجريبي' }];
+  const { db, call } = workerTracker(t, {
+    TRAINERS_JSON: JSON.stringify(trainers), MS_CLIENT_ID: 'fixture', MS_CLIENT_SECRET: 'fixture', MS_REFRESH_TOKEN: 'fixture',
+  });
+  loadTrainers(db, trainers);
+  db.exec("INSERT INTO tasks(id,trainer_id,title,due_at) VALUES (1,'a','التقرير','2026-12-13T11:00:00Z')");
+  markDirty(db);
+  const files = [], reminders = [], uploads = [];
+  fixtureFetch = async (address, options) => {
+    const url = new URL(address);
+    if (url.hostname === 'api.telegram.org') {
+      if (url.pathname.endsWith('/sendDocument')) {
+        files.push(options.body.get('document').name);
+        if (files.length === 2) return Response.json({
+          ok: false, error_code: 429, parameters: { retry_after: 90 }, description: 'synthetic provider details',
+        });
+        return Response.json({ ok: true, result: { message_id: 100 + files.length, chat: { id: 1 } } });
+      }
+      assert.ok(url.pathname.endsWith('/sendMessage'));
+      reminders.push(JSON.parse(options.body).text);
+      return Response.json({ ok: true, result: { message_id: 201, chat: { id: 1 } } });
+    }
+    if (url.hostname === 'login.microsoftonline.com') return Response.json({ access_token: 'fixture' });
+    if (url.hostname === 'graph.microsoft.com') {
+      assert.equal(options.method, 'PUT');
+      uploads.push(url.pathname);
+      return Response.json({ id: 'fixture' });
+    }
+    assert.fail('unexpected synthetic provider request');
+  };
+  const download = () => call('/update', { message: {
+    message_id: 14, text: '/export', from: { id: 1 }, chat: { id: 1, type: 'private' },
+  } });
+  const tick = () => call('/tick', { scheduledTime: wall });
+  await assert.rejects(download(), /Telegram sendDocument: HTTP 429/u);
+  assert.equal(uploads.length, 0);
+  await tick();
+  assert.equal(uploads.length, 2);
+  assert.deepEqual(reminders, []);
+  wall += 89_000;
+  await tick();
+  assert.deepEqual(reminders, []);
+  wall += 1000;
+  await tick();
+  assert.equal(reminders.length, 1);
+  await download();
+  assert.deepEqual(files, ['أرشيف الرسائل.xlsx', 'متابعة التكليفات.xlsx', 'متابعة التكليفات.xlsx']);
+  assert.equal(uploads.length, 2);
+});
+
 test('Worker rejects an out-of-range coordinator ID before updating its local state', async t => {
   const { db, call } = workerTracker(t, { COORDINATOR_TELEGRAM_ID: '9007199254740992' });
   await assert.rejects(call('/tick', { scheduledTime: 1797163200000 }), /same positive private Telegram ID/u);

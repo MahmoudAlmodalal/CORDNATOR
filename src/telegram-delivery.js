@@ -34,6 +34,8 @@ function telegramDelivery(db, api, clock) {
     send: (text, replyTo) => call(() => api.send(text, replyTo)),
     card: (id, payload) => call(() => api.card(id, payload)),
     answer: id => call(() => api.answer(id)),
+    ...(typeof api.sendDocument === 'function'
+      ? { sendDocument: (filename, buffer) => call(() => api.sendDocument(filename, buffer)) } : {}),
     ready: () => !deferred && !(previous?.until > clock()),
     finish() {
       if (!deferred && previous && previous.until <= clock()) {
