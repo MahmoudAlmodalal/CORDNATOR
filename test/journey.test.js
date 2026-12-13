@@ -363,6 +363,33 @@ test('confirming a conditional completion reply leaves the task open', async t =
   }
 });
 
+test('confirmed partial deliveries leave the task open and its reminder active', async t => {
+  const { db, forward, press } = fixture(t);
+  await forward(1, 'ارفع تقرير الحضور يوم ٢٠٢٦-١٢-١٥ الساعة ١٦', 42);
+  const task = () => db.prepare('SELECT status,due_at FROM tasks WHERE id=1').get();
+  const due = task().due_at;
+  assert.equal(due, '2026-12-15T14:00:00.000Z');
+  const partial = ['رفعت جزءًا من التقرير', 'تم إرسال التقرير جزئيًا',
+    'أرسلت نسخة غير مكتملة من التقرير', 'بعثت فقط جزء من التقرير'];
+  for (const [index, text] of partial.entries()) {
+    const id = index + 2;
+    await forward(id, text, 42);
+    assert.deepEqual({ ...db.prepare('SELECT type,original_text,outcome FROM messages WHERE id=?').get(id) },
+      { type: 'reply', original_text: text, outcome: 'followup' });
+    await press(999 + id, 'تأكيد الربط');
+    assert.deepEqual({ ...task() }, { status: 'following', due_at: due });
+  }
+  const reminders = [];
+  await sendReminders(db, new Date('2026-12-15T14:01:00Z'), async text => { reminders.push(text); });
+  assert.equal(reminders.length, 1);
+  assert.match(reminders[0], /تقرير الحضور/u);
+
+  await forward(6, 'سلّمت التقرير الكامل، والملف الثاني غير مكتمل', 42);
+  assert.equal(task().status, 'following');
+  await press(1005, 'تأكيد الربط');
+  assert.deepEqual({ ...task() }, { status: 'done', due_at: due });
+});
+
 test('a competing corrected date stays unscheduled until the coordinator picks day and time', async t => {
   const { db, forward, press, update, chat } = fixture(t);
   await forward(1, 'أرسل التقرير يوم ٢٠٢٦-١٢-١٥ الساعة ١٦، تصحيح الموعد ٣/٢/٢٠٢٧ الساعة ١٧', 42);

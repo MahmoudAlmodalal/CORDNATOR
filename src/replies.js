@@ -19,7 +19,14 @@ function replyOutcome(text) {
   if (/(?:^|[^\p{L}])(?:ما|لم|لن|مش|مو|لا|لسه|لسا|لسى|لمّا|رفعتش)(?=$|[^\p{L}])/u.test(words)
       || startsWithQuestion(words) || startsWithConditionalCompletion(words)
       || startsWithUncertainCompletion(words) || /[؟?]/u.test(words)) return 'followup';
-  return completionReport.test(words) ? 'done' : 'followup';
+  const completion = completionReport.exec(words);
+  if (!completion) return 'followup';
+  // Check the delivery clause, not a later comment about another file.
+  const detail = words.slice(completion.index + completion[0].length).split(/[.،,؛;!]/u, 1)[0].trim();
+  if (/^(?:فقط\s+)?جزءا?\s+من(?:\s|$)/u.test(detail)
+      || /(?:^|[^\p{L}])جزئيا(?=$|[^\p{L}])/u.test(detail)
+      || /^(?:ال)?نسخ[ةه]\s+غير\s+(?:كامل|مكتمل)[ةه]?(?:\s|$)/u.test(detail)) return 'followup';
+  return 'done';
 }
 
 function candidates(db, trainerId) {
