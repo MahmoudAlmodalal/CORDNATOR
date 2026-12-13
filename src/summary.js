@@ -347,13 +347,14 @@ function pendingCardReport(db, after) {
       WHEN m.type='request' AND m.task_id=m.id AND EXISTS (SELECT 1 FROM tasks WHERE id=m.id) THEN 'task'
       WHEN (${awaitingReview()}) OR (${excludedFromReview()}) THEN 'review'
       WHEN ${awaitingIntake()} THEN 'intake'
+      ELSE 'card'
     END AS lookup
     FROM messages m WHERE m.pending_view IS NOT NULL AND m.id>? ORDER BY m.id LIMIT ?`).all(after ?? 0, max + 1);
   const lines = [`بطاقات بانتظار الإرسال أو التحديث: ${total}`];
   if (!rows.length) return `لا توجد بطاقات أخرى بعد هذا الرقم. للعودة إلى البداية، أرسل ${command}.\n${lines[0]}`;
   for (const { id, card_id, lookup } of rows.slice(0, max)) {
     const state = card_id > 0 ? 'تحديث معلّق' : 'لم تُرسل بعد';
-    lines.push(`• رسالة #${id} · ${state}${lookup ? ` · /${lookup} ${id}` : ''}`);
+    lines.push(`• رسالة #${id} · ${state} · /${lookup} ${id}`);
   }
   lines.push('هذه القائمة لا تعيد الإرسال؛ تحاول الجدولة تسليم البطاقات المعلّقة.');
   if (rows.length > max) lines.push(`لبقية البطاقات: ${command} بعد ${rows[max - 1].id}`);

@@ -128,7 +128,7 @@ test('the delivery queue shows unsent cards and pending updates without retrying
   assert.equal(reports.length, 1);
   assert.equal(reports[0].replyTo, 51);
   assert.match(reports[0].text, /بطاقات بانتظار الإرسال أو التحديث: 21/u);
-  assert.match(reports[0].text, /رسالة #1 · لم تُرسل بعد/u);
+  assert.match(reports[0].text, /رسالة #1 · لم تُرسل بعد · \/card 1/u);
   assert.match(reports[0].text, /رسالة #2 · تحديث معلّق · \/task 2/u);
   assert.match(reports[0].text, /رسالة #3 · تحديث معلّق · \/review 3/u);
   assert.match(reports[0].text, /\/pending بطاقات بعد 20/u);
@@ -144,6 +144,45 @@ test('the delivery queue shows unsent cards and pending updates without retrying
   await request('/pending بطاقات بعد ٢٢', api, 53);
   assert.match(reports[2].text, /لا توجد بطاقات أخرى بعد هذا الرقم/u);
   assert.ok(reports.every(({ text }) => !/نص خاص|اسم خاص|عنوان خاص|fixture:/u.test(text)));
+});
+
+test('/card retries only the requested pending card, including a recorded note', async t => {
+  const { request, filename } = fixture(t, db => db.exec(`
+    INSERT INTO trainers(id,name) VALUES ('a','أحمد');
+    INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,card_id,pending_view) VALUES
+      (1,'fixture:1','ملاحظة لم تصل','2026-01-15T10:00:00Z','a','note','recorded',NULL,'{}'),
+      (2,'fixture:2','بطاقة أخرى تنتظر','2026-01-15T10:01:00Z','a','reply','confirmed',102,'{}'),
+      (3,'fixture:3','بطاقة مكتملة','2026-01-15T10:02:00Z','a','note','recorded',103,NULL);
+    INSERT INTO settings(key,value) VALUES ('export_pending','1');`));
+  const reports = [], attempts = [];
+  const api = { async send(text) { reports.push(text); }, async card(id, payload) {
+    attempts.push({ id, text: payload.text });
+    if (attempts.length === 1) throw Error('synthetic card failure');
+    return 201;
+  }, async upload() { assert.fail('retrying one card must not export'); } };
+  await request('/card ١', api, 50, 99);
+  await request('/card ١', api, 50, 7, 'group');
+  assert.deepEqual(attempts, []);
+  await request('/card ٣', api, 51);
+  assert.match(reports[0], /لا توجد بطاقة معلّقة بهذا الرقم/u);
+  await assert.rejects(request('/card ١', api, 52), /synthetic card failure/u);
+  const snapshot = () => {
+    const db = openDb(filename);
+    try {
+      assert.equal(db.prepare("SELECT value FROM settings WHERE key='export_pending'").get().value, '1');
+      return db.prepare('SELECT id,card_id,pending_view,type,review FROM messages ORDER BY id').all().map(row => ({ ...row }));
+    } finally { db.close(); }
+  };
+  const before = snapshot();
+  assert.equal(before[0].pending_view, '{}');
+  await request('/card ١', api, 52);
+  await request('/card ١', api, 52);
+  assert.deepEqual(attempts.map(item => item.id), [null, null]);
+  assert.ok(attempts.every(item => /رسالة #1 · ملاحظة[^]*ملاحظة لم تصل/u.test(item.text)));
+  assert.deepEqual(snapshot(), [{ ...before[0], card_id: 201, pending_view: null }, ...before.slice(1)]);
+  await request('/pending بطاقات', api, 53);
+  assert.match(reports.at(-1), /رسالة #2 · تحديث معلّق · \/card 2/u);
+  assert.doesNotMatch(reports.at(-1), /رسالة #1|بطاقة أخرى تنتظر/u);
 });
 
 test('/pending combines trainer and deadline filters without losing the filter on shared tags', async t => {

@@ -190,6 +190,13 @@ async function check(bundle, tooling) {
     assert.equal(sends.length, sentBeforeReport + 1, 'viewing the queue must not resend cards');
     assert.match(sends.at(-1).text, /رسالة #26 · لم تُرسل بعد · \/task 26/u);
     assert.doesNotMatch(sends.at(-1).text, /التقرير الخاص بقائمة التسليم/u);
+    const recoverCard = { message_id: 28, text: '/card ٢٦' };
+    await webhook(recoverCard);
+    await webhook(recoverCard);
+    assert.equal(sends.length, sentBeforeReport + 2, 'only the selected card is sent once');
+    assert.match(sends.at(-1).text, /^رسالة #26 · تكليف/u);
+    await webhook({ message_id: 29, text: '/pending بطاقات' });
+    assert.doesNotMatch(sends.at(-1).text, /رسالة #26/u);
     await runtime.dispose();
     runtime = undefined;
     runtime = boot({ TRAINERS_JSON: { type: 'json', value: '{synthetic-invalid-directory' } });
