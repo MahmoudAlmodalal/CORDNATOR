@@ -593,6 +593,40 @@ for (const [timestamp, begins, day] of [
   });
 }
 
+test('/pending accepts an exact Jerusalem date and preserves it when choosing a trainer', async t => {
+  const { request } = fixture(t, db => db.exec(`
+    INSERT INTO trainers(id,name,alias) VALUES ('a','أحمد حسن','أحمد'),('b','أحمد علي','احمد');
+    INSERT INTO tasks(id,trainer_id,title,status,due_at) VALUES
+      (1,'a','آخر يوم سابق','waiting','2028-02-28T21:59:59Z'),
+      (2,'a','بداية اليوم المطلوب','waiting','2028-02-28T22:00:00Z'),
+      (3,'a','نهاية اليوم المطلوب','following','2028-02-29T23:59:59+02:00'),
+      (4,'a','أول يوم تالٍ','waiting','2028-02-29T22:00:00Z'),
+      (5,'a','تكليف مكتمل','done','2028-02-29T10:00:00Z'),
+      (6,'b','تكليف المدرب الثاني','waiting','2028-02-29T10:00:00Z');
+    INSERT INTO settings(key,value) VALUES ('export_pending','1');`));
+  const messages = [];
+  const api = {
+    async send(text, replyTo) { messages.push({ text, replyTo }); },
+    async upload() { assert.fail('this report must not upload'); },
+  };
+  await request('/pending ٢٠٢٨-٠٢-٢٩ #أحمد', api, 1);
+  assert.match(messages[0].text, /\/pending 2028-02-29 id a/u);
+  assert.match(messages[0].text, /\/pending 2028-02-29 id b/u);
+  await request('/pending 2028-02-29 id a', api, 2);
+  assert.match(messages[1].text, /بتوقيت القدس\) · 2028-02-29/u);
+  assert.match(messages[1].text, /بداية اليوم المطلوب[^\n]+00:00 · #2/u);
+  assert.match(messages[1].text, /نهاية اليوم المطلوب[^\n]+23:59 · #3/u);
+  assert.doesNotMatch(messages[1].text, /#1|#4|#5|#6/u);
+  await request('/pending ۲۰۲۸-۰۲-۲۹', api, 3);
+  assert.match(messages[2].text, /تكليف المدرب الثاني[^\n]+#6/u);
+  await request('/pending ٢٠٢٦-٠٢-٢٩ #أحمد', api, 4);
+  assert.match(messages[3].text, /التاريخ غير صالح/u);
+  assert.doesNotMatch(messages[3].text, /تكليف المدرب الثاني|#\d/u);
+  await request('/pending 2028-03-02 id a', api, 5);
+  assert.match(messages[4].text, /2028-03-02[^\n]*\nلا توجد تكليفات تستحق في هذا التاريخ/u);
+  assert.deepEqual(messages.map(x => x.replyTo), [1, 2, 3, 4, 5]);
+});
+
 test('/task only opens the requested card, leaving other card and export retries queued', async t => {
   const { request, filename } = fixture(t, db => db.exec(`
     INSERT INTO trainers(id,name) VALUES ('a','أحمد');

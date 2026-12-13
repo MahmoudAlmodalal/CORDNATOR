@@ -1,6 +1,6 @@
 'use strict';
 const { statuses } = require('./labels');
-const { formatDeadline, readDueDraft, shiftDay } = require('./dates');
+const { formatDeadline, readDueDraft, shiftDay, validCalendarDay } = require('./dates');
 const { trainerChoices, parseTrainerScope } = require('./trainers');
 const { sqlDeadline, sqlInstant, instantMillis } = require('./sql-timestamps');
 const { awaitingReview, excludedFromReview } = require('./replies');
@@ -145,6 +145,7 @@ async function sendSummary(db, now, send) {
 
 const filterLabel = argument => argument.replace(/[\u064B-\u065F\u0670ـ]/gu, '').replace(/[أإآ]/gu, 'ا')
   .trim().replace(/\s+/gu, ' ').toLowerCase();
+const westernDigits = text => text.replace(/[٠-٩۰-۹]/gu, digit => String(digit.charCodeAt(0) & 15));
 
 function parseDeadlineFilter(argument) {
   const label = filterLabel(argument);
@@ -169,9 +170,13 @@ function parsePendingRequest(message) {
   const filterText = split === -1 ? argument : argument.slice(0, split);
   const scoped = split === -1 ? null : parseTrainerScope(argument.slice(split + 1));
   if (split !== -1 && !scoped) return { filter: 'invalid' };
+  const day = westernDigits(filterText.trim());
+  if (/^\d{4}-\d{1,2}-\d{1,2}$/u.test(day)) {
+    return validCalendarDay(day) ? { filter: 'date', day, ...scoped } : { filter: 'invalid_date' };
+  }
   const review = filterLabel(filterText).match(/^(مراجعة|review|خارج المراجعة|excluded)(?: (?:بعد|after) (.+))?$/u);
   if (review) {
-    const digits = review[2]?.replace(/[٠-٩۰-۹]/gu, digit => String(digit.charCodeAt(0) & 15));
+    const digits = review[2] === undefined ? undefined : westernDigits(review[2]);
     const after = digits === undefined ? undefined : /^\d+$/u.test(digits) ? Number(digits) : NaN;
     return { filter: ['خارج المراجعة', 'excluded'].includes(review[1]) ? 'excluded' : 'review', after, ...scoped };
   }
@@ -186,6 +191,7 @@ const pendingViews = {
   undated: { heading: 'التكليفات بلا موعد', empty: 'لا توجد تكليفات بلا موعد', prefix: 'بلا موعد ' },
   today: { heading: 'تكليفات اليوم (بتوقيت القدس)', empty: 'لا توجد تكليفات تستحق اليوم', prefix: 'اليوم ' },
   tomorrow: { heading: 'تكليفات بكرا (بتوقيت القدس)', empty: 'لا توجد تكليفات تستحق بكرا', prefix: 'بكرا ' },
+  date: { heading: 'تكليفات التاريخ المحدّد (بتوقيت القدس)', empty: 'لا توجد تكليفات تستحق في هذا التاريخ', prefix: '' },
   deadline_draft: { heading: 'مواعيد بانتظار اختيار المنسّق (بتوقيت القدس)', empty: 'لا توجد مواعيد تنتظر اختيارًا', prefix: 'توضيح الموعد ' },
 };
 
@@ -245,12 +251,13 @@ function reviewReport(db, view, after, trainer) {
   return lines.join('\n');
 }
 
-function pendingPages(db, now, { filter, alias, localId, after }) {
+function pendingPages(db, now, { filter, alias, localId, after, day }) {
   const replyView = replyViews[filter];
   if (replyView && after !== undefined && (!Number.isSafeInteger(after) || after <= 0)) {
     return [`رقم المتابعة غير صالح. ابدأ من جديد بالأمر ${reviewCommand(replyView, undefined, localId)}.`];
   }
-  if (filter === 'invalid') return ['استخدم /pending لعرض الكل، أو /pending اليوم، أو /pending بكرا، أو /pending متأخر، أو /pending بلا موعد، أو /pending توضيح الموعد لاختيارات المواعيد، أو /pending مراجعة للردود المنتظرة. مثال لتصفية التكليفات: /pending اليوم #أحمد.'];
+  if (filter === 'invalid_date') return ['التاريخ غير صالح. اكتب تاريخًا موجودًا بصيغة السنة-الشهر-اليوم. مثال: /pending 2026-01-15.'];
+  if (filter === 'invalid') return ['استخدم /pending لعرض الكل، أو /pending اليوم، أو /pending بكرا، أو /pending 2026-01-15، أو /pending متأخر، أو /pending بلا موعد، أو /pending توضيح الموعد لاختيارات المواعيد، أو /pending مراجعة للردود المنتظرة. مثال لتصفية التكليفات: /pending اليوم #أحمد.'];
   const view = pendingViews[filter];
   let trainer;
   if (alias || localId) {
@@ -262,7 +269,8 @@ function pendingPages(db, now, { filter, alias, localId, after }) {
     if (matches.length > 1) {
       const choices = matches.slice(0, 12).map(option => {
         const retired = option.active === 0 ? ' (غير نشط)' : '';
-        const command = replyView ? reviewCommand(replyView, after, option.id) : `/pending ${view.prefix}id ${option.id}`;
+        const prefix = day ? `${day} ` : view?.prefix;
+        const command = replyView ? reviewCommand(replyView, after, option.id) : `/pending ${prefix}id ${option.id}`;
         return `${preview(option.name, 100)}${retired}: ${command}`;
       });
       if (matches.length > choices.length) choices.push('استخدم الاسم الكامل لتضييق البحث.');
@@ -273,8 +281,8 @@ function pendingPages(db, now, { filter, alias, localId, after }) {
   if (replyView) return [reviewReport(db, replyView, after, trainer)];
   const scopeText = trainer ? ` لهذا المدرب: ${preview(trainer.name, 100)}` : '';
   // Advance the local calendar day, not the clock by 24 hours.
-  const calendarDay = filter === 'today' || filter === 'tomorrow'
-    ? shiftDay(formatDeadline(now).slice(0, 10), filter === 'tomorrow' ? 1 : 0) : null;
+  const calendarDay = day ?? (filter === 'today' || filter === 'tomorrow'
+    ? shiftDay(formatDeadline(now).slice(0, 10), filter === 'tomorrow' ? 1 : 0) : null);
   const heading = calendarDay ? `${view.heading} · ${calendarDay}` : view.heading;
   return summaryPages(db, now, {
     filter, heading, calendarDay, onlyTrainer: trainer?.id, empty: `${view.empty}${scopeText}.`,

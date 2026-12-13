@@ -296,4 +296,5 @@ function changeDueDay(draft) {
   return { dueAt: null, draft: { ...fields, page: day, day: null } };
 }
 
-module.exports = { parseDue, duePrompt, clarifyDue, startDue, enterDueTime, changeDueDay, formatDeadline, readDueDraft, shiftDay };
+module.exports = { parseDue, duePrompt, clarifyDue, startDue, enterDueTime, changeDueDay, formatDeadline, readDueDraft, shiftDay,
+  validCalendarDay };
