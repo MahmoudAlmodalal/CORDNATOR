@@ -91,8 +91,8 @@ async function check(bundle, tooling) {
       assert.deepEqual(JSON.parse(body), expected);
     };
     const webhook = (message, expected) => update({ message: { chat: { id: 7, type: 'private' }, from: { id: 7 }, ...message } }, expected);
-    const press = (message_id, data) => update({ callback_query: { id: 'fixture-query', data, from: { id: 7 },
-      message: { message_id, chat: { id: 7, type: 'private' } } } });
+    const press = (message_id, data, expected) => update({ callback_query: { id: 'fixture-query', data, from: { id: 7 },
+      message: { message_id, chat: { id: 7, type: 'private' } } } }, expected);
     await webhook(forward);
     await webhook({ message_id: 2, text: '/pending ٢٠٢٧-٠١-١٥ #أحمد' });
     assert.equal(sends.length, 2);
@@ -185,12 +185,22 @@ async function check(bundle, tooling) {
     assert.match(sends.at(-1).text, /دليل المدربين في Cloudflare غير صالح[^\n]+TRAINERS_JSON/u);
     assert.match(sends.at(-1).text, /رسائل بانتظار الفرز: 1/u, 'an invalid new directory did not replace persisted work');
     assert.doesNotMatch(sends.at(-1).text, /synthetic-invalid-directory/u);
+    await webhook({ message_id: 23, text: '/pending تصحيح' });
+    assert.match(sends.at(-1).text, /مسودّات التصحيح المعلّقة: 1[^]*رسالة #10/u);
+    await webhook({ message_id: 24, text: '/correction ١٠' });
+    assert.match(edits.at(-1).text, /راجِع التعديل ثم أكّده/u);
+    assert.equal(sends.at(-1).reply_parameters?.message_id, replyCardId);
+    const apply = edits.at(-1).reply_markup.inline_keyboard.flat().find(button => button.text === 'تأكيد الربط والتعديل');
+    assert.ok(apply);
+    await press(replyCardId, apply.callback_data, null);
+    await webhook({ message_id: 25, text: '/pending تصحيح' });
+    assert.match(sends.at(-1).text, /مسودّات التصحيح المعلّقة: 1[^]*رسالة #10/u);
     await webhook({ message_id: 18, text: '/export' }, null);
     assert.deepEqual(downloads, [...bothFiles, ...bothFiles, bothFiles[1]], 'the invalid directory blocks exports');
     console.log('Local workerd restart kept the original task and card and resumed only its undelivered Excel file.');
     console.log('The proposed-reply task filter showed only the matching open task without exposing reply text.');
     console.log('Unassigned forwarded requests stayed discoverable through intake and their card could be reopened.');
-    console.log('Private sync diagnostics remained available with an invalid trainer directory, without exporting.');
+    console.log('Private diagnostics and saved cards remained available with an invalid trainer directory, without exporting.');
   } finally {
     try { await runtime?.dispose(); } finally { rmSync(dataDir, { recursive: true, force: true }); }
   }

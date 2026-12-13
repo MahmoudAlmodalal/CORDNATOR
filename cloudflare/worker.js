@@ -304,28 +304,18 @@ export class TrainerTrackerDO extends DurableObject {
     const reply = response => telegram.send(response, message.message_id);
     try {
       const sync = parseSyncRequest(message);
-      let trainers;
-      try {
-        trainers = parseTrainers(this.env);
-        if (!sync) this.ensureReady(trainers);
-      } catch (error) {
-        if (!(error instanceof TrainerDirectoryError)) throw error;
-        if (scheduled) return await remindDuringDirectoryFailure(this.db, now, telegram, error);
-        if (!sync) throw error;
-        trainers = null;
-      }
-      // Diagnostics can inspect existing queues without loading a malformed
-      // directory or making any changes to the saved trainer records.
+      // View commands use saved records. An invalid directory must not
+      // prevent the coordinator from finding or opening held work.
       if (sync) {
+        let trainers;
+        try { trainers = parseTrainers(this.env); } catch (error) {
+          if (!(error instanceof TrainerDirectoryError)) throw error;
+          trainers = null;
+        }
         await sendSyncReport(this.db, trainers, message, sync, reply, clock, {
           runtime: 'Cloudflare', oneDriveConfigured: uploader !== null,
         });
         return { ok: true };
-      }
-      if (message && !message.forward_origin && text && /^(\/export|اكسل|إكسل|تصدير|excel)$/i.test(text)) {
-        await this.sendExcelToTelegram(telegram, message);
-        telegram.finish();
-        return { ok: true, exported: true };
       }
       if (isHelpRequest(message)) {
         await sendHelp(this.db, message, reply, 'Cloudflare');
@@ -339,6 +329,18 @@ export class TrainerTrackerDO extends DurableObject {
       if (cardLookupInput(message)) {
         await handleUpdate(this.db, update, config, telegram, now);
         return { ok: true };
+      }
+
+      try { this.ensureReady(parseTrainers(this.env)); } catch (error) {
+        if (scheduled && error instanceof TrainerDirectoryError) {
+          return await remindDuringDirectoryFailure(this.db, now, telegram, error);
+        }
+        throw error;
+      }
+      if (message && !message.forward_origin && text && /^(\/export|اكسل|إكسل|تصدير|excel)$/i.test(text)) {
+        await this.sendExcelToTelegram(telegram, message);
+        telegram.finish();
+        return { ok: true, exported: true };
       }
 
       const errors = [];

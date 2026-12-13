@@ -480,20 +480,29 @@ for (const [env, configured] of [
 for (const [kind, directory] of [
   ['unreadable JSON', '{"synthetic-private-trainer":'],
   ['invalid records', JSON.stringify([{ id: 'private-fixture', name: 'synthetic-private-trainer', telegram_id: 0 }])],
-]) test(`Worker /sync diagnoses ${kind} without replacing the stored directory`, async t => {
+]) test(`Worker diagnoses ${kind} and keeps stored cards available without replacing the directory`, async t => {
   const wall = Date.parse('2026-12-13T12:00:00Z');
   t.mock.method(Date, 'now', () => wall);
   const { db, call } = workerTracker(t, { TRAINERS_JSON: directory,
     MS_CLIENT_ID: 'fixture', MS_CLIENT_SECRET: 'fixture', MS_REFRESH_TOKEN: 'fixture' });
-  db.exec("INSERT INTO trainers(id,name,telegram_id) VALUES ('saved','اسم محفوظ خاص','22')");
+  db.exec(`
+    INSERT INTO trainers(id,name,alias,telegram_id) VALUES ('saved','اسم محفوظ خاص','مدرب','22');
+    INSERT INTO tasks(id,trainer_id,title) VALUES (11,'saved','تكليف محفوظ');
+    INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,task_id,card_id)
+      VALUES (11,'fixture:11','رسالة محفوظة','2026-12-13T10:00:00Z','saved','request','recorded',11,101);
+  `);
   markDirty(db);
-  const sent = [];
+  const sent = [], edits = [];
   fixtureFetch = async (address, options) => {
     const url = new URL(address);
     assert.equal(url.hostname, 'api.telegram.org', 'a bad directory must not trigger a provider upload');
-    assert.ok(url.pathname.endsWith('/sendMessage'));
     const body = JSON.parse(options.body);
     assert.equal(body.chat_id, '1');
+    if (url.pathname.endsWith('/editMessageText')) {
+      edits.push(body);
+      return Response.json({ ok: true, result: { message_id: body.message_id, chat: { id: 1 } } });
+    }
+    assert.ok(url.pathname.endsWith('/sendMessage'));
     sent.push(body);
     return Response.json({ ok: true, result: { message_id: 102, chat: { id: 1 } } });
   };
@@ -512,6 +521,26 @@ for (const [kind, directory] of [
   assert.match(sent[0].text, /انتهى الفحص مع مشكلة/u);
   assert.match(sent[0].text, /مزامنة Google Sheets غير متاحة في نسخة Cloudflare/u);
   assert.doesNotMatch(sent[0].text, /synthetic-private-trainer|private-fixture|اسم محفوظ خاص/u);
+  await command(4, '/pending #مدرب', 2);
+  await command(5, '/task ١١', 2);
+  assert.equal(sent.length, 1);
+  assert.deepEqual(edits, []);
+  await command(6, '/help');
+  assert.match(sent.at(-1).text, /أوامر المنسّق/u);
+  await command(7, '/pending #مدرب');
+  assert.match(sent.at(-1).text, /تكليف محفوظ[^\n]+#11/u);
+  await command(8, '/task ١١');
+  await command(8, '/task ١١');
+  assert.deepEqual(edits.map(edit => edit.message_id), [101]);
+  assert.match(edits[0].text, /رسالة محفوظة/u);
+  assert.match(sent.at(-1).text, /بطاقة التكليف #11/u);
+  assert.equal(sent.at(-1).reply_parameters.message_id, 101);
+  const blockedUpdate = call('/update', { message: { message_id: 9, text: 'يرجى إرسال تقرير جديد', date: wall / 1000,
+    forward_origin: { type: 'user', date: wall / 1000, sender_user: { id: 22 } },
+    from: { id: 1 }, chat: { id: 1, type: 'private' },
+  } });
+  await assert.rejects(blockedUpdate, /TRAINERS_JSON/u);
+  assert.equal(db.prepare('SELECT count(*) AS total FROM messages').get().total, 1);
   assert.deepEqual(db.prepare('SELECT id,active,telegram_id FROM trainers').all().map(row => ({ ...row })),
     [{ id: 'saved', active: 1, telegram_id: '22' }]);
   assert.equal(db.prepare("SELECT value FROM settings WHERE key='export_pending'").get().value, '1');
