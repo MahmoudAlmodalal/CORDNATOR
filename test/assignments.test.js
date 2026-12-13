@@ -12,6 +12,17 @@ test('Arabic notes, replies and ambiguous forwards stay distinguishable from req
   assert.equal(classify('يرجى تحضير كشف الحضور'), 'request');
 });
 
+test('courteous Arabic requests are not mistaken for questions about task status', () => {
+  for (const text of ['ممكن تبعت التقرير؟', 'فيك ترفعي كشف الحضور؟',
+    'بتقدر ترسللنا الملف بكرا؟', 'لو سمحت، ممكن تجهز تقرير الحضور؟']) {
+    assert.equal(classify(text), 'request', text);
+  }
+  for (const text of ['ممكن أعرف إذا وصل التقرير؟', 'لو سمحت ممكن أتأكد إذا وصل التقرير؟',
+    'لو سمحت متى موعد التقرير؟', 'ممكن رفعت التقرير؟']) {
+    assert.equal(classify(text), 'reply', text);
+  }
+});
+
 test('the colloquial sent and not-yet-sent replies are distinct from the send request', () => {
   assert.equal(classify('بعثت التقرير'), 'reply');
   assert.equal(classify('ما بعثت التقرير'), 'reply');
