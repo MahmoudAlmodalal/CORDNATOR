@@ -71,7 +71,7 @@ async function check(bundle, tooling) {
     assert.equal(health.status, 200);
     assert.equal((await health.json()).configured, true);
     const forward = {
-      message_id: 1, text: 'يرجى إرسال تقرير الحضور بتاريخ 2027-01-15 الساعة ١٧',
+      message_id: 1, text: 'يرجى إرسال تقرير الحضور بتاريخ 2027-01-15 الساعة ١٧ : ٣٠',
       date: 1797163200, forward_origin: { type: 'user', date: 1797163200, sender_user: { id: 22 } },
     };
     const webhook = async (message, expected = { ok: true }) => {
@@ -90,7 +90,7 @@ async function check(bundle, tooling) {
     await webhook(forward);
     await webhook({ message_id: 2, text: '/pending ٢٠٢٧-٠١-١٥ #أحمد' });
     assert.equal(sends.length, 2);
-    assert.match(sends[1].text, /تقرير الحضور[^\n]+#1/u);
+    assert.match(sends[1].text, /تقرير الحضور[^\n]+2027-01-15 17:30[^\n]+#1/u);
     assert.equal(sends[1].reply_parameters?.message_id, 2);
     await webhook({ message_id: 3, text: '/sync' });
     assert.equal(sends.length, 3);

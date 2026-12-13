@@ -60,7 +60,10 @@ function calendarMidnight(day) {
 function normalize(text) {
   return text.replace(/[٠-٩]/g, n => String(n.charCodeAt(0) - 0x660))
     .replace(/[۰-۹]/g, n => String(n.charCodeAt(0) - 0x6f0))
-    .replace(/[\u064b-\u065f\u0670ـ]/g, '').replace(/[أإآ]/g, 'ا');
+    .replace(/[\u064b-\u065f\u0670ـ]/g, '').replace(/[أإآ]/g, 'ا')
+    // Normalize clock spacing without borrowing minutes from the next line.
+    .replace(/(\d)[^\S\r\n]+:/gu, '$1:')
+    .replace(/(\d:)[^\S\r\n]+(?=[\d:])/gu, '$1');
 }
 
 // JavaScript's \b does not recognize Arabic letters as word characters.

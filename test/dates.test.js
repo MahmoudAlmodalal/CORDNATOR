@@ -49,6 +49,26 @@ test('explicit Arabic dates and times resolve in the Jerusalem zone', () => {
   assert.equal(parseDue('بعد بكرا 09:00 صباحا', anchor).dueAt, '2025-03-29T06:00:00.000Z');
 });
 
+test('spaces around a clock colon preserve the minutes and still reject malformed times', () => {
+  const anchor = '2025-01-06T10:00:00Z';
+  const expected = '2025-01-07T15:30:00.000Z';
+  for (const text of ['بكرا الساعة ١٧ : ٣٠', 'بكرا 17:\t30', 'بكرا الساعة ۵: ۳۰ مساءً']) {
+    assert.equal(parseDue(text, anchor).dueAt, expected, text);
+  }
+  const day = clarifyDue(startDue(anchor).draft, '2025-01-07').draft;
+  assert.equal(enterDueTime(day, '١٧ : ٣٠').dueAt, expected);
+  assert.equal(enterDueTime(day, '۱۷:\u202f۳۰').dueAt, expected);
+  assert.equal(enterDueTime(day, '١٧ : ٣'), null);
+  for (const text of ['بكرا الساعة ١٧ : ٣', 'بكرا الساعة ١٧ :', 'بكرا الساعة ١٧ : : ٣٠', 'بكرا الساعة ١٧ :\n٣٠ صفحة',
+    'بكرا ١٧ : ٧٠', 'بكرا الساعة ١٧ : ٣٠ ونص']) {
+    const parsed = parseDue(text, anchor);
+    assert.equal(parsed.dueAt, null, text);
+    assert.equal(parsed.draft?.day, '2025-01-07', text);
+    assert.equal(parsed.draft?.hour, null, text);
+    assert.equal(enterDueTime(parsed.draft, '١٧ : ٣٠').dueAt, expected, text);
+  }
+});
+
 test('Arabic half and quarter hours retain their minutes without guessing the period', () => {
   const anchor = '2025-01-06T10:00:00Z';
   assert.equal(parseDue('أرسل التقرير بكرا الساعة ٥ ونص مساءً', anchor).dueAt, '2025-01-07T15:30:00.000Z');
