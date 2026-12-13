@@ -177,6 +177,22 @@ test('competing deadline days ask for a choice without borrowing a conflicting c
   assert.equal(parseDue('بكرا أو 2025-01-07 الساعة ١٧', anchor).dueAt, '2025-01-07T15:00:00.000Z');
 });
 
+test('two explicit dates in one message need a choice rather than taking the first deadline', () => {
+  const anchor = '2026-12-13T10:00:00Z';
+  const result = parseDue('الموعد ٢٠٢٦-١٢-١٥ الساعة ١٦، تصحيح الموعد ١٦/١٢/٢٠٢٦ الساعة ١٧', anchor);
+  assert.equal(result.dueAt, null);
+  assert.equal(result.draft.day, null);
+  assert.equal(result.draft.hour, null, 'do not borrow the clock from the earlier date');
+  assert.equal(duePrompt(result.draft).options[0].value, '2026-12-15');
+  const selected = clarifyDue(result.draft, '2026-12-16');
+  assert.equal(selected.dueAt, null);
+  assert.equal(enterDueTime(selected.draft, '١٧:٠٠').dueAt, '2026-12-16T15:00:00.000Z');
+  const impossible = parseDue('الموعد ٢٠٢٦-١٢-٣٢، وأيضًا ١٦/١٢/٢٠٢٦ الساعة ١٧', anchor);
+  assert.equal(impossible.dueAt, null);
+  assert.equal(impossible.draft.day, null);
+  assert.equal(parseDue('الموعد ٢٠٢٦-١٢-١٦، ١٦/١٢/٢٠٢٦ الساعة ١٧', anchor).dueAt, '2026-12-16T15:00:00.000Z');
+});
+
 test('a quarter to the hour uses the previous hour or date after the period is known', () => {
   const anchor = '2025-01-06T10:00:00Z';
   assert.equal(parseDue('بكرا الساعة ٥ إلّا ربع مساءً', anchor).dueAt, '2025-01-07T14:45:00.000Z');

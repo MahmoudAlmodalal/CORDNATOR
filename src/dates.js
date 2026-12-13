@@ -118,21 +118,22 @@ function clockPeriod(text, match, hour) {
   return { period: before && after && before !== after ? null : after ?? before };
 }
 
-function calendarDay(text, anchor) {
-  const iso = text.match(/\b(\d{4})-(\d{1,2})-(\d{1,2})\b/);
-  const arabic = text.match(/\b(\d{1,2})\/(\d{1,2})\/(\d{4})\b/);
-  if (iso || arabic) {
-    const [, year, month, day] = iso || [null, arabic[3], arabic[2], arabic[1]];
+function calendarCandidates(text, anchor) {
+  const explicit = [
+    ...[...text.matchAll(/\b(\d{4})-(\d{1,2})-(\d{1,2})\b/gu)].map(([, year, month, day]) => [year, month, day]),
+    ...[...text.matchAll(/\b(\d{1,2})\/(\d{1,2})\/(\d{4})\b/gu)].map(([, day, month, year]) => [year, month, day]),
+  ];
+  if (explicit.length) return explicit.map(([year, month, day]) => {
     const value = year + '-' + month.padStart(2, '0') + '-' + day.padStart(2, '0');
     return validCalendarDay(value) ? value : null;
-  }
-  if (afterTomorrow.test(text)) return shiftDay(anchor, 2);
-  if (tomorrow.test(text)) return shiftDay(anchor, 1);
-  if (today.test(text)) return anchor;
+  });
+  if (afterTomorrow.test(text)) return [shiftDay(anchor, 2)];
+  if (tomorrow.test(text)) return [shiftDay(anchor, 1)];
+  if (today.test(text)) return [anchor];
   const weekday = weekdays.findIndex(pattern => pattern.test(text));
-  if (weekday < 0) return null;
+  if (weekday < 0) return [];
   const currentDay = new Date(anchor + 'T00:00:00Z').getUTCDay();
-  return shiftDay(anchor, (weekday + 7 - currentDay) % 7);
+  return [shiftDay(anchor, (weekday + 7 - currentDay) % 7)];
 }
 
 function finish(draft) {
@@ -210,13 +211,15 @@ function parseDue(text, anchorIso) {
   const anchor = jerusalem.format(anchorTime).slice(0, 10);
   const normalized = normalize(text);
   const clauses = normalized.split(/(?<![\p{L}\p{M}\p{N}_])او(?![\p{L}\p{M}\p{N}_])/u);
-  const alternatives = clauses.length > 1
-    ? [...new Set(clauses.map(clause => calendarDay(clause, anchor)).filter(Boolean))].sort() : [];
-  const ambiguousDay = alternatives.length > 1;
-  const day = ambiguousDay ? null : calendarDay(normalized, anchor);
+  const candidates = clauses.map(clause => calendarCandidates(clause, anchor));
+  const dates = candidates.flat();
+  const alternatives = [...new Set(dates.filter(Boolean))].sort();
+  const ambiguousDay = alternatives.length > 1 || (alternatives.length > 0 && dates.includes(null));
+  const day = ambiguousDay ? null : alternatives[0] ?? null;
   const page = ambiguousDay ? alternatives[0] : anchor;
   const clockMatch = findClock(normalized);
-  if (ambiguousDay && (!clockMatch || clauses.filter(findClock).length > 1)) {
+  if (ambiguousDay && (!clockMatch || clauses.filter(findClock).length > 1
+      || candidates.some(days => new Set(days).size > 1))) {
     // Distinct dates may have distinct hours. Don't apply the first hour to
     // whichever date the coordinator ultimately chooses.
     return finish({ page, day: null, hour: null, minute: 0, period: null });
