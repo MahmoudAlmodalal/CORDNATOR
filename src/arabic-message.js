@@ -10,14 +10,19 @@ const politeRequest = /^(?:يرجى|الرجاء|برجاء|نرجو|من فضل
 const questionLead = /^(?:أي|اي|هل|متى|كيف|ماذا|شو|وين|(?:ممكن|فيكي?)\s+(?:[أا]عرف|[أا]ت[أا]كد|[أا]س[أا]ل))(?=\s|[؟?]|$)/u;
 const completionReport = /(?:^|[^\p{L}])(?:تم (?:ال)?(?:[اأإآ]رسال|تسليم|[اأإآ]نجاز|رفع)|[اأإآ]رسلت|بعثت|رفعت|سلمت|[اأإآ]نجزت)(?=$|[^\p{L}])/u;
 const conditionalLead = /^(?:(?:تمام|حاضر)(?:\s*[،,:]\s*|\s+))?(?:[اإ]ذا|لو|في حال)\s+/u;
+const uncertainLead = /^(?:(?:تمام|حاضر)(?:\s*[،,:]\s*|\s+))?(?:يمكن|ممكن|غالبا|على ال[أا]غلب|بظن|[أا]ظن|بعتقد|[أا]عتقد)(?:\s*[:،,]\s*|\s+)(?:(?:[أإا]ن(?:ني|ي|ك|ه|ها)?|[تي]كون)\s+)*/u;
 
 // This is independent of punctuation so classification and reply outcome agree.
 const startsWithQuestion = normalized => questionLead.test(normalized.replace(politeRequest, ''));
 
-function startsWithConditionalCompletion(normalized) {
-  const lead = conditionalLead.exec(normalized.replace(politeRequest, ''));
-  // A condition after an actual completion report does not undo that report.
+function completionAfterLead(normalized, pattern) {
+  const lead = pattern.exec(normalized.replace(politeRequest, ''));
   return lead != null && completionReport.exec(lead.input.slice(lead[0].length))?.index === 0;
 }
 
-module.exports = { analysisText, politeRequest, startsWithQuestion, completionReport, startsWithConditionalCompletion };
+// A condition or uncertainty about a later detail does not undo a prior assertion.
+const startsWithConditionalCompletion = normalized => completionAfterLead(normalized, conditionalLead);
+const startsWithUncertainCompletion = normalized => completionAfterLead(normalized, uncertainLead);
+
+module.exports = { analysisText, politeRequest, startsWithQuestion, completionReport,
+  startsWithConditionalCompletion, startsWithUncertainCompletion };

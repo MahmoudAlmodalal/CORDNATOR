@@ -1,6 +1,7 @@
 'use strict';
 const { kpiEntry } = require('./trainer-sheet-data');
-const { analysisText, politeRequest, startsWithQuestion, startsWithConditionalCompletion } = require('./arabic-message');
+const { analysisText, politeRequest, startsWithQuestion, startsWithConditionalCompletion,
+  startsWithUncertainCompletion } = require('./arabic-message');
 const requestAction = /^(?:[اإأ]رسال|[اإأ]رسل|ابعث|[اإأ]رفع|[إا]عداد|تحضير|تجهيز|تقديم|تسليم|زودني)\s+/u;
 const courtesyAction = /^(?:ممكن|فيكي?|بتقدري?|تقدري?)\s+(?:تبعت|ترسل|ترفع|تجهز|تحضر|تسلم|تنشر)(?:ي|لي|لنا)?\s+(?=[\p{L}\p{N}])/u;
 
@@ -11,7 +12,7 @@ function classify(text) {
   // The verb after a courtesy phrase distinguishes a request from a status question.
   const phrased = copy.replace(politeRequest, '');
   if (courtesyAction.test(phrased)) return 'request';
-  if (startsWithQuestion(copy) || startsWithConditionalCompletion(copy)) return 'reply';
+  if (startsWithQuestion(copy) || startsWithConditionalCompletion(copy) || startsWithUncertainCompletion(copy)) return 'reply';
   if (politeRequest.test(copy) || requestAction.test(copy) || /^(?:[اأ]نشر|نشر)\s+/u.test(copy)) return 'request';
   if (/[؟?]/u.test(copy)) return 'reply';
   if (/^(?:(?:ما|لم|(?:لسه|لسا|لسى) ما)\s+)?(?:تم|يتم|[أا]رسلت|بعثت|رفعتش?|[أا]نجزت|سلمت)(?:\s|$|[.!،])/u.test(copy)) return 'reply';

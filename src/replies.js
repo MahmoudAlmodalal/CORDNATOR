@@ -1,7 +1,8 @@
 'use strict';
 
 const { sqlCalendarInstant, sqlDeadline } = require('./sql-timestamps');
-const { analysisText, startsWithQuestion, completionReport, startsWithConditionalCompletion } = require('./arabic-message');
+const { analysisText, startsWithQuestion, completionReport, startsWithConditionalCompletion,
+  startsWithUncertainCompletion } = require('./arabic-message');
 
 function confirmedReplyOrder(alias) {
   const received = sqlCalendarInstant(`${alias}.received_at`);
@@ -16,7 +17,8 @@ const confirmedLink = (reply, task) => `${reply}.type='reply' AND ${reply}.revie
 function replyOutcome(text) {
   const words = analysisText(text).replace(/[أإآ]/gu, 'ا');
   if (/(?:^|[^\p{L}])(?:ما|لم|لن|مش|مو|لا|لسه|لسا|لسى|لمّا|رفعتش)(?=$|[^\p{L}])/u.test(words)
-      || startsWithQuestion(words) || startsWithConditionalCompletion(words) || /[؟?]/u.test(words)) return 'followup';
+      || startsWithQuestion(words) || startsWithConditionalCompletion(words)
+      || startsWithUncertainCompletion(words) || /[؟?]/u.test(words)) return 'followup';
   return completionReport.test(words) ? 'done' : 'followup';
 }
 

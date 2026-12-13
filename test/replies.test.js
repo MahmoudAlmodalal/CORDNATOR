@@ -2,6 +2,7 @@
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
+const { classify } = require('../src/assignments');
 const { openDb, initSchema } = require('../src/db');
 const { candidates, prepareReply, confirmReply } = require('../src/replies');
 
@@ -74,6 +75,30 @@ test('a manually linked conditional statement is still not a completion', t => {
   assert.equal(prepareReply(db, reply).outcome, 'followup');
   assert.equal(confirmReply(db, reply.id, 1).outcome, 'followup');
   assert.equal(candidates(db, 'a')[0].status, 'following');
+});
+
+test('uncertain Arabic completion reports stay in follow-up even after the coordinator links them', t => {
+  const { db, incoming } = fixture(t);
+  db.exec("UPDATE tasks SET due_at='2026-05-10T09:00:00.000Z' WHERE id=1");
+  const uncertain = ['يمكن رفعت التقرير', 'ممكن تكون أرسلت التقرير', 'أظنّ أنّني سلّمت التقرير',
+    'على الأغلب تم رفع التقرير', 'تمام، بعتقد إني بعثت التقرير', 'غالبًا رفعت التقرير'];
+  for (const [index, text] of uncertain.entries()) {
+    assert.equal(classify(text), 'reply', text);
+    const reply = prepareReply(db, incoming(index + 2, text));
+    assert.equal(reply.candidate_id, 1, text);
+    assert.equal(reply.outcome, 'followup', text);
+    assert.equal(confirmReply(db, reply.id, 1).outcome, 'followup', text);
+    assert.equal(candidates(db, 'a')[0].status, 'following', text);
+    assert.equal(candidates(db, 'a')[0].due_at, '2026-05-10T09:00:00.000Z');
+    assert.equal(db.prepare('SELECT original_text FROM messages WHERE id=?').get(reply.id).original_text, text);
+  }
+  assert.equal(classify('ممكن تبعت التقرير'), 'request');
+  assert.equal(classify('يمكن بكرا اجتماع الفريق'), 'unknown');
+  const definite = prepareReply(db, incoming(20, 'رفعت التقرير، ويمكن تحتاج نسخة ثانية'));
+  assert.equal(definite.outcome, 'done', 'uncertainty about a later detail is not uncertainty about reporting completion');
+  assert.equal(candidates(db, 'a')[0].status, 'following');
+  assert.equal(confirmReply(db, definite.id, 1).outcome, 'done');
+  assert.equal(candidates(db, 'a')[0].status, 'done');
 });
 
 test('a reply forwarded later does not replace a more recent original reply', t => {
