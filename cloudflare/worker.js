@@ -12,6 +12,7 @@ import { parseSyncRequest, sendSyncReport } from '../src/sync-report.js';
 import { telegramDelivery } from '../src/telegram-delivery.js';
 import { recordScheduledCheck, recordScheduledResult } from '../src/schedule-status.js';
 import { ProviderRequestError, httpErrorStatus, requireUploadConfirmation } from '../src/provider-errors.js';
+import { coordinatorConfig } from '../src/coordinator-config.js';
 
 const deletedCard = Symbol('deleted Telegram card');
 const protectedRoutes = new Set(['/webhook', '/tick', '/reset-db', '/setup-webhook']);
@@ -188,10 +189,18 @@ function getConfig(env) {
   const chatId = String(env.COORDINATOR_CHAT_ID || coordinatorId).trim();
   const token = String(env.TELEGRAM_BOT_TOKEN || '').trim();
   if (!token) throw new Error('Missing TELEGRAM_BOT_TOKEN secret');
-  if (!/^\d+$/.test(coordinatorId) || !/^\d+$/.test(chatId) || chatId !== coordinatorId) {
-    throw new Error('Set COORDINATOR_TELEGRAM_ID (and COORDINATOR_CHAT_ID) to the same positive private Telegram ID');
+  return { ...coordinatorConfig({ COORDINATOR_TELEGRAM_ID: coordinatorId, COORDINATOR_CHAT_ID: chatId }), token };
+}
+
+function telegramConfigured(env, secret) {
+  if (secret === null) return false;
+  try {
+    getConfig(env);
+    return true;
+  } catch {
+    // This public check reports only whether local settings are usable.
+    return false;
   }
-  return { coordinatorId, chatId, token };
 }
 
 export class TrainerTrackerDO extends DurableObject {
@@ -340,7 +349,7 @@ export default {
       return Response.json({
         ok: true,
         service: 'trainer-tracking',
-        configured: Boolean(secret && env.TELEGRAM_BOT_TOKEN && env.COORDINATOR_TELEGRAM_ID),
+        configured: telegramConfigured(env, secret),
       });
     }
 

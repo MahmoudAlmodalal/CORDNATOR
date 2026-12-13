@@ -74,6 +74,26 @@ test('Worker enforces the authentication for each route even with storage config
   assert.equal(wrong.status, 401);
 });
 
+test('Worker readiness validates the same coordinator configuration processing needs', async () => {
+  const cases = [
+    [{}, true],
+    [{ COORDINATOR_CHAT_ID: ' 1 ' }, true],
+    [{ TELEGRAM_BOT_TOKEN: '  ' }, false],
+    [{ COORDINATOR_TELEGRAM_ID: '0' }, false],
+    [{ COORDINATOR_TELEGRAM_ID: '01' }, false],
+    [{ COORDINATOR_TELEGRAM_ID: '9007199254740992' }, false],
+    [{ COORDINATOR_CHAT_ID: '2' }, false],
+  ];
+  for (const [change, configured] of cases) {
+    const env = { ...ready, ...change, get TRACKER() { assert.fail('health does not need storage'); } };
+    for (const path of ['/', '/health']) {
+      const response = await worker.fetch(new Request('https://worker.invalid' + path), env);
+      assert.equal(response.status, 200);
+      assert.deepEqual(await response.json(), { ok: true, service: 'trainer-tracking', configured });
+    }
+  }
+});
+
 test('configured authenticated requests and internal scheduled checks still reach the stub', async () => {
   const calls = [];
   const env = {
@@ -219,6 +239,12 @@ function workerTracker(t, env = {}) {
   }));
   return { db, call, tracker };
 }
+
+test('Worker rejects an out-of-range coordinator ID before updating its local state', async t => {
+  const { db, call } = workerTracker(t, { COORDINATOR_TELEGRAM_ID: '9007199254740992' });
+  await assert.rejects(call('/tick', { scheduledTime: 1797163200000 }), /same positive private Telegram ID/u);
+  assert.equal(db.prepare("SELECT value FROM settings WHERE key='scheduled_check_started'").get(), undefined);
+});
 
 test('Worker keeps date-filtered pending, help, and Cloudflare-specific sync private', async t => {
   let wall = Date.parse('2026-12-13T12:00:00Z');
