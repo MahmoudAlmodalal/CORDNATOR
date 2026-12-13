@@ -48,11 +48,13 @@ async function check(bundle, tooling) {
             const document = form.get('document');
             assert.equal(Buffer.from(await document.arrayBuffer()).readUInt32LE(0), 0x04034b50);
             downloads.push(document.name);
-            if (rejectTracking && document.name === 'متابعة التكليفات.xlsx') {
-              rejectTracking = false;
-              return Response.json({ ok: false, error_code: 503 }, { status: 503 });
-            }
-            return Response.json({ ok: true, result: { message_id: 200 + downloads.length, chat: { id: 7 } } });
+            const wrongSize = rejectTracking && document.name === 'متابعة التكليفات.xlsx';
+            if (wrongSize) rejectTracking = false;
+            return Response.json({ ok: true, result: {
+              message_id: 200 + downloads.length, chat: { id: 7 },
+              document: { file_id: 'synthetic-file', file_unique_id: 'synthetic-unique',
+                file_name: document.name, file_size: document.size - Number(wrongSize) },
+            } });
           }
           const message = await request.json();
           if (url.pathname === '/botsynthetic/answerCallbackQuery') return Response.json({ ok: true, result: true });

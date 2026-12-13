@@ -148,7 +148,7 @@ test('a Telegram Excel download does not cancel the queued OneDrive upload', asy
       assert.equal(options.body.get('chat_id'), '1');
       assert.equal(Buffer.from(await document.arrayBuffer()).readUInt32LE(0), 0x04034b50);
       downloads.push(document.name);
-      return Response.json({ ok: true, result: { message_id: 100 + downloads.length, chat: { id: 1 } } });
+      return documentReceipt(document, 100 + downloads.length);
     }
     if (url.hostname === 'login.microsoftonline.com') {
       tokenRequests++;
@@ -232,6 +232,14 @@ test('Worker resumes only the unconfirmed OneDrive file after the retry delay', 
   assert.equal(setting.get('export_last_success')?.value, new Date(wall).toISOString());
 });
 
+function documentReceipt(file, id, chat = 1) {
+  return Response.json({ ok: true, result: {
+    message_id: id, chat: { id: chat },
+    document: { file_id: 'synthetic-file', file_unique_id: 'synthetic-unique',
+      file_name: file.name.normalize('NFD'), file_size: file.size },
+  } });
+}
+
 function workerTracker(t, env = {}) {
   const db = openDb();
   t.after(() => { fixtureFetch = undefined; db.close(); });
@@ -251,10 +259,9 @@ test('Excel export is marked complete only after confirmed delivery to the coord
     const url = new URL(address);
     assert.equal(url.hostname, 'api.telegram.org');
     assert.ok(url.pathname.endsWith('/sendDocument'));
-    downloads.push(options.body.get('document').name);
-    return Response.json({ ok: true, result: {
-      message_id: 100 + downloads.length, chat: { id: downloads.length === 1 ? 2 : 1 },
-    } });
+    const file = options.body.get('document');
+    downloads.push(file.name);
+    return documentReceipt(file, 100 + downloads.length, downloads.length === 1 ? 2 : 1);
   };
   const request = message_id => call('/update', { message: {
     message_id, text: '/export', from: { id: 1 }, chat: { id: 1, type: 'private' },
@@ -268,6 +275,37 @@ test('Excel export is marked complete only after confirmed delivery to the coord
   assert.deepEqual(downloads.slice(3), ['أرشيف الرسائل.xlsx', 'متابعة التكليفات.xlsx']);
 });
 
+test('/export never checkpoints a missing or contradictory workbook receipt', async t => {
+  const { db, call } = workerTracker(t);
+  const downloads = [];
+  const state = () => db.prepare("SELECT value FROM settings WHERE key='telegram_export:1:14'").get()?.value;
+  fixtureFetch = async (address, options) => {
+    const url = new URL(address);
+    assert.equal(url.hostname, 'api.telegram.org');
+    assert.ok(url.pathname.endsWith('/sendDocument'));
+    const file = options.body.get('document');
+    const count = downloads.push(file.name);
+    const message = { message_id: 100 + count, chat: { id: 1 } };
+    if (count !== 2) {
+      message.document = { file_id: 'synthetic-file', file_unique_id: 'synthetic-unique' };
+      if (count === 3) message.document.file_name = 'unrelated.xlsx';
+      if (count === 4) message.document.file_size = file.size - 1;
+    }
+    return Response.json({ ok: true, result: message });
+  };
+  const request = () => call('/update', { message: {
+    message_id: 14, text: '/export', from: { id: 1 }, chat: { id: 1, type: 'private' },
+  } });
+  for (let i = 0; i < 3; i++) {
+    await assert.rejects(request(), /Telegram sendDocument: missing or mismatched document confirmation/u);
+    assert.match(state(), /^archive:/u);
+  }
+  await request();
+  assert.equal(state(), '1');
+  await request();
+  assert.deepEqual(downloads, ['أرشيف الرسائل.xlsx', ...Array(4).fill('متابعة التكليفات.xlsx')]);
+});
+
 for (const archiveChanged of [false, true]) {
   test(`/export retries a failed tracking file (${archiveChanged ? 'archive changed' : 'archive unchanged'})`, async t => {
     const { db, call } = workerTracker(t);
@@ -278,9 +316,10 @@ for (const archiveChanged of [false, true]) {
       const url = new URL(address);
       assert.equal(url.hostname, 'api.telegram.org');
       assert.ok(url.pathname.endsWith('/sendDocument'));
-      downloads.push(options.body.get('document').name);
+      const file = options.body.get('document');
+      downloads.push(file.name);
       if (downloads.length === 2) return Response.json({ ok: false, error_code: 503 }, { status: 503 });
-      return Response.json({ ok: true, result: { message_id: 100 + downloads.length, chat: { id: 1 } } });
+      return documentReceipt(file, 100 + downloads.length);
     };
     const request = () => call('/update', { message: {
       message_id: 14, text: '/export', from: { id: 1 }, chat: { id: 1, type: 'private' },
@@ -309,11 +348,12 @@ test('a Telegram export retry delay also defers scheduled reminders without bloc
     const url = new URL(address);
     if (url.hostname === 'api.telegram.org') {
       if (url.pathname.endsWith('/sendDocument')) {
-        files.push(options.body.get('document').name);
+        const file = options.body.get('document');
+        files.push(file.name);
         if (files.length === 2) return Response.json({
           ok: false, error_code: 429, parameters: { retry_after: 90 }, description: 'synthetic provider details',
         });
-        return Response.json({ ok: true, result: { message_id: 100 + files.length, chat: { id: 1 } } });
+        return documentReceipt(file, 100 + files.length);
       }
       assert.ok(url.pathname.endsWith('/sendMessage'));
       reminders.push(JSON.parse(options.body).text);
