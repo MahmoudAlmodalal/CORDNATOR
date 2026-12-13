@@ -811,3 +811,80 @@ test('/review never shows another trainer’s task details for a mismatched save
     assert.equal(db.prepare("SELECT value FROM settings WHERE key='export_pending'").get().value, '1');
   } finally { db.close(); }
 });
+
+test('intake can find and reopen forwarded messages before they become tasks', async t => {
+  const { request, options, filename } = fixture(t);
+  const trainers = [{ id: 'a', name: 'أحمد', telegram_id: '22' }];
+  const cards = new Map(), reports = [], uploads = [];
+  const api = {
+    async card(id, payload) { const key = id ?? 100 + cards.size; cards.set(key, payload); return key; },
+    async send(text, replyTo) { reports.push({ text, replyTo }); },
+    async answer() {}, async upload(name) { uploads.push(name); },
+  };
+  const chat = { id: 7, type: 'private' }, from = { id: 7 };
+  const forward = (id, text, origin, date = 1768478400) => run({ ...options, trainers, api, update: { message: {
+    chat, from, message_id: id, date, text,
+    forward_origin: { type: 'user', date, sender_user: { id: origin } },
+  } } });
+  await forward(1, 'يرجى إرسال التقرير التجريبي', 7);
+  await forward(2, 'تفاصيل خاصة لم يتحدّد نوعها', 22, 1768478300);
+  await forward(3, 'ملاحظة: محفوظة', 22);
+  await forward(4, 'تم الإرسال', 22);
+  const countUploads = uploads.length;
+  function read(sql) {
+    const db = openDb(filename);
+    try { return db.prepare(sql).all(); } finally { db.close(); }
+  }
+  const rows = () => read('SELECT id,type,trainer_id,review,task_id,draft FROM messages ORDER BY id');
+  const original = rows();
+  assert.deepEqual(read('SELECT id FROM tasks'), []);
+  await request('/pending فرز', api, 30, 99);
+  await request('/intake ١', api, 31, 7, 'group');
+  assert.deepEqual(reports, []);
+  await request('/pending فرز', api, 30);
+  await request('/pending فرز', api, 30);
+  assert.equal(reports.length, 1);
+  assert.match(reports[0].text, /الرسائل بانتظار الفرز: 2/u);
+  assert.deepEqual([...reports[0].text.matchAll(/• رسالة #(\d+)/gu)].map(m => m[1]), ['2', '1']);
+  assert.match(reports[0].text, /رسالة #2[^\n]+تحديد النوع/u);
+  assert.match(reports[0].text, /رسالة #1[^\n]+تحديد المدرب/u);
+  assert.doesNotMatch(reports[0].text, /تفاصيل خاصة|التقرير التجريبي|رسالة #[34]/u);
+  assert.match(reports[0].text, /\/intake 2/u);
+  await request('/intake ١', api, 31);
+  assert.deepEqual(reports.at(-1), { text: 'بطاقة الرسالة #1', replyTo: 100 });
+  await request('/intake ٣', api, 32);
+  assert.match(reports.at(-1).text, /لم أجد رسالة بهذا الرقم بانتظار الفرز/u);
+  assert.deepEqual(rows(), original);
+  assert.deepEqual(read('SELECT id FROM tasks'), []);
+  assert.equal(uploads.length, countUploads);
+
+  const press = (card, label) => {
+    const button = cards.get(card).reply_markup.inline_keyboard.flat().find(x => x.text === label);
+    assert.ok(button, label);
+    return run({ ...options, trainers, api, update: { callback_query: {
+      id: 'fixture', data: button.callback_data, from, message: { chat, message_id: card },
+    } } });
+  };
+  await press(100, 'أحمد (a)');
+  await press(101, 'ملاحظة');
+  await request('/pending فرز', api, 33);
+  assert.match(reports.at(-1).text, /لا توجد رسائل بانتظار الفرز/u);
+  assert.deepEqual(read('SELECT id FROM tasks').map(row => row.id), [1]);
+});
+
+test('the intake report limits the view to the oldest twenty action-ready forwards', async t => {
+  const { request } = fixture(t, db => db.exec(`
+    WITH RECURSIVE pending(id) AS (SELECT 1 UNION ALL SELECT id+1 FROM pending WHERE id<23)
+    INSERT INTO messages(id,message_key,original_text,received_at,type)
+      SELECT id,'fixture:'||id,'private text',CASE WHEN id=1 THEN '2026-02-30T10:00:00Z'
+        ELSE '2026-01-15T10:00:00Z' END,'request' FROM pending;
+    UPDATE messages SET draft='{}' WHERE id=22;
+    UPDATE messages SET review='recorded' WHERE id=23;`));
+  const reports = [];
+  await request('/pending فرز', { async send(text) { reports.push(text); } });
+  assert.match(reports[0], /الرسائل بانتظار الفرز: 21/u);
+  assert.match(reports[0], /عرض أقدم 20 رسالة/u);
+  assert.deepEqual([...reports[0].matchAll(/• رسالة #(\d+)/gu)].map(m => Number(m[1])),
+    Array.from({ length: 20 }, (_, i) => i + 2));
+  assert.doesNotMatch(reports[0], /private text|2026-02-30/u);
+});

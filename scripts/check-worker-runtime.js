@@ -137,8 +137,20 @@ async function check(bundle, tooling) {
     assert.doesNotMatch(sends.at(-1).text, /رفعت تقرير الحضور/u);
     assert.equal(sends.at(-1).reply_parameters?.message_id, 11);
     assert.deepEqual(downloads, [...bothFiles, ...bothFiles, bothFiles[1]], 'the task report did not trigger downloads');
+    await webhook({ ...forward, message_id: 12, text: 'يرجى إرسال تقرير الفرز التجريبي',
+      forward_origin: { ...forward.forward_origin, sender_user: { id: 7 } } });
+    const intakeCardId = 100 + sends.length;
+    await webhook({ message_id: 13, text: '/pending فرز' });
+    assert.match(sends.at(-1).text, /الرسائل بانتظار الفرز: 1[^]*رسالة #12[^\n]+تحديد المدرب/u);
+    assert.doesNotMatch(sends.at(-1).text, /تقرير الفرز التجريبي/u);
+    await webhook({ message_id: 14, text: '/intake ١٢' });
+    assert.equal(edits.at(-1).message_id, intakeCardId);
+    assert.match(sends.at(-1).text, /بطاقة الرسالة #12/u);
+    assert.equal(sends.at(-1).reply_parameters?.message_id, intakeCardId);
+    assert.deepEqual(downloads, [...bothFiles, ...bothFiles, bothFiles[1]], 'intake did not trigger downloads');
     console.log('Local workerd restart kept the original task and card and resumed only its undelivered Excel file.');
     console.log('The proposed-reply task filter showed only the matching open task without exposing reply text.');
+    console.log('Unassigned forwarded requests stayed discoverable through intake and their card could be reopened.');
   } finally {
     try { await runtime?.dispose(); } finally { rmSync(dataDir, { recursive: true, force: true }); }
   }

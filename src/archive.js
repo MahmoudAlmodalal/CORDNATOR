@@ -45,4 +45,8 @@ function archive(db, message) {
   return db.prepare('SELECT * FROM messages WHERE message_key = ?').get(key);
 }
 
-module.exports = { authorized, archive, usableMessageId };
+const awaitingIntake = (prefix = 'm.') => `${prefix}review='pending' AND ${prefix}task_id IS NULL
+  AND ${prefix}draft IS NULL AND (${prefix}type='unknown'
+    OR (${prefix}type IN ('request','note') AND ${prefix}trainer_id IS NULL))`;
+
+module.exports = { authorized, archive, usableMessageId, awaitingIntake };
