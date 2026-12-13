@@ -50,7 +50,9 @@ function inspectKpi(text) {
   const firstLine = pieces.shift();
   const title = sheetText(firstLine);
   const score = title.match(/^(?:تقييم|KPI)\s+(.+?)\s*[:=]?\s*([-−]?\d{1,9}(?:[.,٫]\d+)?)\s*[%٪]$/iu);
-  const comment = firstLine.match(/^(خطة|ملاحظة)\s+([^:]+):\s*(.*)$/u);
+  // Normalize the label and criterion, but keep the original comment body.
+  const parts = firstLine.match(/^([^:：]+)[:：](.*)$/u);
+  const comment = parts && sheetText(parts[1]).match(/^(خطة|ملاحظة)\s+(.+)$/u);
   const reference = score?.[1] ?? comment?.[2];
   if (!reference) return null;
   const name = sheetText(reference).replace(weekPattern, '').trim().replace(/\s*[:=]$/u, '');
@@ -63,7 +65,7 @@ function inspectKpi(text) {
     const notes = pieces.join('\n').trim();
     return { entry: { ...entry, score: value / 100, ...(notes ? { notes } : {}) } };
   }
-  const body = [comment[3], ...pieces].join('\n').trim();
+  const body = [parts[2], ...pieces].join('\n').trim();
   return body ? { entry: { ...entry, [comment[1] === 'خطة' ? 'plan' : 'notes']: body } } : null;
 }
 

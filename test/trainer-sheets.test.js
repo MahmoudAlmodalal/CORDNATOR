@@ -661,6 +661,34 @@ test('full template criterion names write an explicit zero and a decimal into th
   assert.deepEqual(weeks[1].data[0].rowData[11].values[3], {});
 });
 
+test('Arabic KPI plan and note headers may use diacritics and a wide colon without changing their body', async t => {
+  const { db, sync, weeks, calls } = fixture(t);
+  const plan = 'اكتُب  مُلخّصًا： للفصل ٣';
+  const notes = 'تحسّن  ترتيبُ الشَّرح\nاترك رقم المَقطع ٤ كما هو.';
+  const entries = [`خُطّة جودة التلاخيص للأسبوع ٣： ${plan}`,
+    `مُلاحَظة جودة التلاخيص للأسبوع ٣： ${notes}`];
+  const insert = db.prepare(`INSERT INTO messages (message_key, original_text, received_at, trainer_id, type, review)
+    VALUES (?, ?, '2025-12-03T12:00:00Z', 'trainer', ?, 'recorded')`);
+  for (const [index, text] of entries.entries()) {
+    assert.equal(classify(text), 'note');
+    insert.run(`wide-kpi:${index}`, text, classify(text));
+  }
+  assert.equal(classify('خُطّة تفاصيل عن جودة التلاخيص للأسبوع ٣： لا تكتبها'), 'unknown');
+  const row = week => weeks[week - 1].data[0].rowData[8].values;
+  const formula = structuredClone(row(3)[4]);
+  await sync();
+  assert.deepEqual(row(3)[2].userEnteredValue, { stringValue: plan });
+  assert.deepEqual(row(3)[3], {}, 'a plan and note must not assign a score');
+  assert.deepEqual(row(3)[4], formula);
+  assert.deepEqual(row(3)[5].userEnteredValue, { stringValue: notes });
+  assert.deepEqual(row(1)[2], {});
+  assert.deepEqual(row(2)[5], {});
+  assert.deepEqual(db.prepare("SELECT original_text FROM messages WHERE message_key LIKE 'wide-kpi:%' ORDER BY id").all()
+    .map(record => record.original_text), entries);
+  await sync();
+  assert.equal(calls.batches.length, 1, 'unchanged text does not get written again');
+});
+
 test('out-of-range scores do not overwrite the last valid evaluation even if archived as notes', async t => {
   const { db, sync, weeks, calls } = fixture(t);
   await sync();
