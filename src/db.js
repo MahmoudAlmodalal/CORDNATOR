@@ -123,25 +123,27 @@ function transaction(db, work) {
   }
 }
 
+class TrainerDirectoryError extends Error {}
+
 function readDirectory(trainers) {
-  if (!Array.isArray(trainers)) throw new Error('Expected an array of trainers in trainers.json');
+  if (!Array.isArray(trainers)) throw new TrainerDirectoryError('Expected an array of trainers in trainers.json');
   const directory = new Map();
   const telegramOwners = new Map();
   for (const trainer of trainers) {
     if (typeof trainer?.id !== 'string' || !/^[\w-]{1,24}$/.test(trainer.id) || directory.has(trainer.id)
         || typeof trainer.name !== 'string' || !trainer.name.trim()) {
-      throw new Error('Each trainer needs a name and a unique 1–24 character ASCII ID');
+      throw new TrainerDirectoryError('Each trainer needs a name and a unique 1–24 character ASCII ID');
     }
     const identity = trainer.telegram_id;
     if (identity != null && (!(typeof identity === 'string' || typeof identity === 'number')
         || !/^[1-9]\d*$/.test(String(identity)) || !Number.isSafeInteger(Number(identity)))) {
-      throw new Error(`Invalid Telegram user ID for trainer ${trainer.id}`);
+      throw new TrainerDirectoryError(`Invalid Telegram user ID for trainer ${trainer.id}`);
     }
-    if (trainer.alias != null && typeof trainer.alias !== 'string') throw new Error(`Invalid alias for ${trainer.id}`);
+    if (trainer.alias != null && typeof trainer.alias !== 'string') throw new TrainerDirectoryError(`Invalid alias for ${trainer.id}`);
     const telegramId = identity == null ? null : String(identity);
     if (telegramId != null) {
       const owner = telegramOwners.get(telegramId);
-      if (owner) throw new Error(`Trainers ${owner} and ${trainer.id} share a Telegram user ID`);
+      if (owner) throw new TrainerDirectoryError(`Trainers ${owner} and ${trainer.id} share a Telegram user ID`);
       telegramOwners.set(telegramId, trainer.id);
     }
     directory.set(trainer.id, { ...trainer, telegram_id: telegramId });
@@ -170,4 +172,4 @@ function loadTrainers(db, trainers) {
   });
 }
 
-module.exports = { openDb, initSchema, transaction, readDirectory, loadTrainers, markDirty, additiveColumns };
+module.exports = { openDb, initSchema, transaction, readDirectory, loadTrainers, markDirty, additiveColumns, TrainerDirectoryError };

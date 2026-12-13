@@ -173,6 +173,59 @@ test('an unreadable trainer file still allows private status without altering st
   } finally { restored.close(); }
 });
 
+test('a scheduled reminder keeps its stored deadline when the trainer directory is unreadable', async t => {
+  const { executeTracker } = require('../nodes/TrainerTracking.node');
+  const { openDb, markDirty } = require('../src/db');
+  const dir = mkdtempSync(join(tmpdir(), 'trainer-directory-reminders-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const filename = join(dir, 'tracker.sqlite');
+  const deadline = '2026-01-15T11:30:00.000Z';
+  const db = openDb(filename);
+  try {
+    db.exec(`INSERT INTO trainers(id,name,telegram_id) VALUES ('a','أحمد','22');
+      INSERT INTO tasks(id,trainer_id,title,due_at) VALUES (1,'a','تقرير الحضور','${deadline}');
+      INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,task_id,card_id)
+        VALUES (1,'fixture:1','أرسل تقرير الحضور','2026-01-15T10:00:00Z','a','request','recorded',1,101);`);
+    markDirty(db);
+  } finally { db.close(); }
+  const settings = { filename, clock: () => Date.parse('2026-01-15T12:00:00Z'),
+    env: { COORDINATOR_CHAT_ID: '7', COORDINATOR_TELEGRAM_ID: '7' },
+    readTrainers() { throw new SyntaxError('synthetic sensitive directory contents'); },
+  };
+  const sent = [];
+  const ctx = (operation, json) => ({
+    getNodeParameter: () => operation, getInputData: () => [{ json }],
+    async getCredentials() { return { accessToken: 'fixture' }; },
+    helpers: {
+      async httpRequest({ url, body }) {
+        assert.ok(url.endsWith('/sendMessage'));
+        assert.equal(body.chat_id, '7');
+        sent.push(body);
+        return { statusCode: 200, body: { ok: true, result: { message_id: 202, chat: { id: 7 } } } };
+      },
+      async httpRequestWithAuthentication() { assert.fail('invalid directory cannot trigger file synchronization'); },
+    },
+  });
+  await assert.rejects(executeTracker(ctx('tick', {}), settings), /trainers\.json/u);
+  await assert.rejects(executeTracker(ctx('tick', {}), settings), /trainers\.json/u);
+  assert.equal(sent.length, 1, 'an already confirmed reminder must not be sent twice');
+  assert.match(sent[0].text, /فات موعد تكليف أحمد[^\n]+#1[^]*تقرير الحضور/u);
+  assert.equal(sent[0].reply_parameters.message_id, 101);
+
+  const message = { message_id: 3, chat: { id: 7, type: 'private' }, from: { id: 7 }, text: 'يرجى إرسال تقرير آخر',
+    date: 1768478400, forward_origin: { type: 'user', date: 1768478400, sender_user: { id: 22 } } };
+  await assert.rejects(executeTracker(ctx('update', { message }), settings), /trainers\.json/u);
+  const check = openDb(filename);
+  try {
+    assert.equal(check.prepare('SELECT count(*) AS total FROM messages').get().total, 1);
+    assert.deepEqual({ ...check.prepare('SELECT due_at,last_reminder_for FROM tasks WHERE id=1').get() },
+      { due_at: deadline, last_reminder_for: deadline });
+    assert.deepEqual({ ...check.prepare("SELECT active,telegram_id FROM trainers WHERE id='a'").get() },
+      { active: 1, telegram_id: '22' });
+    assert.equal(check.prepare("SELECT value FROM settings WHERE key='export_pending'").get().value, '1');
+  } finally { check.close(); }
+});
+
 test('OneDrive uploads can finish while loading the Telegram credential fails', async t => {
   const { executeTracker } = require('../nodes/TrainerTracking.node');
   const { openDb, markDirty } = require('../src/db');
