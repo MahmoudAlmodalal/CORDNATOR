@@ -93,7 +93,7 @@ function telegramStatusText(db, asOf) {
   return lines.join('\n');
 }
 
-function scheduleStatusText(db, asOf) {
+function scheduleStatusText(db, asOf, runtime) {
   const last = lastScheduledCheck(db, asOf);
   const lines = ['الفحص الدوري (بتوقيت القدس)'];
   if (last == null) lines.push('لم يُسجّل فحص مجدول بعد.');
@@ -105,10 +105,10 @@ function scheduleStatusText(db, asOf) {
     if (trigger !== actual) lines.push(`موعد التفعيل المجدول: ${trigger}`);
     const result = scheduledResult(db, last, began, asOf);
     if (result?.outcome === 'ok') lines.push('انتهى الفحص دون أخطاء مسجّلة؛ راجع حالة كل خدمة في التقرير.');
-    else if (result?.outcome === 'failed') lines.push('انتهى الفحص مع مشكلة؛ راجع حالة الخدمات وإعدادات n8n.');
+    else if (result?.outcome === 'failed') lines.push(`انتهى الفحص مع مشكلة؛ راجع حالة الخدمات وإعدادات ${runtime}.`);
     else lines.push('لم تُسجّل نتيجة لهذا الفحص.');
     if (result?.endedAt != null) lines.push(`وقت انتهاء الفحص: ${formatDeadline(result.endedAt)}`);
-    if (asOf - began > 5 * 60_000) lines.push('تأخّر الفحص المجدول لأكثر من ٥ دقائق؛ راجع الجدولة في n8n.');
+    if (asOf - began > 5 * 60_000) lines.push(`تأخّر الفحص المجدول لأكثر من ٥ دقائق؛ راجع الجدولة في ${runtime}.`);
   }
   return lines.join('\n');
 }
@@ -122,10 +122,11 @@ function protectedScoreText(protectedScores) {
   return `؛ أُبقيت درجات يدوية عند آخر فحص: ${cells}${more}`;
 }
 
-function buildReport(db, trainers, { month, alias, localId }, asOf) {
-  if (month === null) return 'اكتب الشهر بصيغة السنة-الشهر مثل /sync 2026-01، أو اختر مدرّبًا مثل /sync #أحمد. استخدم /sync لعرض الكل.';
-  const status = [oneDriveStatusText(db, asOf), telegramStatusText(db, asOf), scheduleStatusText(db, asOf)]
+function buildReport(db, trainers, { month, alias, localId }, asOf, runtime) {
+  if (month === null && runtime !== 'Cloudflare') return 'اكتب الشهر بصيغة السنة-الشهر مثل /sync 2026-01، أو اختر مدرّبًا مثل /sync #أحمد. استخدم /sync لعرض الكل.';
+  const status = [oneDriveStatusText(db, asOf), telegramStatusText(db, asOf), scheduleStatusText(db, asOf, runtime)]
     .filter(Boolean).join('\n\n');
+  if (runtime === 'Cloudflare') return `${status}\n\nمزامنة Google Sheets غير متاحة في نسخة Cloudflare.`;
   let directory;
   try { directory = readDirectory(trainers); } catch {
     return `${status}\n\nتعذّر قراءة دليل المدربين أو أن بياناته غير صالحة. افحص ملف trainers.json قبل استئناف المعالجة.`;
@@ -179,9 +180,9 @@ function buildReport(db, trainers, { month, alias, localId }, asOf) {
   return text;
 }
 
-function sendSyncReport(db, trainers, message, request, send, clock = Date.now) {
+function sendSyncReport(db, trainers, message, request, send, clock = Date.now, runtime = 'n8n') {
   const key = `sync_report:${message.chat.id}:${message.message_id}`;
-  return sendCommandReply(db, key, send, () => buildReport(db, trainers, request, clock()));
+  return sendCommandReply(db, key, send, () => buildReport(db, trainers, request, clock(), runtime));
 }
 
 module.exports = { parseSyncRequest, sendSyncReport };

@@ -102,6 +102,7 @@ test('configured authenticated requests and internal scheduled checks still reac
 });
 
 test('a Telegram Excel download does not cancel the queued OneDrive upload', async t => {
+  t.mock.method(Date, 'now', () => Date.parse('2026-12-13T12:00:00Z'));
   const trainers = [{ id: 'a', name: 'مدرّب تجريبي' }];
   const env = {
     ...ready, TRAINERS_JSON: JSON.stringify(trainers),
@@ -205,4 +206,102 @@ test('Worker resumes only the unconfirmed OneDrive file after the retry delay', 
   assert.deepEqual(uploads, ['أرشيف الرسائل.xlsx', 'متابعة التكليفات.xlsx', 'متابعة التكليفات.xlsx', 'متابعة التكليفات.xlsx']);
   assert.equal(setting.get('export_pending'), undefined);
   assert.equal(setting.get('export_last_success')?.value, new Date(wall).toISOString());
+});
+
+function workerTracker(t, env = {}) {
+  const db = openDb();
+  t.after(() => { fixtureFetch = undefined; db.close(); });
+  const tracker = new Tracker({ storage: {} }, { ...ready, ...env });
+  tracker.initialized = true;
+  tracker.db = db;
+  const call = (path, payload) => tracker.fetch(new Request('https://tracker.invalid' + path, {
+    method: 'POST', body: JSON.stringify(payload),
+  }));
+  return { db, call };
+}
+
+test('Worker keeps date-filtered pending, help, and Cloudflare-specific sync private', async t => {
+  let wall = Date.parse('2026-12-13T12:00:00Z');
+  t.mock.method(Date, 'now', () => wall);
+  const trainers = [{ id: 'a', name: 'أحمد', alias: 'أحمد' }];
+  const { db, call } = workerTracker(t, { TRAINERS_JSON: JSON.stringify(trainers) });
+  loadTrainers(db, trainers);
+  db.exec(`INSERT INTO tasks(id,trainer_id,title,due_at) VALUES
+    (1,'a','التكليف المطلوب','2026-12-14T22:00:00Z'),
+    (2,'a','تكليف اليوم التالي','2026-12-15T22:00:00Z');`);
+  markDirty(db);
+  const setting = db.prepare('SELECT value FROM settings WHERE key=?');
+  const pending = setting.get('export_pending').value;
+  const messages = [];
+  fixtureFetch = async (address, options) => {
+    const url = new URL(address);
+    assert.equal(url.hostname, 'api.telegram.org');
+    assert.ok(url.pathname.endsWith('/sendMessage'));
+    const body = JSON.parse(options.body);
+    messages.push(body);
+    return Response.json({ ok: true, result: { message_id: 100 + messages.length, chat: { id: 1 } } });
+  };
+  const command = (message_id, text, from = 1) => call('/update', { message: {
+    message_id, text, from: { id: from }, chat: { id: 1, type: 'private' },
+  } });
+  assert.deepEqual(await (await command(1, '/pending ٢٠٢٦-١٢-١٥ #أحمد', 2)).json(), { ok: true, ignored: true });
+  await command(2, '/pending ٢٠٢٦-١٢-١٥ #أحمد');
+  await command(2, '/pending ٢٠٢٦-١٢-١٥ #أحمد');
+  assert.match(messages[0].text, /التكليف المطلوب[^\n]+#1/u);
+  assert.doesNotMatch(messages[0].text, /تكليف اليوم التالي|#2/u);
+  await call('/tick', { scheduledTime: wall - 120_000 });
+  wall += 360_000;
+  await command(3, '/sync 2026-12');
+  assert.match(messages[1].text, /آخر فحص مجدول بدأ: 2026-12-13 14:00/u);
+  assert.match(messages[1].text, /موعد التفعيل المجدول: 2026-12-13 13:58/u);
+  assert.match(messages[1].text, /انتهى الفحص دون أخطاء مسجّلة/u);
+  assert.match(messages[1].text, /راجع الجدولة في Cloudflare/u);
+  assert.match(messages[1].text, /مزامنة Google Sheets غير متاحة في نسخة Cloudflare/u);
+  assert.doesNotMatch(messages[1].text, /إعدادات n8n|لا توجد ملفات Google Sheets مرتبطة/u);
+  await command(4, '/help');
+  assert.match(messages[2].text, /\/export/u);
+  assert.doesNotMatch(messages[2].text, /\/sync ٢٠٢٦-١٢/u);
+  assert.deepEqual(messages.map(x => x.reply_parameters?.message_id), [2, 3, 4]);
+  assert.equal(db.prepare('SELECT count(*) AS total FROM messages').get().total, 0);
+  assert.equal(setting.get('export_pending').value, pending);
+});
+
+test('Worker defers Telegram reminders on a rate limit without blocking OneDrive', async t => {
+  let wall = Date.parse('2026-12-13T12:00:00Z');
+  t.mock.method(Date, 'now', () => wall);
+  const trainers = [{ id: 'a', name: 'مدرّب تجريبي' }];
+  const { db, call } = workerTracker(t, { TRAINERS_JSON: JSON.stringify(trainers),
+    MS_CLIENT_ID: 'fixture', MS_CLIENT_SECRET: 'fixture', MS_REFRESH_TOKEN: 'fixture' });
+  loadTrainers(db, trainers);
+  db.exec(`INSERT INTO tasks(id,trainer_id,title,due_at) VALUES
+    (1,'a','التقرير','2026-12-13T11:00:00Z');`);
+  markDirty(db);
+  const reminders = [], uploads = [];
+  fixtureFetch = async (address, options) => {
+    const url = new URL(address);
+    if (url.hostname === 'api.telegram.org' && url.pathname.endsWith('/sendMessage')) {
+      reminders.push(JSON.parse(options.body).text);
+      if (reminders.length === 1) return Response.json({
+        ok: false, error_code: 429, parameters: { retry_after: 90 },
+      }, { status: 429 });
+      return Response.json({ ok: true, result: { message_id: 101, chat: { id: 1 } } });
+    }
+    if (url.hostname === 'login.microsoftonline.com') return Response.json({ access_token: 'fixture' });
+    if (url.hostname === 'graph.microsoft.com' && options.method === 'PUT') {
+      uploads.push(url.pathname);
+      return Response.json({ id: 'fixture' });
+    }
+    assert.fail('unexpected synthetic provider request');
+  };
+  const tick = () => call('/tick', { scheduledTime: wall });
+  await assert.rejects(tick(), error => error.errors?.some(failure => failure.status === 429));
+  assert.equal(uploads.length, 2);
+  wall += 89_000;
+  await tick();
+  assert.equal(reminders.length, 1);
+  wall += 1000;
+  await tick();
+  await tick();
+  assert.equal(reminders.length, 2);
+  assert.equal(uploads.length, 2);
 });

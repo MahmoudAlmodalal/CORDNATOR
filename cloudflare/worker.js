@@ -1,13 +1,17 @@
 import { DurableObject } from 'cloudflare:workers';
 import defaultTrainers from '../config/trainers.example.json';
 import { initSchema, loadTrainers } from '../src/db.js';
-import { handleUpdate, deliverCard } from '../src/bot.js';
-import { authorized } from '../src/archive.js';
-import { sendSummary } from '../src/summary.js';
+import { handleUpdate, deliverCard, cardLookupInput } from '../src/bot.js';
+import { authorized, usableMessageId } from '../src/archive.js';
+import { sendSummary, parsePendingRequest, sendOpenTasks } from '../src/summary.js';
 import { sendReminders } from '../src/reminders.js';
 import { exportPending, trackingWorkbook } from '../src/exports.js';
 import { archiveWorkbook } from '../src/archive-export.js';
-import { ProviderRequestError, requireUploadConfirmation } from '../src/provider-errors.js';
+import { isHelpRequest, sendHelp } from '../src/help.js';
+import { parseSyncRequest, sendSyncReport } from '../src/sync-report.js';
+import { telegramDelivery } from '../src/telegram-delivery.js';
+import { recordScheduledCheck, recordScheduledResult } from '../src/schedule-status.js';
+import { ProviderRequestError, httpErrorStatus, requireUploadConfirmation } from '../src/provider-errors.js';
 
 const deletedCard = Symbol('deleted Telegram card');
 const protectedRoutes = new Set(['/webhook', '/tick', '/reset-db', '/setup-webhook']);
@@ -63,13 +67,31 @@ function telegramApi(token, chatId) {
       throw new Error(`Telegram ${method}: connection failed`);
     }
     const data = await res.json().catch(() => null);
-    if (data?.ok) return data.result;
+    if (data?.ok === true) {
+      const message = data.result;
+      const recipient = message?.chat?.id;
+      const sameChat = Number.isSafeInteger(recipient) && String(recipient) === String(body.chat_id);
+      if (method === 'sendMessage') {
+        if (!usableMessageId(message?.message_id)) throw new Error('Telegram sendMessage: missing or invalid message ID');
+        if (!sameChat) throw new Error('Telegram sendMessage: missing or mismatched chat confirmation');
+      }
+      if (method === 'editMessageText' && (!sameChat || message?.message_id !== body.message_id)) {
+        throw new Error('Telegram editMessageText: missing or mismatched card confirmation');
+      }
+      return message;
+    }
+    const transportStatus = httpErrorStatus(res.status);
+    const telegramStatus = httpErrorStatus(data?.error_code);
+    if (transportStatus === 429 || telegramStatus === 429) {
+      throw new ProviderRequestError(`Telegram ${method}`, 429, data?.parameters?.retry_after);
+    }
+    const status = transportStatus ?? telegramStatus;
     const description = String(data?.description || '');
-    if (res.status === 400 && method === 'editMessageText' && /message to edit not found/i.test(description)) {
+    if (status === 400 && method === 'editMessageText' && /message to edit not found/i.test(description)) {
       return deletedCard;
     }
-    if (res.status === 400 && ignorable?.test(description)) return;
-    throw new Error(`Telegram ${method}: HTTP ${res.status} ${description}`);
+    if (status === 400 && ignorable?.test(description)) return;
+    throw new ProviderRequestError(`Telegram ${method}`, status);
   }
 
   return {
@@ -84,8 +106,11 @@ function telegramApi(token, chatId) {
     async answer(queryId) {
       await post('answerCallbackQuery', { callback_query_id: queryId }, /query is too old|query ID is invalid/i);
     },
-    async send(text) {
-      await post('sendMessage', { chat_id: chatId, text });
+    async send(text, replyTo = null) {
+      const reply = usableMessageId(replyTo)
+        ? { reply_parameters: { message_id: replyTo, allow_sending_without_reply: true } }
+        : {};
+      await post('sendMessage', { chat_id: chatId, text, ...reply });
     },
     async sendDocument(filename, buffer) {
       const form = new FormData();
@@ -207,48 +232,73 @@ export class TrainerTrackerDO extends DurableObject {
     if (update !== undefined && !authorized(update, config)) {
       return { ok: true, ignored: true };
     }
-    this.ensureReady(parseTrainers(this.env));
+    const trainers = parseTrainers(this.env);
+    this.ensureReady(trainers);
     const tgApi = telegramApi(config.token, config.chatId);
     const uploader = createUploader(this.env);
-    const api = {
-      ...tgApi,
-      upload: uploader || (async () => {}),
-    };
-
-    const text = update?.message?.text?.trim();
-    if (update?.message && !update.message.forward_origin && text && /^(\/export|اكسل|إكسل|تصدير|excel)$/i.test(text)) {
+    const message = update?.message;
+    const text = message?.text?.trim();
+    if (message && !message.forward_origin && text && /^(\/export|اكسل|إكسل|تصدير|excel)$/i.test(text)) {
       await this.sendExcelToTelegram(tgApi);
       return { ok: true, exported: true };
     }
 
-    const now = scheduledTime ? new Date(scheduledTime) : new Date();
-    const errors = [];
-    const attempt = async (action) => {
-      try {
-        await action();
-      } catch (error) {
-        errors.push(error);
+    const clock = Date.now;
+    const now = new Date(clock());
+    const trigger = typeof scheduledTime === 'number' ? new Date(scheduledTime) : now;
+    const scheduled = update === undefined;
+    const started = scheduled
+      ? recordScheduledCheck(this.db, Number.isFinite(trigger.getTime()) ? trigger : now, now.getTime())
+      : null;
+    const telegram = telegramDelivery(this.db, tgApi, clock);
+    const reply = response => telegram.send(response, message.message_id);
+    try {
+      if (isHelpRequest(message)) {
+        await sendHelp(this.db, message, reply, 'Cloudflare');
+        return { ok: true };
       }
-    };
-
-    if (update !== undefined) {
-      await attempt(() => handleUpdate(this.db, update, config, api, now));
-    } else {
-      await attempt(() => sendSummary(this.db, now, api.send));
-      await attempt(() => sendReminders(this.db, now, api.send));
-    }
-
-    if (update === undefined || !errors.length) {
-      for (const message of this.db.prepare('SELECT id FROM messages WHERE pending_view IS NOT NULL ORDER BY id').all()) {
-        await attempt(() => deliverCard(this.db, api, message.id));
+      const sync = parseSyncRequest(message);
+      if (sync) {
+        await sendSyncReport(this.db, trainers, message, sync, reply, clock, 'Cloudflare');
+        return { ok: true };
       }
-    }
+      const pending = parsePendingRequest(message);
+      if (pending) {
+        await sendOpenTasks(this.db, now, message, pending, reply);
+        return { ok: true };
+      }
+      if (cardLookupInput(message)) {
+        await handleUpdate(this.db, update, config, telegram, now);
+        return { ok: true };
+      }
 
-    if (uploader) {
-      await attempt(() => exportPending(this.db, uploader));
+      const errors = [];
+      const attempt = async action => {
+        try { await action(); } catch (error) { errors.push(error); }
+      };
+      if (!scheduled) {
+        await attempt(() => handleUpdate(this.db, update, config, telegram, now));
+      } else if (telegram.ready()) {
+        await attempt(() => sendSummary(this.db, now, telegram.send));
+        if (telegram.ready()) await attempt(() => sendReminders(this.db, now, telegram.send));
+      }
+      if ((scheduled || !errors.length) && telegram.ready()) {
+        for (const row of this.db.prepare('SELECT id FROM messages WHERE pending_view IS NOT NULL ORDER BY id').all()) {
+          await attempt(() => deliverCard(this.db, telegram, row.id));
+          if (!telegram.ready()) break;
+        }
+      }
+      telegram.finish();
+      if (uploader) await attempt(() => exportPending(this.db, uploader, clock));
+      if (errors.length) throw errors[0];
+      if (started != null) recordScheduledResult(this.db, started, true, clock());
+      return { ok: true };
+    } catch (error) {
+      if (started != null) {
+        try { recordScheduledResult(this.db, started, false, clock()); } catch { /* Keep the original error. */ }
+      }
+      throw error;
     }
-    if (errors.length) throw errors[0];
-    return { ok: true };
   }
 
   async fetch(request) {

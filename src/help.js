@@ -22,9 +22,17 @@ const guide = [
   '/task ٤٢: فتح بطاقة التكليف بهذا الرقم أو استعادتها إن حُذفت.',
   '',
   'المزامنة والرفع',
+];
+const n8nGuide = [
+  ...guide,
   '/sync: عرض حالة Google Sheets وOneDrive وأي إرسال مؤجّل في Telegram دون إعادة المزامنة.',
   '/sync ٢٠٢٦-١٢: عرض ملفات Google Sheets لشهرٍ معين مع بقاء حالة OneDrive.',
   '/sync ٢٠٢٦-١٢ #أحمد: عرض ملفات Google Sheets لشهرٍ ومدرّب محدّدَين.',
+].join('\n');
+const cloudflareGuide = [
+  ...guide,
+  '/sync: عرض حالة OneDrive والجدولة وأي إرسال مؤجّل في Telegram. لا تزامن نسخة Cloudflare مع Google Sheets.',
+  '/export: طلب نسخة من ملفَّي Excel في محادثة المنسّق دون إلغاء رفع OneDrive.',
 ].join('\n');
 
 function isHelpRequest(message) {
@@ -32,9 +40,9 @@ function isHelpRequest(message) {
     typeof message.text === 'string' && message.text.trim() === '/help';
 }
 
-function sendHelp(db, message, send) {
+function sendHelp(db, message, send, runtime = 'n8n') {
   const key = `help:${message.chat.id}:${message.message_id}`;
-  return sendCommandReply(db, key, send, () => guide);
+  return sendCommandReply(db, key, send, () => runtime === 'Cloudflare' ? cloudflareGuide : n8nGuide);
 }
 
 module.exports = { isHelpRequest, sendHelp };
