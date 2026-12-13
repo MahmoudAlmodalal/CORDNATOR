@@ -6,6 +6,7 @@ const { openDb, initSchema } = require('../src/db');
 const { dueRemindersSql, dueReminderCountSql } = require('../src/reminder-query');
 const { sqlInstant } = require('../src/sql-timestamps');
 const { awaitingReview, excludedFromReview } = require('../src/replies');
+const { awaitingCorrection } = require('../src/corrections');
 const { parsePendingRequest, sendOpenTasks } = require('../src/summary');
 
 test('upgrading an existing archive narrows minute checks to pending cards and unsent reminders', t => {
@@ -164,4 +165,30 @@ test('upgrading an archive lets intake count and page through only unresolved fo
   assert.match(after, /الرسائل بانتظار الفرز: 2/u);
   assert.deepEqual(ids(after), [8001, 8003]);
   assert.equal(db.prepare('SELECT count(*) AS total FROM messages').get().total, 8005);
+});
+
+test('counting or paging through saved corrections uses only the partial correction index', t => {
+  const db = openDb();
+  t.after(() => db.close());
+  db.exec(`DROP INDEX IF EXISTS corrections_by_received;
+    INSERT INTO messages(id,message_key,original_text,received_at,review,draft) VALUES
+      (1,'test:1','أرشيف تجريبي','2026-01-15T10:00:00Z','recorded',NULL),
+      (2,'test:2','مسودّة تجريبية','2026-01-15T11:00:00Z','pending','{}'),
+      (3,'test:3','مسودّة تجريبية','2026-01-15T12:30:00+03:00','confirmed','{}'),
+      (4,'test:4','خارج القائمة','2026-01-15T09:00:00Z','excluded','{}');`);
+  initSchema(db);
+  const predicate = awaitingCorrection();
+  const received = sqlInstant('m.received_at', { validateDay: true });
+  const count = `SELECT count(*) AS total FROM messages m WHERE ${predicate}`;
+  const page = `SELECT m.id, ${received} AS received FROM messages m WHERE ${predicate}
+    ORDER BY received IS NULL, received, m.id LIMIT 21`;
+  for (const sql of [count, page]) {
+    const plan = db.prepare('EXPLAIN QUERY PLAN ' + sql).all().map(row => row.detail).join('\n');
+    assert.match(plan, /INDEX corrections_by_received/u);
+    assert.doesNotMatch(plan, /TEMP B-TREE/u);
+  }
+  assert.equal(db.prepare(count).get().total, 2);
+  assert.deepEqual(db.prepare(page).all().map(row => row.id), [3, 2]);
+  db.exec('UPDATE messages SET draft=NULL WHERE id=3');
+  assert.equal(db.prepare(count).get().total, 1);
 });

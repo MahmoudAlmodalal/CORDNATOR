@@ -55,6 +55,7 @@ async function check(bundle, tooling) {
             return Response.json({ ok: true, result: { message_id: 200 + downloads.length, chat: { id: 7 } } });
           }
           const message = await request.json();
+          if (url.pathname === '/botsynthetic/answerCallbackQuery') return Response.json({ ok: true, result: true });
           assert.equal(String(message.chat_id), '7');
           if (url.pathname === '/botsynthetic/editMessageText') {
             edits.push(message);
@@ -74,10 +75,10 @@ async function check(bundle, tooling) {
       message_id: 1, text: 'يرجى إرسال تقرير الحضور بتاريخ 2027-01-15 الساعة ١٧ : ٣٠',
       date: 1797163200, forward_origin: { type: 'user', date: 1797163200, sender_user: { id: 22 } },
     };
-    const webhook = async (message, expected = { ok: true }) => {
+    const update = async (payload, expected = { ok: true }) => {
       const response = await runtime.dispatchFetch('https://worker.invalid/webhook', {
         method: 'POST', headers: { 'X-Telegram-Bot-Api-Secret-Token': token },
-        body: JSON.stringify({ message: { chat: { id: 7, type: 'private' }, from: { id: 7 }, ...message } }),
+        body: JSON.stringify(payload),
       });
       const body = await response.text();
       if (expected === null) {
@@ -87,6 +88,9 @@ async function check(bundle, tooling) {
       assert.equal(response.status, 200, body.slice(0, 500));
       assert.deepEqual(JSON.parse(body), expected);
     };
+    const webhook = (message, expected) => update({ message: { chat: { id: 7, type: 'private' }, from: { id: 7 }, ...message } }, expected);
+    const press = (message_id, data) => update({ callback_query: { id: 'fixture-query', data, from: { id: 7 },
+      message: { message_id, chat: { id: 7, type: 'private' } } } });
     await webhook(forward);
     await webhook({ message_id: 2, text: '/pending ٢٠٢٧-٠١-١٥ #أحمد' });
     assert.equal(sends.length, 2);
@@ -132,6 +136,7 @@ async function check(bundle, tooling) {
     assert.match(sends.at(-1).text, /لا توجد تكليفات مفتوحة لها ردّ مقترح/u);
     await webhook({ ...forward, message_id: 10, text: 'رفعت تقرير الحضور',
       date: forward.date + 60, forward_origin: { ...forward.forward_origin, date: forward.date + 60 } });
+    const replyCard = sends.at(-1), replyCardId = 100 + sends.length;
     await webhook({ message_id: 11, text: '/pending رد مقترح #أحمد' });
     assert.match(sends.at(-1).text, /تقرير الحضور[^\n]+بانتظار الرد[^\n]+ردّ مقترح بانتظار التأكيد[^\n]+#1/u);
     assert.doesNotMatch(sends.at(-1).text, /رفعت تقرير الحضور/u);
@@ -158,6 +163,18 @@ async function check(bundle, tooling) {
     assert.match(sends.at(-1).text, /لا توجد مسودّات تصحيح معلّقة/u);
     await webhook({ message_id: 20, text: '/correction ١٢' });
     assert.match(sends.at(-1).text, /لم أجد مسودّة تصحيح لهذا الرقم/u);
+    const choose = replyCard.reply_markup.inline_keyboard.flat().find(button => button.text === 'اختيار تكليف آخر');
+    assert.ok(choose);
+    await press(replyCardId, choose.callback_data);
+    const task = edits.at(-1).reply_markup.inline_keyboard.flat().find(button => button.text.startsWith('#1 '));
+    assert.ok(task);
+    await press(replyCardId, task.callback_data);
+    await webhook({ message_id: 21, text: '/sync' });
+    assert.match(sends.at(-1).text, /مسودّات تصحيح معلّقة: 1[^\n]+\/pending تصحيح/u);
+    assert.doesNotMatch(sends.at(-1).text, /ردود بانتظار تأكيد الربط|رفعت تقرير الحضور/u);
+    await webhook({ message_id: 22, text: '/correction ١٠' });
+    assert.match(edits.at(-1).text, /راجِع التعديل ثم أكّده/u);
+    assert.equal(sends.at(-1).reply_parameters?.message_id, replyCardId);
     assert.deepEqual(downloads, [...bothFiles, ...bothFiles, bothFiles[1]], 'intake did not trigger downloads');
     await runtime.dispose();
     runtime = undefined;

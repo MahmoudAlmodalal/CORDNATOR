@@ -3,6 +3,7 @@ const { confirmedReplyOrder, confirmedLink, awaitingReview, excludedFromReview }
 const { reminderQueue } = require('./reminder-query');
 const { sqlDeadline, sqlCalendarInstant } = require('./sql-timestamps');
 const { awaitingIntake } = require('./archive');
+const { awaitingCorrection } = require('./corrections');
 
 const markDirtySql = `INSERT INTO settings(key, value) VALUES ('export_pending', '1')
   ON CONFLICT(key) DO UPDATE SET value = CAST(value AS INTEGER) + 1`;
@@ -45,6 +46,8 @@ function initSchema(db) {
     CREATE INDEX IF NOT EXISTS reply_review_excluded ON messages(trainer_id,id) WHERE ${excludedFromReview('')};
     CREATE INDEX IF NOT EXISTS intake_by_received ON messages(review,task_id,(${received}) IS NULL,${received},id)
       WHERE ${awaitingIntake('')};
+    CREATE INDEX IF NOT EXISTS corrections_by_received ON messages((${received}) IS NULL,${received},id)
+      WHERE ${awaitingCorrection('')};
     CREATE INDEX IF NOT EXISTS pending_cards ON messages(id) WHERE pending_view IS NOT NULL;
     CREATE INDEX IF NOT EXISTS unsent_reminders_calendar ON tasks(${reminders.due},id)
       WHERE ${reminders.unsent};

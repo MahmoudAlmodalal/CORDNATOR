@@ -12,6 +12,7 @@ const { readDirectory } = require('./db');
 const { parseTrainerScope, trainersMatchingAlias } = require('./trainers');
 const { awaitingIntake } = require('./archive');
 const { awaitingReview } = require('./replies');
+const { awaitingCorrection } = require('./corrections');
 
 function parseSyncRequest(message) {
   if (!Number.isSafeInteger(message?.message_id) || message.forward_origin || typeof message.text !== 'string') return null;
@@ -125,13 +126,15 @@ function scheduleStatusText(db, asOf, runtime) {
 }
 
 function coordinatorQueueText(db) {
-  const { intake, review } = db.prepare(`SELECT
+  const { intake, review, correction } = db.prepare(`SELECT
     (SELECT count(*) FROM messages m WHERE ${awaitingIntake()}) AS intake,
-    (SELECT count(*) FROM messages m WHERE ${awaitingReview()}) AS review`).get();
-  if (!intake && !review) return '';
+    (SELECT count(*) FROM messages m WHERE ${awaitingReview()}) AS review,
+    (SELECT count(*) FROM messages m WHERE ${awaitingCorrection()}) AS correction`).get();
+  if (!intake && !review && !correction) return '';
   const lines = ['بانتظار قرار المنسّق'];
   if (intake) lines.push(`رسائل بانتظار الفرز: ${intake} · /pending فرز`);
   if (review) lines.push(`ردود بانتظار تأكيد الربط: ${review} · /pending مراجعة`);
+  if (correction) lines.push(`مسودّات تصحيح معلّقة: ${correction} · /pending تصحيح`);
   return lines.join('\n');
 }
 

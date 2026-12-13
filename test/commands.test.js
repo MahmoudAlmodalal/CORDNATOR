@@ -62,7 +62,7 @@ test('a forwarded /help is archived instead of running the command', async t => 
   finally { db.close(); }
 });
 
-test('/sync separates work waiting for the coordinator from an undelivered Telegram card', async t => {
+test('/sync separates intake, reply review, and saved corrections from undelivered Telegram cards', async t => {
   const { request, filename } = fixture(t, db => db.exec(`
     INSERT INTO trainers(id,name) VALUES ('a','اسم خاص تجريبي');
     INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,card_id,pending_view,draft) VALUES
@@ -84,6 +84,7 @@ test('/sync separates work waiting for the coordinator from an undelivered Teleg
   assert.equal(inbox[0].replyTo, 51);
   assert.match(inbox[0].text, /بطاقات بانتظار الإرسال: 1/u);
   assert.match(inbox[0].text, /بانتظار قرار المنسّق\nرسائل بانتظار الفرز: 2 · \/pending فرز\nردود بانتظار تأكيد الربط: 1 · \/pending مراجعة/u);
+  assert.match(inbox[0].text, /مسودّات تصحيح معلّقة: 1 · \/pending تصحيح/u);
   assert.doesNotMatch(inbox[0].text, /private |اسم خاص تجريبي/u);
   const db = openDb(filename);
   try {
@@ -93,7 +94,14 @@ test('/sync separates work waiting for the coordinator from an undelivered Teleg
   } finally { db.close(); }
   await request('/sync', api, 52);
   assert.match(inbox[1].text, /بطاقات بانتظار الإرسال: 1/u);
-  assert.doesNotMatch(inbox[1].text, /بانتظار قرار المنسّق/u);
+  assert.match(inbox[1].text, /مسودّات تصحيح معلّقة: 1 · \/pending تصحيح/u);
+  assert.doesNotMatch(inbox[1].text, /رسائل بانتظار الفرز|ردود بانتظار تأكيد الربط/u);
+  const resolved = openDb(filename);
+  try { resolved.exec("UPDATE messages SET draft=NULL,review='excluded' WHERE id=6"); }
+  finally { resolved.close(); }
+  await request('/sync', api, 53);
+  assert.match(inbox[2].text, /بطاقات بانتظار الإرسال: 1/u);
+  assert.doesNotMatch(inbox[2].text, /بانتظار قرار المنسّق/u);
 });
 
 test('/pending combines trainer and deadline filters without losing the filter on shared tags', async t => {
