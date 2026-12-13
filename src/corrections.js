@@ -8,13 +8,14 @@ function getMessage(db, id) {
   return db.prepare(`SELECT *, ${sqlCalendarInstant('original_at')} AS original_instant FROM messages WHERE id = ?`).get(id);
 }
 
-function readCorrectionDraft(raw) {
+function readCorrectionDraft(raw, messageId) {
   if (!raw) return null;
   let draft;
   try { draft = JSON.parse(raw); } catch { return null; }
   if (!draft || !['request', 'reply', 'note', 'unknown'].includes(draft.type) ||
       !(draft.trainer_id === null || typeof draft.trainer_id === 'string') ||
-      !(draft.task_id === null || (draft.type === 'reply' && Number.isSafeInteger(draft.task_id) && draft.task_id > 0))) {
+      !(draft.task_id === null || (draft.type === 'reply' && Number.isSafeInteger(draft.task_id) && draft.task_id > 0
+        && draft.task_id !== messageId))) {
     return null;
   }
   return draft;
@@ -23,7 +24,7 @@ function readCorrectionDraft(raw) {
 function stageCorrection(db, messageId, changes) {
   const message = getMessage(db, messageId);
   if (!message || message.review === 'excluded') return;
-  const draft = message.draft != null ? readCorrectionDraft(message.draft) : {
+  const draft = message.draft != null ? readCorrectionDraft(message.draft, message.id) : {
     trainer_id: message.trainer_id,
     type: message.type,
     task_id: message.type === 'reply' ? (message.task_id ?? message.candidate_id) : null,
@@ -61,7 +62,9 @@ function correctionTrainerUnavailable(db, message, draft) {
 // The caller wraps this transition and its dependent row updates in one transaction.
 function commitCorrection(db, messageId) {
   const message = getMessage(db, messageId);
-  const draft = readCorrectionDraft(message?.draft);
+  // Converting a request to a reply deletes its own task. A stored draft
+  // pointing at that task must not begin the transition.
+  const draft = readCorrectionDraft(message?.draft, messageId);
   if (!draft) return message;
   // A button sent before the directory changed must not apply or erase the draft.
   if (correctionTrainerUnavailable(db, message, draft)) return message;

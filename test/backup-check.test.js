@@ -152,6 +152,7 @@ test('backup validation flags unreadable card state without exposing records', t
     ['messages', 'card_view', '["sensitive fixture"]'],
     ['messages', 'draft', 'null'],
     ['messages', 'draft', '{"type":"note","trainer_id":"sensitive fixture","task_id":1}'],
+    ['messages', 'draft', '{"type":"reply","trainer_id":"fixture","task_id":1}'],
     ['tasks', 'due_draft', '"sensitive fixture"'],
     ['tasks', 'due_draft', JSON.stringify({ ...midnight, day: '2026-02-30', extra: 'sensitive fixture' })],
     ['tasks', 'due_draft', JSON.stringify({ ...midnight, hour: 5, extra: 'sensitive fixture' })],

@@ -86,7 +86,7 @@ function act(db, m, action, value, now) {
     }
     return {};
   }
-  if (m.draft != null && !readCorrectionDraft(m.draft) && action !== 'cancel') return {};
+  if (m.draft != null && !readCorrectionDraft(m.draft, m.id) && action !== 'cancel') return {};
   if (action === 'trainersPage' || action === 'tasksPage') return { ...view, page: Number(value) || 0 };
   if (['trainers', 'tasks', 'types'].includes(action)) return { menu: action, page: Number(value) || 0 };
   switch (action) {
@@ -223,7 +223,7 @@ function route(db, update, config, now) {
   const message = update.message;
   if (!message.forward_origin && typeof message.text === 'string' && message.reply_to_message) {
     const m = db.prepare('SELECT * FROM messages WHERE card_id=?').get(message.reply_to_message.message_id);
-    if (!m || m.review === 'excluded' || (m.draft != null && !readCorrectionDraft(m.draft))) return;
+    if (!m || m.review === 'excluded' || (m.draft != null && !readCorrectionDraft(m.draft, m.id))) return;
     const hashtag = /^#\S/u.test(message.text);
     let due;
     let existingDue;

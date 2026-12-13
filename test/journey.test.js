@@ -221,9 +221,12 @@ test('an unreadable deadline draft can be restarted without erasing the confirme
   assert.deepEqual(task(), { due_at: '2025-01-10T14:00:00.000Z', due_draft: null });
 });
 
-test('a corrupt correction draft cannot apply an old preview or change confirmed links', async t => {
+for (const [kind, damaged] of [
+  ['invalid JSON', '{synthetic private correction'],
+  ['self-link', '{"type":"reply","trainer_id":"a","task_id":1}'],
+]) test(`a corrupt correction draft cannot apply an old preview or change confirmed links (${kind})`, async t => {
   const { db, cards, forward, press, update, chat, api } = fixture(t);
-  await forward(1, 'يرجى إرسال تقرير الحضور', 42);
+  await forward(1, 'يرجى إرسال تقرير الحضور بكرا الساعة ١٧:٠٠', 42);
   await forward(2, 'تم الإرسال', 42);
   await press(1001, 'تأكيد الربط');
   await deliverCard(db, api, 1);
@@ -231,8 +234,7 @@ test('a corrupt correction draft cannot apply an old preview or change confirmed
   await press(1000, 'سامي');
   const apply = cards.get(1000).reply_markup.inline_keyboard.flat().find(button => button.text === 'تأكيد التعديل');
   assert.ok(apply);
-  const damaged = '{synthetic private correction';
-  const savedTask = () => db.prepare('SELECT trainer_id,status,last_reply_id FROM tasks WHERE id=1').get();
+  const savedTask = () => db.prepare('SELECT trainer_id,status,last_reply_id,due_at FROM tasks WHERE id=1').get();
   const savedReply = () => db.prepare('SELECT task_id,review FROM messages WHERE id=2').get();
   const originalTask = savedTask(), originalReply = savedReply();
   const draft = () => db.prepare('SELECT draft FROM messages WHERE id=1').get().draft;

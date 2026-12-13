@@ -31,7 +31,7 @@ function taskOptionLabel(task) {
 }
 
 function renderCard(db, m, view = {}) {
-  const draft = readCorrectionDraft(m.draft);
+  const draft = readCorrectionDraft(m.draft, m.id);
   const damagedDraft = m.draft != null && !draft;
   const unavailableTrainer = draft && correctionTrainerUnavailable(db, m, draft);
   const trainer = draft ? draft.trainer_id : m.trainer_id;

@@ -322,7 +322,7 @@ function unresolvedMessageReport(db, after, correction, trainer) {
   if (after === undefined && nextRows.length > max) lines.push(`عرض أقدم ${max} رسالة.`);
   for (const row of rows) {
     const time = row.received == null ? 'وقت التحويل غير متاح' : formatDeadline(instantMillis(row.received));
-    const needs = correction ? readCorrectionDraft(row.draft) ? 'تصحيح بانتظار المراجعة' : 'مسودّة غير قابلة للقراءة؛ ألغِها من البطاقة'
+    const needs = correction ? readCorrectionDraft(row.draft, row.id) ? 'تصحيح بانتظار المراجعة' : 'مسودّة غير قابلة للقراءة؛ ألغِها من البطاقة'
       : row.type === 'unknown' ? row.trainer_id == null ? 'تحديد النوع والمدرب' : 'تحديد النوع' : 'تحديد المدرب';
     const missing = row.card_id > 0 ? '' : ' · لم تُرسل البطاقة بعد';
     lines.push(`• رسالة #${row.id} · ${time} · ${needs}${missing}`);

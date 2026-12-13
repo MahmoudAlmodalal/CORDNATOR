@@ -959,7 +959,7 @@ test('a saved reply correction can be found and reopened without applying it', a
     INSERT INTO tasks(id,trainer_id,title,status,last_reply_id) VALUES (1,'a','أول','done',21),(2,'a','ثان','waiting',NULL);
     INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,task_id,candidate_id,card_id,draft,outcome) VALUES
       (21,'fixture:21','تم الإرسال','2026-01-15T10:00:00Z','a','reply','confirmed',1,1,101,'{"type":"reply","trainer_id":"a","task_id":2}','done'),
-      (22,'fixture:22','private malformed','2026-01-15T10:01:00Z','a','note','recorded',NULL,NULL,102,'{private draft',NULL),
+      (22,'fixture:22','private malformed','2026-01-15T10:01:00Z','a','note','recorded',NULL,NULL,102,'{"type":"reply","trainer_id":"a","task_id":22}',NULL),
       (23,'fixture:23','private review','2026-01-15T10:02:00Z','a','reply','pending',NULL,2,103,NULL,NULL),
       (24,'fixture:24','private intake','2026-01-15T10:03:00Z',NULL,'unknown','pending',NULL,NULL,104,NULL,NULL);`));
   const config = { ...options, trainers: [{ id: 'a', name: 'أحمد' }] };

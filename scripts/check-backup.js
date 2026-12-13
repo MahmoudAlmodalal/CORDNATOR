@@ -65,13 +65,13 @@ function checkCardState(db) {
     // Older backups may omit card_view; checkSchema already checks all required fields.
     const present = new Set(fields.all(table).map(({ name }) => name));
     const names = columns.filter(name => present.has(name));
-    const rows = db.prepare(`SELECT ${names.join(', ')} FROM ${table}
+    const rows = db.prepare(`SELECT id, ${names.join(', ')} FROM ${table}
       WHERE ${names.map(name => `${name} IS NOT NULL`).join(' OR ')}`).iterate();
-    for (const row of rows) {
+    for (const { id, ...row } of rows) {
       for (const [name, value] of Object.entries(row)) {
         if (value === null) continue;
         // Drafts must be usable by the runtime, not just syntactically valid JSON.
-        const canRead = name === 'draft' ? readCorrectionDraft
+        const canRead = name === 'draft' ? raw => readCorrectionDraft(raw, id)
           : name === 'due_draft' ? readDueDraft : usableCardView;
         if (typeof value !== 'string' || !canRead(value)) {
           throw new BackupCheckError('Tracking database contains unreadable card state or drafts.');
