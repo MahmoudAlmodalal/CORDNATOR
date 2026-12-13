@@ -16,6 +16,7 @@ async function check(bundle, tooling) {
   const token = 'synthetic-smoke-fixture';
   const sends = [];
   const edits = [];
+  const downloads = [];
   const bindings = Object.fromEntries(Object.entries({
     TELEGRAM_BOT_TOKEN: 'synthetic',
     TELEGRAM_WEBHOOK_SECRET: token,
@@ -40,6 +41,14 @@ async function check(bundle, tooling) {
           // Never pass an outbound request through to a provider.
           const url = new URL(request.url);
           assert.equal(url.hostname, 'api.telegram.org');
+          if (url.pathname === '/botsynthetic/sendDocument') {
+            const form = await request.formData();
+            assert.equal(form.get('chat_id'), '7');
+            const document = form.get('document');
+            assert.equal(Buffer.from(await document.arrayBuffer()).readUInt32LE(0), 0x04034b50);
+            downloads.push(document.name);
+            return Response.json({ ok: true, result: { message_id: 200 + downloads.length, chat: { id: 7 } } });
+          }
           const message = await request.json();
           assert.equal(String(message.chat_id), '7');
           if (url.pathname === '/botsynthetic/editMessageText') {
@@ -60,14 +69,14 @@ async function check(bundle, tooling) {
       message_id: 1, text: 'يرجى إرسال تقرير الحضور بتاريخ 2027-01-15 الساعة ١٧',
       date: 1797163200, forward_origin: { type: 'user', date: 1797163200, sender_user: { id: 22 } },
     };
-    const webhook = async message => {
+    const webhook = async (message, expected = { ok: true }) => {
       const response = await runtime.dispatchFetch('https://worker.invalid/webhook', {
         method: 'POST', headers: { 'X-Telegram-Bot-Api-Secret-Token': token },
         body: JSON.stringify({ message: { chat: { id: 7, type: 'private' }, from: { id: 7 }, ...message } }),
       });
       const body = await response.text();
       assert.equal(response.status, 200, body.slice(0, 500));
-      assert.deepEqual(JSON.parse(body), { ok: true });
+      assert.deepEqual(JSON.parse(body), expected);
     };
     await webhook(forward);
     await webhook({ message_id: 2, text: '/pending ٢٠٢٧-٠١-١٥ #أحمد' });
@@ -78,6 +87,9 @@ async function check(bundle, tooling) {
     assert.equal(sends.length, 3);
     assert.match(sends[2].text, /الرفع إلى OneDrive غير مفعّل.*\/export/u);
     assert.doesNotMatch(sends[2].text, /بانتظار الرفع/u);
+    const exportRequest = { message_id: 7, text: '/export' };
+    await webhook(exportRequest, { ok: true, exported: true });
+    assert.deepEqual(downloads, ['أرشيف الرسائل.xlsx', 'متابعة التكليفات.xlsx']);
     await runtime.dispose();
     runtime = undefined;
     runtime = boot();
@@ -98,7 +110,9 @@ async function check(bundle, tooling) {
     assert.equal(sends.length, 6);
     assert.match(sends[5].text, /بطاقة التكليف #1/u);
     assert.equal(sends[5].reply_parameters?.message_id, 101);
-    console.log('Local workerd restart retained the original task and card and deduplicated its forwarded update.');
+    await webhook(exportRequest, { ok: true, exported: true });
+    assert.deepEqual(downloads, ['أرشيف الرسائل.xlsx', 'متابعة التكليفات.xlsx']);
+    console.log('Local workerd restart kept the original task and card and deduplicated forwarded tasks and completed Excel deliveries.');
   } finally {
     try { await runtime?.dispose(); } finally { rmSync(dataDir, { recursive: true, force: true }); }
   }

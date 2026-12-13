@@ -54,6 +54,7 @@ function createDoDb(storage) {
 
 function telegramApi(token, chatId) {
   const baseUrl = `https://api.telegram.org/bot${token}`;
+  const sentToChat = message => Number.isSafeInteger(message?.chat?.id) && String(message.chat.id) === String(chatId);
 
   async function post(method, body, ignorable) {
     let res;
@@ -70,8 +71,7 @@ function telegramApi(token, chatId) {
     const data = await res.json().catch(() => null);
     if (data?.ok === true) {
       const message = data.result;
-      const recipient = message?.chat?.id;
-      const sameChat = Number.isSafeInteger(recipient) && String(recipient) === String(body.chat_id);
+      const sameChat = sentToChat(message);
       if (method === 'sendMessage') {
         if (!usableMessageId(message?.message_id)) throw new Error('Telegram sendMessage: missing or invalid message ID');
         if (!sameChat) throw new Error('Telegram sendMessage: missing or mismatched chat confirmation');
@@ -119,15 +119,23 @@ function telegramApi(token, chatId) {
       form.append('document', new Blob([buffer], {
         type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
       }), filename);
-      const res = await fetch(`${baseUrl}/sendDocument`, {
-        method: 'POST',
-        body: form,
-        signal: AbortSignal.timeout(30000),
-      });
-      const data = await res.json().catch(() => null);
-      if (!data?.ok) {
-        throw new Error(`Telegram sendDocument: HTTP ${res.status}`);
+      let res;
+      try {
+        res = await fetch(`${baseUrl}/sendDocument`, {
+          method: 'POST',
+          body: form,
+          signal: AbortSignal.timeout(30000),
+        });
+      } catch {
+        throw new Error('Telegram sendDocument: connection failed');
       }
+      const data = await res.json().catch(() => null);
+      if (!res.ok || data?.ok !== true) {
+        throw new ProviderRequestError('Telegram sendDocument',
+          httpErrorStatus(res.status) ?? httpErrorStatus(data?.error_code), data?.parameters?.retry_after);
+      }
+      if (!usableMessageId(data.result?.message_id)) throw new Error('Telegram sendDocument: missing or invalid message ID');
+      if (!sentToChat(data.result)) throw new Error('Telegram sendDocument: missing or mismatched chat confirmation');
     },
   };
 }
@@ -229,7 +237,9 @@ export class TrainerTrackerDO extends DurableObject {
     loadTrainers(this.db, trainers);
   }
 
-  async sendExcelToTelegram(tgApi) {
+  async sendExcelToTelegram(tgApi, message) {
+    const key = `telegram_export:${message.chat.id}:${message.message_id}`;
+    if (this.db.prepare('SELECT 1 FROM settings WHERE key=?').get(key)) return;
     const [archive, tracking] = await Promise.all([
       archiveWorkbook(this.db),
       trackingWorkbook(this.db),
@@ -237,6 +247,7 @@ export class TrainerTrackerDO extends DurableObject {
     // A Telegram download leaves OneDrive's upload checkpoint untouched.
     await tgApi.sendDocument('أرشيف الرسائل.xlsx', archive);
     await tgApi.sendDocument('متابعة التكليفات.xlsx', tracking);
+    this.db.prepare("INSERT OR IGNORE INTO settings(key,value) VALUES(?,'1')").run(key);
   }
 
   resetDatabase() {
@@ -259,7 +270,7 @@ export class TrainerTrackerDO extends DurableObject {
     const message = update?.message;
     const text = message?.text?.trim();
     if (message && !message.forward_origin && text && /^(\/export|اكسل|إكسل|تصدير|excel)$/i.test(text)) {
-      await this.sendExcelToTelegram(tgApi);
+      await this.sendExcelToTelegram(tgApi, message);
       return { ok: true, exported: true };
     }
 

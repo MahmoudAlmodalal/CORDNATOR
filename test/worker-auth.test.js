@@ -148,7 +148,7 @@ test('a Telegram Excel download does not cancel the queued OneDrive upload', asy
       assert.equal(options.body.get('chat_id'), '1');
       assert.equal(Buffer.from(await document.arrayBuffer()).readUInt32LE(0), 0x04034b50);
       downloads.push(document.name);
-      return Response.json({ ok: true });
+      return Response.json({ ok: true, result: { message_id: 100 + downloads.length, chat: { id: 1 } } });
     }
     if (url.hostname === 'login.microsoftonline.com') {
       tokenRequests++;
@@ -163,10 +163,12 @@ test('a Telegram Excel download does not cancel the queued OneDrive upload', asy
   const internal = (path, data) => new Request('https://tracker.invalid' + path, {
     method: 'POST', body: JSON.stringify(data),
   });
-  const response = await tracker.fetch(internal('/update', { message: {
+  const downloadRequest = { message: {
     message_id: 42, text: '/export', from: { id: 1 }, chat: { id: 1, type: 'private' },
-  } }));
+  } };
+  const response = await tracker.fetch(internal('/update', downloadRequest));
   assert.deepEqual(await response.json(), { ok: true, exported: true });
+  await tracker.fetch(internal('/update', downloadRequest));
   assert.deepEqual(downloads, ['أرشيف الرسائل.xlsx', 'متابعة التكليفات.xlsx']);
   assert.equal(tokenRequests, 0);
   assert.deepEqual(uploads, []);
@@ -239,6 +241,30 @@ function workerTracker(t, env = {}) {
   }));
   return { db, call, tracker };
 }
+
+test('Excel export is marked complete only after confirmed delivery to the coordinator', async t => {
+  const { call } = workerTracker(t);
+  const downloads = [];
+  fixtureFetch = async (address, options) => {
+    const url = new URL(address);
+    assert.equal(url.hostname, 'api.telegram.org');
+    assert.ok(url.pathname.endsWith('/sendDocument'));
+    downloads.push(options.body.get('document').name);
+    return Response.json({ ok: true, result: {
+      message_id: 100 + downloads.length, chat: { id: downloads.length === 1 ? 2 : 1 },
+    } });
+  };
+  const request = message_id => call('/update', { message: {
+    message_id, text: '/export', from: { id: 1 }, chat: { id: 1, type: 'private' },
+  } });
+  await assert.rejects(request(1), /Telegram sendDocument: missing or mismatched chat confirmation/u);
+  assert.deepEqual(downloads, ['أرشيف الرسائل.xlsx']);
+  await request(1);
+  await request(1);
+  assert.deepEqual(downloads, ['أرشيف الرسائل.xlsx', 'أرشيف الرسائل.xlsx', 'متابعة التكليفات.xlsx']);
+  await request(2);
+  assert.deepEqual(downloads.slice(3), ['أرشيف الرسائل.xlsx', 'متابعة التكليفات.xlsx']);
+});
 
 test('Worker rejects an out-of-range coordinator ID before updating its local state', async t => {
   const { db, call } = workerTracker(t, { COORDINATOR_TELEGRAM_ID: '9007199254740992' });
