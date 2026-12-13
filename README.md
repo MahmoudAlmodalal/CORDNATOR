@@ -30,3 +30,5 @@ npm run typecheck
 ### إعداد الحماية لنسخة Cloudflare
 
 تحتاج نسخة Worker إلى `TELEGRAM_WEBHOOK_SECRET` ضمن [أسرار Cloudflare Worker](https://developers.cloudflare.com/workers/configuration/secrets/). يجب أن يطابق السرّ [صيغة Telegram](https://core.telegram.org/bots/api#setwebhook)، وألّا يوضع في المستودع. هذا الإعداد يحمي الطلبات التي تصل إلى Worker، وهو منفصل عن مفتاح النشر في GitHub. عند غيابه أو عدم صلاحية صيغته، تُرفض الطلبات المحمية وتظهر القيمة `configured: false` في فحص الصحة. تعمل اختبارات المسارات بمخزن وهمي ولا تشغّل نسخة Cloudflare فعلية.
+
+في نسخة Worker، يرسل `/export` نسخة من ملفَّي Excel إلى محادثة المنسّق. طلب هذه النسخة لا يلغي رفع OneDrive المعلّق ولا يعيد رفع ملف تأكّد رفعه.

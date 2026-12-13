@@ -6,15 +6,19 @@ const { resolve } = require('node:path');
 const { pathToFileURL } = require('node:url');
 const assert = require('node:assert/strict');
 const { after, before, mock, test } = require('node:test');
+const { loadTrainers, markDirty, openDb } = require('../src/db');
 
 const workerUrl = pathToFileURL(resolve(__dirname, '../cloudflare/worker.js')).href;
 const fixtureModules = new Map([
-  ['cloudflare:workers', 'data:text/javascript,export class DurableObject {}'],
+  ['cloudflare:workers', 'data:text/javascript,export class DurableObject { constructor(ctx, env) { this.env = env; } }'],
   ['../config/trainers.example.json', 'data:text/javascript,export default []'],
 ]);
-let worker;
+let worker, Tracker, fixtureFetch;
 before(async () => {
-  mock.method(globalThis, 'fetch', () => assert.fail('Worker tests must not contact external services'));
+  mock.method(globalThis, 'fetch', (...args) => {
+    if (!fixtureFetch) assert.fail('Worker tests must not contact external services');
+    return fixtureFetch(...args);
+  });
   // Load the real routing code, substituting only the Cloudflare base class
   // and the trainer fixture. No Worker host or external service is used.
   const hooks = registerHooks({
@@ -28,7 +32,11 @@ before(async () => {
         : next(url, context);
     },
   });
-  try { worker = (await import(workerUrl)).default; } finally { hooks.deregister(); }
+  try {
+    const module = await import(workerUrl);
+    worker = module.default;
+    Tracker = module.TrainerTrackerDO;
+  } finally { hooks.deregister(); }
 });
 after(() => mock.restoreAll());
 
@@ -91,4 +99,61 @@ test('configured authenticated requests and internal scheduled checks still reac
   await worker.scheduled({ scheduledTime: 12345 }, { TRACKER: env.TRACKER }, { waitUntil(p) { scheduled = p; } });
   await scheduled;
   assert.deepEqual(calls[2], { path: '/tick', body: { scheduledTime: 12345 } });
+});
+
+test('a Telegram Excel download does not cancel the queued OneDrive upload', async t => {
+  const trainers = [{ id: 'a', name: 'مدرّب تجريبي' }];
+  const env = {
+    ...ready, TRAINERS_JSON: JSON.stringify(trainers),
+    MS_CLIENT_ID: 'fixture', MS_CLIENT_SECRET: 'fixture', MS_REFRESH_TOKEN: 'fixture',
+  };
+  const db = openDb();
+  t.after(() => { fixtureFetch = undefined; db.close(); });
+  loadTrainers(db, trainers);
+  db.exec("INSERT INTO tasks(id,trainer_id,title) VALUES (1,'a','تقرير تجريبي')");
+  markDirty(db);
+  const setting = db.prepare('SELECT value FROM settings WHERE key=?');
+  const queued = setting.get('export_pending').value;
+  db.prepare("INSERT INTO settings(key,value) VALUES('export_archive_uploaded',?)").run(queued);
+  const tracker = new Tracker({ storage: {} }, env);
+  tracker.initialized = true;
+  tracker.db = db; // Exercise Worker orchestration with a real local SQLite database.
+  const downloads = [], uploads = [];
+  let tokenRequests = 0;
+  fixtureFetch = async (address, options) => {
+    const url = new URL(address);
+    if (url.hostname === 'api.telegram.org' && url.pathname.endsWith('/sendDocument')) {
+      const document = options.body.get('document');
+      assert.equal(options.body.get('chat_id'), '1');
+      assert.equal(Buffer.from(await document.arrayBuffer()).readUInt32LE(0), 0x04034b50);
+      downloads.push(document.name);
+      return Response.json({ ok: true });
+    }
+    if (url.hostname === 'login.microsoftonline.com') {
+      tokenRequests++;
+      return Response.json({ access_token: 'fixture' });
+    }
+    if (url.hostname === 'graph.microsoft.com' && options.method === 'PUT') {
+      uploads.push(decodeURIComponent(url.pathname).split('/').at(-2).replace(/:$/u, ''));
+      return Response.json({ id: 'fixture' });
+    }
+    assert.fail('unexpected synthetic provider request');
+  };
+  const internal = (path, data) => new Request('https://tracker.invalid' + path, {
+    method: 'POST', body: JSON.stringify(data),
+  });
+  const response = await tracker.fetch(internal('/update', { message: {
+    message_id: 42, text: '/export', from: { id: 1 }, chat: { id: 1, type: 'private' },
+  } }));
+  assert.deepEqual(await response.json(), { ok: true, exported: true });
+  assert.deepEqual(downloads, ['أرشيف الرسائل.xlsx', 'متابعة التكليفات.xlsx']);
+  assert.equal(tokenRequests, 0);
+  assert.deepEqual(uploads, []);
+  assert.equal(setting.get('export_pending')?.value, queued);
+  assert.equal(setting.get('export_archive_uploaded')?.value, queued);
+  const tick = await tracker.fetch(internal('/tick', { scheduledTime: Date.parse('2026-12-13T12:00:00Z') }));
+  assert.deepEqual(await tick.json(), { ok: true });
+  assert.equal(tokenRequests, 1);
+  assert.deepEqual(uploads, ['متابعة التكليفات.xlsx']);
+  assert.equal(setting.get('export_pending'), undefined);
 });

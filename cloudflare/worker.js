@@ -187,9 +187,9 @@ export class TrainerTrackerDO extends DurableObject {
       archiveWorkbook(this.db),
       trackingWorkbook(this.db),
     ]);
+    // A Telegram download leaves OneDrive's upload checkpoint untouched.
     await tgApi.sendDocument('أرشيف الرسائل.xlsx', archive);
     await tgApi.sendDocument('متابعة التكليفات.xlsx', tracking);
-    this.db.prepare("DELETE FROM settings WHERE key = 'export_pending'").run();
   }
 
   resetDatabase() {
