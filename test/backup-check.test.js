@@ -177,7 +177,7 @@ test('backup validation rejects inconsistent confirmed reply links, not pending 
   const db = openDb(filename);
   try {
     db.exec(`INSERT INTO trainers(id,name) VALUES ('t1','اسم خاص'),('t2','اسم آخر');
-      INSERT INTO tasks(id,trainer_id,title) VALUES (1,'t1','تكليف تجريبي'),(2,'t2','تكليف آخر');
+      INSERT INTO tasks(id,trainer_id,title,status) VALUES (1,'t1','تكليف تجريبي','following'),(2,'t2','تكليف آخر','waiting');
       INSERT INTO messages(id,message_key,trainer_id,type,original_text,received_at,review,task_id,candidate_id) VALUES
       (10,'fixture:10','t1','reply','synthetic private reply','2026-01-15T10:00:00Z','confirmed',1,1),
       (11,'fixture:11','t1','reply','synthetic private preview','2026-01-15T10:01:00Z','pending',NULL,555);`);
@@ -244,6 +244,52 @@ test('backup validation checks a recorded request’s own task without rejecting
     edit(restore);
   }
   assert.equal(check().status, 0);
+});
+
+test('backup validation agrees with the stored outcomes of confirmed replies, not pending suggestions or newer wording rules', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'trainer-backup-status-test-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const filename = join(dir, 'private-task-status.sqlite');
+  const script = resolve(__dirname, '../scripts/check-backup.js');
+  function edit(sql, ...params) {
+    const db = openDb(filename);
+    try { params.length ? db.prepare(sql).run(...params) : db.exec(sql); }
+    finally { db.close(); }
+  }
+  edit(`INSERT INTO trainers(id,name) VALUES ('a','مدرّب خاص');
+    INSERT INTO tasks(id,trainer_id,title,status,last_reply_id) VALUES
+      (1,'a','تقرير خاص','waiting',NULL),(2,'a','تقرير آخر','done',22),(3,'a','تكليف ثالث','following',31);
+    INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,task_id,candidate_id,outcome) VALUES
+      (1,'fixture:1','طلب خاص','2026-01-15T10:00:00Z','a','request','recorded',1,NULL,NULL),
+      (2,'fixture:2','طلب خاص','2026-01-15T10:00:00Z','a','request','recorded',2,NULL,NULL),
+      (3,'fixture:3','طلب خاص','2026-01-15T10:00:00Z','a','request','recorded',3,NULL,NULL),
+      (11,'fixture:11','رفعت التقرير','2026-01-15T10:30:00Z','a','reply','pending',NULL,1,'done'),
+      (21,'fixture:21','يمكن رفعت التقرير','2026-01-15T10:30:00Z','a','reply','confirmed',2,2,'done'),
+      (22,'fixture:22','شو المطلوب بعد هيك؟','2026-01-15T11:30:00Z','a','reply','confirmed',2,2,'followup'),
+      (31,'fixture:31','رفعت التقرير','2026-01-15T10:30:00Z','a','reply','confirmed',3,3,'followup');`);
+  function check() {
+    const original = readFileSync(filename);
+    const files = readdirSync(dir);
+    const result = spawnSync(process.execPath, [script, filename], { cwd: dir, env: {}, encoding: 'utf8' });
+    assert.deepEqual(readFileSync(filename), original);
+    assert.deepEqual(readdirSync(dir), files);
+    assert.doesNotMatch(result.stdout + result.stderr, /private-task-status|مدرّب خاص|رفعت التقرير|fixture:/u);
+    return result;
+  }
+  const initial = check();
+  assert.equal(initial.status, 0, initial.stderr);
+  const statusSql = 'UPDATE tasks SET status=? WHERE id=?';
+  for (const [task, invalidStatus, correctStatus] of [
+    [1, 'done', 'waiting'], [2, 'waiting', 'done'], [3, 'done', 'following'], [3, 'waiting', 'following'],
+  ]) {
+    edit(statusSql, invalidStatus, task);
+    const invalid = check();
+    assert.equal(invalid.status, 1, `incorrect status ${invalidStatus} for task ${task}`);
+    assert.match(invalid.stderr, /A saved task status disagrees with its confirmed replies/u);
+    edit(statusSql, correctStatus, task);
+  }
+  edit('ALTER TABLE messages DROP COLUMN card_view');
+  assert.equal(check().status, 0, 'the same stored outcomes are valid on an older supported schema');
 });
 
 test('backup validation catches inconsistent excluded replies without modifying the input', t => {

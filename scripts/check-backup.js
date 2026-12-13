@@ -7,6 +7,7 @@ const { DatabaseSync } = require('node:sqlite');
 const { openDb, additiveColumns } = require('../src/db');
 const { readCorrectionDraft } = require('../src/corrections');
 const { readDueDraft } = require('../src/dates');
+const { confirmedLink } = require('../src/replies');
 
 class BackupCheckError extends Error {}
 
@@ -104,6 +105,19 @@ function checkRecordedRequests(db) {
   if (invalid) throw new BackupCheckError('A recorded request does not match its task and trainer.');
 }
 
+function checkTaskStatus(db) {
+  // Mirror the reply reducer without replaying messages. Use the outcome
+  // stored when each reply was confirmed, not the current wording rules.
+  const confirmed = `SELECT 1 FROM messages AS reply WHERE ${confirmedLink('reply', 'task')}`;
+  const invalid = db.prepare(`SELECT 1 FROM tasks AS task
+    WHERE task.status IS NOT (CASE
+      WHEN EXISTS (${confirmed} AND reply.outcome='done') THEN 'done'
+      WHEN EXISTS (${confirmed}) THEN 'following'
+      ELSE 'waiting' END)
+    LIMIT 1`).get();
+  if (invalid) throw new BackupCheckError('A saved task status disagrees with its confirmed replies.');
+}
+
 function checkExcludedReview(db) {
   // Exclusion keeps the original reply, but clears its suggested task and
   // unconfirmed outcome. A partial record can otherwise be impossible to reopen.
@@ -147,6 +161,7 @@ function checkBackup(args) {
       checkConfirmedLinks(db);
       checkRecordedRequests(db);
       checkExcludedReview(db);
+      checkTaskStatus(db);
       console.log('Tracking database passed its local integrity check.');
     } finally {
       db.close();
