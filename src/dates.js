@@ -3,6 +3,7 @@ const jerusalem = new Intl.DateTimeFormat('sv-SE', {
   hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
 });
 const DAY = 86_400_000;
+const maxCalendarChoices = 6;
 
 const formatDeadline = timestamp => jerusalem.format(timestamp);
 
@@ -28,6 +29,11 @@ function readDueDraft(raw) {
         const timestamp = typeof value === 'string' ? Date.parse(value) : NaN;
         return Number.isFinite(timestamp) && new Date(timestamp).toISOString() === value;
       }))) return null;
+  if (draft.calendarChoices != null && (draft.day != null || draft.alternatives != null ||
+      !Array.isArray(draft.calendarChoices) || draft.calendarChoices.length < 2 ||
+      draft.calendarChoices.length > maxCalendarChoices ||
+      new Set(draft.calendarChoices).size !== draft.calendarChoices.length ||
+      !draft.calendarChoices.every(validCalendarDay))) return null;
   return draft;
 }
 
@@ -217,12 +223,14 @@ function parseDue(text, anchorIso) {
   const ambiguousDay = alternatives.length > 1 || (alternatives.length > 0 && dates.includes(null));
   const day = ambiguousDay ? null : alternatives[0] ?? null;
   const page = ambiguousDay ? alternatives[0] : anchor;
+  const dateDraft = { page, day, ...(alternatives.length > 1
+    ? { calendarChoices: alternatives.slice(0, maxCalendarChoices) } : {}) };
   const clockMatch = findClock(normalized);
   if (ambiguousDay && (!clockMatch || clauses.filter(findClock).length > 1
       || candidates.some(days => new Set(days).size > 1))) {
     // Distinct dates may have distinct hours. Don't apply the first hour to
     // whichever date the coordinator ultimately chooses.
-    return finish({ page, day: null, hour: null, minute: 0, period: null });
+    return finish({ ...dateDraft, hour: null, minute: 0, period: null });
   }
   const clockText = clockMatch?.[1];
   const clock = clockText?.match(/^(\d{1,2})(?::(\d{2}))?$/);
@@ -235,12 +243,12 @@ function parseDue(text, anchorIso) {
     : { period: morningPhrase.test(normalized) ? 'am' : eveningPhrase.test(normalized) ? 'pm' : null };
   let { period } = choice;
   if (!Number.isInteger(hour) || hour > 23 || minute > 59 || conflictingMinutes) {
-    if (period || (clockText && (day || ambiguousDay))) return finish({ page, day, hour: null, minute: 0, period });
+    if (period || (clockText && (day || ambiguousDay))) return finish({ ...dateDraft, hour: null, minute: 0, period });
     if (day) return finish({ page, day, hour: 23, minute: 59, period: '24h' });
     return { dueAt: null, draft: null };
   }
   if (hour === 0 || hour > 12) period = '24h';
-  return finish({ page, day, hour, minute, period, ...(beforeHour ? { beforeHour } : {}),
+  return finish({ ...dateDraft, hour, minute, period, ...(beforeHour ? { beforeHour } : {}),
     ...(choice.nightBoundary ? { nightBoundary: true } : {}) });
 }
 
@@ -254,6 +262,11 @@ function duePrompt(draft) {
     return { text: 'تتغير الساعة في هذا اليوم. اختر التوقيت المقصود', options };
   }
   if (!draft.day) {
+    if (draft.calendarChoices) {
+      const options = draft.calendarChoices.map(day => ({ label: day, value: day }));
+      options.push({ label: 'اختيار تاريخ آخر من التقويم', value: 'calendar' });
+      return { text: 'وجدت أكثر من تاريخ. اختر الموعد المقصود، أو افتح التقويم.', options };
+    }
     const options = Array.from({ length: 7 }, (_, i) => {
       const day = shiftDay(draft.page, i);
       return { label: day, value: day };
@@ -292,7 +305,10 @@ function clarifyDue(draft, value) {
   }
   if (draft.alternatives) return { dueAt: draft.alternatives[Number(value.slice(3))], draft: null };
   if (value.startsWith('w')) return { dueAt: null, draft: { ...draft, page: value.slice(1) } };
-  if (!draft.day) return finish({ ...draft, day: value });
+  if (!draft.day) {
+    const { calendarChoices, ...base } = draft;
+    return value === 'calendar' ? { dueAt: null, draft: base } : finish({ ...base, day: value });
+  }
   if (draft.nightBoundary) {
     const { nightBoundary, ...base } = draft;
     return finish({ ...base, day: value === 'midEnd' ? shiftDay(base.day, 1) : base.day, period: 'am' });

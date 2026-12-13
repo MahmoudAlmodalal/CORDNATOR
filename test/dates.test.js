@@ -18,7 +18,9 @@ test('saved deadline drafts require a valid calendar page, clock and choice shap
   assert.deepEqual(readDueDraft(JSON.stringify(draft)), draft);
   for (const broken of [null, [], { ...draft, page: '2026-02-30' }, { ...draft, minute: 90 },
     { ...draft, day: 'not a date' }, { ...draft, period: 'invalid' }, { ...draft, alternatives: 'invalid' },
-    { ...draft, alternatives: ['2026-02-30T12:00:00.000Z'] }]) {
+    { ...draft, alternatives: ['2026-02-30T12:00:00.000Z'] },
+    { ...draft, calendarChoices: ['2026-02-30', '2026-03-01'] },
+    { ...draft, calendarChoices: ['2026-12-15', '2026-12-15'] }]) {
     assert.equal(readDueDraft(JSON.stringify(broken)), null);
   }
 });
@@ -191,6 +193,21 @@ test('two explicit dates in one message need a choice rather than taking the fir
   assert.equal(impossible.dueAt, null);
   assert.equal(impossible.draft.day, null);
   assert.equal(parseDue('الموعد ٢٠٢٦-١٢-١٦، ١٦/١٢/٢٠٢٦ الساعة ١٧', anchor).dueAt, '2026-12-16T15:00:00.000Z');
+});
+
+test('saved competing dates in different months are offered directly or via the calendar', () => {
+  const anchor = '2026-12-13T10:00:00Z';
+  const result = parseDue('الموعد ٢٠٢٦-١٢-١٥ أو ٣/٢/٢٠٢٧ الساعة ١٧', anchor);
+  assert.equal(result.dueAt, null);
+  const draft = readDueDraft(JSON.stringify(result.draft));
+  assert.deepEqual(duePrompt(draft).options.map(({ value }) => value), ['2026-12-15', '2027-02-03', 'calendar']);
+  assert.equal(clarifyDue(draft, '2027-02-03').dueAt, '2027-02-03T15:00:00.000Z');
+  assert.deepEqual(clarifyDue(draft, '2026-12-21'), { dueAt: null, draft });
+  const other = clarifyDue(draft, 'calendar');
+  assert.equal(other.dueAt, null);
+  assert.equal(other.draft.calendarChoices, undefined);
+  assert.ok(duePrompt(other.draft).options.some(({ value }) => value === 'w2026-12-22'));
+  assert.equal(clarifyDue(other.draft, '2026-12-17').dueAt, '2026-12-17T15:00:00.000Z');
 });
 
 test('a quarter to the hour uses the previous hour or date after the period is known', () => {

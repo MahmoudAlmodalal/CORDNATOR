@@ -365,21 +365,21 @@ test('confirming a conditional completion reply leaves the task open', async t =
 
 test('a competing corrected date stays unscheduled until the coordinator picks day and time', async t => {
   const { db, forward, press, update, chat } = fixture(t);
-  await forward(1, 'أرسل التقرير يوم ٢٠٢٦-١٢-١٥ الساعة ١٦، تصحيح الموعد ١٦/١٢/٢٠٢٦ الساعة ١٧', 42);
+  await forward(1, 'أرسل التقرير يوم ٢٠٢٦-١٢-١٥ الساعة ١٦، تصحيح الموعد ٣/٢/٢٠٢٧ الساعة ١٧', 42);
   const task = () => db.prepare('SELECT due_at,due_draft FROM tasks WHERE id=1').get();
   const reminders = [];
   const tick = iso => sendReminders(db, new Date(iso), async (...args) => { reminders.push(args); });
   assert.equal(task().due_at, null);
   await tick('2026-12-15T16:00:00Z');
   assert.deepEqual(reminders, []);
-  await press(1000, '2026-12-16');
+  await press(1000, '2027-02-03');
   assert.equal(task().due_at, null);
   await update({ message: { chat, from: { id: 11 }, message_id: 2, text: '١٧:٠٠',
     reply_to_message: { message_id: 1000 } } });
-  assert.deepEqual({ ...task() }, { due_at: '2026-12-16T15:00:00.000Z', due_draft: null });
-  await tick('2026-12-16T15:00:00Z');
+  assert.deepEqual({ ...task() }, { due_at: '2027-02-03T15:00:00.000Z', due_draft: null });
+  await tick('2027-02-03T15:00:00Z');
   assert.equal(reminders.length, 1);
-  assert.match(reminders[0][0], /2026-12-16 17:00/u);
+  assert.match(reminders[0][0], /2027-02-03 17:00/u);
   assert.equal(reminders[0][1], 1000);
 });
 
