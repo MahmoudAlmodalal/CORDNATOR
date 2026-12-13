@@ -276,6 +276,26 @@ test('an upload request is completed only by a confirmed positive upload reply',
     ['ما رفعتش التقرير', 'رفعت التقرير؟', 'رفعتش التقرير بس رفعت الفيديو', 'رَفعت التقرير']);
 });
 
+test('confirming a conditional completion reply leaves the task open', async t => {
+  const { db, forward, press } = fixture(t);
+  const status = () => db.prepare('SELECT status FROM tasks WHERE id=1').get().status;
+  await forward(1, 'ارفع تقرير الحضور', 42);
+  const replies = ['إذا رفعت التقرير بخبرك', 'تمام، لو تم إرسال التقرير بخبرك',
+    'رفعت التقرير، إذا بدك نسخة ثانية خبرني'];
+  for (const [index, text] of replies.entries()) {
+    const id = index + 2;
+    await forward(id, text, 42);
+    const saved = db.prepare('SELECT type, original_text, outcome FROM messages WHERE id=?').get(id);
+    const done = index === 2;
+    assert.equal(saved.type, 'reply', text);
+    assert.equal(saved.original_text, text);
+    assert.equal(saved.outcome, done ? 'done' : 'followup', text);
+    assert.equal(status(), index === 0 ? 'waiting' : 'following');
+    await press(999 + id, 'تأكيد الربط');
+    assert.equal(status(), done ? 'done' : 'following', text);
+  }
+});
+
 test('relative deadlines use the valid forwarding date when original archive dates are unusable', async t => {
   const { db, forward, press } = fixture(t);
   await forward(1, 'يرجى إرسال تقرير الحضور بكرا الساعة ١٧');

@@ -68,6 +68,14 @@ test('confirming an unpunctuated status question does not close the task', t => 
   assert.equal(candidates(db, 'a')[0].status, 'done');
 });
 
+test('a manually linked conditional statement is still not a completion', t => {
+  const { db, incoming } = fixture(t);
+  const reply = incoming(2, 'في حال سلّمت التقرير بخبرك');
+  assert.equal(prepareReply(db, reply).outcome, 'followup');
+  assert.equal(confirmReply(db, reply.id, 1).outcome, 'followup');
+  assert.equal(candidates(db, 'a')[0].status, 'following');
+});
+
 test('a reply forwarded later does not replace a more recent original reply', t => {
   const { db, incoming } = fixture(t);
   const task = () => candidates(db, 'a')[0];
