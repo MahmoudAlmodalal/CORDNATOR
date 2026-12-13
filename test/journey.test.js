@@ -172,6 +172,31 @@ test('a damaged card view can be rebuilt without changing the task or its deadli
   assert.deepEqual({ ...task() }, { ...original, due_draft: null });
 });
 
+test('a card with invalid saved page numbers restores text and navigation while keeping its deadline draft', async t => {
+  const { db, cards, forward, press, api } = fixture(t, new Date('2025-01-06T10:00:00Z'));
+  await forward(1, 'يرجى إرسال تقرير الحضور بتاريخ 2025-01-09 الساعة ١٧\n' + 'س'.repeat(1510) + ' نهاية النص', 42);
+  await press(1000, 'تعديل الموعد');
+  const task = () => db.prepare('SELECT * FROM tasks WHERE id=1').get();
+  const original = task();
+  assert.ok(original.due_at && original.due_draft);
+  db.prepare('UPDATE messages SET pending_view=? WHERE id=1').run(JSON.stringify({
+    menu: 'trainers', page: 1.25, textPage: 'غير صالح', alias: 26, notice: ['synthetic draft mention'],
+  }));
+  await deliverCard(db, api, 1);
+  const first = cards.get(1000);
+  assert.match(first.text.split('\n')[1], /^يرجى إرسال تقرير الحضور/u);
+  assert.match(first.text, /النص · صفحة 1 من 2/u);
+  assert.doesNotMatch(first.text, /NaN|synthetic draft mention/u);
+  const buttons = first.reply_markup.inline_keyboard.flat().map(button => button.text);
+  assert.ok(buttons.includes('أحمد (a)') && buttons.includes('سامي (b)'));
+  assert.deepEqual(JSON.parse(db.prepare('SELECT card_view FROM messages WHERE id=1').get().card_view), { menu: 'trainers' });
+  await press(1000, 'بقية النص');
+  const second = cards.get(1000);
+  assert.match(second.text, /نهاية النص/u);
+  assert.match(second.text, /النص · صفحة 2 من 2/u);
+  assert.deepEqual(task(), original);
+});
+
 test('an unreadable deadline draft can be restarted without erasing the confirmed deadline', async t => {
   const { db, cards, forward, press, api, update, chat } = fixture(t, new Date('2025-01-06T10:00:00Z'));
   await forward(1, 'يرجى إرسال تقرير الحضور بتاريخ 2025-01-09 الساعة ١٧', 42);

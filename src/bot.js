@@ -18,8 +18,18 @@ function readCardView(raw) {
   // separate records and must not be reset with the display state.
   if (raw) {
     try {
-      const view = JSON.parse(raw);
-      if (view && typeof view === 'object' && !Array.isArray(view)) return view;
+      const saved = JSON.parse(raw);
+      if (saved && typeof saved === 'object' && !Array.isArray(saved)) {
+        const view = {};
+        if (['trainers', 'tasks', 'types', 'clearDue'].includes(saved.menu)) view.menu = saved.menu;
+        for (const key of ['page', 'textPage']) {
+          if (Number.isSafeInteger(saved[key]) && saved[key] >= 0) view[key] = saved[key];
+        }
+        for (const key of ['alias', 'notice']) {
+          if (typeof saved[key] === 'string') view[key] = saved[key];
+        }
+        return view;
+      }
     } catch { /* Rebuild the default view below. */ }
   }
   return {};
