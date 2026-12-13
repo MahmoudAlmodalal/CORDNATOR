@@ -32,6 +32,10 @@ function telegramApi(context, credential, chatId) {
       if (method === 'sendMessage' && !usableMessageId(sent?.message_id)) {
         throw new Error('Telegram sendMessage: missing or invalid message ID');
       }
+      if (method === 'editMessageText' &&
+          (sent?.message_id !== body.message_id || String(sent?.chat?.id) !== String(body.chat_id))) {
+        throw new Error('Telegram editMessageText: missing or mismatched card confirmation');
+      }
       return sent;
     }
     const transportStatus = httpErrorStatus(response.statusCode);

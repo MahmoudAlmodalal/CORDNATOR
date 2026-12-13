@@ -56,6 +56,19 @@ test('a send response without a usable message ID is not treated as delivery', a
   }
 });
 
+test('a private-card edit requires confirmation for the same message and chat', async () => {
+  for (const result of [undefined, true, { message_id: 83 },
+    { message_id: 91, chat: { id: 123 } }, { message_id: 83, chat: { id: 321 } }]) {
+    const { requests, api } = telegram(() => ({ statusCode: 200, body: { ok: true, result } }));
+    await assert.rejects(api.card(83, { text: 'بطاقة' }), /Telegram editMessageText: missing or mismatched card confirmation/u);
+    assert.deepEqual(requests.map(r => r.url.split('/').pop()), ['editMessageText']);
+  }
+  const { api } = telegram(() => ({
+    statusCode: 200, body: { ok: true, result: { message_id: 83, chat: { id: 123 } } },
+  }));
+  assert.equal(await api.card(83, { text: 'بطاقة' }), 83);
+});
+
 test('card recovery understands Telegram errors wrapped in another HTTP status or represented as strings', async () => {
   for (const response of [
     { statusCode: '400', body: { ok: false, description: 'Bad Request: message to edit not found' } },

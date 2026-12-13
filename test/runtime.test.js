@@ -70,6 +70,43 @@ test('reminders stay queued when Telegram acknowledges without a usable message 
   assert.equal(uploads.length, 2);
 });
 
+test('a mismatched Telegram edit receipt keeps the same card queued without re-exporting', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'trainer-edit-receipt-'));
+  t.after(() => rmSync(dir, { recursive: true }));
+  const filename = join(dir, 'tracker.sqlite');
+  const trainers = [{ id: 'a', name: 'أحمد' }];
+  const now = new Date('2025-01-06T10:00:00Z');
+  const db = openDb(filename);
+  try {
+    db.exec(`INSERT INTO trainers(id,name) VALUES ('a','أحمد');
+      INSERT INTO messages(id,message_key,received_at,original_text,type,trainer_id,card_id,pending_view,revision)
+      VALUES (7,'7:7','2025-01-06T08:00:00Z','ملاحظة تجريبية','note','a',101,'{}',2);`);
+    markDirty(db);
+  } finally { db.close(); }
+  const attempts = [], uploads = [];
+  const telegram = telegramApi({ helpers: { async httpRequest({ url, body }) {
+    attempts.push({ method: url.split('/').at(-1), body });
+    return { statusCode: 200, body: { ok: true, result: {
+      message_id: attempts.length === 1 ? 202 : 101, chat: { id: 7 },
+    } } };
+  } } }, { accessToken: 'synthetic' }, '7');
+  const options = { filename, trainers, config: { chatId: 7, coordinatorId: 7 }, now, clock: () => now.getTime(),
+    api: { ...telegram, async upload(name) { uploads.push(name); } } };
+  const card = () => {
+    const staged = openDb(filename);
+    try { return { ...staged.prepare('SELECT card_id,pending_view,revision FROM messages WHERE id=7').get() }; }
+    finally { staged.close(); }
+  };
+  await assert.rejects(run(options), /Telegram editMessageText: missing or mismatched card confirmation/u);
+  assert.deepEqual(card(), { card_id: 101, pending_view: '{}', revision: 2 });
+  assert.equal(uploads.length, 2, 'a bad Telegram receipt does not block OneDrive');
+  await run(options);
+  await run(options);
+  assert.deepEqual(attempts.map(x => [x.method, x.body.message_id]), [['editMessageText', 101], ['editMessageText', 101]]);
+  assert.deepEqual(card(), { card_id: 101, pending_view: null, revision: 2 });
+  assert.equal(uploads.length, 2);
+});
+
 test('Telegram throttling defers scheduled reminders and cards without delaying OneDrive', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'trainer-telegram-throttle-'));
   t.after(() => rmSync(dir, { recursive: true }));
@@ -134,7 +171,7 @@ test('a button press with two retry delays leaves background cards paused for th
     if (limited) return { statusCode: 429, body: {
       ok: false, parameters: { retry_after: method === 'answerCallbackQuery' ? 90 : 30 },
     } };
-    return { statusCode: 200, body: { ok: true, result: { message_id: 100 } } };
+    return { statusCode: 200, body: { ok: true, result: { message_id: 100, chat: { id: 7 } } } };
   } } }, { accessToken: 'fixture' }, '7');
   const options = { filename, now, clock: () => wall, trainers: [{ id: 'a', name: 'أحمد' }],
     config: { chatId: 7, coordinatorId: 7 }, api };
@@ -660,7 +697,7 @@ test('replaying a lookup after an interrupted card edit links once without inval
     const method = url.split('/').at(-1);
     requests.push({ method, body });
     if (offline) throw Error('connection reset');
-    return { statusCode: 200, body: { ok: true, result: { message_id: 101 } } };
+    return { statusCode: 200, body: { ok: true, result: { message_id: 101, chat: { id: 7 } } } };
   } } }, { accessToken: 'fixture' }, '7');
   const options = {
     filename: join(dir, 'tracker.sqlite'), config: { chatId: 7, coordinatorId: 7 },
@@ -711,7 +748,7 @@ test('/task retries a rejected pointer but not one with an uncertain outcome', a
       if (failure === 'limited') return { statusCode: 429, body: { ok: false, parameters: { retry_after: 30 } } };
       if (failure === 'uncertain') throw Error('synthetic reset after send');
     }
-    return { statusCode: 200, body: { ok: true, result: { message_id: 101 } } };
+    return { statusCode: 200, body: { ok: true, result: { message_id: 101, chat: { id: 7 } } } };
   } } }, { accessToken: 'fixture' }, '7');
   const deliver = message_id => run({ filename, config: { chatId: 7, coordinatorId: 7 }, trainers: [], api,
     update: { message: { message_id, chat: { id: 7, type: 'private' }, from: { id: 7 }, text: '/task ١' } },
