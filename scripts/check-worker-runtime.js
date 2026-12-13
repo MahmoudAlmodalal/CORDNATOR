@@ -147,6 +147,9 @@ async function check(bundle, tooling) {
     assert.equal(edits.at(-1).message_id, intakeCardId);
     assert.match(sends.at(-1).text, /بطاقة الرسالة #12/u);
     assert.equal(sends.at(-1).reply_parameters?.message_id, intakeCardId);
+    await webhook({ message_id: 15, text: '/pending فرز بعد ١٢' });
+    assert.match(sends.at(-1).text, /لا توجد رسائل أخرى بعد هذا الرقم/u);
+    assert.equal(sends.at(-1).reply_parameters?.message_id, 15);
     assert.deepEqual(downloads, [...bothFiles, ...bothFiles, bothFiles[1]], 'intake did not trigger downloads');
     console.log('Local workerd restart kept the original task and card and resumed only its undelivered Excel file.');
     console.log('The proposed-reply task filter showed only the matching open task without exposing reply text.');

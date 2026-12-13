@@ -872,19 +872,41 @@ test('intake can find and reopen forwarded messages before they become tasks', a
   assert.deepEqual(read('SELECT id FROM tasks').map(row => row.id), [1]);
 });
 
-test('the intake report limits the view to the oldest twenty action-ready forwards', async t => {
-  const { request } = fixture(t, db => db.exec(`
-    WITH RECURSIVE pending(id) AS (SELECT 1 UNION ALL SELECT id+1 FROM pending WHERE id<23)
+test('intake pages continue past a resolved anchor and keep unreadable dates last', async t => {
+  const { request, filename } = fixture(t, db => db.exec(`
+    WITH RECURSIVE pending(id) AS (SELECT 1 UNION ALL SELECT id+1 FROM pending WHERE id<24)
     INSERT INTO messages(id,message_key,original_text,received_at,type)
-      SELECT id,'fixture:'||id,'private text',CASE WHEN id=1 THEN '2026-02-30T10:00:00Z'
+      SELECT id,'fixture:'||id,'private text',CASE WHEN id IN (1,24) THEN '2026-02-30T10:00:00Z'
         ELSE '2026-01-15T10:00:00Z' END,'request' FROM pending;
     UPDATE messages SET draft='{}' WHERE id=22;
     UPDATE messages SET review='recorded' WHERE id=23;`));
   const reports = [];
-  await request('/pending فرز', { async send(text) { reports.push(text); } });
-  assert.match(reports[0], /الرسائل بانتظار الفرز: 21/u);
+  const api = { async send(text) { reports.push(text); },
+    async card() { assert.fail('the intake report must not open cards'); },
+    async upload() { assert.fail('the intake report must not upload'); } };
+  const ids = report => [...report.matchAll(/• رسالة #(\d+)/gu)].map(m => Number(m[1]));
+  await request('/pending فرز', api, 81);
+  assert.match(reports[0], /الرسائل بانتظار الفرز: 22/u);
   assert.match(reports[0], /عرض أقدم 20 رسالة/u);
-  assert.deepEqual([...reports[0].matchAll(/• رسالة #(\d+)/gu)].map(m => Number(m[1])),
-    Array.from({ length: 20 }, (_, i) => i + 2));
-  assert.doesNotMatch(reports[0], /private text|2026-02-30/u);
+  assert.deepEqual(ids(reports[0]), Array.from({ length: 20 }, (_, i) => i + 2));
+  assert.match(reports[0], /\/pending فرز بعد 21/u);
+  const db = openDb(filename);
+  try { db.exec("UPDATE messages SET type='note',review='recorded' WHERE id IN (3,21)"); }
+  finally { db.close(); }
+  await request('/pending فرز بعد ٢١', api, 82);
+  await request('/pending فرز بعد ٢١', api, 82);
+  assert.equal(reports.length, 2);
+  assert.match(reports[1], /الرسائل بانتظار الفرز: 20/u);
+  assert.deepEqual(ids(reports[1]), [1, 24]);
+  assert.match(reports[1], /رسالة #1[^\n]+وقت التحويل غير متاح/u);
+  assert.doesNotMatch(reports[1], /\/pending فرز بعد/u);
+  await request('/pending intake after 1', api, 83);
+  assert.deepEqual(ids(reports[2]), [24]);
+  await request('/pending فرز بعد ٢٤', api, 84);
+  assert.match(reports[3], /لا توجد رسائل أخرى[^\n]+\/pending فرز/u);
+  await request('/pending فرز بعد ٩٩', api, 85);
+  assert.match(reports[4], /رقم المتابعة غير متاح[^\n]+\/pending فرز/u);
+  await request('/pending فرز بعد ٩٠٠٧١٩٩٢٥٤٧٤٠٩٩٢', api, 86);
+  assert.match(reports[5], /رقم المتابعة غير صالح[^\n]+\/pending فرز/u);
+  assert.ok(reports.every(report => !/private text|2026-02-30/u.test(report)));
 });

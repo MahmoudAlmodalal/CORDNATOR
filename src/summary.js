@@ -166,6 +166,12 @@ const filterLabel = argument => argument.replace(/[\u064B-\u065F\u0670ـ]/gu, ''
   .trim().replace(/\s+/gu, ' ').toLowerCase();
 const westernDigits = text => text.replace(/[٠-٩۰-۹]/gu, digit => String(digit.charCodeAt(0) & 15));
 
+function readCursorNumber(text) {
+  if (text === undefined) return undefined;
+  const digits = westernDigits(text);
+  return /^\d+$/u.test(digits) ? Number(digits) : NaN;
+}
+
 function parseTaskFilter(argument) {
   const label = westernDigits(filterLabel(argument));
   if (label === 'overdue' || label === 'متاخر') return 'overdue';
@@ -184,7 +190,8 @@ function parsePendingRequest(message) {
   if (input === '/pending') return { filter: 'all' };
   const argument = input.match(/^\/pending\s+([\s\S]+)$/u)?.[1];
   if (argument == null) return null;
-  if (['فرز', 'intake'].includes(filterLabel(argument))) return { filter: 'intake' };
+  const intake = filterLabel(argument).match(/^(?:فرز|intake)(?: (?:بعد|after) (.+))?$/u);
+  if (intake) return { filter: 'intake', after: readCursorNumber(intake[1]) };
   const scope = parseTrainerScope(argument);
   if (scope) return { filter: 'all', ...scope };
   // Put the filter before the selector so a trainer's multiword name is unambiguous.
@@ -198,9 +205,8 @@ function parsePendingRequest(message) {
   }
   const review = filterLabel(filterText).match(/^(مراجعة|review|خارج المراجعة|excluded)(?: (?:بعد|after) (.+))?$/u);
   if (review) {
-    const digits = review[2] === undefined ? undefined : westernDigits(review[2]);
-    const after = digits === undefined ? undefined : /^\d+$/u.test(digits) ? Number(digits) : NaN;
-    return { filter: ['خارج المراجعة', 'excluded'].includes(review[1]) ? 'excluded' : 'review', after, ...scoped };
+    return { filter: ['خارج المراجعة', 'excluded'].includes(review[1]) ? 'excluded' : 'review',
+      after: readCursorNumber(review[2]), ...scoped };
   }
   const filter = parseTaskFilter(filterText);
   if (filter && split === -1) return { filter };
@@ -228,15 +234,20 @@ function reviewCommand(view, after, trainerId) {
   return `/pending ${view.name}${after === undefined ? '' : ` بعد ${after}`}${trainerId == null ? '' : ` id ${trainerId}`}`;
 }
 
+function receivedCursor(db, received, after) {
+  if (after === undefined) return { sql: '', params: [] };
+  // A classified or confirmed message can still anchor its chronological page.
+  const anchor = db.prepare(`SELECT ${received} AS received FROM messages m WHERE m.id=?`).get(after);
+  if (!anchor) return null;
+  return anchor.received == null ? { sql: `AND ${received} IS NULL AND m.id > ?`, params: [after] }
+    : { sql: `AND (${received} IS NULL OR (${received}, m.id) > (?, ?))`, params: [anchor.received, after] };
+}
+
 function reviewReport(db, view, after, trainer) {
   const received = sqlInstant('m.received_at', { validateDay: true });
   const restart = reviewCommand(view, undefined, trainer?.id);
-  let anchor;
-  if (after !== undefined) {
-    // A reply stays a usable bookmark after it is confirmed or reclassified.
-    anchor = db.prepare(`SELECT ${received} AS received FROM messages m WHERE m.id=?`).get(after);
-    if (!anchor) return `رقم المتابعة غير متاح. ابدأ من جديد بالأمر ${restart}.`;
-  }
+  const cursor = receivedCursor(db, received, after);
+  if (!cursor) return `رقم المتابعة غير متاح. ابدأ من جديد بالأمر ${restart}.`;
   const scope = trainer ? 'AND m.trainer_id=?' : '';
   const scopeParams = trainer ? [trainer.id] : [];
   const predicate = view.predicate();
@@ -244,24 +255,19 @@ function reviewReport(db, view, after, trainer) {
   const heading = `الردود ${view.label}: ${total}${trainer ? ` · ${preview(trainer.name, 100)}` : ''}`;
   if (!total) return `لا توجد ردود ${view.label}${trainer ? ` لهذا المدرّب: ${preview(trainer.name, 100)}` : ''}.`;
   const maxRows = 20;
-  // Continue by the last row's position in chronological order, not an offset
-  // in a queue that can shrink as the coordinator confirms replies.
-  const cursor = !anchor ? '' : anchor.received == null ? `AND ${received} IS NULL AND m.id > ?`
-    : `AND (${received} IS NULL OR (${received}, m.id) > (?, ?))`;
-  const cursorParams = !anchor ? [] : anchor.received == null ? [after] : [anchor.received, after];
   const nextRows = db.prepare(`
     SELECT m.id, m.card_id, tr.name, t.id AS candidate,
       ${received} AS received
     FROM messages m
     LEFT JOIN trainers tr ON tr.id=m.trainer_id
     LEFT JOIN tasks t ON t.id=m.candidate_id AND t.trainer_id=m.trainer_id
-    WHERE ${predicate} ${scope} ${cursor}
+    WHERE ${predicate} ${scope} ${cursor.sql}
     ORDER BY received IS NULL, received, m.id LIMIT ?
-  `).all(...scopeParams, ...cursorParams, maxRows + 1);
+  `).all(...scopeParams, ...cursor.params, maxRows + 1);
   const rows = nextRows.slice(0, maxRows);
   if (!rows.length) return `لا توجد ردود أخرى بعد هذا الرقم. للعودة إلى البداية، أرسل ${restart}.\n${heading}`;
   const lines = [heading];
-  if (!anchor && nextRows.length > maxRows) lines.push(`عرض أقدم ${maxRows} ردًّا.`);
+  if (after === undefined && nextRows.length > maxRows) lines.push(`عرض أقدم ${maxRows} ردًّا.`);
   for (const row of rows) {
     const trainer = preview(row.name ?? 'مدرّب غير محدد', 60);
     const time = row.received == null ? 'وقت التحويل غير متاح' : formatDeadline(instantMillis(row.received));
@@ -285,16 +291,25 @@ function reportDayRange(now, filter, day) {
   return { first, last };
 }
 
-function intakeReport(db) {
+function intakeReport(db, after) {
+  const restart = '/pending فرز';
+  if (after !== undefined && (!Number.isSafeInteger(after) || after <= 0)) {
+    return `رقم المتابعة غير صالح. ابدأ من جديد بالأمر ${restart}.`;
+  }
   const received = sqlInstant('m.received_at', { validateDay: true });
+  const cursor = receivedCursor(db, received, after);
+  if (!cursor) return `رقم المتابعة غير متاح. ابدأ من جديد بالأمر ${restart}.`;
   const predicate = awaitingIntake();
   const { total } = db.prepare(`SELECT count(*) AS total FROM messages m WHERE ${predicate}`).get();
   if (!total) return 'لا توجد رسائل بانتظار الفرز.';
   const max = 20;
-  const rows = db.prepare(`SELECT m.id, m.type, m.trainer_id, m.card_id, ${received} AS received
-    FROM messages m WHERE ${predicate} ORDER BY received IS NULL, received, m.id LIMIT ?`).all(max);
+  const nextRows = db.prepare(`SELECT m.id, m.type, m.trainer_id, m.card_id, ${received} AS received
+    FROM messages m WHERE ${predicate} ${cursor.sql}
+    ORDER BY received IS NULL, received, m.id LIMIT ?`).all(...cursor.params, max + 1);
+  const rows = nextRows.slice(0, max);
   const lines = [`الرسائل بانتظار الفرز: ${total}`];
-  if (total > max) lines.push(`عرض أقدم ${max} رسالة. أعد طلب القائمة بعد فرزها.`);
+  if (!rows.length) return `لا توجد رسائل أخرى بعد هذا الرقم. للعودة إلى البداية، أرسل ${restart}.\n${lines[0]}`;
+  if (after === undefined && nextRows.length > max) lines.push(`عرض أقدم ${max} رسالة.`);
   for (const row of rows) {
     const time = row.received == null ? 'وقت التحويل غير متاح' : formatDeadline(instantMillis(row.received));
     const needs = row.type === 'unknown' ? row.trainer_id == null ? 'تحديد النوع والمدرب' : 'تحديد النوع' : 'تحديد المدرب';
@@ -302,11 +317,12 @@ function intakeReport(db) {
     lines.push(`• رسالة #${row.id} · ${time} · ${needs}${missing}`);
   }
   lines.push(`أوقات التحويل بتوقيت القدس. لفتح بطاقة، أرسل /intake ${rows[0].id} مع رقم الرسالة المطلوبة.`);
+  if (nextRows.length > max) lines.push(`لبقية الرسائل: ${restart} بعد ${rows.at(-1).id}`);
   return lines.join('\n');
 }
 
 function pendingPages(db, now, { filter, alias, localId, after, day }) {
-  if (filter === 'intake') return [intakeReport(db)];
+  if (filter === 'intake') return [intakeReport(db, after)];
   const replyView = replyViews[filter];
   if (replyView && after !== undefined && (!Number.isSafeInteger(after) || after <= 0)) {
     return [`رقم المتابعة غير صالح. ابدأ من جديد بالأمر ${reviewCommand(replyView, undefined, localId)}.`];
