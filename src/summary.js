@@ -1,6 +1,6 @@
 'use strict';
 const { statuses } = require('./labels');
-const { formatDeadline, readDueDraft } = require('./dates');
+const { formatDeadline, readDueDraft, shiftDay } = require('./dates');
 const { trainerChoices, parseTrainerScope } = require('./trainers');
 const { sqlDeadline, sqlInstant, instantMillis } = require('./sql-timestamps');
 const { awaitingReview, excludedFromReview } = require('./replies');
@@ -22,7 +22,7 @@ function preview(text, max) {
 }
 
 function summaryPages(db, now, {
-  heading = 'ملخص التكليفات المفتوحة', empty = 'لا توجد تكليفات مفتوحة.', filter = 'all', onlyTrainer = null,
+  heading = 'ملخص التكليفات المفتوحة', empty = 'لا توجد تكليفات مفتوحة.', filter = 'all', onlyTrainer = null, calendarDay = null,
 } = {}) {
   const continuation = `${heading} (متابعة)`;
   const deadlineChoices = filter === 'deadline_draft';
@@ -43,14 +43,13 @@ function summaryPages(db, now, {
   let body = heading;
   let trainerId;
   const asOf = now.getTime();
-  const today = filter === 'today' ? formatDeadline(asOf).slice(0, 10) : null;
   for (const row of rows) {
     const dated = row.due_instant != null;
     const due = dated ? Math.round(row.due_instant * 1000) : NaN;
     if (filter === 'overdue' && !(dated && due < asOf)) continue;
     if (filter === 'undated' && dated) continue;
     const localDeadline = dated ? formatDeadline(due) : null;
-    if (today && localDeadline?.slice(0, 10) !== today) continue;
+    if (calendarDay && localDeadline?.slice(0, 10) !== calendarDay) continue;
     const draft = readDueDraft(row.due_draft);
     // A correction preview disables deadline actions on the card until it is resolved.
     if (deadlineChoices && (!draft || row.correction_pending)) continue;
@@ -152,6 +151,7 @@ function parseDeadlineFilter(argument) {
   if (label === 'overdue' || label === 'متاخر') return 'overdue';
   if (label === 'undated' || label === 'بلا موعد') return 'undated';
   if (label === 'today' || label === 'اليوم') return 'today';
+  if (['tomorrow', 'بكرا', 'بكرة', 'غدا', 'الغد'].includes(label)) return 'tomorrow';
   if (label === 'deadline choices' || label === 'توضيح الموعد') return 'deadline_draft';
   return null;
 }
@@ -185,6 +185,7 @@ const pendingViews = {
   overdue: { heading: 'التكليفات المتأخّرة', empty: 'لا توجد تكليفات متأخّرة', prefix: 'متأخر ' },
   undated: { heading: 'التكليفات بلا موعد', empty: 'لا توجد تكليفات بلا موعد', prefix: 'بلا موعد ' },
   today: { heading: 'تكليفات اليوم (بتوقيت القدس)', empty: 'لا توجد تكليفات تستحق اليوم', prefix: 'اليوم ' },
+  tomorrow: { heading: 'تكليفات بكرا (بتوقيت القدس)', empty: 'لا توجد تكليفات تستحق بكرا', prefix: 'بكرا ' },
   deadline_draft: { heading: 'مواعيد بانتظار اختيار المنسّق (بتوقيت القدس)', empty: 'لا توجد مواعيد تنتظر اختيارًا', prefix: 'توضيح الموعد ' },
 };
 
@@ -249,7 +250,7 @@ function pendingPages(db, now, { filter, alias, localId, after }) {
   if (replyView && after !== undefined && (!Number.isSafeInteger(after) || after <= 0)) {
     return [`رقم المتابعة غير صالح. ابدأ من جديد بالأمر ${reviewCommand(replyView, undefined, localId)}.`];
   }
-  if (filter === 'invalid') return ['استخدم /pending لعرض الكل، أو /pending اليوم، أو /pending متأخر، أو /pending بلا موعد، أو /pending توضيح الموعد لاختيارات المواعيد، أو /pending مراجعة للردود المنتظرة. مثال لتصفية التكليفات: /pending اليوم #أحمد.'];
+  if (filter === 'invalid') return ['استخدم /pending لعرض الكل، أو /pending اليوم، أو /pending بكرا، أو /pending متأخر، أو /pending بلا موعد، أو /pending توضيح الموعد لاختيارات المواعيد، أو /pending مراجعة للردود المنتظرة. مثال لتصفية التكليفات: /pending اليوم #أحمد.'];
   const view = pendingViews[filter];
   let trainer;
   if (alias || localId) {
@@ -271,9 +272,12 @@ function pendingPages(db, now, { filter, alias, localId, after }) {
   }
   if (replyView) return [reviewReport(db, replyView, after, trainer)];
   const scopeText = trainer ? ` لهذا المدرب: ${preview(trainer.name, 100)}` : '';
-  const heading = filter === 'today' ? `${view.heading} · ${formatDeadline(now).slice(0, 10)}` : view.heading;
+  // Advance the local calendar day, not the clock by 24 hours.
+  const calendarDay = filter === 'today' || filter === 'tomorrow'
+    ? shiftDay(formatDeadline(now).slice(0, 10), filter === 'tomorrow' ? 1 : 0) : null;
+  const heading = calendarDay ? `${view.heading} · ${calendarDay}` : view.heading;
   return summaryPages(db, now, {
-    filter, heading, onlyTrainer: trainer?.id, empty: `${view.empty}${scopeText}.`,
+    filter, heading, calendarDay, onlyTrainer: trainer?.id, empty: `${view.empty}${scopeText}.`,
   });
 }
 
