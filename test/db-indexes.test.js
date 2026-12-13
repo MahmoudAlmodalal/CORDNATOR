@@ -192,3 +192,56 @@ test('counting or paging through saved corrections uses only the partial correct
   db.exec('UPDATE messages SET draft=NULL WHERE id=3');
   assert.equal(db.prepare(count).get().total, 1);
 });
+
+test('scoped correction pages seek to one trainer without sorting other trainers’ drafts', async t => {
+  const db = openDb();
+  t.after(() => db.close());
+  db.exec(`DROP INDEX IF EXISTS corrections_by_trainer_received;
+    INSERT INTO trainers(id,name) VALUES ('a','مدرّب أول'),('b','مدرّب ثان');
+    WITH RECURSIVE archive(id) AS (VALUES(1) UNION ALL SELECT id+1 FROM archive WHERE id<6000)
+    INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,draft)
+      SELECT id,'test:'||id,'أرشيف تجريبي','2026-01-15T08:00:00Z','b','note','recorded',
+        CASE WHEN id>4000 THEN '{"type":"note","trainer_id":"b","task_id":null}' END FROM archive;
+    INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,draft) VALUES
+      (6001,'test:6001','مسودّة','2026-01-15T11:00:00Z','a','note','recorded','{}'),
+      (6002,'test:6002','مسودّة','2026-01-15T12:30:00+03:00','a','note','recorded','{}'),
+      (6003,'test:6003','مسودّة','2026-02-30T11:00:00Z','a','note','recorded','{}'),
+      (6004,'test:6004','مسودّة','2026-01-15T09:00:00Z','a','reply','excluded','{}');`);
+  initSchema(db);
+  initSchema(db);
+
+  const plans = [];
+  const observed = { prepare(sql) {
+    const statement = db.prepare(sql);
+    const explain = (...args) => db.prepare('EXPLAIN QUERY PLAN ' + sql).all(...args).map(row => row.detail).join('\n');
+    if (sql.includes('SELECT count(*) AS total FROM messages m')) return { get(...args) {
+      plans.push(explain(...args));
+      return statement.get(...args);
+    } };
+    if (sql.includes('SELECT m.id, m.type, m.trainer_id, m.card_id')) return { all(...args) {
+      plans.push(explain(...args));
+      return statement.all(...args);
+    } };
+    return statement;
+  } };
+  const report = async (message_id, text) => {
+    const message = { message_id, text, chat: { id: 7 } }, pages = [];
+    await sendOpenTasks(observed, new Date('2026-01-15T13:00:00Z'), message,
+      parsePendingRequest(message), page => { pages.push(page); });
+    assert.equal(pages.length, 1);
+    return pages[0];
+  };
+  const ids = page => [...page.matchAll(/• رسالة #(\d+)/gu)].map(match => Number(match[1]));
+  const first = await report(1, '/pending تصحيح id a');
+  assert.match(first, /مسودّات التصحيح المعلّقة: 3/u);
+  assert.deepEqual(ids(first), [6002, 6001, 6003]);
+  db.exec('UPDATE messages SET draft=NULL WHERE id=6002');
+  const after = await report(2, '/pending تصحيح بعد ٦٠٠٢ id a');
+  assert.match(after, /مسودّات التصحيح المعلّقة: 2/u);
+  assert.deepEqual(ids(after), [6001, 6003]);
+  assert.equal(plans.length, 4);
+  for (const plan of plans) {
+    assert.match(plan, /SEARCH m USING INDEX corrections_by_trainer_received \(trainer_id=\?\)/u);
+    assert.doesNotMatch(plan, /TEMP B-TREE/u);
+  }
+});
