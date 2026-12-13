@@ -17,7 +17,7 @@ async function check(bundle, tooling) {
   const sends = [];
   const edits = [];
   const downloads = [];
-  let rejectTracking = false;
+  let trackingFailure = null;
   let rejectNextCard = false;
   const bindings = Object.fromEntries(Object.entries({
     TELEGRAM_BOT_TOKEN: 'synthetic',
@@ -49,12 +49,15 @@ async function check(bundle, tooling) {
             const document = form.get('document');
             assert.equal(Buffer.from(await document.arrayBuffer()).readUInt32LE(0), 0x04034b50);
             downloads.push(document.name);
-            const wrongSize = rejectTracking && document.name === 'متابعة التكليفات.xlsx';
-            if (wrongSize) rejectTracking = false;
+            const failure = document.name === 'متابعة التكليفات.xlsx' ? trackingFailure : null;
+            if (failure) trackingFailure = null;
+            if (failure === 'rate-limit') return Response.json({
+              ok: false, error_code: 429, parameters: { retry_after: 300 },
+            }, { status: 429 });
             return Response.json({ ok: true, result: {
               message_id: 200 + downloads.length, chat: { id: 7 },
               document: { file_id: 'synthetic-file', file_unique_id: 'synthetic-unique',
-                file_name: document.name, file_size: document.size - Number(wrongSize) },
+                file_name: document.name, file_size: document.size - Number(failure === 'wrong-size') },
             } });
           }
           const message = await request.json();
@@ -74,6 +77,11 @@ async function check(bundle, tooling) {
         } } },
       }],
     });
+    const restart = async (override) => {
+      await runtime.dispose();
+      runtime = undefined;
+      runtime = boot(override);
+    };
     runtime = boot();
     const health = await runtime.dispatchFetch('https://worker.invalid/health');
     assert.equal(health.status, 200);
@@ -82,11 +90,12 @@ async function check(bundle, tooling) {
       message_id: 1, text: 'يرجى إرسال تقرير الحضور بتاريخ 2027-01-15 الساعة ١٧ : ٣٠',
       date: 1797163200, forward_origin: { type: 'user', date: 1797163200, sender_user: { id: 22 } },
     };
+    const postUpdate = payload => runtime.dispatchFetch('https://worker.invalid/webhook', {
+      method: 'POST', headers: { 'X-Telegram-Bot-Api-Secret-Token': token },
+      body: JSON.stringify(payload),
+    });
     const update = async (payload, expected = { ok: true }) => {
-      const response = await runtime.dispatchFetch('https://worker.invalid/webhook', {
-        method: 'POST', headers: { 'X-Telegram-Bot-Api-Secret-Token': token },
-        body: JSON.stringify(payload),
-      });
+      const response = await postUpdate(payload);
       const body = await response.text();
       if (expected === null) {
         assert.equal(response.status, 500, body.slice(0, 500));
@@ -95,7 +104,8 @@ async function check(bundle, tooling) {
       assert.equal(response.status, 200, body.slice(0, 500));
       assert.deepEqual(JSON.parse(body), expected);
     };
-    const webhook = (message, expected) => update({ message: { chat: { id: 7, type: 'private' }, from: { id: 7 }, ...message } }, expected);
+    const coordinatorMessage = message => ({ message: { chat: { id: 7, type: 'private' }, from: { id: 7 }, ...message } });
+    const webhook = (message, expected) => update(coordinatorMessage(message), expected);
     const press = (message_id, data, expected) => update({ callback_query: { id: 'fixture-query', data, from: { id: 7 },
       message: { message_id, chat: { id: 7, type: 'private' } } } }, expected);
     await webhook(forward);
@@ -112,12 +122,10 @@ async function check(bundle, tooling) {
     const bothFiles = ['أرشيف الرسائل.xlsx', 'متابعة التكليفات.xlsx'];
     assert.deepEqual(downloads, bothFiles);
     const partialExport = { message_id: 8, text: '/export' };
-    rejectTracking = true;
+    trackingFailure = 'wrong-size';
     await webhook(partialExport, null);
     assert.deepEqual(downloads, [...bothFiles, ...bothFiles]);
-    await runtime.dispose();
-    runtime = undefined;
-    runtime = boot();
+    await restart();
     await webhook({ message_id: 4, text: '/pending ٢٠٢٧-٠١-١٥ #أحمد' });
     assert.equal(sends.length, 4);
     assert.match(sends[3].text, /تقرير الحضور[^\n]+#1/u);
@@ -197,9 +205,7 @@ async function check(bundle, tooling) {
     assert.match(sends.at(-1).text, /^رسالة #26 · تكليف/u);
     await webhook({ message_id: 29, text: '/pending بطاقات' });
     assert.doesNotMatch(sends.at(-1).text, /رسالة #26/u);
-    await runtime.dispose();
-    runtime = undefined;
-    runtime = boot({ TRAINERS_JSON: { type: 'json', value: '{synthetic-invalid-directory' } });
+    await restart({ TRAINERS_JSON: { type: 'json', value: '{synthetic-invalid-directory' } });
     await webhook({ message_id: 17, text: '/sync' });
     assert.match(sends.at(-1).text, /دليل المدربين في Cloudflare غير صالح[^\n]+TRAINERS_JSON/u);
     assert.match(sends.at(-1).text, /رسائل بانتظار الفرز: 1/u, 'an invalid new directory did not replace persisted work');
@@ -216,6 +222,29 @@ async function check(bundle, tooling) {
     assert.match(sends.at(-1).text, /مسودّات التصحيح المعلّقة: 1[^]*رسالة #10/u);
     await webhook({ message_id: 18, text: '/export' }, null);
     assert.deepEqual(downloads, [...bothFiles, ...bothFiles, bothFiles[1]], 'the invalid directory blocks exports');
+    await restart();
+    const heldExport = { message_id: 30, text: '/export' };
+    const downloadsBeforeHold = downloads.length;
+    trackingFailure = 'rate-limit';
+    await webhook(heldExport, null);
+    assert.deepEqual(downloads.slice(downloadsBeforeHold), bothFiles);
+    const checkDeferred = async message => {
+      const response = await postUpdate(coordinatorMessage(message));
+      assert.equal(response.status, 503, 'the export must not be confirmed before the Telegram retry delay expires');
+      assert.deepEqual(await response.json(), { ok: false, exported: false, deferred: true });
+      const seconds = Number(response.headers.get('Retry-After'));
+      assert.ok(Number.isInteger(seconds) && seconds > 0 && seconds <= 300);
+      assert.equal(downloads.length, downloadsBeforeHold + bothFiles.length);
+      return seconds;
+    };
+    const beforeRestart = await checkDeferred(heldExport);
+    await restart();
+    assert.ok(await checkDeferred(heldExport) <= beforeRestart, 'a restart must not extend the saved delay');
+    await checkDeferred({ message_id: 31, text: 'إكسل' });
+    await webhook(exportRequest, { ok: true, exported: true });
+    assert.equal(downloads.length, downloadsBeforeHold + bothFiles.length,
+      'the already delivered export stays complete and no workbook is sent during the delay');
+    console.log('Local workerd restart preserved the Telegram delay and did not send another Excel file.');
     console.log('Local workerd restart kept the original task and card and resumed only its undelivered Excel file.');
     console.log('The proposed-reply task filter showed only the matching open task without exposing reply text.');
     console.log('Unassigned forwarded requests stayed discoverable through intake and their card could be reopened.');
