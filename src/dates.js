@@ -180,6 +180,17 @@ function spokenMinutes(tail) {
   return { beforeHour, minute };
 }
 
+function enterDueDate(draft, text) {
+  if (!draft || draft.day || draft.alternatives || typeof text !== 'string') return null;
+  const normalized = normalize(text.trim());
+  // Like a typed clock, a date must be the whole reply, not part of a message.
+  if (!/^(?:\d{4}-\d{1,2}-\d{1,2}|\d{1,2}\/\d{1,2}\/\d{4})$/u.test(normalized)) return null;
+  const [day] = calendarCandidates(normalized, draft.page);
+  if (!day || day.startsWith('0000-')) return null;
+  const { calendarChoices, ...base } = draft;
+  return finish({ ...base, day });
+}
+
 function enterDueTime(draft, text) {
   if (!draft?.day || draft.alternatives || typeof text !== 'string') return null;
   if (draft.hour !== null && !draft.nightBoundary) return null;
@@ -279,10 +290,11 @@ function duePrompt(draft) {
     return { text: 'تتغير الساعة في هذا اليوم. اختر التوقيت المقصود', options };
   }
   if (!draft.day) {
+    const typedDate = 'أو ردّ على البطاقة بتاريخ مثل 2027-02-03.';
     if (draft.calendarChoices) {
       const options = draft.calendarChoices.map(day => ({ label: day, value: day }));
       options.push({ label: 'اختيار تاريخ آخر من التقويم', value: 'calendar' });
-      return { text: 'وجدت أكثر من تاريخ. اختر الموعد المقصود، أو افتح التقويم.', options };
+      return { text: `وجدت أكثر من تاريخ. اختر الموعد المقصود أو افتح التقويم، ${typedDate}`, options };
     }
     const options = Array.from({ length: 7 }, (_, i) => {
       const day = shiftDay(draft.page, i);
@@ -290,7 +302,7 @@ function duePrompt(draft) {
     });
     options.push({ label: 'الأسبوع السابق', value: 'w' + shiftDay(draft.page, -7) },
       { label: 'الأسبوع التالي', value: 'w' + shiftDay(draft.page, 7) });
-    return { text: 'في أي يوم يحين الموعد؟', options };
+    return { text: `في أي يوم يحين الموعد؟ اختر يومًا ${typedDate}`, options };
   }
   if (draft.nightBoundary) {
     const date = offset => shiftDay(draft.day, offset - (draft.beforeHour ? 1 : 0));
@@ -341,5 +353,5 @@ function changeDueDay(draft) {
   return { dueAt: null, draft: { ...fields, page: day, day: null } };
 }
 
-module.exports = { parseDue, duePrompt, clarifyDue, startDue, enterDueTime, changeDueDay, formatDeadline, readDueDraft, shiftDay,
+module.exports = { parseDue, duePrompt, clarifyDue, startDue, enterDueDate, enterDueTime, changeDueDay, formatDeadline, readDueDraft, shiftDay,
   validCalendarDay, calendarMidnight };

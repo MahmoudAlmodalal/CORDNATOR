@@ -2,7 +2,7 @@
 const { archive, authorized, awaitingIntake } = require('./archive');
 const { trainerChoices, identify } = require('./trainers');
 const { classify, ensureTask } = require('./assignments');
-const { parseDue, clarifyDue, startDue, enterDueTime, changeDueDay, readDueDraft } = require('./dates');
+const { parseDue, clarifyDue, startDue, enterDueDate, enterDueTime, changeDueDay, readDueDraft } = require('./dates');
 const { renderCard } = require('./cards');
 const { confirmReply, prepareReply, awaitingReview, excludedFromReview } = require('./replies');
 const { stageCorrection, commitCorrection, readCorrectionDraft, awaitingCorrection } = require('./corrections');
@@ -231,7 +231,7 @@ function route(db, update, config, now) {
       const task = db.prepare('SELECT due_at,due_draft FROM tasks WHERE id=?').get(m.id);
       existingDue = task?.due_at;
       const dueDraft = readDueDraft(task?.due_draft);
-      if (dueDraft) due = enterDueTime(dueDraft, message.text);
+      if (dueDraft) due = dueDraft.day ? enterDueTime(dueDraft, message.text) : enterDueDate(dueDraft, message.text);
     }
     if (!due && !hashtag) return;
     const prefix = hashtag ? 'hashtag:' : 'card_reply:';

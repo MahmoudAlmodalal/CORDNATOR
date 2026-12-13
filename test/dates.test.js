@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { parseDue, duePrompt, clarifyDue, startDue, enterDueTime, changeDueDay, readDueDraft } = require('../src/dates');
+const { parseDue, duePrompt, clarifyDue, startDue, enterDueDate, enterDueTime, changeDueDay, readDueDraft } = require('../src/dates');
 
 test('tomorrow is based on the original message’s Jerusalem calendar day', () => {
   // Sunday evening UTC, already Monday in Jerusalem.
@@ -203,6 +203,9 @@ test('saved competing dates in different months are offered directly or via the 
   assert.deepEqual(duePrompt(draft).options.map(({ value }) => value), ['2026-12-15', '2027-02-03', 'calendar']);
   assert.equal(clarifyDue(draft, '2027-02-03').dueAt, '2027-02-03T15:00:00.000Z');
   assert.deepEqual(clarifyDue(draft, '2026-12-21'), { dueAt: null, draft });
+  assert.equal(enterDueDate(draft, '۲۰۲۷-۰۳-۰۱').dueAt, '2027-03-01T15:00:00.000Z');
+  const dayChosen = clarifyDue(startDue(anchor).draft, '2026-12-14').draft;
+  assert.equal(enterDueDate(dayChosen, '2027-02-03'), null, 'use change day before replacing a chosen date');
   const other = clarifyDue(draft, 'calendar');
   assert.equal(other.dueAt, null);
   assert.equal(other.draft.calendarChoices, undefined);

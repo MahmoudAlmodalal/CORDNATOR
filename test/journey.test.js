@@ -667,6 +667,32 @@ test('editing a saved deadline keeps it active until a replacement is complete',
   assert.equal(messages.length, 1);
 });
 
+test('a coordinator can type a distant date while keeping the old deadline until a new time is known', async t => {
+  const { db, cards, forward, press, update, chat } = fixture(t);
+  await forward(1, 'أرسل تقرير الحضور بكرا الساعة ١٧', 42);
+  const state = () => db.prepare('SELECT due_at,due_draft FROM tasks WHERE id=1').get();
+  const original = state().due_at;
+  await press(1000, 'تعديل الموعد');
+  const input = (message_id, text) => update({ message: { chat, from: { id: 11 }, message_id, text,
+    reply_to_message: { message_id: 1000 } } });
+  const draft = state().due_draft;
+  for (const [id, text] of [[2, '٢٠٢٧-٠٢-٢٩'], [3, 'بنلتقي بتاريخ ٢٩/٢/٢٠٢٨'], [4, '٢٠٢٨-٠٢-٢٩ أو ٢٠٢٨-٠٣-٠١']]) {
+    await input(id, text);
+    assert.equal(state().due_draft, draft);
+    assert.equal(state().due_at, original);
+  }
+  assert.match(cards.get(1000).text, /ردّ على البطاقة بتاريخ مثل/u);
+  await input(5, '٢٩/٢/٢٠٢٨');
+  assert.equal(JSON.parse(state().due_draft).day, '2028-02-29');
+  assert.equal(state().due_at, original);
+  await input(5, '٢٩/٢/٢٠٢٨');
+  await input(6, '١٦:٤٥');
+  assert.deepEqual({ ...state() }, { due_at: '2028-02-29T14:45:00.000Z', due_draft: null });
+  await input(5, '٢٩/٢/٢٠٢٨');
+  assert.deepEqual({ ...state() }, { due_at: '2028-02-29T14:45:00.000Z', due_draft: null });
+  assert.equal(db.prepare('SELECT count(*) AS total FROM messages').get().total, 1);
+});
+
 test('the edit calendar opens on the saved date and can move back across the year boundary', async t => {
   const { cards, forward, press, update, chat } = fixture(t, new Date('2025-12-16T10:00:00Z'));
   await forward(1, 'يرجى إرسال التقرير بتاريخ 2026-01-02 الساعة ١٧:٠٠', 42);
