@@ -1149,6 +1149,65 @@ test('/sync explains unsupported subject mappings without guessing or publishing
   assert.doesNotMatch(messages[0], /مادة خاصة|private-sheet-id/u);
 });
 
+test('/sync explains which explicit evaluation months have no linked workbook', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'trainer-sheets-unlinked-kpi-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const filename = join(dir, 'tracker.sqlite');
+  const trainers = [
+    { id: 'a', name: 'أحمد', google_sheets: { '2027-01': 'sample-january' } },
+    { id: 'b', name: 'سارة', google_sheets: {} },
+  ];
+  const db = openDb(filename);
+  try {
+    loadTrainers(db, trainers);
+    const save = db.prepare(`INSERT INTO messages(message_key,original_text,received_at,trainer_id,type,review)
+      VALUES (?,?,'2026-12-31T22:10:00Z',?,?,?)`);
+    save.run('kpi:1', 'تقييم جودة الشرح للأسبوع ٤ شهر ٢٠٢٦-١٢: ٧٦٪\nخصوصي تجريبي', 'a', 'note', 'recorded');
+    save.run('kpi:2', 'ملاحظة جودة الشرح للأسبوع ٤ شَهْر ٢٠٢٦-١٢: خصوصي آخر', 'a', 'note', 'recorded');
+    save.run('kpi:3', 'تقييم جودة الشرح للأسبوع ٢ شهر ٢٠٢٧-٠١: ٥٠٪', 'a', 'note', 'recorded');
+    save.run('kpi:4', 'تقييم جودة الشرح للأسبوع ٢ شهر ٢٠٢٦-١١: ٦٠٪', 'b', 'note', 'recorded');
+    save.run('kpi:5', 'تقييم جودة الشرح للأسبوع ٢ شهر ٢٠٢٦-١٠: ٦٠٪', 'b', 'note', 'pending');
+    save.run('kpi:6', 'تقييم جودة الشرح للأسبوع ٢ شهر ٢٠٢٦-٠٩: ٦٠٪', 'a', 'reply', 'recorded');
+    save.run('kpi:7', 'تقييم جودة الشرح للأسبوع ٢ شهر ٢٠٢٦-١٣: ٦٠٪', 'a', 'note', 'recorded');
+    markDirty(db);
+  } finally { db.close(); }
+  const sent = [];
+  const api = { async send(text) { sent.push(text); }, async upload() { assert.fail('must not upload'); },
+    async card() { assert.fail('must not refresh cards'); },
+    sheets: { async read() { assert.fail('must not read Sheets'); }, async write() { assert.fail('must not write Sheets'); } } };
+  const command = (message_id, text, directory = trainers) => run({ filename, trainers: directory,
+    config: { chatId: 7, coordinatorId: 7 }, api, clock: () => Date.parse('2027-01-02T09:00:00Z'),
+    update: { message: { message_id, text, from: { id: 7 }, chat: { id: 7, type: 'private' } } } });
+  await command(1, '/sync');
+  assert.match(sent[0], /مدخلات تقييم بلا ملف شهر مرتبط/u);
+  assert.match(sent[0], /أحمد · 2026-12: 2/u);
+  assert.match(sent[0], /سارة · 2026-11: 1/u);
+  assert.doesNotMatch(sent[0], /خصوصي|٧٦٪|sample-january|2026-(?:09|10|13)/u);
+  await command(2, '/sync ٢٠٢٦-١٢ id a');
+  assert.match(sent[1], /أحمد · 2026-12: 2/u);
+  assert.doesNotMatch(sent[1], /سارة|2026-11/u);
+  await command(3, '/sync ٢٠٢٧-٠١');
+  assert.doesNotMatch(sent[2], /مدخلات تقييم بلا ملف شهر مرتبط/u);
+  await command(4, '/sync', [{ ...trainers[0], google_sheets: { ...trainers[0].google_sheets,
+    '2026-12': 'sample-december' } }, trainers[1]]);
+  assert.doesNotMatch(sent[3], /أحمد · 2026-12: 2/u);
+  assert.match(sent[3], /سارة · 2026-11: 1/u);
+  const saved = openDb(filename);
+  try {
+    assert.equal(saved.prepare("SELECT value FROM settings WHERE key='export_pending'").get().value, '1');
+    assert.equal(saved.prepare('SELECT count(*) AS total FROM messages').get().total, 7);
+    const add = saved.prepare(`INSERT INTO messages(message_key,original_text,received_at,trainer_id,type,review)
+      VALUES (?,?,'2026-12-31T22:10:00Z','a','note','recorded')`);
+    for (const month of ['01', '02', '03', '04', '05']) {
+      add.run(`extra:${month}`, `تقييم جودة الشرح للأسبوع ٤ شهر 2026-${month}: ٧٦٪`);
+    }
+  } finally { saved.close(); }
+  await command(5, '/sync');
+  const section = sent[4].split('\n\n').find(block => block.startsWith('مدخلات تقييم'));
+  assert.equal(section.split('\n').filter(line => line.startsWith('• ')).length, 4);
+  assert.match(section, /و3 فترات أخرى/u);
+});
+
 test('/sync filters the Sheets status by trainer without hiding OneDrive or changing state', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'trainer-sheets-scope-'));
   t.after(() => rmSync(dir, { recursive: true }));

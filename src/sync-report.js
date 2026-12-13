@@ -13,6 +13,7 @@ const { parseTrainerScope, trainersMatchingAlias } = require('./trainers');
 const { awaitingIntake } = require('./archive');
 const { awaitingReview } = require('./replies');
 const { awaitingCorrection } = require('./corrections');
+const { kpiEntry } = require('./trainer-sheet-data');
 
 function parseSyncRequest(message) {
   if (!Number.isSafeInteger(message?.message_id) || message.forward_origin || typeof message.text !== 'string') return null;
@@ -140,6 +141,30 @@ function coordinatorQueueText(db) {
 
 const trainerName = name => name.replace(/\s+/gu, ' ').trim().slice(0, 160).replace(/[\uD800-\uDBFF]$/u, '');
 
+function unlinkedKpiText(db, trainers, targets, month) {
+  const linked = new Set(targets.map(target => `${target.trainer.id}:${target.month}`));
+  const notes = db.prepare(`SELECT original_text FROM messages
+    WHERE trainer_id=? AND type='note' AND review='recorded'`);
+  const lines = [];
+  let omitted = 0;
+  for (const trainer of trainers) {
+    const missing = new Map();
+    for (const { original_text: text } of notes.iterate(trainer.id)) {
+      const period = kpiEntry(text)?.month;
+      if (!period || (month && month !== period) || linked.has(`${trainer.id}:${period}`)) continue;
+      missing.set(period, (missing.get(period) ?? 0) + 1);
+    }
+    for (const period of [...missing.keys()].sort().reverse()) {
+      if (lines.length === 4) omitted++;
+      else lines.push(`• ${trainerName(trainer.name)} · ${period}: ${missing.get(period)}`);
+    }
+  }
+  if (!lines.length) return '';
+  if (omitted) lines.push(`و${omitted} فترات أخرى؛ ضيّق العرض بذكر الشهر أو المدرّب.`);
+  lines.push('اربط ملف الشهر في دليل المدرّبين لتشمله المزامنة التالية.');
+  return ['مدخلات تقييم بلا ملف شهر مرتبط', ...lines].join('\n');
+}
+
 function protectedScoreText(protectedScores) {
   if (!protectedScores?.length) return '';
   const cells = protectedScores.slice(0, 3).map(({ week, cell }) => `${cell} (الأسبوع ${week})`).join('، ');
@@ -182,16 +207,17 @@ function buildReport(db, trainers, { month, alias, localId }, asOf, { runtime = 
     trainer = matches[0];
     targets = targets.filter(target => target.trainer.id === trainer.id);
   }
-  if (!targets.length && !trainer) return `${status}\n\nلا توجد ملفات Google Sheets مرتبطة.`;
+  const notices = [status, unlinkedKpiText(db, trainer ? [trainer] : directory.values(), targets, month)].filter(Boolean).join('\n\n');
+  if (!targets.length && !trainer) return `${notices}\n\nلا توجد ملفات Google Sheets مرتبطة.`;
   if (month) targets = targets.filter(target => target.month === month);
-  if (!targets.length) return `${status}\n\nلا توجد ملفات Google Sheets مرتبطة${month ? ` لشهر ${month}` : ''}${trainer ? ` للمدرّب ${trainerName(trainer.name)}` : ''}.`;
+  if (!targets.length) return `${notices}\n\nلا توجد ملفات Google Sheets مرتبطة${month ? ` لشهر ${month}` : ''}${trainer ? ` للمدرّب ${trainerName(trainer.name)}` : ''}.`;
   const states = targets.map(target => ({ ...target, state: sheetSyncStatus(db, target.spreadsheetId, asOf) }));
   const failures = states.filter(({ state }) => !!state.issue).length;
   states.sort((a, b) => Number(!!b.state.issue) - Number(!!a.state.issue) ||
     Number(!!b.state.protectedScores?.length) - Number(!!a.state.protectedScores?.length) || b.month.localeCompare(a.month));
   const period = (month ? ` · ${month}` : '') + (trainer ? ` · ${trainerName(trainer.name)}` : '');
   const retryAt = sheetRetryAt(db, asOf);
-  let text = `${status}\n\nآخر حالة مسجّلة لمزامنة Google Sheets (بتوقيت القدس)${period}\nالملفات: ${states.length} · بها مشكلة: ${failures}`;
+  let text = `${notices}\n\nآخر حالة مسجّلة لمزامنة Google Sheets (بتوقيت القدس)${period}\nالملفات: ${states.length} · بها مشكلة: ${failures}`;
   if (retryAt) text += `\nمزامنة Google Sheets مؤجّلة حتى نحو ${formatDeadline(Math.ceil(retryAt / 60_000) * 60_000)}.`;
   for (const [index, { trainer: targetTrainer, month: fileMonth, state, spreadsheetId }] of states.entries()) {
     const name = trainerName(targetTrainer.name);
