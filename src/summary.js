@@ -22,9 +22,10 @@ function preview(text, max) {
 }
 
 function summaryPages(db, now, {
-  heading = 'ملخص التكليفات المفتوحة', empty = 'لا توجد تكليفات مفتوحة.', filter = 'all', onlyTrainer = null, dayRange = null,
+  heading = 'ملخص التكليفات المفتوحة', empty = 'لا توجد تكليفات مفتوحة.', filter = 'all', onlyTrainer = null, dayRange = null, asOfLabel = '',
 } = {}) {
-  const continuation = `${heading} (متابعة)`;
+  const firstHeading = heading + asOfLabel;
+  const continuation = `${heading} (متابعة)${asOfLabel}`;
   const deadlineChoices = filter === 'deadline_draft';
   const dueInstant = sqlDeadline('tasks.due_at');
   const first = dayRange ? calendarMidnight(dayRange.first) : null;
@@ -46,7 +47,7 @@ function summaryPages(db, now, {
   `).all(...(onlyTrainer == null ? [] : [onlyTrainer]), ...(bounded ? [first, afterLast] : []));
 
   const pages = [];
-  let body = heading;
+  let body = firstHeading;
   let trainerId;
   const asOf = now.getTime();
   for (const row of rows) {
@@ -86,7 +87,7 @@ function summaryPages(db, now, {
     body += group + item;
     trainerId = row.trainer_id;
   }
-  pages.push(trainerId === undefined ? `${heading}\n${empty}` : body);
+  pages.push(trainerId === undefined ? `${firstHeading}\n${empty}` : body);
   return pages;
 }
 
@@ -144,7 +145,9 @@ async function sendSummary(db, now, send) {
   if (progress?.date !== date) {
     // A delayed or missed tick can still deliver today's summary once.
     if (!due) return;
-    progress = { date, pages: summaryPages(db, now), next: 0 };
+    // Save the evaluation time with the rendered pages, not the retry time.
+    const asOfLabel = `\nوقت إعداد القائمة: ${formatDeadline(now)} بتوقيت القدس`;
+    progress = { date, pages: summaryPages(db, now, { asOfLabel }), next: 0 };
     save.run(JSON.stringify(progress));
   }
   await deliverPages(progress, send, state => save.run(JSON.stringify(state ?? { date })));

@@ -2,7 +2,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { openDb } = require('../src/db');
-const { sendSummary } = require('../src/summary');
+const { sendSummary, sendOpenTasks } = require('../src/summary');
 const { confirmReply } = require('../src/replies');
 const { stageCorrection, commitCorrection } = require('../src/corrections');
 
@@ -17,11 +17,13 @@ test('sends once at five in Jerusalem in winter and summer, including an empty s
   await tick('2026-01-15T15:00:50Z');
   assert.equal(inbox.length, 1);
   assert.match(inbox[0], /لا توجد تكليفات مفتوحة/);
+  assert.match(inbox[0], /وقت إعداد القائمة: 2026-01-15 17:00 بتوقيت القدس/u);
   await tick('2026-07-15T13:59:00Z');
   assert.equal(inbox.length, 1);
   await tick('2026-07-15T14:00:00Z');
   await tick('2026-07-15T15:00:00Z');
   assert.equal(inbox.length, 2);
+  assert.match(inbox[1], /وقت إعداد القائمة: 2026-07-15 17:00 بتوقيت القدس/u);
 });
 
 test('catches up once the same day if the five o’clock tick is missed', async t => {
@@ -105,21 +107,44 @@ test('the daily summary shows Jerusalem deadlines in order and flags only overdu
   assert.deepEqual(entries.map(line => line.match(/#\d+$/u)?.[0]), ['#3', '#4', '#2', '#1']);
 });
 
-test('resumes a long summary at the failed Telegram message on the following minute', async t => {
+test('a resumed daily summary preserves its evaluation time and original pages', async t => {
   const db = openDb();
   t.after(() => db.close());
   db.exec("INSERT INTO trainers(id,name) VALUES ('a', 'أحمد')");
   const insert = db.prepare("INSERT INTO tasks(id,trainer_id,title) VALUES (?, 'a', ?)");
   for (let id = 1; id <= 80; id++) insert.run(id, `تكليف ${id} ` + 'تقرير '.repeat(20));
   const inbox = [];
-  await assert.rejects(sendSummary(db, new Date('2026-01-15T15:00Z'), async text => {
-    if (inbox.length) throw new Error('temporary failure');
+  let failedPage;
+  await assert.rejects(sendSummary(db, new Date('2026-01-15T15:04Z'), async text => {
+    if (inbox.length) {
+      failedPage = text;
+      throw new Error('temporary failure');
+    }
     inbox.push(text);
   }), /temporary failure/);
-  await sendSummary(db, new Date('2026-01-15T15:01Z'), async text => inbox.push(text));
-  assert.ok(inbox.every(page => page.length <= 4096));
+  const completed = Number(failedPage.match(/ #(\d+)/u)?.[1]);
+  assert.ok(Number.isSafeInteger(completed));
+  db.prepare("UPDATE tasks SET status='done' WHERE id=?").run(completed);
+  const retry = new Date('2026-01-15T15:44Z');
+  await sendSummary(db, retry, async text => inbox.push(text));
+  const pageCount = inbox.length;
+  await sendSummary(db, retry, async text => inbox.push(text));
+  assert.equal(inbox.length, pageCount);
+  assert.equal(inbox[1], failedPage, 'resume the original page, not a current view');
+  assert.ok(inbox.every(page => page.length <= 4096 &&
+    page.includes('وقت إعداد القائمة: 2026-01-15 17:04 بتوقيت القدس')));
   assert.equal(inbox.join('').match(/تكليف 1 /g).length, 1);
   assert.match(inbox.at(-1), /تكليف 80 /);
+
+  const current = [];
+  await sendOpenTasks(db, retry, { chat: { id: 1 }, message_id: 5 }, { filter: 'all' },
+    async page => current.push(page));
+  const listed = current.join('\n').split('\n').flatMap(line => {
+    const id = line.match(/ #(\d+)$/u)?.[1];
+    return id ? [Number(id)] : [];
+  });
+  assert.equal(listed.length, 79);
+  assert.ok(!listed.includes(completed));
 });
 
 test('every summary page keeps the trainer, and an oversized title keeps its own deadline and number', async t => {
@@ -134,9 +159,23 @@ test('every summary page keeps the trainer, and an oversized title keeps its own
   await sendSummary(db, new Date('2026-01-15T15:00Z'), async text => inbox.push(text));
   assert.equal(inbox.length, 2);
   assert.ok(inbox.every(page => page.length <= 4096 && page.isWellFormed()));
-  assert.match(inbox[0], /^ملخص التكليفات المفتوحة\n\nأحمد\n• تقرير طويل [^\n]+… — بانتظار الرد · 2026-01-15 16:00 \(متأخر\) · #1$/u);
-  assert.match(inbox[1], /^ملخص التكليفات المفتوحة \(متابعة\)\n\nأحمد\n• التكليف القصير[^\n]+#2\n\nبلال\n• تقرير بلال[^\n]+#3$/u);
+  assert.match(inbox[0], /^ملخص التكليفات المفتوحة\nوقت إعداد القائمة: 2026-01-15 17:00 بتوقيت القدس\n\nأحمد\n• تقرير طويل [^\n]+… — بانتظار الرد · 2026-01-15 16:00 \(متأخر\) · #1$/u);
+  assert.match(inbox[1], /^ملخص التكليفات المفتوحة \(متابعة\)\nوقت إعداد القائمة: 2026-01-15 17:00 بتوقيت القدس\n\nأحمد\n• التكليف القصير[^\n]+#2\n\nبلال\n• تقرير بلال[^\n]+#3$/u);
   assert.equal(db.prepare('SELECT title FROM tasks WHERE id=1').get().title, longTitle);
+});
+
+test('unfinished summary pages from an earlier version resume unchanged', async t => {
+  const db = openDb();
+  t.after(() => db.close());
+  const pages = ['ملخص التكليفات المفتوحة', 'ملخص التكليفات المفتوحة (متابعة)\nتكليف تجريبي'];
+  db.prepare("INSERT INTO settings(key,value) VALUES('daily_summary',?)")
+    .run(JSON.stringify({ date: '2026-01-15', pages, next: 1 }));
+  const sent = [];
+  const now = new Date('2026-01-15T15:45Z');
+  const send = async page => sent.push(page);
+  await sendSummary(db, now, send);
+  await sendSummary(db, now, send);
+  assert.deepEqual(sent, [pages[1]]);
 });
 
 test('lists open assignments under their trainer and includes reopened assignments next day', async t => {
