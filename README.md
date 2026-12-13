@@ -24,3 +24,5 @@ npm run typecheck
 ```
 
 يمكن تشغيل `npm run test:package` في نسخة منفصلة بعد `npm ci --omit=dev --ignore-scripts`. يتحقّق من تحميل عقدة CORDNATOR ومطابقة مرجعَيها في ملف سير العمل غير النشط، دون تشغيل n8n أو استخدام أي اعتماد. لا يغني هذا الفحص عن تجربة اكتشاف العقدة واستيراد سير العمل في الحاوية قبل النشر.
+
+يشغّل [فحص فرع التطوير في GitHub](.github/workflows/cordnator-dev-checks.yml) الاختبارات وفحص الأنواع عند الرفع إلى `dot/improve-cordnator` فقط. لا يتصل بخدمات Telegram أو Google Sheets أو OneDrive، ولا ينشر التطبيق أو يغيّر `main`.
