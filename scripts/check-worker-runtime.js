@@ -150,6 +150,10 @@ async function check(bundle, tooling) {
     await webhook({ message_id: 15, text: '/pending فرز بعد ١٢' });
     assert.match(sends.at(-1).text, /لا توجد رسائل أخرى بعد هذا الرقم/u);
     assert.equal(sends.at(-1).reply_parameters?.message_id, 15);
+    await webhook({ message_id: 16, text: '/sync' });
+    assert.match(sends.at(-1).text, /رسائل بانتظار الفرز: 1[^\n]+\/pending فرز/u);
+    assert.match(sends.at(-1).text, /ردود بانتظار تأكيد الربط: 1[^\n]+\/pending مراجعة/u);
+    assert.doesNotMatch(sends.at(-1).text, /تقرير الفرز التجريبي|رفعت تقرير الحضور/u);
     assert.deepEqual(downloads, [...bothFiles, ...bothFiles, bothFiles[1]], 'intake did not trigger downloads');
     console.log('Local workerd restart kept the original task and card and resumed only its undelivered Excel file.');
     console.log('The proposed-reply task filter showed only the matching open task without exposing reply text.');

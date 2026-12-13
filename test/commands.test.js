@@ -62,6 +62,40 @@ test('a forwarded /help is archived instead of running the command', async t => 
   finally { db.close(); }
 });
 
+test('/sync separates work waiting for the coordinator from an undelivered Telegram card', async t => {
+  const { request, filename } = fixture(t, db => db.exec(`
+    INSERT INTO trainers(id,name) VALUES ('a','اسم خاص تجريبي');
+    INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,card_id,pending_view,draft) VALUES
+      (1,'fixture:1','private intake','2026-01-15T10:00:00Z',NULL,'request','pending',101,NULL,NULL),
+      (2,'fixture:2','private unknown','2026-01-15T10:01:00Z','a','unknown','pending',102,NULL,NULL),
+      (3,'fixture:3','private review','2026-01-15T10:02:00Z','a','reply','pending',103,NULL,NULL),
+      (4,'fixture:4','private recorded','2026-01-15T10:03:00Z','a','note','recorded',NULL,'{}',NULL),
+      (5,'fixture:5','private excluded','2026-01-15T10:04:00Z','a','reply','excluded',105,NULL,NULL),
+      (6,'fixture:6','private draft','2026-01-15T10:05:00Z','a','reply','pending',106,NULL,'{}');
+    INSERT INTO settings(key,value) VALUES ('export_pending','1');`));
+  const inbox = [];
+  const api = { async send(text, replyTo) { inbox.push({ text, replyTo }); },
+    async card() { assert.fail('/sync must not deliver cards'); },
+    async upload() { assert.fail('/sync must not upload'); } };
+  await request('/sync', api, 51, 99);
+  await request('/sync', api, 51, 7, 'group');
+  assert.deepEqual(inbox, []);
+  await request('/sync', api, 51);
+  assert.equal(inbox[0].replyTo, 51);
+  assert.match(inbox[0].text, /بطاقات بانتظار الإرسال: 1/u);
+  assert.match(inbox[0].text, /بانتظار قرار المنسّق\nرسائل بانتظار الفرز: 2 · \/pending فرز\nردود بانتظار تأكيد الربط: 1 · \/pending مراجعة/u);
+  assert.doesNotMatch(inbox[0].text, /private |اسم خاص تجريبي/u);
+  const db = openDb(filename);
+  try {
+    assert.equal(db.prepare("SELECT count(*) AS total FROM messages WHERE review='pending'").get().total, 4);
+    assert.equal(db.prepare("SELECT value FROM settings WHERE key='export_pending'").get().value, '1');
+    db.exec("UPDATE messages SET trainer_id='a',type='note',review='recorded' WHERE id IN (1,2); UPDATE messages SET review='excluded' WHERE id=3");
+  } finally { db.close(); }
+  await request('/sync', api, 52);
+  assert.match(inbox[1].text, /بطاقات بانتظار الإرسال: 1/u);
+  assert.doesNotMatch(inbox[1].text, /بانتظار قرار المنسّق/u);
+});
+
 test('/pending combines trainer and deadline filters without losing the filter on shared tags', async t => {
   const { request } = fixture(t, db => db.exec(`INSERT INTO trainers(id,name,alias) VALUES
     ('a','أحمد حسن','أحمد'),('b','أحمد علي','احمد');

@@ -10,6 +10,8 @@ const { summaryDeliveryStatus } = require('./summary');
 const { lastScheduledCheck, scheduledExecutionStart, scheduledResult } = require('./schedule-status');
 const { readDirectory } = require('./db');
 const { parseTrainerScope, trainersMatchingAlias } = require('./trainers');
+const { awaitingIntake } = require('./archive');
+const { awaitingReview } = require('./replies');
 
 function parseSyncRequest(message) {
   if (!Number.isSafeInteger(message?.message_id) || message.forward_origin || typeof message.text !== 'string') return null;
@@ -122,6 +124,17 @@ function scheduleStatusText(db, asOf, runtime) {
   return lines.join('\n');
 }
 
+function coordinatorQueueText(db) {
+  const { intake, review } = db.prepare(`SELECT
+    (SELECT count(*) FROM messages m WHERE ${awaitingIntake()}) AS intake,
+    (SELECT count(*) FROM messages m WHERE ${awaitingReview()}) AS review`).get();
+  if (!intake && !review) return '';
+  const lines = ['بانتظار قرار المنسّق'];
+  if (intake) lines.push(`رسائل بانتظار الفرز: ${intake} · /pending فرز`);
+  if (review) lines.push(`ردود بانتظار تأكيد الربط: ${review} · /pending مراجعة`);
+  return lines.join('\n');
+}
+
 const trainerName = name => name.replace(/\s+/gu, ' ').trim().slice(0, 160).replace(/[\uD800-\uDBFF]$/u, '');
 
 function protectedScoreText(protectedScores) {
@@ -133,7 +146,8 @@ function protectedScoreText(protectedScores) {
 
 function buildReport(db, trainers, { month, alias, localId }, asOf, { runtime = 'n8n', oneDriveConfigured = true }) {
   if (month === null && runtime !== 'Cloudflare') return 'اكتب الشهر بصيغة السنة-الشهر مثل /sync 2026-01، أو اختر مدرّبًا مثل /sync #أحمد. استخدم /sync لعرض الكل.';
-  const status = [oneDriveStatusText(db, asOf, oneDriveConfigured), telegramStatusText(db, asOf), scheduleStatusText(db, asOf, runtime)]
+  const status = [oneDriveStatusText(db, asOf, oneDriveConfigured), telegramStatusText(db, asOf),
+    coordinatorQueueText(db), scheduleStatusText(db, asOf, runtime)]
     .filter(Boolean).join('\n\n');
   if (runtime === 'Cloudflare') return `${status}\n\nمزامنة Google Sheets غير متاحة في نسخة Cloudflare.`;
   let directory;
