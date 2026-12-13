@@ -157,3 +157,52 @@ test('a Telegram Excel download does not cancel the queued OneDrive upload', asy
   assert.deepEqual(uploads, ['متابعة التكليفات.xlsx']);
   assert.equal(setting.get('export_pending'), undefined);
 });
+
+test('Worker resumes only the unconfirmed OneDrive file after the retry delay', async t => {
+  let wall = Date.parse('2026-12-13T12:00:00Z');
+  t.mock.method(Date, 'now', () => wall);
+  const db = openDb();
+  t.after(() => { fixtureFetch = undefined; db.close(); });
+  markDirty(db);
+  const setting = db.prepare('SELECT value FROM settings WHERE key=?');
+  const queued = setting.get('export_pending').value;
+  const tracker = new Tracker({ storage: {} }, {
+    ...ready, MS_CLIENT_ID: 'fixture', MS_CLIENT_SECRET: 'fixture', MS_REFRESH_TOKEN: 'fixture',
+  });
+  tracker.initialized = true;
+  tracker.db = db;
+  const uploads = [];
+  let tokenRequests = 0;
+  fixtureFetch = async (address, options) => {
+    const url = new URL(address);
+    if (url.hostname === 'login.microsoftonline.com') {
+      tokenRequests++;
+      return Response.json({ access_token: 'fixture' });
+    }
+    if (url.hostname === 'graph.microsoft.com' && options.method === 'PUT') {
+      uploads.push(decodeURIComponent(url.pathname).split('/').at(-2).replace(/:$/u, ''));
+      if (uploads.length === 2) return Response.json({});
+      if (uploads.length === 3) return new Response(null, { status: 503, headers: { 'Retry-After': '90' } });
+      return Response.json({ id: 'fixture' });
+    }
+    assert.fail('unexpected synthetic provider request');
+  };
+  const tick = () => tracker.fetch(new Request('https://tracker.invalid/tick', {
+    method: 'POST', body: JSON.stringify({ scheduledTime: wall }),
+  }));
+  await assert.rejects(tick(), /OneDrive upload: missing or invalid confirmation/u);
+  assert.equal(setting.get('export_pending')?.value, queued);
+  assert.equal(setting.get('export_archive_uploaded')?.value, queued);
+  await assert.rejects(tick(), /OneDrive upload: HTTP 503/u);
+  wall += 89_000;
+  await tick();
+  assert.equal(tokenRequests, 2, 'a deferred tick does not contact either provider');
+  assert.deepEqual(uploads, ['أرشيف الرسائل.xlsx', 'متابعة التكليفات.xlsx', 'متابعة التكليفات.xlsx']);
+  wall += 1_000;
+  await tick();
+  await tick();
+  assert.equal(tokenRequests, 3);
+  assert.deepEqual(uploads, ['أرشيف الرسائل.xlsx', 'متابعة التكليفات.xlsx', 'متابعة التكليفات.xlsx', 'متابعة التكليفات.xlsx']);
+  assert.equal(setting.get('export_pending'), undefined);
+  assert.equal(setting.get('export_last_success')?.value, new Date(wall).toISOString());
+});

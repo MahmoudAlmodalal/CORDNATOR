@@ -3,8 +3,8 @@
 const { readFileSync } = require('node:fs');
 const { run } = require('../src/runtime');
 const { coordinatorConfig } = require('../src/coordinator-config');
-const { ProviderRequestError, MissingUploadConfirmationError, MissingSheetsConfirmationError,
-  UnverifiedSpreadsheetError, httpErrorStatus } = require('../src/provider-errors');
+const { ProviderRequestError, MissingSheetsConfirmationError,
+  UnverifiedSpreadsheetError, requireUploadConfirmation, httpErrorStatus } = require('../src/provider-errors');
 const { usableMessageId } = require('../src/archive');
 const deletedCard = Symbol('deleted Telegram card');
 
@@ -126,12 +126,10 @@ function oneDriveUpload(context) {
       headers: { 'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' },
       body: buffer, timeout: 30000,
     });
-    // Graph confirms a content PUT with a driveItem. A bare success from
-    // a proxy is not enough to clear this workbook's place in the queue.
     if (typeof receipt === 'string' || Buffer.isBuffer(receipt)) {
       try { receipt = JSON.parse(receipt.toString()); } catch { receipt = null; }
     }
-    if (typeof receipt?.id !== 'string' || !receipt.id.trim()) throw new MissingUploadConfirmationError();
+    requireUploadConfirmation(receipt);
   };
 }
 

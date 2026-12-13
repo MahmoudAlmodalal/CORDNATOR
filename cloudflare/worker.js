@@ -7,6 +7,7 @@ import { sendSummary } from '../src/summary.js';
 import { sendReminders } from '../src/reminders.js';
 import { exportPending, trackingWorkbook } from '../src/exports.js';
 import { archiveWorkbook } from '../src/archive-export.js';
+import { ProviderRequestError, requireUploadConfirmation } from '../src/provider-errors.js';
 
 const deletedCard = Symbol('deleted Telegram card');
 const protectedRoutes = new Set(['/webhook', '/tick', '/reset-db', '/setup-webhook']);
@@ -142,8 +143,9 @@ function createUploader(env) {
         signal: AbortSignal.timeout(30000),
       });
       if (!res.ok) {
-        throw new Error(`OneDrive upload failed: HTTP ${res.status}`);
+        throw new ProviderRequestError('OneDrive upload', res.status, res.headers.get('Retry-After'));
       }
+      requireUploadConfirmation(await res.json().catch(() => null));
     };
   }
   return null;

@@ -29,6 +29,11 @@ class MissingUploadConfirmationError extends Error {
   constructor() { super('OneDrive upload: missing or invalid confirmation'); }
 }
 
+function requireUploadConfirmation(receipt) {
+  // Graph acknowledges a content PUT with a driveItem. A bare success isn't enough.
+  if (typeof receipt?.id !== 'string' || !receipt.id.trim()) throw new MissingUploadConfirmationError();
+}
+
 class MissingSheetsConfirmationError extends Error {
   constructor() { super('Google Sheets write: missing or invalid confirmation'); }
 }
@@ -38,4 +43,4 @@ class UnverifiedSpreadsheetError extends Error {
 }
 
 module.exports = { ProviderRequestError, MissingUploadConfirmationError, MissingSheetsConfirmationError, UnverifiedSpreadsheetError,
-  isRateLimit, httpErrorStatus };
+  requireUploadConfirmation, isRateLimit, httpErrorStatus };
