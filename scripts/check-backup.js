@@ -94,7 +94,7 @@ function checkConfirmedLinks(db) {
   }
 }
 
-function checkRecordedRequests(db) {
+function checkRequestTaskPairs(db) {
   // The forwarded request supplies the task number. Do not require a task
   // for a request that still awaits review or trainer selection.
   const invalid = db.prepare(`SELECT 1 FROM messages AS request
@@ -103,6 +103,14 @@ function checkRecordedRequests(db) {
       AND (task.id IS NULL OR request.task_id IS NOT task.id OR request.trainer_id IS NOT task.trainer_id)
     LIMIT 1`).get();
   if (invalid) throw new BackupCheckError('A recorded request does not match its task and trainer.');
+
+  // The reverse link matters too: otherwise an orphan task can appear in a
+  // reminder or export, but the coordinator cannot find its original card.
+  const orphan = db.prepare(`SELECT 1 FROM tasks AS task
+    LEFT JOIN messages AS request ON request.id=task.id AND request.task_id=task.id
+      AND request.trainer_id=task.trainer_id AND request.type='request' AND request.review='recorded'
+    WHERE request.id IS NULL LIMIT 1`).get();
+  if (orphan) throw new BackupCheckError('A saved task is missing its matching recorded request.');
 }
 
 function checkTaskStatus(db) {
@@ -159,7 +167,7 @@ function checkBackup(args) {
       }
       checkCardState(db);
       checkConfirmedLinks(db);
-      checkRecordedRequests(db);
+      checkRequestTaskPairs(db);
       checkExcludedReview(db);
       checkTaskStatus(db);
       console.log('Tracking database passed its local integrity check.');

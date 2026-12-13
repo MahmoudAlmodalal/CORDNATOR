@@ -126,8 +126,8 @@ test('backup validation flags unreadable card state without exposing records', t
   const db = openDb(filename);
   try {
     db.exec(`INSERT INTO trainers(id,name) VALUES ('fixture','مدرب تجريبي');
-      INSERT INTO messages(id,message_key,original_text,received_at,pending_view)
-        VALUES (1,'fixture:1','synthetic message body','2026-01-15T10:00:00Z','{}');
+      INSERT INTO messages(id,message_key,original_text,received_at,pending_view,trainer_id,type,review,task_id)
+        VALUES (1,'fixture:1','synthetic message body','2026-01-15T10:00:00Z','{}','fixture','request','recorded',1);
       INSERT INTO tasks(id,trainer_id,title) VALUES (1,'fixture','تكليف تجريبي');
       INSERT INTO settings(key,value) VALUES ('export_pending','1');`);
   } finally { db.close(); }
@@ -179,6 +179,8 @@ test('backup validation rejects inconsistent confirmed reply links, not pending 
     db.exec(`INSERT INTO trainers(id,name) VALUES ('t1','اسم خاص'),('t2','اسم آخر');
       INSERT INTO tasks(id,trainer_id,title,status) VALUES (1,'t1','تكليف تجريبي','following'),(2,'t2','تكليف آخر','waiting');
       INSERT INTO messages(id,message_key,trainer_id,type,original_text,received_at,review,task_id,candidate_id) VALUES
+      (1,'fixture:1','t1','request','synthetic private request','2026-01-15T09:00:00Z','recorded',1,NULL),
+      (2,'fixture:2','t2','request','synthetic private request','2026-01-15T09:01:00Z','recorded',2,NULL),
       (10,'fixture:10','t1','reply','synthetic private reply','2026-01-15T10:00:00Z','confirmed',1,1),
       (11,'fixture:11','t1','reply','synthetic private preview','2026-01-15T10:01:00Z','pending',NULL,555);`);
   } finally { db.close(); }
@@ -202,7 +204,7 @@ test('backup validation rejects inconsistent confirmed reply links, not pending 
   }
 });
 
-test('backup validation checks a recorded request’s own task without rejecting an unfinished request', t => {
+test('backup validation checks both sides of a recorded request and task without rejecting an unfinished request', t => {
   const dir = mkdtempSync(join(tmpdir(), 'trainer-backup-request-test-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const filename = join(dir, 'private-request-link.sqlite');
@@ -241,6 +243,19 @@ test('backup validation checks a recorded request’s own task without rejecting
     const invalid = check();
     assert.equal(invalid.status, 1, fault);
     assert.match(invalid.stderr, /A recorded request does not match its task and trainer/u);
+    edit(restore);
+  }
+  const request = `INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,task_id)
+    VALUES (1,'fixture:1','synthetic private request','2026-01-15T10:00:00Z','a','request','recorded',1)`;
+  for (const [fault, restore] of [
+    ['DELETE FROM messages WHERE id=1', request],
+    ["UPDATE messages SET type='note',task_id=NULL WHERE id=1", "UPDATE messages SET type='request',task_id=1 WHERE id=1"],
+    ["UPDATE messages SET review='pending',task_id=NULL WHERE id=1", "UPDATE messages SET review='recorded',task_id=1 WHERE id=1"],
+  ]) {
+    edit(fault);
+    const invalid = check();
+    assert.equal(invalid.status, 1, fault);
+    assert.match(invalid.stderr, /A saved task is missing its matching recorded request/u);
     edit(restore);
   }
   assert.equal(check().status, 0);
@@ -301,8 +316,9 @@ test('backup validation catches inconsistent excluded replies without modifying 
   try {
     source.exec(`INSERT INTO trainers(id,name) VALUES ('a','اسم تجريبي');
       INSERT INTO tasks(id,trainer_id,title) VALUES (1,'a','عنوان تجريبي');
-      INSERT INTO messages(id,message_key,trainer_id,type,original_text,received_at,review,card_view) VALUES
-      (2,'ref:2','a','reply','synthetic private reply','2026-01-15T10:00:00Z','excluded','{}');`);
+      INSERT INTO messages(id,message_key,trainer_id,type,original_text,received_at,review,card_view,task_id) VALUES
+      (1,'ref:1','a','request','synthetic private request','2026-01-15T09:00:00Z','recorded',NULL,1),
+      (2,'ref:2','a','reply','synthetic private reply','2026-01-15T10:00:00Z','excluded','{}',NULL);`);
   } finally { source.close(); }
   const check = () => {
     const before = readFileSync(filename);
