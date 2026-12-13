@@ -328,6 +328,7 @@ async function syncTrainerSheets(db, targets, api, now, clock = Date.now) {
       const snapshot = recordsByTrainer.get(trainer.id);
       if ('error' in snapshot) throw snapshot.error;
       const records = snapshot.months.get(month);
+      if (records.error) throw records.error;
       if (!previous && !records.plans.length && !records.evaluations.length) {
         if (status.issue) saveStatus({ lastSuccess: status.lastSuccess, protectedScores: status.protectedScores });
         clearFileThrottle();

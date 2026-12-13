@@ -123,6 +123,7 @@ function taskStatus(task, now) {
 }
 
 function sheetRecordsByMonth(db, trainerId, months, now) {
+  /** @type {Map<string, { plans: object[], evaluations: object[], error?: RecordDateError }>} */
   const byMonth = new Map(months.map(month => [month, { plans: [], evaluations: [] }]));
   const tasks = db.prepare(`
     SELECT t.id, t.title, t.due_at, t.status, m.original_text,
@@ -156,7 +157,14 @@ function sheetRecordsByMonth(db, trainerId, months, now) {
   const evaluations = messages.flatMap(message => {
     const entry = kpiEntry(message.original_text);
     if (!entry) return [];
-    if (message.sent_instant == null) throw new RecordDateError();
+    if (message.sent_instant == null) {
+      // A named month still needs a valid timestamp to order its evaluations,
+      // but an unreadable timestamp cannot affect the other workbooks.
+      if (!entry.month) throw new RecordDateError();
+      const records = byMonth.get(entry.month);
+      if (records) records.error ??= new RecordDateError();
+      return [];
+    }
     return [{ entry, sent: message.sent_instant, id: message.id }];
   }).sort((a, b) => a.sent - b.sent || a.id - b.id);
   for (const { entry: evaluation, sent } of evaluations) {
