@@ -47,6 +47,9 @@ function describeIssue(issue) {
       return `تحقّق من وجود المعايير التسعة في العمود A${week}${missing ? `؛ المعايير الناقصة: ${missing}${more}` : ''}`;
     }
     case 'duplicate_sheet_tab': return `أكثر من تبويب يطابق ${week ? `«الأسبوع ${issue.week}»` : 'خطة المهام'}؛ أعد تسمية التبويب الزائد إن كان نسخة أرشيفية`;
+    case 'kpi_tab_missing': return week ? `تبويب «الأسبوع ${issue.week}» غير موجود؛ راجع اسم تبويب التقييم`
+      : 'تبويب تقييم أسبوعي غير موجود؛ راجع أسماء تبويبات التقييم';
+    case 'kpi_period_mismatch': return `الفترة في B5 لا تطابق الشهر المرتبط${week}؛ اكتب «الشهر - السنة»`;
     case 'kpi_period': return `راجع اسم تبويب التقييم والفترة في B5 بصيغة «الشهر - السنة»${week}`;
     case 'plan_tab_missing': return 'تبويب خطة المهام غير موجود لهذا الشهر؛ راجع اسم التبويب ورقم الشهر';
     case 'plan_trainer_name': return 'اسم المدرب في B2 لا يطابق دليل المدربين؛ راجع خلية الاسم في تبويب الخطة';

@@ -286,10 +286,13 @@ function workbookChanges(workbook, trainer, month, records) {
   writePlan(requests, plan, records.plans);
   for (let week = 1; week <= 4; week += 1) {
     const sheet = uniqueTab(sheets, `الاسبوع ${week}`, week);
-    const displayedPeriod = sheetText(sheet && textOf(cellsOf(rowsOf(sheet), 4)[1]));
+    if (!sheet) {
+      throw new TemplateError(`Trainer ${trainer.id}: missing KPI week ${week} tab`, 'kpi_tab_missing', week);
+    }
+    const displayedPeriod = sheetText(textOf(cellsOf(rowsOf(sheet), 4)[1]));
     const period = /^(\d{1,2})\s*[-‐‑‒–—−]\s*(\d{4})$/u.exec(displayedPeriod);
     if (!period || Number(period[1]) !== Number(monthNumber) || period[2] !== year) {
-      throw new TemplateError(`Trainer ${trainer.id}: KPI week ${week} does not match ${month}`, 'kpi_period', week);
+      throw new TemplateError(`Trainer ${trainer.id}: KPI week ${week} does not match ${month}`, 'kpi_period_mismatch', week);
     }
     writeEvaluations(requests, protectedScores, sheet, week, records);
   }

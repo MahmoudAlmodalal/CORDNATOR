@@ -1482,7 +1482,7 @@ test('/sync distinguishes a missing plan tab from a wrong trainer in B2', async 
   assert.deepEqual(weeks[1].data[0].rowData[7].values[3].userEnteredValue, { numberValue: 0.8 });
 });
 
-test('a mixed-year KPI header blocks only its workbook until an exact month and year are set', async t => {
+test('/sync distinguishes a missing KPI tab from a mixed-year period without blocking other workbooks', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'trainer-sheets-mixed-period-'));
   t.after(() => rmSync(dir, { recursive: true }));
   const filename = join(dir, 'tracker.sqlite');
@@ -1497,7 +1497,10 @@ test('a mixed-year KPI header blocks only its workbook until an exact month and 
     ('demo:2','تقييم جودة الشرح للأسبوع ٢: ٨٠٪','2026-01-10T08:00:00Z','b','note','recorded');`);
   db.close();
   const mixed = fakeWorkbook(trainers[0].name, 1, 2026);
-  const badHeader = mixed.weeks[1].data[0].rowData[4].values;
+  const copiedWeek = mixed.weeks[1];
+  const title = copiedWeek.properties.title;
+  copiedWeek.properties.title = 'تبويب خاص تجريبي';
+  const badHeader = copiedWeek.data[0].rowData[4].values;
   badHeader[1] = cell('1 - 2025 / 2026');
   const books = new Map([['fake-sheet-mixed', mixed.workbook],
     ['fake-sheet-valid', fakeWorkbook(trainers[1].name, 1, 2026).workbook]]);
@@ -1509,21 +1512,29 @@ test('a mixed-year KPI header blocks only its workbook until an exact month and 
         async read(id) { reads.push(id); return structuredClone(books.get(id)); },
         async write(id, requests) { writes.push(id); applyCellChanges(books.get(id), requests); },
       } } };
-  await assert.rejects(run(options), /KPI week 2 does not match 2026-01/u);
-  assert.deepEqual(writes, ['fake-sheet-valid']);
   const report = message_id => run({ ...options, update: { message: { message_id,
     chat: { id: 7, type: 'private' }, from: { id: 7 }, text: '/sync #مدرب أول' } } });
+  await assert.rejects(run(options), /missing KPI week 2 tab/u);
+  assert.deepEqual(writes, ['fake-sheet-valid']);
   await report(1);
-  assert.match(messages[0], /الفترة في B5[^\n]+الأسبوع 2/u);
-  assert.doesNotMatch(messages[0], /2025 \/ 2026|fake-sheet/u);
-  assert.deepEqual(reads, ['fake-sheet-mixed', 'fake-sheet-valid']);
+  assert.match(messages[0], /تبويب «الأسبوع 2» غير موجود/u);
+  assert.doesNotMatch(messages[0], /B5|خاص تجريبي|fake-sheet|٨٠٪/u);
+
+  copiedWeek.properties.title = title;
+  await assert.rejects(run(options), /KPI week 2 does not match 2026-01/u);
+  assert.deepEqual(writes, ['fake-sheet-valid']);
+  await report(2);
+  assert.match(messages[1], /الفترة في B5[^\n]+الأسبوع 2/u);
+  assert.doesNotMatch(messages[1], /غير موجود|2025 \/ 2026|fake-sheet|٨٠٪/u);
+  assert.deepEqual(reads, ['fake-sheet-mixed', 'fake-sheet-valid', 'fake-sheet-mixed']);
 
   badHeader[1] = cell('٠١ – ۲۰۲۶');
   await run(options);
-  await report(2);
-  assert.doesNotMatch(messages[1], /الفترة في B5/u);
+  await run(options);
+  await report(3);
+  assert.doesNotMatch(messages[2], /الفترة في B5|غير موجود/u);
   assert.deepEqual(writes, ['fake-sheet-valid', 'fake-sheet-mixed']);
-  assert.deepEqual(reads, ['fake-sheet-mixed', 'fake-sheet-valid', 'fake-sheet-mixed']);
+  assert.deepEqual(reads, ['fake-sheet-mixed', 'fake-sheet-valid', 'fake-sheet-mixed', 'fake-sheet-mixed']);
 });
 
 test('/sync works without any configured Google Sheets', async t => {
