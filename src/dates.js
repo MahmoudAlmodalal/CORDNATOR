@@ -296,13 +296,31 @@ const exactClock = String.raw`(?:[01]?\d|2[0-3]):[0-5]\d`;
 const clockSlash = String.raw`(?<=(?<![\d:])${exactClock})[^\S\r\n]*/[^\S\r\n]*(?=(?:الساع[ةه][^\S\r\n]*)?${exactClock}(?![\p{L}\p{M}\p{N}_:]))`;
 const alternativeDays = /(?<![\p{L}\p{M}\p{N}_])او(?![\p{L}\p{M}\p{N}_])/u;
 const inlineClockChoices = new RegExp(String.raw`(?<![\p{L}\p{M}\p{N}_])(?:قصدي|اقصد)(?![\p{L}\p{M}\p{N}_])|${clockSlash}`, 'u');
+const meetingWords = '(?:ال)?(?:اجتماع|لقاء)';
+const separateMeeting = new RegExp(String.raw`(?:^|:\s*)(?:(?:عندي|عندنا|لدينا|عنا|فيه)\s+)?${meetingWords}(?![\p{L}\p{M}\p{N}_])`, 'u');
+const deliveryLabel = /^[وف]?(?:موعد\s+)?(?:ال)?تسليم(?![\p{L}\p{M}\p{N}_])/u;
+const meetingMention = dayPhrase(meetingWords);
+
+function separateDeliveryClause(normalized) {
+  // Only separate a recognizable timed meeting from an independently
+  // labeled delivery clause. Do not strip references inside a deadline or
+  // discard a third clause that might correct the delivery time.
+  const clauses = normalized.split(/[،,؛;\r\n]+/u).map(clause => clause.trim()).filter(Boolean);
+  if (clauses.length !== 2) return null;
+  const delivery = clauses.filter(clause => deliveryLabel.test(clause));
+  if (delivery.length !== 1 || meetingMention.test(delivery[0])) return null;
+  const meeting = clauses.find(clause => clause !== delivery[0]);
+  return separateMeeting.test(meeting) && findClock(meeting) ? delivery[0] : null;
+}
 
 function parseDue(text, anchorIso) {
   const anchorTime = Date.parse(anchorIso);
   if (!Number.isFinite(anchorTime)) return { dueAt: null, draft: null };
   const anchor = jerusalem.format(anchorTime).slice(0, 10);
   const normalized = normalize(text);
-  const clauses = normalized.split(alternativeDays);
+  const labeledDelivery = separateDeliveryClause(normalized);
+  const deadlineText = labeledDelivery ?? normalized;
+  const clauses = deadlineText.split(alternativeDays);
   // A date or time attached to a duration's reference may be the start of
   // the duration, not the deadline (e.g. "two days after a dated meeting").
   const missingAnchor = clauses.map(needsOffsetAnchor);
@@ -314,7 +332,7 @@ function parseDue(text, anchorIso) {
   const page = ambiguousDay ? alternatives[0] : anchor;
   const dateDraft = { page, day, ...(alternatives.length > 1
     ? { calendarChoices: alternatives.slice(0, maxCalendarChoices) } : {}) };
-  const clockMatch = findClock(normalized);
+  const clockMatch = findClock(deadlineText);
   const otherZone = [...normalized.matchAll(statedZone)]
     .some(([, name]) => !['القدس', 'asia/jerusalem'].includes(name.toLowerCase()));
   if (clockWithOffset.test(normalized) || (otherZone && (clockMatch || dates.length))) {
@@ -322,13 +340,14 @@ function parseDue(text, anchorIso) {
     // fields instead of applying the configured zone to the written date.
     return finish({ page: anchor, day: null, hour: null, minute: 0, period: null, zoneReview: true });
   }
-  if (!clockMatch && !ambiguousDay && beforeDate.test(normalized)) {
+  if (!clockMatch && !ambiguousDay && beforeDate.test(deadlineText)) {
     // A date introduced by "before" is a cutoff, not the day of delivery.
     // Choose both fields instead of setting the deadline at 23:59 on that date.
     return startDue(anchorIso);
   }
-  if (!clockMatch && boundaryWithoutClock.test(normalized)) {
-    // An end-of-work or noon cutoff is not the end of the calendar day.
+  if (!clockMatch && (labeledDelivery || boundaryWithoutClock.test(deadlineText))) {
+    // A meeting's time cannot fill an unspecified delivery hour. A
+    // workday or noon cutoff likewise is not the end of the calendar day.
     return finish({ ...dateDraft, hour: null, minute: 0, period: null });
   }
   // Inline corrections and slash choices change how we compare clocks,
@@ -346,7 +365,7 @@ function parseDue(text, anchorIso) {
     return finish({ ...dateDraft, hour: null, minute: 0, period: null });
   }
   const { clockText, hour, beforeHour, minute, conflictingMinutes, nightBoundary, period: writtenPeriod } =
-    readClock(normalized, clockMatch);
+    readClock(deadlineText, clockMatch);
   let period = writtenPeriod;
   if (!Number.isInteger(hour) || hour > 23 || minute > 59 || conflictingMinutes) {
     if (period || (clockText && (day || ambiguousDay))) return finish({ ...dateDraft, hour: null, minute: 0, period });

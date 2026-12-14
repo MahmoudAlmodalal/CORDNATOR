@@ -349,6 +349,36 @@ test('inline corrections and slashed exact alternatives ask for the hour without
   }
 });
 
+test('a separately labeled delivery date and clock do not inherit the meeting time', () => {
+  const anchor = '2026-12-14T13:00:00Z';
+  for (const input of [
+    'عندي اجتماع اليوم الساعة ١٥، موعد التسليم بكرا الساعة ١٧',
+    'عندي اجتماع بكرا الساعة ١٥، التسليم بكرا الساعة ١٧',
+    'التسليم بكرا الساعة ١٧؛ عنا لقاء الساعة ١٥',
+  ]) {
+    assert.equal(parseDue(input, anchor).dueAt, '2026-12-15T15:00:00.000Z', input);
+  }
+  const hourOnly = parseDue('عندي اجتماع بكرا الساعة ١٥، التسليم الساعة ١٧', anchor);
+  assert.equal(hourOnly.dueAt, null);
+  assert.equal(hourOnly.draft.day, null, 'do not inherit the meeting day');
+  assert.equal(hourOnly.draft.hour, 17);
+  const dayOnly = parseDue('عندي اجتماع اليوم الساعة ١٥، التسليم بكرا', anchor);
+  assert.equal(dayOnly.dueAt, null);
+  assert.equal(dayOnly.draft.day, '2026-12-15');
+  assert.equal(dayOnly.draft.hour, null, 'do not inherit the meeting hour or silently default');
+  assert.equal(enterDueTime(dayOnly.draft, '١٧:٣٠').dueAt, '2026-12-15T15:30:00.000Z');
+  const choices = parseDue('عندي اجتماع اليوم الساعة ١٥، التسليم بكرا الساعة ١٧ أو الساعة ١٨', anchor);
+  assert.equal(choices.dueAt, null);
+  assert.equal(choices.draft.day, '2026-12-15');
+  assert.equal(choices.draft.hour, null, 'keep competing clocks within the delivery clause');
+  const corrected = parseDue('التسليم بكرا الساعة ١٧؛ عندي اجتماع الساعة ١٥؛ قصدي الساعة ١٨', anchor);
+  assert.equal(corrected.dueAt, null);
+  assert.equal(corrected.draft.hour, null, 'a separate correction must not be discarded');
+  const otherZone = parseDue('عندي اجتماع اليوم الساعة ١٥، موعد التسليم بكرا الساعة ١٧ بتوقيت دبي', anchor);
+  assert.equal(otherZone.dueAt, null);
+  assert.equal(otherZone.draft.zoneReview, true);
+});
+
 test('a quarter to the hour uses the previous hour or date after the period is known', () => {
   const anchor = '2025-01-06T10:00:00Z';
   assert.equal(parseDue('بكرا الساعة ٥ إلّا ربع مساءً', anchor).dueAt, '2025-01-07T14:45:00.000Z');
