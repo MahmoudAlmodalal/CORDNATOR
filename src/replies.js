@@ -14,6 +14,27 @@ const excludedFromReview = (prefix = 'm.') => `${prefix}type='reply' AND ${prefi
 const confirmedLink = (reply, task) => `${reply}.type='reply' AND ${reply}.review='confirmed'
   AND ${reply}.task_id=${task}.id AND ${reply}.trainer_id=${task}.trainer_id`;
 
+const remainder = 'الباقي|المتبقي';
+const finalVersion = String.raw`النسخ[ةه]\s+النهائي[ةه]`;
+const deliverableEnd = String.raw`(?![\p{L}\p{M}\p{N}_])`;
+const nextDeliveryClause = new RegExp(String.raw`[.،,؛;!]+\s*|\s+(?=[وف]\s*(?:${remainder}|${finalVersion})${deliverableEnd})`, 'u');
+const remainderLead = new RegExp(String.raw`^[وف]?\s*(?:${remainder})\s+(.+)$`, 'u');
+const finalVersionLead = new RegExp(String.raw`^[وف]?\s*${finalVersion}\s+(.+)$`, 'u');
+const firstPart = /^(?:(?:الجزء|النصف)\s+الاول|اول\s+(?:صفح(?:ة|تان|تين)|[0-9٠-٩۰-۹]+\s+(?:صفحات|صفح[ةه])))(?:\s|$)/u;
+const draftVersion = /^(?:(?:ال)?مسود[ةه]|(?:ال)?نسخ[ةه]\s+(?:ال)?اولي[ةه])(?:\s|$)/u;
+const futureRemainder = /^(?:(?:بكرا|بكرة|غدا?|بعدين|لاحقا)(?:\s|$)|بعد\s+\S)/u;
+
+function unfinishedDelivery(delivery) {
+  // Require an adjacent subject that refers back to the same item. A
+  // standalone draft can be what was requested; a future unrelated file
+  // does not undo a completed report.
+  const [first = '', next = ''] = delivery.split(nextDeliveryClause, 2).map(clause => clause.trim());
+  const timing = (firstPart.test(first) ? remainderLead.exec(next)
+    : draftVersion.test(first) ? finalVersionLead.exec(next) : null)?.[1];
+  return !!timing && !completionReport.test(timing) &&
+    (futureRemainder.test(timing) || startsWithPlannedDelivery(timing) || startsWithInProgressDelivery(timing));
+}
+
 function replyOutcome(text) {
   const words = analysisText(text).replace(/[أإآ]/gu, 'ا');
   if (/(?:^|[^\p{L}])(?:ما|لم|لن|مش|مو|لا|لسه|لسا|لسى|لمّا|رفعتش)(?=$|[^\p{L}])/u.test(words)
@@ -23,10 +44,12 @@ function replyOutcome(text) {
   const completion = completionReport.exec(words);
   if (!completion) return 'followup';
   // Check the delivery clause, not a later comment about another file.
-  const detail = words.slice(completion.index + completion[0].length).split(/[.،,؛;!]/u, 1)[0].trim();
+  const delivery = words.slice(completion.index + completion[0].length).trim();
+  const detail = delivery.split(/[.،,؛;!]/u, 1)[0].trim();
   if (/^(?:فقط\s+)?جزءا?\s+من(?:\s|$)/u.test(detail)
       || /(?:^|[^\p{L}])جزئيا(?=$|[^\p{L}])/u.test(detail)
-      || /^(?:ال)?نسخ[ةه]\s+غير\s+(?:كامل|مكتمل)[ةه]?(?:\s|$)/u.test(detail)) return 'followup';
+      || /^(?:ال)?نسخ[ةه]\s+غير\s+(?:كامل|مكتمل)[ةه]?(?:\s|$)/u.test(detail)
+      || unfinishedDelivery(delivery)) return 'followup';
   return 'done';
 }
 

@@ -4,7 +4,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { classify } = require('../src/assignments');
 const { openDb, initSchema } = require('../src/db');
-const { candidates, prepareReply, confirmReply } = require('../src/replies');
+const { candidates, prepareReply, confirmReply, replyOutcome } = require('../src/replies');
 
 function fixture(t) {
   const db = openDb();
@@ -172,6 +172,32 @@ test('upload or delivery in progress is a follow-up, not a completed delivery', 
   assert.equal(candidates(db, 'a')[0].status, 'following');
   confirmReply(db, done.id, 1);
   assert.equal(candidates(db, 'a')[0].status, 'done');
+});
+
+test('a partial delivery is not complete when its own remainder or final version is still due', () => {
+  for (const text of [
+    'رفعت النصف الأول من التقرير، والباقي بكرا',
+    'رفعت أول صفحتين من التقرير والباقي بعد الاجتماع',
+    'تم رفع أول ٣ صفحات من التقرير، والمتبقي غدًا',
+    'رفعت مسودة التقرير، والنسخة النهائية بكرا',
+    'بعثت النسخة الأولية والنسخة النهائية رح أرفعها بكرا',
+  ]) {
+    assert.equal(classify(text), 'reply', text);
+    assert.equal(replyOutcome(text), 'followup', text);
+  }
+  for (const text of [
+    'رفعت التقرير كامل، وبكرا برفع العرض',
+    'تم رفع نسخة كاملة من التقرير',
+    'رفعت مسودة التقرير',
+    'رفعت مسودة التقرير، والنسخة النهائية للفيديو بكرا',
+    'رفعت مسودة التقرير، والنسخة النهائية رفعتها كمان',
+    'رفعت النصف الأول من التقرير والباقي رفعته من قبل',
+    'رفعت النصف الأول من التقرير، والباقي بعد الاجتماع رفعته',
+    'رفعت أول صفحتين من التقرير والباقي موجود على المجلد',
+  ]) {
+    assert.equal(classify(text), 'reply', text);
+    assert.equal(replyOutcome(text), 'done', text);
+  }
 });
 
 test('a reply forwarded later does not replace a more recent original reply', t => {

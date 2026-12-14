@@ -413,7 +413,9 @@ test('confirmed partial deliveries leave the task open and its reminder active',
   const due = task().due_at;
   assert.equal(due, '2026-12-15T14:00:00.000Z');
   const partial = ['رفعت جزءًا من التقرير', 'تم إرسال التقرير جزئيًا',
-    'أرسلت نسخة غير مكتملة من التقرير', 'بعثت فقط جزء من التقرير'];
+    'أرسلت نسخة غير مكتملة من التقرير', 'بعثت فقط جزء من التقرير',
+    'رفعت النصف الأول من التقرير، والباقي بكرا', 'رفعت أول صفحتين من التقرير والباقي بعد الاجتماع',
+    'رفعت مسودة التقرير، والنسخة النهائية بكرا'];
   for (const [index, text] of partial.entries()) {
     const id = index + 2;
     await forward(id, text, 42);
@@ -421,15 +423,17 @@ test('confirmed partial deliveries leave the task open and its reminder active',
       { type: 'reply', original_text: text, outcome: 'followup' });
     await press(999 + id, 'تأكيد الربط');
     assert.deepEqual({ ...task() }, { status: 'following', due_at: due });
+    assert.equal(db.prepare('SELECT last_reply_id FROM tasks WHERE id=1').get().last_reply_id, id);
   }
   const reminders = [];
   await sendReminders(db, new Date('2026-12-15T14:01:00Z'), async text => { reminders.push(text); });
   assert.equal(reminders.length, 1);
   assert.match(reminders[0], /تقرير الحضور/u);
 
-  await forward(6, 'سلّمت التقرير الكامل، والملف الثاني غير مكتمل', 42);
+  const finalId = partial.length + 2;
+  await forward(finalId, 'سلّمت التقرير الكامل، والملف الثاني غير مكتمل', 42);
   assert.equal(task().status, 'following');
-  await press(1005, 'تأكيد الربط');
+  await press(999 + finalId, 'تأكيد الربط');
   assert.deepEqual({ ...task() }, { status: 'done', due_at: due });
 });
 
