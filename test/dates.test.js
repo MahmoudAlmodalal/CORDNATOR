@@ -62,6 +62,24 @@ test('explicit calendar-day offsets are counted from the message’s Jerusalem d
   }
 });
 
+test('a date and time inside an external reference are not borrowed as the deadline', () => {
+  const anchor = '2026-12-14T10:00:00Z';
+  for (const text of [
+    'أرسل الملف بعد يومين من اجتماع ٢٠٢٦-١٢-١٥ الساعة ١٧',
+    'أرسل الملف بعد ٣ أيام من اجتماع ١٥/١٢/٢٠٢٦ الساعة ١٦',
+    'أرسل الملف بعد يومين عمل بعد اجتماع ٢٠٢٦-١٢-١٥ الساعة ١٧',
+  ]) {
+    const parsed = parseDue(text, anchor);
+    assert.equal(parsed.dueAt, null, text);
+    assert.equal(parsed.draft?.day, null, text);
+    assert.equal(parsed.draft?.hour, null, text);
+    assert.equal(parsed.draft?.calendarChoices, undefined, text);
+    assert.equal(enterDueDate(parsed.draft, '٢٠٢٦-١٢-١٧ ١٧:٠٠').dueAt, '2026-12-17T15:00:00.000Z');
+  }
+  assert.equal(parseDue('أرسل الملف بعد يومين من الآن الساعة ١٧', anchor).dueAt, '2026-12-16T15:00:00.000Z');
+  assert.equal(parseDue('أرسل الملف يوم ٢٠٢٦-١٢-١٥ الساعة ١٧', anchor).dueAt, '2026-12-15T15:00:00.000Z');
+});
+
 test('explicit Arabic dates and times resolve in the Jerusalem zone', () => {
   const anchor = '2025-03-27T08:00:00Z';
   assert.equal(parseDue('يوم الجمعة الساعة ١٧:٣٠', anchor).dueAt, '2025-03-28T14:30:00.000Z');

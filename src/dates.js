@@ -127,6 +127,14 @@ function clockPeriod(text, match, hour) {
   return { period: before && after && before !== after ? null : after ?? before };
 }
 
+function needsOffsetAnchor(text) {
+  const offset = calendarOffset.exec(text);
+  if (!offset) return false;
+  const tail = text.slice(offset.index + offset[0].length);
+  return /^\s*(?:[,،]\s*)?(?:من|عمل|دوام|شغل)(?![\p{L}\p{M}\p{N}_])/u.test(tail)
+    && !calendarOffsetTail.test(tail);
+}
+
 function calendarCandidates(text, anchor) {
   const explicit = [
     ...[...text.matchAll(/\b(\d{4})-(\d{1,2})-(\d{1,2})\b/gu)].map(([, year, month, day]) => [year, month, day]),
@@ -265,7 +273,10 @@ function parseDue(text, anchorIso) {
   const anchor = jerusalem.format(anchorTime).slice(0, 10);
   const normalized = normalize(text);
   const clauses = normalized.split(/(?<![\p{L}\p{M}\p{N}_])او(?![\p{L}\p{M}\p{N}_])/u);
-  const candidates = clauses.map(clause => calendarCandidates(clause, anchor));
+  // A date or time attached to a duration's reference may be the start of
+  // the duration, not the deadline (e.g. "two days after a dated meeting").
+  const missingAnchor = clauses.map(needsOffsetAnchor);
+  const candidates = clauses.map((clause, i) => missingAnchor[i] ? [null] : calendarCandidates(clause, anchor));
   const dates = candidates.flat();
   const alternatives = [...new Set(dates.filter(Boolean))].sort();
   const ambiguousDay = alternatives.length > 1 || (alternatives.length > 0 && dates.includes(null));
@@ -279,7 +290,7 @@ function parseDue(text, anchorIso) {
     return match ? [readClock(clause, match)] : [];
   }) : [];
   const ambiguousClock = new Set(clauseClocks.map(clockKey)).size > 1;
-  if (ambiguousClock || (ambiguousDay && (!clockMatch || clauseClocks.length > 1
+  if (missingAnchor.includes(true) || ambiguousClock || (ambiguousDay && (!clockMatch || clauseClocks.length > 1
       || candidates.some(days => new Set(days).size > 1)))) {
     // Keep a known day without taking one of its competing clocks. For
     // competing dates, don't borrow a clock from the unchosen date either.
