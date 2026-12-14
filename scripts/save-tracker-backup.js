@@ -6,11 +6,11 @@ const { dirname, join, resolve } = require('node:path');
 
 class BackupError extends Error {}
 
-function run(command, args, failure, options = {}) {
+function run(command, args, failure, { trim = true, ...options } = {}) {
   const result = spawnSync(command, args, { encoding: 'utf8', maxBuffer: 4 * 1024 * 1024,
     stdio: ['ignore', 'pipe', 'ignore'], ...options });
   if (result.status !== 0) throw new BackupError(failure);
-  return result.stdout?.trim();
+  return trim ? result.stdout?.trim() : result.stdout;
 }
 
 function stoppedState(container) {
@@ -20,11 +20,39 @@ function stoppedState(container) {
   return state;
 }
 
-function saveBackup(args) {
-  if (args.length !== 1 || !args[0].endsWith('.tar.gz')) {
-    throw new BackupError('Usage: node scripts/save-tracker-backup.js <new-backup.tar.gz>');
+function checkArchive(staged, allowNoTracker) {
+  const env = { PATH: process.env.PATH, LC_ALL: 'C' };
+  const unavailable = 'The backup archive is unreadable; no new backup was saved.';
+  run('gzip', ['-t', '--', staged], 'The compressed backup is unreadable; no new backup was saved.', { env });
+  const base = ['--force-local', '--gzip', '--file', staged, '--quoting-style=escape'];
+  const listed = run('tar', [...base, '--list'], unavailable, { env, trim: false }).split('\n');
+  const atRoot = name => listed.filter(member => member === name || member === './' + name);
+  const n8n = atRoot('database.sqlite');
+  const tracker = atRoot('trainer-tracking.sqlite');
+  const journal = atRoot('trainer-tracking.sqlite-wal');
+  if (!n8n.length) throw new BackupError('The backup archive is missing the n8n database; no new backup was saved.');
+  if (n8n.length > 1 || tracker.length > 1 || journal.length > 1) {
+    throw new BackupError('The backup archive has duplicate database entries; no new backup was saved.');
   }
-  const output = resolve(args[0]);
+  if (!tracker.length && (!allowNoTracker || journal.length)) {
+    throw new BackupError('The backup archive is missing the tracker database; no new backup was saved.');
+  }
+  const members = [...n8n, ...tracker, ...journal];
+  const details = run('tar', [...base, '--list', '--verbose', '--no-recursion', '--no-wildcards', '--anchored',
+    '--', ...members], unavailable, { env }).split('\n');
+  if (details.length !== members.length || details.some(line => !line.startsWith('-'))) {
+    throw new BackupError('The backup database entries must be regular files; no new backup was saved.');
+  }
+  return tracker.length === 1;
+}
+
+function saveBackup(args) {
+  const allowNoTracker = args[0] === '--allow-no-tracker';
+  const filenames = allowNoTracker ? args.slice(1) : args;
+  if (filenames.length !== 1 || filenames[0].startsWith('--') || !filenames[0].endsWith('.tar.gz')) {
+    throw new BackupError('Usage: node scripts/save-tracker-backup.js [--allow-no-tracker] <new-backup.tar.gz>');
+  }
+  const output = resolve(filenames[0]);
   if (lstatSync(output, { throwIfNoEntry: false })) throw new BackupError('Choose a new backup filename; it already exists.');
 
   const container = run('docker', ['compose', 'ps', '--all', '--quiet', 'n8n'], 'Cannot find the n8n Compose service.');
@@ -53,20 +81,19 @@ function saveBackup(args) {
     if (stoppedState(container) !== state) {
       throw new BackupError('n8n changed state during the backup; no new backup was saved.');
     }
-    run('gzip', ['-t', '--', staged], 'The compressed backup is unreadable; no new backup was saved.');
-    const entries = run('tar', ['-tzf', staged], 'The backup archive is unreadable; no new backup was saved.');
-    if (!entries?.split(/\r?\n/u).some(entry => entry === './database.sqlite' || entry === 'database.sqlite')) {
-      throw new BackupError('The backup archive is missing the n8n database; no new backup was saved.');
-    }
+    const hasTracker = checkArchive(staged, allowNoTracker);
     try { linkSync(staged, output); } catch (error) {
       if (error.code === 'EEXIST') throw new BackupError('Choose a new backup filename; it already exists.');
       throw error;
     }
+    return hasTracker;
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }
 
 try {
-  saveBackup(process.argv.slice(2));
+  if (!saveBackup(process.argv.slice(2))) {
+    console.warn('This n8n-only backup does not contain the CORDNATOR tracker or assignment history.');
+  }
   console.log('Saved a new n8n backup archive.');
 } catch (error) {
   console.error(error instanceof BackupError ? error.message : 'Could not save a new n8n backup archive.');

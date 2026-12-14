@@ -7,18 +7,24 @@ const { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, wri
 const { tmpdir } = require('node:os');
 const { delimiter, dirname, join, resolve } = require('node:path');
 
+const gnuTar = spawnSync('tar', ['--version'], { encoding: 'utf8' }).stdout?.includes('GNU tar');
+
 test('n8n backup never clobbers a prior archive or exposes a partial one',
-  { skip: process.platform === 'win32' ? 'Docker Compose server backup uses Linux tools' : false }, t => {
+  { skip: !gnuTar && 'Docker Compose server backup requires GNU tar' }, t => {
     const dir = mkdtempSync(join(tmpdir(), 'trainer-save-n8n-test-'));
     t.after(() => rmSync(dir, { recursive: true }));
     const payload = join(dir, 'payload');
     mkdirSync(payload);
     writeFileSync(join(payload, 'database.sqlite'), 'synthetic private test database');
+    writeFileSync(join(payload, 'trainer-tracking.sqlite'), 'synthetic private tracker database');
     writeFileSync(join(payload, 'other'), 'synthetic only');
     const good = join(dir, 'good.fixture');
     const missingDb = join(dir, 'missing.fixture');
-    for (const [file, member] of [[good, '.'], [missingDb, 'other']]) {
-      const tar = spawnSync('tar', ['-C', payload, '-czf', file, member]);
+    const n8nOnly = join(dir, 'n8n-only.fixture');
+    const duplicate = join(dir, 'duplicate.fixture');
+    for (const [file, members] of [[good, ['.']], [missingDb, ['other']], [n8nOnly, ['database.sqlite']],
+      [duplicate, ['database.sqlite', 'trainer-tracking.sqlite', './trainer-tracking.sqlite']]]) {
+      const tar = spawnSync('tar', ['-C', payload, '-czf', file, ...members]);
       assert.equal(tar.status, 0);
     }
 
@@ -50,17 +56,19 @@ test('n8n backup never clobbers a prior archive or exposes a partial one',
       "  if (mode === 'partial' || mode === 'corrupt') {",
       "    fs.writeSync(1, fs.readFileSync(process.env.GOOD).subarray(0, 12));",
       "    if (mode === 'partial') process.exitCode = 9;",
-      "  } else fs.writeSync(1, fs.readFileSync(mode === 'missing-db' ? process.env.MISSING : process.env.GOOD));",
+      "  } else fs.writeSync(1, fs.readFileSync({ 'missing-db': process.env.MISSING, 'n8n-only': process.env.ONLY,",
+      "    duplicate: process.env.DUPLICATE }[mode] ?? process.env.GOOD));",
       "} else process.exit(97);",
     ].join('\n'), { mode: 0o700 });
 
     const script = resolve(__dirname, '../scripts/save-tracker-backup.js');
-    const check = (mode, output) => {
+    const check = (mode, output, flags = []) => {
       writeFileSync(log, '');
-      const result = spawnSync(process.execPath, [script, output], {
+      const result = spawnSync(process.execPath, [script, ...flags, output], {
         cwd: dir, encoding: 'utf8', timeout: 15_000,
         env: { PATH: dir + delimiter + dirname(process.execPath) + delimiter + '/usr/bin',
-          HOME: dir, MODE: mode, OUT: output, GOOD: good, MISSING: missingDb, CALLS: log },
+          HOME: dir, MODE: mode, OUT: output, GOOD: good, MISSING: missingDb, CALLS: log, ONLY: n8nOnly,
+          DUPLICATE: duplicate, TAR_OPTIONS: '--invalid-option-deliberate-fixture' },
       });
       assert.ok(!result.error);
       assert.doesNotMatch(result.stdout + result.stderr, /synthetic|private Docker/u);
@@ -81,6 +89,7 @@ test('n8n backup never clobbers a prior archive or exposes a partial one',
     for (const [mode, message] of [
       ['running', /Stop n8n/u], ['restarted', /changed state/u], ['partial', /Could not archive/u],
       ['corrupt', /compressed backup is unreadable/u], ['missing-db', /missing the n8n database/u],
+      ['n8n-only', /missing the tracker database/u], ['duplicate', /duplicate database entries/u],
     ]) {
       const result = check(mode, archive);
       assert.equal(result.status, 1);
@@ -91,5 +100,15 @@ test('n8n backup never clobbers a prior archive or exposes a partial one',
     }
     assert.equal(check('race', archive).status, 1);
     assert.equal(readFileSync(archive, 'utf8'), 'second writer');
+    assert.deepEqual(readFileSync(saved), bytes);
+
+    const intentional = join(dir, 'initial-n8n-only.tar.gz');
+    const allowed = check('n8n-only', intentional, ['--allow-no-tracker']);
+    assert.equal(allowed.status, 0, allowed.stderr);
+    assert.match(allowed.stderr, /does not contain the CORDNATOR tracker or assignment history/u);
+    assert.deepEqual(readFileSync(intentional), readFileSync(n8nOnly));
+    const disallowed = check('duplicate', join(dir, 'duplicate.tar.gz'), ['--allow-no-tracker']);
+    assert.equal(disallowed.status, 1);
+    assert.match(disallowed.stderr, /duplicate database entries/u);
     assert.deepEqual(readFileSync(saved), bytes);
   });

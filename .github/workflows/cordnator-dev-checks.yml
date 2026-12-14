@@ -177,7 +177,7 @@ jobs:
             printf '%s\n' "$output"
             output="$(docker run --rm -i "${restored[@]}" --entrypoint node "$image" \
               --input-type=commonjs - --check-disposable-restore inactive < scripts/check-tracker-import.js)"
-            [[ "$output" == 'The restored n8n workflows are inactive after offline unpublish.' ]]
+            [[ "$output" == $'The restored n8n workflows are inactive after offline unpublish.\nThe restored tracker kept the synthetic assignment and original request.' ]]
             printf '%s\n' "$output"
           }
 

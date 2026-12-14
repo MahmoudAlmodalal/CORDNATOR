@@ -67,6 +67,32 @@ function cli(...args) {
 }
 
 const restoreProbeId = 'cordnatorRestore';
+const restoredTrackerPath = '/home/node/.n8n/trainer-tracking.sqlite';
+const fixtureTitle = 'Disposable restore assignment';
+
+function seedTrackingFixture() {
+  const { openDb } = require('/opt/trainer-tracking/src/db');
+  const db = openDb(restoredTrackerPath);
+  try {
+    db.exec("INSERT INTO trainers (id,name) VALUES ('restore-demo','Synthetic trainer')");
+    db.prepare("INSERT INTO messages (id,message_key,original_text,received_at,trainer_id,type,review,task_id) " +
+      "VALUES (41,'restore:41',?,'2026-01-01T10:00:00Z','restore-demo','request','recorded',41)").run(fixtureTitle);
+    db.prepare("INSERT INTO tasks (id,trainer_id,title) VALUES (41,'restore-demo',?)").run(fixtureTitle);
+  } finally { db.close(); }
+}
+
+function checkRestoredTrackingFixture() {
+  const { DatabaseSync } = require('node:sqlite');
+  const db = new DatabaseSync(restoredTrackerPath, { readOnly: true });
+  try {
+    const record = db.prepare("SELECT task.title, task.status, request.review FROM tasks AS task " +
+      "JOIN messages AS request ON request.task_id=task.id AND request.id=task.id AND request.trainer_id=task.trainer_id " +
+      "WHERE task.id=41 AND request.type='request'").get();
+    assert.deepEqual(record && [record.title, record.status, record.review], [fixtureTitle, 'waiting', 'recorded'],
+      'the restored tracker must retain the synthetic assignment and its original request');
+  } finally { db.close(); }
+  console.log('The restored tracker kept the synthetic assignment and original request.');
+}
 
 function addRestoreProbe(dir) {
   // This workflow cannot contact a provider even if the server loaded it.
@@ -109,6 +135,7 @@ function checkRestoredState(state) {
       assert.equal(probe.active, false, 'the restored probe is still active after unpublishing');
       assert.equal(probe.activeVersionId, null, 'the restored probe still has a published version');
       console.log('The restored n8n workflows are inactive after offline unpublish.');
+      checkRestoredTrackingFixture();
     }
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -144,6 +171,7 @@ async function smoke(input, publicOrigin) {
     checkInactiveTracker(workflows[0]);
     console.log('n8n imported and exported the inactive tracker workflow with both operations and no credentials.');
     addRestoreProbe(dir);
+    seedTrackingFixture();
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
