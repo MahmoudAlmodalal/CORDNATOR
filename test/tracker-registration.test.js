@@ -109,3 +109,13 @@ test('workflow preflight preserves the one-minute timer and Telegram button call
   const duplicateTimer = change('scheduleTrigger', params => params.rule.interval.push({ field: 'minutes', minutesInterval: 1 }));
   assert.throws(() => checkInactiveTracker(duplicateTimer), /one-minute timer/u);
 });
+
+test('the n8n public address probe rejects an internal port or incorrect webhook endpoint', () => {
+  const { checkPublicUrls } = require('../scripts/check-tracker-import');
+  const origin = 'https://n8n-smoke.example.test';
+  const correct = { urlBaseEditor: origin, urlBaseWebhook: origin + '/', endpointWebhook: 'webhook' };
+  assert.doesNotThrow(() => checkPublicUrls(correct, origin));
+  assert.throws(() => checkPublicUrls({ ...correct, urlBaseWebhook: origin + ':5678/' }, origin), /webhook base URL/u);
+  assert.throws(() => checkPublicUrls({ ...correct, urlBaseEditor: origin.replace('https:', 'http:') }, origin), /editor URL/u);
+  assert.throws(() => checkPublicUrls({ ...correct, endpointWebhook: 'webhook-test' }, origin), /production webhook endpoint/u);
+});

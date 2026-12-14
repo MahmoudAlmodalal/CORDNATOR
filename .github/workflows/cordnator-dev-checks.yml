@@ -65,7 +65,7 @@ jobs:
           # If the prior push is outside the shallow checkout, run the check.
           if [[ "$PREVIOUS_COMMIT" =~ ^[0-9a-f]{40}$ ]] &&
               git cat-file -e "$PREVIOUS_COMMIT^{commit}" 2>/dev/null &&
-              git diff --quiet "$PREVIOUS_COMMIT" HEAD -- Dockerfile .dockerignore package.json package-lock.json \
+              git diff --quiet "$PREVIOUS_COMMIT" HEAD -- Dockerfile .dockerignore package.json package-lock.json compose.yaml Caddyfile \
                 src nodes workflows/trainer-tracking.json scripts/check-tracker-registration.js \
                 scripts/check-tracker-import.js .github/workflows/cordnator-dev-checks.yml; then
             echo 'run=false' >> "$GITHUB_OUTPUT"
@@ -78,6 +78,16 @@ jobs:
         run: |
           set -euo pipefail
           image="cordnator-n8n-smoke:${GITHUB_SHA:0:12}"
+          domain='n8n-smoke.example.test'
+          origin="https://$domain"
+          compose="$(BOT_DOMAIN="$domain" COORDINATOR_TELEGRAM_ID=7 COORDINATOR_CHAT_ID=7 \
+            docker compose --env-file /dev/null -f compose.yaml config --format json)"
+          webhook="$(jq -er '.services.n8n.environment.N8N_WEBHOOK_URL' <<<"$compose")"
+          editor="$(jq -er '.services.n8n.environment.N8N_EDITOR_BASE_URL' <<<"$compose")"
+          protocol="$(jq -er '.services.n8n.environment.N8N_PROTOCOL' <<<"$compose")"
+          host="$(jq -er '.services.n8n.environment.N8N_HOST' <<<"$compose")"
+          hops="$(jq -er '.services.n8n.environment.N8N_PROXY_HOPS' <<<"$compose")"
+          [[ "$webhook" == "$origin/" && "$editor" == "$origin" && "$protocol" == https && "$host" == "$domain" && "$hops" == 1 ]]
           container=
           cleanup() {
             if [[ -n "$container" ]]; then docker rm -fv "$container" >/dev/null || true; fi
@@ -92,6 +102,8 @@ jobs:
             container="$(docker run --detach --network none \
               -e N8N_LISTEN_ADDRESS=127.0.0.1 -e N8N_DIAGNOSTICS_ENABLED=false \
               -e N8N_VERSION_NOTIFICATIONS_ENABLED=false -e N8N_TEMPLATES_ENABLED=false \
+              -e N8N_SECURE_COOKIE=false -e "N8N_HOST=$host" -e "N8N_PROTOCOL=$protocol" \
+              -e "N8N_WEBHOOK_URL=$webhook" -e "N8N_EDITOR_BASE_URL=$editor" -e "N8N_PROXY_HOPS=$hops" \
               "$@" "$image")"
             local attempt output expected
             if [[ "$mode" == present ]]; then
@@ -111,10 +123,11 @@ jobs:
                 printf '%s\n' "$output"
                 if [[ "$mode" == present ]]; then
                   docker cp workflows/trainer-tracking.json "$container:/tmp/cordnator-workflow.json"
-                  output="$(docker exec -i "$container" node --input-type=commonjs - --disposable /tmp/cordnator-workflow.json \
+                  output="$(docker exec -i "$container" node --input-type=commonjs - --disposable /tmp/cordnator-workflow.json "$origin" \
                     < scripts/check-tracker-import.js)"
-                  if [[ "$output" != 'n8n imported and exported the inactive tracker workflow with both operations and no credentials.' ]]; then
-                    echo "n8n workflow import probe returned no valid result" >&2
+                  expected=$'n8n reports the expected public HTTPS editor and webhook URLs.\nn8n imported and exported the inactive tracker workflow with both operations and no credentials.'
+                  if [[ "$output" != "$expected" ]]; then
+                    echo "n8n URL or workflow import probe returned no valid result" >&2
                     return 1
                   fi
                   printf '%s\n' "$output"

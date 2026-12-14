@@ -54,13 +54,19 @@ function checkInactiveTracker(workflow) {
   }
 }
 
+function checkPublicUrls(settings, publicOrigin) {
+  assert.equal(settings?.urlBaseEditor, publicOrigin, 'n8n editor URL does not match the public origin');
+  assert.equal(settings?.urlBaseWebhook, publicOrigin + '/', 'n8n webhook base URL does not match the public origin');
+  assert.equal(settings?.endpointWebhook, 'webhook', 'n8n production webhook endpoint changed');
+}
+
 function cli(...args) {
   const result = spawnSync('n8n', args, { encoding: 'utf8', timeout: 45_000 });
   assert.equal(result.status, 0, `n8n ${args[0]} did not complete successfully`);
   return result.stdout;
 }
 
-async function smoke(input) {
+async function smoke(input, publicOrigin) {
   checkInactiveTracker(JSON.parse(readFileSync(input, 'utf8')));
   // The workflow import command needs an owner/project. Create a throwaway
   // local owner only in the disposable, network-disabled CI container.
@@ -71,6 +77,14 @@ async function smoke(input) {
     signal: AbortSignal.timeout(15_000),
   });
   assert.ok(owner.ok, `disposable n8n owner setup failed (HTTP ${owner.status})`);
+  const cookie = owner.headers.getSetCookie().map(value => value.split(';', 1)[0]).find(value => value.startsWith('n8n-auth='));
+  assert.ok(cookie, 'disposable n8n did not issue an owner session');
+  const settings = await fetch('http://127.0.0.1:5678/rest/settings', {
+    headers: { Cookie: cookie }, signal: AbortSignal.timeout(10_000),
+  });
+  assert.ok(settings.ok, `disposable n8n settings request failed (HTTP ${settings.status})`);
+  checkPublicUrls((await settings.json()).data, publicOrigin);
+  console.log('n8n reports the expected public HTTPS editor and webhook URLs.');
   const dir = mkdtempSync(join(tmpdir(), 'tracker-import-'));
   try {
     const exported = join(dir, 'exported.json');
@@ -86,14 +100,15 @@ async function smoke(input) {
 }
 
 async function main() {
-  const [mode, file] = process.argv.slice(2);
+  const [mode, file, publicOrigin] = process.argv.slice(2);
   if (mode === '--check-only') {
     checkInactiveTracker(JSON.parse(readFileSync(file, 'utf8')));
     console.log('Inactive tracker workflow passed the local preflight.');
     return;
   }
   assert.equal(mode, '--disposable', 'import probe is only for a disposable n8n container');
-  await smoke(file);
+  assert.equal(publicOrigin, 'https://n8n-smoke.example.test', 'expected the isolated test origin');
+  await smoke(file, publicOrigin);
 }
 
 if (require.main === module || process.argv[1] === '-') {
@@ -103,4 +118,4 @@ if (require.main === module || process.argv[1] === '-') {
   });
 }
 
-module.exports = { checkInactiveTracker };
+module.exports = { checkInactiveTracker, checkPublicUrls };
