@@ -286,7 +286,10 @@ test('/sync shows an incomplete daily summary without sending or exposing its pa
   assert.doesNotMatch(reports[1], /ملخّص اليوم/u);
 });
 
-test('a Telegram rejection is retryable but a lost daily summary confirmation is not replayed', async t => {
+for (const { failure, status, error } of [
+  { failure: 'lost connection', status: null, error: /Telegram sendMessage: connection failed/u },
+  { failure: 'gateway error', status: 502, error: /Telegram sendMessage: HTTP 502/u },
+]) test(`a Telegram rejection is retryable but a daily summary is not replayed after a ${failure}`, async t => {
   const dir = mkdtempSync(join(tmpdir(), 'trainer-summary-confirmation-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const filename = join(dir, 'tracker.sqlite');
@@ -301,7 +304,10 @@ test('a Telegram rejection is retryable but a lost daily summary confirmation is
     assert.match(url, /\/sendMessage$/u);
     attempts.push(body.text);
     if (attempts.length === 2) return { statusCode: 429, body: { ok: false, parameters: { retry_after: 90 } } };
-    if (attempts.length === 3) throw new Error('synthetic private request details');
+    if (attempts.length === 3) {
+      if (status != null) return { statusCode: status, body: null };
+      throw new Error('synthetic private request details');
+    }
     return { statusCode: 200, body: { ok: true, result: { message_id: 100 + attempts.length, chat: { id: 7 } } } };
   } } }, { accessToken: 'synthetic' }, '7');
   const options = { filename, trainers: [], clock: () => wall, config: { chatId: 7, coordinatorId: 7 }, api };
@@ -314,7 +320,7 @@ test('a Telegram rejection is retryable but a lost daily summary confirmation is
   await run(options);
   assert.equal(attempts.length, 2);
   wall++;
-  await assert.rejects(run(options), /Telegram sendMessage: connection failed/u);
+  await assert.rejects(run(options), error);
   assert.deepEqual(attempts, [pages[0], pages[1], pages[1]]);
   wall += 60_000;
   await run(options);

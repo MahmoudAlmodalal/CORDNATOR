@@ -255,7 +255,10 @@ function workerTracker(t, env = {}) {
   return { db, call, tracker };
 }
 
-test('Worker does not repeat a daily summary page after an incomplete Telegram receipt', async t => {
+for (const { failure, status, error } of [
+  { failure: 'an incomplete Telegram receipt', status: null, error: /missing or invalid message ID/u },
+  { failure: 'a Telegram server error', status: 503, error: /Telegram sendMessage: HTTP 503/u },
+]) test(`Worker does not repeat a daily summary page after ${failure}`, async t => {
   const { db, call } = workerTracker(t);
   const date = '2026-12-13';
   let wall = Date.parse(date + 'T15:00:00Z');
@@ -269,10 +272,11 @@ test('Worker does not repeat a daily summary page after an incomplete Telegram r
     assert.match(url.pathname, /\/sendMessage$/u);
     const { text } = JSON.parse(options.body);
     attempts.push(text);
+    if (status != null && text === pages[1]) return new Response(null, { status });
     return Response.json({ ok: true, result: text === pages[1] ? { chat: { id: 1 } }
       : { chat: { id: 1 }, message_id: 101 } });
   };
-  await assert.rejects(call('/tick', { scheduledTime: wall }), /missing or invalid message ID/u);
+  await assert.rejects(call('/tick', { scheduledTime: wall }), error);
   assert.deepEqual(JSON.parse(db.prepare("SELECT value FROM settings WHERE key='daily_summary'").get().value),
     { date, unconfirmed: true, confirmed: 1, total: 2 });
   wall += 60_000;

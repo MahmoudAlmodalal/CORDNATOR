@@ -9,7 +9,7 @@ const { awaitingReview, excludedFromReview } = require('./replies');
 const { awaitingIntake } = require('./archive');
 const { awaitingCorrection, readCorrectionDraft } = require('./corrections');
 const { telegramRetryAt } = require('./telegram-delivery');
-const { TelegramSendUnconfirmedError } = require('./provider-errors');
+const { ProviderRequestError, TelegramSendUnconfirmedError } = require('./provider-errors');
 const timeZone = 'Asia/Jerusalem';
 const localClock = new Intl.DateTimeFormat('en-CA', {
   timeZone, year: 'numeric', month: '2-digit', day: '2-digit',
@@ -208,9 +208,11 @@ async function sendSummary(db, now, send, clock = () => now.getTime()) {
     try {
       await send(page);
     } catch (error) {
-      // A rejected send (such as a rate limit) can still resume this snapshot.
-      // A lost acknowledgement leaves only the marker and its confirmed count.
-      if (!(error instanceof TelegramSendUnconfirmedError)) save.run(JSON.stringify(progress));
+      // A gateway error does not prove that Telegram rejected the send. A rate
+      // limit or local credential error can still resume the original snapshot.
+      const uncertain = error instanceof TelegramSendUnconfirmedError ||
+        (error instanceof ProviderRequestError && error.status != null && error.status >= 500);
+      if (!uncertain) save.run(JSON.stringify(progress));
       throw error;
     }
   }, state => save.run(JSON.stringify(state ?? { date })), sameDay);
