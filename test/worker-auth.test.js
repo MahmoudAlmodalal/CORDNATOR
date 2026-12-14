@@ -747,7 +747,7 @@ for (const [kind, directory] of [
 ]) test(`Worker diagnoses ${kind} and keeps stored cards available without replacing the directory`, async t => {
   const wall = Date.parse('2026-12-13T12:00:00Z');
   t.mock.method(Date, 'now', () => wall);
-  const { db, call } = workerTracker(t, { TRAINERS_JSON: directory,
+  const { db, call, tracker } = workerTracker(t, { TRAINERS_JSON: directory,
     MS_CLIENT_ID: 'fixture', MS_CLIENT_SECRET: 'fixture', MS_REFRESH_TOKEN: 'fixture' });
   db.exec(`
     INSERT INTO trainers(id,name,alias,telegram_id) VALUES ('saved','اسم محفوظ خاص','مدرب','22');
@@ -756,11 +756,15 @@ for (const [kind, directory] of [
       VALUES (11,'fixture:11','رسالة محفوظة','2026-12-13T10:00:00Z','saved','request','recorded',11,101);
   `);
   markDirty(db);
-  const sent = [], edits = [];
+  const sent = [], edits = [], answers = [];
   fixtureFetch = async (address, options) => {
     const url = new URL(address);
     assert.equal(url.hostname, 'api.telegram.org', 'a bad directory must not trigger a provider upload');
     const body = JSON.parse(options.body);
+    if (url.pathname.endsWith('/answerCallbackQuery')) {
+      answers.push(body);
+      return Response.json({ ok: true, result: true });
+    }
     assert.equal(body.chat_id, '1');
     if (url.pathname.endsWith('/editMessageText')) {
       edits.push(body);
@@ -807,6 +811,28 @@ for (const [kind, directory] of [
   assert.equal(db.prepare('SELECT count(*) AS total FROM messages').get().total, 1);
   assert.deepEqual(db.prepare('SELECT id,active,telegram_id FROM trainers').all().map(row => ({ ...row })),
     [{ id: 'saved', active: 1, telegram_id: '22' }]);
+  assert.equal(db.prepare("SELECT value FROM settings WHERE key='export_pending'").get().value, '1');
+  const task = () => ({ ...db.prepare('SELECT due_draft,due_at,status FROM tasks WHERE id=11').get() });
+  const card = () => ({ ...db.prepare('SELECT card_id,revision,pending_view FROM messages WHERE id=11').get() });
+  const original = { task: task(), card: card() };
+  const tap = (actor = 1) => call('/update', { callback_query: { id: 'held', data: `11:${original.card.revision}:startDue:0`,
+    from: { id: actor }, message: { message_id: 101, chat: { id: 1, type: 'private' } },
+  } });
+  assert.deepEqual(await (await tap(2)).json(), { ok: true, ignored: true });
+  assert.deepEqual(answers, []);
+  const sentCount = sent.length;
+  assert.deepEqual(await (await tap()).json(), { ok: true });
+  tracker.env.TRAINERS_JSON = JSON.stringify([{ id: 'saved', name: 'اسم محفوظ خاص', alias: 'مدرب', telegram_id: '22' }]);
+  assert.deepEqual(await (await tap()).json(), { ok: true });
+  assert.equal(answers.length, 2);
+  for (const answer of answers) {
+    assert.equal(answer.callback_query_id, 'held');
+    assert.match(answer.text, /ما انحفظ اختيارك.*دليل المدرّبين.*\/sync/u);
+    assert.doesNotMatch(answer.text, /synthetic-private-trainer|اسم محفوظ خاص/u);
+  }
+  assert.deepEqual({ task: task(), card: card() }, original);
+  assert.deepEqual(edits.map(edit => edit.message_id), [101]);
+  assert.equal(sent.length, sentCount);
   assert.equal(db.prepare("SELECT value FROM settings WHERE key='export_pending'").get().value, '1');
 });
 

@@ -13,6 +13,7 @@ const { unconfirmedCardCommand } = require('./summary');
 
 const staleCardTap = Symbol('staleCardTap');
 const useLatestCard = 'ما انحفظ اختيارك. افتح أحدث بطاقة وحاول من جديد.';
+const directoryHeldTap = 'ما انحفظ اختيارك بسبب دليل المدرّبين. راجع /sync واضغط من جديد بعد ما ينصلح.';
 
 const byId = (db, id) => db.prepare(`SELECT *, ${sqlCalendarInstant('original_at')} AS original_instant
   FROM messages WHERE id=?`).get(id);
@@ -332,6 +333,18 @@ function cardLookupInput(message) {
   return { kind, id: Number(normalized.match(/^\/(?:task|review|intake|correction|card)\s+#?(\d+)$/u)?.[1]) };
 }
 
+async function acknowledgeDirectoryHeldTap(db, update, config, api, { record = false } = {}) {
+  const query = update?.callback_query;
+  if (typeof query?.id !== 'string' || !query.id || !authorized(update, config)) return false;
+  const key = `directory_held_card_tap:${query.id}`;
+  // Record that this exact tap did not apply before waiting on Telegram.
+  // If its response is lost, a replay after directory repair is still read-only.
+  if (record) db.prepare("INSERT OR IGNORE INTO settings(key,value) VALUES(?,'1')").run(key);
+  else if (!db.prepare('SELECT 1 FROM settings WHERE key=?').get(key)) return false;
+  await api.answer(query.id, directoryHeldTap);
+  return true;
+}
+
 async function handleUpdate(db, update, config, api, now = new Date()) {
   if (!authorized(update, config)) return false;
   const input = cardLookupInput(update.message);
@@ -354,4 +367,4 @@ async function handleUpdate(db, update, config, api, now = new Date()) {
   return notice ? staleCardTap : true;
 }
 
-module.exports = { handleUpdate, deliverCard, cardLookupInput, staleCardTap };
+module.exports = { handleUpdate, deliverCard, cardLookupInput, staleCardTap, acknowledgeDirectoryHeldTap };

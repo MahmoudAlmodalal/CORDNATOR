@@ -255,6 +255,77 @@ test('an unreadable trainer file still allows private status without altering st
   } finally { restored.close(); }
 });
 
+test('n8n rejects a card tap during a trainer directory failure and does not apply its replay after repair', async t => {
+  const { executeTracker } = require('../nodes/TrainerTracking.node');
+  const { openDb } = require('../src/db');
+  const dir = mkdtempSync(join(tmpdir(), 'trainer-held-card-tap-'));
+  t.after(() => rmSync(dir, { recursive: true }));
+  const filename = join(dir, 'tracker.sqlite');
+  const db = openDb(filename);
+  try {
+    db.exec(`INSERT INTO trainers(id,name) VALUES ('a','مدرب تجريبي');
+      INSERT INTO tasks(id,trainer_id,title,due_at) VALUES(1,'a','تكليف تجريبي','2026-01-16T13:00:00Z');
+      INSERT INTO messages(id,message_key,original_text,received_at,type,trainer_id,review,card_id,revision,task_id)
+      VALUES(1,'7:1','أرسل التقرير','2026-01-15T09:00:00Z','request','a','recorded',101,3,1);`);
+  } finally { db.close(); }
+  const saved = () => {
+    const state = openDb(filename);
+    try { return {
+      task: { ...state.prepare('SELECT due_at,due_draft,status FROM tasks WHERE id=1').get() },
+      card: { ...state.prepare('SELECT card_id,revision,pending_view FROM messages WHERE id=1').get() },
+    }; } finally { state.close(); }
+  };
+  const before = saved(), calls = [];
+  let broken = true, lost = false;
+  const settings = { filename, clock: () => Date.parse('2026-01-15T12:00:00Z'),
+    env: { COORDINATOR_CHAT_ID: '7', COORDINATOR_TELEGRAM_ID: '7' },
+    readTrainers() {
+      if (broken) throw new SyntaxError('sensitive directory fixture');
+      return [{ id: 'a', name: 'مدرب تجريبي' }];
+    },
+  };
+  const tap = (id, actor = 7, revision = 3) => executeTracker({
+    getNodeParameter: () => 'update',
+    getInputData: () => [{ json: { callback_query: { id, data: `1:${revision}:startDue:0`, from: { id: actor },
+      message: { message_id: 101, chat: { id: 7, type: 'private' } },
+    } } }],
+    async getCredentials() { return { accessToken: 'fixture' }; },
+    helpers: { async httpRequest({ url, body }) {
+      const method = url.split('/').at(-1);
+      calls.push({ method, body });
+      if (method === 'answerCallbackQuery') {
+        if (lost) throw new Error('synthetic lost acknowledgement');
+        return { statusCode: 200, body: { ok: true, result: true } };
+      }
+      assert.equal(method, 'editMessageText');
+      return { statusCode: 200, body: { ok: true, result: { message_id: 101, chat: { id: 7 } } } };
+    }, async httpRequestWithAuthentication() { assert.fail('this tap must not upload or sync'); } },
+  }, settings);
+
+  await tap('unauthorized', 99);
+  assert.deepEqual(calls, []);
+  lost = true;
+  await assert.rejects(tap('lost'), /answerCallbackQuery: connection failed/u);
+  lost = false;
+  await tap('old-version', 7, 2);
+  assert.deepEqual(saved(), before);
+  broken = false;
+  await tap('lost');
+  assert.deepEqual(saved(), before);
+  assert.deepEqual(calls.map(({ method, body }) => [method, body.callback_query_id]),
+    [['answerCallbackQuery', 'lost'], ['answerCallbackQuery', 'old-version'], ['answerCallbackQuery', 'lost']]);
+  for (const { body } of calls.splice(0)) {
+    assert.match(body.text, /ما انحفظ اختيارك.*دليل المدرّبين.*\/sync/u);
+    assert.doesNotMatch(body.text, /sensitive directory fixture/u);
+  }
+  await tap('fresh');
+  assert.deepEqual(calls.map(call => call.method).sort(), ['answerCallbackQuery', 'editMessageText']);
+  assert.deepEqual(calls.find(call => call.method === 'answerCallbackQuery').body, { callback_query_id: 'fresh' });
+  assert.equal(saved().task.due_at, before.task.due_at);
+  assert.notEqual(saved().task.due_draft, null);
+  assert.equal(saved().card.revision, 4);
+});
+
 test('a scheduled reminder keeps its stored deadline when the trainer directory is unreadable', async t => {
   const { executeTracker } = require('../nodes/TrainerTracking.node');
   const { openDb, markDirty } = require('../src/db');

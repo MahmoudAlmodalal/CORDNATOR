@@ -1,6 +1,6 @@
 'use strict';
 const { openDb, loadTrainers, TrainerDirectoryError } = require('./db');
-const { handleUpdate, deliverCard, cardLookupInput, staleCardTap } = require('./bot');
+const { handleUpdate, deliverCard, cardLookupInput, staleCardTap, acknowledgeDirectoryHeldTap } = require('./bot');
 const { authorized } = require('./archive');
 const { sendSummary, parsePendingRequest, sendOpenTasks } = require('./summary');
 const { sendReminders, remindDuringDirectoryFailure } = require('./reminders');
@@ -36,6 +36,7 @@ async function execute({
     const message = update?.message;
     const telegram = telegramDelivery(db, api, clock);
     const reply = text => telegram.send(text, message.message_id);
+    if (await acknowledgeDirectoryHeldTap(db, update, config, telegram)) { telegram.finish(); return; }
     if (isHelpRequest(message)) {
       await sendHelp(db, message, reply);
       return;
@@ -58,8 +59,10 @@ async function execute({
     try { loadTrainers(db, trainers); } catch (error) {
       // Don't classify messages or write provider files against an invalid
       // directory. Keep the failure visible even if stored reminders work.
-      if (!scheduled || !(error instanceof TrainerDirectoryError)) throw error;
-      return await remindDuringDirectoryFailure(db, now, telegram, error);
+      if (!(error instanceof TrainerDirectoryError)) throw error;
+      if (scheduled) return await remindDuringDirectoryFailure(db, now, telegram, error);
+      if (await acknowledgeDirectoryHeldTap(db, update, config, telegram, { record: true })) { telegram.finish(); return; }
+      throw error;
     }
     const errors = [];
     async function attempt(service, action) {
