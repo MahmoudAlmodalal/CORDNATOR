@@ -1,6 +1,6 @@
 'use strict';
 const { formatDeadline } = require('./dates');
-const { isRateLimit, ProviderRequestError } = require('./provider-errors');
+const { isRateLimit, ProviderRequestError, TelegramCredentialUnavailableError } = require('./provider-errors');
 const { dueRemindersSql, dueReminderCountSql, unreadableReminderReceiptCountSql,
   markUnconfirmedReminderSql, unconfirmedReminderCountSql } = require('./reminder-query');
 
@@ -20,9 +20,11 @@ function unconfirmedReminderCount(db) {
   return db.prepare(unconfirmedReminderCountSql()).get().total;
 }
 
-function explicitlyRejected(error) {
-  // Treat timeouts, gateway/server errors and unreadable replies as uncertain.
-  return error instanceof ProviderRequestError && error.status >= 400 && error.status < 500 && error.status !== 408;
+function definitelyNotDelivered(error) {
+  // Resolve a failure before transmission, or a definitive rejection; timeouts,
+  // server errors and unreadable replies still leave delivery uncertain.
+  return error instanceof TelegramCredentialUnavailableError ||
+    (error instanceof ProviderRequestError && error.status >= 400 && error.status < 500 && error.status !== 408);
 }
 
 async function sendReminders(db, now, send) {
@@ -50,9 +52,9 @@ async function sendReminders(db, now, send) {
       else await send(message, task.card_id);
     } catch (error) {
       failures.push(error);
-      if (startedHere && explicitlyRejected(error)) {
-        // This reply only settles this attempt. If a prior uncertain attempt
-        // existed for the same deadline, keep it even after a rejected retry.
+      if (startedHere && definitelyNotDelivered(error)) {
+        // This failure only settles this attempt. If a prior uncertain attempt
+        // existed for the same deadline, keep it until delivery is confirmed.
         clearUnconfirmed.run(task.id, canonicalDeadline);
       }
       if (isRateLimit(error)) break;

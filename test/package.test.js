@@ -229,6 +229,8 @@ test('a scheduled reminder keeps its stored deadline when the trainer directory 
 test('OneDrive uploads can finish while loading the Telegram credential fails', async t => {
   const { executeTracker } = require('../nodes/TrainerTracking.node');
   const { openDb, markDirty } = require('../src/db');
+  const { sendReminders } = require('../src/reminders');
+  const { TelegramSendUnconfirmedError } = require('../src/provider-errors');
   const dir = mkdtempSync(join(tmpdir(), 'trainer-telegram-credential-'));
   t.after(() => rmSync(dir, { recursive: true }));
   const filename = join(dir, 'tracker.sqlite');
@@ -237,21 +239,25 @@ test('OneDrive uploads can finish while loading the Telegram credential fails', 
     db.exec(`INSERT INTO trainers(id,name) VALUES ('a','أحمد');
       INSERT INTO tasks(id,trainer_id,title,due_at) VALUES
       (1,'a','التكليف الأول','2026-01-15T11:00:00Z'),(2,'a','التكليف الثاني','2026-01-15T11:30:00Z');`);
+    // The first task already had a genuine uncertain send before the outage.
+    await assert.rejects(sendReminders(db, new Date('2026-01-15T11:00:00Z'), async () => {
+      throw new TelegramSendUnconfirmedError('synthetic lost confirmation');
+    }), AggregateError);
     markDirty(db);
   } finally { db.close(); }
   const settings = { filename, clock: () => Date.parse('2026-01-15T12:00:00Z'),
     env: { COORDINATOR_CHAT_ID: '7', COORDINATOR_TELEGRAM_ID: '7' },
     readTrainers: () => [{ id: 'a', name: 'أحمد' }],
   };
-  let reads = 0, unavailable = true;
+  let reads = 0, credential = 'unavailable';
   const notices = [], uploads = [];
   const context = {
     getNodeParameter: () => 'tick', getInputData: () => [{}],
     async getCredentials(id) {
       assert.equal(id, 'telegramApi');
       reads++;
-      if (unavailable) throw Error('private synthetic credential details');
-      return { accessToken: 'fixture' };
+      if (credential === 'unavailable') throw Error('private synthetic credential details');
+      return { accessToken: credential === 'blank' ? '  ' : 'fixture' };
     },
     helpers: {
       async httpRequest({ url, body }) {
@@ -268,16 +274,27 @@ test('OneDrive uploads can finish while loading the Telegram credential fails', 
       },
     },
   };
-  await assert.rejects(executeTracker(context, settings), error =>
-    /تعذّر إرسال بعض التذكيرات/u.test(error.message) &&
-    error.errors.length === 2 && error.errors.every(cause => cause.message === 'Telegram credential unavailable'));
-  assert.equal(reads, 1, 'load the credential at most once per run');
-  assert.equal(uploads.length, 2);
-  assert.deepEqual(notices, []);
-  unavailable = false;
+  const attemptIds = () => {
+    const saved = openDb(filename);
+    try { return saved.prepare('SELECT task_id FROM reminder_unconfirmed ORDER BY task_id').all().map(row => row.task_id); }
+    finally { saved.close(); }
+  };
+  for (const mode of ['unavailable', 'blank']) {
+    credential = mode;
+    const before = reads;
+    await assert.rejects(executeTracker(context, settings), error =>
+      /تعذّر إرسال بعض التذكيرات/u.test(error.message) &&
+      error.errors.length === 2 && error.errors.every(cause => cause.message === 'Telegram credential unavailable'));
+    assert.equal(reads, before + 1, 'load the credential at most once per run');
+    assert.equal(uploads.length, 2);
+    assert.deepEqual(notices, []);
+    assert.deepEqual(attemptIds(), [1], 'keep the genuine earlier send only, not a new attempt before Telegram access');
+  }
+  credential = 'ready';
   await executeTracker(context, settings);
   await executeTracker(context, settings);
-  assert.equal(reads, 2, 'an idle check does not need Telegram credentials');
+  assert.equal(reads, 3, 'an idle check does not need Telegram credentials');
+  assert.deepEqual(attemptIds(), []);
   assert.equal(uploads.length, 2);
   assert.equal(notices.length, 2);
   assert.match(notices[0], /التكليف الأول/u);

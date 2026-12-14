@@ -3,7 +3,7 @@
 const { readFileSync } = require('node:fs');
 const { run } = require('../src/runtime');
 const { coordinatorConfig } = require('../src/coordinator-config');
-const { ProviderRequestError, TelegramSendUnconfirmedError, MissingSheetsConfirmationError,
+const { ProviderRequestError, TelegramCredentialUnavailableError, TelegramSendUnconfirmedError, MissingSheetsConfirmationError,
   UnverifiedSpreadsheetError, requireUploadConfirmation, httpErrorStatus, telegramErrorStatus } = require('../src/provider-errors');
 const { usableMessageId } = require('../src/archive');
 const deletedCard = Symbol('deleted Telegram card');
@@ -155,10 +155,10 @@ async function executeTracker(context, {
   const telegram = () => telegramClient ??= (async () => {
     let credential;
     try { credential = await context.getCredentials('telegramApi'); } catch {
-      throw new Error('Telegram credential unavailable');
+      throw new TelegramCredentialUnavailableError();
     }
     if (typeof credential?.accessToken !== 'string' || !credential.accessToken.trim()) {
-      throw new Error('Telegram credential unavailable');
+      throw new TelegramCredentialUnavailableError();
     }
     return telegramApi(context, credential, config.chatId);
   })();

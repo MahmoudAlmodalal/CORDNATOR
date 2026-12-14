@@ -32,6 +32,11 @@ class ProviderRequestError extends Error {
 
 const isRateLimit = error => error instanceof ProviderRequestError && error.status === 429;
 
+// Only throw this when no Telegram request was started.
+class TelegramCredentialUnavailableError extends Error {
+  constructor() { super('Telegram credential unavailable'); }
+}
+
 class TelegramSendUnconfirmedError extends Error {
   constructor(detail) { super(`Telegram sendMessage: ${detail}`); }
 }
@@ -57,5 +62,6 @@ class UnverifiedSpreadsheetError extends Error {
   constructor() { super('Google Sheets read: spreadsheet identity could not be verified'); }
 }
 
-module.exports = { ProviderRequestError, TelegramSendUnconfirmedError, MissingUploadConfirmationError, MissingSheetsConfirmationError, UnverifiedSpreadsheetError,
+module.exports = { ProviderRequestError, TelegramCredentialUnavailableError, TelegramSendUnconfirmedError,
+  MissingUploadConfirmationError, MissingSheetsConfirmationError, UnverifiedSpreadsheetError,
   requireUploadConfirmation, isRateLimit, httpErrorStatus, telegramErrorStatus };
