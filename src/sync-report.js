@@ -115,6 +115,8 @@ function telegramStatusText(db, asOf) {
   else if (summary?.kind === 'not_recorded') lines.push('لم يُسجّل إرسال ملخّص اليوم بعد. استخدم /pending لعرض التكليفات المفتوحة.');
   else if (summary?.kind === 'pending') lines.push(
     `ملخّص اليوم: الرسائل المؤكّد إرسالها ${summary.confirmed} من أصل ${summary.total}. استخدم /pending لعرض التكليفات المفتوحة.`);
+  else if (summary?.kind === 'unconfirmed') lines.push(
+    `ملخّص اليوم: أُكّد إرسال ${summary.confirmed} من ${summary.total}. تعذّر تأكيد وصول الصفحة التالية؛ لن يُستأنف الإرسال تلقائيًا اليوم. استخدم /pending لعرض التكليفات المفتوحة.`);
   else if (summary?.kind === 'expired' || summary?.kind === 'expired_unreadable') {
     lines.push(summary.kind === 'expired'
       ? `ملخّص ${summary.date} لم يكتمل: أُكّد إرسال ${summary.confirmed} من ${summary.total}. لن تُرسل الصفحات المتبقّية بعد تبدّل اليوم.`

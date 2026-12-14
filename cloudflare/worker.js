@@ -11,7 +11,7 @@ import { isHelpRequest, sendHelp } from '../src/help.js';
 import { parseSyncRequest, sendSyncReport } from '../src/sync-report.js';
 import { telegramDelivery, telegramRetryAt } from '../src/telegram-delivery.js';
 import { recordScheduledCheck, recordScheduledResult } from '../src/schedule-status.js';
-import { ProviderRequestError, telegramErrorStatus, requireUploadConfirmation } from '../src/provider-errors.js';
+import { ProviderRequestError, TelegramSendUnconfirmedError, telegramErrorStatus, requireUploadConfirmation } from '../src/provider-errors.js';
 import { coordinatorConfig } from '../src/coordinator-config.js';
 
 const deletedCard = Symbol('deleted Telegram card');
@@ -57,6 +57,8 @@ function telegramApi(token, chatId) {
   const sentToChat = message => Number.isSafeInteger(message?.chat?.id) && String(message.chat.id) === String(chatId);
 
   async function post(method, body, ignorable) {
+    const unconfirmed = detail => method === 'sendMessage'
+      ? new TelegramSendUnconfirmedError(detail) : new Error(`Telegram ${method}: ${detail}`);
     let res;
     try {
       res = await fetch(`${baseUrl}/${method}`, {
@@ -66,7 +68,7 @@ function telegramApi(token, chatId) {
         signal: AbortSignal.timeout(15000),
       });
     } catch {
-      throw new Error(`Telegram ${method}: connection failed`);
+      throw unconfirmed('connection failed');
     }
     const data = await res.json().catch(() => null);
     const status = telegramErrorStatus(res.status, data?.error_code);
@@ -74,14 +76,15 @@ function telegramApi(token, chatId) {
       const message = data.result;
       const sameChat = sentToChat(message);
       if (method === 'sendMessage') {
-        if (!usableMessageId(message?.message_id)) throw new Error('Telegram sendMessage: missing or invalid message ID');
-        if (!sameChat) throw new Error('Telegram sendMessage: missing or mismatched chat confirmation');
+        if (!usableMessageId(message?.message_id)) throw unconfirmed('missing or invalid message ID');
+        if (!sameChat) throw unconfirmed('missing or mismatched chat confirmation');
       }
       if (method === 'editMessageText' && (!sameChat || message?.message_id !== body.message_id)) {
         throw new Error('Telegram editMessageText: missing or mismatched card confirmation');
       }
       return message;
     }
+    if (method === 'sendMessage' && status == null && data?.ok !== false) throw unconfirmed('invalid response');
     const description = data?.ok === true ? '' : String(data?.description || '');
     if (status === 400 && method === 'editMessageText' && /message to edit not found/i.test(description)) {
       return deletedCard;

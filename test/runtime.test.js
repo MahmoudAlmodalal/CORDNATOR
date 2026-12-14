@@ -286,6 +286,50 @@ test('/sync shows an incomplete daily summary without sending or exposing its pa
   assert.doesNotMatch(reports[1], /ملخّص اليوم/u);
 });
 
+test('a Telegram rejection is retryable but a lost daily summary confirmation is not replayed', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'trainer-summary-confirmation-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const filename = join(dir, 'tracker.sqlite');
+  const date = '2026-01-15';
+  const pages = ['synthetic first page', 'synthetic uncertain second page', 'synthetic third page'];
+  const db = openDb(filename);
+  try { db.prepare("INSERT INTO settings(key,value) VALUES('daily_summary',?)").run(JSON.stringify({ date, pages, next: 0 })); }
+  finally { db.close(); }
+  let wall = Date.parse(date + 'T15:01:00Z');
+  const attempts = [], reports = [];
+  const api = telegramApi({ helpers: { async httpRequest({ url, body }) {
+    assert.match(url, /\/sendMessage$/u);
+    attempts.push(body.text);
+    if (attempts.length === 2) return { statusCode: 429, body: { ok: false, parameters: { retry_after: 90 } } };
+    if (attempts.length === 3) throw new Error('synthetic private request details');
+    return { statusCode: 200, body: { ok: true, result: { message_id: 100 + attempts.length, chat: { id: 7 } } } };
+  } } }, { accessToken: 'synthetic' }, '7');
+  const options = { filename, trainers: [], clock: () => wall, config: { chatId: 7, coordinatorId: 7 }, api };
+  const report = message_id => run({ ...options, update: { message: {
+    message_id, text: '/sync', chat: { id: 7, type: 'private' }, from: { id: 7 },
+  } }, api: { async send(text) { reports.push(text); } } });
+  await assert.rejects(run(options), /HTTP 429/u);
+  assert.deepEqual(attempts, pages.slice(0, 2));
+  wall += 89_999;
+  await run(options);
+  assert.equal(attempts.length, 2);
+  wall++;
+  await assert.rejects(run(options), /Telegram sendMessage: connection failed/u);
+  assert.deepEqual(attempts, [pages[0], pages[1], pages[1]]);
+  wall += 60_000;
+  await run(options);
+  await report(60);
+  assert.equal(attempts.length, 3, 'do not repeat the uncertain second page or skip ahead to the third');
+  assert.match(reports[0], /أُكّد إرسال 1 من 3.+تعذّر تأكيد وصول الصفحة التالية/u);
+  assert.match(reports[0], /استخدم \/pending/u);
+  assert.doesNotMatch(reports[0], /synthetic/u);
+  wall = Date.parse('2026-01-16T15:00:00Z');
+  await run(options);
+  await run(options);
+  assert.equal(attempts.length, 4);
+  assert.match(attempts[3], /2026-01-16 17:00/u);
+});
+
 test('a running summary stops before its next page when Jerusalem reaches midnight', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'trainer-summary-midnight-'));
   t.after(() => rmSync(dir, { recursive: true }));

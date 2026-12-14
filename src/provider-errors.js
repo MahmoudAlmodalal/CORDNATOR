@@ -32,6 +32,10 @@ class ProviderRequestError extends Error {
 
 const isRateLimit = error => error instanceof ProviderRequestError && error.status === 429;
 
+class TelegramSendUnconfirmedError extends Error {
+  constructor(detail) { super(`Telegram sendMessage: ${detail}`); }
+}
+
 class MissingUploadConfirmationError extends Error {
   constructor() { super('OneDrive upload: missing or invalid confirmation'); }
 }
@@ -53,5 +57,5 @@ class UnverifiedSpreadsheetError extends Error {
   constructor() { super('Google Sheets read: spreadsheet identity could not be verified'); }
 }
 
-module.exports = { ProviderRequestError, MissingUploadConfirmationError, MissingSheetsConfirmationError, UnverifiedSpreadsheetError,
+module.exports = { ProviderRequestError, TelegramSendUnconfirmedError, MissingUploadConfirmationError, MissingSheetsConfirmationError, UnverifiedSpreadsheetError,
   requireUploadConfirmation, isRateLimit, httpErrorStatus, telegramErrorStatus };

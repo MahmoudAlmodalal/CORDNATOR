@@ -255,6 +255,34 @@ function workerTracker(t, env = {}) {
   return { db, call, tracker };
 }
 
+test('Worker does not repeat a daily summary page after an incomplete Telegram receipt', async t => {
+  const { db, call } = workerTracker(t);
+  const date = '2026-12-13';
+  let wall = Date.parse(date + 'T15:00:00Z');
+  t.mock.method(Date, 'now', () => wall);
+  const pages = ['synthetic confirmed page', 'synthetic possibly delivered page'];
+  db.prepare("INSERT INTO settings(key,value) VALUES('daily_summary',?)").run(JSON.stringify({ date, pages, next: 1 }));
+  const attempts = [];
+  fixtureFetch = async (address, options) => {
+    const url = new URL(address);
+    assert.equal(url.hostname, 'api.telegram.org');
+    assert.match(url.pathname, /\/sendMessage$/u);
+    const { text } = JSON.parse(options.body);
+    attempts.push(text);
+    return Response.json({ ok: true, result: text === pages[1] ? { chat: { id: 1 } }
+      : { chat: { id: 1 }, message_id: 101 } });
+  };
+  await assert.rejects(call('/tick', { scheduledTime: wall }), /missing or invalid message ID/u);
+  assert.deepEqual(JSON.parse(db.prepare("SELECT value FROM settings WHERE key='daily_summary'").get().value),
+    { date, unconfirmed: true, confirmed: 1, total: 2 });
+  wall += 60_000;
+  await call('/tick', { scheduledTime: wall });
+  assert.deepEqual(attempts, [pages[1]]);
+  await call('/update', { message: { message_id: 25, chat: { id: 1, type: 'private' }, from: { id: 1 }, text: '/sync' } });
+  assert.match(attempts[1], /أُكّد إرسال 1 من 2.+تعذّر تأكيد وصول الصفحة التالية/u);
+  assert.doesNotMatch(attempts[1], /synthetic possibly delivered page/u);
+});
+
 test('Excel export is marked complete only after confirmed delivery to the coordinator', async t => {
   const { call } = workerTracker(t);
   const downloads = [];

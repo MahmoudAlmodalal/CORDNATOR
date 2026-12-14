@@ -8,6 +8,7 @@ const { awaitingReview, excludedFromReview } = require('./replies');
 const { awaitingIntake } = require('./archive');
 const { awaitingCorrection, readCorrectionDraft } = require('./corrections');
 const { telegramRetryAt } = require('./telegram-delivery');
+const { TelegramSendUnconfirmedError } = require('./provider-errors');
 const timeZone = 'Asia/Jerusalem';
 const localClock = new Intl.DateTimeFormat('en-CA', {
   timeZone, year: 'numeric', month: '2-digit', day: '2-digit',
@@ -146,6 +147,10 @@ function dailySummaryProgress(db) {
   const fields = Object.keys(saved).length;
   if (fields === 1) return { date, recovered: false };
   if (fields === 2 && saved.recovered === true) return { date, recovered: true };
+  if (fields === 4 && saved.unconfirmed === true && Number.isSafeInteger(saved.confirmed) &&
+      saved.confirmed >= 0 && Number.isSafeInteger(saved.total) && saved.confirmed < saved.total) {
+    return { date, unconfirmed: true, confirmed: saved.confirmed, total: saved.total };
+  }
   const { pages, next } = saved;
   if (fields !== 3 || !validPageProgress(saved)) return { date, unreadable: true };
   return { date, pages, next };
@@ -156,7 +161,7 @@ function summaryDeliveryStatus(db, asOf) {
   const { date, due } = summarySchedule(asOf);
   if (state?.unreadable && (!state.date || state.date === date)) return { kind: 'unreadable' };
   if (state?.date > date) return { kind: 'future', date: state.date };
-  if (state?.date < date && (state.unreadable || state.recovered)) {
+  if (state?.date < date && (state.unreadable || state.recovered || state.unconfirmed)) {
     // Preserve the warning across midnight without inventing a page count.
     return { kind: 'expired_unreadable', date: state.date, todayDue: due };
   }
@@ -167,6 +172,7 @@ function summaryDeliveryStatus(db, asOf) {
   }
   if (state?.date !== date) return due ? { kind: 'not_recorded' } : null;
   if (state.recovered) return { kind: 'unreadable' };
+  if (state.unconfirmed) return { kind: 'unconfirmed', confirmed: state.confirmed, total: state.total };
   return state.pages ? { kind: 'pending', confirmed: state.next, total: state.pages.length } : null;
 }
 
@@ -194,7 +200,16 @@ async function sendSummary(db, now, send, clock = () => now.getTime()) {
   // Keep the rendered snapshot and confirmed pages, but another page
   // cannot start after the local day changes while a send is in flight.
   const sameDay = () => summarySchedule(clock()).date === date;
-  await deliverPages(progress, send, state => save.run(JSON.stringify(state ?? { date })), sameDay);
+  try {
+    await deliverPages(progress, send, state => save.run(JSON.stringify(state ?? { date })), sameDay);
+  } catch (error) {
+    if (error instanceof TelegramSendUnconfirmedError) {
+      // The next page may have arrived. Stop automatic delivery for this date,
+      // keeping the confirmed count but no page text that could be replayed.
+      save.run(JSON.stringify({ date, unconfirmed: true, confirmed: progress.next, total: progress.pages.length }));
+    }
+    throw error;
+  }
 }
 
 const filterLabel = argument => argument.replace(/[\u064B-\u065F\u0670ـ]/gu, '').replace(/[أإآ]/gu, 'ا')

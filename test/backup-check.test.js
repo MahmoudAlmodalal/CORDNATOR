@@ -400,13 +400,15 @@ test('backup validation detects unreadable daily summaries and preserves a resum
     JSON.stringify({ date, recovered: 'true' }),
     JSON.stringify({ date, page: pages }),
     JSON.stringify({ date, recovered: true, pages, next: 1 }),
+    JSON.stringify({ date, unconfirmed: true, confirmed: 2, total: 2 }),
+    JSON.stringify({ date, unconfirmed: true, confirmed: 1, total: 2, pages }),
   ]) {
     save(raw);
     const bad = check();
     assert.equal(bad.status, 1);
     assert.match(bad.stderr, /Saved daily summary delivery progress is unreadable/u);
   }
-  for (const final of [{ date }, { date, recovered: true }]) {
+  for (const final of [{ date }, { date, recovered: true }, { date, unconfirmed: true, confirmed: 1, total: 2 }]) {
     save(JSON.stringify(final));
     const good = check();
     assert.equal(good.status, 0, good.stderr);
