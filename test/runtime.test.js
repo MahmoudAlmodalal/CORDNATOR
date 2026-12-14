@@ -357,6 +357,48 @@ test('/sync reports a partially delivered summary after midnight without replayi
   assert.doesNotMatch(reports[2], /لم يكتمل|لم يُسجّل إرسال ملخّص اليوم/u);
 });
 
+test('/sync keeps an unconfirmed prior summary visible until the next daily send', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'trainer-unconfirmed-summary-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const filename = join(dir, 'tracker.sqlite');
+  let wall = Date.parse('2026-12-31T22:01:00Z');
+  const sent = [], reports = [];
+  const options = { filename, trainers: [], clock: () => wall, config: { chatId: 7, coordinatorId: 7 }, api: {
+    async send(text) { sent.push(text); }, async upload() { assert.fail('the summary check must not export'); },
+  } };
+  const report = message_id => run({ ...options, update: { message: {
+    message_id, text: '/sync', chat: { id: 7, type: 'private' }, from: { id: 7 },
+  } }, api: { async send(text) { reports.push(text); }, async upload() { assert.fail('/sync must not export'); } } });
+  for (const [index, state] of [{ date: '2026-12-31', recovered: true },
+    { date: '2026-12-31', recovered: true, pages: ['synthetic old page'], next: 0 }].entries()) {
+    const raw = JSON.stringify(state);
+    const db = openDb(filename);
+    try { db.prepare("INSERT OR REPLACE INTO settings(key,value) VALUES('daily_summary',?)").run(raw); }
+    finally { db.close(); }
+    await report(30 + index);
+    assert.match(reports.at(-1), /تعذّر تأكيد إرسال ملخّص 2026-12-31/u);
+    assert.match(reports.at(-1), /استخدم \/pending/u);
+    assert.doesNotMatch(reports.at(-1), /synthetic old page|أُكّد إرسال \d|لم يُسجّل إرسال ملخّص اليوم/u);
+    await run(options);
+    const saved = openDb(filename);
+    try { assert.equal(saved.prepare("SELECT value FROM settings WHERE key='daily_summary'").get().value, raw); }
+    finally { saved.close(); }
+  }
+  assert.deepEqual(sent, []);
+
+  wall = Date.parse('2027-01-01T15:00:00Z');
+  await report(32);
+  assert.match(reports.at(-1), /تعذّر تأكيد إرسال ملخّص 2026-12-31/u);
+  assert.match(reports.at(-1), /لم يُسجّل إرسال ملخّص اليوم بعد/u);
+  await run(options);
+  await run(options);
+  await report(33);
+  assert.equal(sent.length, 1);
+  assert.match(sent[0], /2027-01-01 17:00/u);
+  assert.doesNotMatch(sent[0], /synthetic old page/u);
+  assert.doesNotMatch(reports.at(-1), /تعذّر تأكيد إرسال ملخّص 2026-12-31|لم يُسجّل إرسال ملخّص اليوم بعد/u);
+});
+
 test('/sync explains a future summary record without resending or exposing the saved pages', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'trainer-future-summary-'));
   t.after(() => rmSync(dir, { recursive: true }));

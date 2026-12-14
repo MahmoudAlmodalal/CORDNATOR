@@ -156,6 +156,10 @@ function summaryDeliveryStatus(db, asOf) {
   const { date, due } = summarySchedule(asOf);
   if (state?.unreadable && (!state.date || state.date === date)) return { kind: 'unreadable' };
   if (state?.date > date) return { kind: 'future', date: state.date };
+  if (state?.date < date && (state.unreadable || state.recovered)) {
+    // Preserve the warning across midnight without inventing a page count.
+    return { kind: 'expired_unreadable', date: state.date, todayDue: due };
+  }
   if (state?.pages && state.date < date) {
     // Older pages won't be delivered on a new local date, but keep the last
     // incomplete attempt visible until a current summary replaces it.
