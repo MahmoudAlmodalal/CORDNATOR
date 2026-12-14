@@ -260,7 +260,7 @@ docker compose exec -T n8n node --input-type=commonjs - present < scripts/check-
 
 إذا كانت بصمة الأرشيف موجودة، يجب أن تخصّ تأكيد الرفع المسجّل. ينبّه الفحص إذا كانت غير صالحة أو تخصّ دورة أخرى، دون عرضها أو تعديل النسخة. غياب البصمة في النسخ القديمة مقبول؛ يتحقّق البوت من محتوى الأرشيف ويحدّثه عند استكمال رفع لا تتوفر له بصمة مطابقة.
 
-إذا وجد الفحص عمليات كتابة إلى Google Sheets لم يصل تأكيدها، أو حالة مزامنة محفوظة غير قابلة للقراءة، يعرض عدد الملفات في كل حالة دون معرّفاتها ولا يرفض النسخة لهذا السبب وحده. قد تكون الكتابة وصلت قبل انقطاع الاتصال. بعد الاستعادة، اترك المزامنة المجدولة تعيد فحص الملفات المرتبطة، ثم راجع `/sync` قبل الاعتماد على حالتها. فحص النسخة نفسه لا يتصل بـGoogle ولا يغيّر النسخة الاحتياطية.
+إذا وجد الفحص عمليات كتابة إلى Google Sheets لم يصل تأكيدها، أو حالة مزامنة محفوظة غير قابلة للقراءة، يعرض عدد الملفات في كل حالة دون معرّفاتها ولا يرفض النسخة لهذا السبب وحده. قد تكون الكتابة وصلت قبل انقطاع الاتصال. بعد إكمال خطوات الاستعادة واستئناف المزامنة بأمان، اترك الفحص المجدول يعيد فحص الملفات المرتبطة، ثم راجع `/sync` قبل الاعتماد على حالتها. فحص النسخة نفسه لا يتصل بـGoogle ولا يغيّر النسخة الاحتياطية.
 
 أوقِف n8n أولًا للحصول على نسخة متّسقة من بياناته، ثم احفظ الأرشيف في مكان خاص مشفّر. تحتوي الوحدة على قاعدة المتابعة `trainer-tracking.sqlite` وقاعدة n8n ومفتاح تشفير الاعتمادات.
 
@@ -270,16 +270,62 @@ docker compose run --rm --no-deps -T --entrypoint tar n8n -C /home/node/.n8n -cz
 docker compose start n8n
 ```
 
-احتفظ أيضًا بملفَّي `.env` و`config/trainers.json` ونسخة المشروع التي بُنيت منها الحاوية. للاستعادة استخدم نشرًا جديدًا بوحدة `n8n_data` فارغة. بعد إعادة ملفات الإعداد والبناء، استخرج النسخة قبل بدء n8n.
+احتفظ أيضًا بملفَّي `.env` و`config/trainers.json` ونسخة المشروع التي بُنيت منها الحاوية. حزمة Git تستعيد الكود فقط؛ لا تستعيد قاعدة n8n أو الاعتمادات. احتفظ بالأرشيف الأصلي دون تعديل، واستخدم مشروع Compose جديدًا مخصّصًا للاستعادة.
 
-حزمة Git تستعيد الكود فقط. فحص قاعدة المتابعة لا يشمل إعدادات n8n أو اعتماداتها. لاستعادة التشغيل كاملًا تحتاج إلى نسخة وحدة `n8n_data` وملفَّي الإعداد ونسخة الكود المطابقة.
+### قبل تشغيل النسخة المستعادة
 
-إذا وجد فحص النسخة ردًا مؤكّدًا بلا تكليف أو مربوطًا بتكليف مدرب آخر، يرفض النسخة دون طباعة تفاصيل الرد. افحص نسخة أقدم قبل الاستعادة بدل تعديل الملف الأصلي.
+نجاح `check:backup` يثبت سلامة السجلات المحلية، لا حداثتها. قارن وقت التقاط الأرشيف بآخر التكليفات المسجّلة. إذا كانت النسخة أقدم، قد تُزيل المزامنة من Google Sheets خلايا سبق للبوت ملؤها لتكليفات غير موجودة في النسخة المستعادة. احتفظ بنسخ من الملفات الحالية في Sheets وOneDrive قبل أي محاولة، ولا تستبدلها بنسخ أقدم. استعدّ لمراجعة التكليفات التي أضيفت أو تغيّرت بعد وقت النسخة مع المنسّق.
+
+بعد فحص نسخة قاعدة المتابعة واستعادة ملفَّي الإعداد والكود المطابقَين، اختر اسم مشروع **غير مستخدم** بدل `cordnator-recovery`. يستخرج المقطع التالي الأرشيف إلى وحدة جديدة، ويُبقي خادم n8n متوقفًا. يُلغي نشر المسارات في **وحدة الاستعادة فقط** بحاوية دون شبكة، ثم يتحقّق من وجود المسارات وعدم تفعيلها دون طباعة محتواها. لا تستخدم `unpublish:workflow --all` على وحدة الإنتاج أو وحدة مشتركة.
 
 ```sh
-docker compose build n8n
-docker compose run --rm --no-deps -T --entrypoint tar n8n -C /home/node/.n8n -xzf - < n8n-backup.tar.gz
-docker compose up -d
+(
+  set -eu
+  project=cordnator-recovery
+  volume="${project}_n8n_data"
+  archive=n8n-backup.tar.gz
+
+  test -s "$archive"
+  if docker volume inspect "$volume" >/dev/null 2>&1; then
+    printf '%s\n' 'Choose a new restore project; this volume already exists.' >&2
+    exit 1
+  fi
+
+  docker compose -p "$project" build n8n
+  docker compose -p "$project" create n8n
+  container="$(docker compose -p "$project" ps --all --quiet n8n)"
+  test -n "$container"
+  test "$(docker inspect --format '{{.State.Status}}' "$container")" = created
+  attached="$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/home/node/.n8n"}}{{.Name}}{{end}}{{end}}' "$container")"
+  test "$attached" = "$volume"
+  image="$(docker inspect --format '{{.Image}}' "$container")"
+  mount="type=volume,source=$volume,target=/home/node/.n8n"
+
+  docker run --rm -i --network none --mount "$mount" --entrypoint tar "$image" \
+    -C /home/node/.n8n -xzf - < "$archive"
+  docker run --rm --network none --mount "$mount" "$image" unpublish:workflow --all
+
+  docker run --rm -i --network none --mount "$mount" --entrypoint node "$image" - <<'CHECK_RESTORE'
+const { spawnSync } = require('node:child_process');
+const { mkdtempSync, readFileSync, rmSync } = require('node:fs');
+const { tmpdir } = require('node:os');
+const { join } = require('node:path');
+const dir = mkdtempSync(join(tmpdir(), 'check-n8n-'));
+try {
+  const file = join(dir, 'workflow.json');
+  const result = spawnSync('n8n', ['export:workflow', '--all', '--output=' + file]);
+  if (result.status !== 0) throw Error('Cannot export workflow state.');
+  const workflows = JSON.parse(readFileSync(file, 'utf8'));
+  if (!Array.isArray(workflows) || !workflows.length ||
+      workflows.some(w => w?.active !== false || w.activeVersionId !== null)) {
+    throw Error('Could not confirm all restored workflows are inactive.');
+  }
+  console.log('Restored workflows are inactive: ' + workflows.length);
+} finally { rmSync(dir, { recursive: true, force: true }); }
+CHECK_RESTORE
+)
 ```
 
-تحقّق من عنوان HTTPS والنطاق المسجّل في اعتماد Microsoft. عند نقل البوت إلى خادم جديد أوقِف المسار على الخادم السابق ثم انشره على الخادم المستعاد. اختبر بطاقة محفوظة ورسالة جديدة والملفَّين كما في تجربة المتابعة.
+تجربة [الاستعادة المعزولة على GitHub](https://github.com/MahmoudAlmodalal/CORDNATOR/actions/runs/49265880505/job/151571348938) تحقّقت من إلغاء نشر مسار محفوظ قبل تشغيل خادم n8n. تتغيّر حالة النشر في قاعدة النسخة المستعادة وفق [أمر n8n للإلغاء](https://docs.n8n.io/deploy/host-n8n/configure-n8n/use-the-command-line.md#unpublish-a-workflow).
+
+إذا تعذّر التحقّق أو بقيت تكليفات أحدث غير مستعادة، أبقِ مسار الاستعادة غير منشور. اختبر فقط على وجهات واعتمادات تجريبية منفصلة، ولا تشغّل `tick` يدويًا على الملفات الحالية. قبل العودة للعمل، تأكّد من اكتمال السجل مع المنسّق، وتحقّق من HTTPS وعنوان الرجوع في اعتماد Microsoft. أوقِف المسار على الخادم السابق أولًا، ثم شغّل مشروع الاستعادة بالاسم نفسه وانشر مسار المتابعة وحده. افحص بطاقة سابقة ورسالة جديدة وملفَّي Excel، ثم راجع `/sync`.
