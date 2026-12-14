@@ -230,24 +230,25 @@ function route(db, update, config, now) {
   const message = update.message;
   if (!message.forward_origin && typeof message.text === 'string' && message.reply_to_message) {
     const m = db.prepare('SELECT * FROM messages WHERE card_id=?').get(message.reply_to_message.message_id);
-    if (!m || m.review === 'excluded' || (m.draft != null && !readCorrectionDraft(m.draft, m.id))) return;
+    if (!m || m.review === 'excluded') return;
     const hashtag = /^#\S/u.test(message.text);
-    let due;
-    let existingDue;
-    if (!hashtag && m.type === 'request' && m.task_id === m.id && !m.draft) {
-      const task = db.prepare('SELECT due_at,due_draft FROM tasks WHERE id=?').get(m.id);
-      existingDue = task?.due_at;
-      const dueDraft = readDueDraft(task?.due_draft);
-      if (dueDraft) due = enterDueDate(dueDraft, message.text) ?? enterDueTime(dueDraft, message.text);
-    }
-    if (!due && !hashtag) return;
+    const taskCard = m.type === 'request' && m.task_id === m.id;
+    if (hashtag ? m.draft != null && !readCorrectionDraft(m.draft, m.id) : !taskCard) return;
     const prefix = hashtag ? 'hashtag:' : 'card_reply:';
-    const applied = db.prepare("INSERT OR IGNORE INTO settings(key,value) VALUES(?,'1')")
+    // Remember the delivery even if a task-card reply cannot be used now.
+    // A replay must not apply old text to a deadline edit opened afterward.
+    const seen = db.prepare("INSERT OR IGNORE INTO settings(key,value) VALUES(?,'1')")
       .run(prefix + message.chat.id + ':' + message.message_id);
-    if (!applied.changes) return;
-    if (due) {
+    if (!seen.changes) return;
+    if (!hashtag) {
+      if (m.draft != null) return;
+      const task = db.prepare('SELECT due_at,due_draft FROM tasks WHERE id=?').get(m.id);
+      const dueDraft = readDueDraft(task?.due_draft);
+      if (!dueDraft) return;
+      const due = enterDueDate(dueDraft, message.text) ?? enterDueTime(dueDraft, message.text);
+      if (!due) return;
       saveDue(db, m.id, due);
-      if (due.dueAt && due.dueAt !== existingDue) markDirty(db);
+      if (due.dueAt && due.dueAt !== task.due_at) markDirty(db);
       return queueCard(db, m.id);
     }
     const matches = trainerChoices(db, message.text);

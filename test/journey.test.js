@@ -668,6 +668,27 @@ test('an exact date and clock can replace the chosen day in an active deadline e
   assert.match(reminded[0].text, /2026-12-17 14:30/u);
 });
 
+test('a date reply ignored before editing cannot apply when that same message is replayed later', async t => {
+  const now = new Date('2026-12-14T10:00:00Z');
+  const { db, cards, forward, press, update, chat } = fixture(t, now);
+  await forward(1, 'أرسل تقرير الحضور يوم ٢٠٢٦-١٢-١٥ الساعة ١٦', 42, now.getTime() / 1000);
+  const task = () => ({ ...db.prepare('SELECT due_at,due_draft FROM tasks WHERE id=1').get() });
+  const old = task();
+  const reply = message_id => update({ message: { chat, from: { id: 11 }, message_id, text: '٢٠٢٦-١٢-١٧ ١٤:٣٠',
+    reply_to_message: { message_id: 1000 } } });
+  await reply(2);
+  assert.deepEqual(task(), old);
+  await press(1000, 'تعديل الموعد');
+  const editing = task();
+  assert.ok(editing.due_draft);
+  const card = cards.get(1000);
+  await reply(2);
+  assert.deepEqual(task(), editing, 'an old ignored delivery must not update the newly opened draft');
+  assert.equal(cards.get(1000), card, 'a duplicate does not edit or resend the card');
+  await reply(3);
+  assert.deepEqual(task(), { due_at: '2026-12-17T12:30:00.000Z', due_draft: null });
+});
+
 test('a typed time sets a deadline later on the original undated assignment', async t => {
   const { cards, forward, press, update, chat } = fixture(t);
   await forward(1, 'يرجى إرسال تقرير الحضور', 42);
