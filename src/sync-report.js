@@ -6,7 +6,7 @@ const { exportStatus } = require('./exports');
 const { sendCommandReply } = require('./command-reply');
 const { telegramRetryAt } = require('./telegram-delivery');
 const { dueReminderCount, unreadableReminderReceiptCount, unconfirmedReminderCount } = require('./reminders');
-const { summaryDeliveryStatus, deadlineDecisionStatus, reminderReceiptCommand } = require('./summary');
+const { summaryDeliveryStatus, deadlineDecisionStatus, reminderReceiptCommand, unconfirmedReminderCommand } = require('./summary');
 const { lastScheduledCheck, scheduledExecutionStart, scheduledResult } = require('./schedule-status');
 const { readDirectory } = require('./db');
 const { parseTrainerScope, trainersMatchingAlias } = require('./trainers');
@@ -124,7 +124,8 @@ function telegramStatusText(db, asOf) {
     `تعذّر قراءة تأكيد تذكير محفوظ: ${unreadableReminders}. قد يتكرّر تذكير سبق وصوله؛ راجع المحادثة قبل إعادة الإرسال يدويًا.`,
     `لعرض التكليفات المعنيّة: ${reminderReceiptCommand}`);
   if (unconfirmedReminders) lines.push(
-    `محاولات تذكير بلا تأكيد وصول: ${unconfirmedReminders}. قد تكون وصلت؛ تُعاد المحاولة ضمن الجدولة المعتادة.`);
+    `محاولات تذكير بلا تأكيد وصول: ${unconfirmedReminders}. قد تكون وصلت؛ تُعاد المحاولة ضمن الجدولة المعتادة.`,
+    `لعرض التكليفات المعنيّة: ${unconfirmedReminderCommand}`);
   if (reminders) lines.push(uncertain
     ? 'لعرض قائمة التذكيرات المستحقة: /pending تذكيرات'
     : 'لعرض التذكيرات المستحقة غير المرسلة: /pending تذكيرات');

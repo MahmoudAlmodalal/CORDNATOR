@@ -30,8 +30,21 @@ const markUnconfirmedReminderSql = `INSERT INTO reminder_unconfirmed(task_id,dea
   SELECT t.id,? FROM tasks t WHERE t.id=? AND ${due}=? AND ${unsent}
   ON CONFLICT(task_id) DO UPDATE SET deadline=excluded.deadline
     WHERE reminder_unconfirmed.deadline IS NOT excluded.deadline`;
-const unconfirmedReminderCountSql = `SELECT count(*) AS total FROM reminder_unconfirmed u
-  JOIN tasks t ON t.id=u.task_id WHERE ${unsent} AND ${due}=${sqlDeadline('u.deadline')}`;
+function unconfirmedReminderSource(scoped) {
+  // Start with the sparse record of attempts, not all assignments.
+  return `FROM reminder_unconfirmed u CROSS JOIN tasks t JOIN trainers r ON r.id=t.trainer_id
+    WHERE t.id=u.task_id AND ${unsent} AND ${due}=${sqlDeadline('u.deadline')}
+    ${scoped ? 'AND t.trainer_id=?' : ''}`;
+}
+
+function unconfirmedReminderCountSql(scoped = false) {
+  return `SELECT count(*) AS total ${unconfirmedReminderSource(scoped)}`;
+}
+
+function unconfirmedReminderPageSql(scoped = false) {
+  return `SELECT t.id, r.name, ${due} AS due_instant ${unconfirmedReminderSource(scoped)}
+    AND u.task_id>? ORDER BY u.task_id LIMIT ?`;
+}
 const reminderReceiptIndex = 'reminder_receipts_by_id';
 const scopedReminderReceiptIndex = 'reminder_receipts_by_trainer';
 
@@ -54,4 +67,4 @@ function unreadableReminderReceiptPageSql(scoped = false) {
 
 module.exports = { reminderQueue, dueRemindersSql, dueReminderCountSql, unreadableReminderReceipt,
   unreadableReminderReceiptCountSql, unreadableReminderReceiptPageSql, reminderReceiptIndex, scopedReminderReceiptIndex,
-  markUnconfirmedReminderSql, unconfirmedReminderCountSql };
+  markUnconfirmedReminderSql, unconfirmedReminderCountSql, unconfirmedReminderPageSql };

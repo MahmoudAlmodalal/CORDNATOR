@@ -17,7 +17,7 @@ function unreadableReminderReceiptCount(db) {
 }
 
 function unconfirmedReminderCount(db) {
-  return db.prepare(unconfirmedReminderCountSql).get().total;
+  return db.prepare(unconfirmedReminderCountSql()).get().total;
 }
 
 async function sendReminders(db, now, send) {
