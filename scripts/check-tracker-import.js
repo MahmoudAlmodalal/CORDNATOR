@@ -69,29 +69,61 @@ function cli(...args) {
 const restoreProbeId = 'cordnatorRestore';
 const restoredTrackerPath = '/home/node/.n8n/trainer-tracking.sqlite';
 const fixtureTitle = 'Disposable restore assignment';
+const confirmedReminderFor = '2026-01-01T08:00:00.000Z';
 
 function seedTrackingFixture() {
   const { openDb } = require('/opt/trainer-tracking/src/db');
   const db = openDb(restoredTrackerPath);
   try {
     db.exec("INSERT INTO trainers (id,name) VALUES ('restore-demo','Synthetic trainer')");
-    db.prepare("INSERT INTO messages (id,message_key,original_text,received_at,trainer_id,type,review,task_id) " +
-      "VALUES (41,'restore:41',?,'2026-01-01T10:00:00Z','restore-demo','request','recorded',41)").run(fixtureTitle);
-    db.prepare("INSERT INTO tasks (id,trainer_id,title) VALUES (41,'restore-demo',?)").run(fixtureTitle);
+    const request = db.prepare("INSERT INTO messages (id,message_key,original_text,received_at,trainer_id,type,review,task_id) " +
+      "VALUES (?,?,?,'2026-01-01T07:00:00Z','restore-demo','request','recorded',?)");
+    const task = db.prepare("INSERT INTO tasks (id,trainer_id,title,due_at,last_reminder_for) VALUES (?,'restore-demo',?,?,?)");
+    for (const [id, title, due, receipt] of [
+      [41, fixtureTitle, '2026-01-01T10:00:00+02:00', confirmedReminderFor],
+      [42, 'Disposable pending reminder', '2026-01-01T09:00:00.000Z', null],
+      [43, 'Disposable rescheduled reminder', '2026-01-01T10:00:00.000Z', '2026-01-01T07:30:00.000Z'],
+    ]) {
+      request.run(id, 'restore:' + id, title, id);
+      task.run(id, title, due, receipt);
+    }
   } finally { db.close(); }
 }
 
-function checkRestoredTrackingFixture() {
+async function checkRestoredTrackingFixture() {
   const { DatabaseSync } = require('node:sqlite');
-  const db = new DatabaseSync(restoredTrackerPath, { readOnly: true });
+  const { dueReminderCount, sendReminders } = require('/opt/trainer-tracking/src/reminders');
+  // This is only the isolated restored copy, never the archived source.
+  const db = new DatabaseSync(restoredTrackerPath, { readOnly: false });
   try {
     const record = db.prepare("SELECT task.title, task.status, request.review FROM tasks AS task " +
       "JOIN messages AS request ON request.task_id=task.id AND request.id=task.id AND request.trainer_id=task.trainer_id " +
       "WHERE task.id=41 AND request.type='request'").get();
     assert.deepEqual(record && [record.title, record.status, record.review], [fixtureTitle, 'waiting', 'recorded'],
       'the restored tracker must retain the synthetic assignment and its original request');
+    const receiptFor = db.prepare('SELECT last_reminder_for FROM tasks WHERE id=?');
+    assert.equal(receiptFor.get(41)?.last_reminder_for, confirmedReminderFor);
+    assert.equal(receiptFor.get(42)?.last_reminder_for, null);
+    assert.equal(receiptFor.get(43)?.last_reminder_for, '2026-01-01T07:30:00.000Z');
+    const now = new Date('2026-01-01T12:00:00.000Z');
+    const delivered = [];
+    const localSend = async text => {
+      const id = /\(#(\d+)\)/u.exec(text)?.[1];
+      assert.ok(id, 'the synthetic reminder must identify its task');
+      delivered.push(Number(id));
+    };
+    assert.equal(dueReminderCount(db, now), 2);
+    await sendReminders(db, now, localSend);
+    assert.deepEqual(delivered, [42, 43], 'do not replay the confirmed deadline or lose due reminders');
+    assert.equal(receiptFor.get(41)?.last_reminder_for, confirmedReminderFor);
+    assert.equal(receiptFor.get(42)?.last_reminder_for, '2026-01-01T09:00:00.000Z');
+    assert.equal(receiptFor.get(43)?.last_reminder_for, '2026-01-01T10:00:00.000Z');
+    await sendReminders(db, new Date(now.getTime() + 60_000), localSend);
+    assert.equal(dueReminderCount(db, now), 0);
+    assert.deepEqual(delivered, [42, 43], 'the next scheduled check must not repeat the reminders');
   } finally { db.close(); }
   console.log('The restored tracker kept the synthetic assignment and original request.');
+  console.log('The restored tracker skipped the confirmed reminder and delivered only pending and rescheduled reminders to the local stub.');
 }
 
 function addRestoreProbe(dir) {
@@ -114,7 +146,7 @@ function addRestoreProbe(dir) {
   cli('publish:workflow', `--id=${restoreProbeId}`);
 }
 
-function checkRestoredState(state) {
+async function checkRestoredState(state) {
   assert.ok(state === 'published' || state === 'inactive', 'choose a restore state to verify');
   const dir = mkdtempSync(join(tmpdir(), 'tracker-restored-'));
   try {
@@ -135,7 +167,7 @@ function checkRestoredState(state) {
       assert.equal(probe.active, false, 'the restored probe is still active after unpublishing');
       assert.equal(probe.activeVersionId, null, 'the restored probe still has a published version');
       console.log('The restored n8n workflows are inactive after offline unpublish.');
-      checkRestoredTrackingFixture();
+      await checkRestoredTrackingFixture();
     }
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -185,7 +217,7 @@ async function main() {
     return;
   }
   if (mode === '--check-disposable-restore') {
-    checkRestoredState(file);
+    await checkRestoredState(file);
     return;
   }
   assert.equal(mode, '--disposable', 'import probe is only for a disposable n8n container');
