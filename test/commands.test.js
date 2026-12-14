@@ -85,6 +85,7 @@ test('/sync privately warns about unreadable active reminder receipts without ch
   assert.equal(reports[0].id, 77);
   assert.match(reports[0].text, /تذكيرات مستحقة غير مؤكّدة الإرسال: 2/u);
   assert.match(reports[0].text, /تعذّر قراءة تأكيد تذكير محفوظ: 2/u);
+  assert.match(reports[0].text, /\/pending تأكيد التذكيرات/u);
   assert.doesNotMatch(reports[0].text, /private|اسم خاص تجريبي|2026-02-30|#80[1-6]/u);
 
   const db = openDb(filename);
@@ -96,6 +97,46 @@ test('/sync privately warns about unreadable active reminder receipts without ch
   await request('/sync', api, 78);
   assert.doesNotMatch(reports[1].text, /تعذّر قراءة تأكيد تذكير محفوظ/u);
   assert.match(reports[1].text, /تذكيرات مستحقة لم تُرسل: 1/u);
+});
+
+test('/pending تأكيد التذكيرات shows a private paged list without exposing task text or receipts', async t => {
+  const { request, filename } = fixture(t, db => {
+    db.exec("INSERT INTO trainers(id,name,alias,active) VALUES ('a','أحمد','أحمد',0),('b','سمير','سمير',1)");
+    const insert = db.prepare('INSERT INTO tasks(id,trainer_id,title,status,due_at,last_reminder_for) VALUES (?,?,?,?,?,?)');
+    for (let id = 1; id <= 22; id++) insert.run(id, 'a', 'hidden task text', 'waiting', '2026-01-16T10:00:00Z', 'hidden receipt');
+    insert.run(23, 'b', 'hidden task text', 'following', '2026-01-14T10:00:00Z', '2026-02-30T10:00:00Z');
+    insert.run(24, 'a', 'closed fixture', 'done', '2026-01-14T10:00:00Z', 'hidden receipt');
+    insert.run(25, 'a', 'rescheduled fixture', 'waiting', '2026-01-15T10:00:00Z', '2026-01-14T10:00:00Z');
+    insert.run(26, 'a', 'bad deadline fixture', 'waiting', '2026-02-30T10:00:00Z', 'hidden receipt');
+    insert.run(27, 'a', 'untouched fixture', 'waiting', '2026-01-15T10:00:00Z', null);
+  });
+  const replies = [];
+  const api = { async send(text, id) { replies.push({ text, id }); },
+    async card() { assert.fail('receipt report must not deliver cards'); },
+    async upload() { assert.fail('receipt report must not upload'); } };
+  const command = '/pending تأكيد التذكيرات';
+  await request(command, api, 91, 99);
+  await request(command, api, 91, 7, 'group');
+  assert.deepEqual(replies, []);
+  await request(command + ' #أحمد', api, 91);
+  await request(command + ' #أحمد', api, 91);
+  assert.equal(replies.length, 1);
+  assert.equal(replies[0].id, 91);
+  assert.match(replies[0].text, /تكليفات تحتاج مراجعة تأكيد التذكير: 22/u);
+  assert.match(replies[0].text, /\/task 1 · أحمد · 2026-01-16/u);
+  assert.match(replies[0].text, /\/task 20 · أحمد/u);
+  assert.match(replies[0].text, /للمتابعة: \/pending تأكيد التذكيرات بعد 20 id a/u);
+  assert.doesNotMatch(replies[0].text, /hidden|سمير|\/task 2[1-7]\b/u);
+  assert.ok(replies[0].text.length <= 4096);
+  await request(command + ' بعد ٢٠ id a', api, 92);
+  assert.deepEqual([...replies[1].text.matchAll(/\/task (\d+) ·/gu)].map(match => Number(match[1])), [21, 22]);
+  await request(command + ' بعد 20', api, 93);
+  assert.match(replies[2].text, /مراجعة تأكيد التذكير: 23/u);
+  assert.deepEqual([...replies[2].text.matchAll(/\/task (\d+) ·/gu)].map(match => Number(match[1])), [21, 22, 23]);
+  assert.doesNotMatch(replies[2].text, /hidden|2026-02-30/u);
+  const db = openDb(filename);
+  try { assert.equal(db.prepare('SELECT last_reminder_for FROM tasks WHERE id=1').get().last_reminder_for, 'hidden receipt'); }
+  finally { db.close(); }
 });
 
 test('/sync separates intake, reply review, and saved corrections from undelivered Telegram cards', async t => {

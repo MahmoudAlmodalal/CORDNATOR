@@ -3,7 +3,7 @@ const { statuses } = require('./labels');
 const { formatDeadline, readDueDraft, shiftDay, validCalendarDay, calendarMidnight } = require('./dates');
 const { trainerChoices, parseTrainerScope } = require('./trainers');
 const { sqlInstant, instantMillis } = require('./sql-timestamps');
-const { reminderQueue } = require('./reminder-query');
+const { reminderQueue, unreadableReminderReceipt } = require('./reminder-query');
 const { awaitingReview, excludedFromReview } = require('./replies');
 const { awaitingIntake } = require('./archive');
 const { awaitingCorrection, readCorrectionDraft } = require('./corrections');
@@ -258,6 +258,8 @@ function parsePendingRequest(message) {
   if (/^\d{4}-\d{1,2}-\d{1,2}$/u.test(day)) {
     return validCalendarDay(day) ? { filter: 'date', day, ...scoped } : { filter: 'invalid_date' };
   }
+  const reminderReceipts = filterLabel(filterText).match(/^(?:تاكيد التذكيرات|reminder receipts)(?: (?:بعد|after) (.+))?$/u);
+  if (reminderReceipts) return { filter: 'reminder_receipts', after: readCursorNumber(reminderReceipts[1]), ...scoped };
   const review = filterLabel(filterText).match(/^(مراجعة|review|خارج المراجعة|excluded)(?: (?:بعد|after) (.+))?$/u);
   if (review) {
     return { filter: ['خارج المراجعة', 'excluded'].includes(review[1]) ? 'excluded' : 'review',
@@ -414,23 +416,51 @@ function pendingCardReport(db, now, after) {
   return lines.join('\n');
 }
 
+const reminderReceiptCommand = '/pending تأكيد التذكيرات';
+function reminderReceiptPageCommand(after, trainerId) {
+  return `${reminderReceiptCommand}${after === undefined ? '' : ` بعد ${after}`}${trainerId == null ? '' : ` id ${trainerId}`}`;
+}
+
+function reminderReceiptReport(db, after, trainer) {
+  const predicate = unreadableReminderReceipt('t');
+  const sources = 'tasks t JOIN trainers r ON r.id=t.trainer_id';
+  const scope = trainer ? 'AND t.trainer_id=?' : '';
+  const params = trainer ? [trainer.id] : [];
+  const { total } = db.prepare(`SELECT count(*) AS total FROM ${sources} WHERE ${predicate} ${scope}`).get(...params);
+  if (!total) return 'لا توجد تكليفات تحتاج مراجعة تأكيد التذكير.';
+  const max = 20;
+  const { due } = reminderQueue('t');
+  const next = db.prepare(`SELECT t.id, r.name, ${due} AS due_instant FROM ${sources}
+    WHERE ${predicate} ${scope} AND t.id>? ORDER BY t.id LIMIT ?`).all(...params, after ?? 0, max + 1);
+  const lines = [`تكليفات تحتاج مراجعة تأكيد التذكير: ${total} (بتوقيت القدس)`];
+  if (!next.length) return `${lines[0]}\nلا توجد تكليفات أخرى بعد هذا الرقم. للعودة: ${reminderReceiptPageCommand(undefined, trainer?.id)}`;
+  for (const row of next.slice(0, max)) {
+    lines.push(`• /task ${row.id} · ${preview(row.name, 96)} · ${formatDeadline(instantMillis(row.due_instant))}`);
+  }
+  lines.push('راجع المحادثة للتأكد من الإرسال السابق. عرض هذه القائمة لا يعيد إرسال أي تذكير.');
+  if (next.length > max) lines.push(`للمتابعة: ${reminderReceiptPageCommand(next[max - 1].id, trainer?.id)}`);
+  return lines.join('\n');
+}
+
 function pendingPages(db, now, { filter, alias, localId, after, day }) {
   if (filter === 'intake') return [unresolvedMessageReport(db, after, false)];
   if (filter === 'card_queue') return [pendingCardReport(db, now, after)];
   const correction = filter === 'correction';
+  const reminderReceipts = filter === 'reminder_receipts';
   const replyView = replyViews[filter];
   const queueCommand = correction ? (cursor, id) => unresolvedCommand(true, cursor, id)
-    : replyView ? (cursor, id) => reviewCommand(replyView, cursor, id) : null;
+    : replyView ? (cursor, id) => reviewCommand(replyView, cursor, id)
+    : reminderReceipts ? reminderReceiptPageCommand : null;
   if (queueCommand && after !== undefined && (!Number.isSafeInteger(after) || after <= 0)) {
     return [`رقم المتابعة غير صالح. ابدأ من جديد بالأمر ${queueCommand(undefined, localId)}.`];
   }
   if (filter === 'invalid_date') return ['التاريخ غير صالح. اكتب تاريخًا موجودًا بصيغة السنة-الشهر-اليوم. مثال: /pending 2026-01-15.'];
-  if (filter === 'invalid') return ['استخدم /pending لعرض الكل، أو /pending اليوم، أو /pending بكرا، أو /pending ٧ أيام، أو /pending 2026-01-15، أو /pending متأخر، أو /pending بلا موعد، أو /pending توضيح الموعد لاختيارات المواعيد، أو /pending رد مقترح للتكليفات التي لها ردّ ينتظر التأكيد، أو /pending مراجعة لقائمة الردود، أو /pending تذكيرات للتذكيرات المستحقة غير المرسلة. مثال لتصفية التكليفات: /pending اليوم #أحمد.'];
+  if (filter === 'invalid') return ['استخدم /pending لعرض الكل، أو /pending اليوم، أو /pending بكرا، أو /pending ٧ أيام، أو /pending 2026-01-15، أو /pending متأخر، أو /pending بلا موعد، أو /pending توضيح الموعد لاختيارات المواعيد، أو /pending رد مقترح للتكليفات التي لها ردّ ينتظر التأكيد، أو /pending مراجعة لقائمة الردود، أو /pending تذكيرات للتذكيرات المستحقة غير المرسلة، أو /pending تأكيد التذكيرات لمراجعة سجلات التذكير غير المقروءة. مثال لتصفية التكليفات: /pending اليوم #أحمد.'];
   const view = pendingViews[filter];
   let trainer;
   if (alias || localId) {
     const matches = alias ? trainerChoices(db, alias, {
-      includeInactiveWithOpenTasks: !queueCommand, includeInactiveWithReplyState: replyView ? filter : null,
+      includeInactiveWithOpenTasks: !queueCommand || reminderReceipts, includeInactiveWithReplyState: replyView ? filter : null,
       includeInactiveWithCorrection: correction,
     })
       : db.prepare('SELECT id,name FROM trainers WHERE id=?').all(localId);
@@ -449,6 +479,7 @@ function pendingPages(db, now, { filter, alias, localId, after, day }) {
   }
   if (correction) return [unresolvedMessageReport(db, after, true, trainer)];
   if (replyView) return [reviewReport(db, replyView, after, trainer)];
+  if (reminderReceipts) return [reminderReceiptReport(db, after, trainer)];
   const scopeText = trainer ? ` لهذا المدرب: ${preview(trainer.name, 100)}` : '';
   const dayRange = reportDayRange(now, filter, day);
   const span = dayRange && (dayRange.first === dayRange.last ? dayRange.first : `${dayRange.first} إلى ${dayRange.last}`);
@@ -483,4 +514,4 @@ async function sendOpenTasks(db, now, message, request, send) {
 }
 
 module.exports = { sendSummary, dailySummaryProgress, summaryDeliveryStatus, deadlineDecisionStatus,
-  parsePendingRequest, sendOpenTasks };
+  parsePendingRequest, sendOpenTasks, reminderReceiptCommand };

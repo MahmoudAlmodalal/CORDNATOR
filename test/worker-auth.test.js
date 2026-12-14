@@ -787,7 +787,13 @@ test('Worker /sync reports unreadable reminder history even before the deadline'
   assert.equal(reports.length, 1);
   assert.match(reports[0].text, /تعذّر قراءة تأكيد تذكير محفوظ: 1/u);
   assert.match(reports[0].text, /تذكيرات مستحقة غير مؤكّدة الإرسال: 0/u);
+  assert.match(reports[0].text, /\/pending تأكيد التذكيرات/u);
   assert.doesNotMatch(reports[0].text, /private|اسم خاص تجريبي|#801/u);
+  await call('/update', { message: { message_id: 78, text: '/pending تأكيد التذكيرات',
+    from: { id: 1 }, chat: { id: 1, type: 'private' } } });
+  assert.equal(reports.length, 2);
+  assert.match(reports[1].text, /\/task 801 · اسم خاص تجريبي · 2026-12-14/u);
+  assert.doesNotMatch(reports[1].text, /private receipt|private fixture/u);
   assert.equal(db.prepare('SELECT last_reminder_for FROM tasks WHERE id=801').get().last_reminder_for,
     'invalid private receipt');
 });
