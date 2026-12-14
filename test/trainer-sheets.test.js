@@ -1081,6 +1081,43 @@ test('Sheets re-reads after an incomplete receipt and does not repeat applied ch
   assert.deepEqual(status(), { lastSuccess: new Date(instant).toISOString() });
 });
 
+test('/sync identifies a Sheets write permission failure after a successful read', async t => {
+  const { db, api, targets, calls, weeks } = fixture(t);
+  const date = new Date('2025-12-03T10:00:00Z');
+  const clock = () => date.getTime();
+  const { trainer, spreadsheetId } = targets[0];
+  const score = weeks[1].data[0].rowData[7].values;
+  let denied = true;
+  const sync = () => syncTrainerSheets(db, targets, {
+    read: api.read,
+    async write(id, changes) {
+      if (denied) throw new ProviderRequestError('Google Sheets write', 403);
+      return api.write(id, changes);
+    },
+  }, date, clock);
+  const report = async message_id => {
+    let text;
+    await sendSyncReport(db, [trainer], { message_id, chat: { id: 7 } }, { month: '' },
+      async message => { text = message; }, clock);
+    return text;
+  };
+
+  await assert.rejects(sync(), /Google Sheets write: HTTP 403/u);
+  assert.deepEqual([calls.reads, calls.batches.length], [1, 0]);
+  assert.equal(score[3].userEnteredValue, undefined);
+  const blocked = await report(42);
+  assert.match(blocked, /تعذّرت الكتابة بعد قراءة الملف[^\n]+صلاحية تعديل الملف[^\n]+HTTP 403/u);
+  assert.doesNotMatch(blocked, /أعد ربط اعتماد|fake-sheet-01|٨٠٪/u);
+  const key = `google_sheets_status:${spreadsheetId}`;
+  db.prepare('UPDATE settings SET value=? WHERE key=?').run(JSON.stringify({ issue: { code: 'access', status: 403 } }), key);
+  assert.match(await report(43), /راجع اعتماد Google وصلاحية تعديل الملف/u, 'older saved errors still have a usable hint');
+  denied = false;
+  await sync();
+  assert.deepEqual([calls.reads, calls.batches.length], [2, 1]);
+  assert.deepEqual(score[3].userEnteredValue, { numberValue: 0.8 });
+  assert.doesNotMatch(await report(44), /HTTP 403|صلاحية تعديل|بلا تأكيد محفوظ/u);
+});
+
 test('a verified manual-score observation survives failed writes and unavailable reads', async t => {
   const { db, sync, calls, weeks, loseNextResponse, failNextRead } = fixture(t);
   const row = weeks[1].data[0].rowData[7].values;

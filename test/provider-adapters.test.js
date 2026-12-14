@@ -166,7 +166,9 @@ test('/sync distinguishes access, missing file and rate limit errors from Google
       INSERT INTO messages(message_key, original_text, received_at, trainer_id, type, review)
       VALUES ('fixture:1','تقييم جودة الشرح للأسبوع ٢: ٨٠٪','2026-01-15T10:00:00.000Z','a','note','recorded');`);
   } finally { db.close(); }
-  for (const [code, hint] of [[403, /صلاحية تعديل الملف/u], [404, /راجع معرّف ملف/u], [429, /حدّ الطلبات/u]]) {
+  for (const [code, hint] of [[401, /أعد ربط اعتماد Google Sheets OAuth2/u],
+    [403, /تعذّرت قراءة الملف[^\n]+مشاركة الملف مع حساب Google المتصل/u],
+    [404, /راجع معرّف ملف/u], [429, /حدّ الطلبات/u]]) {
     status = code;
     await assert.rejects(tick(), new RegExp(`Google Sheets read: HTTP ${code}`));
     const text = await report(code);

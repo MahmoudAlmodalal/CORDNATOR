@@ -29,13 +29,14 @@ class DuplicateSheetMappingError extends Error {
   }
 }
 
-function syncIssue(error) {
+function syncIssue(error, operation) {
   if (error instanceof TemplateError || error instanceof RecordDateError || error instanceof RecordLinkError) return error.issue;
   if (error instanceof MissingSheetsConfirmationError) return { code: 'write_unconfirmed' };
   if (error instanceof UnverifiedSpreadsheetError) return { code: 'read_identity_unverified' };
   if (error instanceof ProviderRequestError) {
     const status = error.status;
-    if (status === 401 || status === 403) return { code: 'access', status };
+    if (status === 401 || status === 403) return { code: 'access', status,
+      ...(operation ? { operation } : {}) };
     if (status === 404) return { code: 'not_found', status };
     if (status === 429) return { code: 'rate_limit', status };
     if (status) return { code: 'unavailable', status };
@@ -346,6 +347,7 @@ async function syncTrainerSheets(db, targets, api, now, clock = Date.now, { rech
     const status = sheetSyncStatus(db, spreadsheetId, asOf);
     const saveStatus = value => save.run(statusKey(spreadsheetId), JSON.stringify(value));
     let observedScores = status.protectedScores;
+    let operation;
     try {
       const key = progressKey(spreadsheetId);
       const previous = get.get(key)?.value;
@@ -374,7 +376,9 @@ async function syncTrainerSheets(db, targets, api, now, clock = Date.now, { rech
         clearFileThrottle();
         continue;
       }
+      operation = 'read';
       const workbook = await api.read(spreadsheetId);
+      operation = undefined;
       const { requests, protectedScores } = workbookChanges(workbook, trainer, month, records);
       // A successful read establishes which manual scores were kept, even
       // if a later write to other cells fails. A failed read proves nothing.
@@ -383,7 +387,9 @@ async function syncTrainerSheets(db, targets, api, now, clock = Date.now, { rech
         // A response can be lost after Google applies the write. Re-read even
         // if a subsequent Telegram correction returns to the prior snapshot.
         save.run(key, writePending);
+        operation = 'write';
         await api.write(spreadsheetId, requests);
+        operation = undefined;
       }
       transaction(db, () => {
         save.run(key, fingerprint);
@@ -391,7 +397,7 @@ async function syncTrainerSheets(db, targets, api, now, clock = Date.now, { rech
         clearFileThrottle();
       });
     } catch (error) {
-      const issue = syncIssue(error);
+      const issue = syncIssue(error, operation);
       limited = issue.code === 'rate_limit';
       transaction(db, () => {
         saveStatus({ lastSuccess: status.lastSuccess, protectedScores: observedScores, issue });

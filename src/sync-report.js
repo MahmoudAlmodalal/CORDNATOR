@@ -59,7 +59,11 @@ function describeIssue(issue) {
       ? `تاريخ غير صالح للتكليف #${issue.taskId}؛ راجع البطاقة عبر /task ${issue.taskId}`
       : 'تاريخ غير صالح في ملاحظة تقييم؛ راجع أرشيف المدرب';
     case 'status_unreadable': return 'حالة المزامنة المحفوظة غير قابلة للقراءة؛ سيُعاد التحقق في الجدولة';
-    case 'access': return `راجع اعتماد Google وصلاحية تعديل الملف${status}`;
+    case 'access':
+      if (issue.status === 401) return `رفض Google الاعتماد؛ أعد ربط اعتماد Google Sheets OAuth2 في عقدتَي n8n${status}`;
+      if (issue.operation === 'read') return `تعذّرت قراءة الملف؛ راجع مشاركة الملف مع حساب Google المتصل${status}`;
+      if (issue.operation === 'write') return `تعذّرت الكتابة بعد قراءة الملف؛ راجع صلاحية تعديل الملف لحساب Google المتصل${status}`;
+      return `راجع اعتماد Google وصلاحية تعديل الملف${status}`;
     case 'not_found': return `راجع معرّف ملف Google Sheets وصلاحية الوصول إليه${status}`;
     case 'write_unconfirmed': return 'لم يصل تأكيد الكتابة؛ سيُعاد التحقّق من الملف قبل تكرارها';
     case 'read_identity_unverified': return 'تعذّر التحقّق من هوية الملف المقروء؛ لم تُكتب تغييرات';
