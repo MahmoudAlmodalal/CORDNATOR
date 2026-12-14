@@ -763,6 +763,67 @@ for (const successBody of [false, true]) test(`Worker defers reminders on a rate
   assert.equal(marker(), '2026-12-13T11:00:00Z');
 });
 
+test('Worker /sync lists Telegram and OneDrive failures from the same scheduled check', async t => {
+  let wall = Date.parse('2026-12-13T12:00:00Z');
+  t.mock.method(Date, 'now', () => wall);
+  const trainers = [{ id: 'a', name: 'مدرّب تجريبي' }];
+  const { db, call } = workerTracker(t, { TRAINERS_JSON: JSON.stringify(trainers),
+    MS_CLIENT_ID: 'fixture', MS_CLIENT_SECRET: 'fixture', MS_REFRESH_TOKEN: 'fixture' });
+  loadTrainers(db, trainers);
+  db.exec("INSERT INTO tasks(id,trainer_id,title,due_at) VALUES (1,'a','تقرير تجريبي','2026-12-13T11:00:00Z')");
+  markDirty(db);
+  let telegramDown = true, trackingDown = true;
+  const reminders = [], uploads = [], reports = [];
+  fixtureFetch = async (address, options) => {
+    const url = new URL(address);
+    if (url.hostname === 'api.telegram.org' && url.pathname.endsWith('/sendMessage')) {
+      const { text } = JSON.parse(options.body);
+      if (text.startsWith('فات موعد')) {
+        reminders.push(text);
+        if (telegramDown) return Response.json({ ok: false, error_code: 500,
+          description: 'private Telegram fixture' }, { status: 500 });
+      } else {
+        reports.push(text);
+      }
+      return Response.json({ ok: true, result: { message_id: 101, chat: { id: 1 } } });
+    }
+    if (url.hostname === 'login.microsoftonline.com') return Response.json({ access_token: 'fixture' });
+    if (url.hostname === 'graph.microsoft.com' && options.method === 'PUT') {
+      const name = decodeURIComponent(url.pathname).split('/').at(-2).replace(/:$/u, '');
+      uploads.push(name);
+      if (name.startsWith('متابعة') && trackingDown) return new Response('private OneDrive fixture', { status: 500 });
+      return Response.json({ id: 'fixture' });
+    }
+    assert.fail('unexpected synthetic provider request');
+  };
+  const tick = () => call('/tick', { scheduledTime: wall });
+  const sync = async message_id => {
+    await call('/update', { message: { message_id, text: '/sync', from: { id: 1 }, chat: { id: 1, type: 'private' } } });
+    return reports.at(-1);
+  };
+
+  await assert.rejects(tick(), /تعذّر إرسال بعض التذكيرات/u);
+  const both = await sync(61);
+  assert.match(both, /الخدمات التي تعثّرت في هذا الفحص: Telegram، OneDrive\./u);
+  assert.match(both, /مزامنة Google Sheets غير متاحة في نسخة Cloudflare/u);
+  assert.match(both, /رُفع الأرشيف؛ ملف المتابعة بانتظار الرفع/u);
+  assert.doesNotMatch(both, /private Telegram|private OneDrive/u);
+
+  wall += 60_000;
+  telegramDown = false;
+  await assert.rejects(tick(), /OneDrive upload: HTTP 500/u);
+  assert.match(await sync(62), /الخدمات التي تعثّرت في هذا الفحص: OneDrive\./u);
+  assert.equal(reminders.length, 2);
+  wall += 60_000;
+  trackingDown = false;
+  await tick();
+  const healthy = await sync(63);
+  assert.match(healthy, /انتهى الفحص دون أخطاء مسجّلة/u);
+  assert.doesNotMatch(healthy, /الخدمات التي تعثّرت/u);
+  assert.equal(reminders.length, 2, 'the confirmed reminder is not replayed');
+  assert.deepEqual(uploads, ['أرشيف الرسائل.xlsx', 'متابعة التكليفات.xlsx', 'متابعة التكليفات.xlsx', 'متابعة التكليفات.xlsx']);
+});
+
 for (const firstFails of [false, true]) {
   test(`overlapping Worker checks wait for the current export (${firstFails ? 'failed' : 'successful'} upload)`, async t => {
     const wall = Date.parse('2026-12-13T12:00:00Z');

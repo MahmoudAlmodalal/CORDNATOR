@@ -302,6 +302,7 @@ export class TrainerTrackerDO extends DurableObject {
     const started = scheduled
       ? recordScheduledCheck(this.db, Number.isFinite(trigger.getTime()) ? trigger : now, now.getTime())
       : null;
+    const failedServices = new Set();
     const reply = response => telegram.send(response, message.message_id);
     try {
       const sync = parseSyncRequest(message);
@@ -345,29 +346,32 @@ export class TrainerTrackerDO extends DurableObject {
       }
 
       const errors = [];
-      const attempt = async action => {
-        try { await action(); } catch (error) { errors.push(error); }
+      const attempt = async (service, action) => {
+        try { await action(); } catch (error) {
+          errors.push(error);
+          failedServices.add(service);
+        }
       };
       if (!scheduled) {
-        await attempt(() => handleUpdate(this.db, update, config, telegram, now));
+        await attempt('telegram', () => handleUpdate(this.db, update, config, telegram, now));
       } else if (telegram.ready()) {
-        await attempt(() => sendSummary(this.db, now, telegram.send, clock));
-        if (telegram.ready()) await attempt(() => sendReminders(this.db, now, telegram.send));
+        await attempt('telegram', () => sendSummary(this.db, now, telegram.send, clock));
+        if (telegram.ready()) await attempt('telegram', () => sendReminders(this.db, now, telegram.send));
       }
       if ((scheduled || !errors.length) && telegram.ready()) {
         for (const row of this.db.prepare('SELECT id FROM messages WHERE pending_view IS NOT NULL ORDER BY id').all()) {
-          await attempt(() => deliverCard(this.db, telegram, row.id));
+          await attempt('telegram', () => deliverCard(this.db, telegram, row.id));
           if (!telegram.ready()) break;
         }
       }
       telegram.finish();
-      if (uploader) await attempt(() => exportPending(this.db, uploader, clock));
+      if (uploader) await attempt('onedrive', () => exportPending(this.db, uploader, clock));
       if (errors.length) throw errors[0];
       if (started != null) recordScheduledResult(this.db, started, true, clock());
       return { ok: true };
     } catch (error) {
       if (started != null) {
-        try { recordScheduledResult(this.db, started, false, clock()); } catch { /* Keep the original error. */ }
+        try { recordScheduledResult(this.db, started, false, clock(), failedServices); } catch { /* Keep the original error. */ }
       }
       throw error;
     }
