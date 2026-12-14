@@ -13,7 +13,7 @@ const { run } = require('../src/runtime');
 const { ProviderRequestError } = require('../src/provider-errors');
 const { sheetTargets, syncTrainerSheets, sheetSyncStatus } = require('../src/trainer-sheets');
 const { sheetRecordsByMonth } = require('../src/trainer-sheet-data');
-const { sendSyncReport } = require('../src/sync-report');
+const { parseSyncRequest, sendSyncReport } = require('../src/sync-report');
 const { googleSheetsApi } = require('../nodes/TrainerTracking.node');
 
 const criteria = [
@@ -1649,18 +1649,18 @@ test('a scheduled tick backfills a cross-year assignment after its destination s
   assert.deepEqual(column(2), ['2027-01-01 01:30']);
 });
 
-test('editing a deadline into another month moves the plan row and preserves manual edits in the old month', async t => {
+test('moving a deadline to an unlinked month reports the missing plan until the file is linked', async t => {
   const db = openDb();
   t.after(() => db.close());
   const trainer = { id: 'trainer', name: 'مدرب تجريبي', telegram_id: 42,
-    google_sheets: { '2025-12': 'fake-december', '2026-01': 'fake-january' } };
+    google_sheets: { '2025-12': 'fake-december' } };
   loadTrainers(db, [trainer]);
   const december = fakeWorkbook(trainer.name, 12, 2025).workbook;
   const january = fakeWorkbook(trainer.name, 1, 2026).workbook;
   const books = new Map([['fake-december', december], ['fake-january', january]]);
-  const batches = [];
+  const batches = [], reads = [];
   const api = {
-    async read(id) { return structuredClone(books.get(id)); },
+    async read(id) { reads.push(id); return structuredClone(books.get(id)); },
     async write(id, requests) { batches.push(id); applyCellChanges(books.get(id), requests); },
   };
   const now = new Date('2025-12-28T10:00:00Z');
@@ -1668,6 +1668,12 @@ test('editing a deadline into another month moves the plan row and preserves man
   let card;
   const chat = { type: 'private', id: 11 };
   const from = { id: 11 };
+  const report = async (message_id, text) => {
+    const message = { message_id, chat, from, text };
+    let result;
+    await sendSyncReport(db, [trainer], message, parseSyncRequest(message), async reply => { result = reply; }, () => now.getTime());
+    return result;
+  };
   const bot = { async card(_id, next) { card = next; return 300; }, async answer() {} };
   const update = data => handleUpdate(db, data, { chatId: '11', coordinatorId: '11' }, bot, now);
   const press = text => {
@@ -1686,8 +1692,22 @@ test('editing a deadline into another month moves the plan row and preserves man
   old[1].userEnteredValue = cell('عنوان حرّره المنسّق يدويًا').userEnteredValue;
 
   await press('تعديل الموعد');
-  await press('2026-01-02');
-  await update({ message: { chat, from, message_id: 2, text: '١٨:٣٠', reply_to_message: { message_id: 300 } } });
+  await press('2026-01-01');
+  await update({ message: { chat, from, message_id: 2, text: '٠٠:١٥', reply_to_message: { message_id: 300 } } });
+  await sync();
+  assert.deepEqual(batches, ['fake-december', 'fake-december']);
+  assert.deepEqual(old[1], cell('عنوان حرّره المنسّق يدويًا'));
+  assert.deepEqual(old[2], {});
+  assert.deepEqual({ ...db.prepare('SELECT id,due_at FROM tasks').get() }, { id: 1, due_at: '2025-12-31T22:15:00.000Z' });
+  const readCount = reads.length;
+  const waiting = await report(90, '/sync ٢٠٢٦-٠١ id trainer');
+  assert.match(waiting, /تكليفات محفوظة بلا ملف خطة للشهر[\s\S]+مدرب تجريبي · 2026-01: 1/u);
+  assert.doesNotMatch(waiting, /تقرير الحضور|fake-december|fake-january/u);
+  assert.doesNotMatch(await report(91, '/sync ٢٠٢٥-١٢'), /تكليفات محفوظة بلا ملف خطة للشهر/u);
+  assert.equal(reads.length, readCount);
+  assert.equal(batches.length, 2);
+
+  trainer.google_sheets['2026-01'] = 'fake-january';
   await sync();
   await sync();
   assert.deepEqual(batches, ['fake-december', 'fake-december', 'fake-january']);
@@ -1695,5 +1715,44 @@ test('editing a deadline into another month moves the plan row and preserves man
   assert.deepEqual(old[2], {});
   const moved = january.sheets[0].data[0].rowData[5].values;
   assert.equal(moved[1].userEnteredValue.stringValue, originalTitle);
-  assert.equal(moved[2].userEnteredValue.stringValue, '2026-01-02 18:30');
+  assert.equal(moved[2].userEnteredValue.stringValue, '2026-01-01 00:15');
+  assert.doesNotMatch(await report(92, '/sync ٢٠٢٦-٠١ id trainer'), /تكليفات محفوظة بلا ملف خطة للشهر/u);
+});
+
+test('/sync only counts valid plan destinations for trainers using Sheets and honors scope', async t => {
+  const db = openDb();
+  t.after(() => db.close());
+  const directory = [
+    { id: 'a', name: 'أحمد', google_sheets: { '2025-12': 'demo-december' } },
+    { id: 'b', name: 'بلال' },
+    { id: 'c', name: 'سارة', google_sheets: { '2026-02': 'demo-february' } },
+  ];
+  loadTrainers(db, directory);
+  const task = db.prepare("INSERT INTO tasks(id,trainer_id,title,due_at) VALUES (?,?,'عنوان خاص تجريبي',?)");
+  const source = db.prepare(`INSERT INTO messages(id,message_key,received_at,original_text,type,review,trainer_id,task_id)
+    VALUES (?,?,'2025-12-31T22:15:00Z','نص خاص تجريبي','request','recorded',?,?)`);
+  for (const [id, trainer, author, due] of [
+    [1, 'a', 'a', null], [2, 'a', 'b', '2026-01-03T13:00:00Z'],
+    [3, 'a', 'a', '2026-02-30T11:00:00Z'], [4, 'b', 'b', '2026-01-05T12:00:00Z'],
+    [5, 'c', 'c', '2026-01-06T12:00:00Z'],
+  ]) {
+    task.run(id, trainer, due);
+    source.run(id, 'plan-fixture:' + id, author, id);
+  }
+  const report = async (id, text) => {
+    const message = { message_id: id, text, chat: { id: 7, type: 'private' } };
+    let result;
+    await sendSyncReport(db, directory, message, parseSyncRequest(message), async reply => { result = reply; },
+      () => Date.parse('2026-01-06T13:00:00Z'));
+    return result;
+  };
+  const everyTrainer = await report(1, '/sync');
+  assert.match(everyTrainer, /أحمد · 2026-01: 1/u);
+  assert.match(everyTrainer, /سارة · 2026-01: 1/u);
+  assert.doesNotMatch(everyTrainer, /بلال|أحمد · 2026-0[23]:|خاص تجريبي|demo-december/u);
+  const scoped = await report(2, '/sync ٢٠٢٦-٠١ id a');
+  assert.match(scoped, /أحمد · 2026-01: 1/u);
+  assert.doesNotMatch(scoped, /سارة/u);
+  assert.doesNotMatch(await report(3, '/sync id b'), /تكليفات محفوظة بلا ملف خطة للشهر/u);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM tasks').get().n, 5);
 });

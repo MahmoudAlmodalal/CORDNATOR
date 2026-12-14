@@ -13,7 +13,7 @@ const { parseTrainerScope, trainersMatchingAlias } = require('./trainers');
 const { awaitingIntake } = require('./archive');
 const { awaitingReview } = require('./replies');
 const { awaitingCorrection } = require('./corrections');
-const { kpiEntry, kpiLabels } = require('./trainer-sheet-data');
+const { kpiEntry, kpiLabels, unlinkedPlanMonths } = require('./trainer-sheet-data');
 
 function parseSyncRequest(message) {
   if (!Number.isSafeInteger(message?.message_id) || message.forward_origin || typeof message.text !== 'string') return null;
@@ -211,6 +211,28 @@ function unlinkedKpiText(db, trainers, targets, month) {
   return ['مدخلات تقييم بلا ملف شهر مرتبط', ...lines].join('\n');
 }
 
+function unlinkedPlanText(db, targets, month) {
+  const configured = new Map();
+  for (const target of targets) {
+    const group = configured.get(target.trainer.id) ?? { trainer: target.trainer, months: new Set() };
+    group.months.add(target.month);
+    configured.set(target.trainer.id, group);
+  }
+  const lines = [];
+  let omitted = 0;
+  for (const { trainer, months } of configured.values()) {
+    const missing = unlinkedPlanMonths(db, trainer.id, months, month);
+    for (const period of [...missing.keys()].sort().reverse()) {
+      if (lines.length === 4) omitted++;
+      else lines.push(`• ${trainerName(trainer.name)} · ${period}: ${missing.get(period)}`);
+    }
+  }
+  if (!lines.length) return '';
+  if (omitted) lines.push(`و${omitted} فترات أخرى؛ ضيّق العرض بذكر الشهر أو المدرّب.`);
+  lines.push('التكليفات محفوظة محليًا. اربط ملف الشهر لتظهر في الخطة عند المزامنة التالية.');
+  return ['تكليفات محفوظة بلا ملف خطة للشهر', ...lines].join('\n');
+}
+
 function protectedScoreText(protectedScores) {
   if (!protectedScores?.length) return '';
   const cells = protectedScores.slice(0, 3).map(({ week, cell }) => `${cell} (الأسبوع ${week})`).join('، ');
@@ -262,7 +284,8 @@ function buildReport(db, trainers, { month, alias, localId }, asOf, { runtime = 
     trainer = matches[0];
     targets = targets.filter(target => target.trainer.id === trainer.id);
   }
-  const notices = [status, unlinkedKpiText(db, trainer ? [trainer] : directory.values(), targets, month)].filter(Boolean).join('\n\n');
+  const notices = [status, unlinkedPlanText(db, targets, month),
+    unlinkedKpiText(db, trainer ? [trainer] : directory.values(), targets, month)].filter(Boolean).join('\n\n');
   if (!targets.length && !trainer) return `${notices}\n\nلا توجد ملفات Google Sheets مرتبطة.`;
   if (month) targets = targets.filter(target => target.month === month);
   if (!targets.length) return `${notices}\n\nلا توجد ملفات Google Sheets مرتبطة${month ? ` لشهر ${month}` : ''}${trainer ? ` للمدرّب ${trainerName(trainer.name)}` : ''}.`;

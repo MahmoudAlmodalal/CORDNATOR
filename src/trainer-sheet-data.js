@@ -129,6 +129,27 @@ function taskStatus(task, now) {
   return task.status === 'following' ? 'قيد التنفيذ' : 'لم يبدأ';
 }
 
+const planRequestJoin = `JOIN messages m ON m.id=t.id AND m.type='request' AND m.trainer_id=t.trainer_id
+  AND (m.task_id=t.id OR m.task_id IS NULL)`;
+const planInstant = task => task.due_at ? task.due_instant : task.requested_at;
+
+function unlinkedPlanMonths(db, trainerId, linked, onlyMonth) {
+  const missing = new Map();
+  // A status check needs only timestamps from valid request links, not titles
+  // or replies. Use the same Jerusalem month and fallback as the plan writer.
+  const tasks = db.prepare(`SELECT t.due_at, ${sqlDeadline('t.due_at')} AS due_instant,
+    ${messageInstant('m')} AS requested_at
+    FROM tasks t ${planRequestJoin} WHERE t.trainer_id=?`).iterate(trainerId);
+  for (const task of tasks) {
+    const instant = planInstant(task);
+    if (instant == null) continue;
+    const { month } = period(instant, 0);
+    if ((onlyMonth && month !== onlyMonth) || linked.has(month)) continue;
+    missing.set(month, (missing.get(month) ?? 0) + 1);
+  }
+  return missing;
+}
+
 function sheetRecordsByMonth(db, trainerId, months, now) {
   /** @type {Map<string, { plans: object[], evaluations: object[], error?: RecordDateError | RecordLinkError }> } */
   const byMonth = new Map(months.map(month => [month, { plans: [], evaluations: [] }]));
@@ -141,8 +162,7 @@ function sheetRecordsByMonth(db, trainerId, months, now) {
         WHERE ${confirmedLink('done', 't')} AND done.outcome='done'
       ) AS completed_instant
     FROM tasks t
-    LEFT JOIN messages m ON m.id=t.id AND m.type='request' AND m.trainer_id=t.trainer_id
-      AND (m.task_id=t.id OR m.task_id IS NULL)
+    LEFT ${planRequestJoin}
     LEFT JOIN messages reply ON reply.id=t.last_reply_id AND ${confirmedLink('reply', 't')}
     WHERE t.trainer_id=? ORDER BY requested_at,t.id
   `).all(trainerId);
@@ -156,7 +176,7 @@ function sheetRecordsByMonth(db, trainerId, months, now) {
       if (records) records.error ??= error;
       continue;
     }
-    const date = task.due_at ? task.due_instant : task.requested_at;
+    const date = planInstant(task);
     if (date == null) throw new RecordDateError(task.id);
     const destination = period(date, sheetWeek(task.original_text));
     const records = byMonth.get(destination.month);
@@ -192,4 +212,5 @@ function sheetRecordsByMonth(db, trainerId, months, now) {
   return byMonth;
 }
 
-module.exports = { RecordDateError, RecordLinkError, kpiEntry, inspectKpi, kpiLabels, kpiRow, sheetRecordsByMonth, sheetText, sheetWeek };
+module.exports = { RecordDateError, RecordLinkError, kpiEntry, inspectKpi, kpiLabels, kpiRow, sheetRecordsByMonth,
+  sheetText, sheetWeek, unlinkedPlanMonths };
