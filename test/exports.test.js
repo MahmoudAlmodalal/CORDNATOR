@@ -9,6 +9,7 @@ const { openDb, loadTrainers, markDirty } = require('../src/db');
 const { confirmReply } = require('../src/replies');
 const { stageCorrection, commitCorrection } = require('../src/corrections');
 const { exportPending, trackingWorkbook } = require('../src/exports');
+const { run } = require('../src/runtime');
 
 const archive = 'أرشيف الرسائل.xlsx';
 const tracking = 'متابعة التكليفات.xlsx';
@@ -81,6 +82,55 @@ test('tracking leaves an impossible deadline blank instead of rolling it into th
   const due = sheet[0].indexOf('الموعد (القدس)');
   assert.equal(sheet[1][due] ?? null, null);
   assert.equal(sheet[2][due], '2024-02-29 10:00:00');
+});
+
+test('repairing a deadline draft leaves Excel unchanged until the new time is saved', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'trainer-export-deadline-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const filename = join(dir, 'tracker.sqlite');
+  const date = Date.parse('2026-12-14T10:00:00Z') / 1000;
+  const chat = { id: 7, type: 'private' }, from = { id: 7 };
+  let card, query = 0;
+  const files = [], remote = new Map();
+  const api = { async card(id, data) { card = data; return id ?? 101; }, async answer() {}, async send() {},
+    async upload(name, bytes) { files.push(name); remote.set(name, bytes); } };
+  const update = event => run({ filename, clock: () => date * 1000, trainers: [{ id: 'a', name: 'مدرّب تجريبي', telegram_id: 22 }],
+    config: { chatId: 7, coordinatorId: 7 }, update: event, api });
+  const message = (message_id, text, extra = {}) => ({ message: { message_id, text, chat, from, date, ...extra } });
+  const press = label => {
+    const button = card.reply_markup.inline_keyboard.flat().find(entry => entry.text === label);
+    assert.ok(button, label);
+    return update({ callback_query: { id: `fixture-${++query}`, from, data: button.callback_data, message: { message_id: 101, chat } } });
+  };
+  const deadline = sheet => sheet[1][sheet[0].indexOf('الموعد (القدس)')];
+  const original = 'أرسل تقرير الحضور يوم ٢٠٢٦-١٢-١٥ الساعة ١٦';
+  await update(message(1, original, { forward_origin: { type: 'user', date, sender_user: { id: 22 } } }));
+  assert.deepEqual(files, [archive, tracking]);
+  const firstWorkbook = remote.get(tracking);
+  assert.equal(deadline(await rows(firstWorkbook)), '2026-12-15 16:00:00');
+
+  await press('تعديل الموعد');
+  const db = openDb(filename);
+  try {
+    db.prepare('UPDATE tasks SET due_draft=? WHERE id=1').run('{synthetic-private-draft');
+    const draftExport = await rows(await trackingWorkbook(db));
+    assert.equal(deadline(draftExport), '2026-12-15 16:00:00');
+    assert.doesNotMatch(JSON.stringify(draftExport), /synthetic-private-draft/u);
+  } finally { db.close(); }
+  await update(message(2, '/task ١'));
+  await press('إعادة اختيار الموعد');
+  await press('2026-12-16');
+  assert.deepEqual(files, [archive, tracking], 'a recovered draft did not queue another upload');
+  assert.equal(remote.get(tracking), firstWorkbook);
+
+  const picked = message(3, '١٧:٣٠', { reply_to_message: { message_id: 101 } });
+  await update(picked);
+  await update(picked);
+  assert.deepEqual(files, [archive, tracking, archive, tracking], 'one export followed the saved change');
+  assert.equal(deadline(await rows(remote.get(tracking))), '2026-12-16 17:30:00');
+  const archived = await rows(remote.get(archive));
+  assert.equal(archived.length, 2, 'deadline choices are not forwarded archive records');
+  assert.equal(archived[1][1], original);
 });
 
 test('retry replaces both OneDrive workbooks with the latest confirmed links', async t => {
