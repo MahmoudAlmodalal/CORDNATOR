@@ -1,8 +1,9 @@
 'use strict';
 
-const { copyFileSync, mkdtempSync, rmSync, statSync } = require('node:fs');
+const { spawnSync } = require('node:child_process');
+const { closeSync, copyFileSync, mkdtempSync, openSync, rmSync, statSync } = require('node:fs');
 const { tmpdir } = require('node:os');
-const { join } = require('node:path');
+const { join, resolve } = require('node:path');
 const { DatabaseSync } = require('node:sqlite');
 const { openDb, additiveColumns, lastReplyMigrationKey } = require('../src/db');
 const { readCorrectionDraft } = require('../src/corrections');
@@ -181,24 +182,69 @@ function checkExcludedReview(db) {
   if (invalid) throw new BackupCheckError('An excluded review record has an invalid type, link, draft, or outcome.');
 }
 
+function stageSqlite(filename, staged) {
+  try {
+    if (!statSync(filename).isFile()) throw Error();
+    copyFileSync(filename, staged);
+    try {
+      if (!statSync(`${filename}-wal`).isFile()) throw Error();
+      copyFileSync(`${filename}-wal`, `${staged}-wal`);
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+    }
+  } catch {
+    throw new BackupCheckError('Cannot copy the backup file or its SQLite journal.');
+  }
+}
+
+function stageArchive(filename, staged) {
+  const archive = resolve(filename);
+  const unreadable = 'Cannot read the compressed backup archive.';
+  if (!statSync(archive, { throwIfNoEntry: false })?.isFile()) throw new BackupCheckError(unreadable);
+  // Discard any inherited tar/gzip options, and never emit paths, member
+  // names, or diagnostics from the archive tools.
+  const env = { PATH: process.env.PATH, LC_ALL: 'C' };
+  const gzip = spawnSync('gzip', ['-t', '--', archive], { env, stdio: 'ignore' });
+  if (gzip.status !== 0) throw new BackupCheckError(unreadable);
+  function tar(args, output = 'pipe') {
+    const result = spawnSync('tar', ['--force-local', '--gzip', '--file', archive, '--quoting-style=escape', ...args],
+      { env, encoding: 'utf8', maxBuffer: 4 * 1024 * 1024, stdio: ['ignore', output, 'ignore'] });
+    if (result.status !== 0) throw new BackupCheckError(unreadable);
+    return result.stdout;
+  }
+  const listed = tar(['--list']).split('\n');
+  const dbMembers = listed.filter(name => name === 'trainer-tracking.sqlite' || name === './trainer-tracking.sqlite');
+  const walMembers = listed.filter(name => name === 'trainer-tracking.sqlite-wal' || name === './trainer-tracking.sqlite-wal');
+  if (!dbMembers.length) throw new BackupCheckError('The backup archive has no tracking database at its root.');
+  if (dbMembers.length !== 1 || walMembers.length > 1) {
+    throw new BackupCheckError('The backup archive has multiple tracking databases or SQLite journals.');
+  }
+  const members = [...dbMembers, ...walMembers];
+  const select = ['--no-recursion', '--no-wildcards', '--anchored'];
+  const details = tar(['--list', '--verbose', ...select, '--', ...members]).trimEnd().split('\n');
+  if (details.length !== members.length || details.some(line => !line.startsWith('-'))) {
+    throw new BackupCheckError('The tracking database and its SQLite journal must be regular archive files.');
+  }
+  for (const [index, member] of members.entries()) {
+    // Stream only these literal members into files we create in the private
+    // staging directory; never restore any archive path, links, or permissions.
+    const file = openSync(index === 0 ? staged : staged + '-wal', 'wx', 0o600);
+    try {
+      tar(['--extract', '--to-stdout', ...select, '--', member], file);
+    } finally {
+      closeSync(file);
+    }
+  }
+}
+
 function checkBackup(args) {
-  if (args.length !== 1) throw new BackupCheckError('Usage: npm run check:backup -- <trainer-tracking.sqlite>');
+  if (args.length !== 1) throw new BackupCheckError('Usage: npm run check:backup -- <trainer-tracking.sqlite|n8n-backup.tar.gz>');
   const [filename] = args;
   const dir = mkdtempSync(join(tmpdir(), 'cordnator-backup-check-'));
   const staged = join(dir, 'tracker.sqlite');
   try {
-    try {
-      if (!statSync(filename).isFile()) throw Error();
-      copyFileSync(filename, staged);
-      try {
-        if (!statSync(`${filename}-wal`).isFile()) throw Error();
-        copyFileSync(`${filename}-wal`, `${staged}-wal`);
-      } catch (error) {
-        if (error.code !== 'ENOENT') throw error;
-      }
-    } catch {
-      throw new BackupCheckError('Cannot copy the backup file or its SQLite journal.');
-    }
+    if (filename.endsWith('.tar.gz')) stageArchive(filename, staged);
+    else stageSqlite(filename, staged);
 
     // Read a disposable copy so SQLite cannot create journal files beside the backup.
     const db = new DatabaseSync(staged, { readOnly: true });

@@ -1,0 +1,84 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { spawnSync } = require('node:child_process');
+const { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } = require('node:fs');
+const { join, resolve } = require('node:path');
+const { tmpdir } = require('node:os');
+const { openDb } = require('../src/db');
+
+const gnuTar = spawnSync('tar', ['--version'], { encoding: 'utf8' }).stdout?.includes('GNU tar');
+
+test('check:backup reads only the tracker database and its journal from a compressed archive',
+  { skip: !gnuTar && 'n8n archive inspection requires GNU tar' }, t => {
+    const dir = mkdtempSync(join(tmpdir(), 'tracker-check-archive-'));
+    t.after(() => rmSync(dir, { recursive: true }));
+    const data = join(dir, 'fixture');
+    const tmp = join(dir, 'scratch');
+    mkdirSync(data);
+    mkdirSync(tmp);
+    const script = resolve(__dirname, '../scripts/check-backup.js');
+    const tracker = 'trainer-tracking.sqlite';
+    const wal = tracker + '-wal';
+    writeFileSync(join(data, 'database.sqlite'), 'synthetic private n8n contents');
+    writeFileSync(join(data, 'private-config'), 'synthetic private configuration');
+    const build = (name, members, source = data) => {
+      const file = join(dir, name + '.tar.gz');
+      const result = spawnSync('tar', ['-czf', file, '-C', source, '--', ...members], { encoding: 'utf8' });
+      assert.equal(result.status, 0, result.stderr);
+      return file;
+    };
+    const verify = file => {
+      const bytes = readFileSync(file);
+      const work = readdirSync(dir);
+      const result = spawnSync(process.execPath, [script, file], { cwd: dir, encoding: 'utf8',
+        env: { HOME: dir, PATH: process.env.PATH, TMPDIR: tmp, TAR_OPTIONS: '--invalid-option-deliberate-fixture' } });
+      assert.doesNotMatch(result.stdout + result.stderr, /private|synthetic/u);
+      assert.deepEqual(readFileSync(file), bytes);
+      assert.deepEqual(readdirSync(dir), work);
+      assert.deepEqual(readdirSync(tmp), []);
+      return result;
+    };
+    const db = openDb(join(data, tracker));
+    let withWal, lostWal, duplicate, duplicateWal;
+    try {
+      // Schema and diagnostic are still in the journal until the connection closes.
+      db.prepare('INSERT INTO settings(key,value) VALUES (?,?)').run('google_sheets:synthetic-id', 'pending');
+      withWal = build('private-full', ['./' + tracker, './' + wal, './database.sqlite', './private-config']);
+      lostWal = build('private-no-journal', [tracker, 'database.sqlite']);
+      duplicate = build('private-two-databases', [tracker, './' + tracker, wal]);
+      duplicateWal = build('private-two-journals', [tracker, wal, './' + wal]);
+    } finally { db.close(); }
+
+    const good = verify(withWal);
+    assert.equal(good.status, 0, good.stderr);
+    assert.match(good.stdout, /passed its local integrity check/u);
+    assert.match(good.stderr, /Google Sheets workbooks with unconfirmed writes: 1/u);
+    assert.equal(verify(lostWal).status, 1, 'schema should not pass when its journal is missing');
+
+    const noTracker = build('private-n8n-only', ['database.sqlite', 'private-config']);
+    const alias = join(dir, 'fixture-link');
+    mkdirSync(alias);
+    copyFileSync(join(data, tracker), join(alias, 'real.sqlite'));
+    symlinkSync('real.sqlite', join(alias, tracker));
+    const linked = build('private-linked', [tracker, 'real.sqlite'], alias);
+    const corrupt = join(dir, 'private-corrupt.tar.gz');
+    writeFileSync(corrupt, readFileSync(withWal).subarray(0, 60));
+    for (const [file, expected] of [
+      [noTracker, /no tracking database at its root/u],
+      [duplicate, /multiple tracking databases or SQLite journals/u],
+      [duplicateWal, /multiple tracking databases or SQLite journals/u],
+      [linked, /must be regular archive files/u],
+      [corrupt, /Cannot read the compressed backup archive/u],
+    ]) {
+      const result = verify(file);
+      assert.equal(result.status, 1);
+      assert.equal(result.stdout, '');
+      assert.match(result.stderr, expected);
+    }
+
+    const checkpointed = verify(build('private-checkpoint', [tracker, 'private-config']));
+    assert.equal(checkpointed.status, 0, checkpointed.stderr);
+    assert.match(checkpointed.stderr, /Google Sheets workbooks with unconfirmed writes: 1/u);
+  });
