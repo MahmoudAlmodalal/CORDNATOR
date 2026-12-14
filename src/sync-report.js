@@ -1,7 +1,7 @@
 'use strict';
 
 const { formatDeadline } = require('./dates');
-const { sheetTargets, sheetSyncStatus, sheetRetryAt, UnsupportedSubjectRoutingError } = require('./trainer-sheets');
+const { sheetTargets, sheetSyncStatus, sheetRetryAt, UnsupportedSubjectRoutingError, DuplicateSheetMappingError } = require('./trainer-sheets');
 const { exportStatus } = require('./exports');
 const { sendCommandReply } = require('./command-reply');
 const { telegramRetryAt } = require('./telegram-delivery');
@@ -223,6 +223,12 @@ function buildReport(db, trainers, { month, alias, localId }, asOf, { runtime = 
   }
   let targets;
   try { targets = sheetTargets(trainers); } catch (error) {
+    if (error instanceof DuplicateSheetMappingError) {
+      const { first, second } = error;
+      return `${status}
+
+نفس ملف Google Sheets مربوط بـ id ${first.id} لشهر ${first.month} وid ${second.id} لشهر ${second.month}. اربط كل شهر بملفه الصحيح في دليل المدربين.`;
+    }
     if (error instanceof UnsupportedSubjectRoutingError) {
       return `${status}\n\nيدعم CORDNATOR حاليًا ملفًا واحدًا لكل مدرّب وشهر في Google Sheets، ولا يختار الملف حسب المادة. إذا كانت الملفات منفصلة حسب المادة، اترك الشهر دون ربط لتجنب الكتابة في ملف غير مقصود.`;
     }

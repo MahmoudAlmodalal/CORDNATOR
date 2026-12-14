@@ -21,6 +21,14 @@ class UnsupportedSubjectRoutingError extends Error {
   }
 }
 
+class DuplicateSheetMappingError extends Error {
+  constructor(first, second) {
+    super(`Duplicate Google Sheets mapping for ${first.id} (${first.month}) and ${second.id} (${second.month})`);
+    this.first = first;
+    this.second = second;
+  }
+}
+
 function syncIssue(error) {
   if (error instanceof TemplateError || error instanceof RecordDateError || error instanceof RecordLinkError) return error.issue;
   if (error instanceof MissingSheetsConfirmationError) return { code: 'write_unconfirmed' };
@@ -277,7 +285,7 @@ function workbookChanges(workbook, trainer, month, records) {
 
 function sheetTargets(trainers) {
   const targets = [];
-  const seen = new Set();
+  const seen = new Map();
   for (const trainer of trainers) {
     if (trainer.google_sheets == null) continue;
     if (typeof trainer.google_sheets !== 'object' || Array.isArray(trainer.google_sheets)) {
@@ -290,10 +298,13 @@ function sheetTargets(trainers) {
       if (spreadsheetId != null && typeof spreadsheetId === 'object') {
         throw new UnsupportedSubjectRoutingError(month);
       }
-      if (typeof spreadsheetId !== 'string' || !/^[\w-]{10,}$/u.test(spreadsheetId) || seen.has(spreadsheetId)) {
-        throw Error(`Trainer ${trainer.id}: invalid or duplicate Google Sheets mapping for ${month}`);
+      if (typeof spreadsheetId !== 'string' || !/^[\w-]{10,}$/u.test(spreadsheetId)) {
+        throw Error(`Trainer ${trainer.id}: invalid Google Sheets mapping for ${month}`);
       }
-      seen.add(spreadsheetId);
+      const mapping = { id: trainer.id, month };
+      const before = seen.get(spreadsheetId);
+      if (before) throw new DuplicateSheetMappingError(before, mapping);
+      seen.set(spreadsheetId, mapping);
       targets.push({ trainer, month, spreadsheetId });
     }
   }
@@ -389,4 +400,4 @@ async function syncTrainerSheets(db, targets, api, now, clock = Date.now) {
   if (failures.length) throw new AggregateError(failures, failures.map(error => error.message).join('\n'));
 }
 
-module.exports = { sheetTargets, syncTrainerSheets, sheetSyncStatus, sheetRetryAt, UnsupportedSubjectRoutingError };
+module.exports = { sheetTargets, syncTrainerSheets, sheetSyncStatus, sheetRetryAt, UnsupportedSubjectRoutingError, DuplicateSheetMappingError };

@@ -532,6 +532,29 @@ test('a KPI report written in January can name December without touching the Jan
   assert.deepEqual(row(january, 4, 7)[3], {});
 });
 
+test('duplicate workbook mappings identify both trainer and month pairs without showing the workbook ID', async t => {
+  const db = openDb();
+  t.after(() => db.close());
+  const trainers = [
+    { id: 'north', name: 'أحمد', google_sheets: { '2026-01': 'fixture-workbook-private-id' } },
+    { id: 'south', name: 'سارة', google_sheets: { '2026-02': 'fixture-workbook-private-id' } },
+  ];
+  loadTrainers(db, trainers);
+  assert.throws(() => sheetTargets(trainers), error => {
+    assert.match(error.message, /north.*2026-01.*south.*2026-02/u);
+    assert.doesNotMatch(error.message, /fixture-workbook-private-id/u);
+    return true;
+  });
+  const replies = [];
+  await sendSyncReport(db, trainers, { chat: { id: 7 }, message_id: 9 }, { month: '' },
+    async text => { replies.push(text); }, () => Date.parse('2026-02-01T12:00:00Z'));
+  assert.match(replies[0], /نفس ملف Google Sheets مربوط.*north.*2026-01.*south.*2026-02/u);
+  assert.doesNotMatch(replies[0], /fixture-workbook-private-id/u);
+
+  trainers[1].google_sheets['2026-02'] = 'fixture-other-workbook';
+  assert.equal(sheetTargets(trainers).length, 2);
+});
+
 test('an invalid archived request link holds only the known affected Sheets month', async t => {
   const db = openDb();
   t.after(() => db.close());
