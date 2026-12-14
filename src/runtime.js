@@ -21,14 +21,17 @@ function run(options) {
 }
 
 async function execute({
-  filename, trainers, config, update, api, clock = Date.now, now = new Date(clock()), scheduledAt = now,
+  filename, trainers, config, update, api, clock = Date.now, now: observedNow, scheduledAt,
 }) {
   if (update !== undefined && !authorized(update, config)) return;
+  const began = clock();
+  const now = observedNow ?? new Date(began);
+  const summaryClock = observedNow == null ? clock : () => now.getTime() + (clock() - began);
   const db = openDb(filename);
   const scheduled = update === undefined;
   let started = null;
   try {
-    if (scheduled) started = recordScheduledCheck(db, scheduledAt, clock());
+    if (scheduled) started = recordScheduledCheck(db, scheduledAt ?? now, clock());
     const message = update?.message;
     const telegram = telegramDelivery(db, api, clock);
     const reply = text => telegram.send(text, message.message_id);
@@ -64,7 +67,7 @@ async function execute({
     if (update !== undefined) {
       await attempt(() => handleUpdate(db, update, config, telegram, now));
     } else if (telegram.ready()) {
-      await attempt(() => sendSummary(db, now, telegram.send));
+      await attempt(() => sendSummary(db, now, telegram.send, summaryClock));
       if (telegram.ready()) await attempt(() => sendReminders(db, now, telegram.send));
     }
     if ((update === undefined || !errors.length) && telegram.ready()) {

@@ -101,9 +101,9 @@ function summaryPages(db, now, {
   return pages;
 }
 
-async function deliverPages(progress, send, save) {
+async function deliverPages(progress, send, save, canSend = () => true) {
   if (!progress.pages) return;
-  while (progress.next < progress.pages.length) {
+  while (progress.next < progress.pages.length && canSend()) {
     await send(progress.pages[progress.next]);
     progress.next++;
     save(progress.next === progress.pages.length ? null : progress);
@@ -144,7 +144,7 @@ function summaryDeliveryStatus(db, asOf) {
   return state.pages ? { kind: 'pending', confirmed: state.next, total: state.pages.length } : null;
 }
 
-async function sendSummary(db, now, send) {
+async function sendSummary(db, now, send, clock = () => now.getTime()) {
   const { date, due } = summarySchedule(now);
   let progress = dailySummaryProgress(db);
   // A replayed n8n execution can carry yesterday's timestamp. Never replace
@@ -165,7 +165,10 @@ async function sendSummary(db, now, send) {
     progress = { date, pages: summaryPages(db, now, { asOfLabel }), next: 0 };
     save.run(JSON.stringify(progress));
   }
-  await deliverPages(progress, send, state => save.run(JSON.stringify(state ?? { date })));
+  // Keep the rendered snapshot and confirmed pages, but another page
+  // cannot start after the local day changes while a send is in flight.
+  const sameDay = () => summarySchedule(clock()).date === date;
+  await deliverPages(progress, send, state => save.run(JSON.stringify(state ?? { date })), sameDay);
 }
 
 const filterLabel = argument => argument.replace(/[\u064B-\u065F\u0670ـ]/gu, '').replace(/[أإآ]/gu, 'ا')

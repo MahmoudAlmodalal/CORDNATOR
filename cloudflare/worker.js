@@ -348,7 +348,7 @@ export class TrainerTrackerDO extends DurableObject {
       if (!scheduled) {
         await attempt(() => handleUpdate(this.db, update, config, telegram, now));
       } else if (telegram.ready()) {
-        await attempt(() => sendSummary(this.db, now, telegram.send));
+        await attempt(() => sendSummary(this.db, now, telegram.send, clock));
         if (telegram.ready()) await attempt(() => sendReminders(this.db, now, telegram.send));
       }
       if ((scheduled || !errors.length) && telegram.ready()) {

@@ -284,6 +284,40 @@ test('/sync shows an incomplete daily summary without sending or exposing its pa
   assert.doesNotMatch(reports[1], /ملخّص اليوم/u);
 });
 
+test('a running summary stops before its next page when Jerusalem reaches midnight', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'trainer-summary-midnight-'));
+  t.after(() => rmSync(dir, { recursive: true }));
+  const filename = join(dir, 'tracker.sqlite');
+  let wall = Date.parse('2026-07-10T20:59:59.800Z');
+  const progress = { date: '2026-07-10', pages: ['synthetic first page', 'synthetic second page'], next: 0 };
+  const db = openDb(filename);
+  try { db.prepare("INSERT INTO settings(key,value) VALUES('daily_summary',?)").run(JSON.stringify(progress)); }
+  finally { db.close(); }
+
+  const pages = [];
+  const options = { filename, clock: () => wall, trainers: [], config: { chatId: 7, coordinatorId: 7 }, api: {
+    async send(text) {
+      pages.push(text);
+      if (text === progress.pages[0]) wall += 400; // Delivery finishes after local midnight.
+    },
+    async upload() { assert.fail('this check must not upload'); },
+  } };
+  await run(options);
+  assert.deepEqual(pages, [progress.pages[0]]);
+  const paused = openDb(filename);
+  try {
+    const saved = paused.prepare("SELECT value FROM settings WHERE key='daily_summary'").get().value;
+    assert.deepEqual(JSON.parse(saved), { ...progress, next: 1 });
+  } finally { paused.close(); }
+  await run(options);
+  assert.deepEqual(pages, [progress.pages[0]]);
+  wall = Date.parse('2026-07-11T14:00:00Z');
+  await run(options);
+  assert.equal(pages.length, 2);
+  assert.match(pages[1], /2026-07-11 17:00/u);
+  assert.doesNotMatch(pages[1], /synthetic second page/u);
+});
+
 test('/sync reports a partially delivered summary after midnight without replaying old pages', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'trainer-expired-summary-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
