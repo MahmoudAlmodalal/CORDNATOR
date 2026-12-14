@@ -19,6 +19,7 @@ const limit = 4096;
 const taskSources = `tasks JOIN trainers ON trainers.id=tasks.trainer_id
   LEFT JOIN messages request ON request.id=tasks.id AND request.type='request' AND request.task_id=tasks.id`;
 const openTask = "tasks.status IN ('waiting', 'following')";
+const invalidDeadlineLabel = 'مواعيد غير صالحة';
 // A correction preview disables deadline choices until the coordinator resolves it.
 const unlockedDeadlineDraft = 'tasks.due_draft IS NOT NULL AND request.draft IS NULL';
 
@@ -52,6 +53,7 @@ function summaryPages(db, now, {
   const firstHeading = heading + asOfLabel;
   const continuation = `${heading} (متابعة)${asOfLabel}`;
   const deadlineChoices = filter === 'deadline_draft';
+  const invalidDeadlines = filter === 'invalid_deadline';
   const proposedReplies = filter === 'proposed_reply';
   const dueReminders = filter === 'due_reminders';
   const hasProposedReply = `EXISTS (SELECT 1 FROM messages m WHERE ${awaitingReview()}
@@ -69,6 +71,7 @@ function summaryPages(db, now, {
     FROM ${taskSources}
     WHERE ${openTask} ${onlyTrainer == null ? '' : 'AND tasks.trainer_id = ?'}
       ${deadlineChoices ? `AND ${unlockedDeadlineDraft}` : ''}
+      ${invalidDeadlines ? `AND tasks.due_at <> '' AND ${dueInstant} IS NULL` : ''}
       ${proposedReplies ? `AND ${hasProposedReply}` : ''}
       ${dueReminders ? `AND ${reminderUnsent} AND ${dueInstant} <= ?` : ''}
       ${bounded ? `AND ${dueInstant} >= ? AND ${dueInstant} < ?` : ''}
@@ -102,7 +105,7 @@ function summaryPages(db, now, {
     const trainer = `\n\n${preview(row.name, 250)}`;
     const prefix = '\n• ';
     const review = !deadlineChoices && row.review_pending ? ' · ردّ مقترح بانتظار التأكيد' : '';
-    const reference = (deadlineChoices || dueReminders ? '/task ' : '#') + row.id;
+    const reference = (deadlineChoices || dueReminders || invalidDeadlines ? '/task ' : '#') + row.id;
     const suffix = ` — ${statuses[row.status]} · ${when}${review} · ${reference}`;
     // Reserve room for the trainer and deadline even when one title fills a page.
     const maxTitle = limit - continuation.length - trainer.length - prefix.length - suffix.length;
@@ -232,6 +235,7 @@ function parseTaskFilter(argument) {
   const label = westernDigits(filterLabel(argument));
   if (label === 'overdue' || label === 'متاخر') return 'overdue';
   if (label === 'undated' || label === 'بلا موعد') return 'undated';
+  if (label === invalidDeadlineLabel) return 'invalid_deadline';
   if (label === 'today' || label === 'اليوم') return 'today';
   if (['tomorrow', 'بكرا', 'بكرة', 'غدا', 'الغد'].includes(label)) return 'tomorrow';
   if (['7 ايام', '7 days', 'سبعة ايام', 'سبع ايام'].includes(label)) return 'next_week';
@@ -286,6 +290,7 @@ const pendingViews = {
   all: { heading: 'التكليفات المفتوحة الآن', empty: 'لا توجد تكليفات مفتوحة', prefix: '' },
   overdue: { heading: 'التكليفات المتأخّرة', empty: 'لا توجد تكليفات متأخّرة', prefix: 'متأخر ' },
   undated: { heading: 'التكليفات بلا موعد', empty: 'لا توجد تكليفات بلا موعد', prefix: 'بلا موعد ' },
+  invalid_deadline: { heading: 'التكليفات المفتوحة بمواعيد غير صالحة', empty: 'لا توجد تكليفات مفتوحة بمواعيد غير صالحة', prefix: `${invalidDeadlineLabel} ` },
   today: { heading: 'تكليفات اليوم (بتوقيت القدس)', empty: 'لا توجد تكليفات تستحق اليوم', prefix: 'اليوم ' },
   tomorrow: { heading: 'تكليفات بكرا (بتوقيت القدس)', empty: 'لا توجد تكليفات تستحق بكرا', prefix: 'بكرا ' },
   next_week: { heading: 'تكليفات الأيام السبعة القادمة (بتوقيت القدس)', empty: 'لا توجد تكليفات تستحق في هذه الفترة', prefix: '٧ أيام ' },
@@ -506,7 +511,7 @@ function pendingPages(db, now, { filter, alias, localId, after, day, month }) {
   }
   if (filter === 'invalid_month') return ['الشهر غير صالح. اكتب السنة بأربعة أرقام والشهر برقمين مثل /pending 2027-01.'];
   if (filter === 'invalid_date') return ['التاريخ غير صالح. اكتب تاريخًا موجودًا بصيغة السنة-الشهر-اليوم. مثال: /pending 2026-01-15.'];
-  if (filter === 'invalid') return ['استخدم /pending لعرض الكل، أو /pending اليوم، أو /pending بكرا، أو /pending ٧ أيام، أو /pending 2026-01-15، أو /pending 2027-01، أو /pending متأخر، أو /pending بلا موعد، أو /pending توضيح الموعد لاختيارات المواعيد، أو /pending رد مقترح للتكليفات التي لها ردّ ينتظر التأكيد، أو /pending مراجعة لقائمة الردود، أو /pending تذكيرات للتذكيرات المستحقة غير المرسلة، أو /pending تأكيد التذكيرات لمراجعة سجلات التذكير غير المقروءة، أو /pending محاولات التذكير للمحاولات التي لم يصل تأكيدها. مثال لتصفية التكليفات: /pending اليوم #أحمد.'];
+  if (filter === 'invalid') return [`استخدم /pending لعرض الكل، أو /pending اليوم، أو /pending بكرا، أو /pending ٧ أيام، أو /pending 2026-01-15، أو /pending 2027-01، أو /pending متأخر، أو /pending بلا موعد، أو /pending ${invalidDeadlineLabel} للمواعيد التي تحتاج إلى تصحيح، أو /pending توضيح الموعد لاختيارات المواعيد، أو /pending رد مقترح للتكليفات التي لها ردّ ينتظر التأكيد، أو /pending مراجعة لقائمة الردود، أو /pending تذكيرات للتذكيرات المستحقة غير المرسلة، أو /pending تأكيد التذكيرات لمراجعة سجلات التذكير غير المقروءة، أو /pending محاولات التذكير للمحاولات التي لم يصل تأكيدها. مثال لتصفية التكليفات: /pending اليوم #أحمد.`];
   const view = pendingViews[filter];
   let trainer;
   if (alias || localId) {

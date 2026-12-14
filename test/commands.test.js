@@ -1096,6 +1096,48 @@ test('/pending sorts by actual times and distinguishes invalid dates from missin
   assert.doesNotMatch(inbox.join('\n'), /2026-02-30|2026-03-02/u);
 });
 
+test('/pending مواعيد غير صالحة privately lists only corrupt saved deadlines without changing them', async t => {
+  const { request, filename } = fixture(t, db => db.exec(`
+    INSERT INTO trainers(id,name,alias,active) VALUES
+      ('a','أحمد الحسين','أحمد',1),('b','أحمد سالم','احمد',0),('c','ليلى','ليلى',1);
+    INSERT INTO tasks(id,trainer_id,title,status,due_at,last_reminder_for) VALUES
+      (1,'a','يحتاج تصحيحًا','waiting','2026-02-30T10:00:00Z',NULL),
+      (2,'a','بلا موعد حقيقي','waiting',NULL,NULL),
+      (3,'a','اليوم الكبيس','waiting','2028-02-29T11:00:00Z',NULL),
+      (4,'a','تكليف مغلق','done','private closed deadline',NULL),
+      (5,'b','تكليف مفتوح سابق','following','private malformed deadline','2026-01-14T11:00:00Z'),
+      (6,'a','موعد فارغ قديم','following','',NULL),
+      (7,'c','موعد مسجّل','waiting','2026-01-16T11:00:00Z',NULL);
+    INSERT INTO settings(key,value) VALUES ('export_pending','1');`));
+  const snapshot = () => {
+    const db = openDb(filename);
+    try { return [db.prepare('SELECT * FROM tasks ORDER BY id').all(), db.prepare('SELECT * FROM messages').all(),
+      db.prepare("SELECT key,value FROM settings WHERE key NOT GLOB 'pending_report:*' ORDER BY key").all()]; }
+    finally { db.close(); }
+  };
+  const before = snapshot(), sent = [], command = '/pending مواعيد غير صالحة';
+  const api = { async send(text, replyTo) { sent.push({ text, replyTo }); },
+    async card() { assert.fail('listing invalid dates must not reopen cards'); },
+    async upload() { assert.fail('listing invalid dates must not upload'); } };
+  const ids = text => [...text.matchAll(/\/task (\d+)$/gmu)].map(match => Number(match[1]));
+  await request(command, api, 70, 99);
+  await request(command, api, 71, 7, 'group');
+  assert.deepEqual(sent, []);
+  await request(command, api, 72);
+  assert.equal(sent[0].replyTo, 72);
+  assert.deepEqual(ids(sent[0].text).sort((a, b) => a - b), [1, 5]);
+  assert.match(sent[0].text, /التكليفات المفتوحة بمواعيد غير صالحة/u);
+  assert.doesNotMatch(sent[0].text, /بلا موعد حقيقي|اليوم الكبيس|تكليف مغلق|موعد فارغ قديم|private|2026-02-30|2026-03-02/u);
+  await request(`${command} #أحمد`, api, 73);
+  assert.match(sent[1].text, /مواعيد غير صالحة id a/u);
+  assert.match(sent[1].text, /مواعيد غير صالحة id b/u);
+  await request(`${command} id b`, api, 74);
+  assert.deepEqual(ids(sent[2].text), [5]);
+  await request(`${command} #ليلى`, api, 75);
+  assert.match(sent[3].text, /لا توجد تكليفات مفتوحة بمواعيد غير صالحة/u);
+  assert.deepEqual(snapshot(), before);
+});
+
 test('/pending resumes the failed page as a reply without changing the daily summary', async t => {
   const { request, options } = fixture(t, db => {
     db.exec("INSERT INTO trainers(id,name) VALUES ('a','أحمد')");
