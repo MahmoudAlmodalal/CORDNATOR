@@ -37,6 +37,7 @@ const archiveColumns = [
   { header: 'نوع الرسالة', key: 'type', width: 16 },
   { header: 'حالة المراجعة', key: 'review', width: 25 },
   { header: 'رقم التكليف المرتبط', key: 'task_id', width: 20 },
+  { header: 'رقم الرسالة في البوت', key: 'id', width: 23 },
 ];
 
 function reviewLabel(message) {

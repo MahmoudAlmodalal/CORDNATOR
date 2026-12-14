@@ -6,6 +6,7 @@ const { resolve } = require('node:path');
 const { pathToFileURL } = require('node:url');
 const assert = require('node:assert/strict');
 const { after, before, mock, test } = require('node:test');
+const ExcelJS = require('exceljs');
 const { loadTrainers, markDirty, openDb } = require('../src/db');
 
 const workerUrl = pathToFileURL(resolve(__dirname, '../cloudflare/worker.js')).href;
@@ -309,6 +310,8 @@ test('/export never checkpoints a missing or contradictory workbook receipt', as
 for (const archiveChanged of [false, true]) {
   test(`/export retries a failed tracking file (${archiveChanged ? 'archive changed' : 'archive unchanged'})`, async t => {
     const { db, call } = workerTracker(t);
+    db.exec(`INSERT INTO messages(id,message_key,original_text,received_at,type,review)
+      VALUES (42,'1:7001','رد تجريبي ينتظر المراجعة','2026-12-13T11:00:00Z','reply','pending')`);
     const archive = 'أرشيف الرسائل.xlsx';
     const tracking = 'متابعة التكليفات.xlsx';
     const downloads = [];
@@ -318,6 +321,15 @@ for (const archiveChanged of [false, true]) {
       assert.ok(url.pathname.endsWith('/sendDocument'));
       const file = options.body.get('document');
       downloads.push(file.name);
+      if (file.name === archive) {
+        const book = new ExcelJS.Workbook();
+        await book.xlsx.load(Buffer.from(await file.arrayBuffer()));
+        const sheet = book.getWorksheet('أرشيف الرسائل');
+        assert.equal(sheet.getCell('I1').value, 'رقم الرسالة في البوت');
+        assert.equal(sheet.getCell('I2').value, 42);
+        assert.equal(sheet.getCell('A2').value, '1:7001');
+        assert.equal(sheet.getCell('H2').value, null);
+      }
       if (downloads.length === 2) return Response.json({ ok: false, error_code: 503 }, { status: 503 });
       return documentReceipt(file, 100 + downloads.length);
     };

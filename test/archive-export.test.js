@@ -5,7 +5,8 @@ const assert = require('node:assert/strict');
 const ExcelJS = require('exceljs');
 const { openDb, loadTrainers } = require('../src/db');
 const { archive } = require('../src/archive');
-const { archiveWorkbook } = require('../src/archive-export');
+const { archiveWorkbook, archiveSnapshot } = require('../src/archive-export');
+const { handleUpdate } = require('../src/bot');
 
 test('whole archive keeps original content and pending records on successive exports', async (t) => {
   const db = openDb();
@@ -41,6 +42,49 @@ test('whole archive keeps original content and pending records on successive exp
   for (const value of ['99:2', 'تم الإرسال', '2025-07-01 13:00:00', 'أحمد', 'رد', 'بانتظار التأكيد']) {
     assert.ok(reply.includes(value), value);
   }
+});
+
+test('the archive has the exact local message number to open a pending card without confirming it', async t => {
+  const db = openDb();
+  t.after(() => db.close());
+  loadTrainers(db, [{ id: 'a', name: 'مدرّب تجريبي' }]);
+  db.exec(`INSERT INTO tasks(id,trainer_id,title) VALUES(19,'a','تقرير الحضور');
+    INSERT INTO messages(id,message_key,original_text,received_at,type,review,trainer_id,task_id,candidate_id,card_id) VALUES
+      (19,'7:7000','أرسل تقرير الحضور','2026-12-14T10:00:00Z','request','recorded','a',19,NULL,119),
+      (42,'7:7001','رفعت تقرير الحضور','2026-12-14T10:01:00Z','reply','pending','a',NULL,19,142),
+      (43,'7:7002','أرسل التقرير الجديد','2026-12-14T10:02:00Z','request','pending',NULL,NULL,NULL,143),
+      (7001,'7:7003','ملاحظة لا علاقة لها','2026-12-14T10:03:00Z','note','recorded','a',NULL,NULL,144);`);
+  const exported = archiveSnapshot(db);
+  const book = new ExcelJS.Workbook();
+  await book.xlsx.load(await exported.workbook());
+  const sheet = book.getWorksheet('أرشيف الرسائل');
+  assert.deepEqual(sheet.getRow(1).values.slice(1), [
+    'معرّف الرسالة', 'النص الأصلي أو تعليق المرفق', 'وقت التحويل (القدس)', 'وقت الرسالة الأصلية (القدس)',
+    'المدرب', 'نوع الرسالة', 'حالة المراجعة', 'رقم التكليف المرتبط', 'رقم الرسالة في البوت',
+  ]);
+  assert.equal(sheet.getCell('H2').value, 19);
+  assert.equal(sheet.getCell('A3').value, '7:7001');
+  assert.equal(sheet.getCell('H3').value, null);
+  assert.equal(sheet.getCell('I3').value, 42);
+  assert.equal(sheet.getCell('I4').value, 43);
+
+  const opened = [], sent = [];
+  const api = { async card(id, card) { opened.push({ id, text: card.text }); return id; }, async send(text) { sent.push(text); } };
+  const command = (id, text) => handleUpdate(db, { message: { message_id: id, text,
+    chat: { id: 7, type: 'private' }, from: { id: 7 } } }, { chatId: 7, coordinatorId: 7 }, api);
+  await command(7100, '/review ٧٠٠١');
+  assert.match(sent.at(-1), /لم أجد ردًّا/u);
+  assert.deepEqual(opened, []);
+  await command(7101, `/review ${sheet.getCell('I3').value}`);
+  await command(7102, `/intake ${sheet.getCell('I4').value}`);
+  assert.deepEqual(opened.map(card => card.id), [142, 143]);
+  assert.match(opened[0].text, /رفعت تقرير الحضور/u);
+  assert.match(opened[1].text, /أرسل التقرير الجديد/u);
+  assert.deepEqual({ ...db.prepare('SELECT review, task_id FROM messages WHERE id=42').get() }, { review: 'pending', task_id: null });
+  assert.equal(db.prepare('SELECT status FROM tasks WHERE id=19').get().status, 'waiting');
+  assert.equal(archiveSnapshot(db).hash, exported.hash, 'opening the card leaves the exported cells unchanged');
+  db.prepare('UPDATE messages SET id=44 WHERE id=42').run();
+  assert.notEqual(archiveSnapshot(db).hash, exported.hash, 'the numeric reference belongs to the archive fingerprint');
 });
 
 test('a malformed historical date does not block the remaining archive export', async t => {
