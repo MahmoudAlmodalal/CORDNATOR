@@ -420,6 +420,38 @@ test('backup validation detects unreadable daily summaries and preserves a resum
   assert.deepEqual(readFileSync(filename), original);
 });
 
+test('backup validation rejects orphaned or impossible OneDrive archive checkpoints', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'trainer-backup-export-test-'));
+  t.after(() => rmSync(dir, { recursive: true }));
+  const filename = join(dir, 'private-export.sqlite');
+  const script = resolve(__dirname, '../scripts/check-backup.js');
+  const check = (pending, archive) => {
+    const db = openDb(filename);
+    try {
+      db.exec("DELETE FROM settings WHERE key IN ('export_pending','export_archive_uploaded')");
+      const set = db.prepare('INSERT INTO settings(key,value) VALUES(?,?)');
+      if (pending !== null) set.run('export_pending', pending);
+      if (archive !== null) set.run('export_archive_uploaded', archive);
+    } finally { db.close(); }
+    const original = readFileSync(filename), files = readdirSync(dir);
+    const result = spawnSync(process.execPath, [script, filename], { cwd: dir, env: {}, encoding: 'utf8' });
+    assert.deepEqual(readFileSync(filename), original);
+    assert.deepEqual(readdirSync(dir), files);
+    assert.doesNotMatch(result.stdout + result.stderr, /private-export|fictional pending|fictional archive/u);
+    return result;
+  };
+  for (const [pending, archive] of [[null, '1'], ['2', '3'], ['fictional pending', null],
+    ['3', 'fictional archive'], ['0', null], ['9999999999999999999', null]]) {
+    const result = check(pending, archive);
+    assert.equal(result.status, 1, JSON.stringify([pending, archive]));
+    assert.match(result.stderr, /OneDrive upload progress is inconsistent/u);
+  }
+  for (const [pending, archive] of [[null, null], ['3', null], ['3', '3'], ['4', '3']]) {
+    const result = check(pending, archive);
+    assert.equal(result.status, 0, result.stderr);
+  }
+});
+
 test('backup validation catches inconsistent excluded replies without modifying the input', t => {
   const dir = mkdtempSync(join(tmpdir(), 'trainer-backup-review-test-'));
   t.after(() => rmSync(dir, { recursive: true }));

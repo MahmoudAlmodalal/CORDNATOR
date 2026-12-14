@@ -148,6 +148,21 @@ function checkReminderReceipts(db) {
   if (invalid) throw new BackupCheckError('A saved reminder receipt has an invalid deadline; restoring could repeat the reminder.');
 }
 
+function checkExportProgress(db) {
+  const setting = db.prepare('SELECT value FROM settings WHERE key=?');
+  const pending = setting.get('export_pending')?.value;
+  const archive = setting.get('export_archive_uploaded')?.value;
+  const validGeneration = value => typeof value === 'string' && /^[1-9][0-9]{0,18}$/u.test(value)
+    && BigInt(value) <= 9223372036854775807n;
+  // A newer pending snapshot can leave an older archive receipt behind.
+  // Without a pending snapshot, an orphan receipt could be mistaken for the
+  // next export's receipt when its generation starts at 1 again.
+  if ((pending != null && !validGeneration(pending))
+      || (archive != null && (!validGeneration(archive) || pending == null || BigInt(archive) > BigInt(pending)))) {
+    throw new BackupCheckError('OneDrive upload progress is inconsistent; the saved archive receipt may not match a pending export.');
+  }
+}
+
 function checkExcludedReview(db) {
   // Exclusion keeps the original reply, but clears its suggested task and
   // unconfirmed outcome. A partial record can otherwise be impossible to reopen.
@@ -194,6 +209,7 @@ function checkBackup(args) {
       checkTaskStatus(db);
       checkTaskLastReply(db);
       checkReminderReceipts(db);
+      checkExportProgress(db);
       if (dailySummaryProgress(db)?.unreadable) {
         throw new BackupCheckError('Saved daily summary delivery progress is unreadable; the remaining pages may not resume after restoring.');
       }
