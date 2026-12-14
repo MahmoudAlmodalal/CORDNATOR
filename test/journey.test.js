@@ -711,6 +711,31 @@ test('an exact date and clock can replace the chosen day in an active deadline e
   assert.match(reminded[0].text, /2026-12-17 14:30/u);
 });
 
+test('a before-date cutoff waits for the chosen deadline before enabling a reminder', async t => {
+  const now = new Date('2026-12-14T13:00:00Z');
+  const { db, cards, forward, update, chat } = fixture(t, now);
+  await forward(1, 'أرسل تقرير الحضور قبل الجمعة', 42, now.getTime() / 1000);
+  const task = () => db.prepare('SELECT due_at,due_draft FROM tasks WHERE id=1').get();
+  assert.equal(task().due_at, null);
+  assert.match(cards.get(1000).text, /في أي يوم يحين الموعد/u);
+  const sent = [];
+  const tick = iso => sendReminders(db, new Date(iso), async (text, replyTo) => sent.push({ text, replyTo }));
+  await tick('2026-12-14T13:01:00Z');
+  assert.deepEqual(sent, []);
+
+  await update({ message: { chat, from: { id: 11 }, message_id: 2, text: '٢٠٢٦-١٢-١٧ ١٧:٠٠',
+    reply_to_message: { message_id: 1000 } } });
+  assert.equal(task().due_at, '2026-12-17T15:00:00.000Z');
+  assert.equal(task().due_draft, null);
+  await tick('2026-12-17T14:59:00Z');
+  assert.deepEqual(sent, []);
+  await tick('2026-12-17T15:00:00Z');
+  await tick('2026-12-17T15:01:00Z');
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].replyTo, 1000);
+  assert.match(sent[0].text, /2026-12-17 17:00/u);
+});
+
 test('a date reply ignored before editing cannot apply when that same message is replayed later', async t => {
   const now = new Date('2026-12-14T10:00:00Z');
   const { db, cards, forward, press, update, chat } = fixture(t, now);

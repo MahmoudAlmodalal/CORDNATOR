@@ -87,7 +87,9 @@ const tomorrowWords = 'بكرا|بكرة|غدا?';
 const afterTomorrow = dayPhrase(String.raw`بعد\s+(?:${tomorrowWords})`);
 const tomorrow = dayPhrase(tomorrowWords);
 const today = dayPhrase('اليوم');
-const weekdays = ['الاحد', 'الاثنين', 'الثلاثاء', 'الاربعاء', 'الخميس', 'الجمعة', 'السبت'].map(day => dayPhrase(day, 'gu'));
+const weekdayNames = ['الاحد', 'الاثنين', 'الثلاثاء', 'الاربعاء', 'الخميس', 'الجمعة', 'السبت'];
+const weekdays = weekdayNames.map(day => dayPhrase(day, 'gu'));
+const beforeDate = dayPhrase(String.raw`قبل\s+(?:(?:حلول|بداي[ةه])\s+)?(?:(?:يوم|تاريخ)\s+)?(?:${tomorrowWords}|اليوم|${weekdayNames.join('|')}|\d{4}-\d{1,2}-\d{1,2}|\d{1,2}/\d{1,2}/\d{4})`);
 const nextWeekday = /^\s+(?:(?:اللي|الي)\s+)?(?:الجاي|جاي|القادم|المقبل)(?![\p{L}\p{M}\p{N}_])/u;
 const pastWeekday = /^\s+(?:(?:اللي|الي)\s+)?(?:الماضي|السابق|فات)(?![\p{L}\p{M}\p{N}_])/u;
 const morningWords = 'صباحا?|فجرا?';
@@ -313,6 +315,11 @@ function parseDue(text, anchorIso) {
     // A non-local clock can cross midnight during conversion. Ask for both
     // fields instead of applying the configured zone to the written date.
     return finish({ page: anchor, day: null, hour: null, minute: 0, period: null, zoneReview: true });
+  }
+  if (!clockMatch && !ambiguousDay && beforeDate.test(normalized)) {
+    // A date introduced by "before" is a cutoff, not the day of delivery.
+    // Choose both fields instead of setting the deadline at 23:59 on that date.
+    return startDue(anchorIso);
   }
   if (!clockMatch && boundaryWithoutClock.test(normalized)) {
     // An end-of-work or noon cutoff is not the end of the calendar day.

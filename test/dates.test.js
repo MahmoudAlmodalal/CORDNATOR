@@ -137,6 +137,22 @@ test('a workday or noon boundary does not silently schedule the end of the day',
   assert.equal(parseDue('أرسل التقرير بكرا قبل نهاية الدوام الساعة ١٦', anchor).dueAt, '2026-12-15T14:00:00.000Z');
 });
 
+test('before a named date without an exact clock asks for the actual due date', () => {
+  const anchor = '2026-12-14T13:00:00Z';
+  for (const text of ['أرسل التقرير قبل الجمعة', 'أرسل التقرير قبل يوم الجمعة مساءً',
+    'أرسل التقرير قبل بكرا', 'أرسل الملف فقبل حلول غدٍ', 'أرسل الملف قبل تاريخ ٢٠٢٦-١٢-١٥',
+    'أرسل الملف قبل ١٥/١٢/٢٠٢٦']) {
+    const parsed = parseDue(text, anchor);
+    assert.equal(parsed.dueAt, null, text);
+    assert.equal(parsed.draft?.day, null, text);
+    assert.equal(parsed.draft?.hour, null, text);
+    assert.equal(parsed.draft?.page, '2026-12-14', text);
+    assert.equal(enterDueDate(parsed.draft, '٢٠٢٦-١٢-١٤ ١٧:٠٠').dueAt, '2026-12-14T15:00:00.000Z', text);
+  }
+  assert.equal(parseDue('أرسل التقرير يوم الجمعة', anchor).dueAt, '2026-12-18T21:59:00.000Z');
+  assert.equal(parseDue('أرسل التقرير قبل يوم الجمعة الساعة ١٧', anchor).dueAt, '2026-12-18T15:00:00.000Z');
+});
+
 test('spaces around a clock colon preserve the minutes and still reject malformed times', () => {
   const anchor = '2025-01-06T10:00:00Z';
   const expected = '2025-01-07T15:30:00.000Z';
