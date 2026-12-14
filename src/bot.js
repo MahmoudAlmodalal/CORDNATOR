@@ -138,7 +138,9 @@ function act(db, m, action, value, now) {
         const task = dueState(db, m.id);
         if (task && !readDueDraft(task.due_draft)) {
           const anchor = task.due_instant == null ? now.toISOString() : new Date(instantMillis(task.due_instant)).toISOString();
-          saveDue(db, m.id, startDue(anchor));
+          const edit = startDue(anchor);
+          if (edit.draft) edit.draft.openedAtSecond = Math.floor(now.getTime() / 1000);
+          saveDue(db, m.id, edit);
         }
       }
       return {};
@@ -253,7 +255,7 @@ function routeCallback(db, query, now) {
   return saved.card_id > 0 ? { notice: useLatestCard } : {};
 }
 
-function route(db, update, config) {
+function route(db, update, config, now) {
   const message = update.message;
   if (!message.forward_origin && typeof message.text === 'string' && message.reply_to_message) {
     const m = db.prepare('SELECT * FROM messages WHERE card_id=?').get(message.reply_to_message.message_id);
@@ -272,6 +274,11 @@ function route(db, update, config) {
       const task = dueState(db, m.id);
       const dueDraft = readDueDraft(task?.due_draft);
       if (!dueDraft) return;
+      const opened = dueDraft.openedAtSecond, sent = message.date;
+      // Telegram timestamps only have second precision. A matching second,
+      // legacy draft, or missing sent time is not proof that the reply is old.
+      if (Number.isSafeInteger(opened) && opened > 0 && opened <= Math.floor(now.getTime() / 1000) &&
+          Number.isSafeInteger(sent) && sent > 0 && sent < opened) return;
       const due = enterDueDate(dueDraft, message.text) ?? enterDueTime(dueDraft, message.text);
       if (!due) return;
       saveDueEdit(db, m.id, task.due_instant, due);
@@ -382,7 +389,7 @@ async function handleUpdate(db, update, config, api, now = new Date()) {
   }
   const query = update.callback_query;
   const { id, notice } = transaction(db, () => query
-    ? routeCallback(db, query, now) : { id: route(db, update, config) });
+    ? routeCallback(db, query, now) : { id: route(db, update, config, now) });
   // Acknowledging the button press and displaying the committed state are
   // independent. A timeout from one Telegram request must not block the other.
   const requests = [];

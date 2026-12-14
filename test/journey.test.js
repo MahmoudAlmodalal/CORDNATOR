@@ -925,6 +925,59 @@ test('editing a saved deadline keeps it active until a replacement is complete',
   assert.equal(messages.length, 1);
 });
 
+test('a first-seen deadline reply sent before a reopened edit cannot replace the saved deadline', async t => {
+  const now = new Date('2026-12-14T10:00:00Z');
+  const { db, cards, forward, press, update, chat } = fixture(t, now);
+  await forward(1, 'أرسل تقرير الحضور يوم ٢٠٢٦-١٢-١٥ الساعة ١٦', 42, now.getTime() / 1000);
+  await press(1000, 'تعديل الموعد');
+  await press(1000, 'إلغاء تعديل الموعد');
+  now.setTime(Date.parse('2026-12-14T10:05:00.750Z'));
+  await press(1000, 'تعديل الموعد');
+  const reply = (message_id, date, text) => update({ message: {
+    chat, from: { id: 11 }, message_id, date, text, reply_to_message: { message_id: 1000 },
+  } });
+  // A calendar step must not lose the original opening time.
+  await press(1000, '2026-12-15');
+  const task = () => ({ ...db.prepare('SELECT due_at,due_draft,status,last_reply_id FROM tasks WHERE id=1').get() });
+  const generation = () => db.prepare("SELECT value FROM settings WHERE key='export_pending'").get()?.value;
+  const before = task(), beforeGeneration = generation(), beforeCard = cards.get(1000);
+  assert.equal(before.due_at, '2026-12-15T14:00:00.000Z');
+  assert.equal(JSON.parse(before.due_draft).day, '2026-12-15');
+  now.setTime(Date.parse('2026-12-14T10:06:00Z'));
+  const old = () => reply(2, Date.parse('2026-12-14T10:00:00Z') / 1000, '١٧:٣٠');
+  await old();
+  await old();
+  assert.deepEqual(task(), before);
+  assert.equal(generation(), beforeGeneration);
+  assert.equal(cards.get(1000), beforeCard);
+  assert.ok(db.prepare("SELECT 1 FROM settings WHERE key='card_reply:11:2'").get());
+  const notices = [];
+  await sendReminders(db, new Date('2026-12-15T14:00:00Z'), async text => notices.push(text));
+  assert.equal(notices.length, 1);
+
+  await reply(3, Date.parse('2026-12-14T10:06:00Z') / 1000, '١٨:٠٠');
+  assert.deepEqual(task(), { ...before, due_at: '2026-12-15T16:00:00.000Z', due_draft: null });
+});
+
+test('deadline replies keep legacy and same-second compatibility without inferring a missing timestamp', async t => {
+  const opens = new Date('2026-12-14T10:05:00.750Z');
+  const second = Math.floor(opens.getTime() / 1000);
+  for (const [name, date, legacy] of [['same second', second, false], ['missing timestamp', undefined, false],
+    ['malformed timestamp', String(second - 900), false], ['legacy draft', second - 900, true]]) {
+    await t.test(name, async st => {
+      const { db, forward, press, update, chat } = fixture(st, opens);
+      await forward(1, 'أرسل تقرير الحضور يوم ٢٠٢٦-١٢-١٥ الساعة ١٦', 42);
+      await press(1000, 'تعديل الموعد');
+      if (legacy) db.exec("UPDATE tasks SET due_draft=json_remove(due_draft, '$.openedAtSecond') WHERE id=1");
+      await update({ message: { chat, from: { id: 11 }, message_id: 2, date, text: '٢٠٢٦-١٢-١٦ ١٧:٣٠',
+        reply_to_message: { message_id: 1000 },
+      } });
+      assert.deepEqual({ ...db.prepare('SELECT due_at,due_draft FROM tasks WHERE id=1').get() },
+        { due_at: '2026-12-16T15:30:00.000Z', due_draft: null });
+    });
+  }
+});
+
 test('a coordinator can type a distant date while keeping the old deadline until a new time is known', async t => {
   const { db, cards, forward, press, update, chat } = fixture(t);
   await forward(1, 'أرسل تقرير الحضور بكرا الساعة ١٧', 42);

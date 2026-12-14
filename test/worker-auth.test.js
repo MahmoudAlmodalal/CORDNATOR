@@ -360,6 +360,46 @@ test('Worker explains an unconfirmed card button without binding or resending th
   assert.deepEqual(snapshot(), { ...before, card_id: 201, pending_view: null, card_creation_unconfirmed: 0 });
 });
 
+test('Worker rejects a first-seen written time sent before the current edit opened', async t => {
+  const wall = Date.parse('2026-12-13T10:05:00.750Z');
+  t.mock.method(Date, 'now', () => wall);
+  const trainers = JSON.stringify([{ id: 'a', name: 'مدرّب تجريبي' }]);
+  const { db, call } = workerTracker(t, { TRAINERS_JSON: trainers });
+  db.exec(`INSERT INTO trainers(id,name) VALUES('a','مدرّب تجريبي');
+    INSERT INTO tasks(id,trainer_id,title,due_at) VALUES(1,'a','تقرير تجريبي','2026-12-15T14:00:00.000Z');
+    INSERT INTO messages(id,message_key,original_text,received_at,type,review,trainer_id,task_id,card_id,revision)
+    VALUES(1,'1:1','أرسل التقرير','2026-12-13T09:00:00Z','request','recorded','a',1,101,3);`);
+  const methods = [];
+  fixtureFetch = async (address, options) => {
+    const url = new URL(address);
+    assert.equal(url.hostname, 'api.telegram.org');
+    const method = url.pathname.split('/').at(-1);
+    methods.push(method);
+    if (method === 'answerCallbackQuery') return Response.json({ ok: true, result: true });
+    assert.equal(method, 'editMessageText');
+    return Response.json({ ok: true, result: { chat: { id: 1 }, message_id: JSON.parse(options.body).message_id } });
+  };
+  const from = { id: 1 }, chat = { id: 1, type: 'private' };
+  const tap = { callback_query: { id: 'open', from, data: '1:3:startDue:0', message: { chat, message_id: 101 } } };
+  const reply = (message_id, date) => ({ message: { from, chat, message_id, date, text: '٢٠٢٦-١٢-١٥ ١٧:٣٠',
+    reply_to_message: { message_id: 101 },
+  } });
+  const save = () => ({ ...db.prepare('SELECT due_at,due_draft FROM tasks WHERE id=1').get() });
+  await call('/update', tap);
+  const opened = save();
+  assert.ok(opened.due_draft);
+  assert.deepEqual(methods.sort(), ['answerCallbackQuery', 'editMessageText']);
+  methods.length = 0;
+  const old = reply(20, Math.floor(wall / 1000) - 60);
+  await call('/update', old);
+  await call('/update', old);
+  assert.deepEqual(save(), opened);
+  assert.deepEqual(methods, []);
+  await call('/update', reply(21, Math.floor(wall / 1000)));
+  assert.deepEqual(save(), { due_at: '2026-12-15T15:30:00.000Z', due_draft: null });
+  assert.deepEqual(methods, ['editMessageText']);
+});
+
 test('Worker does not replay a /sync or /help reply without confirmation', async t => {
   const { call } = workerTracker(t);
   const replies = [];

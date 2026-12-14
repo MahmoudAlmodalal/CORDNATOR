@@ -230,6 +230,7 @@ test('a written deadline held during a directory failure stays unapplied after r
       notices.push(body);
       return { statusCode: 503, body: { ok: false } };
     }
+    if (url.endsWith('/answerCallbackQuery')) return { statusCode: 200, body: { ok: true, result: true } };
     assert.ok(url.endsWith('/editMessageText'));
     edits.push(body);
     return { statusCode: 200, body: { ok: true, result: { message_id: 101, chat: { id: 7 } } } };
@@ -265,6 +266,18 @@ test('a written deadline held during a directory failure stays unapplied after r
   assert.equal(uploads.length, 2);
   await run({ ...options, update: fresh, trainers: null });
   assert.equal(notices.length, 1, 'an already saved reply must not be reported as held');
+  const reopen = { callback_query: { id: 'reopen', data: '1:4:startDue:0', from: { id: 7 },
+    message: { message_id: 101, chat: { id: 7, type: 'private' } },
+  } };
+  await run({ ...options, update: reopen, trainers: ready });
+  const reopened = saved();
+  assert.ok(reopened.due_draft);
+  const delayed = reply(5, '٢٠٢٦-٠١-١٦ ١٩:٠٠');
+  delayed.message.date = Date.parse('2026-01-15T11:55:00Z') / 1000;
+  await run({ ...options, update: delayed, trainers: ready });
+  assert.deepEqual(saved(), reopened);
+  assert.equal(edits.length, 2);
+  assert.equal(uploads.length, 2);
 });
 
 test('a button press with two retry delays leaves background cards paused for the longer one', async t => {
