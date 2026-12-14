@@ -20,7 +20,10 @@ const uncertainLead = new RegExp(String.raw`^(?:(?:تمام|حاضر)(?:\s*[،,:
 
 const plannedDelivery = /^(?:(?:تمام|حاضر|[إا]ن شاء الله)(?:\s*[،,:]\s*|\s+))?(?:[أا]نا\s+)?(?:(?:رح|راح|سوف)\s+|س)[أا](?:رسل|بع[تث]|رفع|سلم|نجز)(?:ها?|هم|لكم?)?(?=$|[^\p{L}])/u;
 const startsWithPlannedDelivery = normalized => plannedDelivery.test(normalized.replace(politeRequest, ''));
-const inProgressDelivery = /^(?:(?:تمام|حاضر)(?:\s*[،,:]\s*|\s+))?(?:(?:جاري?|قيد)\s+(?:ال)?(?:[اأإآ]رسال|تسليم|رفع)|(?:[أا]نا\s+)?عم\s+(?:[أا]|ب[أا]?)(?:رسل|بع[تث]|رفع|سلم)(?:ها?|هم|هن|لكم?)?)(?=$|[^\p{L}])/u;
+const deliveryNoun = String.raw`(?:[اأإآ]رسال|تسليم|رفع)`;
+// A delivery noun can take a definite article or an attached pronoun, not both.
+const inProgressNoun = String.raw`(?:جاري?|قيد)\s+(?:ال${deliveryNoun}|${deliveryNoun}(?:ها?|هما?|هن)?)`;
+const inProgressDelivery = new RegExp(String.raw`^(?:(?:تمام|حاضر)(?:\s*[،,:]\s*|\s+))?(?:${inProgressNoun}|(?:[أا]نا\s+)?عم\s+(?:[أا]|ب[أا]?)(?:رسل|بع[تث]|رفع|سلم)(?:ها?|هم|هن|لكم?)?)(?=$|[^\p{L}])`, 'u');
 const startsWithInProgressDelivery = normalized => inProgressDelivery.test(normalized.replace(politeRequest, ''));
 
 // This is independent of punctuation so classification and reply outcome agree.

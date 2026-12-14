@@ -174,6 +174,28 @@ test('upload or delivery in progress is a follow-up, not a completed delivery', 
   assert.equal(candidates(db, 'a')[0].status, 'done');
 });
 
+test('delivery in progress still counts as a follow-up when the item is an attached pronoun', () => {
+  for (const text of [
+    'جاري رفعها', 'حاضر، جارٍ إرساله', 'قيد تسليمهم', 'قيد تسليمهما', 'جاري إرسالهن',
+    'رفعت مسودة التقرير، والنسخة النهائية من التقرير جاري رفعها',
+    'رفعت أول صفحتين من تقرير الحضور وباقي تقرير الحضور قيد إرساله',
+  ]) {
+    assert.equal(classify(text), 'reply', text);
+    assert.equal(replyOutcome(text), 'followup', text);
+  }
+  for (const text of ['جاري رفعهادف', 'قيد تسليمات الأسبوع', 'جاري العمل على التقرير', 'قيد الإرسالها']) {
+    assert.equal(classify(text), 'unknown', text);
+  }
+  for (const text of [
+    'رفعت التقرير، والفيديو جاري رفعه',
+    'رفعت مسودة التقرير، والنسخة النهائية من الفيديو جاري رفعها',
+    'رفعتها كاملة',
+  ]) {
+    assert.equal(classify(text), 'reply', text);
+    assert.equal(replyOutcome(text), 'done', text);
+  }
+});
+
 test('a partial delivery is not complete when its own remainder or final version is still due', () => {
   for (const text of [
     'رفعت النصف الأول من التقرير، والباقي بكرا',

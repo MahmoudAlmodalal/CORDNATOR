@@ -444,20 +444,26 @@ test('a linked upload in progress still receives a reminder until delivery is co
   await forward(1, 'ارفع تقرير الحضور يوم ٢٠٢٦-١٢-١٥ الساعة ١٦', 42);
   const task = () => db.prepare('SELECT status,due_at FROM tasks WHERE id=1').get();
   const deadline = task().due_at;
-  await forward(2, 'جاري رفع التقرير النهائي؛ رفعت النسخة الأولية', 42);
-  assert.equal(db.prepare('SELECT type FROM messages WHERE id=2').get().type, 'reply');
-  assert.match(cards.get(1001).text, /بانتظار التأكيد/u);
-  await press(1001, 'تأكيد الربط');
-  assert.deepEqual({ ...task() }, { status: 'following', due_at: deadline });
+  for (const [id, text] of [[2, 'جاري رفع التقرير النهائي؛ رفعت النسخة الأولية'],
+    [3, 'رفعت مسودة تقرير الحضور، والنسخة النهائية من تقرير الحضور جاري رفعها'],
+    [4, 'جاري رفعها']]) {
+    await forward(id, text, 42);
+    assert.deepEqual({ ...db.prepare('SELECT type,outcome,original_text FROM messages WHERE id=?').get(id) },
+      { type: 'reply', outcome: 'followup', original_text: text });
+    assert.equal(task().status, id === 2 ? 'waiting' : 'following');
+    assert.match(cards.get(999 + id).text, /بانتظار التأكيد/u);
+    await press(999 + id, 'تأكيد الربط');
+    assert.deepEqual({ ...task() }, { status: 'following', due_at: deadline });
+  }
   const reminders = [];
   await sendReminders(db, new Date(deadline), async (text, replyTo) => reminders.push({ text, replyTo }));
   assert.equal(reminders.length, 1);
   assert.equal(reminders[0].replyTo, 1000);
   assert.match(reminders[0].text, /تقرير الحضور/u);
 
-  await forward(3, 'رفعت التقرير النهائي', 42);
+  await forward(5, 'رفعت التقرير النهائي', 42);
   assert.equal(task().status, 'following');
-  await press(1002, 'تأكيد الربط');
+  await press(1004, 'تأكيد الربط');
   assert.deepEqual({ ...task() }, { status: 'done', due_at: deadline });
 });
 
