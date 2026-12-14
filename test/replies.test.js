@@ -394,6 +394,22 @@ test('a leading joined negative delivery is a reply, never proof of delivery', (
   assert.equal(replyOutcome('أرسلت التقرير وما رفعت الفيديو'), 'done');
 });
 
+test('joined conditional statements and delivery promises are follow-ups, not receipts', () => {
+  for (const text of [
+    'وإذا رفعت التقرير بخبرك', 'تمام، فإذا كنت رفعت التقرير خبرني',
+    'حاضر، و لو كنت قد بعثته بخبرك', 'وفي حال كان قد تم إرسال التقرير خبرني',
+    'ورح أرفع التقرير بكرا', 'فراح أبعثه بكرا', 'إن شاء الله، و سأرسل التقرير اليوم',
+  ]) {
+    assert.equal(classify(text), 'reply', text);
+    assert.equal(replyOutcome(text), 'followup', text);
+  }
+  assert.equal(classify('ممكن تبعت التقرير اليوم؟'), 'request');
+  assert.equal(classify('وفريقنا جاهز'), 'unknown');
+  assert.equal(classify('ورفعت التقرير'), 'unknown');
+  assert.equal(replyOutcome('رفعت التقرير وإذا احتجت الفيديو خبرني'), 'done');
+  assert.equal(replyOutcome('رفعت التقرير ورح أرفع العرض بكرا'), 'done');
+});
+
 test('a reply forwarded later does not replace a more recent original reply', t => {
   const { db, incoming } = fixture(t);
   const task = () => candidates(db, 'a')[0];

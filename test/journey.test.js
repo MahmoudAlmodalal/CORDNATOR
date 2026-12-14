@@ -406,6 +406,30 @@ test('confirming a conditional completion reply leaves the task open', async t =
   }
 });
 
+test('joined conditions and promises enter review without closing a task or stopping its reminder', async t => {
+  const { db, forward, press } = fixture(t, new Date('2026-12-14T12:00:00Z'));
+  await forward(1, 'ارفع تقرير الحضور يوم ٢٠٢٦-١٢-١٥ الساعة ١٦', 42);
+  const due = '2026-12-15T14:00:00.000Z';
+  const current = () => ({ ...db.prepare('SELECT status,due_at,last_reply_id FROM tasks WHERE id=1').get() });
+  for (const [id, text] of [[2, 'وإذا رفعت تقرير الحضور بخبرك'], [3, 'حاضر، ورح أرفع تقرير الحضور بكرا']]) {
+    await forward(id, text, 42);
+    const reply = db.prepare('SELECT type,review,outcome,candidate_id,original_text FROM messages WHERE id=?').get(id);
+    assert.deepEqual({ ...reply }, { type: 'reply', review: 'pending', outcome: 'followup', candidate_id: 1, original_text: text });
+    assert.deepEqual(current(), { status: id === 2 ? 'waiting' : 'following', due_at: due, last_reply_id: id === 2 ? null : 2 });
+    await press(999 + id, 'تأكيد الربط');
+    assert.deepEqual(current(), { status: 'following', due_at: due, last_reply_id: id });
+  }
+  const reminders = [];
+  await sendReminders(db, new Date(due), async (text, replyTo) => reminders.push({ text, replyTo }));
+  assert.equal(reminders.length, 1);
+  assert.match(reminders[0].text, /تقرير الحضور/u);
+  assert.equal(reminders[0].replyTo, 1000);
+  await forward(4, 'رفعت تقرير الحضور ورح أرفع العرض بكرا', 42);
+  assert.equal(current().status, 'following');
+  await press(1003, 'تأكيد الربط');
+  assert.deepEqual(current(), { status: 'done', due_at: due, last_reply_id: 4 });
+});
+
 test('a leading negative delivery reply is offered for confirmation and keeps the reminder active', async t => {
   const { db, forward, press } = fixture(t, new Date('2026-12-14T12:00:00Z'));
   await forward(1, 'ارفع تقرير الحضور يوم ٢٠٢٦-١٢-١٥ الساعة ١٦', 42);

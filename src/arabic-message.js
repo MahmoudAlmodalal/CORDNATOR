@@ -13,17 +13,18 @@ const deliveredVerb = String.raw`(?:[اأإآ]رسلت|بعثت|رفعت|سلم�
 const completionReport = new RegExp(String.raw`(?:^|[^\p{L}])(?:تم (?:ال)?(?:[اأإآ]رسال|تسليم|[اأإآ]نجاز|رفع)|${deliveredVerb})(?=$|[^\p{L}])`, 'u');
 const deliveryReplyLead = new RegExp(String.raw`^(?:(?:ما|لم|(?:لسه|لسا|لسى) ما)\s+)?(?:تم|يتم|رفعتش|${deliveredVerb})(?=$|[\s.!،])`, 'u');
 const startsWithDeliveryReply = normalized => deliveryReplyLead.test(normalized);
+const leadingConjunction = String.raw`(?:[وف]\s*)?`;
 // Only a leading denial decides the reply. «رفعت التقرير ولم أرفع العرض»
 // still affirms the first delivery; «وما رفعت التقرير» does not.
-const negativeDeliveryLead = new RegExp(String.raw`^(?:(?:تمام|حاضر)(?:\s*[،,:]\s*|\s+))?(?:[وف]\s*)?(?:ما\s+${deliveredVerb}|(?:لم|لن)\s+[اأإآ](?:رسل|بع[تث]|رفع|سلم|نجز)${deliveryObject})(?=$|[^\p{L}\p{M}\p{N}_])`, 'u');
+const negativeDeliveryLead = new RegExp(String.raw`^(?:(?:تمام|حاضر)(?:\s*[،,:]\s*|\s+))?${leadingConjunction}(?:ما\s+${deliveredVerb}|(?:لم|لن)\s+[اأإآ](?:رسل|بع[تث]|رفع|سلم|نجز)${deliveryObject})(?=$|[^\p{L}\p{M}\p{N}_])`, 'u');
 const startsWithNegatedDelivery = normalized => negativeDeliveryLead.test(normalized);
 // Skip the subject and auxiliary in phrases such as «لو أنت كنت قد بعثت».
 // The completion still has to start immediately after this conditional lead.
-const conditionalLead = /^(?:(?:تمام|حاضر)(?:\s*[،,:]\s*|\s+))?(?:[اإ]ذا|لو|في حال)\s+(?:(?:[أإا]نا|[أإا]نت|[أإا]حنا)\s+)?(?:(?:كنت|كان|كانت|كنا)\s+)?(?:قد\s+)?/u;
+const conditionalLead = new RegExp(String.raw`^(?:(?:تمام|حاضر)(?:\s*[،,:]\s*|\s+))?${leadingConjunction}(?:[اإ]ذا|لو|في حال)\s+(?:(?:[أإا]نا|[أإا]نت|[أإا]حنا)\s+)?(?:(?:كنت|كان|كانت|كنا)\s+)?(?:قد\s+)?`, 'u');
 const uncertainPhrases = String.raw`يمكن|ممكن|غالبا|على ال[أا]غلب|بظن|[أا]ظن|بعتقد|[أا]عتقد|كنت\s+(?:مفكر|فاكر|معتقد|حاسب)ة?|حسبت|فكرت|ظنيت|ظننت`;
 const uncertainLead = new RegExp(String.raw`^(?:(?:تمام|حاضر)(?:\s*[،,:]\s*|\s+))?(?:[أا]نا\s+)?(?:${uncertainPhrases})(?:\s*[:،,]\s*|\s+)(?:(?:[أإا]ن(?:ني|ي|ك|ه|ها)?|[تي]كون)\s+)*(?:قد\s+)?`, 'u');
 
-const plannedDelivery = /^(?:(?:تمام|حاضر|[إا]ن شاء الله)(?:\s*[،,:]\s*|\s+))?(?:[أا]نا\s+)?(?:(?:رح|راح|سوف)\s+|س)[أا](?:رسل|بع[تث]|رفع|سلم|نجز)(?:ها?|هم|لكم?)?(?=$|[^\p{L}])/u;
+const plannedDelivery = new RegExp(String.raw`^(?:(?:تمام|حاضر|[إا]ن شاء الله)(?:\s*[،,:]\s*|\s+))?${leadingConjunction}(?:[أا]نا\s+)?(?:(?:رح|راح|سوف)\s+|س)[أا](?:رسل|بع[تث]|رفع|سلم|نجز)(?:ها?|هم|لكم?)?(?=$|[^\p{L}])`, 'u');
 const startsWithPlannedDelivery = normalized => plannedDelivery.test(normalized.replace(politeRequest, ''));
 const deliveryNoun = String.raw`(?:[اأإآ]رسال|تسليم|رفع)`;
 // A delivery noun can take a definite article or an attached pronoun, not both.
