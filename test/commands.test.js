@@ -48,9 +48,10 @@ for (const [command, heading] of [['/help', /\/pending متأخر #أحمد/u], 
   });
 }
 
-for (const { command, prefix, failure, error } of [
+for (const { command, prefix, failure, status, error } of [
   { command: '/help', prefix: 'help', failure: 'missing receipt', error: /missing or invalid message ID/u },
-  { command: '/sync ٢٠٢٦-١٢', prefix: 'sync_report', failure: 'gateway error', error: /HTTP 502/u },
+  { command: '/sync ٢٠٢٦-١٢', prefix: 'sync_report', failure: 'gateway error', status: 502, error: /HTTP 502/u },
+  { command: '/sync ٢٠٢٦-١٢', prefix: 'sync_report', failure: 'request timeout', status: 408, error: /HTTP 408/u },
 ]) test(`${command} does not replay the same reply after a ${failure}`, async t => {
   const { request, filename } = fixture(t, db => {
     db.prepare("INSERT INTO settings(key,value) VALUES(?,'1')").run(prefix + ':7:31');
@@ -68,7 +69,7 @@ for (const { command, prefix, failure, error } of [
     replies.push(id);
     if (replies.length === 1) {
       duringSend = read(id);
-      return failure === 'gateway error' ? { statusCode: 502, body: null }
+      return status ? { statusCode: status, body: null }
         : { statusCode: 200, body: { ok: true, result: { chat: { id: 7 } } } };
     }
     return { statusCode: 200, body: { ok: true, result: { message_id: 101, chat: { id: 7 } } } };
@@ -1215,7 +1216,7 @@ test('/pending resumes the failed page as a reply without changing the daily sum
   assert.deepEqual(linkedTo, [8, 8, 8, undefined, undefined]);
 });
 
-test('/pending does not replay a monthly page without a receipt, but a new message shows current tasks', async t => {
+for (const status of [502, 408]) test(`/pending does not replay a monthly page after HTTP ${status}, but a new message shows current tasks`, async t => {
   const { request, filename } = fixture(t, db => {
     db.exec("INSERT INTO trainers(id,name) VALUES ('a','أحمد')");
     const insert = db.prepare(`INSERT INTO tasks(id,trainer_id,title,status,due_at)
@@ -1237,17 +1238,17 @@ test('/pending does not replay a monthly page without a receipt, but a new messa
     if (attempts.length === 2) return { statusCode: 429, body: { ok: false } };
     if (attempts.length === 3) {
       stateDuringSend = read();
-      return { statusCode: 502, body: null };
+      return { statusCode: status, body: null };
     }
     return { statusCode: 200, body: { ok: true, result: { message_id: 100 + attempts.length, chat: { id: 7 } } } };
   } } }, { accessToken: 'fixture' }, '7');
 
   await assert.rejects(request('/pending ٢٠٢٧-٠١', api, 40), /HTTP 429/u);
   assert.equal(read().next, 1, 'a clear rejection retains the snapshot');
-  await assert.rejects(request('/pending ٢٠٢٧-٠١', api, 40), /HTTP 502/u);
+  await assert.rejects(request('/pending ٢٠٢٧-٠١', api, 40), new RegExp(`HTTP ${status}`, 'u'));
   assert.equal(attempts[1].text, attempts[2].text, 'a clear rejection only resends the failed page');
   await request('/pending ٢٠٢٧-٠١', api, 40);
-  assert.deepEqual(attempts.map(sent => sent.replyTo), [40, 40, 40], 'no replay and no skip ahead after a server error without a receipt');
+  assert.deepEqual(attempts.map(sent => sent.replyTo), [40, 40, 40], 'no replay or skip ahead without a receipt');
   assert.deepEqual(stateDuringSend, { unconfirmed: true, confirmed: 1, total: 3 });
   assert.deepEqual(read(), stateDuringSend);
 

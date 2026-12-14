@@ -47,10 +47,10 @@ function telegramDefinitelyNotDelivered(error) {
     (error instanceof ProviderRequestError && error.status >= 400 && error.status < 500 && error.status !== 408);
 }
 
-// A failed transport or server response does not prove a text reply failed to arrive.
+// A timeout or server error does not prove a text reply failed to arrive.
 function telegramDeliveryUncertain(error) {
   return error instanceof TelegramSendUnconfirmedError ||
-    (error instanceof ProviderRequestError && error.status != null && error.status >= 500);
+    (error instanceof ProviderRequestError && error.status != null && (error.status === 408 || error.status >= 500));
 }
 
 class MissingUploadConfirmationError extends Error {
