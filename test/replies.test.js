@@ -109,6 +109,29 @@ test('uncertain Arabic completion reports stay in follow-up even after the coord
   assert.equal(candidates(db, 'a')[0].status, 'done');
 });
 
+test('future Arabic delivery promises are replies but never close a linked task', t => {
+  const { db, incoming } = fixture(t);
+  const promised = ['رح أبعته بكرا', 'أنا راح أرفع التقرير اليوم', 'سأرسل التقرير مساءً',
+    'إن شاء الله، سوف أُسلّم التقرير اليوم', 'حاضر، رح أرفع التقرير بكرا، رفعت الفيديو اليوم'];
+  for (const [index, text] of promised.entries()) {
+    const id = index + 2;
+    assert.equal(classify(text), 'reply', text);
+    const reply = prepareReply(db, incoming(id, text));
+    assert.equal(reply.candidate_id, 1, text);
+    assert.equal(reply.outcome, 'followup', text);
+    assert.equal(confirmReply(db, id, 1).outcome, 'followup', text);
+    assert.equal(candidates(db, 'a')[0].status, 'following', text);
+  }
+  assert.equal(classify('راح الملف من المجلد'), 'unknown');
+  assert.equal(classify('ممكن تبعت التقرير بكرا'), 'request');
+  const done = 'رفعت التقرير، ورح أبعت الرابط بكرا';
+  assert.equal(classify(done), 'reply');
+  assert.equal(prepareReply(db, incoming(8, done)).outcome, 'done');
+  assert.equal(candidates(db, 'a')[0].status, 'following');
+  assert.equal(confirmReply(db, 8, 1).outcome, 'done');
+  assert.equal(candidates(db, 'a')[0].status, 'done');
+});
+
 test('a reply forwarded later does not replace a more recent original reply', t => {
   const { db, incoming } = fixture(t);
   const task = () => candidates(db, 'a')[0];
