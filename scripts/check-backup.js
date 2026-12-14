@@ -279,8 +279,13 @@ function checkBackup(args) {
       checkTaskLastReply(db);
       checkReminderReceipts(db);
       checkExportProgress(db);
-      if (dailySummaryProgress(db)?.unreadable) {
+      const summary = dailySummaryProgress(db);
+      if (summary?.unreadable) {
         throw new BackupCheckError('Saved daily summary delivery progress is unreadable; the remaining pages may not resume after restoring.');
+      }
+      if (summary?.unconfirmed) {
+        console.warn(`Unconfirmed daily summary delivery: ${summary.confirmed} of ${summary.total} pages confirmed.`);
+        console.warn("The next page may already have arrived, so that day's summary will not replay automatically. After restoring, use /pending to see current assignments.");
       }
       warnAboutReminderAttempts(db);
       const { pendingWrites, unreadableStatuses } = sheetSyncBackupWarnings(db);

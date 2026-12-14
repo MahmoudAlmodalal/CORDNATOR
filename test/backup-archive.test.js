@@ -34,7 +34,7 @@ test('check:backup reads only the tracker database and its journal from a compre
       const work = readdirSync(dir);
       const result = spawnSync(process.execPath, [script, file], { cwd: dir, encoding: 'utf8',
         env: { HOME: dir, PATH: process.env.PATH, TMPDIR: tmp, TAR_OPTIONS: '--invalid-option-deliberate-fixture' } });
-      assert.doesNotMatch(result.stdout + result.stderr, /private|synthetic/u);
+      assert.doesNotMatch(result.stdout + result.stderr, /private|synthetic|2026-01-15/u);
       assert.deepEqual(readFileSync(file), bytes);
       assert.deepEqual(readdirSync(dir), work);
       assert.deepEqual(readdirSync(tmp), []);
@@ -45,6 +45,8 @@ test('check:backup reads only the tracker database and its journal from a compre
     try {
       // Schema and diagnostic are still in the journal until the connection closes.
       db.prepare('INSERT INTO settings(key,value) VALUES (?,?)').run('google_sheets:synthetic-id', 'pending');
+      db.prepare('INSERT INTO settings(key,value) VALUES (?,?)').run('daily_summary',
+        JSON.stringify({ date: '2026-01-15', unconfirmed: true, confirmed: 0, total: 2 }));
       withWal = build('private-full', ['./' + tracker, './' + wal, './database.sqlite', './private-config']);
       lostWal = build('private-no-journal', [tracker, 'database.sqlite']);
       duplicate = build('private-two-databases', [tracker, './' + tracker, wal]);
@@ -55,6 +57,7 @@ test('check:backup reads only the tracker database and its journal from a compre
     assert.equal(good.status, 0, good.stderr);
     assert.match(good.stdout, /passed its local integrity check/u);
     assert.match(good.stderr, /Google Sheets workbooks with unconfirmed writes: 1/u);
+    assert.match(good.stderr, /Unconfirmed daily summary delivery: 0 of 2 pages confirmed/u);
     assert.equal(verify(lostWal).status, 1, 'schema should not pass when its journal is missing');
 
     const noTracker = build('private-n8n-only', ['database.sqlite', 'private-config']);

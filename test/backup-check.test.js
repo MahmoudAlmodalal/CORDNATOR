@@ -474,7 +474,7 @@ test('backup validation detects unreadable daily summaries and preserves a resum
     const result = spawnSync(process.execPath, [script, filename], { cwd: dir, env: {}, encoding: 'utf8' });
     assert.deepEqual(readFileSync(filename), original);
     assert.deepEqual(readdirSync(dir), files);
-    assert.doesNotMatch(result.stdout + result.stderr, /private-summary|صفحة خاصة|fictional summary/u);
+    assert.doesNotMatch(result.stdout + result.stderr, /private-summary|صفحة خاصة|fictional summary|2026-01-15/u);
     return result;
   };
   for (const raw of ['{fictional summary',
@@ -492,19 +492,32 @@ test('backup validation detects unreadable daily summaries and preserves a resum
     assert.equal(bad.status, 1);
     assert.match(bad.stderr, /Saved daily summary delivery progress is unreadable/u);
   }
-  for (const final of [{ date }, { date, recovered: true }, { date, unconfirmed: true, confirmed: 1, total: 2 }]) {
-    save(JSON.stringify(final));
+  for (const status of [{ date }, { date, recovered: true }, { date, pages, next: 1 }]) {
+    save(JSON.stringify(status));
     const good = check();
     assert.equal(good.status, 0, good.stderr);
+    assert.doesNotMatch(good.stderr, /Unconfirmed daily summary delivery/u);
   }
-  save(JSON.stringify({ date, pages, next: 1 }));
-  const good = check();
-  assert.equal(good.status, 0, good.stderr);
+  save(JSON.stringify({ date, unconfirmed: true, confirmed: 1, total: 2 }));
+  const advisory = check();
+  assert.equal(advisory.status, 0, advisory.stderr);
+  assert.match(advisory.stdout, /passed its local integrity check/u);
+  assert.match(advisory.stderr, /Unconfirmed daily summary delivery: 1 of 2 pages confirmed\./u);
+  assert.match(advisory.stderr, /will not replay automatically/u);
+  assert.match(advisory.stderr, /use \/pending to see current assignments/u);
+
   const restored = join(dir, 'restored.sqlite');
+  const { sendSummary } = require('../src/summary');
+  copyFileSync(filename, restored);
+  const uncertain = openDb(restored);
+  try {
+    await sendSummary(uncertain, now, async () => assert.fail('the unconfirmed summary must not replay after restore'));
+  } finally { uncertain.close(); }
+
+  save(JSON.stringify({ date, pages, next: 1 }));
   const original = readFileSync(filename);
   copyFileSync(filename, restored);
   const db = openDb(restored);
-  const { sendSummary } = require('../src/summary');
   const delivered = [];
   try {
     await sendSummary(db, now, async page => delivered.push(page));
