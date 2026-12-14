@@ -11,7 +11,7 @@ const { readDueDraft } = require('../src/dates');
 const { confirmedLink, confirmedReplyOrder } = require('../src/replies');
 const { sqlDeadline } = require('../src/sql-timestamps');
 const { unconfirmedReminderCountSql } = require('../src/reminder-query');
-const { dailySummaryProgress, pendingCardCounts, unconfirmedCardCommand } = require('../src/summary');
+const { dailySummaryProgress, pendingCardCounts, unconfirmedCardCommand, unconfirmedReminderCommand } = require('../src/summary');
 const { validExportGeneration, readArchiveSnapshotReceipt } = require('../src/export-receipts');
 const { sheetSyncBackupWarnings } = require('../src/trainer-sheets');
 
@@ -169,10 +169,12 @@ function warnAboutReminderAttempts(db) {
   const saved = db.prepare('SELECT count(*) AS total FROM reminder_unconfirmed').get().total;
   if (!saved) return;
   const current = db.prepare(unconfirmedReminderCountSql()).get().total;
+  if (current) console.warn(`Telegram reminders with unconfirmed delivery: ${current}.`);
   if (saved > current) {
     console.warn(`Unreadable or outdated reminder attempts: ${saved - current}.`);
-    console.warn('Some reminders may already have arrived; review the private Telegram chat before resuming scheduled reminders.');
   }
+  console.warn('Some reminders may already have arrived; review the private Telegram chat before resuming scheduled reminders.');
+  if (current) console.warn(`After restoring, use ${unconfirmedReminderCommand} to list current attempts without resending them.`);
 }
 
 function checkExportProgress(db) {

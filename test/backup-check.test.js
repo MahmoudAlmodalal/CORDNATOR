@@ -414,7 +414,7 @@ test('backup validation detects unreadable reminder receipts but accepts resched
   assert.equal(check().status, 0, 'a reminder that has never been sent has no receipt to check');
 });
 
-test('backup validation warns about unusable reminder attempts without exposing or altering them', t => {
+test('backup validation separately warns about current unconfirmed reminders and unusable attempts', t => {
   const dir = mkdtempSync(join(tmpdir(), 'trainer-backup-attempt-test-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const filename = join(dir, 'private-attempt.sqlite');
@@ -442,19 +442,35 @@ test('backup validation warns about unusable reminder attempts without exposing 
     assert.deepEqual(readdirSync(dir), files);
     assert.equal(result.status, 0, result.stderr);
     assert.match(result.stdout, /passed its local integrity check/u);
-    assert.doesNotMatch(result.stdout + result.stderr, /private-attempt|مدرب خيالي|نص خيالي|fixture:|2026-02-30/u);
+    assert.doesNotMatch(result.stdout + result.stderr, /private-attempt|مدرب خيالي|نص خيالي|تكليف خاص|fixture:|2026-0[12]-/u);
     return result.stderr;
   };
   const warning = check();
+  assert.match(warning, /Telegram reminders with unconfirmed delivery: 1\./u);
   assert.match(warning, /Unreadable or outdated reminder attempts: 3\./u);
   assert.match(warning, /review the private Telegram chat before resuming scheduled reminders/u);
+  assert.match(warning, /\/pending محاولات التذكير/u);
+
+  edit('DELETE FROM reminder_unconfirmed WHERE task_id=1');
+  const staleOnly = check();
+  assert.doesNotMatch(staleOnly, /Telegram reminders with unconfirmed delivery|\/pending محاولات التذكير/u);
+  assert.match(staleOnly, /Unreadable or outdated reminder attempts: 3\./u);
 
   // An equivalent offset for the current deadline is still the same attempt.
-  edit('DELETE FROM reminder_unconfirmed WHERE task_id<>1');
-  assert.doesNotMatch(check(), /reminder attempts/u);
+  edit(`DELETE FROM reminder_unconfirmed;
+    INSERT INTO reminder_unconfirmed(task_id,deadline) VALUES (1,'2026-01-15T14:00:00+02:00');`);
+  const currentOnly = check();
+  assert.match(currentOnly, /Telegram reminders with unconfirmed delivery: 1\./u);
+  assert.match(currentOnly, /review the private Telegram chat before resuming scheduled reminders/u);
+  assert.match(currentOnly, /\/pending محاولات التذكير/u);
+  assert.doesNotMatch(currentOnly, /Unreadable or outdated reminder attempts/u);
+
+  // A confirmed delivery clears the attempt and no longer needs a warning.
+  edit("UPDATE tasks SET last_reminder_for='2026-01-15T12:00:00Z' WHERE id=1");
+  assert.doesNotMatch(check(), /reminder attempts|reminders with unconfirmed delivery/u);
   // Earlier schema versions do not have this optional attempt table.
   edit('DROP TRIGGER clear_unconfirmed_reminder; DROP TRIGGER delete_unconfirmed_reminder; DROP TABLE reminder_unconfirmed;');
-  assert.doesNotMatch(check(), /reminder attempts/u);
+  assert.doesNotMatch(check(), /reminder attempts|reminders with unconfirmed delivery/u);
 });
 
 test('backup validation warns only for pending unbound cards with uncertain delivery', t => {
