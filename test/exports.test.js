@@ -156,6 +156,45 @@ test('the same export resumes after restart without uploading the successful arc
   assert.deepEqual(attempts, [archive, tracking, tracking, archive, tracking]);
 });
 
+for (const change of ['a new record', 'a trainer rename']) {
+  test(`${change} starts a fresh export without trusting an orphaned archive receipt`, async t => {
+    const db = openDb();
+    t.after(() => db.close());
+    let wall = Date.parse('2026-12-13T12:00:00Z');
+    loadTrainers(db, [{ id: 'a', name: 'الاسم الأصلي' }]);
+    db.exec(`INSERT INTO messages(id,message_key,received_at,original_text,trainer_id)
+      VALUES (1,'fixture:1','2026-12-13T10:00:00Z','ملاحظة تجريبية','a')`);
+    const set = db.prepare('INSERT INTO settings(key,value) VALUES(?,?)');
+    const setting = key => db.prepare('SELECT value FROM settings WHERE key=?').get(key)?.value;
+    const throttle = JSON.stringify({ until: wall + 90_000, attempts: 1 });
+    set.run('export_archive_uploaded', '1');
+    set.run('export_last_issue', JSON.stringify({ generation: '1', file: 'tracking', status: 503 }));
+    set.run('export_throttle', throttle);
+
+    if (change === 'a trainer rename') loadTrainers(db, [{ id: 'a', name: 'الاسم الجديد' }]);
+    else markDirty(db);
+    assert.equal(setting('export_pending'), '1');
+    assert.equal(setting('export_archive_uploaded'), undefined);
+    assert.equal(setting('export_last_issue'), undefined);
+    assert.equal(setting('export_throttle'), throttle, 'the provider delay survives a new export');
+
+    const attempts = [];
+    let rejectTracking = true;
+    const upload = async name => {
+      attempts.push(name);
+      if (name === tracking && rejectTracking) throw Error('synthetic tracking failure');
+    };
+    await exportPending(db, upload, () => wall);
+    assert.deepEqual(attempts, []);
+    wall += 90_000;
+    await assert.rejects(exportPending(db, upload, () => wall), /synthetic tracking failure/u);
+    assert.equal(setting('export_archive_uploaded'), '1');
+    rejectTracking = false;
+    await exportPending(db, upload, () => wall);
+    assert.deepEqual(attempts, [archive, tracking, tracking]);
+  });
+}
+
 test('a change during an upload remains eligible for the next export', async t => {
   const db = openDb();
   t.after(() => db.close());
