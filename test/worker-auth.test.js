@@ -8,6 +8,7 @@ const assert = require('node:assert/strict');
 const { after, before, mock, test } = require('node:test');
 const ExcelJS = require('exceljs');
 const { loadTrainers, markDirty, openDb } = require('../src/db');
+const { archiveSnapshot } = require('../src/archive-export');
 
 const workerUrl = pathToFileURL(resolve(__dirname, '../cloudflare/worker.js')).href;
 const fixtureModules = new Map([
@@ -137,6 +138,7 @@ test('a Telegram Excel download does not cancel the queued OneDrive upload', asy
   const setting = db.prepare('SELECT value FROM settings WHERE key=?');
   const queued = setting.get('export_pending').value;
   db.prepare("INSERT INTO settings(key,value) VALUES('export_archive_uploaded',?)").run(queued);
+  db.prepare("INSERT INTO settings(key,value) VALUES('export_archive_snapshot',?)").run(`${queued}:${archiveSnapshot(db).hash}`);
   const tracker = new Tracker({ storage: {} }, env);
   tracker.initialized = true;
   tracker.db = db; // Exercise Worker orchestration with a real local SQLite database.

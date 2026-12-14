@@ -233,6 +233,37 @@ test('the same export resumes after restart without uploading the successful arc
   assert.deepEqual(attempts, [archive, tracking, tracking, archive, tracking]);
 });
 
+for (const outdatedHash of [null, 'a'.repeat(64)]) {
+  test(`an older confirmed archive is refreshed before resuming tracking (${outdatedHash ? 'old fingerprint' : 'legacy receipt'})`, async t => {
+    const dir = mkdtempSync(join(tmpdir(), 'trainer-old-archive-'));
+    const filename = join(dir, 'tracker.sqlite');
+    const saved = openDb(filename);
+    try {
+      saved.exec(`INSERT INTO messages(id,message_key,received_at,original_text)
+        VALUES(42,'7:7001','2026-12-14T10:00:00Z','رد تجريبي');`);
+      markDirty(saved);
+      saved.exec("INSERT INTO settings(key,value) VALUES('export_archive_uploaded','1')");
+      if (outdatedHash) saved.prepare("INSERT INTO settings(key,value) VALUES('export_archive_snapshot',?)").run(`1:${outdatedHash}`);
+    } finally { saved.close(); }
+    const db = openDb(filename);
+    t.after(() => { db.close(); rmSync(dir, { recursive: true, force: true }); });
+    assert.equal(exportStatus(db).archiveUploaded, false, 'without matching content the archive still needs refreshing');
+    const attempts = [];
+    const upload = async (name, bytes) => {
+      attempts.push(name);
+      if (name === archive) {
+        const sheet = await rows(bytes);
+        assert.equal(sheet[0][8], 'رقم الرسالة في البوت');
+        assert.equal(sheet[1][8], 42);
+      }
+    };
+    await exportPending(db, upload);
+    await exportPending(db, upload);
+    assert.deepEqual(attempts, [archive, tracking]);
+    assert.equal(exportStatus(db).pending, false);
+  });
+}
+
 for (const reuse of [true, false]) {
   test(`a changed deadline reuses a partial export archive only with its matching receipt (${reuse})`, async t => {
     const dir = mkdtempSync(join(tmpdir(), 'trainer-export-deadline-retry-'));

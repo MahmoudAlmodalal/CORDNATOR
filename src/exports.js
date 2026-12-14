@@ -38,16 +38,13 @@ const lastExportSuccess = 'export_last_success';
 const lastExportIssue = 'export_last_issue';
 const exportThrottle = 'export_throttle';
 
-function earlierGeneration(previous, current) {
+function confirmedArchiveHash(select, archiveGeneration, pending) {
   const generation = /^[1-9][0-9]{0,18}$/u;
-  return generation.test(previous ?? '') && generation.test(current ?? '') && BigInt(previous) < BigInt(current);
-}
-
-function earlierArchiveHash(select, archiveGeneration, pending) {
-  if (!earlierGeneration(archiveGeneration, pending)) return null;
+  if (!generation.test(archiveGeneration ?? '') || !generation.test(pending ?? '') ||
+      BigInt(archiveGeneration) > BigInt(pending)) return null;
   const stored = select.get(archiveSnapshotCheckpoint)?.value ?? '';
   const receipt = /^([1-9][0-9]{0,18}):([0-9a-f]{64})$/u.exec(stored);
-  return receipt?.[1] === archiveGeneration ? receipt[2] : null;
+  return receipt && receipt[1] === archiveGeneration ? receipt[2] : null;
 }
 
 function issueForSnapshot(raw, pending, file) {
@@ -65,11 +62,11 @@ function exportStatus(db, asOf = Date.now()) {
   const select = db.prepare('SELECT value FROM settings WHERE key=?');
   const pending = select.get('export_pending')?.value;
   const archiveGeneration = select.get(archiveCheckpoint)?.value;
-  const earlierHash = earlierArchiveHash(select, archiveGeneration, pending);
+  const confirmedHash = confirmedArchiveHash(select, archiveGeneration, pending);
   // Compare the exported cells locally, without rendering a workbook, advancing
   // the receipt, or asking OneDrive to read or write a file.
-  const archiveMatchesEarlier = earlierHash != null && archiveSnapshot(db).hash === earlierHash;
-  const archiveUploaded = pending != null && (archiveGeneration === pending || archiveMatchesEarlier);
+  const archiveUploaded = confirmedHash != null && archiveSnapshot(db).hash === confirmedHash;
+  const archiveMatchesEarlier = archiveUploaded && archiveGeneration !== pending;
   const until = pending != null ? readThrottle(select.get(exportThrottle)?.value)?.until : null;
   const savedSuccess = select.get(lastExportSuccess)?.value;
   const lastSuccess = confirmedAtMillis(savedSuccess, asOf);
@@ -93,11 +90,10 @@ async function exportPending(db, upload, clock = Date.now) {
   // The limit applies to the provider, even if newer local data arrives.
   if (throttle?.until > clock()) return;
   const archiveGeneration = select.get(archiveCheckpoint)?.value;
-  const archiveUploaded = archiveGeneration === pending.value;
-  const snapshot = archiveUploaded ? null : archiveSnapshot(db);
-  // A changed deadline can queue a newer tracking workbook while the earlier
-  // archive is already confirmed. Reuse only the exact received archive.
-  const reuseArchive = snapshot && snapshot.hash === earlierArchiveHash(select, archiveGeneration, pending.value);
+  const snapshot = archiveSnapshot(db);
+  // Even the same generation can need a fresh archive after the column layout
+  // changes. Legacy receipts without a fingerprint cannot prove a match.
+  const reuseArchive = snapshot.hash === confirmedArchiveHash(select, archiveGeneration, pending.value);
   const save = db.prepare('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value');
   const remove = db.prepare('DELETE FROM settings WHERE key=?');
   async function uploadWorkbook(file, name, data) {
@@ -114,17 +110,17 @@ async function exportPending(db, upload, clock = Date.now) {
       throw error;
     }
   }
-  const [archive, tracking] = await Promise.all([snapshot && !reuseArchive ? snapshot.workbook() : null, trackingWorkbook(db)]);
-  if (snapshot) {
-    if (archive) {
-      // Once a replacement begins, a lost response may leave the new file
-      // on OneDrive. The previous confirmation can no longer justify a skip.
-      transaction(db, () => {
-        remove.run(archiveCheckpoint);
-        remove.run(archiveSnapshotCheckpoint);
-      });
-      await uploadWorkbook('archive', 'أرشيف الرسائل.xlsx', archive);
-    }
+  const [archive, tracking] = await Promise.all([reuseArchive ? null : snapshot.workbook(), trackingWorkbook(db)]);
+  if (archive) {
+    // Once a replacement begins, a lost response may leave the new file
+    // on OneDrive. The previous confirmation can no longer justify a skip.
+    transaction(db, () => {
+      remove.run(archiveCheckpoint);
+      remove.run(archiveSnapshotCheckpoint);
+    });
+    await uploadWorkbook('archive', 'أرشيف الرسائل.xlsx', archive);
+  }
+  if (archive || archiveGeneration !== pending.value) {
     transaction(db, () => {
       save.run(archiveCheckpoint, pending.value);
       save.run(archiveSnapshotCheckpoint, `${pending.value}:${snapshot.hash}`);
