@@ -41,6 +41,22 @@ function initSchema(db) {
       last_reminder_for TEXT, due_draft TEXT, due_cleared INTEGER NOT NULL DEFAULT 0
     );
     CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS reminder_unconfirmed (
+      task_id INTEGER PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,
+      deadline TEXT NOT NULL
+    );
+    CREATE TRIGGER IF NOT EXISTS clear_unconfirmed_reminder AFTER UPDATE OF due_at,status,last_reminder_for ON tasks
+    WHEN NEW.status NOT IN ('waiting','following')
+      OR ${sqlDeadline('OLD.due_at')} IS NOT ${sqlDeadline('NEW.due_at')}
+      OR (${sqlDeadline('NEW.last_reminder_for')} IS NOT NULL
+        AND ${sqlDeadline('NEW.last_reminder_for')} = ${sqlDeadline('NEW.due_at')})
+    BEGIN
+      DELETE FROM reminder_unconfirmed WHERE task_id=NEW.id;
+    END;
+    CREATE TRIGGER IF NOT EXISTS delete_unconfirmed_reminder AFTER DELETE ON tasks
+    BEGIN
+      DELETE FROM reminder_unconfirmed WHERE task_id=OLD.id;
+    END;
     CREATE INDEX IF NOT EXISTS confirmed_replies ON messages(task_id,type,review);
     CREATE INDEX IF NOT EXISTS reply_review_candidates ON messages(candidate_id,trainer_id)
       WHERE ${awaitingReview('')};

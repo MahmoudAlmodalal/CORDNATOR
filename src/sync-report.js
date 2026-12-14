@@ -5,7 +5,7 @@ const { sheetTargets, sheetSyncStatus, sheetRetryAt, UnsupportedSubjectRoutingEr
 const { exportStatus } = require('./exports');
 const { sendCommandReply } = require('./command-reply');
 const { telegramRetryAt } = require('./telegram-delivery');
-const { dueReminderCount, unreadableReminderReceiptCount } = require('./reminders');
+const { dueReminderCount, unreadableReminderReceiptCount, unconfirmedReminderCount } = require('./reminders');
 const { summaryDeliveryStatus, deadlineDecisionStatus, reminderReceiptCommand } = require('./summary');
 const { lastScheduledCheck, scheduledExecutionStart, scheduledResult } = require('./schedule-status');
 const { readDirectory } = require('./db');
@@ -112,16 +112,20 @@ function telegramStatusText(db, asOf) {
   const cards = db.prepare('SELECT count(*) AS total FROM messages WHERE pending_view IS NOT NULL').get().total;
   const reminders = dueReminderCount(db, new Date(asOf));
   const unreadableReminders = unreadableReminderReceiptCount(db);
+  const unconfirmedReminders = unconfirmedReminderCount(db);
   const retryAt = telegramRetryAt(db, asOf);
   const summary = summaryDeliveryStatus(db, asOf);
-  if (!cards && !reminders && !unreadableReminders && !retryAt && !summary) return '';
-  const reminderLabel = unreadableReminders ? 'تذكيرات مستحقة غير مؤكّدة الإرسال' : 'تذكيرات مستحقة لم تُرسل';
+  if (!cards && !reminders && !unreadableReminders && !unconfirmedReminders && !retryAt && !summary) return '';
+  const uncertain = unreadableReminders || unconfirmedReminders;
+  const reminderLabel = uncertain ? 'تذكيرات مستحقة غير مؤكّدة الإرسال' : 'تذكيرات مستحقة لم تُرسل';
   const lines = ['Telegram (بتوقيت القدس)', `بطاقات بانتظار الإرسال: ${cards} · ${reminderLabel}: ${reminders}`];
   if (cards) lines.push('لعرض البطاقات بانتظار الإرسال أو التحديث: /pending بطاقات');
   if (unreadableReminders) lines.push(
     `تعذّر قراءة تأكيد تذكير محفوظ: ${unreadableReminders}. قد يتكرّر تذكير سبق وصوله؛ راجع المحادثة قبل إعادة الإرسال يدويًا.`,
     `لعرض التكليفات المعنيّة: ${reminderReceiptCommand}`);
-  if (reminders) lines.push(unreadableReminders
+  if (unconfirmedReminders) lines.push(
+    `محاولات تذكير بلا تأكيد وصول: ${unconfirmedReminders}. قد تكون وصلت؛ تُعاد المحاولة ضمن الجدولة المعتادة.`);
+  if (reminders) lines.push(uncertain
     ? 'لعرض قائمة التذكيرات المستحقة: /pending تذكيرات'
     : 'لعرض التذكيرات المستحقة غير المرسلة: /pending تذكيرات');
   if (retryAt) lines.push(`الإرسال التلقائي مؤجّل حتى نحو ${formatDeadline(Math.ceil(retryAt / 60_000) * 60_000)}.`);

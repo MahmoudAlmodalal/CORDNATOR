@@ -763,6 +763,44 @@ for (const successBody of [false, true]) test(`Worker defers reminders on a rate
   assert.equal(marker(), '2026-12-13T11:00:00Z');
 });
 
+test('Worker /sync distinguishes a lost reminder response from a never-attempted reminder', async t => {
+  let wall = Date.parse('2026-12-13T12:00:00Z');
+  t.mock.method(Date, 'now', () => wall);
+  const trainers = [{ id: 'a', name: 'Synthetic trainer' }];
+  const { db, call } = workerTracker(t, { TRAINERS_JSON: JSON.stringify(trainers) });
+  loadTrainers(db, trainers);
+  db.exec("INSERT INTO tasks(id,trainer_id,title,due_at) VALUES (811,'a','private fixture','2026-12-13T11:30:00Z')");
+  const attempts = [], reports = [];
+  fixtureFetch = async (address, options) => {
+    const url = new URL(address);
+    assert.equal(url.hostname, 'api.telegram.org');
+    assert.ok(url.pathname.endsWith('/sendMessage'));
+    const body = JSON.parse(options.body);
+    assert.equal(body.chat_id, '1');
+    if (body.text.startsWith('فات موعد')) {
+      attempts.push(body.text);
+      if (attempts.length === 1) throw Error('synthetic private connection error');
+    } else reports.push(body.text);
+    return Response.json({ ok: true, result: { message_id: 101, chat: { id: 1 } } });
+  };
+  const sync = (id, from = 1) => call('/update', { message: { message_id: id, text: '/sync',
+    from: { id: from }, chat: { id: 1, type: 'private' } } });
+  const tick = () => call('/tick', { scheduledTime: wall });
+  await assert.rejects(tick(), /تعذّر إرسال بعض التذكيرات/u);
+  await sync(78, 2);
+  assert.deepEqual(reports, []);
+  await sync(78);
+  assert.match(reports[0], /محاولات تذكير بلا تأكيد وصول: 1/u);
+  assert.doesNotMatch(reports[0], /private|تعذّر قراءة تأكيد تذكير محفوظ|#811/u);
+  assert.equal(attempts.length, 1, '/sync must not attempt a reminder');
+  assert.equal(db.prepare('SELECT last_reminder_for FROM tasks WHERE id=811').get().last_reminder_for, null);
+  wall += 60_000;
+  await tick();
+  await sync(79);
+  assert.doesNotMatch(reports[1], /محاولات تذكير بلا تأكيد وصول/u);
+  assert.equal(attempts.length, 2);
+});
+
 test('Worker /sync reports unreadable reminder history even before the deadline', async t => {
   t.mock.method(Date, 'now', () => Date.parse('2026-12-13T12:00:00Z'));
   const trainers = [{ id: 'a', name: 'اسم خاص تجريبي' }];

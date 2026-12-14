@@ -63,6 +63,32 @@ test('a forwarded /help is archived instead of running the command', async t => 
   finally { db.close(); }
 });
 
+test('n8n /sync reports a reminder that lacked a usable Telegram confirmation', async t => {
+  let wall = Date.parse('2026-01-15T12:00:00Z');
+  t.mock.method(Date, 'now', () => wall);
+  const { request, options } = fixture(t, db => db.exec("INSERT INTO trainers(id,name) VALUES ('a','Synthetic trainer'); " +
+    "INSERT INTO tasks(id,trainer_id,title,due_at) VALUES (811,'a','private fixture','2026-01-15T11:30:00Z')"));
+  const attempts = [], reports = [];
+  const api = { ...telegramApi({ helpers: { async httpRequest({ url, body }) {
+    assert.equal(url.split('/').at(-1), 'sendMessage');
+    if (body.text.startsWith('فات موعد')) {
+      attempts.push(body.text);
+      if (attempts.length === 1) return { statusCode: 200, body: { ok: true, result: { chat: { id: 7 } } } };
+    } else reports.push(body.text);
+    return { statusCode: 200, body: { ok: true, result: { message_id: 101, chat: { id: 7 } } } };
+  } } }, { accessToken: 'synthetic' }, '7'), async upload() { assert.fail('fixture must not upload'); } };
+  await assert.rejects(run({ ...options, api }), /تعذّر إرسال بعض التذكيرات/u);
+  await request('/sync', api, 88);
+  assert.match(reports[0], /محاولات تذكير بلا تأكيد وصول: 1/u);
+  assert.doesNotMatch(reports[0], /private|تعذّر قراءة تأكيد تذكير محفوظ|#811/u);
+  assert.equal(attempts.length, 1);
+  wall += 60_000;
+  await run({ ...options, api, now: new Date(wall) });
+  await request('/sync', api, 89);
+  assert.doesNotMatch(reports[1], /محاولات تذكير بلا تأكيد وصول/u);
+  assert.equal(attempts.length, 2);
+});
+
 test('/sync privately warns about unreadable active reminder receipts without changing delivery', async t => {
   t.mock.method(Date, 'now', () => Date.parse('2026-01-15T12:00:00Z'));
   const { request, filename } = fixture(t, db => db.exec(

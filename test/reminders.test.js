@@ -1,7 +1,11 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
+const { mkdtempSync, rmSync } = require('node:fs');
+const { tmpdir } = require('node:os');
+const { join } = require('node:path');
 const { openDb } = require('../src/db');
-const { sendReminders, dueReminderCount } = require('../src/reminders');
+const { sendReminders, dueReminderCount, unconfirmedReminderCount } = require('../src/reminders');
+const { ProviderRequestError, TelegramSendUnconfirmedError } = require('../src/provider-errors');
 
 const due = '2026-12-10T12:00:00.000Z';
 const later = '2026-12-10T12:01:00.000Z';
@@ -14,6 +18,55 @@ function fixture(t) {
   const add = (title, status = 'waiting', when = due) => insert.run('ahmad', title, when, status);
   return { db, add };
 }
+
+test('an unconfirmed reminder survives restart without treating the attempt as delivered', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'tracker-reminder-uncertain-'));
+  const file = join(dir, 'tracker.sqlite');
+  let db = openDb(file);
+  t.after(() => { db?.close(); rmSync(dir, { recursive: true }); });
+  db.exec("INSERT INTO trainers(id,name) VALUES ('a','Synthetic trainer'); " +
+    "INSERT INTO tasks(id,trainer_id,title,due_at) VALUES " +
+    "(1,'a','synthetic first','2026-12-10T14:00:00+02:00'),(2,'a','synthetic second','2026-12-10T12:00:00Z')");
+  const ids = [];
+  await assert.rejects(sendReminders(db, new Date(due), async text => {
+    ids.push(Number(/\(#(\d+)\)/u.exec(text)[1]));
+    if (ids.at(-1) === 1) throw new TelegramSendUnconfirmedError('synthetic missing reply');
+    throw new ProviderRequestError('Telegram sendMessage', 429, '90');
+  }), /تعذّر إرسال بعض التذكيرات/u);
+  assert.deepEqual(ids, [1, 2]);
+  assert.equal(dueReminderCount(db, new Date(due)), 2);
+  assert.equal(unconfirmedReminderCount(db), 1, 'a definitive rate limit is not an uncertain send');
+  assert.equal(db.prepare('SELECT deadline FROM reminder_unconfirmed WHERE task_id=1').get().deadline, due);
+  assert.equal(db.prepare('SELECT last_reminder_for FROM tasks WHERE id=1').get().last_reminder_for, null);
+
+  db.close();
+  db = openDb(file);
+  assert.equal(unconfirmedReminderCount(db), 1);
+  db.prepare('UPDATE tasks SET due_at=? WHERE id=1').run(due);
+  assert.equal(unconfirmedReminderCount(db), 1, 'an equivalent timezone spelling preserves the same attempt');
+  await sendReminders(db, new Date(later), async text => { ids.push(Number(/\(#(\d+)\)/u.exec(text)[1])); });
+  assert.deepEqual(ids, [1, 2, 1, 2], 'existing retry behavior is unchanged');
+  assert.equal(unconfirmedReminderCount(db), 0);
+  assert.equal(db.prepare('SELECT count(*) AS total FROM reminder_unconfirmed').get().total, 0);
+  assert.equal(dueReminderCount(db, new Date(later)), 0);
+});
+
+test('a changed deadline or closed task discards uncertain reminder state', async t => {
+  const { db, add } = fixture(t);
+  add('synthetic changed');
+  add('synthetic closed');
+  add('synthetic deleted');
+  await assert.rejects(sendReminders(db, new Date(due),
+    async () => { throw new TelegramSendUnconfirmedError('synthetic missing reply'); }));
+  assert.equal(unconfirmedReminderCount(db), 3);
+  db.prepare('UPDATE tasks SET due_at=? WHERE id=1').run(later);
+  db.exec("UPDATE tasks SET status='done' WHERE id=2; DELETE FROM tasks WHERE id=3");
+  db.prepare('UPDATE tasks SET due_at=? WHERE id=1').run(due);
+  db.exec("UPDATE tasks SET status='waiting' WHERE id=2");
+  assert.equal(db.prepare('SELECT count(*) AS total FROM reminder_unconfirmed').get().total, 0);
+  assert.equal(unconfirmedReminderCount(db), 0);
+  assert.equal(dueReminderCount(db, new Date(later)), 2);
+});
 
 test('reminders and queue counts agree across legacy time formats and ignore unusable dates', async t => {
   const { db, add } = fixture(t);
