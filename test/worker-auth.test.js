@@ -520,6 +520,40 @@ test('/export never checkpoints a missing or contradictory workbook receipt', as
   assert.deepEqual(downloads, ['أرشيف الرسائل.xlsx', ...Array(4).fill('متابعة التكليفات.xlsx')]);
 });
 
+for (const fileIndex of [1, 2]) {
+  test(`/export does not replay workbook ${fileIndex} after HTTP 408`, async t => {
+    const { db, call } = workerTracker(t);
+    const downloads = [], reports = [];
+    fixtureFetch = async (address, options) => {
+      const url = new URL(address);
+      assert.equal(url.hostname, 'api.telegram.org');
+      if (url.pathname.endsWith('/sendDocument')) {
+        const file = options.body.get('document');
+        downloads.push(file.name);
+        if (downloads.length === fileIndex) return Response.json({ ok: false, error_code: 408 }, { status: 408 });
+        return documentReceipt(file, 100 + downloads.length);
+      }
+      assert.ok(url.pathname.endsWith('/sendMessage'));
+      reports.push(JSON.parse(options.body).text);
+      return Response.json({ ok: true, result: { message_id: 200 + reports.length, chat: { id: 1 } } });
+    };
+    const command = (id, text = '/export') => call('/update', { message: {
+      message_id: id, text, from: { id: 1 }, chat: { id: 1, type: 'private' },
+    } });
+    await assert.rejects(command(14), /Telegram sendDocument: HTTP 408/u);
+    const replay = await command(14);
+    assert.equal(downloads.length, fileIndex);
+    assert.deepEqual(await replay.json(), { ok: true, exported: false, unconfirmed: true });
+    await command(15, '/sync');
+    assert.match(reports.at(-1), fileIndex === 1 ? /تعذّر تأكيد وصول ملف الأرشيف/u : /تأكّد إرسال الأرشيف؛ تعذّر تأكيد وصول ملف المتابعة/u);
+    assert.match(reports.at(-1), /أرسل \/export كرسالة جديدة/u);
+    assert.equal(downloads.length, fileIndex);
+    assert.deepEqual(await (await command(16)).json(), { ok: true, exported: true });
+    assert.deepEqual(downloads.slice(fileIndex), ['أرشيف الرسائل.xlsx', 'متابعة التكليفات.xlsx']);
+    assert.equal(db.prepare("SELECT value FROM settings WHERE key='telegram_export:1:16'").get().value, '1');
+  });
+}
+
 for (const archiveChanged of [false, true]) {
   test(`/export retries a failed tracking file (${archiveChanged ? 'archive changed' : 'archive unchanged'})`, async t => {
     const { db, call } = workerTracker(t);

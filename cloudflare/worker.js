@@ -257,6 +257,9 @@ export class TrainerTrackerDO extends DurableObject {
     const key = `telegram_export:${message.chat.id}:${message.message_id}`;
     const previous = this.db.prepare('SELECT value FROM settings WHERE key=?').get(key)?.value;
     if (previous === '1') return { ok: true, exported: true };
+    if (previous === 'archive-timeout' || previous === 'tracking-timeout') {
+      return { ok: true, exported: false, unconfirmed: true };
+    }
     // Wait before generating workbooks as well as before sending them. Keep
     // an existing archive checkpoint intact for a replay of this request.
     const retryAt = telegramRetryAt(this.db, clock());
@@ -268,12 +271,20 @@ export class TrainerTrackerDO extends DurableObject {
       previous === checkpoint ? null : snapshot.workbook(),
       trackingWorkbook(this.db),
     ]);
+    const send = async (name, bytes, timeout) => {
+      try { await tgApi.sendDocument(name, bytes); } catch (error) {
+        // A timed-out upload may already have reached this chat. Preserve
+        // the distinction from a definite rejection without claiming delivery.
+        if (error instanceof ProviderRequestError && error.status === 408) save.run(key, timeout);
+        throw error;
+      }
+    };
     // A Telegram download leaves OneDrive's upload checkpoint untouched.
     if (archive) {
-      await tgApi.sendDocument('أرشيف الرسائل.xlsx', archive);
+      await send('أرشيف الرسائل.xlsx', archive, 'archive-timeout');
       save.run(key, checkpoint);
     }
-    await tgApi.sendDocument('متابعة التكليفات.xlsx', tracking);
+    await send('متابعة التكليفات.xlsx', tracking, 'tracking-timeout');
     save.run(key, '1');
     return { ok: true, exported: true };
   }
