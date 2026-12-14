@@ -210,7 +210,7 @@ jobs:
             printf '%s\n' "$output"
             output="$(docker run --rm -i "${restored[@]}" --entrypoint node "$image" \
               --input-type=commonjs - --check-disposable-restore inactive < scripts/check-tracker-import.js)"
-            [[ "$output" == $'The restored n8n workflows are inactive after offline unpublish.\nThe restored tracker kept the synthetic assignment and original request.\nThe restored tracker skipped the confirmed reminder and delivered only pending and rescheduled reminders to the local stub.' ]]
+            [[ "$output" == $'The restored n8n workflows are inactive after offline unpublish.\nThe restored tracker kept the synthetic assignment and original request.\nThe restored tracker skipped the confirmed reminder and delivered only pending and rescheduled reminders to the local stub.\nThe archive preserved the unconfirmed reminder, and its confirmed retry cleared the attempt.' ]]
             printf '%s\n' "$output"
           }
 

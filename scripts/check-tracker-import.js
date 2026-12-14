@@ -70,9 +70,12 @@ const restoreProbeId = 'cordnatorRestore';
 const restoredTrackerPath = '/home/node/.n8n/trainer-tracking.sqlite';
 const fixtureTitle = 'Disposable restore assignment';
 const confirmedReminderFor = '2026-01-01T08:00:00.000Z';
+const attemptedReminderFor = '2026-01-01T09:00:00.000Z';
 
-function seedTrackingFixture() {
+async function seedTrackingFixture() {
   const { openDb } = require('/opt/trainer-tracking/src/db');
+  const { sendReminders, unconfirmedReminderCount } = require('/opt/trainer-tracking/src/reminders');
+  const { TelegramSendUnconfirmedError } = require('/opt/trainer-tracking/src/provider-errors');
   const db = openDb(restoredTrackerPath);
   try {
     db.exec("INSERT INTO trainers (id,name) VALUES ('restore-demo','Synthetic trainer')");
@@ -81,18 +84,26 @@ function seedTrackingFixture() {
     const task = db.prepare("INSERT INTO tasks (id,trainer_id,title,due_at,last_reminder_for) VALUES (?,'restore-demo',?,?,?)");
     for (const [id, title, due, receipt] of [
       [41, fixtureTitle, '2026-01-01T10:00:00+02:00', confirmedReminderFor],
-      [42, 'Disposable pending reminder', '2026-01-01T09:00:00.000Z', null],
+      [42, 'Disposable pending reminder', attemptedReminderFor, null],
       [43, 'Disposable rescheduled reminder', '2026-01-01T10:00:00.000Z', '2026-01-01T07:30:00.000Z'],
     ]) {
       request.run(id, 'restore:' + id, title, id);
       task.run(id, title, due, receipt);
     }
+    const attempted = [];
+    await assert.rejects(sendReminders(db, new Date(attemptedReminderFor), async text => {
+      attempted.push(/\(#(\d+)\)/u.exec(text)?.[1]);
+      throw new TelegramSendUnconfirmedError('synthetic response lost before backup');
+    }), error => error instanceof AggregateError && error.errors.length === 1 &&
+      error.errors[0] instanceof TelegramSendUnconfirmedError);
+    assert.deepEqual(attempted, ['42'], 'only the intended unconfirmed fixture should be attempted before backup');
+    assert.equal(unconfirmedReminderCount(db), 1);
   } finally { db.close(); }
 }
 
 async function checkRestoredTrackingFixture() {
   const { DatabaseSync } = require('node:sqlite');
-  const { dueReminderCount, sendReminders } = require('/opt/trainer-tracking/src/reminders');
+  const { dueReminderCount, sendReminders, unconfirmedReminderCount } = require('/opt/trainer-tracking/src/reminders');
   // This is only the isolated restored copy, never the archived source.
   const db = new DatabaseSync(restoredTrackerPath, { readOnly: false });
   try {
@@ -105,6 +116,10 @@ async function checkRestoredTrackingFixture() {
     assert.equal(receiptFor.get(41)?.last_reminder_for, confirmedReminderFor);
     assert.equal(receiptFor.get(42)?.last_reminder_for, null);
     assert.equal(receiptFor.get(43)?.last_reminder_for, '2026-01-01T07:30:00.000Z');
+    const uncertainty = db.prepare('SELECT task_id,deadline FROM reminder_unconfirmed').all()
+      .map(({ task_id, deadline }) => [task_id, deadline]);
+    assert.deepEqual(uncertainty, [[42, attemptedReminderFor]], 'the exact uncertain attempt must survive the archive');
+    assert.equal(unconfirmedReminderCount(db), 1, 'a restored attempt still lacks confirmation');
     const now = new Date('2026-01-01T12:00:00.000Z');
     const delivered = [];
     const localSend = async text => {
@@ -116,14 +131,17 @@ async function checkRestoredTrackingFixture() {
     await sendReminders(db, now, localSend);
     assert.deepEqual(delivered, [42, 43], 'do not replay the confirmed deadline or lose due reminders');
     assert.equal(receiptFor.get(41)?.last_reminder_for, confirmedReminderFor);
-    assert.equal(receiptFor.get(42)?.last_reminder_for, '2026-01-01T09:00:00.000Z');
+    assert.equal(receiptFor.get(42)?.last_reminder_for, attemptedReminderFor);
     assert.equal(receiptFor.get(43)?.last_reminder_for, '2026-01-01T10:00:00.000Z');
+    assert.equal(unconfirmedReminderCount(db), 0, 'only confirmed delivery clears the restored uncertainty');
+    assert.equal(db.prepare('SELECT count(*) AS total FROM reminder_unconfirmed').get().total, 0);
     await sendReminders(db, new Date(now.getTime() + 60_000), localSend);
     assert.equal(dueReminderCount(db, now), 0);
     assert.deepEqual(delivered, [42, 43], 'the next scheduled check must not repeat the reminders');
   } finally { db.close(); }
   console.log('The restored tracker kept the synthetic assignment and original request.');
   console.log('The restored tracker skipped the confirmed reminder and delivered only pending and rescheduled reminders to the local stub.');
+  console.log('The archive preserved the unconfirmed reminder, and its confirmed retry cleared the attempt.');
 }
 
 function addRestoreProbe(dir) {
@@ -203,7 +221,7 @@ async function smoke(input, publicOrigin) {
     checkInactiveTracker(workflows[0]);
     console.log('n8n imported and exported the inactive tracker workflow with both operations and no credentials.');
     addRestoreProbe(dir);
-    seedTrackingFixture();
+    await seedTrackingFixture();
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
