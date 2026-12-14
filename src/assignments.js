@@ -2,8 +2,8 @@
 const { kpiEntry } = require('./trainer-sheet-data');
 const { analysisText, politeRequest, startsWithQuestion, startsWithConditionalCompletion,
   startsWithUncertainCompletion, startsWithPlannedDelivery } = require('./arabic-message');
-const requestAction = /^(?:[اإأ]رسال|[اإأ]رسل|ابعث|[اإأ]رفع|[إا]عداد|تحضير|تجهيز|تقديم|تسليم|زودني)\s+/u;
-const courtesyAction = /^(?:ممكن|فيكي?|بتقدري?|تقدري?)\s+(?:تبعت|ترسل|ترفع|تجهز|تحضر|تسلم|تنشر)(?:ي|لي|لنا)?\s+(?=[\p{L}\p{N}])/u;
+const requestAction = /^(?:[اإأ]رسال|[اإأ]رسل|[اإأ]بع[تث]ي?(?:لي|لنا)?|[اإأ]رفع|[إا]عداد|تحضير|تجهيز|تقديم|تسليم|زودني)\s+/u;
+const courtesyAction = /^(?:ممكن|فيكي?|بتقدري?|تقدري?)\s+(?:تبع[تث]|ترسل|ترفع|تجهز|تحضر|تسلم|تنشر)ي?(?:لي|لنا)?\s+(?=[\p{L}\p{N}])/u;
 
 function classify(text) {
   const copy = analysisText(text);

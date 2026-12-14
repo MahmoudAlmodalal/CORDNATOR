@@ -306,6 +306,24 @@ test('colloquial send replies require confirmation and a negated reply leaves th
   assert.equal(task(), 'done');
 });
 
+test('Palestinian send requests with attached pronouns create tasks without keeping the command in the title', async t => {
+  const now = new Date('2026-12-14T10:00:00Z');
+  const { db, forward } = fixture(t, now);
+  for (const [index, form] of ['ابعتلي', 'ابعتيلي', 'ابعثلنا', 'ممكن تبعتيلنا'].entries()) {
+    const id = index + 1;
+    const text = `${form} تقرير الحضور بكرا الساعة ١٧${index === 3 ? '؟' : ''}`;
+    await forward(id, text, 42, now.getTime() / 1000);
+    const row = db.prepare('SELECT title,trainer_id,due_at,status FROM tasks WHERE id=?').get(id);
+    assert.deepEqual({ ...row }, { title: 'تقرير الحضور بكرا الساعة ١٧', trainer_id: 'a',
+      due_at: '2026-12-15T15:00:00.000Z', status: 'waiting' }, form);
+    assert.equal(db.prepare('SELECT original_text FROM messages WHERE id=?').get(id).original_text, text);
+  }
+  await forward(5, 'رح أبعته بكرا', 42, now.getTime() / 1000);
+  assert.equal(db.prepare('SELECT COUNT(*) AS total FROM tasks').get().total, 4);
+  assert.deepEqual({ ...db.prepare('SELECT type,outcome FROM messages WHERE id=5').get() },
+    { type: 'reply', outcome: 'followup' });
+});
+
 test('a courteous request keeps its deadline and a status question creates no second task', async t => {
   const now = new Date('2025-01-06T10:00:00Z');
   const { db, cards, forward, press } = fixture(t, now);
