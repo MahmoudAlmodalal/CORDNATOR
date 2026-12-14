@@ -179,6 +179,53 @@ test('/pending محاولات التذكير matches the private sync count and 
   } finally { db.close(); }
 });
 
+test('private reminder review distinguishes the repeated hour without revealing or re-sending a reminder', async t => {
+  const { request, filename } = fixture(t, db => db.exec(`
+    INSERT INTO trainers(id,name,alias) VALUES ('a','أحمد','أحمد'),('b','سمير','سمير');
+    INSERT INTO tasks(id,trainer_id,title,due_at,last_reminder_for) VALUES
+      (3,'a','hidden task one','2025-10-26T01:30:00+03:00','hidden receipt 1'),
+      (9,'a','hidden task two','2025-10-26T01:30:00+02:00','hidden receipt 2'),
+      (10,'a','hidden normal task','2025-10-27T01:30:00+02:00','hidden receipt 3'),
+      (11,'b','hidden other trainer','2025-10-26T01:30:00+02:00','hidden receipt 4');
+    INSERT INTO reminder_unconfirmed(task_id,deadline) VALUES
+      (3,'2025-10-25T22:30:00Z'),(9,'2025-10-25T23:30:00Z'),
+      (10,'2025-10-26T23:30:00Z'),(11,'2025-10-25T23:30:00Z');
+  `));
+  const snapshot = () => {
+    const db = openDb(filename);
+    try {
+      return { tasks: db.prepare('SELECT id,due_at,last_reminder_for FROM tasks ORDER BY id').all(),
+        attempts: db.prepare('SELECT task_id,deadline FROM reminder_unconfirmed ORDER BY task_id').all(),
+        export: db.prepare("SELECT value FROM settings WHERE key='export_pending'").get() };
+    } finally { db.close(); }
+  };
+  const before = snapshot(), reports = [];
+  const api = { async send(text, id) { reports.push({ text, id }); },
+    async card() { assert.fail('review must not deliver a card'); },
+    async upload() { assert.fail('review must not export'); } };
+  const taskLines = report => report.text.split('\n').filter(line => line.startsWith('• /task '));
+  for (const [index, view] of ['تأكيد التذكيرات', 'محاولات التذكير'].entries()) {
+    const id = 41 + index * 2;
+    const command = `/pending ${view}`;
+    await request(`${command} #أحمد`, api, id, 99);
+    await request(`${command} #أحمد`, api, id);
+    await request(`${command} #أحمد`, api, id);
+    const report = reports.at(-1);
+    assert.equal(report.id, id);
+    assert.match(report.text, /: 3 \(بتوقيت القدس\)/u);
+    assert.deepEqual(taskLines(report), [
+      '• /task 3 · أحمد · 2025-10-26 01:30 (الأولى)',
+      '• /task 9 · أحمد · 2025-10-26 01:30 (الثانية)',
+      '• /task 10 · أحمد · 2025-10-27 01:30',
+    ]);
+    assert.doesNotMatch(report.text, /hidden|سمير/u);
+    await request(`${command} بعد ٨ id a`, api, id + 1);
+    assert.deepEqual(taskLines(reports.at(-1)), taskLines(report).slice(1));
+  }
+  assert.deepEqual(reports.map(report => report.id), [41, 42, 43, 44]);
+  assert.deepEqual(snapshot(), before);
+});
+
 test('/sync privately warns about unreadable active reminder receipts without changing delivery', async t => {
   t.mock.method(Date, 'now', () => Date.parse('2026-01-15T12:00:00Z'));
   const { request, filename } = fixture(t, db => db.exec(

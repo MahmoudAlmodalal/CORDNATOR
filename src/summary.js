@@ -483,7 +483,7 @@ function reminderReviewReport(db, view, after, trainer) {
   const lines = [`${view.heading}: ${total} (بتوقيت القدس)`];
   if (!next.length) return `${lines[0]}\nلا توجد تكليفات أخرى بعد هذا الرقم. للعودة: ${reminderReviewCommand(view, undefined, trainer?.id)}`;
   for (const row of next.slice(0, max)) {
-    lines.push(`• /task ${row.id} · ${preview(row.name, 96)} · ${formatDeadline(instantMillis(row.due_instant))}`);
+    lines.push(`• /task ${row.id} · ${preview(row.name, 96)} · ${formatSavedDeadline(instantMillis(row.due_instant))}`);
   }
   lines.push('راجع المحادثة للتأكد من الإرسال السابق. عرض هذه القائمة لا يعيد إرسال أي تذكير.');
   if (next.length > max) lines.push(`للمتابعة: ${reminderReviewCommand(view, next[max - 1].id, trainer?.id)}`);
