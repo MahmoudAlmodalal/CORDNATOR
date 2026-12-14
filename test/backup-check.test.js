@@ -416,6 +416,48 @@ test('backup validation rejects a missing or invalid stored outcome only on a co
   assert.equal(check().status, 0, 'a valid outcome is accepted on the older supported schema');
 });
 
+test('backup validation warns about open invalid deadlines without exposing records or rejecting the backup', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'trainer-backup-invalid-deadline-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const filename = join(dir, 'private-deadline.sqlite');
+  const script = resolve(__dirname, '../scripts/check-backup.js');
+  const edit = sql => {
+    const db = openDb(filename);
+    try { db.exec(sql); } finally { db.close(); }
+  };
+  edit(`INSERT INTO trainers(id,name) VALUES ('a','مدرّب خاص');
+    INSERT INTO tasks(id,trainer_id,title,status,due_at,last_reply_id) VALUES
+      (1,'a','تكليف خاص','waiting','2026-02-30T12:00:00Z',NULL),
+      (2,'a','تكليف خاص','waiting','private malformed date',NULL),
+      (3,'a','تكليف خاص','waiting',NULL,NULL),
+      (4,'a','تكليف خاص','waiting','',NULL),
+      (5,'a','تكليف خاص','waiting','2028-02-29T14:00:00+02:00',NULL),
+      (6,'a','تكليف خاص','done','private closed date',60);
+    INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,task_id)
+      SELECT id,'fixture:'||id,'طلب خاص','2026-01-15T10:00:00Z',trainer_id,'request','recorded',id FROM tasks;
+    INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,task_id,outcome)
+      VALUES (60,'fixture:60','ردّ خاص','2026-01-15T11:00:00Z','a','reply','confirmed',6,'done');`);
+  const check = () => {
+    const bytes = readFileSync(filename), files = readdirSync(dir);
+    const result = spawnSync(process.execPath, [script, filename], { cwd: dir, env: {}, encoding: 'utf8' });
+    assert.deepEqual(readFileSync(filename), bytes);
+    assert.deepEqual(readdirSync(dir), files);
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /passed its local integrity check/u);
+    assert.doesNotMatch(result.stdout + result.stderr,
+      /private-|مدرّب خاص|تكليف خاص|طلب خاص|ردّ خاص|fixture:|2026-02-30|2028-02-29/u);
+    return result.stderr;
+  };
+
+  const warning = check();
+  assert.match(warning, /Open assignments with invalid saved deadlines: 2\./u);
+  assert.match(warning, /\/pending مواعيد غير صالحة/u);
+
+  edit(`UPDATE tasks SET due_at='2026-02-28T12:00:00Z' WHERE id=1;
+    UPDATE tasks SET due_at=NULL WHERE id=2;`);
+  assert.doesNotMatch(check(), /invalid saved deadlines|\/pending مواعيد غير صالحة/u);
+});
+
 test('backup validation detects unreadable reminder receipts but accepts rescheduled tasks', t => {
   const dir = mkdtempSync(join(tmpdir(), 'trainer-backup-reminder-test-'));
   t.after(() => rmSync(dir, { recursive: true }));

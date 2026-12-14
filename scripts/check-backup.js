@@ -11,7 +11,8 @@ const { readDueDraft } = require('../src/dates');
 const { confirmedLink, confirmedReplyOrder } = require('../src/replies');
 const { sqlDeadline } = require('../src/sql-timestamps');
 const { unconfirmedReminderCountSql } = require('../src/reminder-query');
-const { dailySummaryProgress, pendingCardCounts, unconfirmedCardCommand, unconfirmedReminderCommand } = require('../src/summary');
+const { dailySummaryProgress, pendingCardCounts, unconfirmedCardCommand, unconfirmedReminderCommand,
+  invalidDeadlineCount, invalidDeadlineCommand } = require('../src/summary');
 const { validExportGeneration, readArchiveSnapshotReceipt } = require('../src/export-receipts');
 const { sheetSyncBackupWarnings } = require('../src/trainer-sheets');
 
@@ -309,6 +310,11 @@ function checkBackup(args) {
       if (summary?.unconfirmed) {
         console.warn(`Unconfirmed daily summary delivery: ${summary.confirmed} of ${summary.total} pages confirmed.`);
         console.warn("The next page may already have arrived, so that day's summary will not replay automatically. After restoring, use /pending to see current assignments.");
+      }
+      const invalidDeadlines = invalidDeadlineCount(db);
+      if (invalidDeadlines) {
+        console.warn(`Open assignments with invalid saved deadlines: ${invalidDeadlines}.`);
+        console.warn(`After restoring, use ${invalidDeadlineCommand} to find them and open the cards to correct their deadlines.`);
       }
       warnAboutCardAttempts(db);
       warnAboutReminderAttempts(db);

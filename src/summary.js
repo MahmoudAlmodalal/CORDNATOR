@@ -2,7 +2,7 @@
 const { statuses } = require('./labels');
 const { formatDeadline, formatSavedDeadline, readDueDraft, shiftDay, validCalendarDay, calendarMidnight } = require('./dates');
 const { trainerChoices, parseTrainerScope } = require('./trainers');
-const { sqlInstant, instantMillis } = require('./sql-timestamps');
+const { sqlInstant, sqlDeadline, instantMillis } = require('./sql-timestamps');
 const { reminderQueue, unreadableReminderReceiptCountSql, unreadableReminderReceiptPageSql,
   unconfirmedReminderCountSql, unconfirmedReminderPageSql } = require('./reminder-query');
 const { awaitingReview, excludedFromReview } = require('./replies');
@@ -20,8 +20,15 @@ const taskSources = `tasks JOIN trainers ON trainers.id=tasks.trainer_id
   LEFT JOIN messages request ON request.id=tasks.id AND request.type='request' AND request.task_id=tasks.id`;
 const openTask = "tasks.status IN ('waiting', 'following')";
 const invalidDeadlineLabel = 'مواعيد غير صالحة';
+const invalidDeadlineCommand = `/pending ${invalidDeadlineLabel}`;
+// Legacy blank values, like NULL, mean no saved deadline rather than a corrupt date.
+const invalidSavedDeadline = `tasks.due_at <> '' AND ${sqlDeadline('tasks.due_at')} IS NULL`;
 // A correction preview disables deadline choices until the coordinator resolves it.
 const unlockedDeadlineDraft = 'tasks.due_draft IS NOT NULL AND request.draft IS NULL';
+
+function invalidDeadlineCount(db) {
+  return db.prepare(`SELECT count(*) AS total FROM tasks WHERE ${openTask} AND ${invalidSavedDeadline}`).get().total;
+}
 
 function deadlineDecisionStatus(db) {
   let actionable = 0, unreadable = 0;
@@ -71,7 +78,7 @@ function summaryPages(db, now, {
     FROM ${taskSources}
     WHERE ${openTask} ${onlyTrainer == null ? '' : 'AND tasks.trainer_id = ?'}
       ${deadlineChoices ? `AND ${unlockedDeadlineDraft}` : ''}
-      ${invalidDeadlines ? `AND tasks.due_at <> '' AND ${dueInstant} IS NULL` : ''}
+      ${invalidDeadlines ? `AND ${invalidSavedDeadline}` : ''}
       ${proposedReplies ? `AND ${hasProposedReply}` : ''}
       ${dueReminders ? `AND ${reminderUnsent} AND ${dueInstant} <= ?` : ''}
       ${bounded ? `AND ${dueInstant} >= ? AND ${dueInstant} < ?` : ''}
@@ -511,7 +518,7 @@ function pendingPages(db, now, { filter, alias, localId, after, day, month }) {
   }
   if (filter === 'invalid_month') return ['الشهر غير صالح. اكتب السنة بأربعة أرقام والشهر برقمين مثل /pending 2027-01.'];
   if (filter === 'invalid_date') return ['التاريخ غير صالح. اكتب تاريخًا موجودًا بصيغة السنة-الشهر-اليوم. مثال: /pending 2026-01-15.'];
-  if (filter === 'invalid') return [`استخدم /pending لعرض الكل، أو /pending اليوم، أو /pending بكرا، أو /pending ٧ أيام، أو /pending 2026-01-15، أو /pending 2027-01، أو /pending متأخر، أو /pending بلا موعد، أو /pending ${invalidDeadlineLabel} للمواعيد التي تحتاج إلى تصحيح، أو /pending توضيح الموعد لاختيارات المواعيد، أو /pending رد مقترح للتكليفات التي لها ردّ ينتظر التأكيد، أو /pending مراجعة لقائمة الردود، أو /pending تذكيرات للتذكيرات المستحقة غير المرسلة، أو /pending تأكيد التذكيرات لمراجعة سجلات التذكير غير المقروءة، أو /pending محاولات التذكير للمحاولات التي لم يصل تأكيدها. مثال لتصفية التكليفات: /pending اليوم #أحمد.`];
+  if (filter === 'invalid') return [`استخدم /pending لعرض الكل، أو /pending اليوم، أو /pending بكرا، أو /pending ٧ أيام، أو /pending 2026-01-15، أو /pending 2027-01، أو /pending متأخر، أو /pending بلا موعد، أو ${invalidDeadlineCommand} للمواعيد التي تحتاج إلى تصحيح، أو /pending توضيح الموعد لاختيارات المواعيد، أو /pending رد مقترح للتكليفات التي لها ردّ ينتظر التأكيد، أو /pending مراجعة لقائمة الردود، أو /pending تذكيرات للتذكيرات المستحقة غير المرسلة، أو /pending تأكيد التذكيرات لمراجعة سجلات التذكير غير المقروءة، أو /pending محاولات التذكير للمحاولات التي لم يصل تأكيدها. مثال لتصفية التكليفات: /pending اليوم #أحمد.`];
   const view = pendingViews[filter];
   let trainer;
   if (alias || localId) {
@@ -591,4 +598,5 @@ async function sendOpenTasks(db, now, message, request, send, clock = () => now.
 }
 
 module.exports = { sendSummary, dailySummaryProgress, summaryDeliveryStatus, deadlineDecisionStatus,
-  parsePendingRequest, sendOpenTasks, pendingCardCounts, unconfirmedCardCommand, reminderReceiptCommand, unconfirmedReminderCommand };
+  parsePendingRequest, sendOpenTasks, pendingCardCounts, unconfirmedCardCommand, reminderReceiptCommand, unconfirmedReminderCommand,
+  invalidDeadlineCount, invalidDeadlineCommand };
