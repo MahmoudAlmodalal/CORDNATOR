@@ -395,6 +395,22 @@ test('a stated untimed remainder after a partial delivery keeps the same report 
   ]) assert.equal(replyOutcome(text), 'done', text);
 });
 
+test('a named untimed remainder applies only to the exact same report', () => {
+  for (const text of [
+    'رفعت أول صفحتين من التقرير ولسه باقي صفحتين من التقرير',
+    'رفعت الجزء الأول من تقرير الحضور وباقي جزء من تقرير الحضور',
+  ]) {
+    assert.equal(classify(text), 'reply');
+    assert.equal(replyOutcome(text), 'followup', text);
+  }
+  for (const text of [
+    'رفعت أول صفحتين من التقرير وباقي صفحتين من العرض',
+    'رفعت الجزء الأول من تقرير الحضور وباقي جزء من تقرير الحضور الشهري',
+    'رفعت أول صفحتين من التقرير وباقي صفحتين من التقرير، ورفعت بقية التقرير بعدها',
+    'رفعت التقرير كامل وباقي صفحتين من العرض',
+  ]) assert.equal(replyOutcome(text), 'done', text);
+});
+
 test('a leading joined negative delivery is a reply, never proof of delivery', () => {
   for (const text of [
     'وما بعثته', 'فما رفعت التقرير', 'حاضر، وما سلّمتها', 'ولم أرفع التقرير',

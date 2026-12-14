@@ -38,7 +38,8 @@ const leadingConnector = new RegExp(String.raw`^${clauseConnector}`, 'u');
 const firstPart = /^(?:(?:الجزء|النصف)\s+الاول|اول\s+(?:صفح(?:ة|تان|تين)|[0-9٠-٩۰-۹]+\s+(?:صفحات|صفح[ةه])))(?:\s|$)/u;
 const untimedRemainderLead = String.raw`(?:(?:لسه|لسا|لسى)\s+)?باقي`;
 const untimedRemainderClause = deliveryClause(untimedRemainderLead);
-const untimedRemainder = new RegExp(String.raw`^${clauseConnector}?${untimedRemainderLead}\s+(?:(?:منه|منها)\s+)?(?:جزء|صفح[ةه]|صفحتان|صفحتين|[0-9٠-٩۰-۹]+\s+صفحات)$`, 'u');
+const remainingAmount = String.raw`(?:جزء|صفح[ةه]|صفحتان|صفحتين|[0-9٠-٩۰-۹]+\s+صفحات)`;
+const untimedRemainder = new RegExp(String.raw`^${clauseConnector}?${untimedRemainderLead}\s+(?:(?:منه|منها)\s+${remainingAmount}|${remainingAmount}(?:\s+من\s+(.+))?)$`, 'u');
 // Colloquial «نص» can also mean the text; only use it with an unfinished remainder.
 const halfOf = /^نصف?\s+(?=\S)/u;
 const draftVersion = /^(?:(?:ال)?مسود[ةه]|(?:ال)?نسخ[ةه]\s+(?:ال)?اولي[ةه])(?:\s|$)/u;
@@ -130,9 +131,11 @@ function explicitlyUnsentRemainder(delivery) {
 function hasUntimedRemainder(delivery) {
   const [first = '', next = '', later = ''] = delivery.split(untimedRemainderClause, 3).map(clause => clause.trim());
   const portion = firstPart.exec(first);
-  // Only a stated first portion of a named item and a terminal, unnamed
-  // remainder count here. A different file or later correction can change the outcome.
-  return !later && portion != null && /^من\s+\S/u.test(first.slice(portion[0].length)) && untimedRemainder.test(next);
+  if (later || !portion) return false;
+  const name = /^من\s+(\S.*)$/u.exec(first.slice(portion[0].length))?.[1];
+  const remaining = untimedRemainder.exec(next);
+  // An explicit name must match the complete subject, not another file with a shared prefix.
+  return !!name && remaining != null && (remaining[1] == null || remaining[1] === name);
 }
 
 function unfinishedDelivery(delivery) {
