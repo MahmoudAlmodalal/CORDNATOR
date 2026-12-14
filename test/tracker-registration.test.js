@@ -47,3 +47,19 @@ test('the n8n probe runs when Docker passes it to Node through stdin', t => {
   assert.equal(loaded.status, 0, loaded.stderr);
   assert.match(loaded.stdout, /v1 with update and tick/u);
 });
+
+test('the n8n import probe rejects activation, changed operations and credential references', () => {
+  const { checkInactiveTracker } = require('../scripts/check-tracker-import');
+  const template = require('../workflows/trainer-tracking.json');
+  assert.doesNotThrow(() => checkInactiveTracker(structuredClone(template)));
+  assert.throws(() => checkInactiveTracker({ ...template, active: true }), /remain inactive/u);
+  assert.throws(() => checkInactiveTracker({ ...template, activeVersionId: 'synthetic-published-version' }), /remain inactive/u);
+  const changed = structuredClone(template);
+  changed.nodes.find(node => node.type === 'CUSTOM.trainerTracking').parameters.operation = 'other';
+  assert.throws(() => checkInactiveTracker(changed), /operations or versions/u);
+  const connected = structuredClone(template);
+  connected.nodes[0].credentials = { telegramApi: { id: 'synthetic-account' } };
+  assert.throws(() => checkInactiveTracker(connected), /credential references/u);
+  assert.throws(() => checkInactiveTracker({ ...template,
+    settings: { ...template.settings, saveExecutionProgress: true } }), /retention changed/u);
+});

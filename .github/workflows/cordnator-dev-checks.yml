@@ -66,7 +66,8 @@ jobs:
           if [[ "$PREVIOUS_COMMIT" =~ ^[0-9a-f]{40}$ ]] &&
               git cat-file -e "$PREVIOUS_COMMIT^{commit}" 2>/dev/null &&
               git diff --quiet "$PREVIOUS_COMMIT" HEAD -- Dockerfile .dockerignore package.json package-lock.json \
-                src nodes scripts/check-tracker-registration.js .github/workflows/cordnator-dev-checks.yml; then
+                src nodes workflows/trainer-tracking.json scripts/check-tracker-registration.js \
+                scripts/check-tracker-import.js .github/workflows/cordnator-dev-checks.yml; then
             echo 'run=false' >> "$GITHUB_OUTPUT"
           else
             echo 'run=true' >> "$GITHUB_OUTPUT"
@@ -108,6 +109,16 @@ jobs:
                   return 1
                 fi
                 printf '%s\n' "$output"
+                if [[ "$mode" == present ]]; then
+                  docker cp workflows/trainer-tracking.json "$container:/tmp/cordnator-workflow.json"
+                  output="$(docker exec -i "$container" node --input-type=commonjs - --disposable /tmp/cordnator-workflow.json \
+                    < scripts/check-tracker-import.js)"
+                  if [[ "$output" != 'n8n imported and exported the inactive tracker workflow with both operations and no credentials.' ]]; then
+                    echo "n8n workflow import probe returned no valid result" >&2
+                    return 1
+                  fi
+                  printf '%s\n' "$output"
+                fi
                 cleanup
                 container=
                 return
