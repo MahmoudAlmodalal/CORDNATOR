@@ -43,6 +43,8 @@ function syncIssue(error) {
   return { code: 'unavailable' };
 }
 
+const progressKey = spreadsheetId => `google_sheets:${spreadsheetId}`;
+const writePending = 'pending';
 const statusKey = spreadsheetId => `google_sheets_status:${spreadsheetId}`;
 const throttleKey = 'google_sheets_throttle';
 const fileThrottleKey = spreadsheetId => `google_sheets_file_throttle:${spreadsheetId}`;
@@ -59,8 +61,13 @@ function safeProtectedScores(value) {
 
 /** @returns {{lastSuccess?: string, issue?: {code: string}, protectedScores?: Array<{week: number, cell: string, nonNumeric?: boolean}>}} */
 function sheetSyncStatus(db, spreadsheetId, asOf = Date.now()) {
-  const row = db.prepare('SELECT value FROM settings WHERE key=?').get(statusKey(spreadsheetId));
-  if (!row) return {};
+  const get = db.prepare('SELECT value FROM settings WHERE key=?');
+  const row = get.get(statusKey(spreadsheetId));
+  // An interruption may leave the write marker but never save an outcome.
+  // Prefer any recorded issue (e.g. a newer failed read) over this fallback.
+  const pendingIssue = () => get.get(progressKey(spreadsheetId))?.value === writePending
+    ? { issue: { code: 'write_pending_confirmation' } } : {};
+  if (!row) return pendingIssue();
   const unreadable = { issue: { code: 'status_unreadable' } };
   let saved;
   try { saved = JSON.parse(row.value); } catch { return unreadable; }
@@ -72,7 +79,7 @@ function sheetSyncStatus(db, spreadsheetId, asOf = Date.now()) {
   if ((lastSuccess != null && !validTime) || (issue != null && typeof issue.code !== 'string')) {
     return { ...previous, ...unreadable };
   }
-  return issue ? { ...previous, issue } : previous;
+  return { ...previous, ...(issue ? { issue } : pendingIssue()) };
 }
 
 function sheetRetryAt(db, asOf, spreadsheetId = null) {
@@ -339,7 +346,7 @@ async function syncTrainerSheets(db, targets, api, now, clock = Date.now) {
     const saveStatus = value => save.run(statusKey(spreadsheetId), JSON.stringify(value));
     let observedScores = status.protectedScores;
     try {
-      const key = `google_sheets:${spreadsheetId}`;
+      const key = progressKey(spreadsheetId);
       const previous = get.get(key)?.value;
       if (!recordsByTrainer.has(trainer.id)) {
         try {
@@ -370,7 +377,7 @@ async function syncTrainerSheets(db, targets, api, now, clock = Date.now) {
       if (requests.length) {
         // A response can be lost after Google applies the write. Re-read even
         // if a subsequent Telegram correction returns to the prior snapshot.
-        save.run(key, 'pending');
+        save.run(key, writePending);
         await api.write(spreadsheetId, requests);
       }
       transaction(db, () => {

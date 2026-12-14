@@ -61,6 +61,7 @@ function describeIssue(issue) {
     case 'status_unreadable': return 'حالة المزامنة المحفوظة غير قابلة للقراءة؛ سيُعاد التحقق في الجدولة';
     case 'access': return `راجع اعتماد Google وصلاحية تعديل الملف${status}`;
     case 'not_found': return `راجع معرّف ملف Google Sheets وصلاحية الوصول إليه${status}`;
+    case 'write_pending_confirmation': return 'آخر كتابة بلا تأكيد محفوظ؛ سيُعاد التحقّق من الملف قبل تكرارها';
     case 'write_unconfirmed': return 'لم يصل تأكيد الكتابة؛ سيُعاد التحقّق من الملف قبل تكرارها';
     case 'read_identity_unverified': return 'تعذّر التحقّق من هوية الملف المقروء؛ لم تُكتب تغييرات';
     case 'rate_limit': return `بلغت المزامنة حدّ الطلبات، وستُعاد المحاولة ضمن الجدولة${status}`;

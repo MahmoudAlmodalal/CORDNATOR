@@ -1037,6 +1037,56 @@ test('a lost Sheets response is reconciled without repeating an applied batch', 
   assert.equal(calls.batches.length, 1);
 });
 
+test('/sync shows an interrupted Sheets write beside the older confirmed success', async t => {
+  const { sync, db, calls, weeks, loseNextResponse } = fixture(t);
+  const spreadsheetId = 'fake-sheet-01';
+  const trainers = [{ id: 'trainer', name: 'مدرب تجريبي', google_sheets: { '2025-12': spreadsheetId } }];
+  const instant = Date.parse('2025-12-03T10:02:00Z');
+  const statusKey = `google_sheets_status:${spreadsheetId}`;
+  const get = db.prepare('SELECT value FROM settings WHERE key=?');
+  const save = db.prepare('INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)');
+  await sync();
+  const earlier = get.get(statusKey).value;
+  db.exec(`INSERT INTO messages (message_key, original_text, received_at, trainer_id, type, review)
+    VALUES ('interrupted:second','تقييم جودة الشرح للأسبوع ٣: ٦٠٪','2025-12-03T10:01:00Z','trainer','note','recorded');`);
+  loseNextResponse();
+  await assert.rejects(sync(), /response lost after applying writes/u);
+  assert.equal(get.get(`google_sheets:${spreadsheetId}`).value, 'pending');
+  assert.equal(weeks[2].data[0].rowData[7].values[3].userEnteredValue.numberValue, 0.6);
+  // Simulate termination before the error handler committed its new status.
+  save.run(statusKey, earlier);
+  const report = async message_id => {
+    let output;
+    await sendSyncReport(db, trainers, { message_id, chat: { id: 7 } }, { month: '2025-12' },
+      async text => { output = text; }, () => instant);
+    return output;
+  };
+
+  const interrupted = await report(41);
+  assert.match(interrupted, /الملفات: 1 · بها مشكلة: 1/u);
+  assert.match(interrupted, /آخر كتابة بلا تأكيد محفوظ[^\n]+آخر نجاح مؤكّد: 2025-12-03 12:00/u);
+  assert.doesNotMatch(interrupted, /٦٠٪|fake-sheet-01/u);
+  assert.equal(get.get(statusKey).value, earlier);
+  assert.deepEqual([calls.reads, calls.batches.length], [2, 2]);
+
+  await sync();
+  await sync();
+  const recovered = await report(42);
+  assert.match(recovered, /بها مشكلة: 0/u);
+  assert.doesNotMatch(recovered, /بلا تأكيد محفوظ/u);
+  assert.deepEqual([calls.reads, calls.batches.length], [3, 2], 'recovery reads rather than resending the applied batch');
+});
+
+test('a pending first Sheets write is not treated as an untouched workbook', t => {
+  const db = openDb();
+  t.after(() => db.close());
+  const spreadsheetId = 'fake-first-write';
+  const save = db.prepare('INSERT INTO settings(key,value) VALUES(?,?)');
+  assert.deepEqual(sheetSyncStatus(db, spreadsheetId), {});
+  save.run(`google_sheets:${spreadsheetId}`, 'pending');
+  assert.deepEqual(sheetSyncStatus(db, spreadsheetId), { issue: { code: 'write_pending_confirmation' } });
+});
+
 test('a broken KPI formula points to its cell and the corrected template syncs once', async t => {
   const { sync, db, calls, weeks, manual } = fixture(t);
   const score = weeks[1].data[0].rowData[7].values;
