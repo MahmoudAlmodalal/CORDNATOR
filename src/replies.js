@@ -31,10 +31,22 @@ const firstPart = /^(?:(?:الجزء|النصف)\s+الاول|اول\s+(?:صفح
 const halfOf = /^نصف?\s+(?=\S)/u;
 const draftVersion = /^(?:(?:ال)?مسود[ةه]|(?:ال)?نسخ[ةه]\s+(?:ال)?اولي[ةه])(?:\s|$)/u;
 const futureRemainder = /^(?:(?:بكرا|بكرة|غدا?|بعدين|لاحقا)(?:\s|$)|بعد\s+\S)/u;
+const fulfillmentDay = /^(?:اليوم|(?:يوم\s+)?(?:الاحد|الاثنين|الثلاثاء|الاربعاء|الخميس|الجمع[ةه]|السبت)(?:\s+(?:الجاي[ةه]?|القادم[ةه]?|المقبل[ةه]?))?|الاسبوع\s+(?:الجاي|القادم|المقبل))(?:\s+|$)/u;
+const timeOfDay = /^(?:(?:صباحا|مساء|ظهرا|عصرا|بالليل)(?:\s|$)|(?:الساع[ةه]|قبل|بعد)\s+\S)/u;
+
+function namedDayTiming(timing) {
+  const day = fulfillmentDay.exec(timing);
+  if (!day) return false;
+  const rest = timing.slice(day[0].length);
+  // A bare named day can express a plan. Do not infer a due date, or
+  // accept an explicit past qualifier or an unrelated continuation.
+  return !rest || timeOfDay.test(rest) || startsWithPlannedDelivery(rest) || startsWithInProgressDelivery(rest);
+}
 
 function unfinishedTiming(timing) {
   return !!timing && !completionReport.test(timing) &&
-    (futureRemainder.test(timing) || startsWithPlannedDelivery(timing) || startsWithInProgressDelivery(timing));
+    (futureRemainder.test(timing) || namedDayTiming(timing) ||
+      startsWithPlannedDelivery(timing) || startsWithInProgressDelivery(timing));
 }
 
 function namedUnfinishedDelivery(delivery) {

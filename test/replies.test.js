@@ -295,6 +295,33 @@ test('a contrast before the same unfinished report does not turn partial deliver
   }
 });
 
+test('a named future day for the same report is not a completed delivery', () => {
+  for (const text of [
+    'رفعت نص التقرير والباقي الجمعة',
+    'رفعت مسودة تقرير الحضور لكن النسخة النهائية من تقرير الحضور يوم الأحد',
+    'رفعت نصف التقرير، والباقي اليوم بعد الظهر',
+    'رفعت مسودة التقرير، والنسخة النهائية الأسبوع الجاي',
+    'رفعت نصف تقرير الحضور، وباقي تقرير الحضور الأربعاء القادم الساعة ١٧',
+    'رفعت مسودة التقرير والنسخة النهائية يوم الاربعاء صباحا',
+  ]) {
+    assert.equal(classify(text), 'reply', text);
+    assert.equal(replyOutcome(text), 'followup', text);
+  }
+  for (const text of [
+    'رفعت نص التقرير والباقي الجمعة الماضية',
+    'رفعت نص التقرير والباقي الجمعة الماضية رفعته',
+    'رفعت نصف التقرير والباقي اليوم بعد الظهر رفعته',
+    'رفعت التقرير كامل وباقي العرض يوم الجمعة',
+    'رفعت مسودة التقرير لكن النسخة النهائية من الفيديو يوم الأحد',
+    'رفعت نصف التقرير والباقي يوم الحضور',
+    'رفعت نصف التقرير والباقي الأحدية',
+    'رفعت مسودة التقرير، والنسخة النهائية الأسبوع الماضي',
+  ]) {
+    assert.equal(classify(text), 'reply', text);
+    assert.equal(replyOutcome(text), 'done', text);
+  }
+});
+
 test('a reply forwarded later does not replace a more recent original reply', t => {
   const { db, incoming } = fixture(t);
   const task = () => candidates(db, 'a')[0];
