@@ -16,6 +16,25 @@ function checkInactiveTracker(workflow) {
     [[1, 'tick'], [1, 'update']], 'tracker operations or versions changed');
   assert.ok(workflow.nodes.every(node => Object.keys(node.credentials ?? {}).length === 0),
     'the workflow must not contain credential references');
+  assert.equal(Object.keys(workflow.pinData ?? {}).length, 0, 'the workflow must not contain pinned execution data');
+  assert.equal(workflow.nodes.length, 4, 'the tracker workflow must contain only its two triggers and two operations');
+  assert.ok(workflow.nodes.every(node => node.disabled !== true), 'a tracker node or trigger is disabled');
+  const expectedSources = [];
+  for (const [type, operation] of [
+    ['n8n-nodes-base.telegramTrigger', 'update'], ['n8n-nodes-base.scheduleTrigger', 'tick'],
+  ]) {
+    const candidates = workflow.nodes.filter(node => node.type === type);
+    assert.equal(candidates.length, 1, `expected one ${type}`);
+    const [trigger] = candidates;
+    const target = trackerNodes.find(node => node.parameters.operation === operation);
+    const links = workflow.connections?.[trigger.name]?.main;
+    const edge = links?.[0]?.[0];
+    assert.ok(links?.length === 1 && links[0]?.length === 1 &&
+      edge?.node === target.name && edge.type === 'main' && edge.index === 0, `incorrect trigger route for ${operation}`);
+    expectedSources.push(trigger.name);
+  }
+  assert.deepEqual(Object.keys(workflow.connections ?? {}).sort(), expectedSources.sort(), 'unexpected workflow connection');
+  assert.equal(workflow.settings?.timezone, 'Asia/Jerusalem', 'the tracker workflow must use Jerusalem time');
   for (const [key, expected] of Object.entries({
     saveDataSuccessExecution: 'none', saveDataErrorExecution: 'none',
     saveManualExecutions: false, saveExecutionProgress: false,
@@ -56,8 +75,14 @@ async function smoke(input) {
 }
 
 async function main() {
-  assert.equal(process.argv[2], '--disposable', 'import probe is only for a disposable n8n container');
-  await smoke(process.argv[3]);
+  const [mode, file] = process.argv.slice(2);
+  if (mode === '--check-only') {
+    checkInactiveTracker(JSON.parse(readFileSync(file, 'utf8')));
+    console.log('Inactive tracker workflow passed the local preflight.');
+    return;
+  }
+  assert.equal(mode, '--disposable', 'import probe is only for a disposable n8n container');
+  await smoke(file);
 }
 
 if (require.main === module || process.argv[1] === '-') {

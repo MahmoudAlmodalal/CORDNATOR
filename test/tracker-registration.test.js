@@ -63,3 +63,31 @@ test('the n8n import probe rejects activation, changed operations and credential
   assert.throws(() => checkInactiveTracker({ ...template,
     settings: { ...template.settings, saveExecutionProgress: true } }), /retention changed/u);
 });
+
+test('local workflow preflight rejects a draft with swapped routes, pinned samples, or a changed timezone', t => {
+  const home = mkdtempSync(join(tmpdir(), 'tracker-workflow-preflight-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const template = require('../workflows/trainer-tracking.json');
+  const file = join(home, 'workflow.json');
+  const run = workflow => {
+    writeFileSync(file, JSON.stringify(workflow));
+    return spawnSync(process.execPath, [resolve(__dirname, '../scripts/check-tracker-import.js'), '--check-only', file],
+      { cwd: home, env: { HOME: home }, encoding: 'utf8' });
+  };
+  const safe = run(template);
+  assert.equal(safe.status, 0, safe.stderr);
+  assert.match(safe.stdout, /passed the local preflight/u);
+
+  const swapped = structuredClone(template);
+  swapped.connections.Telegram.main[0][0].node = 'Send reminders and retry exports';
+  const wrongRoute = run(swapped);
+  assert.equal(wrongRoute.status, 1);
+  assert.match(wrongRoute.stderr, /incorrect trigger route for update/u);
+  const sample = run({ ...template, pinData: { Telegram: [{ json: { text: 'synthetic private message' } }] } });
+  assert.equal(sample.status, 1);
+  assert.match(sample.stderr, /pinned execution data/u);
+  assert.doesNotMatch(sample.stdout + sample.stderr, /synthetic private message/u);
+  const zone = run({ ...template, settings: { ...template.settings, timezone: 'UTC' } });
+  assert.equal(zone.status, 1);
+  assert.match(zone.stderr, /Jerusalem time/u);
+});
