@@ -914,6 +914,77 @@ test('scheduled Sheets rechecks fill cleared scores without rewriting protected 
   assert.equal(writes.length, 2, 'persistent manual protection does not trigger extra writes');
 });
 
+test('protected-score rechecks respect both account and per-file retry delays', async t => {
+  for (const code of [429, 503]) await t.test(`HTTP ${code}`, async t => {
+    const dir = mkdtempSync(join(tmpdir(), 'trainer-score-recheck-delay-'));
+    t.after(() => rmSync(dir, { recursive: true }));
+    const filename = join(dir, 'tracker.sqlite');
+    const [first, second] = ['fixture-recheck-first', 'fixture-recheck-second'];
+    const trainers = [
+      { id: 'first', name: 'مدرب تجريبي أول', google_sheets: { '2025-12': first } },
+      { id: 'second', name: 'مدرب تجريبي ثان', google_sheets: { '2025-12': second } },
+    ];
+    const db = openDb(filename);
+    try {
+      loadTrainers(db, trainers);
+      const save = db.prepare(`INSERT INTO messages(message_key,original_text,received_at,trainer_id,type,review)
+        VALUES(?,'تقييم جودة الشرح للأسبوع ١: ٨٠٪','2025-12-03T10:00:00Z',?,'note','recorded')`);
+      trainers.forEach(trainer => save.run(`recheck:${trainer.id}`, trainer.id));
+    } finally { db.close(); }
+    const books = new Map(trainers.map(trainer => [trainer.google_sheets['2025-12'], fakeWorkbook(trainer.name, 12, 2025)]));
+    const row = id => books.get(id).weeks[0].data[0].rowData[7].values;
+    for (const id of books.keys()) row(id)[3] = { note: 'synthetic blocker' };
+    const reads = [], writes = [], messages = [];
+    let failFirst = false;
+    const options = { filename, trainers, config: { chatId: 7, coordinatorId: 7 },
+      api: { async send(text) { messages.push(text); }, async upload() { assert.fail('must not upload'); },
+        sheets: {
+          async read(id) {
+            reads.push(id);
+            if (failFirst && id === first) throw new ProviderRequestError('Google Sheets read', code, '95');
+            return structuredClone(books.get(id).workbook);
+          },
+          async write(id, changes) { writes.push(id); applyCellChanges(books.get(id).workbook, changes); },
+        } } };
+    const at = (time, update) => {
+      const now = new Date(`2025-12-03T${time}Z`);
+      return run({ ...options, now, clock: () => now.getTime(), update });
+    };
+    const report = (time, message_id) => at(time, { message: {
+      message_id, chat: { id: 7, type: 'private' }, from: { id: 7 }, text: '/sync id first',
+    } });
+
+    await at('10:00:00');
+    assert.deepEqual(reads, [first, second]);
+    assert.deepEqual(writes, []);
+    for (const id of books.keys()) delete row(id)[3].note;
+    failFirst = true;
+    await assert.rejects(at('11:00:00'), new RegExp(`Google Sheets read: HTTP ${code}`, 'u'));
+    const accountLimited = code === 429;
+    const waitingReads = [first, second, first, ...(accountLimited ? [] : [second])];
+    const waitingWrites = accountLimited ? [] : [second];
+    assert.deepEqual(reads, waitingReads);
+    assert.deepEqual(writes, waitingWrites);
+    await report('11:00:01', 65);
+    assert.match(messages.at(-1), /D8 \(الأسبوع 1\)/u);
+    assert.match(messages.at(-1), /2025-12-03 13:02/u);
+    assert.doesNotMatch(messages.at(-1), /fixture-recheck|٨٠٪/u);
+    if (accountLimited) assert.match(messages.at(-1), /مزامنة Google Sheets مؤجّلة/u);
+    else assert.match(messages.at(-1), /HTTP 503[^\n]+مؤجّل/u);
+
+    failFirst = false;
+    await at('11:01:34.999');
+    assert.deepEqual(reads, waitingReads, 'no reads before the provider deadline');
+    assert.deepEqual(writes, waitingWrites);
+    await at('11:01:35');
+    assert.deepEqual(reads, [...waitingReads, first, ...(accountLimited ? [second] : [])]);
+    assert.deepEqual(writes, accountLimited ? [first, second] : [second, first]);
+    for (const id of books.keys()) assert.equal(row(id)[3].userEnteredValue.numberValue, 0.8);
+    await report('11:01:36', 66);
+    assert.doesNotMatch(messages.at(-1), /مؤجّل|D8|HTTP 4|HTTP 5/u);
+  });
+});
+
 test('two tabs with the same normalized name are not treated as a unique destination', async t => {
   const { db, sync, calls, weeks, workbook } = fixture(t);
   const weeklyCopy = structuredClone(weeks[1]);
