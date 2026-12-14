@@ -32,6 +32,14 @@ test('the config check uses runtime validation without credentials or private va
   assert.match(result.stderr, /Google Sheets month must use YYYY-MM/u);
   assert.doesNotMatch(result.stderr, /private-invalid-key|fake-private-sheet/u);
 
+  result = check(JSON.stringify([{ ...trainer, google_sheets: { '0000-01': 'fake-private-sheet' } }]));
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /Google Sheets month must use YYYY-MM/u);
+  assert.doesNotMatch(result.stderr, /fake-private-sheet/u);
+
+  result = check(JSON.stringify([{ ...trainer, google_sheets: { '0001-01': 'fake-private-sheet' } }]));
+  assert.equal(result.status, 0);
+
   for (const mapping of [['first-private-sheet', 'second-private-sheet'],
     { 'مادة خاصة': 'first-private-sheet' }]) {
     result = check(JSON.stringify([{ ...trainer, google_sheets: { '2026-01': mapping } }]));

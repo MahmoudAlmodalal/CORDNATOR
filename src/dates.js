@@ -22,6 +22,10 @@ function formatSavedDeadline(timestamp) {
   return index < 0 ? label : labelOccurrence(label, index);
 }
 
+function validCalendarMonth(value) {
+  return typeof value === 'string' && /^(?!0000-)\d{4}-(?:0[1-9]|1[0-2])$/u.test(value);
+}
+
 function validCalendarDay(value) {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/u.test(value)) return false;
   const timestamp = Date.parse(value + 'T00:00:00Z');
@@ -489,4 +493,4 @@ function changeDueDay(draft) {
 }
 
 module.exports = { parseDue, duePrompt, clarifyDue, startDue, enterDueDate, enterDueTime, changeDueDay, formatDeadline, formatSavedDeadline, readDueDraft, shiftDay,
-  validCalendarDay, calendarMidnight };
+  validCalendarMonth, validCalendarDay, calendarMidnight };

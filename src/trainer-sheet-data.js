@@ -2,6 +2,7 @@
 
 const { sqlInstant, sqlDeadline } = require('./sql-timestamps');
 const { confirmedLink } = require('./replies');
+const { validCalendarMonth } = require('./dates');
 
 function messageInstant(alias = '') {
   const prefix = alias ? `${alias}.` : '';
@@ -23,7 +24,7 @@ function sheetText(value) {
 const weekWords = ['الاول', 'الثاني', 'الثالث', 'الرابع'];
 const weekPattern = /(?:^|\s)(?:ل?لاسبوع|الاسبوع)\s+(الاول|الثاني|الثالث|الرابع|[1-4])(?=$|[\s،:])/u;
 const monthWord = /(?:^|\s)شهر(?=$|[\s،:])/u;
-const exactKpiPeriod = /^(.+?)\s+(?:ل?لاسبوع|الاسبوع)\s+(الاول|الثاني|الثالث|الرابع|[1-4])\s+شهر\s+(\d{4}-(?:0[1-9]|1[0-2]))$/u;
+const exactKpiPeriod = /^(.+?)\s+(?:ل?لاسبوع|الاسبوع)\s+(الاول|الثاني|الثالث|الرابع|[1-4])\s+شهر\s+(\d{4}-\d{2})$/u;
 const weekNumber = value => Number(value) || weekWords.indexOf(value) + 1;
 
 function sheetWeek(text) {
@@ -62,7 +63,7 @@ function inspectKpi(text) {
   const explicit = monthWord.test(normalized);
   const selected = explicit ? normalized.replace(/\s*[:=]$/u, '').match(exactKpiPeriod) : null;
   // An explicit period must be unambiguous; never fall back to the message date.
-  if (explicit && (!selected || selected[3].startsWith('0000-') ||
+  if (explicit && (!selected || !validCalendarMonth(selected[3]) ||
       monthWord.test(selected[1]) || weekPattern.test(selected[1]))) return { invalidKpiPeriod: true };
   const name = selected?.[1] ?? normalized.replace(weekPattern, '').trim().replace(/\s*[:=]$/u, '');
   const criterion = criterionNames.get(name);

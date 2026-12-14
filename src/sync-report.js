@@ -1,6 +1,6 @@
 'use strict';
 
-const { formatDeadline } = require('./dates');
+const { formatDeadline, validCalendarMonth } = require('./dates');
 const { sheetTargets, sheetSyncStatus, sheetRetryAt, UnsupportedSubjectRoutingError, DuplicateSheetMappingError } = require('./trainer-sheets');
 const { exportStatus } = require('./exports');
 const { sendCommandReply } = require('./command-reply');
@@ -27,7 +27,7 @@ function parseSyncRequest(message) {
   const [, monthPart, filter] = argument.match(/^(\S+)(?:\s+([\s\S]+))?$/u) ?? [];
   const month = monthPart?.replace(/[٠-٩۰-۹]/gu, digit => String(digit.charCodeAt(0) & 15));
   const scoped = filter == null ? null : parseTrainerScope(filter);
-  return /^\d{4}-(?:0[1-9]|1[0-2])$/u.test(month) && (filter == null || scoped)
+  return validCalendarMonth(month) && (filter == null || scoped)
     ? { month, ...scoped } : { month: null };
 }
 

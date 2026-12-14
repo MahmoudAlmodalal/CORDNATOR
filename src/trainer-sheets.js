@@ -6,6 +6,7 @@ const { transaction } = require('./db');
 const { ProviderRequestError, MissingSheetsConfirmationError, UnverifiedSpreadsheetError } = require('./provider-errors');
 const { readThrottle, nextThrottle } = require('./provider-throttle');
 const { confirmedAtMillis } = require('./sql-timestamps');
+const { validCalendarMonth } = require('./dates');
 
 class TemplateError extends Error {
   constructor(message, code, week = null, cell = null, otherCell = null, missingCriteria = null) {
@@ -329,8 +330,8 @@ function sheetTargets(trainers) {
       throw Error(`Trainer ${trainer.id}: google_sheets must map YYYY-MM to spreadsheet IDs`);
     }
     for (const [month, spreadsheetId] of Object.entries(trainer.google_sheets)) {
-      if (!/^\d{4}-(?:0[1-9]|1[0-2])$/u.test(month)) {
-        throw Error(`Trainer ${trainer.id}: Google Sheets month must use YYYY-MM (01–12)`);
+      if (!validCalendarMonth(month)) {
+        throw Error(`Trainer ${trainer.id}: Google Sheets month must use YYYY-MM (nonzero year, month 01–12)`);
       }
       if (spreadsheetId != null && typeof spreadsheetId === 'object') {
         throw new UnsupportedSubjectRoutingError(month);

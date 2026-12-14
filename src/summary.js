@@ -1,6 +1,6 @@
 'use strict';
 const { statuses } = require('./labels');
-const { formatDeadline, formatSavedDeadline, readDueDraft, shiftDay, validCalendarDay, calendarMidnight } = require('./dates');
+const { formatDeadline, formatSavedDeadline, readDueDraft, shiftDay, validCalendarMonth, validCalendarDay, calendarMidnight } = require('./dates');
 const { trainerChoices, parseTrainerScope } = require('./trainers');
 const { sqlInstant, sqlDeadline, instantMillis } = require('./sql-timestamps');
 const { reminderQueue, unreadableReminderReceiptCountSql, unreadableReminderReceiptPageSql,
@@ -273,7 +273,7 @@ function parsePendingRequest(message) {
   if (correction) return { filter: 'correction', after: readCursorNumber(correction[1]), ...scoped };
   const day = westernDigits(filterText.trim());
   if (/^\d{4}-\d{1,2}$/u.test(day)) {
-    return /^(?!0000-)\d{4}-(?:0[1-9]|1[0-2])$/u.test(day)
+    return validCalendarMonth(day)
       ? { filter: 'month', month: day, ...scoped } : { filter: 'invalid_month' };
   }
   if (/^\d{4}-\d{1,2}-\d{1,2}$/u.test(day)) {

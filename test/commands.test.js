@@ -1138,6 +1138,20 @@ test('/pending مواعيد غير صالحة privately lists only corrupt saved
   assert.deepEqual(snapshot(), before);
 });
 
+test('/sync rejects year zero in Arabic or ASCII without dropping the month filter', async t => {
+  const { request } = fixture(t);
+  const sent = [];
+  const api = { async send(text) { sent.push(text); }, async upload() { assert.fail('reading status must not upload'); } };
+  await request('/sync 0000-01', api, 90);
+  await request('/sync ٠٠٠٠-٠١ id a', api, 91);
+  await request('/sync ٠٠٠١-٠١', api, 92);
+  assert.match(sent[0], /اكتب الشهر بصيغة/u);
+  assert.match(sent[1], /اكتب الشهر بصيغة/u);
+  assert.doesNotMatch(sent[2], /اكتب الشهر بصيغة/u);
+  const { parseSyncRequest } = require('../src/sync-report');
+  assert.deepEqual(parseSyncRequest({ message_id: 93, text: '/sync ٠٠٠١-٠١ id a' }), { month: '0001-01', localId: 'a' });
+});
+
 test('/sync shows the overall invalid deadline count in either runtime without exposing the records', async () => {
   const { sendSyncReport } = require('../src/sync-report');
   const db = openDb();
