@@ -27,6 +27,13 @@ const remainderLead = new RegExp(String.raw`^${clauseConnector}?(?:${remainder})
 const finalVersionLead = new RegExp(String.raw`^${clauseConnector}?${finalVersion}\s+(.+)$`, 'u');
 const namedRemainderLead = new RegExp(String.raw`^${clauseConnector}?(?:باقي\s+|(?:${remainder})\s+من\s+)`, 'u');
 const namedFinalVersionLead = new RegExp(String.raw`^${clauseConnector}?${finalVersion}\s+من\s+`, 'u');
+const negativeTransfer = String.raw`(?:لم\s+(?:ارفع|ارسل|اسلم|ابعث)|ما\s+(?:رفعت|ارسلت|سلمت|بعثت))`;
+const negatedClause = deliveryClause(String.raw`(?:${negativeTransfer}\s+)?(?:باقي|${remainder}|${finalVersion})`);
+const negatedTransferLead = new RegExp(String.raw`^${clauseConnector}?${negativeTransfer}\s+`, 'u');
+const negatedAttachedObject = new RegExp(String.raw`\s+${clauseConnector}?${negativeTransfer}ها?(?:\s+بعد)?$`, 'u');
+const bareRemainder = new RegExp(String.raw`^${clauseConnector}?(?:${remainder})$`, 'u');
+const bareFinalVersion = new RegExp(String.raw`^${clauseConnector}?${finalVersion}$`, 'u');
+const leadingConnector = new RegExp(String.raw`^${clauseConnector}`, 'u');
 const firstPart = /^(?:(?:الجزء|النصف)\s+الاول|اول\s+(?:صفح(?:ة|تان|تين)|[0-9٠-٩۰-۹]+\s+(?:صفحات|صفح[ةه])))(?:\s|$)/u;
 // Colloquial «نص» can also mean the text; only use it with an unfinished remainder.
 const halfOf = /^نصف?\s+(?=\S)/u;
@@ -89,6 +96,33 @@ function namedUnfinishedDelivery(delivery) {
   return rest.startsWith(`${name} `) && unfinishedTiming(rest.slice(name.length + 1));
 }
 
+function explicitlyUnsentRemainder(delivery) {
+  const [first = '', next = '', later = ''] = delivery.split(negatedClause, 3).map(clause => clause.trim());
+  const part = firstPart.exec(first);
+  const fragment = part ?? halfOf.exec(first);
+  const prefix = fragment ?? draftVersion.exec(first);
+  if (!prefix || !next) return false;
+  const detail = first.slice(prefix[0].length);
+  const name = part && !detail.startsWith('من ') ? '' : detail.replace(/^من /u, '');
+  const sameSubject = text => {
+    const named = (fragment ? namedRemainderLead : namedFinalVersionLead).exec(text);
+    return named ? !!name && text.slice(named[0].length) === name
+      : (fragment ? bareRemainder : bareFinalVersion).test(text);
+  };
+  const lead = negatedTransferLead.exec(next);
+  const tail = lead ? null : negatedAttachedObject.exec(next);
+  const subject = lead ? next.slice(lead[0].length).replace(/\s+بعد$/u, '') : tail ? next.slice(0, tail.index) : '';
+  if (!sameSubject(subject)) return false;
+
+  // An immediate correction that says the same attachment did arrive
+  // supersedes the denial. A completed upload of another file does not.
+  const correction = later.replace(leadingConnector, '').replace(/^بعدين\s+/u, '');
+  const confirmed = completionReport.exec(correction);
+  if (!confirmed || confirmed.index !== 0) return true;
+  const correctedSubject = correction.slice(confirmed[0].length).trim().replace(/\s+(?:كاملا?|كامل[ةه])$/u, '');
+  return !/ها?$/u.test(confirmed[0]) && !sameSubject(correctedSubject);
+}
+
 function unfinishedDelivery(delivery) {
   // Require an adjacent subject that refers back to the same item. A
   // standalone draft can be what was requested; a future unrelated file
@@ -96,7 +130,7 @@ function unfinishedDelivery(delivery) {
   const [first = '', next = ''] = delivery.split(nextDeliveryClause, 2).map(clause => clause.trim());
   const timing = (firstPart.test(first) || halfOf.test(first) ? remainderLead.exec(next)
     : draftVersion.test(first) ? finalVersionLead.exec(next) : null)?.[1];
-  return unfinishedTiming(timing) || namedUnfinishedDelivery(delivery);
+  return unfinishedTiming(timing) || namedUnfinishedDelivery(delivery) || explicitlyUnsentRemainder(delivery);
 }
 
 function replyOutcome(text) {

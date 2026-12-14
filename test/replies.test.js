@@ -352,6 +352,31 @@ test('only a valid written time or date for the same remainder keeps a partial r
   }
 });
 
+test('a linked denial of upload keeps only the same unfinished delivery open', () => {
+  for (const text of [
+    'رفعت مسودة التقرير، ولم أرفع النسخة النهائية',
+    'رفعت مسودة تقرير الحضور وما رفعت النسخة النهائية من تقرير الحضور',
+    'رفعت نصف التقرير، ولم أرفع باقي التقرير بعد',
+    'رفعت نص تقرير الحضور، وما رفعت المتبقي من تقرير الحضور',
+    'رفعت مسودة التقرير، والنسخة النهائية من التقرير وما رفعتها',
+    'رفعت مسودة التقرير، وما رفعت النسخة النهائية، بس رفعت الفيديو',
+  ]) {
+    assert.equal(classify(text), 'reply', text);
+    assert.equal(replyOutcome(text), 'followup', text);
+  }
+  for (const text of [
+    'رفعت مسودة التقرير، ولم أرفع النسخة النهائية من الفيديو',
+    'رفعت نصف التقرير، وما رفعت باقي العرض',
+    'رفعت مسودة تقرير الحضور، وما رفعت النسخة النهائية من تقرير الحضور الشهري',
+    'رفعت التقرير كاملًا ولم أرفع العرض',
+    'رفعت مسودة التقرير، ولم أرفع النسخة النهائية، بس رفعتها بعد الاجتماع',
+    'رفعت نصف التقرير، وما رفعت باقي التقرير، وبعدين رفعت باقي التقرير كاملًا',
+  ]) {
+    assert.equal(classify(text), 'reply', text);
+    assert.equal(replyOutcome(text), 'done', text);
+  }
+});
+
 test('a reply forwarded later does not replace a more recent original reply', t => {
   const { db, incoming } = fixture(t);
   const task = () => candidates(db, 'a')[0];
