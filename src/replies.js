@@ -36,6 +36,9 @@ const bareRemainder = new RegExp(String.raw`^${clauseConnector}?(?:${remainder})
 const bareFinalVersion = new RegExp(String.raw`^${clauseConnector}?${finalVersion}$`, 'u');
 const leadingConnector = new RegExp(String.raw`^${clauseConnector}`, 'u');
 const firstPart = /^(?:(?:الجزء|النصف)\s+الاول|اول\s+(?:صفح(?:ة|تان|تين)|[0-9٠-٩۰-۹]+\s+(?:صفحات|صفح[ةه])))(?:\s|$)/u;
+const untimedRemainderLead = String.raw`(?:(?:لسه|لسا|لسى)\s+)?باقي`;
+const untimedRemainderClause = deliveryClause(untimedRemainderLead);
+const untimedRemainder = new RegExp(String.raw`^${clauseConnector}?${untimedRemainderLead}\s+(?:(?:منه|منها)\s+)?(?:جزء|صفح[ةه]|صفحتان|صفحتين|[0-9٠-٩۰-۹]+\s+صفحات)$`, 'u');
 // Colloquial «نص» can also mean the text; only use it with an unfinished remainder.
 const halfOf = /^نصف?\s+(?=\S)/u;
 const draftVersion = /^(?:(?:ال)?مسود[ةه]|(?:ال)?نسخ[ةه]\s+(?:ال)?اولي[ةه])(?:\s|$)/u;
@@ -124,6 +127,14 @@ function explicitlyUnsentRemainder(delivery) {
   return !/ها?$/u.test(confirmed[0]) && !sameSubject(correctedSubject);
 }
 
+function hasUntimedRemainder(delivery) {
+  const [first = '', next = '', later = ''] = delivery.split(untimedRemainderClause, 3).map(clause => clause.trim());
+  const portion = firstPart.exec(first);
+  // Only a stated first portion of a named item and a terminal, unnamed
+  // remainder count here. A different file or later correction can change the outcome.
+  return !later && portion != null && /^من\s+\S/u.test(first.slice(portion[0].length)) && untimedRemainder.test(next);
+}
+
 function unfinishedDelivery(delivery) {
   // Require an adjacent subject that refers back to the same item. A
   // standalone draft can be what was requested; a future unrelated file
@@ -131,7 +142,8 @@ function unfinishedDelivery(delivery) {
   const [first = '', next = ''] = delivery.split(nextDeliveryClause, 2).map(clause => clause.trim());
   const timing = (firstPart.test(first) || halfOf.test(first) ? remainderLead.exec(next)
     : draftVersion.test(first) ? finalVersionLead.exec(next) : null)?.[1];
-  return unfinishedTiming(timing) || namedUnfinishedDelivery(delivery) || explicitlyUnsentRemainder(delivery);
+  return unfinishedTiming(timing) || namedUnfinishedDelivery(delivery)
+    || explicitlyUnsentRemainder(delivery) || hasUntimedRemainder(delivery);
 }
 
 function replyOutcome(text) {

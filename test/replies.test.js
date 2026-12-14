@@ -377,6 +377,24 @@ test('a linked denial of upload keeps only the same unfinished delivery open', (
   }
 });
 
+test('a stated untimed remainder after a partial delivery keeps the same report open', () => {
+  for (const text of [
+    'رفعت أول صفحتين من التقرير ولسه باقي صفحتين',
+    'رفعت الجزء الأول من التقرير وباقي منه جزء',
+    'رفعت أول صفحتين من التقرير، وباقي ٣ صفحات.',
+    'ورفعت أول صفحتين من التقرير ولسا باقي صفحة',
+  ]) {
+    assert.equal(classify(text), 'reply');
+    assert.equal(replyOutcome(text), 'followup', text);
+  }
+  for (const text of [
+    'رفعت التقرير من صفحتين',
+    'رفعت التقرير كامل ولسه باقي صفحتين من العرض',
+    'رفعت أول صفحتين من التقرير وباقي صفحتين من العرض',
+    'رفعت أول صفحتين من التقرير ولسه باقي صفحتين، وبعدين رفعت باقي التقرير كاملًا',
+  ]) assert.equal(replyOutcome(text), 'done', text);
+});
+
 test('a leading joined negative delivery is a reply, never proof of delivery', () => {
   for (const text of [
     'وما بعثته', 'فما رفعت التقرير', 'حاضر، وما سلّمتها', 'ولم أرفع التقرير',
