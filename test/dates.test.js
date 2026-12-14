@@ -44,6 +44,24 @@ test('standalone formal and colloquial day phrases work with Arabic conjunctions
   assert.equal(parseDue('والخميس، أرسل التقرير', anchor).dueAt, '2025-01-09T21:59:00.000Z');
 });
 
+test('explicit calendar-day offsets are counted from the message’s Jerusalem date', () => {
+  // This UTC instant is already December 31 in Jerusalem.
+  const anchor = '2026-12-30T23:00:00Z';
+  assert.equal(parseDue('أرسل الملف بعد يومين الساعة ١٧', anchor).dueAt, '2027-01-02T15:00:00.000Z');
+  assert.equal(parseDue('الرجاء إرسال الملف فبعد ۳ أيام', anchor).dueAt, '2027-01-03T21:59:00.000Z');
+  assert.equal(parseDue('أرسل الملف بعد ١ يوم من الآن ١٦:٣٠', anchor).dueAt, '2027-01-01T14:30:00.000Z');
+  const alternative = parseDue('أرسل الملف بكرا أو بعد يومين الساعة ١٧', anchor);
+  assert.equal(alternative.dueAt, null);
+  assert.deepEqual(duePrompt(alternative.draft).options.slice(0, 2).map(o => o.value), ['2027-01-01', '2027-01-02']);
+  assert.equal(clarifyDue(alternative.draft, '2027-01-02').dueAt, '2027-01-02T15:00:00.000Z');
+  for (const text of ['أرسل الملف بعد يومين عمل الساعة ١٧',
+    'أرسل الملف بعد ٣ أيام من اجتماع بكرا الساعة ١٧', 'أرسل الملف بعد ٧٠٠ يوم الساعة ١٧']) {
+    const unknown = parseDue(text, anchor);
+    assert.equal(unknown.dueAt, null, text);
+    assert.equal(unknown.draft?.day, null, text);
+  }
+});
+
 test('explicit Arabic dates and times resolve in the Jerusalem zone', () => {
   const anchor = '2025-03-27T08:00:00Z';
   assert.equal(parseDue('يوم الجمعة الساعة ١٧:٣٠', anchor).dueAt, '2025-03-28T14:30:00.000Z');

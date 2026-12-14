@@ -86,6 +86,9 @@ const weekdays = ['الاحد', 'الاثنين', 'الثلاثاء', 'الار�
 const morningWords = 'صباحا?|فجرا?';
 const eveningWords = 'مساء|عصرا?|ظهرا?|ليلا?';
 const periodWords = `${morningWords}|${eveningWords}`;
+const calendarOffset = dayPhrase(String.raw`بعد\s+(?:يومين|(\d+)\s+(?:ايام|يوما?))`);
+const calendarOffsetTail = new RegExp(String.raw`^(?:\s+من\s+(?:الان|اليوم)(?![\p{L}\p{M}\p{N}_]))?[\s،,.;؛!?؟]*(?:$|(?:عند\s+)?الساع[ةه](?![\p{L}\p{M}\p{N}_])|\d{1,2}:|(?:${periodWords})(?![\p{L}\p{M}\p{N}_]))`, 'u');
+
 const writtenHours = new Map([
   'الواحدة|واحدة|واحد', 'الثانية|اثنين|ثنتين|تنتين', 'الثالثة|ثلاثة|تلاتة',
   'الرابعة|اربعة', 'الخامسة|خمسة', 'السادسة|ستة', 'السابعة|سبعة',
@@ -133,6 +136,16 @@ function calendarCandidates(text, anchor) {
     const value = year + '-' + month.padStart(2, '0') + '-' + day.padStart(2, '0');
     return validCalendarDay(value) ? value : null;
   });
+  const offset = calendarOffset.exec(text);
+  if (offset) {
+    // Apply only calendar days from the message. Don't guess another event's
+    // date or interpret working days as calendar days.
+    const days = Number(offset[1] ?? 2);
+    if (!Number.isSafeInteger(days) || days < 1 || days > 366
+        || !calendarOffsetTail.test(text.slice(offset.index + offset[0].length))) return [null];
+    const day = shiftDay(anchor, days);
+    return [validCalendarDay(day) ? day : null];
+  }
   if (afterTomorrow.test(text)) return [shiftDay(anchor, 2)];
   if (tomorrow.test(text)) return [shiftDay(anchor, 1)];
   if (today.test(text)) return [anchor];
