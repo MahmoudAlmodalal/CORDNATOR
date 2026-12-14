@@ -6,6 +6,7 @@ const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const ExcelJS = require('exceljs');
 const { openDb, markDirty } = require('../src/db');
+const { startDue, enterDueDate } = require('../src/dates');
 const { run } = require('../src/runtime');
 const { recordScheduledCheck, recordScheduledResult } = require('../src/schedule-status');
 const { telegramApi } = require('../nodes/TrainerTracking.node');
@@ -202,6 +203,68 @@ test('Telegram throttling defers scheduled reminders and cards without delaying 
   assert.match(calls[2].text, /التكليف الأول/u);
   assert.match(calls[3].text, /التكليف الثاني/u);
   assert.match(calls[4].text, /بطاقة معلّقة/u);
+});
+
+test('a written deadline held during a directory failure stays unapplied after restart and repair', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'trainer-held-written-deadline-'));
+  t.after(() => rmSync(dir, { recursive: true }));
+  const filename = join(dir, 'tracker.sqlite');
+  const due = '2026-01-16T13:00:00.000Z';
+  const draft = JSON.stringify(enterDueDate(startDue(due).draft, '2026-01-16').draft);
+  const db = openDb(filename);
+  try {
+    db.exec(`INSERT INTO trainers(id,name) VALUES ('a','مدرب تجريبي');
+      INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,task_id,card_id,revision)
+      VALUES(1,'7:1','أرسل التقرير','2026-01-15T09:00:00Z','a','request','recorded',1,101,3);`);
+    db.prepare("INSERT INTO tasks(id,trainer_id,title,due_at,due_draft) VALUES(1,'a','تقرير تجريبي',?,?)").run(due, draft);
+  } finally { db.close(); }
+  const saved = () => {
+    const state = openDb(filename);
+    try { return { ...state.prepare('SELECT t.due_at,t.due_draft,m.revision,m.pending_view FROM tasks t JOIN messages m ON m.id=t.id WHERE t.id=1').get() }; }
+    finally { state.close(); }
+  };
+  const before = saved(), notices = [], edits = [], uploads = [];
+  const config = { chatId: 7, coordinatorId: 7 };
+  const api = telegramApi({ helpers: { async httpRequest({ url, body }) {
+    if (url.endsWith('/sendMessage')) {
+      notices.push(body);
+      return { statusCode: 503, body: { ok: false } };
+    }
+    assert.ok(url.endsWith('/editMessageText'));
+    edits.push(body);
+    return { statusCode: 200, body: { ok: true, result: { message_id: 101, chat: { id: 7 } } } };
+  } } }, { accessToken: 'fixture' }, '7');
+  const options = { filename, config, clock: () => Date.parse('2026-01-15T12:00:00Z'), api: {
+    ...api, async upload(name) { uploads.push(name); },
+  } };
+  const reply = (message_id, text = '١٧:٣٠', actor = 7) => ({ message: {
+    message_id, text, from: { id: actor }, chat: { id: 7, type: 'private' }, reply_to_message: { message_id: 101 },
+  } });
+  const ready = [{ id: 'a', name: 'مدرب تجريبي' }];
+  const held = reply(2);
+  await run({ ...options, update: reply(2, '١٧:٣٠', 99), trainers: null });
+  await assert.rejects(run({ ...options, update: reply(3, 'شكرًا'), trainers: null }), /trainers\.json/u);
+  assert.deepEqual(notices, []);
+  await assert.rejects(run({ ...options, update: held, trainers: null }), /Telegram sendMessage: HTTP 503/u);
+  assert.deepEqual(saved(), before);
+  assert.equal(notices.length, 1);
+  assert.equal(notices[0].reply_parameters.message_id, 2);
+  assert.match(notices[0].text, /ما انحفظ الموعد.*دليل المدرّبين.*\/sync/u);
+  assert.doesNotMatch(notices[0].text, /١٧:٣٠|تقرير تجريبي/u);
+  await run({ ...options, update: held, trainers: null });
+  await run({ ...options, update: held, trainers: ready });
+  assert.deepEqual(saved(), before);
+  assert.equal(notices.length, 1);
+  assert.deepEqual(edits, []);
+  assert.deepEqual(uploads, []);
+
+  const fresh = reply(4, '١٨:٠٠');
+  await run({ ...options, update: fresh, trainers: ready });
+  assert.deepEqual(saved(), { due_at: '2026-01-16T16:00:00.000Z', due_draft: null, revision: 4, pending_view: null });
+  assert.equal(edits.length, 1);
+  assert.equal(uploads.length, 2);
+  await run({ ...options, update: fresh, trainers: null });
+  assert.equal(notices.length, 1, 'an already saved reply must not be reported as held');
 });
 
 test('a button press with two retry delays leaves background cards paused for the longer one', async t => {

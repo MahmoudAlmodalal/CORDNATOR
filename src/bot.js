@@ -1,5 +1,5 @@
 'use strict';
-const { archive, authorized, awaitingIntake } = require('./archive');
+const { archive, authorized, awaitingIntake, usableMessageId } = require('./archive');
 const { trainerChoices, identify } = require('./trainers');
 const { classify, ensureTask } = require('./assignments');
 const { parseDue, clarifyDue, startDue, enterDueDate, enterDueTime, changeDueDay, readDueDraft } = require('./dates');
@@ -14,6 +14,7 @@ const { unconfirmedCardCommand } = require('./summary');
 const staleCardTap = Symbol('staleCardTap');
 const useLatestCard = 'ما انحفظ اختيارك. افتح أحدث بطاقة وحاول من جديد.';
 const directoryHeldTap = 'ما انحفظ اختيارك بسبب دليل المدرّبين. راجع /sync واضغط من جديد بعد ما ينصلح.';
+const directoryHeldDeadline = 'ما انحفظ الموعد بسبب دليل المدرّبين. راجع /sync وابعت الموعد من جديد بعد ما ينصلح.';
 
 const byId = (db, id) => db.prepare(`SELECT *, ${sqlCalendarInstant('original_at')} AS original_instant
   FROM messages WHERE id=?`).get(id);
@@ -333,15 +334,42 @@ function cardLookupInput(message) {
   return { kind, id: Number(normalized.match(/^\/(?:task|review|intake|correction|card)\s+#?(\d+)$/u)?.[1]) };
 }
 
-async function acknowledgeDirectoryHeldTap(db, update, config, api, { record = false } = {}) {
-  const query = update?.callback_query;
-  if (typeof query?.id !== 'string' || !query.id || !authorized(update, config)) return false;
+async function acknowledgeDirectoryHeldTap(db, query, api, record) {
+  if (typeof query.id !== 'string' || !query.id) return false;
   const key = `directory_held_card_tap:${query.id}`;
   // Record that this exact tap did not apply before waiting on Telegram.
   // If its response is lost, a replay after directory repair is still read-only.
   if (record) db.prepare("INSERT OR IGNORE INTO settings(key,value) VALUES(?,'1')").run(key);
   else if (!db.prepare('SELECT 1 FROM settings WHERE key=?').get(key)) return false;
   await api.answer(query.id, directoryHeldTap);
+  return true;
+}
+
+async function acknowledgeDirectoryHeldUpdate(db, update, config, api, { record = false } = {}) {
+  const query = update?.callback_query;
+  const message = update?.message;
+  if (!query && (!usableMessageId(message?.reply_to_message?.message_id) || message.forward_origin ||
+      typeof message.text !== 'string' || /^#\S/u.test(message.text))) return false;
+  if (!authorized(update, config)) return false;
+  if (query) return acknowledgeDirectoryHeldTap(db, query, api, record);
+
+  const suffix = `${message.chat.id}:${message.message_id}`;
+  const key = `directory_held_deadline:${suffix}`;
+  const has = db.prepare('SELECT 1 FROM settings WHERE key=?');
+  if (has.get(key)) return true;
+  if (!record) return false;
+  // Do not say an earlier reply was rejected if the normal route has seen it.
+  if (has.get(`card_reply:${suffix}`)) return true;
+  const task = db.prepare(`SELECT t.due_draft FROM tasks t JOIN messages m ON m.id=t.id
+    WHERE m.card_id=? AND m.type='request' AND m.task_id=t.id AND m.review<>'excluded' AND m.draft IS NULL`)
+    .get(message.reply_to_message.message_id);
+  const draft = readDueDraft(task?.due_draft);
+  if (!draft || !(enterDueDate(draft, message.text) ?? enterDueTime(draft, message.text))) return false;
+
+  // Keep only the handled ID, not the text or draft. A lost notice receipt
+  // must not cause either a second notice or a late change to the deadline.
+  db.prepare("INSERT OR IGNORE INTO settings(key,value) VALUES(?,'1')").run(key);
+  if (api.ready?.() !== false) await api.send(directoryHeldDeadline, message.message_id);
   return true;
 }
 
@@ -367,4 +395,4 @@ async function handleUpdate(db, update, config, api, now = new Date()) {
   return notice ? staleCardTap : true;
 }
 
-module.exports = { handleUpdate, deliverCard, cardLookupInput, staleCardTap, acknowledgeDirectoryHeldTap };
+module.exports = { handleUpdate, deliverCard, cardLookupInput, staleCardTap, acknowledgeDirectoryHeldUpdate };

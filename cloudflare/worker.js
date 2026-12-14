@@ -1,7 +1,7 @@
 import { DurableObject } from 'cloudflare:workers';
 import defaultTrainers from '../config/trainers.example.json';
 import { initSchema, loadTrainers, TrainerDirectoryError } from '../src/db.js';
-import { handleUpdate, deliverCard, cardLookupInput, staleCardTap, acknowledgeDirectoryHeldTap } from '../src/bot.js';
+import { handleUpdate, deliverCard, cardLookupInput, staleCardTap, acknowledgeDirectoryHeldUpdate } from '../src/bot.js';
 import { authorized, usableMessageId } from '../src/archive.js';
 import { sendSummary, parsePendingRequest, sendOpenTasks } from '../src/summary.js';
 import { sendReminders, remindDuringDirectoryFailure } from '../src/reminders.js';
@@ -306,7 +306,7 @@ export class TrainerTrackerDO extends DurableObject {
     const failedServices = new Set();
     const reply = response => telegram.send(response, message.message_id);
     try {
-      if (await acknowledgeDirectoryHeldTap(this.db, update, config, telegram)) {
+      if (await acknowledgeDirectoryHeldUpdate(this.db, update, config, telegram)) {
         telegram.finish();
         return { ok: true };
       }
@@ -341,7 +341,7 @@ export class TrainerTrackerDO extends DurableObject {
       try { this.ensureReady(parseTrainers(this.env)); } catch (error) {
         if (!(error instanceof TrainerDirectoryError)) throw error;
         if (scheduled) return await remindDuringDirectoryFailure(this.db, now, telegram, error);
-        if (await acknowledgeDirectoryHeldTap(this.db, update, config, telegram, { record: true })) {
+        if (await acknowledgeDirectoryHeldUpdate(this.db, update, config, telegram, { record: true })) {
           telegram.finish();
           return { ok: true };
         }

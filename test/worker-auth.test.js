@@ -822,17 +822,28 @@ for (const [kind, directory] of [
   assert.deepEqual(answers, []);
   const sentCount = sent.length;
   assert.deepEqual(await (await tap()).json(), { ok: true });
+  const deadlineDraft = JSON.stringify({ page: '2026-12-15', day: '2026-12-15', hour: null, minute: 0, period: null });
+  db.prepare('UPDATE tasks SET due_draft=? WHERE id=11').run(deadlineDraft);
+  const reply = () => call('/update', { message: { message_id: 10, text: '١٧:٣٠', reply_to_message: { message_id: 101 },
+    from: { id: 1 }, chat: { id: 1, type: 'private' },
+  } });
+  assert.deepEqual(await (await reply()).json(), { ok: true });
+  assert.equal(sent.length, sentCount + 1);
+  assert.equal(sent.at(-1).reply_parameters.message_id, 10);
+  assert.match(sent.at(-1).text, /ما انحفظ الموعد.*دليل المدرّبين.*\/sync/u);
+  assert.doesNotMatch(sent.at(-1).text, /synthetic-private-trainer|١٧:٣٠/u);
   tracker.env.TRAINERS_JSON = JSON.stringify([{ id: 'saved', name: 'اسم محفوظ خاص', alias: 'مدرب', telegram_id: '22' }]);
   assert.deepEqual(await (await tap()).json(), { ok: true });
+  assert.deepEqual(await (await reply()).json(), { ok: true });
   assert.equal(answers.length, 2);
   for (const answer of answers) {
     assert.equal(answer.callback_query_id, 'held');
     assert.match(answer.text, /ما انحفظ اختيارك.*دليل المدرّبين.*\/sync/u);
     assert.doesNotMatch(answer.text, /synthetic-private-trainer|اسم محفوظ خاص/u);
   }
-  assert.deepEqual({ task: task(), card: card() }, original);
+  assert.deepEqual({ task: task(), card: card() }, { ...original, task: { ...original.task, due_draft: deadlineDraft } });
   assert.deepEqual(edits.map(edit => edit.message_id), [101]);
-  assert.equal(sent.length, sentCount);
+  assert.equal(sent.length, sentCount + 1);
   assert.equal(db.prepare("SELECT value FROM settings WHERE key='export_pending'").get().value, '1');
 });
 
