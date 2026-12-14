@@ -1,9 +1,46 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const { mkdtempSync, readFileSync, rmSync } = require('node:fs');
+const { mkdtempSync, readFileSync, readdirSync, rmSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join, resolve } = require('node:path');
+const { DatabaseSync } = require('node:sqlite');
+const { sqlCalendarInstant } = require('../src/sql-timestamps');
+
+const legacyDeadlineIndexes = ['unsent_reminders_calendar', 'reminder_receipts_by_id',
+  'reminder_receipts_by_trainer', 'open_tasks_by_deadline'];
+const probeBadDate = '0000-02-29T12:00:00Z';
+
+function seedLegacyDeadlines(disposableDir) {
+  // Only inspect the fresh scratch storage for this probe, with workerd stopped.
+  const candidates = readdirSync(disposableDir, { recursive: true, withFileTypes: true })
+    .filter(entry => entry.isFile() && entry.name.endsWith('.sqlite')).map(entry => join(entry.parentPath, entry.name));
+  const matches = candidates.filter(filename => {
+    const db = new DatabaseSync(filename, { readOnly: true });
+    try {
+      return db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='tasks'").get()
+        && db.prepare('SELECT id FROM tasks ORDER BY id').all().map(row => row.id).join(',') === '501,502';
+    } finally { db.close(); }
+  });
+  assert.equal(matches.length, 1, 'expected one disposable tracker store with both probe tasks');
+  const db = new DatabaseSync(matches[0]);
+  const due = sqlCalendarInstant('due_at'), last = sqlCalendarInstant('last_reminder_for');
+  const open = "status IN ('waiting', 'following')";
+  const unsent = `${open} AND ${last} IS NOT ${due}`;
+  const unreadable = `${unsent} AND ${due} IS NOT NULL AND last_reminder_for IS NOT NULL AND ${last} IS NULL`;
+  try {
+    // Reproduce the previous index expressions on this synthetic archive only.
+    db.exec(`BEGIN;
+      ${legacyDeadlineIndexes.map(index => `DROP INDEX ${index}_v2;`).join('\n')}
+      CREATE INDEX unsent_reminders_calendar ON tasks(${due},id) WHERE ${unsent};
+      CREATE INDEX reminder_receipts_by_id ON tasks(id,trainer_id) WHERE ${unreadable};
+      CREATE INDEX reminder_receipts_by_trainer ON tasks(trainer_id,id) WHERE ${unreadable};
+      CREATE INDEX open_tasks_by_deadline ON tasks(${due},id) WHERE ${open};
+      UPDATE tasks SET due_at='${probeBadDate}' WHERE id=501;
+      COMMIT;`);
+  } finally { db.close(); }
+  return matches[0];
+}
 
 async function check(bundle, tooling) {
   assert.ok(bundle && tooling, 'Expected a bundled Worker file and Wrangler tool directory');
@@ -340,6 +377,36 @@ async function check(bundle, tooling) {
     assert.equal(reminderAttempts.length, 3, 'a confirmed retry is not repeated');
     assert.ok(reminderAttempts.every(reminder => reminder.reply_parameters?.message_id === reminderCard));
     console.log('Local workerd kept the uncertain reminder through restart and cleared it only after a confirmed retry.');
+
+    stateDir = mkdtempSync(join(dataDir, 'deadline-upgrade-probe-'));
+    await restart();
+    await webhook({ ...datedRequest, message_id: 501, text: 'يرجى إرسال تقرير الموعد القديم بتاريخ 2020-01-15 الساعة ١٧:٣٠' });
+    await webhook({ ...datedRequest, message_id: 502, text: 'يرجى إرسال تقرير الموعد السليم بتاريخ 2020-01-15 الساعة ١٧:٣٠' });
+    await runtime.dispose();
+    runtime = undefined;
+    const trackerFile = seedLegacyDeadlines(stateDir);
+    runtime = boot();
+    const beforeUpgradeTick = reminderAttempts.length;
+    await webhook({ message_id: 503, text: '/pending مواعيد غير صالحة' });
+    assert.match(sends.at(-1).text, /تقرير الموعد القديم[^\n]+\/task 501/u);
+    assert.doesNotMatch(sends.at(-1).text, /0000|تقرير الموعد السليم/u);
+    assert.match(await status(504), /مواعيد محفوظة غير صالحة لكلّ المدرّبين: 1/u);
+    await tick(200);
+    assert.equal(reminderAttempts.length, beforeUpgradeTick + 1);
+    assert.match(reminderAttempts.at(-1).text, /تقرير الموعد السليم/u);
+    await restart();
+    assert.match(await status(505), /مواعيد محفوظة غير صالحة لكلّ المدرّبين: 1/u);
+    await tick(200);
+    assert.equal(reminderAttempts.length, beforeUpgradeTick + 1, 'neither restart nor another tick should repeat a reminder');
+    await runtime.dispose();
+    runtime = undefined;
+    const migrated = new DatabaseSync(trackerFile, { readOnly: true });
+    try {
+      assert.equal(migrated.prepare('SELECT due_at FROM tasks WHERE id=501').get().due_at, probeBadDate);
+      const indexNames = new Set(migrated.prepare("SELECT name FROM sqlite_schema WHERE type='index'").all().map(row => row.name));
+      assert.ok(legacyDeadlineIndexes.every(index => !indexNames.has(index) && indexNames.has(`${index}_v2`)));
+    } finally { migrated.close(); }
+    console.log('Local workerd upgraded the deadline indexes, retained the invalid record and sent only the valid reminder.');
   } finally {
     try { await runtime?.dispose(); } finally { rmSync(dataDir, { recursive: true, force: true }); }
   }
