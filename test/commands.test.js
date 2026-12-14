@@ -1525,7 +1525,10 @@ test('/pending accepts an exact Jerusalem date and preserves it when choosing a 
   assert.doesNotMatch(messages[3].text, /تكليف المدرب الثاني|#\d/u);
   await request('/pending 2028-03-02 id a', api, 5);
   assert.match(messages[4].text, /2028-03-02[^\n]*\nلا توجد تكليفات تستحق في هذا التاريخ/u);
-  assert.deepEqual(messages.map(x => x.replyTo), [1, 2, 3, 4, 5]);
+  await request('/pending ٠٠٠٠-٠١-٠١ #أحمد', api, 6);
+  assert.match(messages[5].text, /التاريخ غير صالح/u);
+  assert.doesNotMatch(messages[5].text, /المعرّف المحلي|#\d/u);
+  assert.deepEqual(messages.map(x => x.replyTo), [1, 2, 3, 4, 5, 6]);
 });
 
 test('/pending shows one Jerusalem calendar month and keeps the month when choosing a trainer', async t => {

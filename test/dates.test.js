@@ -1,7 +1,14 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { parseDue, duePrompt, clarifyDue, startDue, enterDueDate, enterDueTime, changeDueDay, readDueDraft,
-  formatDeadline, formatSavedDeadline } = require('../src/dates');
+  formatDeadline, formatSavedDeadline, validCalendarDay } = require('../src/dates');
+
+test('calendar days reject year zero while retaining valid calendar boundaries', () => {
+  assert.equal(validCalendarDay('0000-02-29'), false);
+  assert.equal(validCalendarDay('0001-01-01'), true);
+  assert.equal(validCalendarDay('2028-02-29'), true);
+  assert.equal(validCalendarDay('2026-02-29'), false);
+});
 
 test('tomorrow is based on the original message’s Jerusalem calendar day', () => {
   // Sunday evening UTC, already Monday in Jerusalem.
@@ -17,7 +24,8 @@ test('tomorrow is based on the original message’s Jerusalem calendar day', () 
 test('saved deadline drafts require a valid calendar page, clock and choice shape', () => {
   const { draft } = startDue('2025-01-06T10:00:00Z');
   assert.deepEqual(readDueDraft(JSON.stringify(draft)), draft);
-  for (const broken of [null, [], { ...draft, page: '2026-02-30' }, { ...draft, minute: 90 },
+  for (const broken of [null, [], { ...draft, page: '2026-02-30' }, { ...draft, page: '0000-01-01' },
+    { ...draft, day: '0000-01-01' }, { ...draft, minute: 90 },
     { ...draft, day: 'not a date' }, { ...draft, period: 'invalid' }, { ...draft, alternatives: 'invalid' },
     { ...draft, alternatives: ['2026-02-30T12:00:00.000Z'] },
     { ...draft, calendarChoices: ['2026-02-30', '2026-03-01'] },

@@ -27,7 +27,7 @@ function validCalendarMonth(value) {
 }
 
 function validCalendarDay(value) {
-  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/u.test(value)) return false;
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/u.test(value) || !validCalendarMonth(value.slice(0, 7))) return false;
   const timestamp = Date.parse(value + 'T00:00:00Z');
   return Number.isFinite(timestamp) && new Date(timestamp).toISOString().slice(0, 10) === value;
 }
