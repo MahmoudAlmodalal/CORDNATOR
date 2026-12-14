@@ -10,6 +10,7 @@ const { readCorrectionDraft } = require('../src/corrections');
 const { readDueDraft } = require('../src/dates');
 const { confirmedLink, confirmedReplyOrder } = require('../src/replies');
 const { sqlDeadline } = require('../src/sql-timestamps');
+const { unconfirmedReminderCountSql } = require('../src/reminder-query');
 const { dailySummaryProgress } = require('../src/summary');
 const { validExportGeneration, readArchiveSnapshotReceipt } = require('../src/export-receipts');
 const { sheetSyncBackupWarnings } = require('../src/trainer-sheets');
@@ -151,6 +152,19 @@ function checkReminderReceipts(db) {
   if (invalid) throw new BackupCheckError('A saved reminder receipt has an invalid deadline; restoring could repeat the reminder.');
 }
 
+function warnAboutReminderAttempts(db) {
+  // Older supported backups predate attempt tracking. A saved attempt is not
+  // a delivery receipt; report unusable rows without changing retry policy.
+  if (!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='reminder_unconfirmed'").get()) return;
+  const saved = db.prepare('SELECT count(*) AS total FROM reminder_unconfirmed').get().total;
+  if (!saved) return;
+  const current = db.prepare(unconfirmedReminderCountSql()).get().total;
+  if (saved > current) {
+    console.warn(`Unreadable or outdated reminder attempts: ${saved - current}.`);
+    console.warn('Some reminders may already have arrived; review the private Telegram chat before resuming scheduled reminders.');
+  }
+}
+
 function checkExportProgress(db) {
   const setting = db.prepare('SELECT value FROM settings WHERE key=?');
   const pending = setting.get('export_pending')?.value;
@@ -268,6 +282,7 @@ function checkBackup(args) {
       if (dailySummaryProgress(db)?.unreadable) {
         throw new BackupCheckError('Saved daily summary delivery progress is unreadable; the remaining pages may not resume after restoring.');
       }
+      warnAboutReminderAttempts(db);
       const { pendingWrites, unreadableStatuses } = sheetSyncBackupWarnings(db);
       if (pendingWrites) console.warn(`Google Sheets workbooks with unconfirmed writes: ${pendingWrites}.`);
       if (unreadableStatuses) console.warn(`Google Sheets workbooks with unreadable saved sync status: ${unreadableStatuses}.`);

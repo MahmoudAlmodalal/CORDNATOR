@@ -413,6 +413,49 @@ test('backup validation detects unreadable reminder receipts but accepts resched
   assert.equal(check().status, 0, 'a reminder that has never been sent has no receipt to check');
 });
 
+test('backup validation warns about unusable reminder attempts without exposing or altering them', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'trainer-backup-attempt-test-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const filename = join(dir, 'private-attempt.sqlite');
+  const edit = sql => {
+    const db = openDb(filename);
+    try { db.exec(sql); } finally { db.close(); }
+  };
+  edit(`INSERT INTO trainers(id,name) VALUES ('a','مدرب خيالي خاص');
+    INSERT INTO tasks(id,trainer_id,title,due_at,last_reminder_for) VALUES
+      (1,'a','تكليف خاص','2026-01-15T12:00:00Z',NULL),
+      (2,'a','تكليف خاص','2026-01-15T12:00:00Z',NULL),
+      (3,'a','تكليف خاص','2026-01-18T12:00:00Z',NULL),
+      (4,'a','تكليف خاص','2026-01-15T12:00:00Z','2026-01-15T14:00:00+02:00');
+    INSERT INTO messages(id,message_key,received_at,original_text,type,trainer_id,review,task_id)
+      SELECT id,'fixture:'||id,'2026-01-15T09:00:00Z','نص خيالي خاص','request',trainer_id,'recorded',id FROM tasks;
+    INSERT INTO reminder_unconfirmed(task_id,deadline) VALUES
+      (1,'2026-01-15T14:00:00+02:00'), (2,'2026-02-30T12:00:00Z'),
+      (3,'2026-01-15T12:00:00Z'), (4,'2026-01-15T12:00:00Z');`);
+  const check = () => {
+    const bytes = readFileSync(filename);
+    const files = readdirSync(dir);
+    const result = spawnSync(process.execPath, [resolve(__dirname, '../scripts/check-backup.js'), filename],
+      { cwd: dir, env: {}, encoding: 'utf8' });
+    assert.deepEqual(readFileSync(filename), bytes);
+    assert.deepEqual(readdirSync(dir), files);
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /passed its local integrity check/u);
+    assert.doesNotMatch(result.stdout + result.stderr, /private-attempt|مدرب خيالي|نص خيالي|fixture:|2026-02-30/u);
+    return result.stderr;
+  };
+  const warning = check();
+  assert.match(warning, /Unreadable or outdated reminder attempts: 3\./u);
+  assert.match(warning, /review the private Telegram chat before resuming scheduled reminders/u);
+
+  // An equivalent offset for the current deadline is still the same attempt.
+  edit('DELETE FROM reminder_unconfirmed WHERE task_id<>1');
+  assert.doesNotMatch(check(), /reminder attempts/u);
+  // Earlier schema versions do not have this optional attempt table.
+  edit('DROP TRIGGER clear_unconfirmed_reminder; DROP TRIGGER delete_unconfirmed_reminder; DROP TABLE reminder_unconfirmed;');
+  assert.doesNotMatch(check(), /reminder attempts/u);
+});
+
 test('backup validation detects unreadable daily summaries and preserves a resumable one', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'trainer-backup-summary-test-'));
   t.after(() => rmSync(dir, { recursive: true }));
