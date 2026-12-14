@@ -1264,20 +1264,11 @@ test('/sync shows an interrupted Sheets write beside the older confirmed success
   assert.deepEqual([calls.reads, calls.batches.length], [4, 2], 'recovery reads rather than resending the applied batch');
 });
 
-test('restoring a SQLite backup keeps an unconfirmed Sheets write until the workbook is re-read', async t => {
-  const { db, sync, calls, weeks, api, targets, loseNextResponse } = fixture(t);
+function restoreVerifiedSheetsCopy(t, db) {
   const dir = mkdtempSync(join(tmpdir(), 'trainer-sheets-restore-'));
   t.after(() => rmSync(dir, { recursive: true }));
   const backup = join(dir, 'synthetic-sheet-backup.sqlite');
   const restored = join(dir, 'restored.sqlite');
-  const { trainer, spreadsheetId } = targets[0];
-  const score = weeks[1].data[0].rowData[7].values;
-  const manual = structuredClone(score[5]);
-
-  loseNextResponse();
-  await assert.rejects(sync(), /response lost after applying writes/u);
-  assert.equal(sheetSyncStatus(db, spreadsheetId).pendingWrite, true);
-  assert.deepEqual(score[3].userEnteredValue, { numberValue: 0.8 });
   db.prepare('VACUUM INTO ?').run(backup);
   const backupBytes = readFileSync(backup);
   const validation = spawnSync(process.execPath, [resolve(__dirname, '../scripts/check-backup.js'), backup],
@@ -1286,6 +1277,20 @@ test('restoring a SQLite backup keeps an unconfirmed Sheets write until the work
   assert.match(validation.stdout, /passed its local integrity check/u);
   assert.doesNotMatch(validation.stdout + validation.stderr, /synthetic-sheet-backup|fake-sheet-01/u);
   copyFileSync(backup, restored);
+  return { backup, restored, backupBytes };
+}
+
+test('restoring a SQLite backup keeps an unconfirmed Sheets write until the workbook is re-read', async t => {
+  const { db, sync, calls, weeks, api, targets, loseNextResponse } = fixture(t);
+  const { trainer, spreadsheetId } = targets[0];
+  const score = weeks[1].data[0].rowData[7].values;
+  const manual = structuredClone(score[5]);
+
+  loseNextResponse();
+  await assert.rejects(sync(), /response lost after applying writes/u);
+  assert.equal(sheetSyncStatus(db, spreadsheetId).pendingWrite, true);
+  assert.deepEqual(score[3].userEnteredValue, { numberValue: 0.8 });
+  const { backup, restored, backupBytes } = restoreVerifiedSheetsCopy(t, db);
 
   const messages = [];
   const instant = Date.parse('2025-12-03T10:05:00Z');
@@ -1310,6 +1315,59 @@ test('restoring a SQLite backup keeps an unconfirmed Sheets write until the work
   assert.deepEqual(score[5], manual);
   assert.equal(sheetSyncStatus(db, spreadsheetId).pendingWrite, true, 'restoring does not change the source');
   assert.deepEqual(readFileSync(backup), backupBytes, 'validation and recovery do not modify the backup');
+});
+
+test('a restored Sheets backup keeps the weekly template error and syncs once after repair', async t => {
+  const { db, sync, calls, weeks, api, targets } = fixture(t);
+  const { trainer, spreadsheetId } = targets[0];
+  const week = weeks[1];
+  const title = week.properties.title;
+  const period = week.data[0].rowData[4].values;
+  const savedPeriod = structuredClone(period[1]);
+  const score = week.data[0].rowData[7].values;
+  const untouchedNote = structuredClone(score[5]);
+  week.properties.title = 'اسم تبويب خاص تجريبي';
+  await assert.rejects(sync(), /missing KPI week 2 tab/u);
+  const status = () => sheetSyncStatus(db, spreadsheetId);
+  assert.deepEqual(status(), { issue: { code: 'kpi_tab_missing', week: 2, cell: null } });
+  assert.equal(score[3].userEnteredValue, undefined);
+
+  const { backup, restored, backupBytes } = restoreVerifiedSheetsCopy(t, db);
+  const messages = [];
+  let instant = Date.parse('2025-12-03T10:01:00Z');
+  const options = { filename: restored, trainers: [trainer], config: { chatId: 7, coordinatorId: 7 },
+    clock: () => instant, api: {
+      sheets: api, async send(text) { messages.push(text); },
+      async upload() { assert.fail('must not upload synthetic backup'); },
+    } };
+  const report = message_id => run({ ...options, update: { message: {
+    message_id, chat: { id: 7, type: 'private' }, from: { id: 7 }, text: '/sync ٢٠٢٥-١٢',
+  } } });
+  await report(53);
+  assert.match(messages.at(-1), /تبويب «الأسبوع 2» غير موجود/u);
+  assert.doesNotMatch(messages.at(-1), /B5|اسم تبويب خاص|fake-sheet-01/u);
+  assert.deepEqual([calls.reads, calls.batches.length], [1, 0]);
+
+  week.properties.title = title;
+  period[1] = cell('11 - 2025');
+  await assert.rejects(run(options), /KPI week 2 does not match 2025-12/u);
+  await report(54);
+  assert.match(messages.at(-1), /الفترة في B5 لا تطابق[^\n]+الأسبوع 2/u);
+  assert.doesNotMatch(messages.at(-1), /11 - 2025|غير موجود/u);
+  assert.deepEqual([calls.reads, calls.batches.length], [2, 0]);
+
+  period[1] = savedPeriod;
+  instant += 60_000;
+  await run(options);
+  await run(options);
+  await report(55);
+  assert.match(messages.at(-1), /آخر نجاح مؤكّد: 2025-12-03 12:02/u);
+  assert.doesNotMatch(messages.at(-1), /B5|غير موجود/u);
+  assert.deepEqual([calls.reads, calls.batches.length], [3, 1]);
+  assert.deepEqual(score[3].userEnteredValue, { numberValue: 0.8 });
+  assert.deepEqual(score[5], untouchedNote);
+  assert.deepEqual(status(), { issue: { code: 'kpi_tab_missing', week: 2, cell: null } });
+  assert.deepEqual(readFileSync(backup), backupBytes);
 });
 
 test('a pending first Sheets write is not treated as an untouched workbook', t => {
