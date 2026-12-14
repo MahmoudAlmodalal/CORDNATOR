@@ -305,24 +305,8 @@ docker compose start n8n
     -C /home/node/.n8n -xzf - < "$archive"
   docker run --rm --network none --mount "$mount" "$image" unpublish:workflow --all
 
-  docker run --rm -i --network none --mount "$mount" --entrypoint node "$image" - <<'CHECK_RESTORE'
-const { spawnSync } = require('node:child_process');
-const { mkdtempSync, readFileSync, rmSync } = require('node:fs');
-const { tmpdir } = require('node:os');
-const { join } = require('node:path');
-const dir = mkdtempSync(join(tmpdir(), 'check-n8n-'));
-try {
-  const file = join(dir, 'workflow.json');
-  const result = spawnSync('n8n', ['export:workflow', '--all', '--output=' + file]);
-  if (result.status !== 0) throw Error('Cannot export workflow state.');
-  const workflows = JSON.parse(readFileSync(file, 'utf8'));
-  if (!Array.isArray(workflows) || !workflows.length ||
-      workflows.some(w => w?.active !== false || w.activeVersionId !== null)) {
-    throw Error('Could not confirm all restored workflows are inactive.');
-  }
-  console.log('Restored workflows are inactive: ' + workflows.length);
-} finally { rmSync(dir, { recursive: true, force: true }); }
-CHECK_RESTORE
+  docker run --rm -i --network none --mount "$mount" --entrypoint node "$image" - \
+    < scripts/check-restored-workflows.js
 )
 ```
 

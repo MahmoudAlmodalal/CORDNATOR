@@ -67,7 +67,7 @@ jobs:
               git cat-file -e "$PREVIOUS_COMMIT^{commit}" 2>/dev/null &&
               git diff --quiet "$PREVIOUS_COMMIT" HEAD -- Dockerfile .dockerignore package.json package-lock.json compose.yaml Caddyfile \
                 src nodes workflows/trainer-tracking.json scripts/check-tracker-registration.js \
-                scripts/check-tracker-import.js .github/workflows/cordnator-dev-checks.yml; then
+                scripts/check-tracker-import.js scripts/check-restored-workflows.js .github/workflows/cordnator-dev-checks.yml; then
             echo 'run=false' >> "$GITHUB_OUTPUT"
           else
             echo 'run=true' >> "$GITHUB_OUTPUT"
@@ -113,7 +113,18 @@ jobs:
             [[ "$output" == 'The archived n8n fixture restored with a published workflow.' ]]
             printf '%s\n' "$output"
 
+            if output="$(docker run --rm -i "${restored[@]}" --entrypoint node "$image" - \
+              < scripts/check-restored-workflows.js 2>&1)"; then
+              echo "A published workflow passed the restore guard" >&2
+              return 1
+            fi
+            [[ "$output" == 'Could not confirm all restored workflows are inactive.' ]]
+            printf '%s\n' 'The restore guard rejected the published workflow.'
             docker run --rm "${restored[@]}" "$image" unpublish:workflow --all
+            # Run the same offline guard as the operator's restore guide.
+            output="$(docker run --rm -i "${restored[@]}" --entrypoint node "$image" - < scripts/check-restored-workflows.js)"
+            [[ "$output" == 'Restored workflows are inactive: 2' ]]
+            printf '%s\n' "$output"
             output="$(docker run --rm -i "${restored[@]}" --entrypoint node "$image" \
               --input-type=commonjs - --check-disposable-restore inactive < scripts/check-tracker-import.js)"
             [[ "$output" == 'The restored n8n workflows are inactive after offline unpublish.' ]]
