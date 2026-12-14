@@ -328,6 +328,27 @@ test('alternative hours keep a known day without choosing a time', () => {
   assert.equal(parseDue('بكرا الساعة ١٧ أو 17:00', anchor).dueAt, '2026-12-14T15:00:00.000Z');
 });
 
+test('inline corrections and slashed exact alternatives ask for the hour without changing the known day', () => {
+  const anchor = '2026-12-14T13:00:00Z';
+  for (const input of [
+    'التسليم بكرا الساعة ١٥، قصدي الساعة ١٧',
+    'التسليم بكرا الساعة الخامسة مساءً، أقصد ١٨:٣٠',
+    'التسليم بكرا 15:00 / 17:00',
+    'التسليم بكرا ١٥ : ٠٠/الساعة۱۷:۰۰',
+    'التسليم بكرا 15:00 / 15:00 / 17:00',
+  ]) {
+    const { dueAt, draft } = parseDue(input, anchor);
+    assert.equal(dueAt, null, input);
+    assert.equal(draft.day, '2026-12-15', input);
+    assert.equal(draft.hour, null, input);
+    assert.equal(enterDueTime(draft, '١٧:٠٠').dueAt, '2026-12-15T15:00:00.000Z', input);
+  }
+  for (const input of ['التسليم بكرا الساعة ١٧ (17:00)', 'التسليم بكرا الساعة ١٧، قصدي ١٧:٠٠',
+    'التسليم بكرا 17:00/17:00', 'التسليم ١٥/١٢/٢٠٢٦ الساعة ١٧', 'قصدي التقرير، التسليم بكرا الساعة ١٧']) {
+    assert.equal(parseDue(input, anchor).dueAt, '2026-12-15T15:00:00.000Z', input);
+  }
+});
+
 test('a quarter to the hour uses the previous hour or date after the period is known', () => {
   const anchor = '2025-01-06T10:00:00Z';
   assert.equal(parseDue('بكرا الساعة ٥ إلّا ربع مساءً', anchor).dueAt, '2025-01-07T14:45:00.000Z');

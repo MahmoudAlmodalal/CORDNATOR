@@ -290,13 +290,19 @@ function clockKey({ hour, beforeHour, minute, period, conflictingMinutes, nightB
 
 const statedZone = /(?<![\p{L}\p{M}\p{N}_])(?:بتوقيت|بالتوقيت|حسب\s+توقيت)\s+(Asia\/Jerusalem|[\p{L}\p{M}]+)/giu;
 const clockWithOffset = /(?<![\d:])\d{1,2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?[^\S\r\n]*(?:Z|[+−-]\d{2}:?\d{2})(?![\p{L}\p{M}\p{N}_])/iu;
+// Only treat a slash as a separator between explicit clocks, never inside
+// a numeric date or alongside ordinary fractions in an assignment.
+const exactClock = String.raw`(?:[01]?\d|2[0-3]):[0-5]\d`;
+const clockSlash = String.raw`(?<=(?<![\d:])${exactClock})[^\S\r\n]*/[^\S\r\n]*(?=(?:الساع[ةه][^\S\r\n]*)?${exactClock}(?![\p{L}\p{M}\p{N}_:]))`;
+const alternativeDays = /(?<![\p{L}\p{M}\p{N}_])او(?![\p{L}\p{M}\p{N}_])/u;
+const inlineClockChoices = new RegExp(String.raw`(?<![\p{L}\p{M}\p{N}_])(?:قصدي|اقصد)(?![\p{L}\p{M}\p{N}_])|${clockSlash}`, 'u');
 
 function parseDue(text, anchorIso) {
   const anchorTime = Date.parse(anchorIso);
   if (!Number.isFinite(anchorTime)) return { dueAt: null, draft: null };
   const anchor = jerusalem.format(anchorTime).slice(0, 10);
   const normalized = normalize(text);
-  const clauses = normalized.split(/(?<![\p{L}\p{M}\p{N}_])او(?![\p{L}\p{M}\p{N}_])/u);
+  const clauses = normalized.split(alternativeDays);
   // A date or time attached to a duration's reference may be the start of
   // the duration, not the deadline (e.g. "two days after a dated meeting").
   const missingAnchor = clauses.map(needsOffsetAnchor);
@@ -325,7 +331,10 @@ function parseDue(text, anchorIso) {
     // An end-of-work or noon cutoff is not the end of the calendar day.
     return finish({ ...dateDraft, hour: null, minute: 0, period: null });
   }
-  const clauseClocks = clauses.length > 1 ? clauses.flatMap(clause => {
+  // Inline corrections and slash choices change how we compare clocks,
+  // not how day anchors and duration references are interpreted.
+  const clockClauses = clauses.flatMap(clause => clause.split(inlineClockChoices));
+  const clauseClocks = clockClauses.length > 1 ? clockClauses.flatMap(clause => {
     const match = findClock(clause);
     return match ? [readClock(clause, match)] : [];
   }) : [];
