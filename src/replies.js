@@ -1,6 +1,7 @@
 'use strict';
 
 const { sqlCalendarInstant, sqlDeadline } = require('./sql-timestamps');
+const { validCalendarDay } = require('./dates');
 const { analysisText, startsWithQuestion, completionReport, startsWithConditionalCompletion,
   startsWithUncertainCompletion, startsWithPlannedDelivery, startsWithInProgressDelivery } = require('./arabic-message');
 
@@ -33,19 +34,42 @@ const draftVersion = /^(?:(?:ال)?مسود[ةه]|(?:ال)?نسخ[ةه]\s+(?:ا�
 const futureRemainder = /^(?:(?:بكرا|بكرة|غدا?|بعدين|لاحقا)(?:\s|$)|بعد\s+\S)/u;
 const fulfillmentDay = /^(?:اليوم|(?:يوم\s+)?(?:الاحد|الاثنين|الثلاثاء|الاربعاء|الخميس|الجمع[ةه]|السبت)(?:\s+(?:الجاي[ةه]?|القادم[ةه]?|المقبل[ةه]?))?|الاسبوع\s+(?:الجاي|القادم|المقبل))(?:\s+|$)/u;
 const timeOfDay = /^(?:(?:صباحا|مساء|ظهرا|عصرا|بالليل)(?:\s|$)|(?:الساع[ةه]|قبل|بعد)\s+\S)/u;
+const writtenDate = /^(?:(?:يوم|بتاريخ)\s+)?(?:(\d{4})-(\d{1,2})-(\d{1,2})|(\d{1,2})\/(\d{1,2})\/(\d{4}))(?:\s+|$)/u;
+const writtenClock = /^(?:[01]?\d|2[0-3])\s*:\s*[0-5]\d(?:\s+(?:صباحا|مساء))?$/u;
+const labeledHour = /^الساع[ةه]\s+(?=\d)/u;
+const wholeHour = /^(?:[01]?\d|2[0-3])(?:\s+(?:صباحا|مساء))?$/u;
 
-function namedDayTiming(timing) {
-  const day = fulfillmentDay.exec(timing);
-  if (!day) return false;
-  const rest = timing.slice(day[0].length);
-  // A bare named day can express a plan. Do not infer a due date, or
-  // accept an explicit past qualifier or an unrelated continuation.
-  return !rest || timeOfDay.test(rest) || startsWithPlannedDelivery(rest) || startsWithInProgressDelivery(rest);
+function numericTiming(words) {
+  const label = labeledHour.exec(words);
+  // A bare number may be a quantity, not a clock. An explicit hour label
+  // can supply the context, but still does not make an invalid clock valid.
+  if (!label) return writtenClock.test(words);
+  const clock = words.slice(label[0].length);
+  return writtenClock.test(clock) || wholeHour.test(clock);
+}
+
+function plannedDayTail(rest) {
+  if (labeledHour.test(rest)) return numericTiming(rest);
+  return !rest || writtenClock.test(rest) || timeOfDay.test(rest) ||
+    startsWithPlannedDelivery(rest) || startsWithInProgressDelivery(rest);
+}
+
+function calendarOrClockTiming(timing) {
+  const words = timing.replace(/[٠-٩۰-۹]/gu, digit => String(digit.charCodeAt(0) & 15));
+  if (numericTiming(words)) return true;
+  // A day can express a plan without implying any new stored deadline.
+  const day = fulfillmentDay.exec(words);
+  if (day) return plannedDayTail(words.slice(day[0].length));
+  const date = writtenDate.exec(words);
+  if (!date) return false;
+  const [, isoYear, isoMonth, isoDay, localDay, localMonth, localYear] = date;
+  const canonical = `${isoYear ?? localYear}-${(isoMonth ?? localMonth).padStart(2, '0')}-${(isoDay ?? localDay).padStart(2, '0')}`;
+  return !canonical.startsWith('0000-') && validCalendarDay(canonical) && plannedDayTail(words.slice(date[0].length));
 }
 
 function unfinishedTiming(timing) {
   return !!timing && !completionReport.test(timing) &&
-    (futureRemainder.test(timing) || namedDayTiming(timing) ||
+    (futureRemainder.test(timing) || calendarOrClockTiming(timing) ||
       startsWithPlannedDelivery(timing) || startsWithInProgressDelivery(timing));
 }
 

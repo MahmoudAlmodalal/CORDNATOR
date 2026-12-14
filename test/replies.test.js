@@ -322,6 +322,36 @@ test('a named future day for the same report is not a completed delivery', () =>
   }
 });
 
+test('only a valid written time or date for the same remainder keeps a partial reply open', () => {
+  for (const text of [
+    'رفعت نص التقرير والباقي الخميس ١٧:٣٠',
+    'رفعت أول صفحتين من التقرير والباقي 17 : 30',
+    'رفعت نصف التقرير والباقي ۱۷:۳۰',
+    'رفعت مسودة التقرير لكن النسخة النهائية من التقرير يوم ٢٠٢٦-١٢-٢٠',
+    'رفعت نص التقرير والباقي بتاريخ ٢٩/٢/٢٠٢٨ الساعة ١٧',
+    'رفعت نص التقرير والباقي 2026-12-20 17:30',
+  ]) {
+    assert.equal(classify(text), 'reply', text);
+    assert.equal(replyOutcome(text), 'followup', text);
+  }
+  for (const text of [
+    'رفعت نص التقرير والباقي يوم ٢٠٢٦-٠٢-٣٠',
+    'رفعت نصف التقرير والباقي بتاريخ ٢٩/٢/٢٠٢٧',
+    'رفعت نصف التقرير والباقي ٢٠٢٦-١٢-٢٠-٣',
+    'رفعت نصف التقرير والباقي الخميس الساعة ١٧:٩٠',
+    'رفعت نصف التقرير والباقي ٢٤:٠٠',
+    'رفعت نصف التقرير والباقي ١٧:٣',
+    'رفعت نصف التقرير والباقي الساعة ٩٩',
+    'رفعت التقرير كامل وباقي العرض الأحد 17:30',
+    'رفعت نص التقرير والباقي ٢٠ صفحة',
+    'رفعت النص والباقي ٥٠٪',
+    'رفعت نصف التقرير والباقي ١٧:٣٠ رفعته',
+  ]) {
+    assert.equal(classify(text), 'reply', text);
+    assert.equal(replyOutcome(text), 'done', text);
+  }
+});
+
 test('a reply forwarded later does not replace a more recent original reply', t => {
   const { db, incoming } = fixture(t);
   const task = () => candidates(db, 'a')[0];
