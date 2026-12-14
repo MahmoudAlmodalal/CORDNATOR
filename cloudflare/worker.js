@@ -97,7 +97,7 @@ function telegramApi(token, chatId) {
       return deletedCard;
     }
     if (status === 400 && ignorable?.test(description)) return;
-    throw new ProviderRequestError(`Telegram ${method}`, status, data?.parameters?.retry_after ?? res.headers?.get('Retry-After'));
+    throw new ProviderRequestError(`Telegram ${method}`, status, data?.parameters?.retry_after, res.headers?.get('Retry-After'));
   }
 
   return {
@@ -144,7 +144,7 @@ function telegramApi(token, chatId) {
       });
       const status = telegramErrorStatus(res.status, data?.error_code);
       if (status != null || !res.ok || data?.ok !== true) {
-        throw new ProviderRequestError('Telegram sendDocument', status, data?.parameters?.retry_after ?? res.headers?.get('Retry-After'));
+        throw new ProviderRequestError('Telegram sendDocument', status, data?.parameters?.retry_after, res.headers?.get('Retry-After'));
       }
       if (!usableMessageId(data.result?.message_id)) throw new Error('Telegram sendDocument: missing or invalid message ID');
       if (!sentToChat(data.result)) throw new Error('Telegram sendDocument: missing or mismatched chat confirmation');

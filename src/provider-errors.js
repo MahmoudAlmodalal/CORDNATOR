@@ -17,16 +17,23 @@ function telegramErrorStatus(httpStatus, bodyStatus) {
   return transport === 429 || telegram === 429 ? 429 : transport ?? telegram;
 }
 
+function parseRetryAfter(retryAfter) {
+  const supplied = typeof retryAfter === 'string' || typeof retryAfter === 'number' ? String(retryAfter).trim() : '';
+  const delay = /^\d{1,10}$/u.test(supplied) ? Number(supplied) : NaN;
+  if (delay <= 0x7fffffff) return { seconds: delay, at: null };
+  const at = retryDate(supplied);
+  return at == null ? null : { seconds: null, at };
+}
+
 class ProviderRequestError extends Error {
-  constructor(action, responseStatus, retryAfter = null) {
+  constructor(action, responseStatus, retryAfter = null, fallbackRetryAfter = null) {
     const status = httpErrorStatus(responseStatus);
     super(`${action}: ${status ? `HTTP ${status}` : 'request failed'}`);
     this.status = status;
-    const supplied = typeof retryAfter === 'string' || typeof retryAfter === 'number' ? String(retryAfter).trim() : '';
-    const delay = /^\d{1,10}$/u.test(supplied) ? Number(supplied) : NaN;
     const retryable = status === 429 || status === 503;
-    this.retryAfterSeconds = retryable && delay <= 0x7fffffff ? delay : null;
-    this.retryAfterAt = retryable ? retryDate(supplied) : null;
+    const retry = retryable ? parseRetryAfter(retryAfter) ?? parseRetryAfter(fallbackRetryAfter) : null;
+    this.retryAfterSeconds = retry?.seconds ?? null;
+    this.retryAfterAt = retry?.at ?? null;
   }
 }
 

@@ -50,7 +50,7 @@ function telegramApi(context, credential, chatId) {
     }
     if (status === 400 && ignorable?.test(description)) return;
     const header = Object.entries(response.headers ?? {}).find(([key]) => key.toLowerCase() === 'retry-after')?.[1];
-    throw new ProviderRequestError(`Telegram ${method}`, status, response.body?.parameters?.retry_after ?? header);
+    throw new ProviderRequestError(`Telegram ${method}`, status, response.body?.parameters?.retry_after, header);
   }
   return {
     async card(id, card, beforeReplacement = () => {}) {

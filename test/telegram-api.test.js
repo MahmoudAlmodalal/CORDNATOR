@@ -110,13 +110,18 @@ test('a wrapped Telegram error preserves a safe status and rate-limit delay with
   });
 });
 
-test('the Telegram adapter accepts a numeric or dated Retry-After header when the body has no delay', async () => {
+test('the Telegram adapter uses a valid Retry-After header if the body lacks a valid delay', async () => {
   const date = new Date('2026-12-14T12:05:00Z').toUTCString();
   for (const [header, bodyDelay, seconds, at] of [
     ['95', undefined, 95, null],
     [date, undefined, null, Date.parse(date)],
     [date, 90, 90, null],
+    [date, 0, 0, null],
+    [date, 'bad delay', null, Date.parse(date)],
+    ['95', -1, 95, null],
+    ['95', '2147483648', 95, null],
     ['not-a-date', undefined, null, null],
+    ['not-a-date', 'bad delay', null, null],
   ]) {
     const { api } = telegram(() => ({ statusCode: 429, headers: { 'Retry-After': header },
       body: { ok: false, parameters: { retry_after: bodyDelay } } }));
