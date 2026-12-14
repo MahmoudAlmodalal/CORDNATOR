@@ -367,6 +367,59 @@ test('backup validation detects unreadable reminder receipts but accepts resched
   assert.equal(check().status, 0, 'a reminder that has never been sent has no receipt to check');
 });
 
+test('backup validation detects unreadable daily summaries and preserves a resumable one', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'trainer-backup-summary-test-'));
+  t.after(() => rmSync(dir, { recursive: true }));
+  const filename = join(dir, 'private-summary.sqlite');
+  const script = resolve(__dirname, '../scripts/check-backup.js');
+  const date = '2026-01-15';
+  const pages = ['صفحة خاصة أولى', 'صفحة خاصة ثانية'];
+  const now = new Date(date + 'T15:42:00Z');
+  const save = raw => {
+    const db = openDb(filename);
+    try { db.prepare("INSERT OR REPLACE INTO settings(key,value) VALUES ('daily_summary',?)").run(raw); }
+    finally { db.close(); }
+  };
+  const check = () => {
+    const original = readFileSync(filename), files = readdirSync(dir);
+    const result = spawnSync(process.execPath, [script, filename], { cwd: dir, env: {}, encoding: 'utf8' });
+    assert.deepEqual(readFileSync(filename), original);
+    assert.deepEqual(readdirSync(dir), files);
+    assert.doesNotMatch(result.stdout + result.stderr, /private-summary|صفحة خاصة|fictional summary/u);
+    return result;
+  };
+  for (const raw of ['{fictional summary',
+    JSON.stringify({ date: '2026-02-30', pages, next: 1 }),
+    JSON.stringify({ date, pages, next: 2 }),
+    JSON.stringify({ date, next: 1 }),
+  ]) {
+    save(raw);
+    const bad = check();
+    assert.equal(bad.status, 1);
+    assert.match(bad.stderr, /Saved daily summary delivery progress is unreadable/u);
+  }
+  for (const final of [{ date }, { date, recovered: true }]) {
+    save(JSON.stringify(final));
+    const good = check();
+    assert.equal(good.status, 0, good.stderr);
+  }
+  save(JSON.stringify({ date, pages, next: 1 }));
+  const good = check();
+  assert.equal(good.status, 0, good.stderr);
+  const restored = join(dir, 'restored.sqlite');
+  const original = readFileSync(filename);
+  copyFileSync(filename, restored);
+  const db = openDb(restored);
+  const { sendSummary } = require('../src/summary');
+  const delivered = [];
+  try {
+    await sendSummary(db, now, async page => delivered.push(page));
+    await sendSummary(db, now, async page => delivered.push(page));
+  } finally { db.close(); }
+  assert.deepEqual(delivered, [pages[1]]);
+  assert.deepEqual(readFileSync(filename), original);
+});
+
 test('backup validation catches inconsistent excluded replies without modifying the input', t => {
   const dir = mkdtempSync(join(tmpdir(), 'trainer-backup-review-test-'));
   t.after(() => rmSync(dir, { recursive: true }));

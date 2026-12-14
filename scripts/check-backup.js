@@ -9,6 +9,7 @@ const { readCorrectionDraft } = require('../src/corrections');
 const { readDueDraft } = require('../src/dates');
 const { confirmedLink, confirmedReplyOrder } = require('../src/replies');
 const { sqlDeadline } = require('../src/sql-timestamps');
+const { dailySummaryProgress } = require('../src/summary');
 
 class BackupCheckError extends Error {}
 
@@ -193,6 +194,9 @@ function checkBackup(args) {
       checkTaskStatus(db);
       checkTaskLastReply(db);
       checkReminderReceipts(db);
+      if (dailySummaryProgress(db)?.unreadable) {
+        throw new BackupCheckError('Saved daily summary delivery progress is unreadable; the remaining pages may not resume after restoring.');
+      }
       console.log('Tracking database passed its local integrity check.');
     } finally {
       db.close();

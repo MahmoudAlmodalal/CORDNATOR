@@ -438,4 +438,4 @@ async function sendOpenTasks(db, now, message, request, send) {
   await deliverPages(progress, send, save);
 }
 
-module.exports = { sendSummary, summaryDeliveryStatus, parsePendingRequest, sendOpenTasks };
+module.exports = { sendSummary, dailySummaryProgress, summaryDeliveryStatus, parsePendingRequest, sendOpenTasks };
