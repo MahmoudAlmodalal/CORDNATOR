@@ -2,9 +2,10 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { mkdtempSync, rmSync } = require('node:fs');
+const { spawnSync } = require('node:child_process');
+const { copyFileSync, mkdtempSync, readFileSync, rmSync } = require('node:fs');
 const { tmpdir } = require('node:os');
-const { join } = require('node:path');
+const { join, resolve } = require('node:path');
 const { openDb, loadTrainers, markDirty } = require('../src/db');
 const { handleUpdate } = require('../src/bot');
 const { classify } = require('../src/assignments');
@@ -449,7 +450,7 @@ function fixture(t) {
     },
   };
   return {
-    calls, weeks, formula, manual, db, workbook,
+    calls, weeks, formula, manual, db, workbook, api, targets,
     sync: () => syncTrainerSheets(db, targets, api, new Date(date), () => Date.parse(date)),
     loseNextResponse: () => { loseNextResponse = true; },
     failNextRead: () => { failNextRead = true; },
@@ -1083,6 +1084,54 @@ test('/sync shows an interrupted Sheets write beside the older confirmed success
   assert.match(recovered, /بها مشكلة: 0/u);
   assert.doesNotMatch(recovered, /بلا تأكيد محفوظ/u);
   assert.deepEqual([calls.reads, calls.batches.length], [4, 2], 'recovery reads rather than resending the applied batch');
+});
+
+test('restoring a SQLite backup keeps an unconfirmed Sheets write until the workbook is re-read', async t => {
+  const { db, sync, calls, weeks, api, targets, loseNextResponse } = fixture(t);
+  const dir = mkdtempSync(join(tmpdir(), 'trainer-sheets-restore-'));
+  t.after(() => rmSync(dir, { recursive: true }));
+  const backup = join(dir, 'synthetic-sheet-backup.sqlite');
+  const restored = join(dir, 'restored.sqlite');
+  const { trainer, spreadsheetId } = targets[0];
+  const score = weeks[1].data[0].rowData[7].values;
+  const manual = structuredClone(score[5]);
+
+  loseNextResponse();
+  await assert.rejects(sync(), /response lost after applying writes/u);
+  assert.equal(sheetSyncStatus(db, spreadsheetId).pendingWrite, true);
+  assert.deepEqual(score[3].userEnteredValue, { numberValue: 0.8 });
+  db.prepare('VACUUM INTO ?').run(backup);
+  const backupBytes = readFileSync(backup);
+  const validation = spawnSync(process.execPath, [resolve(__dirname, '../scripts/check-backup.js'), backup],
+    { cwd: dir, env: {}, encoding: 'utf8' });
+  assert.equal(validation.status, 0, validation.stderr);
+  assert.match(validation.stdout, /passed its local integrity check/u);
+  assert.doesNotMatch(validation.stdout + validation.stderr, /synthetic-sheet-backup|fake-sheet-01/u);
+  copyFileSync(backup, restored);
+
+  const messages = [];
+  const instant = Date.parse('2025-12-03T10:05:00Z');
+  const options = { filename: restored, trainers: [trainer], config: { chatId: 7, coordinatorId: 7 },
+    now: new Date(instant), clock: () => instant,
+    api: { sheets: api, async send(text) { messages.push(text); },
+      async upload() { assert.fail('must not upload synthetic backup'); } } };
+  const status = message_id => run({ ...options, update: { message: {
+    message_id, chat: { id: 7, type: 'private' }, from: { id: 7 }, text: '/sync ٢٠٢٥-١٢',
+  } } });
+  await status(51);
+  assert.match(messages[0], /آخر كتابة بلا تأكيد محفوظ[^\n]+لا يوجد نجاح مؤكّد بعد/u);
+  assert.deepEqual([calls.reads, calls.batches.length], [1, 1], '/sync reads local state only');
+
+  await run(options);
+  await run(options);
+  await status(52);
+  assert.match(messages[1], /آخر نجاح مؤكّد: 2025-12-03 12:05/u);
+  assert.doesNotMatch(messages[1], /بلا تأكيد محفوظ/u);
+  assert.deepEqual([calls.reads, calls.batches.length], [2, 1], 'a single re-read recovers without rewriting');
+  assert.deepEqual(score[3].userEnteredValue, { numberValue: 0.8 });
+  assert.deepEqual(score[5], manual);
+  assert.equal(sheetSyncStatus(db, spreadsheetId).pendingWrite, true, 'restoring does not change the source');
+  assert.deepEqual(readFileSync(backup), backupBytes, 'validation and recovery do not modify the backup');
 });
 
 test('a pending first Sheets write is not treated as an untouched workbook', t => {
