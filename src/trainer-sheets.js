@@ -1,16 +1,17 @@
 'use strict';
 
 const { createHash } = require('node:crypto');
-const { RecordDateError, RecordLinkError, kpiRow, sheetRecordsByMonth, sheetText, sheetWeek } = require('./trainer-sheet-data');
+const { RecordDateError, RecordLinkError, kpiLabels, kpiRow, sheetRecordsByMonth, sheetText, sheetWeek } = require('./trainer-sheet-data');
 const { transaction } = require('./db');
 const { ProviderRequestError, MissingSheetsConfirmationError, UnverifiedSpreadsheetError } = require('./provider-errors');
 const { readThrottle, nextThrottle } = require('./provider-throttle');
 const { confirmedAtMillis } = require('./sql-timestamps');
 
 class TemplateError extends Error {
-  constructor(message, code, week = null, cell = null, otherCell = null) {
+  constructor(message, code, week = null, cell = null, otherCell = null, missingCriteria = null) {
     super(message);
-    this.issue = { code, week, cell, ...(otherCell == null ? {} : { otherCell }) };
+    this.issue = { code, week, cell, ...(otherCell == null ? {} : { otherCell }),
+      ...(missingCriteria == null ? {} : { missingCriteria }) };
   }
 }
 
@@ -229,8 +230,10 @@ function writeEvaluations(requests, protectedScores, sheet, week, { plans, evalu
     }
     writeCell(requests, sheet.properties.sheetId, index, 5, cells[5], key, evaluation?.notes || null);
   }
-  if (criteria.size !== 9) {
-    throw new TemplateError(`KPI week ${week}: expected nine criteria in column A, found ${criteria.size}`, 'criteria_count', week);
+  if (criteria.size !== kpiLabels.length) {
+    const missing = kpiLabels.map((_, index) => index).filter(index => !criteria.has(index));
+    throw new TemplateError(`KPI week ${week}: expected nine criteria in column A, found ${criteria.size}`,
+      'criteria_count', week, null, null, missing);
   }
 }
 

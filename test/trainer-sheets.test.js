@@ -604,10 +604,12 @@ test('near-match KPI row labels are not treated as the official criteria', async
   assert.deepEqual(written, ['fake-february']);
   assert.deepEqual(january.workbook, before);
   assert.equal(sheetSyncStatus(db, 'fake-january', now.getTime()).issue?.code, 'criteria_count');
+  assert.deepEqual(sheetSyncStatus(db, 'fake-january', now.getTime()).issue?.missingCriteria, [2]);
   const reported = [];
   await sendSyncReport(db, [trainer], { chat: { id: 7 }, message_id: 9 }, { month: '2026-01' },
     async text => { reported.push(text); }, () => now.getTime());
   assert.match(reported[0], /تحقّق من وجود المعايير التسعة في العمود A/u);
+  assert.match(reported[0], /الأسبوع 1[^]*المعايير الناقصة: «جودة الشرح»/u);
   assert.doesNotMatch(reported[0], /ملاحظات عامة|٨٠٪/u);
 
   janRow[0].userEnteredValue.stringValue = 'جودة الشرح، بما فيها الصوت والفيديو وأسلوب التدريب وتوصيل المعلومة';
@@ -618,6 +620,27 @@ test('near-match KPI row labels are not treated as the official criteria', async
   assert.deepEqual(changed[3].userEnteredValue, { numberValue: 0.8 });
   assert.deepEqual(changed[4], formula);
   assert.equal(sheetSyncStatus(db, 'fake-january', now.getTime()).issue, undefined);
+});
+
+test('sync shows only known missing criteria and keeps older diagnostics readable', async t => {
+  const db = openDb();
+  t.after(() => db.close());
+  const trainer = { id: 'a', name: 'أحمد', google_sheets: { '2026-01': 'fake-january' } };
+  const now = Date.parse('2026-01-15T12:00:00Z');
+  const seen = [];
+  const update = issue => db.prepare("INSERT OR REPLACE INTO settings(key,value) VALUES('google_sheets_status:fake-january',?)")
+    .run(JSON.stringify({ issue }));
+  const report = message_id => sendSyncReport(db, [trainer], { chat: { id: 7 }, message_id },
+    { month: '2026-01' }, async text => { seen.push(text); }, () => now);
+  update({ code: 'criteria_count', week: 1, missingCriteria: ['synthetic private label', -1, 99, '1', 2, 2, 3, 4, 5] });
+  await report(1);
+  assert.match(seen[0], /المعايير الناقصة: «جودة الشرح»، «جودة التلاخيص»، «خطة الأسبوع من خطة النشر» و1 أخرى/u);
+  assert.doesNotMatch(seen[0], /synthetic private label|التعديل على ملاحظات الفيديو/u);
+
+  update({ code: 'criteria_count', week: 2 });
+  await report(2);
+  assert.match(seen[1], /تحقّق من وجود المعايير التسعة في العمود A، تبويب «الأسبوع 2»/u);
+  assert.doesNotMatch(seen[1], /المعايير الناقصة/u);
 });
 
 test('an unreadable KPI timestamp blocks only its explicitly named workbook', async t => {

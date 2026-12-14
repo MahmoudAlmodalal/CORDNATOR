@@ -30,11 +30,12 @@ function sheetWeek(text) {
   return weekNumber(sheetText(text).match(weekPattern)?.[1]);
 }
 
-const kpiCriteria = [
+const kpiLabels = [
   'الالتزام بالخطة ومواعيد تسليم المحاضرات', 'التعديل على ملاحظات الفيديو', 'جودة الشرح',
   'جودة التلاخيص', 'خطة الأسبوع من خطة النشر', 'متابعة الأفكار الإبداعية',
   'مشرف الإنتاجية', 'مشرف ضبط الجودة', 'مشرف التسويق الأكاديمي والنمو',
-].map(sheetText);
+];
+const kpiCriteria = kpiLabels.map(sheetText);
 const supervisorPrefix = 'الالتزام بالتوجيهات والسلوك المهني مع ';
 const criterionNames = new Map(kpiCriteria.map((name, index) => [name, index]));
 // Accept the template's full labels as well as the short names used in chat.
@@ -191,4 +192,4 @@ function sheetRecordsByMonth(db, trainerId, months, now) {
   return byMonth;
 }
 
-module.exports = { RecordDateError, RecordLinkError, kpiEntry, inspectKpi, kpiRow, sheetRecordsByMonth, sheetText, sheetWeek };
+module.exports = { RecordDateError, RecordLinkError, kpiEntry, inspectKpi, kpiLabels, kpiRow, sheetRecordsByMonth, sheetText, sheetWeek };

@@ -13,7 +13,7 @@ const { parseTrainerScope, trainersMatchingAlias } = require('./trainers');
 const { awaitingIntake } = require('./archive');
 const { awaitingReview } = require('./replies');
 const { awaitingCorrection } = require('./corrections');
-const { kpiEntry } = require('./trainer-sheet-data');
+const { kpiEntry, kpiLabels } = require('./trainer-sheet-data');
 
 function parseSyncRequest(message) {
   if (!Number.isSafeInteger(message?.message_id) || message.forward_origin || typeof message.text !== 'string') return null;
@@ -38,7 +38,13 @@ function describeIssue(issue) {
   switch (issue.code) {
     case 'missing_formula': return `صيغة مفقودة${cell}${week}`;
     case 'duplicate_criterion': return `معيار مكرّر${cell}${week}`;
-    case 'criteria_count': return `تحقّق من وجود المعايير التسعة في العمود A${week}`;
+    case 'criteria_count': {
+      const ids = Array.isArray(issue.missingCriteria) ? issue.missingCriteria.slice(0, kpiLabels.length) : [];
+      const labels = [...new Set(ids.filter(Number.isInteger).map(id => kpiLabels[id]).filter(Boolean))];
+      const missing = labels.slice(0, 3).map(label => `«${label}»`).join('، ');
+      const more = labels.length > 3 ? ` و${labels.length - 3} أخرى` : '';
+      return `تحقّق من وجود المعايير التسعة في العمود A${week}${missing ? `؛ المعايير الناقصة: ${missing}${more}` : ''}`;
+    }
     case 'duplicate_sheet_tab': return `أكثر من تبويب يطابق ${week ? `«الأسبوع ${issue.week}»` : 'خطة المهام'}؛ أعد تسمية التبويب الزائد إن كان نسخة أرشيفية`;
     case 'kpi_period': return `راجع اسم تبويب التقييم والفترة في B5 بصيغة «الشهر - السنة»${week}`;
     case 'plan_header': return 'راجع اسم تبويب الخطة واسم المدرب في B2';
