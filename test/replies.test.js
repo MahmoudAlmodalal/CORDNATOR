@@ -410,6 +410,20 @@ test('joined conditional statements and delivery promises are follow-ups, not re
   assert.equal(replyOutcome('رفعت التقرير ورح أرفع العرض بكرا'), 'done');
 });
 
+test('emphasis within a leading condition does not affirm delivery', () => {
+  for (const text of [
+    'إذا فعلاً رفعت التقرير بخبرك', 'لو كنت فعلاً رفعت التقرير بخبرك',
+    'وإذا فعلًا بعثته بخبرك', 'في حال كنت قد فعلا بعثته خبرني',
+    'لو فعلا قد تم إرسال التقرير خبرني',
+  ]) {
+    assert.equal(classify(text), 'reply', text);
+    assert.equal(replyOutcome(text), 'followup', text);
+  }
+  assert.equal(classify('إذا فعلاً بدك نسخة ثانية بخبرك'), 'unknown');
+  assert.equal(replyOutcome('فعلاً رفعت التقرير'), 'done');
+  assert.equal(replyOutcome('رفعت التقرير، إذا فعلاً بدك نسخة ثانية بخبرك'), 'done');
+});
+
 test('joined uncertainty and uploads still in progress are follow-up replies', () => {
   for (const text of [
     'ويمكن رفعت التقرير', 'وكنت مفكّر إنّي رفعت التقرير',

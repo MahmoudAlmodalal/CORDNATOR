@@ -18,9 +18,9 @@ const leadingConjunction = String.raw`(?:[وف]\s*)?`;
 // still affirms the first delivery; «وما رفعت التقرير» does not.
 const negativeDeliveryLead = new RegExp(String.raw`^(?:(?:تمام|حاضر)(?:\s*[،,:]\s*|\s+))?${leadingConjunction}(?:ما\s+${deliveredVerb}|(?:لم|لن)\s+[اأإآ](?:رسل|بع[تث]|رفع|سلم|نجز)${deliveryObject})(?=$|[^\p{L}\p{M}\p{N}_])`, 'u');
 const startsWithNegatedDelivery = normalized => negativeDeliveryLead.test(normalized);
-// Skip the subject and auxiliary in phrases such as «لو أنت كنت قد بعثت».
+// Skip the subject, auxiliary and emphasis in phrases such as «لو كنت فعلاً قد بعثت».
 // The completion still has to start immediately after this conditional lead.
-const conditionalLead = new RegExp(String.raw`^(?:(?:تمام|حاضر)(?:\s*[،,:]\s*|\s+))?${leadingConjunction}(?:[اإ]ذا|لو|في حال)\s+(?:(?:[أإا]نا|[أإا]نت|[أإا]حنا)\s+)?(?:(?:كنت|كان|كانت|كنا)\s+)?(?:قد\s+)?`, 'u');
+const conditionalLead = new RegExp(String.raw`^(?:(?:تمام|حاضر)(?:\s*[،,:]\s*|\s+))?${leadingConjunction}(?:[اإ]ذا|لو|في حال)\s+(?:(?:[أإا]نا|[أإا]نت|[أإا]حنا)\s+)?(?:(?:كنت|كان|كانت|كنا)\s+)?(?:(?:قد(?:\s+فعلا)?|فعلا(?:\s+قد)?)\s+)?`, 'u');
 const uncertainPhrases = String.raw`يمكن|ممكن|غالبا|على ال[أا]غلب|بظن|[أا]ظن|بعتقد|[أا]عتقد|كنت\s+(?:مفكر|فاكر|معتقد|حاسب)ة?|حسبت|فكرت|ظنيت|ظننت`;
 const uncertainLead = new RegExp(String.raw`^(?:(?:تمام|حاضر)(?:\s*[،,:]\s*|\s+))?${leadingConjunction}(?:[أا]نا\s+)?(?:${uncertainPhrases})(?:\s*[:،,]\s*|\s+)(?:(?:[أإا]ن(?:ني|ي|ك|ه|ها)?|[تي]كون)\s+)*(?:قد\s+)?`, 'u');
 

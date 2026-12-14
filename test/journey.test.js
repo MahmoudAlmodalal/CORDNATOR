@@ -430,6 +430,34 @@ test('joined conditions and promises enter review without closing a task or stop
   assert.deepEqual(current(), { status: 'done', due_at: due, last_reply_id: 4 });
 });
 
+test('confirming an emphasized condition leaves the reminder active until actual delivery', async t => {
+  const { db, forward, press } = fixture(t, new Date('2026-12-14T12:00:00Z'));
+  await forward(1, 'ارفع تقرير الحضور يوم ٢٠٢٦-١٢-١٥ الساعة ١٦', 42);
+  const due = '2026-12-15T14:00:00.000Z';
+  const task = () => ({ ...db.prepare('SELECT status,due_at,last_reply_id FROM tasks WHERE id=1').get() });
+  const readReply = id => ({ ...db.prepare('SELECT type,review,outcome,candidate_id,original_text FROM messages WHERE id=?').get(id) });
+
+  const conditional = 'لو كنت فعلاً رفعت تقرير الحضور بخبرك';
+  await forward(2, conditional, 42);
+  assert.deepEqual(readReply(2), { type: 'reply', review: 'pending', outcome: 'followup', candidate_id: 1, original_text: conditional });
+  assert.deepEqual(task(), { status: 'waiting', due_at: due, last_reply_id: null });
+  await press(1001, 'تأكيد الربط');
+  assert.equal(readReply(2).review, 'confirmed');
+  assert.deepEqual(task(), { status: 'following', due_at: due, last_reply_id: 2 });
+
+  const reminders = [];
+  await sendReminders(db, new Date(due), async (text, replyTo) => reminders.push({ text, replyTo }));
+  assert.equal(reminders.length, 1);
+  assert.equal(reminders[0].replyTo, 1000);
+  assert.match(reminders[0].text, /تقرير الحضور/u);
+
+  await forward(3, 'رفعت تقرير الحضور، إذا فعلاً بدك نسخة ثانية بخبرك', 42);
+  assert.equal(readReply(3).outcome, 'done');
+  assert.equal(task().status, 'following');
+  await press(1002, 'تأكيد الربط');
+  assert.deepEqual(task(), { status: 'done', due_at: due, last_reply_id: 3 });
+});
+
 test('a leading negative delivery reply is offered for confirmation and keeps the reminder active', async t => {
   const { db, forward, press } = fixture(t, new Date('2026-12-14T12:00:00Z'));
   await forward(1, 'ارفع تقرير الحضور يوم ٢٠٢٦-١٢-١٥ الساعة ١٦', 42);
