@@ -152,6 +152,28 @@ test('Arabic delivery with an attached object pronoun still needs an affirmative
   assert.equal(classify('ابعتلي التقرير'), 'request');
 });
 
+test('upload or delivery in progress is a follow-up, not a completed delivery', t => {
+  const { db, incoming } = fixture(t);
+  const progress = ['جارٍ إرسال التقرير', 'جاري رفع التقرير', 'قيد الإرسال', 'عم برفعه',
+    'حاضر، أنا عم أبعته', 'جاري إرسال التقرير النهائي؛ رفعت النسخة الأولية'];
+  for (const [i, text] of progress.entries()) {
+    assert.equal(classify(text), 'reply', text);
+    const reply = prepareReply(db, incoming(i + 2, text));
+    assert.equal(reply.candidate_id, 1, text);
+    assert.equal(reply.outcome, 'followup', text);
+    assert.equal(confirmReply(db, reply.id, 1).outcome, 'followup', text);
+    assert.equal(candidates(db, 'a')[0].status, 'following', text);
+  }
+  assert.equal(classify('جاري العمل على جدول جديد'), 'unknown');
+  assert.equal(classify('عم براجع الجدول'), 'unknown');
+  assert.equal(classify('ممكن ترفع التقرير؟'), 'request');
+  const done = prepareReply(db, incoming(8, 'رفعت التقرير، وجاري رفع الفيديو'));
+  assert.equal(done.outcome, 'done');
+  assert.equal(candidates(db, 'a')[0].status, 'following');
+  confirmReply(db, done.id, 1);
+  assert.equal(candidates(db, 'a')[0].status, 'done');
+});
+
 test('a reply forwarded later does not replace a more recent original reply', t => {
   const { db, incoming } = fixture(t);
   const task = () => candidates(db, 'a')[0];

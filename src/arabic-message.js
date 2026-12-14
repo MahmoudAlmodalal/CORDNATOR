@@ -20,6 +20,8 @@ const uncertainLead = new RegExp(String.raw`^(?:(?:تمام|حاضر)(?:\s*[،,:
 
 const plannedDelivery = /^(?:(?:تمام|حاضر|[إا]ن شاء الله)(?:\s*[،,:]\s*|\s+))?(?:[أا]نا\s+)?(?:(?:رح|راح|سوف)\s+|س)[أا](?:رسل|بع[تث]|رفع|سلم|نجز)(?:ها?|هم|لكم?)?(?=$|[^\p{L}])/u;
 const startsWithPlannedDelivery = normalized => plannedDelivery.test(normalized.replace(politeRequest, ''));
+const inProgressDelivery = /^(?:(?:تمام|حاضر)(?:\s*[،,:]\s*|\s+))?(?:(?:جاري?|قيد)\s+(?:ال)?(?:[اأإآ]رسال|تسليم|رفع)|(?:[أا]نا\s+)?عم\s+(?:[أا]|ب[أا]?)(?:رسل|بع[تث]|رفع|سلم)(?:ها?|هم|هن|لكم?)?)(?=$|[^\p{L}])/u;
+const startsWithInProgressDelivery = normalized => inProgressDelivery.test(normalized.replace(politeRequest, ''));
 
 // This is independent of punctuation so classification and reply outcome agree.
 const startsWithQuestion = normalized => questionLead.test(normalized.replace(politeRequest, ''));
@@ -34,4 +36,5 @@ const startsWithConditionalCompletion = normalized => completionAfterLead(normal
 const startsWithUncertainCompletion = normalized => completionAfterLead(normalized, uncertainLead);
 
 module.exports = { analysisText, politeRequest, startsWithQuestion, completionReport,
-  startsWithConditionalCompletion, startsWithUncertainCompletion, startsWithPlannedDelivery, startsWithDeliveryReply };
+  startsWithConditionalCompletion, startsWithUncertainCompletion, startsWithPlannedDelivery,
+  startsWithInProgressDelivery, startsWithDeliveryReply };

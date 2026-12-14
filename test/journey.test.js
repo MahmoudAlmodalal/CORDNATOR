@@ -433,6 +433,28 @@ test('confirmed partial deliveries leave the task open and its reminder active',
   assert.deepEqual({ ...task() }, { status: 'done', due_at: due });
 });
 
+test('a linked upload in progress still receives a reminder until delivery is confirmed', async t => {
+  const { db, cards, forward, press } = fixture(t);
+  await forward(1, 'ارفع تقرير الحضور يوم ٢٠٢٦-١٢-١٥ الساعة ١٦', 42);
+  const task = () => db.prepare('SELECT status,due_at FROM tasks WHERE id=1').get();
+  const deadline = task().due_at;
+  await forward(2, 'جاري رفع التقرير النهائي؛ رفعت النسخة الأولية', 42);
+  assert.equal(db.prepare('SELECT type FROM messages WHERE id=2').get().type, 'reply');
+  assert.match(cards.get(1001).text, /بانتظار التأكيد/u);
+  await press(1001, 'تأكيد الربط');
+  assert.deepEqual({ ...task() }, { status: 'following', due_at: deadline });
+  const reminders = [];
+  await sendReminders(db, new Date(deadline), async (text, replyTo) => reminders.push({ text, replyTo }));
+  assert.equal(reminders.length, 1);
+  assert.equal(reminders[0].replyTo, 1000);
+  assert.match(reminders[0].text, /تقرير الحضور/u);
+
+  await forward(3, 'رفعت التقرير النهائي', 42);
+  assert.equal(task().status, 'following');
+  await press(1002, 'تأكيد الربط');
+  assert.deepEqual({ ...task() }, { status: 'done', due_at: deadline });
+});
+
 test('a competing corrected date stays unscheduled until the coordinator picks day and time', async t => {
   const { db, forward, press, update, chat } = fixture(t);
   await forward(1, 'أرسل التقرير يوم ٢٠٢٦-١٢-١٥ الساعة ١٦، تصحيح الموعد ٣/٢/٢٠٢٧ الساعة ١٧', 42);
