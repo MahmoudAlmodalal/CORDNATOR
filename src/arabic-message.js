@@ -22,14 +22,14 @@ const startsWithNegatedDelivery = normalized => negativeDeliveryLead.test(normal
 // The completion still has to start immediately after this conditional lead.
 const conditionalLead = new RegExp(String.raw`^(?:(?:تمام|حاضر)(?:\s*[،,:]\s*|\s+))?${leadingConjunction}(?:[اإ]ذا|لو|في حال)\s+(?:(?:[أإا]نا|[أإا]نت|[أإا]حنا)\s+)?(?:(?:كنت|كان|كانت|كنا)\s+)?(?:قد\s+)?`, 'u');
 const uncertainPhrases = String.raw`يمكن|ممكن|غالبا|على ال[أا]غلب|بظن|[أا]ظن|بعتقد|[أا]عتقد|كنت\s+(?:مفكر|فاكر|معتقد|حاسب)ة?|حسبت|فكرت|ظنيت|ظننت`;
-const uncertainLead = new RegExp(String.raw`^(?:(?:تمام|حاضر)(?:\s*[،,:]\s*|\s+))?(?:[أا]نا\s+)?(?:${uncertainPhrases})(?:\s*[:،,]\s*|\s+)(?:(?:[أإا]ن(?:ني|ي|ك|ه|ها)?|[تي]كون)\s+)*(?:قد\s+)?`, 'u');
+const uncertainLead = new RegExp(String.raw`^(?:(?:تمام|حاضر)(?:\s*[،,:]\s*|\s+))?${leadingConjunction}(?:[أا]نا\s+)?(?:${uncertainPhrases})(?:\s*[:،,]\s*|\s+)(?:(?:[أإا]ن(?:ني|ي|ك|ه|ها)?|[تي]كون)\s+)*(?:قد\s+)?`, 'u');
 
 const plannedDelivery = new RegExp(String.raw`^(?:(?:تمام|حاضر|[إا]ن شاء الله)(?:\s*[،,:]\s*|\s+))?${leadingConjunction}(?:[أا]نا\s+)?(?:(?:رح|راح|سوف)\s+|س)[أا](?:رسل|بع[تث]|رفع|سلم|نجز)(?:ها?|هم|لكم?)?(?=$|[^\p{L}])`, 'u');
 const startsWithPlannedDelivery = normalized => plannedDelivery.test(normalized.replace(politeRequest, ''));
 const deliveryNoun = String.raw`(?:[اأإآ]رسال|تسليم|رفع)`;
 // A delivery noun can take a definite article or an attached pronoun, not both.
 const inProgressNoun = String.raw`(?:جاري?|قيد)\s+(?:ال${deliveryNoun}|${deliveryNoun}(?:ها?|هما?|هن)?)`;
-const inProgressDelivery = new RegExp(String.raw`^(?:(?:تمام|حاضر)(?:\s*[،,:]\s*|\s+))?(?:${inProgressNoun}|(?:[أا]نا\s+)?عم\s+(?:[أا]|ب[أا]?)(?:رسل|بع[تث]|رفع|سلم)(?:ها?|هم|هن|لكم?)?)(?=$|[^\p{L}])`, 'u');
+const inProgressDelivery = new RegExp(String.raw`^(?:(?:تمام|حاضر)(?:\s*[،,:]\s*|\s+))?${leadingConjunction}(?:${inProgressNoun}|(?:[أا]نا\s+)?عم\s+(?:[أا]|ب[أا]?)(?:رسل|بع[تث]|رفع|سلم)(?:ها?|هم|هن|لكم?)?)(?=$|[^\p{L}])`, 'u');
 const startsWithInProgressDelivery = normalized => inProgressDelivery.test(normalized.replace(politeRequest, ''));
 
 // This is independent of punctuation so classification and reply outcome agree.

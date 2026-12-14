@@ -410,6 +410,23 @@ test('joined conditional statements and delivery promises are follow-ups, not re
   assert.equal(replyOutcome('رفعت التقرير ورح أرفع العرض بكرا'), 'done');
 });
 
+test('joined uncertainty and uploads still in progress are follow-up replies', () => {
+  for (const text of [
+    'ويمكن رفعت التقرير', 'وكنت مفكّر إنّي رفعت التقرير',
+    'تمام، وفكّرت إني بعثته', 'فبعتقد تم إرسال التقرير',
+    'وجاري رفع التقرير', 'وقيد إرساله', 'حاضر، وعم برفعه',
+    'وجاري رفع النسخة النهائية؛ رفعت المسودة',
+  ]) {
+    assert.equal(classify(text), 'reply', text);
+    assert.equal(replyOutcome(text), 'followup', text);
+  }
+  assert.equal(classify('وجاري العمل على التقرير'), 'unknown');
+  assert.equal(classify('ويمكن بكرا'), 'unknown');
+  assert.equal(classify('ممكن ترفع التقرير؟'), 'request');
+  assert.equal(replyOutcome('رفعت التقرير ويمكن أبعت الفيديو بكرا'), 'done');
+  assert.equal(replyOutcome('رفعت التقرير وجاري رفع العرض'), 'done');
+});
+
 test('a reply forwarded later does not replace a more recent original reply', t => {
   const { db, incoming } = fixture(t);
   const task = () => candidates(db, 'a')[0];

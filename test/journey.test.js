@@ -494,14 +494,16 @@ test('confirmed partial deliveries leave the task open and its reminder active',
   assert.deepEqual({ ...task() }, { status: 'done', due_at: due });
 });
 
-test('a linked upload in progress still receives a reminder until delivery is confirmed', async t => {
+test('uncertainty and an upload still in progress keep the reminder until delivery is confirmed', async t => {
   const { db, cards, forward, press } = fixture(t);
   await forward(1, 'ارفع تقرير الحضور يوم ٢٠٢٦-١٢-١٥ الساعة ١٦', 42);
   const task = () => db.prepare('SELECT status,due_at FROM tasks WHERE id=1').get();
   const deadline = task().due_at;
-  for (const [id, text] of [[2, 'جاري رفع التقرير النهائي؛ رفعت النسخة الأولية'],
-    [3, 'رفعت مسودة تقرير الحضور، والنسخة النهائية من تقرير الحضور جاري رفعها'],
-    [4, 'جاري رفعها']]) {
+  const progress = ['جاري رفع التقرير النهائي؛ رفعت النسخة الأولية',
+    'رفعت مسودة تقرير الحضور، والنسخة النهائية من تقرير الحضور جاري رفعها', 'جاري رفعها',
+    'وكنت مفكّر إنّي رفعت تقرير الحضور', 'وجاري رفع النسخة النهائية؛ رفعت المسودة'];
+  for (const [index, text] of progress.entries()) {
+    const id = index + 2;
     await forward(id, text, 42);
     assert.deepEqual({ ...db.prepare('SELECT type,outcome,original_text FROM messages WHERE id=?').get(id) },
       { type: 'reply', outcome: 'followup', original_text: text });
@@ -516,9 +518,10 @@ test('a linked upload in progress still receives a reminder until delivery is co
   assert.equal(reminders[0].replyTo, 1000);
   assert.match(reminders[0].text, /تقرير الحضور/u);
 
-  await forward(5, 'رفعت التقرير النهائي', 42);
+  const finalId = progress.length + 2;
+  await forward(finalId, 'رفعت التقرير النهائي', 42);
   assert.equal(task().status, 'following');
-  await press(1004, 'تأكيد الربط');
+  await press(999 + finalId, 'تأكيد الربط');
   assert.deepEqual({ ...task() }, { status: 'done', due_at: deadline });
 });
 
