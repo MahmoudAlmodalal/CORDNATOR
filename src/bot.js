@@ -12,6 +12,8 @@ const { sqlCalendarInstant, sqlDeadline, instantMillis } = require('./sql-timest
 
 const byId = (db, id) => db.prepare(`SELECT *, ${sqlCalendarInstant('original_at')} AS original_instant
   FROM messages WHERE id=?`).get(id);
+const dueState = (db, id) => db.prepare(`SELECT ${sqlDeadline('due_at')} AS due_instant,due_draft
+  FROM tasks WHERE id=?`).get(id);
 
 function readCardView(raw) {
   // An unreadable menu/page can be reset. The task and edit drafts are
@@ -45,6 +47,12 @@ function saveDue(db, taskId, result) {
       last_reminder_for=CASE WHEN due_cleared=1 THEN NULL ELSE last_reminder_for END
       WHERE id=?`).run(result.dueAt, taskId);
   }
+}
+
+function saveDueEdit(db, taskId, previousInstant, result) {
+  saveDue(db, taskId, result);
+  // An offset spelling and its UTC spelling are the same exported deadline.
+  if (result.dueAt && Date.parse(result.dueAt) !== instantMillis(previousInstant)) markDirty(db);
 }
 
 function resolve(db, m) {
@@ -121,7 +129,7 @@ function act(db, m, action, value, now) {
       break;
     case 'startDue':
       if (canEditDue) {
-        const task = db.prepare(`SELECT ${sqlDeadline('due_at')} AS due_instant,due_draft FROM tasks WHERE id=?`).get(m.id);
+        const task = dueState(db, m.id);
         if (task && !readDueDraft(task.due_draft)) {
           const anchor = task.due_instant == null ? now.toISOString() : new Date(instantMillis(task.due_instant)).toISOString();
           saveDue(db, m.id, startDue(anchor));
@@ -148,12 +156,11 @@ function act(db, m, action, value, now) {
       return {};
     case 'changeDueDay':
     case 'due': {
-      const task = canEditDue ? db.prepare('SELECT due_at,due_draft FROM tasks WHERE id=?').get(m.id) : null;
+      const task = canEditDue ? dueState(db, m.id) : null;
       const dueDraft = readDueDraft(task?.due_draft);
       if (dueDraft) {
         const result = action === 'changeDueDay' ? changeDueDay(dueDraft) : clarifyDue(dueDraft, value);
-        saveDue(db, m.id, result);
-        if (result.dueAt && result.dueAt !== task.due_at) markDirty(db);
+        saveDueEdit(db, m.id, task.due_instant, result);
       }
       return {};
     }
@@ -242,13 +249,12 @@ function route(db, update, config, now) {
     if (!seen.changes) return;
     if (!hashtag) {
       if (m.draft != null) return;
-      const task = db.prepare('SELECT due_at,due_draft FROM tasks WHERE id=?').get(m.id);
+      const task = dueState(db, m.id);
       const dueDraft = readDueDraft(task?.due_draft);
       if (!dueDraft) return;
       const due = enterDueDate(dueDraft, message.text) ?? enterDueTime(dueDraft, message.text);
       if (!due) return;
-      saveDue(db, m.id, due);
-      if (due.dueAt && due.dueAt !== task.due_at) markDirty(db);
+      saveDueEdit(db, m.id, task.due_instant, due);
       return queueCard(db, m.id);
     }
     const matches = trainerChoices(db, message.text);
