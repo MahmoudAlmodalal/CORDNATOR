@@ -47,7 +47,7 @@ function initSchema(db) {
       task_id INTEGER PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,
       deadline TEXT NOT NULL
     );
-    CREATE TRIGGER IF NOT EXISTS clear_unconfirmed_reminder AFTER UPDATE OF due_at,status,last_reminder_for ON tasks
+    CREATE TRIGGER IF NOT EXISTS clear_unconfirmed_reminder_v2 AFTER UPDATE OF due_at,status,last_reminder_for ON tasks
     WHEN NEW.status NOT IN ('waiting','following')
       OR ${sqlDeadline('OLD.due_at')} IS NOT ${sqlDeadline('NEW.due_at')}
       OR (${sqlDeadline('NEW.last_reminder_for')} IS NOT NULL
@@ -55,6 +55,7 @@ function initSchema(db) {
     BEGIN
       DELETE FROM reminder_unconfirmed WHERE task_id=NEW.id;
     END;
+    DROP TRIGGER IF EXISTS clear_unconfirmed_reminder;
     CREATE TRIGGER IF NOT EXISTS delete_unconfirmed_reminder AFTER DELETE ON tasks
     BEGIN
       DELETE FROM reminder_unconfirmed WHERE task_id=OLD.id;
@@ -70,7 +71,8 @@ function initSchema(db) {
     CREATE INDEX IF NOT EXISTS corrections_by_trainer_received ON messages(trainer_id,(${received}) IS NULL,${received},id)
       WHERE ${awaitingCorrection('')};
     CREATE INDEX IF NOT EXISTS pending_cards ON messages(id) WHERE pending_view IS NOT NULL;
-    CREATE INDEX IF NOT EXISTS unsent_reminders_calendar ON tasks(${reminders.due},id)
+    -- Version expressions and partial predicates when SQL deadline rules change.
+    CREATE INDEX IF NOT EXISTS unsent_reminders_calendar_v2 ON tasks(${reminders.due},id)
       WHERE ${reminders.unsent};
     CREATE INDEX IF NOT EXISTS ${reminderReceiptIndex} ON tasks(id,trainer_id)
       WHERE ${unreadableReminderReceipt()};
@@ -79,8 +81,12 @@ function initSchema(db) {
     DROP INDEX IF EXISTS unsent_reminders_instant;
     DROP INDEX IF EXISTS unsent_reminders;
     CREATE INDEX IF NOT EXISTS tasks_by_trainer ON tasks(trainer_id);
-    CREATE INDEX IF NOT EXISTS open_tasks_by_deadline ON tasks(${sqlDeadline('due_at')},id)
+    CREATE INDEX IF NOT EXISTS open_tasks_by_deadline_v2 ON tasks(${sqlDeadline('due_at')},id)
       WHERE status IN ('waiting', 'following');
+    DROP INDEX IF EXISTS unsent_reminders_calendar;
+    DROP INDEX IF EXISTS reminder_receipts_by_id;
+    DROP INDEX IF EXISTS reminder_receipts_by_trainer;
+    DROP INDEX IF EXISTS open_tasks_by_deadline;
     CREATE INDEX IF NOT EXISTS trainer_recorded_notes ON messages(trainer_id,COALESCE(original_at,received_at),id)
       WHERE type='note' AND review='recorded';
     -- A newly queued export starts at generation 1. Receipts and issues

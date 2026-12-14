@@ -12,7 +12,8 @@ function sqlInstant(column, { validateDay = false } = {}) {
 }
 
 const sqlCalendarInstant = column => sqlInstant(column, { validateDay: true });
-const sqlDeadline = sqlCalendarInstant;
+// Match the coordinator calendar's nonzero year requirement for saved deadlines.
+const sqlDeadline = column => `CASE WHEN substr(${column}, 1, 5) <> '0000-' THEN ${sqlCalendarInstant(column)} END`;
 const instantMillis = seconds => seconds == null ? NaN : Math.round(seconds * 1000);
 
 function confirmedAtMillis(value, asOf) {

@@ -8,10 +8,60 @@ const { join } = require('node:path');
 const { openDb, initSchema } = require('../src/db');
 const { dueRemindersSql, dueReminderCountSql, unreadableReminderReceiptCountSql,
   unreadableReminderReceiptPageSql } = require('../src/reminder-query');
-const { sqlInstant } = require('../src/sql-timestamps');
+const { sqlInstant, sqlCalendarInstant } = require('../src/sql-timestamps');
 const { awaitingReview, excludedFromReview } = require('../src/replies');
 const { awaitingCorrection } = require('../src/corrections');
 const { parsePendingRequest, sendOpenTasks } = require('../src/summary');
+
+test('the deadline schema upgrade suppresses stored year-zero reminders and keeps valid ones', async t => {
+  const { sendReminders } = require('../src/reminders');
+  const { invalidDeadlineCount } = require('../src/summary');
+  const dir = mkdtempSync(join(tmpdir(), 'cordnator-deadline-schema-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = join(dir, 'tracker.sqlite');
+  const old = openDb(file);
+  try {
+    const oldDue = sqlCalendarInstant('due_at');
+    const oldLast = sqlCalendarInstant('last_reminder_for');
+    const oldOpen = "status IN ('waiting', 'following')";
+    const oldUnsent = `${oldOpen} AND ${oldLast} IS NOT ${oldDue}`;
+    const oldUnreadable = `${oldUnsent} AND ${oldDue} IS NOT NULL AND last_reminder_for IS NOT NULL AND ${oldLast} IS NULL`;
+    // Replace the fresh schema objects with their prior definitions before opening again.
+    old.exec(`DROP INDEX IF EXISTS unsent_reminders_calendar_v2;
+      DROP INDEX IF EXISTS reminder_receipts_by_id_v2;
+      DROP INDEX IF EXISTS reminder_receipts_by_trainer_v2;
+      DROP INDEX IF EXISTS open_tasks_by_deadline_v2;
+      DROP TRIGGER IF EXISTS clear_unconfirmed_reminder_v2;
+      CREATE INDEX IF NOT EXISTS unsent_reminders_calendar ON tasks(${oldDue},id) WHERE ${oldUnsent};
+      CREATE INDEX IF NOT EXISTS reminder_receipts_by_id ON tasks(id,trainer_id) WHERE ${oldUnreadable};
+      CREATE INDEX IF NOT EXISTS reminder_receipts_by_trainer ON tasks(trainer_id,id) WHERE ${oldUnreadable};
+      CREATE INDEX IF NOT EXISTS open_tasks_by_deadline ON tasks(${oldDue},id) WHERE ${oldOpen};
+      CREATE TRIGGER IF NOT EXISTS clear_unconfirmed_reminder AFTER UPDATE OF due_at,status,last_reminder_for ON tasks
+      WHEN ${sqlCalendarInstant('OLD.due_at')} IS NOT ${sqlCalendarInstant('NEW.due_at')}
+      BEGIN DELETE FROM reminder_unconfirmed WHERE task_id=NEW.id; END;
+      INSERT INTO trainers(id,name) VALUES ('a','مدرّب تجريبي');
+      INSERT INTO tasks(id,trainer_id,title,due_at,last_reminder_for) VALUES
+        (1,'a','موعد تالف','0000-02-29T12:00:00Z',NULL),
+        (2,'a','تذكير صالح','2028-02-29T11:00:00Z',NULL),
+        (3,'a','إيصال قديم غير صالح','2028-03-01T10:00:00Z','0000-01-01T12:00:00Z');`);
+  } finally { old.close(); }
+
+  const db = openDb(file);
+  try {
+    initSchema(db);
+    const now = new Date('2028-02-29T11:00:00Z');
+    assert.equal(invalidDeadlineCount(db), 1);
+    assert.equal(db.prepare(unreadableReminderReceiptCountSql()).get().total, 1);
+    assert.equal(db.prepare(unreadableReminderReceiptCountSql(true)).get('a').total, 1);
+    assert.equal(db.prepare('SELECT due_at FROM tasks WHERE id=1').get().due_at, '0000-02-29T12:00:00Z');
+    const sent = [];
+    await sendReminders(db, now, async text => sent.push(text));
+    assert.equal(sent.length, 1);
+    assert.match(sent[0], /تذكير صالح/u);
+    assert.equal(db.prepare('SELECT last_reminder_for FROM tasks WHERE id=1').get().last_reminder_for, null);
+    assert.doesNotMatch(db.prepare("SELECT name FROM sqlite_schema WHERE name IN ('unsent_reminders_calendar','open_tasks_by_deadline','reminder_receipts_by_id','reminder_receipts_by_trainer','clear_unconfirmed_reminder')").all().map(row => row.name).join(' '), /reminder|deadline/u);
+  } finally { db.close(); }
+});
 
 test('upgrading an existing archive narrows minute checks to pending cards and unsent reminders', t => {
   const db = openDb();
@@ -19,7 +69,7 @@ test('upgrading an existing archive narrows minute checks to pending cards and u
   const due = '2026-12-12T12:00:00.000Z';
   db.exec(`
     DROP INDEX IF EXISTS pending_cards;
-    DROP INDEX IF EXISTS unsent_reminders_calendar;
+    DROP INDEX IF EXISTS unsent_reminders_calendar_v2;
     CREATE INDEX unsent_reminders ON tasks(due_at,id)
       WHERE status IN ('waiting', 'following') AND last_reminder_for IS NOT due_at;
     CREATE INDEX unsent_reminders_instant ON tasks(${sqlInstant('due_at')},id)
@@ -42,8 +92,8 @@ test('upgrading an existing archive narrows minute checks to pending cards and u
   const pending = 'SELECT id FROM messages WHERE pending_view IS NOT NULL ORDER BY id';
   const plan = (sql, ...args) => db.prepare('EXPLAIN QUERY PLAN ' + sql).all(...args).map(row => row.detail).join('\n');
   assert.match(plan(pending), /USING (?:COVERING )?INDEX pending_cards/u);
-  assert.match(plan(dueRemindersSql, cutoff), /USING (?:COVERING )?INDEX unsent_reminders_calendar \(<expr><\?\)/u);
-  assert.match(plan(dueReminderCountSql, cutoff), /USING (?:COVERING )?INDEX unsent_reminders_calendar \(<expr><\?\)/u);
+  assert.match(plan(dueRemindersSql, cutoff), /USING (?:COVERING )?INDEX unsent_reminders_calendar_v2 \(<expr><\?\)/u);
+  assert.match(plan(dueReminderCountSql, cutoff), /USING (?:COVERING )?INDEX unsent_reminders_calendar_v2 \(<expr><\?\)/u);
   assert.match(plan(`SELECT 1 FROM messages m WHERE ${awaitingReview()} AND m.candidate_id=? AND m.trainer_id=? LIMIT 1`, 1, 'a'),
     /USING (?:COVERING )?INDEX reply_review_candidates/u);
   assert.match(plan(`SELECT COUNT(*) FROM messages m WHERE ${excludedFromReview()} AND m.trainer_id=?`, 'a'),
@@ -85,8 +135,8 @@ test('an upgraded tracker counts and pages only unreadable reminder receipts, ev
   const old = openDb(original);
   try {
     old.exec(`
-      DROP INDEX reminder_receipts_by_id;
-      DROP INDEX reminder_receipts_by_trainer;
+      DROP INDEX reminder_receipts_by_id_v2;
+      DROP INDEX reminder_receipts_by_trainer_v2;
       INSERT INTO trainers(id,name) VALUES ('a','Synthetic trainer A'),('b','Synthetic trainer B');
       WITH RECURSIVE synthetic(id) AS (VALUES(1) UNION ALL SELECT id+1 FROM synthetic WHERE id<12000)
       INSERT INTO tasks(id,trainer_id,title,due_at,last_reminder_for)
@@ -111,10 +161,10 @@ test('an upgraded tracker counts and pages only unreadable reminder receipts, ev
     const trainerPage = unreadableReminderReceiptPageSql(true);
     const plan = (sql, ...args) => db.prepare('EXPLAIN QUERY PLAN ' + sql).all(...args).map(row => row.detail).join('\n');
     for (const [sql, expected, ...args] of [
-      [globalCount, /SCAN t USING INDEX reminder_receipts_by_id/u],
-      [trainerCount, /SEARCH t USING INDEX reminder_receipts_by_trainer \(trainer_id=\?\)/u, 'a'],
-      [globalPage, /SEARCH t USING INDEX reminder_receipts_by_id \(id>\?\)/u, 6001, 21],
-      [trainerPage, /SEARCH t USING INDEX reminder_receipts_by_trainer \(trainer_id=\? AND id>\?\)/u, 'a', 11992, 21],
+      [globalCount, /SCAN t USING INDEX reminder_receipts_by_id_v2/u],
+      [trainerCount, /SEARCH t USING INDEX reminder_receipts_by_trainer_v2 \(trainer_id=\?\)/u, 'a'],
+      [globalPage, /SEARCH t USING INDEX reminder_receipts_by_id_v2 \(id>\?\)/u, 6001, 21],
+      [trainerPage, /SEARCH t USING INDEX reminder_receipts_by_trainer_v2 \(trainer_id=\? AND id>\?\)/u, 'a', 11992, 21],
     ]) {
       const detail = plan(sql, ...args);
       assert.match(detail, expected);
@@ -137,7 +187,7 @@ test('date-filtered reports read only open tasks in the local calendar window af
   const db = openDb();
   t.after(() => db.close());
   db.exec(`
-    DROP INDEX IF EXISTS open_tasks_by_deadline;
+    DROP INDEX IF EXISTS open_tasks_by_deadline_v2;
     INSERT INTO trainers(id,name) VALUES ('a','مدرب تجريبي');
     WITH RECURSIVE other(id) AS (SELECT 1 UNION ALL SELECT id+1 FROM other WHERE id<5000)
     INSERT INTO tasks(id,trainer_id,title,due_at)
@@ -167,7 +217,7 @@ test('date-filtered reports read only open tasks in the local calendar window af
   const messages = [];
   await sendOpenTasks(observed, new Date('2026-10-24T21:10:00Z'), command,
     parsePendingRequest(command), text => { messages.push(text); });
-  assert.match(queryPlan, /SEARCH tasks USING INDEX open_tasks_by_deadline/u);
+  assert.match(queryPlan, /SEARCH tasks USING INDEX open_tasks_by_deadline_v2/u);
   assert.deepEqual(selected, [5001, 5002]);
   assert.match(messages[0], /أول الفترة[^\n]+#5001/u);
   assert.match(messages[0], /آخر الفترة[^\n]+#5002/u);
