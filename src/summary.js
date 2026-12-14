@@ -20,13 +20,18 @@ const openTask = "tasks.status IN ('waiting', 'following')";
 // A correction preview disables deadline choices until the coordinator resolves it.
 const unlockedDeadlineDraft = 'tasks.due_draft IS NOT NULL AND request.draft IS NULL';
 
-function actionableDeadlineCount(db) {
-  let count = 0;
-  for (const { due_draft: raw } of db.prepare(`SELECT tasks.due_draft FROM ${taskSources}
-    WHERE ${openTask} AND ${unlockedDeadlineDraft}`).all()) {
-    if (readDueDraft(raw)) count++;
+function deadlineDecisionStatus(db) {
+  let actionable = 0, unreadable = 0;
+  const recoveryCards = [];
+  for (const { id, due_draft: raw } of db.prepare(`SELECT tasks.id, tasks.due_draft FROM ${taskSources}
+    WHERE ${openTask} AND ${unlockedDeadlineDraft} ORDER BY tasks.id`).all()) {
+    if (readDueDraft(raw)) actionable++;
+    else {
+      unreadable++;
+      if (recoveryCards.length < 3) recoveryCards.push(id);
+    }
   }
-  return count;
+  return { actionable, unreadable, recoveryCards };
 }
 
 function summarySchedule(now) {
@@ -454,5 +459,5 @@ async function sendOpenTasks(db, now, message, request, send) {
   await deliverPages(progress, send, save);
 }
 
-module.exports = { sendSummary, dailySummaryProgress, summaryDeliveryStatus, actionableDeadlineCount,
+module.exports = { sendSummary, dailySummaryProgress, summaryDeliveryStatus, deadlineDecisionStatus,
   parsePendingRequest, sendOpenTasks };

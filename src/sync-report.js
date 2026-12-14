@@ -6,7 +6,7 @@ const { exportStatus } = require('./exports');
 const { sendCommandReply } = require('./command-reply');
 const { telegramRetryAt } = require('./telegram-delivery');
 const { dueReminderCount } = require('./reminders');
-const { summaryDeliveryStatus, actionableDeadlineCount } = require('./summary');
+const { summaryDeliveryStatus, deadlineDecisionStatus } = require('./summary');
 const { lastScheduledCheck, scheduledExecutionStart, scheduledResult } = require('./schedule-status');
 const { readDirectory } = require('./db');
 const { parseTrainerScope, trainersMatchingAlias } = require('./trainers');
@@ -163,13 +163,18 @@ function coordinatorQueueText(db) {
     (SELECT count(*) FROM messages m WHERE ${awaitingIntake()}) AS intake,
     (SELECT count(*) FROM messages m WHERE ${awaitingReview()}) AS review,
     (SELECT count(*) FROM messages m WHERE ${awaitingCorrection()}) AS correction`).get();
-  const deadlines = actionableDeadlineCount(db);
-  if (!intake && !review && !correction && !deadlines) return '';
+  const { actionable, unreadable, recoveryCards } = deadlineDecisionStatus(db);
+  if (!intake && !review && !correction && !actionable && !unreadable) return '';
   const lines = ['بانتظار قرار المنسّق'];
   if (intake) lines.push(`رسائل بانتظار الفرز: ${intake} · /pending فرز`);
   if (review) lines.push(`ردود بانتظار تأكيد الربط: ${review} · /pending مراجعة`);
   if (correction) lines.push(`مسودّات تصحيح معلّقة: ${correction} · /pending تصحيح`);
-  if (deadlines) lines.push(`مواعيد بانتظار الاختيار: ${deadlines} · /pending توضيح الموعد`);
+  if (actionable) lines.push(`مواعيد بانتظار الاختيار: ${actionable} · /pending توضيح الموعد`);
+  if (unreadable) {
+    lines.push(`مسودّات موعد غير قابلة للقراءة: ${unreadable} · ${recoveryCards.map(id => `/task ${id}`).join('، ')}`);
+    lines.push('افتح البطاقة واختر «إعادة اختيار الموعد». يبقى الموعد المحفوظ كما هو حتى تختار موعدًا بديلًا.');
+    if (unreadable > recoveryCards.length) lines.push('للمزيد من البطاقات التي تحتاج إلى مراجعة، استخدم /pending.');
+  }
   return lines.join('\n');
 }
 

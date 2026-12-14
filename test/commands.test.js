@@ -343,8 +343,51 @@ test('/sync counts first dates and replacements that /pending توضيح الم�
   assert.equal(inbox.length, 3, 'only the private coordinator can see the count');
   await request('/sync ٢٠٢٦-٠١', api, 64);
   assert.match(inbox[3], /مواعيد بانتظار الاختيار: 3 · \/pending توضيح الموعد/u);
-  assert.doesNotMatch(inbox[3], /موعد أول|موعد بديل|تكليف المدرب السابق|synthetic-corrupt|\/task [1-6]/u);
+  assert.match(inbox[3], /مسودّات موعد غير قابلة للقراءة: 1 · \/task 4/u);
+  assert.doesNotMatch(inbox[3], /موعد أول|موعد بديل|تكليف المدرب السابق|synthetic-corrupt|مسودة خاصة تالفة|\/task [12356]/u);
   assert.deepEqual(snapshot(), before);
+});
+
+test('/sync points to damaged deadline cards without changing saved deadlines or drafts', async t => {
+  const { request, options, filename } = fixture(t, db => {
+    db.exec("INSERT INTO trainers(id,name) VALUES ('a','اسم تجريبي خاص')");
+    const insert = db.prepare(`INSERT INTO tasks(id,trainer_id,title,due_at,due_draft,status,last_reminder_for)
+      VALUES (?,'a','عنوان تجريبي خاص','2026-01-15T10:00:00Z',?,?, '2026-01-15T10:00:00Z')`);
+    for (const id of [43, 44, 42, 41, 45, 46]) insert.run(id, '{synthetic-private-draft', id === 45 ? 'done' : 'following');
+    db.exec(`INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,task_id,draft,card_id) VALUES
+      (41,'fixture:41','أرسل التقرير','2026-01-15T09:00:00Z','a','request','recorded',41,NULL,101),
+      (46,'fixture:46','نص تجريبي خاص','2026-01-15T09:00:00Z','a','request','recorded',46,'{}',106)`);
+  });
+  const snapshot = () => {
+    const db = openDb(filename);
+    try { return db.prepare('SELECT id,due_at,due_draft,last_reminder_for FROM tasks ORDER BY id').all(); }
+    finally { db.close(); }
+  };
+  const before = snapshot(), sent = [], cards = [];
+  const api = { async send(text) { sent.push(text); }, async card(id, card) { cards.push(card); return id; }, async answer() {},
+    async upload() { assert.fail('viewing a damaged draft must not run exports'); } };
+  await request('/sync', api, 65);
+  assert.equal(cards.length, 0, 'status must not deliver a card automatically');
+  assert.match(sent[0], /مسودّات موعد غير قابلة للقراءة: 4 · \/task 41، \/task 42، \/task 43/u);
+  assert.match(sent[0], /للمزيد[^\n]+\/pending/u);
+  assert.match(sent[0], /مسودّات تصحيح معلّقة: 1/u);
+  assert.doesNotMatch(sent[0], /مواعيد بانتظار الاختيار|\/task 4[456]|synthetic-private-draft|تجريبي خاص/u);
+  await request('/task ٤١', api, 66);
+  assert.match(cards[0].text, /تعذّر قراءة مسودّة الموعد/u);
+  const restart = cards[0].reply_markup.inline_keyboard.flat().find(button => button.text === 'إعادة اختيار الموعد');
+  assert.ok(restart);
+  assert.deepEqual(snapshot(), before);
+
+  await run({ ...options, api, update: { callback_query: {
+    id: 'fixture-restart', data: restart.callback_data, from: { id: 7 }, message: { message_id: 101, chat: { id: 7, type: 'private' } },
+  } } });
+  await request('/sync', api, 67);
+  assert.match(sent.at(-1), /مواعيد بانتظار الاختيار: 1/u);
+  assert.match(sent.at(-1), /مسودّات موعد غير قابلة للقراءة: 3 · \/task 42، \/task 43، \/task 44/u);
+  const [restarted, ...untouched] = snapshot();
+  assert.deepEqual(untouched, before.slice(1));
+  assert.equal(restarted.due_at, before[0].due_at);
+  assert.equal(restarted.last_reminder_for, before[0].last_reminder_for);
 });
 
 test('a deadline choice becomes actionable again after cancelling a pending card correction', async t => {
