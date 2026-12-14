@@ -207,7 +207,10 @@ async function check(bundle, tooling) {
     const sentBeforeReport = sends.length;
     await webhook({ message_id: 27, text: '/pending بطاقات' });
     assert.equal(sends.length, sentBeforeReport + 1, 'viewing the queue must not resend cards');
-    assert.match(sends.at(-1).text, /رسالة #26 · لم تُرسل بعد · \/task 26/u);
+    // A server error is not proof that Telegram never created the card.
+    assert.match(sends.at(-1).text, /رسالة #26 · لم يتأكّد وصول البطاقة · \/task 26/u);
+    assert.match(sends.at(-1).text, /قد تكون البطاقة وصلت؛ راجع المحادثة/u);
+    assert.doesNotMatch(sends.at(-1).text, /رسالة #26 · لم تُرسل بعد/u);
     assert.doesNotMatch(sends.at(-1).text, /التقرير الخاص بقائمة التسليم/u);
     const recoverCard = { message_id: 28, text: '/card ٢٦' };
     await webhook(recoverCard);
