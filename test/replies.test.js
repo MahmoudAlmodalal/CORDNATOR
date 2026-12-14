@@ -428,6 +428,21 @@ test('a named outstanding amount disambiguates colloquial half from report text'
   ]) assert.equal(replyOutcome(text), 'done', text);
 });
 
+test('an explicit half of a report can leave an unnamed remainder without implying delivery', () => {
+  for (const text of [
+    'رفعت نصف التقرير ولسه باقي صفحتين',
+    'رفعت نصف تقرير الحضور وباقي منه جزء',
+  ]) {
+    assert.equal(classify(text), 'reply');
+    assert.equal(replyOutcome(text), 'followup', text);
+  }
+  for (const text of [
+    'رفعت نص التقرير ولسه باقي صفحتين',
+    'رفعت نصف التقرير وباقي صفحتين من العرض',
+    'رفعت نصف التقرير وباقي صفحتين، وبعدين رفعت التقرير كامل',
+  ]) assert.equal(replyOutcome(text), 'done', text);
+});
+
 test('a leading joined negative delivery is a reply, never proof of delivery', () => {
   for (const text of [
     'وما بعثته', 'فما رفعت التقرير', 'حاضر، وما سلّمتها', 'ولم أرفع التقرير',

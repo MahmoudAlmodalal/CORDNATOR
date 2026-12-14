@@ -138,10 +138,11 @@ function hasUntimedRemainder(delivery) {
     const name = /^من\s+(\S.*)$/u.exec(first.slice(portion[0].length))?.[1];
     return !!name && (remaining[1] == null || remaining[1] === name);
   }
-  // «نص» may mean the full text, not half. Here only an explicitly named
-  // remaining amount of the same item resolves that ambiguity.
+  // Explicit «نصف» is unambiguous with an unnamed remaining amount.
+  // «نص» can mean the full text, so it still needs an exact named match here.
   const half = halfOf.exec(first);
-  return half != null && remaining[1] === first.slice(half[0].length);
+  if (!half) return false;
+  return remaining[1] == null ? half[0].trimEnd() === 'نصف' : remaining[1] === first.slice(half[0].length);
 }
 
 function unfinishedDelivery(delivery) {
