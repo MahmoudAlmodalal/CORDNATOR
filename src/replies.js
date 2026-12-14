@@ -3,7 +3,8 @@
 const { sqlCalendarInstant, sqlDeadline } = require('./sql-timestamps');
 const { validCalendarDay } = require('./dates');
 const { analysisText, startsWithQuestion, completionReport, startsWithConditionalCompletion,
-  startsWithUncertainCompletion, startsWithPlannedDelivery, startsWithInProgressDelivery } = require('./arabic-message');
+  startsWithUncertainCompletion, startsWithPlannedDelivery, startsWithInProgressDelivery,
+  startsWithNegatedDelivery } = require('./arabic-message');
 
 function confirmedReplyOrder(alias) {
   const received = sqlCalendarInstant(`${alias}.received_at`);
@@ -138,7 +139,7 @@ function replyOutcome(text) {
   if (/(?:^|[^\p{L}])(?:ما|لم|لن|مش|مو|لا|لسه|لسا|لسى|لمّا|رفعتش)(?=$|[^\p{L}])/u.test(words)
       || startsWithQuestion(words) || startsWithConditionalCompletion(words)
       || startsWithUncertainCompletion(words) || startsWithPlannedDelivery(words)
-      || startsWithInProgressDelivery(words) || /[؟?]/u.test(words)) return 'followup';
+      || startsWithInProgressDelivery(words) || startsWithNegatedDelivery(words) || /[؟?]/u.test(words)) return 'followup';
   const completion = completionReport.exec(words);
   if (!completion) return 'followup';
   // Check the delivery clause, not a later comment about another file.

@@ -377,6 +377,23 @@ test('a linked denial of upload keeps only the same unfinished delivery open', (
   }
 });
 
+test('a leading joined negative delivery is a reply, never proof of delivery', () => {
+  for (const text of [
+    'وما بعثته', 'فما رفعت التقرير', 'حاضر، وما سلّمتها', 'ولم أرفع التقرير',
+    'تمام، ولم أرسل تقرير الحضور', 'ولن أرفع التقرير اليوم', 'ولم أرسلها',
+    'وما رفعت التقرير، بس رفعت الفيديو',
+  ]) {
+    assert.equal(classify(text), 'reply', text);
+    assert.equal(replyOutcome(text), 'followup', text);
+  }
+  assert.equal(classify('وما براجع الجدول'), 'unknown');
+  assert.equal(classify('ولم أرفعيات التقرير'), 'unknown');
+  assert.equal(classify('أرسل التقرير اليوم'), 'request');
+  assert.equal(classify('ممكن تبعثلي التقرير اليوم'), 'request');
+  assert.equal(replyOutcome('رفعت التقرير ولم أرفع العرض'), 'done');
+  assert.equal(replyOutcome('أرسلت التقرير وما رفعت الفيديو'), 'done');
+});
+
 test('a reply forwarded later does not replace a more recent original reply', t => {
   const { db, incoming } = fixture(t);
   const task = () => candidates(db, 'a')[0];
