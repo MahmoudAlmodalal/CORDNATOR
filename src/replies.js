@@ -2,7 +2,7 @@
 
 const { sqlCalendarInstant, sqlDeadline } = require('./sql-timestamps');
 const { validCalendarDay } = require('./dates');
-const { analysisText, startsWithQuestion, completionReport, startsWithConditionalCompletion,
+const { analysisText, startsWithQuestion, completionReport, findReportedDelivery, startsWithConditionalCompletion,
   startsWithUncertainCompletion, startsWithPlannedDelivery, startsWithInProgressDelivery,
   startsWithNegatedDelivery } = require('./arabic-message');
 
@@ -140,7 +140,7 @@ function replyOutcome(text) {
       || startsWithQuestion(words) || startsWithConditionalCompletion(words)
       || startsWithUncertainCompletion(words) || startsWithPlannedDelivery(words)
       || startsWithInProgressDelivery(words) || startsWithNegatedDelivery(words) || /[؟?]/u.test(words)) return 'followup';
-  const completion = completionReport.exec(words);
+  const completion = findReportedDelivery(words);
   if (!completion) return 'followup';
   // Check the delivery clause, not a later comment about another file.
   const delivery = words.slice(completion.index + completion[0].length).trim();

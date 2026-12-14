@@ -430,6 +430,34 @@ test('joined conditions and promises enter review without closing a task or stop
   assert.deepEqual(current(), { status: 'done', due_at: due, last_reply_id: 4 });
 });
 
+test('joined delivery reports close only after coordinator confirmation and never for a draft with a pending final', async t => {
+  const { db, forward, press } = fixture(t, new Date('2026-12-14T12:00:00Z'));
+  await forward(1, 'ارفع تقرير الحضور يوم ٢٠٢٦-١٢-١٥ الساعة ١٦', 42);
+  const due = '2026-12-15T14:00:00.000Z';
+  const task = () => ({ ...db.prepare('SELECT status,due_at,last_reply_id FROM tasks WHERE id=1').get() });
+  const reply = id => ({ ...db.prepare('SELECT type,review,outcome,candidate_id,original_text FROM messages WHERE id=?').get(id) });
+
+  const partial = 'ورفعت مسودة تقرير الحضور، والنسخة النهائية بكرا';
+  await forward(2, partial, 42);
+  assert.deepEqual(reply(2), { type: 'reply', review: 'pending', outcome: 'followup', candidate_id: 1, original_text: partial });
+  assert.deepEqual(task(), { status: 'waiting', due_at: due, last_reply_id: null });
+  await press(1001, 'تأكيد الربط');
+  assert.deepEqual(task(), { status: 'following', due_at: due, last_reply_id: 2 });
+
+  const finished = 'ورفعت تقرير الحضور النهائي';
+  await forward(3, finished, 42);
+  assert.deepEqual(reply(3), { type: 'reply', review: 'pending', outcome: 'done', candidate_id: 1, original_text: finished });
+  assert.deepEqual(task(), { status: 'following', due_at: due, last_reply_id: 2 });
+  const reminders = [];
+  await sendReminders(db, new Date(due), async (text, replyTo) => reminders.push({ text, replyTo }));
+  assert.equal(reminders.length, 1);
+  assert.equal(reminders[0].replyTo, 1000);
+  assert.match(reminders[0].text, /تقرير الحضور/u);
+  await press(1002, 'تأكيد الربط');
+  assert.equal(reply(3).review, 'confirmed');
+  assert.deepEqual(task(), { status: 'done', due_at: due, last_reply_id: 3 });
+});
+
 test('confirming an emphasized condition leaves the reminder active until actual delivery', async t => {
   const { db, forward, press } = fixture(t, new Date('2026-12-14T12:00:00Z'));
   await forward(1, 'ارفع تقرير الحضور يوم ٢٠٢٦-١٢-١٥ الساعة ١٦', 42);

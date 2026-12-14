@@ -10,9 +10,13 @@ const politeRequest = /^(?:يرجى|الرجاء|برجاء|نرجو|من فضل
 const questionLead = /^(?:أي|اي|هل|متى|كيف|ماذا|شو|وين|(?:ممكن|فيكي?)\s+(?:[أا]عرف|[أا]ت[أا]كد|[أا]س[أا]ل))(?=\s|[؟?]|$)/u;
 const deliveryObject = String.raw`(?:ها?|هم|هن|لكم?)?`;
 const deliveredVerb = String.raw`(?:[اأإآ]رسلت|بعثت|رفعت|سلمت|[اأإآ]نجزت)${deliveryObject}`;
-const completionReport = new RegExp(String.raw`(?:^|[^\p{L}])(?:تم (?:ال)?(?:[اأإآ]رسال|تسليم|[اأإآ]نجاز|رفع)|${deliveredVerb})(?=$|[^\p{L}])`, 'u');
+const completionPhrase = String.raw`(?:تم (?:ال)?(?:[اأإآ]رسال|تسليم|[اأإآ]نجاز|رفع)|${deliveredVerb})`;
+const completionReport = new RegExp(String.raw`(?:^|[^\p{L}])${completionPhrase}(?=$|[^\p{L}])`, 'u');
+// Only a leading و/ف attached to a complete phrase counts; don't change interior matching.
+const joinedCompletion = new RegExp(String.raw`^[وف]\s*${completionPhrase}(?=$|[^\p{L}\p{M}\p{N}_])`, 'u');
+const findReportedDelivery = normalized => joinedCompletion.exec(normalized) ?? completionReport.exec(normalized);
 const deliveryReplyLead = new RegExp(String.raw`^(?:(?:ما|لم|(?:لسه|لسا|لسى) ما)\s+)?(?:تم|يتم|رفعتش|${deliveredVerb})(?=$|[\s.!،])`, 'u');
-const startsWithDeliveryReply = normalized => deliveryReplyLead.test(normalized);
+const startsWithDeliveryReply = normalized => deliveryReplyLead.test(normalized) || joinedCompletion.test(normalized);
 const leadingConjunction = String.raw`(?:[وف]\s*)?`;
 // Only a leading denial decides the reply. «رفعت التقرير ولم أرفع العرض»
 // still affirms the first delivery; «وما رفعت التقرير» does not.
@@ -44,6 +48,6 @@ function completionAfterLead(normalized, pattern) {
 const startsWithConditionalCompletion = normalized => completionAfterLead(normalized, conditionalLead);
 const startsWithUncertainCompletion = normalized => completionAfterLead(normalized, uncertainLead);
 
-module.exports = { analysisText, politeRequest, startsWithQuestion, completionReport,
+module.exports = { analysisText, politeRequest, startsWithQuestion, completionReport, findReportedDelivery,
   startsWithConditionalCompletion, startsWithUncertainCompletion, startsWithPlannedDelivery,
   startsWithInProgressDelivery, startsWithDeliveryReply, startsWithNegatedDelivery };

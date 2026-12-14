@@ -405,9 +405,24 @@ test('joined conditional statements and delivery promises are follow-ups, not re
   }
   assert.equal(classify('ممكن تبعت التقرير اليوم؟'), 'request');
   assert.equal(classify('وفريقنا جاهز'), 'unknown');
-  assert.equal(classify('ورفعت التقرير'), 'unknown');
   assert.equal(replyOutcome('رفعت التقرير وإذا احتجت الفيديو خبرني'), 'done');
   assert.equal(replyOutcome('رفعت التقرير ورح أرفع العرض بكرا'), 'done');
+});
+
+test('a joined affirmative delivery is recognized without treating a question or partial upload as done', () => {
+  for (const text of ['وبعثته', 'ورفعت تقرير الحضور', 'فأرسلت الملف', 'وتم تسليم التقرير', 'و رفعت التقرير']) {
+    assert.equal(classify(text), 'reply', text);
+    assert.equal(replyOutcome(text), 'done', text);
+  }
+  for (const text of ['وبعثته؟', 'وما بعثته', 'وإذا بعثته خبرتك', 'ورفعت مسودة التقرير، والنسخة النهائية بكرا']) {
+    assert.equal(classify(text), 'reply', text);
+    assert.equal(replyOutcome(text), 'followup', text);
+  }
+  for (const text of ['وفريقنا جاهز', 'ورفعتان مختلفتان', 'ورفعتش التقرير', 'ورفعت٢ التقرير']) {
+    assert.equal(classify(text), 'unknown', text);
+    assert.equal(replyOutcome(text), 'followup', text);
+  }
+  assert.equal(classify('أرسل التقرير اليوم'), 'request');
 });
 
 test('emphasis within a leading condition does not affirm delivery', () => {
