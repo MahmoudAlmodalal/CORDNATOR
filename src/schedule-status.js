@@ -3,6 +3,8 @@
 const key = 'scheduled_check_started';
 const resultKey = 'scheduled_check_result';
 const executionKey = 'scheduled_check_execution_started';
+// Persist only these service flags, never request errors or details.
+const services = ['telegram', 'onedrive', 'sheets'];
 
 const validStamp = value => Number.isSafeInteger(value) && value > 0 && value < 8e15;
 
@@ -33,24 +35,29 @@ function recordScheduledCheck(db, scheduledAt, asOf) {
   return { trigger: stamp, began: asOf };
 }
 
-function recordScheduledResult(db, { trigger, began }, ok, endedAt) {
+function recordScheduledResult(db, { trigger, began }, ok, endedAt, failedServices = new Set()) {
   const stamp = String(trigger);
   const time = validStamp(endedAt) && endedAt >= began ? endedAt : 0;
+  const flags = ok ? 0 : services.reduce((mask, service, index) =>
+    failedServices.has(service) ? mask | (1 << index) : mask, 0);
+  const suffix = flags ? `:${flags}` : '';
   // A retry of the same trigger is a different attempt. Do not let its
   // predecessor's result overwrite the new attempt's still-open status.
   db.prepare(`INSERT INTO settings(key,value) SELECT ?,?
     WHERE EXISTS (SELECT 1 FROM settings WHERE key=? AND value=?)
       AND EXISTS (SELECT 1 FROM settings WHERE key=? AND value=?)
     ON CONFLICT(key) DO UPDATE SET value=excluded.value`)
-    .run(resultKey, `${stamp}:${ok ? 'ok' : 'failed'}:${began}:${time}`, key, stamp, executionKey, `${stamp}:${began}`);
+    .run(resultKey, `${stamp}:${ok ? 'ok' : 'failed'}:${began}:${time}${suffix}`, key, stamp, executionKey, `${stamp}:${began}`);
 }
 
 function scheduledResult(db, stamp, began, asOf) {
   const raw = db.prepare('SELECT value FROM settings WHERE key=?').get(resultKey)?.value;
-  const match = typeof raw === 'string' ? /^(\d+):(ok|failed)(?::(\d+):(\d+))?$/u.exec(raw) : null;
+  const match = typeof raw === 'string' ? /^(\d+):(ok|failed)(?::(\d+):(\d+)(?::([1-7]))?)?$/u.exec(raw) : null;
   if (!match || Number(match[1]) !== stamp || (match[3] != null && Number(match[3]) !== began)) return null;
   const endedAt = Number(match[4]);
-  return { outcome: match[2], endedAt: validStamp(endedAt) && endedAt >= began && endedAt <= asOf ? endedAt : null };
+  const flags = match[2] === 'failed' && match[5] != null ? Number(match[5]) : 0;
+  return { outcome: match[2], endedAt: validStamp(endedAt) && endedAt >= began && endedAt <= asOf ? endedAt : null,
+    ...(flags ? { failedServices: services.filter((_, index) => flags & (1 << index)) } : {}) };
 }
 
 module.exports = { lastScheduledCheck, scheduledExecutionStart, recordScheduledCheck, recordScheduledResult, scheduledResult };

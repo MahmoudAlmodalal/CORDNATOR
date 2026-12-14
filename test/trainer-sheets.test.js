@@ -1679,6 +1679,66 @@ test('a rejected Sheets credential does not block confirmed reminders or OneDriv
   assert.doesNotMatch(messages.at(-1), /HTTP 401/u);
 });
 
+test('/sync attributes distinct service failures to the latest n8n check', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'trainer-scheduled-services-'));
+  t.after(() => rmSync(dir, { recursive: true }));
+  const filename = join(dir, 'tracker.sqlite');
+  const spreadsheetId = 'fixture-failing-workbook';
+  const trainers = [{ id: 'a', name: 'مدرب تجريبي', google_sheets: { '2026-01': spreadsheetId } }];
+  const db = openDb(filename);
+  try {
+    loadTrainers(db, trainers);
+    db.exec(`INSERT INTO messages(message_key,original_text,received_at,trainer_id,type,review)
+      VALUES ('failure:score','تقييم جودة الشرح للأسبوع ٢: ٨٠٪','2026-01-15T11:00:00Z','a','note','recorded');`);
+    markDirty(db);
+  } finally { db.close(); }
+
+  let uploadBlocked = true, sheetsBlocked = true;
+  let wall = Date.parse('2026-01-15T12:00:00Z');
+  const { workbook } = fakeWorkbook(trainers[0].name, 1, 2026);
+  const outputs = [], uploads = [];
+  const options = { filename, trainers, config: { chatId: 7, coordinatorId: 7 }, clock: () => wall,
+    api: {
+      async send(text) { outputs.push(text); },
+      async upload(name) {
+        uploads.push(name);
+        if (uploadBlocked && name.startsWith('متابعة')) throw Error('synthetic private upload failure');
+      },
+      sheets: {
+        async read() {
+          if (sheetsBlocked) throw new ProviderRequestError('Google Sheets read', 401);
+          return structuredClone(workbook);
+        },
+        async write(_id, requests) { applyCellChanges(workbook, requests); },
+      },
+    } };
+  const report = async (message_id, text) => {
+    await run({ ...options, update: { message: { message_id, text, chat: { id: 7, type: 'private' }, from: { id: 7 } } } });
+    return outputs.at(-1);
+  };
+  await assert.rejects(run(options), /synthetic private upload failure/u);
+  const both = await report(71, '/sync');
+  assert.match(both, /الخدمات التي تعثّرت في هذا الفحص: OneDrive، Google Sheets\./u);
+  assert.match(both, /ملف المتابعة بانتظار الرفع/u);
+  assert.match(both, /HTTP 401/u);
+  assert.doesNotMatch(both, /synthetic private|fixture-failing-workbook/u);
+
+  wall += 60_000;
+  uploadBlocked = false;
+  await assert.rejects(run(options), /Google Sheets read: HTTP 401/u);
+  const onlySheets = await report(72, '/sync ٢٠٢٦-٠١ id a');
+  assert.match(onlySheets, /الخدمات التي تعثّرت في هذا الفحص: Google Sheets\./u);
+  assert.match(onlySheets, /آخر رفع مؤكّد للملفّين: 2026-01-15 14:01/u);
+  assert.deepEqual(uploads, ['أرشيف الرسائل.xlsx', 'متابعة التكليفات.xlsx', 'متابعة التكليفات.xlsx']);
+
+  wall += 60_000;
+  sheetsBlocked = false;
+  await run(options);
+  const healthy = await report(73, '/sync');
+  assert.match(healthy, /انتهى الفحص دون أخطاء مسجّلة/u);
+  assert.doesNotMatch(healthy, /الخدمات التي تعثّرت|HTTP 401/u);
+});
+
 test('an unavailable Sheets file backs off without pausing other files or OneDrive', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'trainer-sheets-503-'));
   t.after(() => rmSync(dir, { recursive: true }));

@@ -149,6 +149,8 @@ function telegramExcelText(db, chatId) {
   return label + 'تعذّر قراءة تأكيد الإرسال.';
 }
 
+const scheduledServiceLabels = { telegram: 'Telegram', onedrive: 'OneDrive', sheets: 'Google Sheets' };
+
 function scheduleStatusText(db, asOf, runtime) {
   const last = lastScheduledCheck(db, asOf);
   const lines = ['الفحص الدوري (بتوقيت القدس)'];
@@ -163,6 +165,10 @@ function scheduleStatusText(db, asOf, runtime) {
     if (result?.outcome === 'ok') lines.push('انتهى الفحص دون أخطاء مسجّلة؛ راجع حالة كل خدمة في التقرير.');
     else if (result?.outcome === 'failed') lines.push(`انتهى الفحص مع مشكلة؛ راجع حالة الخدمات وإعدادات ${runtime}.`);
     else lines.push('لم تُسجّل نتيجة لهذا الفحص.');
+    if (result?.failedServices?.length) {
+      const services = result.failedServices.map(service => scheduledServiceLabels[service]);
+      lines.push(`الخدمات التي تعثّرت في هذا الفحص: ${services.join('، ')}.`);
+    }
     if (result?.endedAt != null) lines.push(`وقت انتهاء الفحص: ${formatDeadline(result.endedAt)}`);
     if (asOf - began > 5 * 60_000) lines.push(`تأخّر الفحص المجدول لأكثر من ٥ دقائق؛ راجع الجدولة في ${runtime}.`);
   }

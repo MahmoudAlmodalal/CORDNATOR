@@ -30,6 +30,7 @@ async function execute({
   const db = openDb(filename);
   const scheduled = update === undefined;
   let started = null;
+  const failedServices = new Set();
   try {
     if (scheduled) started = recordScheduledCheck(db, scheduledAt ?? now, clock());
     const message = update?.message;
@@ -61,32 +62,35 @@ async function execute({
       return await remindDuringDirectoryFailure(db, now, telegram, error);
     }
     const errors = [];
-    async function attempt(action) {
-      try { await action(); } catch (error) { errors.push(error); }
+    async function attempt(service, action) {
+      try { await action(); } catch (error) {
+        errors.push(error);
+        failedServices.add(service);
+      }
     }
     if (update !== undefined) {
-      await attempt(() => handleUpdate(db, update, config, telegram, now));
+      await attempt('telegram', () => handleUpdate(db, update, config, telegram, now));
     } else if (telegram.ready()) {
-      await attempt(() => sendSummary(db, now, telegram.send, summaryClock));
-      if (telegram.ready()) await attempt(() => sendReminders(db, now, telegram.send));
+      await attempt('telegram', () => sendSummary(db, now, telegram.send, summaryClock));
+      if (telegram.ready()) await attempt('telegram', () => sendReminders(db, now, telegram.send));
     }
     if ((update === undefined || !errors.length) && telegram.ready()) {
       for (const message of db.prepare('SELECT id FROM messages WHERE pending_view IS NOT NULL ORDER BY id').all()) {
-        await attempt(() => deliverCard(db, telegram, message.id));
+        await attempt('telegram', () => deliverCard(db, telegram, message.id));
         if (!telegram.ready()) break;
       }
     }
     telegram.finish();
-    await attempt(() => exportPending(db, api.upload, clock));
+    await attempt('onedrive', () => exportPending(db, api.upload, clock));
     // Sheets reflects current deadlines, even when n8n replays an old tick.
-    await attempt(() => syncTrainerSheets(db, sheetTargets(trainers), api.sheets, new Date(clock()), clock,
+    await attempt('sheets', () => syncTrainerSheets(db, sheetTargets(trainers), api.sheets, new Date(clock()), clock,
       { recheckProtectedScores: scheduled }));
     if (errors.length) throw errors[0];
     if (started != null) recordScheduledResult(db, started, true, clock());
   } catch (error) {
     if (started != null) {
       // A failed status write must not swallow the initial error.
-      try { recordScheduledResult(db, started, false, clock()); } catch { /* Preserve the initial failure. */ }
+      try { recordScheduledResult(db, started, false, clock(), failedServices); } catch { /* Preserve the initial failure. */ }
     }
     throw error;
   } finally {
