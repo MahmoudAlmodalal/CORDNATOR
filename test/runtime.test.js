@@ -220,7 +220,9 @@ test('/sync describes queued Telegram work and the retry window without doing th
       VALUES(7,'7:7','2026-01-15T11:00:00.000Z','ملاحظة خاصة','note','a','{}');`);
     db.prepare('INSERT INTO settings(key,value) VALUES(?,?)').run('scheduled_telegram_throttle',
       JSON.stringify({ until: wall + 90_000, attempts: 1 }));
-    db.prepare('INSERT INTO settings(key,value) VALUES(?,?)').run('daily_summary', '{synthetic-corrupt-summary');
+    db.prepare('INSERT INTO settings(key,value) VALUES(?,?)').run('daily_summary', JSON.stringify({
+      date: '2026-01-15', recovered: true, pages: ['synthetic-corrupt-summary'], next: 0,
+    }));
     markDirty(db);
   } finally { db.close(); }
 

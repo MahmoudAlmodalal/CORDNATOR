@@ -397,6 +397,9 @@ test('backup validation detects unreadable daily summaries and preserves a resum
     JSON.stringify({ date: '2026-02-30', pages, next: 1 }),
     JSON.stringify({ date, pages, next: 2 }),
     JSON.stringify({ date, next: 1 }),
+    JSON.stringify({ date, recovered: 'true' }),
+    JSON.stringify({ date, page: pages }),
+    JSON.stringify({ date, recovered: true, pages, next: 1 }),
   ]) {
     save(raw);
     const bad = check();

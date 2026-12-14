@@ -141,9 +141,13 @@ function dailySummaryProgress(db) {
   const date = saved?.date;
   const midnight = typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/u.test(date) ? Date.parse(`${date}T00:00:00Z`) : NaN;
   if (!Number.isFinite(midnight) || new Date(midnight).toISOString().slice(0, 10) !== date) return { unreadable: true };
-  if (!Object.hasOwn(saved, 'pages') && !Object.hasOwn(saved, 'next')) return { date, recovered: saved.recovered === true };
+  // A final receipt, a recovery marker, and a resumable snapshot are distinct.
+  // Do not mistake missing page fields or a mixture of both states for success.
+  const fields = Object.keys(saved).length;
+  if (fields === 1) return { date, recovered: false };
+  if (fields === 2 && saved.recovered === true) return { date, recovered: true };
   const { pages, next } = saved;
-  if (!validPageProgress(saved)) return { date, unreadable: true };
+  if (fields !== 3 || !validPageProgress(saved)) return { date, unreadable: true };
   return { date, pages, next };
 }
 

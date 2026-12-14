@@ -2,7 +2,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { openDb } = require('../src/db');
-const { sendSummary, sendOpenTasks } = require('../src/summary');
+const { sendSummary, sendOpenTasks, summaryDeliveryStatus } = require('../src/summary');
 const { confirmReply } = require('../src/replies');
 const { stageCorrection, commitCorrection } = require('../src/corrections');
 
@@ -81,6 +81,27 @@ test('unreadable summary progress avoids a same-day duplicate and resumes the ne
   assert.equal(inbox.length, 1, 'invalid progress never sends a page from the damaged snapshot');
   await tick('2026-01-17T15:01:00Z');
   assert.equal(inbox.length, 2);
+});
+
+test('an ambiguous summary record is neither sent nor considered delivered', async t => {
+  const db = openDb();
+  t.after(() => db.close());
+  const date = '2026-01-15', now = new Date(date + 'T15:04:00Z');
+  const save = db.prepare("INSERT OR REPLACE INTO settings(key,value) VALUES('daily_summary',?)");
+  const sent = [];
+  for (const state of [{ date, recovered: 'true' }, { date, page: ['صفحة تجريبية خاصة'] },
+    { date, recovered: true, pages: ['صفحة تجريبية خاصة'], next: 0 }]) {
+    save.run(JSON.stringify(state));
+    assert.deepEqual(summaryDeliveryStatus(db, now), { kind: 'unreadable' });
+    await sendSummary(db, now, async text => sent.push(text));
+    assert.deepEqual(sent, [], 'damaged state must not replay saved text');
+    assert.deepEqual(summaryDeliveryStatus(db, now), { kind: 'unreadable' });
+  }
+  const tomorrow = new Date('2026-01-16T15:00:00Z');
+  await sendSummary(db, tomorrow, async text => sent.push(text));
+  await sendSummary(db, tomorrow, async text => sent.push(text));
+  assert.equal(sent.length, 1);
+  assert.doesNotMatch(sent[0], /صفحة تجريبية خاصة/u);
 });
 
 test('the daily summary shows Jerusalem deadlines in order and flags only overdue tasks', async t => {
