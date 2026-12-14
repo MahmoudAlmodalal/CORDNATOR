@@ -2,7 +2,8 @@
 const { statuses } = require('./labels');
 const { formatDeadline, readDueDraft, shiftDay, validCalendarDay, calendarMidnight } = require('./dates');
 const { trainerChoices, parseTrainerScope } = require('./trainers');
-const { sqlDeadline, sqlInstant, instantMillis } = require('./sql-timestamps');
+const { sqlInstant, instantMillis } = require('./sql-timestamps');
+const { reminderQueue } = require('./reminder-query');
 const { awaitingReview, excludedFromReview } = require('./replies');
 const { awaitingIntake } = require('./archive');
 const { awaitingCorrection, readCorrectionDraft } = require('./corrections');
@@ -31,9 +32,10 @@ function summaryPages(db, now, {
   const continuation = `${heading} (متابعة)${asOfLabel}`;
   const deadlineChoices = filter === 'deadline_draft';
   const proposedReplies = filter === 'proposed_reply';
+  const dueReminders = filter === 'due_reminders';
   const hasProposedReply = `EXISTS (SELECT 1 FROM messages m WHERE ${awaitingReview()}
     AND m.candidate_id=tasks.id AND m.trainer_id=tasks.trainer_id)`;
-  const dueInstant = sqlDeadline('tasks.due_at');
+  const { due: dueInstant, unsent: reminderUnsent } = reminderQueue('tasks');
   const first = dayRange ? calendarMidnight(dayRange.first) : null;
   const afterLast = dayRange ? calendarMidnight(shiftDay(dayRange.last, 1)) : null;
   // Fall back to matching local dates below if a midnight has no instant.
@@ -48,9 +50,11 @@ function summaryPages(db, now, {
     WHERE tasks.status IN ('waiting', 'following') ${onlyTrainer == null ? '' : 'AND tasks.trainer_id = ?'}
       ${deadlineChoices ? 'AND tasks.due_draft IS NOT NULL' : ''}
       ${proposedReplies ? `AND ${hasProposedReply}` : ''}
+      ${dueReminders ? `AND ${reminderUnsent} AND ${dueInstant} <= ?` : ''}
       ${bounded ? `AND ${dueInstant} >= ? AND ${dueInstant} < ?` : ''}
     ORDER BY trainers.name, tasks.trainer_id, due_instant IS NULL, due_instant, tasks.id
-  `).all(...(onlyTrainer == null ? [] : [onlyTrainer]), ...(bounded ? [first, afterLast] : []));
+  `).all(...(onlyTrainer == null ? [] : [onlyTrainer]), ...(dueReminders ? [now.getTime() / 1000] : []),
+    ...(bounded ? [first, afterLast] : []));
 
   const pages = [];
   let body = firstHeading;
@@ -79,7 +83,7 @@ function summaryPages(db, now, {
     const trainer = `\n\n${preview(row.name, 250)}`;
     const prefix = '\n• ';
     const review = !deadlineChoices && row.review_pending ? ' · ردّ مقترح بانتظار التأكيد' : '';
-    const reference = (deadlineChoices ? '/task ' : '#') + row.id;
+    const reference = (deadlineChoices || dueReminders ? '/task ' : '#') + row.id;
     const suffix = ` — ${statuses[row.status]} · ${when}${review} · ${reference}`;
     // Reserve room for the trainer and deadline even when one title fills a page.
     const maxTitle = limit - continuation.length - trainer.length - prefix.length - suffix.length;
@@ -183,6 +187,7 @@ function parseTaskFilter(argument) {
   if (['7 ايام', '7 days', 'سبعة ايام', 'سبع ايام'].includes(label)) return 'next_week';
   if (label === 'deadline choices' || label === 'توضيح الموعد') return 'deadline_draft';
   if (label === 'proposed reply' || label === 'رد مقترح') return 'proposed_reply';
+  if (label === 'reminders' || label === 'تذكيرات') return 'due_reminders';
   return null;
 }
 
@@ -228,6 +233,7 @@ const pendingViews = {
   next_week: { heading: 'تكليفات الأيام السبعة القادمة (بتوقيت القدس)', empty: 'لا توجد تكليفات تستحق في هذه الفترة', prefix: '٧ أيام ' },
   date: { heading: 'تكليفات التاريخ المحدّد (بتوقيت القدس)', empty: 'لا توجد تكليفات تستحق في هذا التاريخ', prefix: '' },
   deadline_draft: { heading: 'مواعيد بانتظار اختيار المنسّق (بتوقيت القدس)', empty: 'لا توجد مواعيد تنتظر اختيارًا', prefix: 'توضيح الموعد ' },
+  due_reminders: { heading: 'تذكيرات مستحقة لم يُؤكّد إرسالها (بتوقيت القدس)', empty: 'لا توجد تذكيرات مستحقة غير مؤكّدة', prefix: 'تذكيرات ' },
   proposed_reply: { heading: 'تكليفات لها ردّ مقترح بانتظار التأكيد', empty: 'لا توجد تكليفات مفتوحة لها ردّ مقترح بانتظار التأكيد', prefix: 'رد مقترح ' },
 };
 
@@ -375,7 +381,7 @@ function pendingPages(db, now, { filter, alias, localId, after, day }) {
     return [`رقم المتابعة غير صالح. ابدأ من جديد بالأمر ${queueCommand(undefined, localId)}.`];
   }
   if (filter === 'invalid_date') return ['التاريخ غير صالح. اكتب تاريخًا موجودًا بصيغة السنة-الشهر-اليوم. مثال: /pending 2026-01-15.'];
-  if (filter === 'invalid') return ['استخدم /pending لعرض الكل، أو /pending اليوم، أو /pending بكرا، أو /pending ٧ أيام، أو /pending 2026-01-15، أو /pending متأخر، أو /pending بلا موعد، أو /pending توضيح الموعد لاختيارات المواعيد، أو /pending رد مقترح للتكليفات التي لها ردّ ينتظر التأكيد، أو /pending مراجعة لقائمة الردود. مثال لتصفية التكليفات: /pending اليوم #أحمد.'];
+  if (filter === 'invalid') return ['استخدم /pending لعرض الكل، أو /pending اليوم، أو /pending بكرا، أو /pending ٧ أيام، أو /pending 2026-01-15، أو /pending متأخر، أو /pending بلا موعد، أو /pending توضيح الموعد لاختيارات المواعيد، أو /pending رد مقترح للتكليفات التي لها ردّ ينتظر التأكيد، أو /pending مراجعة لقائمة الردود، أو /pending تذكيرات للتذكيرات المستحقة غير المرسلة. مثال لتصفية التكليفات: /pending اليوم #أحمد.'];
   const view = pendingViews[filter];
   let trainer;
   if (alias || localId) {

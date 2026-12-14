@@ -474,6 +474,47 @@ test('/pending رد مقترح shows only open tasks with an actionable reply fr
   assert.deepEqual(snapshot(), before);
 });
 
+test('/pending تذكيرات lists only due, unconfirmed reminders without sending them', async t => {
+  const { request, filename, options } = fixture(t, db => db.exec(`
+    INSERT INTO trainers(id,name,alias) VALUES ('a','أحمد','أحمد'),('b','سارة','سارة');
+    INSERT INTO tasks(id,trainer_id,title,status,due_at,last_reminder_for) VALUES
+      (1,'a','تقرير مستحق الآن','waiting','2026-01-15T14:00:00+02:00',NULL),
+      (2,'a','تذكير مؤكّد','waiting','2026-01-15T14:00:00+02:00','2026-01-15T12:00:00Z'),
+      (3,'b','ملف مؤجل سابقًا','following','2026-01-15T11:59:00Z','2026-01-15T11:00:00Z'),
+      (4,'a','تكليف منجَز','done','2026-01-15T11:59:00Z',NULL),
+      (5,'a','موعد مستقبلي','waiting','2026-01-15T12:01:00Z',NULL),
+      (6,'a','موعد مستحيل','waiting','2026-01-00T12:00:00Z',NULL),
+      (7,'a','تكليف غير مؤرّخ','waiting',NULL,NULL);
+    INSERT INTO settings(key,value) VALUES ('export_pending','1');`));
+  options.clock = () => options.now.getTime();
+  const snapshot = () => {
+    const db = openDb(filename);
+    try { return [db.prepare('SELECT * FROM tasks ORDER BY id').all(),
+      db.prepare("SELECT value FROM settings WHERE key='export_pending'").get()?.value]; }
+    finally { db.close(); }
+  };
+  const before = snapshot(), inbox = [];
+  const api = { async send(text, replyTo) { inbox.push({ text, replyTo }); },
+    async card() { assert.fail('viewing reminders must not edit or send cards'); },
+    async upload() { assert.fail('viewing reminders must not upload'); } };
+  await request('/pending تذكيرات', api, 90, 99);
+  await request('/pending تذكيرات', api, 90, 7, 'group');
+  assert.deepEqual(inbox, []);
+  await request('/pending تذكيرات', api, 90);
+  await request('/pending تذكيرات', api, 90);
+  assert.equal(inbox.length, 1);
+  assert.equal(inbox[0].replyTo, 90);
+  assert.match(inbox[0].text, /تذكيرات مستحقة لم يُؤكّد إرسالها/u);
+  const taskIds = text => [...text.matchAll(/ · \/task (\d+)$/gmu)].map(row => row[1]).sort();
+  assert.deepEqual(taskIds(inbox[0].text), ['1', '3']);
+  await request('/pending تذكيرات #أحمد', api, 91);
+  assert.deepEqual(taskIds(inbox[1].text), ['1']);
+  await request('/sync', api, 92);
+  assert.match(inbox[2].text, /تذكيرات مستحقة لم تُرسل: 2[^]*لعرض التذكيرات المستحقة غير المرسلة: \/pending تذكيرات/u);
+  assert.doesNotMatch(inbox[2].text, /تقرير مستحق الآن|ملف مؤجل سابقًا/u);
+  assert.deepEqual(snapshot(), before);
+});
+
 test('/pending مراجعة lists unconfirmed replies without changing tasks or publishing reply text', async t => {
   const { request, filename } = fixture(t, db => db.exec(`
     INSERT INTO trainers(id,name) VALUES ('a','أحمد'),('b','سارة');

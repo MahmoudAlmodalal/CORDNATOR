@@ -94,6 +94,7 @@ function telegramStatusText(db, asOf) {
   if (!cards && !reminders && !retryAt && !summary) return '';
   const lines = ['Telegram (بتوقيت القدس)', `بطاقات بانتظار الإرسال: ${cards} · تذكيرات مستحقة لم تُرسل: ${reminders}`];
   if (cards) lines.push('لعرض البطاقات بانتظار الإرسال أو التحديث: /pending بطاقات');
+  if (reminders) lines.push('لعرض التذكيرات المستحقة غير المرسلة: /pending تذكيرات');
   if (retryAt) lines.push(`الإرسال التلقائي مؤجّل حتى نحو ${formatDeadline(Math.ceil(retryAt / 60_000) * 60_000)}.`);
   if (summary?.kind === 'unreadable') lines.push('تعذّر تأكيد إرسال ملخّص اليوم؛ استخدم /pending لعرض التكليفات المفتوحة.');
   else if (summary?.kind === 'not_recorded') lines.push('لم يُسجّل إرسال ملخّص اليوم بعد. استخدم /pending لعرض التكليفات المفتوحة.');
