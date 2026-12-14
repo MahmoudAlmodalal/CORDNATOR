@@ -50,13 +50,14 @@ function safeProtectedScores(value) {
   const cells = new Map();
   if (Array.isArray(value)) for (const entry of value.slice(0, 36)) {
     if ([1, 2, 3, 4].includes(entry?.week) && typeof entry.cell === 'string' && /^D[1-9]\d{0,6}$/u.test(entry.cell)) {
-      cells.set(`${entry.week}:${entry.cell}`, { week: entry.week, cell: entry.cell });
+      cells.set(`${entry.week}:${entry.cell}`, { week: entry.week, cell: entry.cell,
+        ...(entry.nonNumeric === true ? { nonNumeric: true } : {}) });
     }
   }
   return [...cells.values()];
 }
 
-/** @returns {{lastSuccess?: string, issue?: {code: string}, protectedScores?: Array<{week: number, cell: string}>}} */
+/** @returns {{lastSuccess?: string, issue?: {code: string}, protectedScores?: Array<{week: number, cell: string, nonNumeric?: boolean}>}} */
 function sheetSyncStatus(db, spreadsheetId, asOf = Date.now()) {
   const row = db.prepare('SELECT value FROM settings WHERE key=?').get(statusKey(spreadsheetId));
   if (!row) return {};
@@ -240,8 +241,9 @@ function writeEvaluations(requests, protectedScores, sheet, week, { plans, evalu
     const score = evaluation?.score ?? null;
     const existing = cells[3]?.userEnteredValue?.numberValue;
     const result = writeCell(requests, sheet.properties.sheetId, index, 3, cells[3], key, score);
-    if (result === 'protected' && score != null && Number.isFinite(existing) && existing !== score) {
-      protectedScores.push({ week, cell: `D${index + 1}` });
+    if (result === 'protected' && score != null && existing !== score) {
+      protectedScores.push({ week, cell: `D${index + 1}`,
+        ...(Number.isFinite(existing) ? {} : { nonNumeric: true }) });
     }
     writeCell(requests, sheet.properties.sheetId, index, 5, cells[5], key, evaluation?.notes || null);
   }

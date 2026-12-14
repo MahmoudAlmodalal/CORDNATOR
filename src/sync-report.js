@@ -201,7 +201,9 @@ function protectedScoreText(protectedScores) {
   if (!protectedScores?.length) return '';
   const cells = protectedScores.slice(0, 3).map(({ week, cell }) => `${cell} (الأسبوع ${week})`).join('، ');
   const more = protectedScores.length > 3 ? `، و${protectedScores.length - 3} أخرى` : '';
-  return `؛ أُبقيت درجات يدوية عند آخر فحص: ${cells}${more}`;
+  const label = protectedScores.some(cell => cell.nonNumeric)
+    ? 'أُبقيت خانات تقييم محمية' : 'أُبقيت درجات يدوية';
+  return `؛ ${label} عند آخر فحص: ${cells}${more}`;
 }
 
 function buildReport(db, trainers, { month, alias, localId }, asOf, { runtime = 'n8n', oneDriveConfigured = true, chatId }) {

@@ -692,6 +692,38 @@ test('sync holds KPI writes if a previously written score sits under a different
   assert.deepEqual(janQuality[4], jan.formula);
 });
 
+test('sync reports score cells protected by a formula or note without revealing their contents', async t => {
+  const db = openDb();
+  t.after(() => db.close());
+  const trainer = { id: 'a', name: 'أحمد', google_sheets: { '2026-01': 'fake-january' } };
+  loadTrainers(db, [trainer]);
+  const jan = fakeWorkbook(trainer.name, 1, 2026);
+  const rows = jan.weeks[0].data[0].rowData;
+  const formula = { userEnteredValue: { formulaValue: '=SUM(19, 24)' } };
+  const note = { note: 'ملاحظة خاصة لا تظهر' };
+  rows[7].values[3] = structuredClone(formula);
+  rows[8].values[3] = structuredClone(note);
+  db.exec(`INSERT INTO messages(id,message_key,trainer_id,type,review,original_text,received_at) VALUES
+    (1,'fixture:1','a','note','recorded','تقييم جودة الشرح للأسبوع ١: ٨٠٪','2026-01-15T10:00:00Z'),
+    (2,'fixture:2','a','note','recorded','تقييم جودة التلاخيص للأسبوع ١: ٦٠٪','2026-01-15T10:00:00Z'),
+    (3,'fixture:3','a','note','recorded','تقييم خطة الأسبوع من خطة النشر للأسبوع ١: ٧٠٪','2026-01-15T10:00:00Z')`);
+  const now = new Date('2026-01-15T12:00:00Z');
+  await syncTrainerSheets(db, sheetTargets([trainer]), {
+    async read() { return structuredClone(jan.workbook); },
+    async write(id, requests) { applyCellChanges(jan.workbook, requests); },
+  }, now, () => now.getTime());
+  assert.deepEqual(rows[7].values[3], formula);
+  assert.deepEqual(rows[8].values[3], note);
+  assert.equal(rows[9].values[3].userEnteredValue.numberValue, 0.7);
+  assert.deepEqual(sheetSyncStatus(db, 'fake-january', now.getTime()).protectedScores,
+    [{ week: 1, cell: 'D8', nonNumeric: true }, { week: 1, cell: 'D9', nonNumeric: true }]);
+  const replies = [];
+  await sendSyncReport(db, [trainer], { chat: { id: 7 }, message_id: 11 }, { month: '2026-01' },
+    async text => { replies.push(text); }, () => now.getTime());
+  assert.match(replies[0], /أُبقيت خانات تقييم محمية عند آخر فحص: D8.+D9/u);
+  assert.doesNotMatch(replies[0], /SUM|ملاحظة خاصة|٨٠٪|٦٠٪/u);
+});
+
 test('sync shows only known missing criteria and keeps older diagnostics readable', async t => {
   const db = openDb();
   t.after(() => db.close());
