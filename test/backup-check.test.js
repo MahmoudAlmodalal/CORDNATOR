@@ -53,6 +53,47 @@ test('the backup check reads a staged SQLite backup, including its journal, with
   assert.doesNotMatch(corrupt.stderr, /synthetic data|broken\.sqlite/u);
 });
 
+test('backup check warns about Sheets reconciliation without rejecting a usable backup', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'trainer-backup-sheets-test-'));
+  t.after(() => rmSync(dir, { recursive: true }));
+  const file = join(dir, 'private-workbook-backup.sqlite');
+  const db = openDb(file);
+  try {
+    const set = db.prepare('INSERT INTO settings(key,value) VALUES (?,?)');
+    set.run('google_sheets:synthetic-unconfirmed', 'pending');
+    set.run('google_sheets:synthetic-interrupted', 'pending'); // A crash can precede any status row.
+    set.run('google_sheets_status:synthetic-unconfirmed', '{"issue":{"code":"write_unconfirmed"}}');
+    set.run('google_sheets_status:synthetic-invalid-json', 'private fixture status');
+    set.run('google_sheets_status:synthetic-invalid-date', '{"lastSuccess":"2024-02-30T12:00:00.000Z"}');
+    set.run('google_sheets_status:synthetic-blocked-template', '{"issue":{"code":"plan_tab_missing"}}');
+    set.run('google_sheets_status:synthetic-confirmed', '{"lastSuccess":"2024-02-29T12:00:00.000Z"}');
+    set.run('google_sheets:synthetic-confirmed', 'b'.repeat(64));
+    set.run('google_sheets_file_throttle:synthetic-ignored', 'pending');
+    set.run('example_integration:synthetic-ignored', 'pending');
+  } finally { db.close(); }
+  const before = readFileSync(file);
+  const files = readdirSync(dir);
+  const check = () => spawnSync(process.execPath, [resolve(__dirname, '../scripts/check-backup.js'), file],
+    { cwd: dir, env: {}, encoding: 'utf8' });
+  const result = check();
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /passed its local integrity check/u);
+  assert.match(result.stderr, /Google Sheets workbooks with unconfirmed writes: 2\./u);
+  assert.match(result.stderr, /Google Sheets workbooks with unreadable saved sync status: 2\./u);
+  assert.match(result.stderr, /review \/sync/u);
+  assert.doesNotMatch(result.stdout + result.stderr, /private|synthetic-|plan_tab_missing/u);
+  assert.deepEqual(readFileSync(file), before);
+  assert.deepEqual(readdirSync(dir), files);
+
+  const restored = openDb(file);
+  try {
+    restored.exec("DELETE FROM settings WHERE key IN ('google_sheets:synthetic-unconfirmed', 'google_sheets:synthetic-interrupted', 'google_sheets_status:synthetic-unconfirmed', 'google_sheets_status:synthetic-invalid-json', 'google_sheets_status:synthetic-invalid-date')");
+  } finally { restored.close(); }
+  const clean = check();
+  assert.equal(clean.status, 0, clean.stderr);
+  assert.doesNotMatch(clean.stderr, /Google Sheets/u, 'a valid blocked template is not an integrity warning');
+});
+
 test('backup validation rejects missing runtime fields and primary keys but accepts supported older schemas', t => {
   const dir = mkdtempSync(join(tmpdir(), 'trainer-backup-schema-test-'));
   t.after(() => rmSync(dir, { recursive: true }));

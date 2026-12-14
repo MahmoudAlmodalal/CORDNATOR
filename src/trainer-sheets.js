@@ -44,10 +44,12 @@ function syncIssue(error, operation) {
   return { code: 'unavailable' };
 }
 
-const progressKey = spreadsheetId => `google_sheets:${spreadsheetId}`;
+const progressPrefix = 'google_sheets:';
+const progressKey = spreadsheetId => `${progressPrefix}${spreadsheetId}`;
 const writePending = 'pending';
 const protectedScoreRecheckMs = 60 * 60_000;
-const statusKey = spreadsheetId => `google_sheets_status:${spreadsheetId}`;
+const statusPrefix = 'google_sheets_status:';
+const statusKey = spreadsheetId => `${statusPrefix}${spreadsheetId}`;
 const throttleKey = 'google_sheets_throttle';
 const fileThrottleKey = spreadsheetId => `google_sheets_file_throttle:${spreadsheetId}`;
 function safeProtectedScores(value) {
@@ -64,14 +66,18 @@ function safeProtectedScores(value) {
 /** @returns {{lastSuccess?: string, pendingWrite?: boolean, issue?: {code: string}, protectedScores?: Array<{week: number, cell: string, nonNumeric?: boolean}>}} */
 function sheetSyncStatus(db, spreadsheetId, asOf = Date.now()) {
   const get = db.prepare('SELECT value FROM settings WHERE key=?');
-  const row = get.get(statusKey(spreadsheetId));
+  const saved = readSheetStatus(get.get(statusKey(spreadsheetId))?.value, asOf);
   // A failed re-read can replace the last issue without confirming the write.
   const pending = get.get(progressKey(spreadsheetId))?.value === writePending
     ? { pendingWrite: true } : {};
-  if (!row) return pending;
-  const unreadable = { ...pending, issue: { code: 'status_unreadable' } };
+  return { ...saved, ...pending };
+}
+
+function readSheetStatus(value, asOf) {
+  if (value === undefined) return {};
+  const unreadable = { issue: { code: 'status_unreadable' } };
   let saved;
-  try { saved = JSON.parse(row.value); } catch { return unreadable; }
+  try { saved = JSON.parse(value); } catch { return unreadable; }
   if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return unreadable;
   const { lastSuccess, issue } = saved;
   const validTime = confirmedAtMillis(lastSuccess, asOf) != null;
@@ -80,7 +86,22 @@ function sheetSyncStatus(db, spreadsheetId, asOf = Date.now()) {
   if ((lastSuccess != null && !validTime) || (issue != null && typeof issue.code !== 'string')) {
     return { ...previous, ...unreadable };
   }
-  return { ...previous, ...pending, ...(issue ? { issue } : {}) };
+  return { ...previous, ...(issue ? { issue } : {}) };
+}
+
+function sheetSyncBackupWarnings(db, asOf = Date.now()) {
+  let pendingWrites = 0;
+  let unreadableStatuses = 0;
+  const rows = db.prepare('SELECT key, value FROM settings WHERE key GLOB ? OR key GLOB ?')
+    .iterate(`${progressPrefix}?*`, `${statusPrefix}?*`);
+  for (const { key, value } of rows) {
+    if (key.startsWith(progressPrefix)) {
+      if (value === writePending) pendingWrites++;
+    } else if (readSheetStatus(value, asOf).issue?.code === 'status_unreadable') {
+      unreadableStatuses++;
+    }
+  }
+  return { pendingWrites, unreadableStatuses };
 }
 
 function sheetRetryAt(db, asOf, spreadsheetId = null) {
@@ -426,4 +447,4 @@ async function syncTrainerSheets(db, targets, api, now, clock = Date.now, { rech
   if (failures.length) throw new AggregateError(failures, failures.map(error => error.message).join('\n'));
 }
 
-module.exports = { sheetTargets, syncTrainerSheets, sheetSyncStatus, sheetRetryAt, UnsupportedSubjectRoutingError, DuplicateSheetMappingError };
+module.exports = { sheetTargets, syncTrainerSheets, sheetSyncStatus, sheetSyncBackupWarnings, sheetRetryAt, UnsupportedSubjectRoutingError, DuplicateSheetMappingError };

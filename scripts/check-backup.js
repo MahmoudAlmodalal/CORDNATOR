@@ -11,6 +11,7 @@ const { confirmedLink, confirmedReplyOrder } = require('../src/replies');
 const { sqlDeadline } = require('../src/sql-timestamps');
 const { dailySummaryProgress } = require('../src/summary');
 const { validExportGeneration, readArchiveSnapshotReceipt } = require('../src/export-receipts');
+const { sheetSyncBackupWarnings } = require('../src/trainer-sheets');
 
 class BackupCheckError extends Error {}
 
@@ -220,6 +221,12 @@ function checkBackup(args) {
       checkExportProgress(db);
       if (dailySummaryProgress(db)?.unreadable) {
         throw new BackupCheckError('Saved daily summary delivery progress is unreadable; the remaining pages may not resume after restoring.');
+      }
+      const { pendingWrites, unreadableStatuses } = sheetSyncBackupWarnings(db);
+      if (pendingWrites) console.warn(`Google Sheets workbooks with unconfirmed writes: ${pendingWrites}.`);
+      if (unreadableStatuses) console.warn(`Google Sheets workbooks with unreadable saved sync status: ${unreadableStatuses}.`);
+      if (pendingWrites || unreadableStatuses) {
+        console.warn('After restoring, let scheduled sync recheck linked workbooks and review /sync before relying on their status.');
       }
       console.log('Tracking database passed its local integrity check.');
     } finally {
