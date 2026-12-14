@@ -247,6 +247,29 @@ test('a repeated deliverable name ties the unfinished remainder or final version
   }
 });
 
+test('colloquial and formal half deliveries keep only the same unfinished report open', () => {
+  for (const text of [
+    'رفعت نص التقرير، والباقي بكرا',
+    'رفعت نصف التقرير والباقي بعد الاجتماع',
+    'رفعت نصّ تقرير الحضور وباقي تقرير الحضور بكرا',
+    'أرسلت نصف تقرير الحضور، والمتبقي من تقرير الحضور جاري رفعه',
+  ]) {
+    assert.equal(classify(text), 'reply', text);
+    assert.equal(replyOutcome(text), 'followup', text);
+  }
+  for (const text of [
+    'رفعت نص التقرير',
+    'رفعت نص التقرير كامل، وباقي المرفقات بكرا',
+    'رفعت نص التقرير، وباقي العرض بكرا',
+    'رفعت نص تقرير الحضور، وباقي تقرير الحضور الشهري بكرا',
+    'رفعت نص التقرير والباقي رفعته قبل الاجتماع',
+    'رفعت نصف التقرير، وباقي التقرير رفعته قبل الاجتماع',
+  ]) {
+    assert.equal(classify(text), 'reply', text);
+    assert.equal(replyOutcome(text), 'done', text);
+  }
+});
+
 test('a reply forwarded later does not replace a more recent original reply', t => {
   const { db, incoming } = fixture(t);
   const task = () => candidates(db, 'a')[0];

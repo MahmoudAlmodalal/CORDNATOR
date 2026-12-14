@@ -25,6 +25,8 @@ const finalVersionLead = new RegExp(String.raw`^[وف]?\s*${finalVersion}\s+(.+)
 const namedRemainderLead = new RegExp(String.raw`^[وف]?\s*(?:باقي\s+|(?:${remainder})\s+من\s+)`, 'u');
 const namedFinalVersionLead = new RegExp(String.raw`^[وف]?\s*${finalVersion}\s+من\s+`, 'u');
 const firstPart = /^(?:(?:الجزء|النصف)\s+الاول|اول\s+(?:صفح(?:ة|تان|تين)|[0-9٠-٩۰-۹]+\s+(?:صفحات|صفح[ةه])))(?:\s|$)/u;
+// Colloquial «نص» can also mean the text; only use it with an unfinished remainder.
+const halfOf = /^نصف?\s+(?=\S)/u;
 const draftVersion = /^(?:(?:ال)?مسود[ةه]|(?:ال)?نسخ[ةه]\s+(?:ال)?اولي[ةه])(?:\s|$)/u;
 const futureRemainder = /^(?:(?:بكرا|بكرة|غدا?|بعدين|لاحقا)(?:\s|$)|بعد\s+\S)/u;
 
@@ -36,11 +38,13 @@ function unfinishedTiming(timing) {
 function namedUnfinishedDelivery(delivery) {
   const [first = '', next = ''] = delivery.split(namedDeliveryClause, 2).map(clause => clause.trim());
   const part = firstPart.exec(first);
-  const draft = draftVersion.exec(first);
-  const detail = first.slice((part ?? draft)?.[0].length ?? 0);
-  if ((!part && !draft) || (part && !detail.startsWith('من '))) return false;
+  const fragment = part ?? halfOf.exec(first);
+  const prefix = fragment ?? draftVersion.exec(first);
+  if (!prefix) return false;
+  const detail = first.slice(prefix[0].length);
+  if (part && !detail.startsWith('من ')) return false;
   const name = detail.replace(/^من /u, '');
-  const lead = (part ? namedRemainderLead : namedFinalVersionLead).exec(next);
+  const lead = (fragment ? namedRemainderLead : namedFinalVersionLead).exec(next);
   if (!name || !lead) return false;
   const rest = next.slice(lead[0].length);
   // Only a full literal match counts, not a shared prefix or a different file.
@@ -52,7 +56,7 @@ function unfinishedDelivery(delivery) {
   // standalone draft can be what was requested; a future unrelated file
   // does not undo a completed report.
   const [first = '', next = ''] = delivery.split(nextDeliveryClause, 2).map(clause => clause.trim());
-  const timing = (firstPart.test(first) ? remainderLead.exec(next)
+  const timing = (firstPart.test(first) || halfOf.test(first) ? remainderLead.exec(next)
     : draftVersion.test(first) ? finalVersionLead.exec(next) : null)?.[1];
   return unfinishedTiming(timing) || namedUnfinishedDelivery(delivery);
 }
