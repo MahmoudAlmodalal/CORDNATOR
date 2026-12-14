@@ -25,11 +25,15 @@ function readDueDraft(raw) {
   if (draft.zoneReview != null && draft.zoneReview !== true) return null;
   if (draft.nightBoundary != null && (draft.nightBoundary !== true || draft.hour !== 12 ||
       draft.period !== null || draft.alternatives != null)) return null;
-  if (draft.alternatives != null && (!Array.isArray(draft.alternatives) ||
-      !draft.alternatives.every(value => {
-        const timestamp = typeof value === 'string' ? Date.parse(value) : NaN;
-        return Number.isFinite(timestamp) && new Date(timestamp).toISOString() === value;
-      }))) return null;
+  if (draft.alternatives != null) {
+    const { alternatives, repeated, ...requested } = draft;
+    if (!requested.day || requested.day.startsWith('0000-') || !Array.isArray(alternatives) || !alternatives.length) return null;
+    // Clock-change buttons store indexes. Reordering valid instants or inserting
+    // one from another day would change what a previously rendered button saves.
+    const expected = finish(requested).draft;
+    if (!expected?.alternatives || expected.repeated !== repeated || expected.alternatives.length !== alternatives.length ||
+        expected.alternatives.some((value, i) => alternatives[i] !== value)) return null;
+  }
   if (draft.calendarChoices != null && (draft.day != null || draft.alternatives != null ||
       !Array.isArray(draft.calendarChoices) || draft.calendarChoices.length < 2 ||
       draft.calendarChoices.length > maxCalendarChoices ||

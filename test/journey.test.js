@@ -221,6 +221,31 @@ test('an unreadable deadline draft can be restarted without erasing the confirme
   assert.deepEqual(task(), { due_at: '2025-01-10T14:00:00.000Z', due_draft: null });
 });
 
+test('a rendered clock-change button cannot apply a replaced saved choice', async t => {
+  const now = new Date('2025-10-24T10:00:00Z');
+  const { db, cards, forward, press, update, chat } = fixture(t, now);
+  const task = () => ({ ...db.prepare('SELECT due_at,due_draft FROM tasks WHERE id=1').get() });
+  await forward(1, 'أرسل التقرير يوم ٢٠٢٥-١٠-٢٥ الساعة ١٧', 42, now.getTime() / 1000);
+  const old = task().due_at;
+  await press(1000, 'تعديل الموعد');
+  const enter = (message_id, text) => update({ message: { chat, from: { id: 11 }, message_id, text,
+    reply_to_message: { message_id: 1000 } } });
+  await enter(2, '٢٠٢٥-١٠-٢٦ ٠١:٣٠');
+  const draft = JSON.parse(task().due_draft);
+  assert.equal(draft.alternatives.length, 2);
+  const bad = JSON.stringify({ ...draft, alternatives: ['2025-11-18T08:30:00.000Z', draft.alternatives[1]] });
+  db.prepare('UPDATE tasks SET due_draft=? WHERE id=1').run(bad);
+
+  await press(1000, '01:30 (الأولى)');
+  assert.deepEqual(task(), { due_at: old, due_draft: bad });
+  assert.match(cards.get(1000).text, /تعذّر قراءة مسودّة الموعد/u);
+  assert.doesNotMatch(cards.get(1000).text, /2025-11-18/u);
+  await press(1000, 'إعادة اختيار الموعد');
+  assert.equal(task().due_at, old);
+  await enter(3, '٢٠٢٥-١٠-٢٦ ١٦:٠٠');
+  assert.deepEqual(task(), { due_at: '2025-10-26T14:00:00.000Z', due_draft: null });
+});
+
 for (const [kind, damaged] of [
   ['invalid JSON', '{synthetic private correction'],
   ['self-link', '{"type":"reply","trainer_id":"a","task_id":1}'],

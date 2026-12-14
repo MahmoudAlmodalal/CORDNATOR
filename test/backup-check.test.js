@@ -147,6 +147,9 @@ test('backup validation flags unreadable card state without exposing records', t
   edit('UPDATE tasks SET due_draft=? WHERE id=1', JSON.stringify(midnight));
   edit('UPDATE messages SET draft=? WHERE id=1', JSON.stringify({ type: 'note', trainer_id: 'fixture', task_id: null }));
   assert.equal(check().status, 0, 'accepts real resumable drafts and SQL NULL fields');
+  const overlap = parseDue('اليوم الساعة ١:٣٠ صباحًا', '2025-10-26T09:30:00Z').draft;
+  edit('UPDATE tasks SET due_draft=? WHERE id=1', JSON.stringify(overlap));
+  assert.equal(check().status, 0, 'accepts the original clock-change choices');
   for (const [table, column, bad] of [
     ['messages', 'pending_view', '{"sensitive fixture'],
     ['messages', 'card_view', '["sensitive fixture"]'],
@@ -156,6 +159,8 @@ test('backup validation flags unreadable card state without exposing records', t
     ['tasks', 'due_draft', '"sensitive fixture"'],
     ['tasks', 'due_draft', JSON.stringify({ ...midnight, day: '2026-02-30', extra: 'sensitive fixture' })],
     ['tasks', 'due_draft', JSON.stringify({ ...midnight, hour: 5, extra: 'sensitive fixture' })],
+    ['tasks', 'due_draft', JSON.stringify({ ...overlap, alternatives: [] })],
+    ['tasks', 'due_draft', JSON.stringify({ ...overlap, alternatives: ['2025-11-18T08:30:00.000Z'] })],
   ]) {
     const update = `UPDATE ${table} SET ${column}=? WHERE id=1`;
     edit(update, bad);
