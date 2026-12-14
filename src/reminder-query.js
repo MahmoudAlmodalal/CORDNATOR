@@ -26,7 +26,25 @@ const dueRemindersSql = `SELECT t.id, t.title, t.due_at, ${due} AS due_instant, 
   ORDER BY ${due}, t.id`;
 const dueReminderCountSql = `SELECT count(*) AS total FROM tasks t JOIN trainers r ON r.id = t.trainer_id
   WHERE ${unsent} AND ${due} <= ?`;
-const unreadableReminderReceiptCountSql = `SELECT count(*) AS total FROM tasks t JOIN trainers r ON r.id = t.trainer_id
-  WHERE ${unreadableReminderReceipt('t')}`;
+const reminderReceiptIndex = 'reminder_receipts_by_id';
+const scopedReminderReceiptIndex = 'reminder_receipts_by_trainer';
 
-module.exports = { reminderQueue, dueRemindersSql, dueReminderCountSql, unreadableReminderReceiptCountSql, unreadableReminderReceipt };
+function unreadableReceiptSource(scoped) {
+  // A newly upgraded archive may have no SQLite statistics. Use the matching
+  // sparse index rather than letting an estimate choose all open tasks.
+  const index = scoped ? scopedReminderReceiptIndex : reminderReceiptIndex;
+  return `FROM tasks t INDEXED BY ${index} JOIN trainers r ON r.id=t.trainer_id
+    WHERE ${unreadableReminderReceipt('t')} ${scoped ? 'AND t.trainer_id=?' : ''}`;
+}
+
+function unreadableReminderReceiptCountSql(scoped = false) {
+  return `SELECT count(*) AS total ${unreadableReceiptSource(scoped)}`;
+}
+
+function unreadableReminderReceiptPageSql(scoped = false) {
+  return `SELECT t.id, r.name, ${due} AS due_instant ${unreadableReceiptSource(scoped)}
+    AND t.id>? ORDER BY t.id LIMIT ?`;
+}
+
+module.exports = { reminderQueue, dueRemindersSql, dueReminderCountSql, unreadableReminderReceipt,
+  unreadableReminderReceiptCountSql, unreadableReminderReceiptPageSql, reminderReceiptIndex, scopedReminderReceiptIndex };

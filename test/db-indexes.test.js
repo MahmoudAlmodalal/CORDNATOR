@@ -2,8 +2,12 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { copyFileSync, mkdtempSync, readFileSync, rmSync } = require('node:fs');
+const { tmpdir } = require('node:os');
+const { join } = require('node:path');
 const { openDb, initSchema } = require('../src/db');
-const { dueRemindersSql, dueReminderCountSql } = require('../src/reminder-query');
+const { dueRemindersSql, dueReminderCountSql, unreadableReminderReceiptCountSql,
+  unreadableReminderReceiptPageSql } = require('../src/reminder-query');
 const { sqlInstant } = require('../src/sql-timestamps');
 const { awaitingReview, excludedFromReview } = require('../src/replies');
 const { awaitingCorrection } = require('../src/corrections');
@@ -71,6 +75,62 @@ test('trainer lookups use their indexes and KPI notes keep original message orde
   assert.doesNotMatch(plan(notes), /TEMP B-TREE/u);
   assert.deepEqual(db.prepare(tasks).all('a').map(row => row.id), [1]);
   assert.deepEqual(db.prepare(notes).all('a').map(row => row.id), [2, 1]);
+});
+
+test('an upgraded tracker counts and pages only unreadable reminder receipts, even in a large archive', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'tracker-reminder-index-test-'));
+  t.after(() => rmSync(dir, { recursive: true }));
+  const original = join(dir, 'before-indexes.sqlite');
+  const restored = join(dir, 'restored.sqlite');
+  const old = openDb(original);
+  try {
+    old.exec(`
+      DROP INDEX reminder_receipts_by_id;
+      DROP INDEX reminder_receipts_by_trainer;
+      INSERT INTO trainers(id,name) VALUES ('a','Synthetic trainer A'),('b','Synthetic trainer B');
+      WITH RECURSIVE synthetic(id) AS (VALUES(1) UNION ALL SELECT id+1 FROM synthetic WHERE id<12000)
+      INSERT INTO tasks(id,trainer_id,title,due_at,last_reminder_for)
+        SELECT id,CASE WHEN id%2=0 THEN 'a' ELSE 'b' END,'fixture','2026-01-15T12:00:00Z',
+          CASE id%3 WHEN 0 THEN '2026-01-15T12:00:00Z' WHEN 1 THEN NULL ELSE '2026-01-14T12:00:00Z' END
+        FROM synthetic;
+      INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,task_id)
+        SELECT id,'fixture:'||id,'synthetic request','2026-01-10T12:00:00Z',trainer_id,'request','recorded',id FROM tasks;
+      UPDATE tasks SET last_reminder_for='unreadable' WHERE id IN (3,6,9,6001,11992,11999,12000);
+      UPDATE tasks SET status='done' WHERE id=6;
+      UPDATE tasks SET due_at='2026-02-30T10:00:00Z' WHERE id=9;
+    `);
+  } finally { old.close(); }
+  const bytes = readFileSync(original);
+  copyFileSync(original, restored);
+  const db = openDb(restored);
+  try {
+    initSchema(db);
+    const globalCount = unreadableReminderReceiptCountSql();
+    const trainerCount = unreadableReminderReceiptCountSql(true);
+    const globalPage = unreadableReminderReceiptPageSql();
+    const trainerPage = unreadableReminderReceiptPageSql(true);
+    const plan = (sql, ...args) => db.prepare('EXPLAIN QUERY PLAN ' + sql).all(...args).map(row => row.detail).join('\n');
+    for (const [sql, expected, ...args] of [
+      [globalCount, /SCAN t USING INDEX reminder_receipts_by_id/u],
+      [trainerCount, /SEARCH t USING INDEX reminder_receipts_by_trainer \(trainer_id=\?\)/u, 'a'],
+      [globalPage, /SEARCH t USING INDEX reminder_receipts_by_id \(id>\?\)/u, 6001, 21],
+      [trainerPage, /SEARCH t USING INDEX reminder_receipts_by_trainer \(trainer_id=\? AND id>\?\)/u, 'a', 11992, 21],
+    ]) {
+      const detail = plan(sql, ...args);
+      assert.match(detail, expected);
+      assert.doesNotMatch(detail, /TEMP B-TREE/u);
+    }
+    assert.equal(db.prepare('SELECT count(*) AS total FROM tasks').get().total, 12000);
+    assert.equal(db.prepare('SELECT count(*) AS total FROM messages').get().total, 12000);
+    assert.equal(db.prepare(globalCount).get().total, 5);
+    assert.equal(db.prepare(trainerCount).get('a').total, 2);
+    assert.deepEqual(db.prepare(globalPage).all(6001, 21).map(row => row.id), [11992, 11999, 12000]);
+    assert.deepEqual(db.prepare(trainerPage).all('a', 11992, 21).map(row => row.id), [12000]);
+    db.exec('UPDATE tasks SET last_reminder_for=due_at WHERE id=11992');
+    assert.equal(db.prepare(trainerCount).get('a').total, 1);
+    assert.deepEqual(db.prepare(globalPage).all(6001, 21).map(row => row.id), [11999, 12000]);
+  } finally { db.close(); }
+  assert.deepEqual(readFileSync(original), bytes, 'the original backup must survive the upgrade intact');
 });
 
 test('date-filtered reports read only open tasks in the local calendar window after upgrading', async t => {

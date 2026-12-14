@@ -12,7 +12,7 @@ function dueReminderCount(db, now) {
 }
 
 function unreadableReminderReceiptCount(db) {
-  return db.prepare(unreadableReminderReceiptCountSql).get().total;
+  return db.prepare(unreadableReminderReceiptCountSql()).get().total;
 }
 
 async function sendReminders(db, now, send) {

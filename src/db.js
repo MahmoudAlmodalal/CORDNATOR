@@ -1,6 +1,6 @@
 'use strict';
 const { confirmedReplyOrder, confirmedLink, awaitingReview, excludedFromReview } = require('./replies');
-const { reminderQueue } = require('./reminder-query');
+const { reminderQueue, unreadableReminderReceipt, reminderReceiptIndex, scopedReminderReceiptIndex } = require('./reminder-query');
 const { sqlDeadline, sqlCalendarInstant } = require('./sql-timestamps');
 const { awaitingIntake } = require('./archive');
 const { awaitingCorrection } = require('./corrections');
@@ -54,6 +54,10 @@ function initSchema(db) {
     CREATE INDEX IF NOT EXISTS pending_cards ON messages(id) WHERE pending_view IS NOT NULL;
     CREATE INDEX IF NOT EXISTS unsent_reminders_calendar ON tasks(${reminders.due},id)
       WHERE ${reminders.unsent};
+    CREATE INDEX IF NOT EXISTS ${reminderReceiptIndex} ON tasks(id,trainer_id)
+      WHERE ${unreadableReminderReceipt()};
+    CREATE INDEX IF NOT EXISTS ${scopedReminderReceiptIndex} ON tasks(trainer_id,id)
+      WHERE ${unreadableReminderReceipt()};
     DROP INDEX IF EXISTS unsent_reminders_instant;
     DROP INDEX IF EXISTS unsent_reminders;
     CREATE INDEX IF NOT EXISTS tasks_by_trainer ON tasks(trainer_id);

@@ -3,7 +3,7 @@ const { statuses } = require('./labels');
 const { formatDeadline, readDueDraft, shiftDay, validCalendarDay, calendarMidnight } = require('./dates');
 const { trainerChoices, parseTrainerScope } = require('./trainers');
 const { sqlInstant, instantMillis } = require('./sql-timestamps');
-const { reminderQueue, unreadableReminderReceipt } = require('./reminder-query');
+const { reminderQueue, unreadableReminderReceiptCountSql, unreadableReminderReceiptPageSql } = require('./reminder-query');
 const { awaitingReview, excludedFromReview } = require('./replies');
 const { awaitingIntake } = require('./archive');
 const { awaitingCorrection, readCorrectionDraft } = require('./corrections');
@@ -422,16 +422,12 @@ function reminderReceiptPageCommand(after, trainerId) {
 }
 
 function reminderReceiptReport(db, after, trainer) {
-  const predicate = unreadableReminderReceipt('t');
-  const sources = 'tasks t JOIN trainers r ON r.id=t.trainer_id';
-  const scope = trainer ? 'AND t.trainer_id=?' : '';
+  const scoped = trainer != null;
   const params = trainer ? [trainer.id] : [];
-  const { total } = db.prepare(`SELECT count(*) AS total FROM ${sources} WHERE ${predicate} ${scope}`).get(...params);
+  const { total } = db.prepare(unreadableReminderReceiptCountSql(scoped)).get(...params);
   if (!total) return 'لا توجد تكليفات تحتاج مراجعة تأكيد التذكير.';
   const max = 20;
-  const { due } = reminderQueue('t');
-  const next = db.prepare(`SELECT t.id, r.name, ${due} AS due_instant FROM ${sources}
-    WHERE ${predicate} ${scope} AND t.id>? ORDER BY t.id LIMIT ?`).all(...params, after ?? 0, max + 1);
+  const next = db.prepare(unreadableReminderReceiptPageSql(scoped)).all(...params, after ?? 0, max + 1);
   const lines = [`تكليفات تحتاج مراجعة تأكيد التذكير: ${total} (بتوقيت القدس)`];
   if (!next.length) return `${lines[0]}\nلا توجد تكليفات أخرى بعد هذا الرقم. للعودة: ${reminderReceiptPageCommand(undefined, trainer?.id)}`;
   for (const row of next.slice(0, max)) {
