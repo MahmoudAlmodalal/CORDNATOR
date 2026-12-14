@@ -9,6 +9,10 @@ const { stageCorrection, commitCorrection, readCorrectionDraft, awaitingCorrecti
 const { transaction, markDirty } = require('./db');
 const { isRateLimit, telegramDefinitelyNotDelivered } = require('./provider-errors');
 const { sqlCalendarInstant, sqlDeadline, instantMillis } = require('./sql-timestamps');
+const { unconfirmedCardCommand } = require('./summary');
+
+const staleCardTap = Symbol('staleCardTap');
+const useLatestCard = 'ما انحفظ اختيارك. افتح أحدث بطاقة وحاول من جديد.';
 
 const byId = (db, id) => db.prepare(`SELECT *, ${sqlCalendarInstant('original_at')} AS original_instant
   FROM messages WHERE id=?`).get(id);
@@ -226,14 +230,28 @@ async function showCard(db, api, message, { kind, id }) {
   }
 }
 
-function route(db, update, config, now) {
-  const query = update.callback_query;
-  if (query) {
-    const m = db.prepare('SELECT * FROM messages WHERE card_id=?').get(query.message.message_id);
-    const [id, rev, action, value] = String(query.data).split(':');
-    if (!m || String(m.id) !== id || String(m.revision) !== rev) return;
-    return queueCard(db, m.id, act(db, m, action, value, now));
+function routeCallback(db, query, now) {
+  const card = db.prepare('SELECT * FROM messages WHERE card_id=?').get(query.message.message_id);
+  const [id, rev, action, value] = String(query.data).split(':');
+  if (card && String(card.id) === id && String(card.revision) === rev) {
+    return { id: queueCard(db, card.id, act(db, card, action, value, now)) };
   }
+  // Keep the existing binding check: the following lookup is only for a
+  // private acknowledgement. Never attach or apply a button to a lost card.
+  const recordId = Number(id), revision = Number(rev);
+  if (!action || !Number.isSafeInteger(recordId) || recordId <= 0 || String(recordId) !== id
+      || !Number.isSafeInteger(revision) || revision < 0 || String(revision) !== rev) return {};
+  if (card) return String(card.id) === id && revision < card.revision ? { notice: useLatestCard } : {};
+  const saved = db.prepare(`SELECT card_id,revision,pending_view,card_creation_unconfirmed
+    FROM messages WHERE id=?`).get(recordId);
+  if (!saved || revision > saved.revision) return {};
+  if (saved.card_id == null && saved.pending_view != null && saved.card_creation_unconfirmed === 1) {
+    return { notice: `ما انحفظ اختيارك. وصول البطاقة مش مؤكّد. راجع ${unconfirmedCardCommand}.` };
+  }
+  return saved.card_id > 0 ? { notice: useLatestCard } : {};
+}
+
+function route(db, update, config) {
   const message = update.message;
   if (!message.forward_origin && typeof message.text === 'string' && message.reply_to_message) {
     const m = db.prepare('SELECT * FROM messages WHERE card_id=?').get(message.reply_to_message.message_id);
@@ -321,17 +339,19 @@ async function handleUpdate(db, update, config, api, now = new Date()) {
     await showCard(db, api, update.message, input);
     return true;
   }
-  const id = transaction(db, () => route(db, update, config, now));
+  const query = update.callback_query;
+  const { id, notice } = transaction(db, () => query
+    ? routeCallback(db, query, now) : { id: route(db, update, config) });
   // Acknowledging the button press and displaying the committed state are
   // independent. A timeout from one Telegram request must not block the other.
   const requests = [];
-  if (update.callback_query) requests.push(api.answer(update.callback_query.id));
+  if (query) requests.push(api.answer(query.id, notice));
   if (id != null) requests.push(deliverCard(db, api, id));
   const results = await Promise.allSettled(requests);
   const errors = results.flatMap(result => result.status === 'rejected' ? [result.reason] : []);
   if (errors.length === 1) throw errors[0];
   if (errors.length) throw new AggregateError(errors, 'Telegram acknowledgement and card delivery failed');
-  return true;
+  return notice ? staleCardTap : true;
 }
 
-module.exports = { handleUpdate, deliverCard, cardLookupInput };
+module.exports = { handleUpdate, deliverCard, cardLookupInput, staleCardTap };

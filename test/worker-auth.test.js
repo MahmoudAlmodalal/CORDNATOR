@@ -329,6 +329,37 @@ test('Worker tracks a missing card replacement as a new delivery before requesti
   assert.deepEqual(saved(), { card_id: 201, card_creation_unconfirmed: 0, pending_view: null, revision: 1 });
 });
 
+test('Worker explains an unconfirmed card button without binding or resending the card', async t => {
+  const now = Date.parse('2026-12-13T10:00:00Z');
+  t.mock.method(Date, 'now', () => now);
+  const { db, call } = workerTracker(t);
+  db.exec(`INSERT INTO messages(id,message_key,received_at,original_text,type,review,revision,pending_view,card_creation_unconfirmed)
+    VALUES(4,'4:4','2026-12-13T10:00:00Z','Synthetic unseen card','unknown','pending',3,'{}',1);`);
+  const snapshot = () => ({ ...db.prepare('SELECT type,review,card_id,revision,pending_view,card_creation_unconfirmed FROM messages WHERE id=4').get() });
+  const before = snapshot();
+  const requests = [];
+  fixtureFetch = async (address, options) => {
+    const url = new URL(address);
+    assert.equal(url.hostname, 'api.telegram.org');
+    const method = url.pathname.split('/').at(-1);
+    const body = JSON.parse(options.body);
+    requests.push({ method, body });
+    return Response.json({ ok: true, result: method === 'answerCallbackQuery' ? true : { chat: { id: 1 }, message_id: 201 } });
+  };
+  const response = await call('/update', { callback_query: { id: 'not-confirmed', data: '4:3:type:note',
+    from: { id: 1 }, message: { message_id: 101, chat: { id: 1, type: 'private' } },
+  } });
+  assert.deepEqual(await response.json(), { ok: true });
+  assert.deepEqual(requests.map(request => request.method), ['answerCallbackQuery']);
+  assert.equal(requests[0].body.callback_query_id, 'not-confirmed');
+  assert.match(requests[0].body.text, /ما انحفظ اختيارك.*\/pending بطاقات بلا تأكيد/u);
+  assert.doesNotMatch(requests[0].body.text, /Synthetic unseen card/u);
+  assert.deepEqual(snapshot(), before);
+  assert.deepEqual(await (await call('/tick', { scheduledTime: now })).json(), { ok: true });
+  assert.deepEqual(requests.map(request => request.method), ['answerCallbackQuery', 'sendMessage']);
+  assert.deepEqual(snapshot(), { ...before, card_id: 201, pending_view: null, card_creation_unconfirmed: 0 });
+});
+
 test('Worker does not replay a /sync or /help reply without confirmation', async t => {
   const { call } = workerTracker(t);
   const replies = [];

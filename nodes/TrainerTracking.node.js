@@ -61,8 +61,8 @@ function telegramApi(context, credential, chatId) {
       const sent = await post('sendMessage', { chat_id: chatId, ...card });
       return sent.message_id;
     },
-    async answer(queryId) {
-      await post('answerCallbackQuery', { callback_query_id: queryId }, /query is too old|query ID is invalid/i);
+    async answer(queryId, text) {
+      await post('answerCallbackQuery', { callback_query_id: queryId, ...(text ? { text } : {}) }, /query is too old|query ID is invalid/i);
     },
     async send(text, replyTo = null) {
       const reply = usableMessageId(replyTo)
@@ -165,7 +165,7 @@ async function executeTracker(context, {
   })();
   const api = {
     card: async (id, payload, beforeReplacement) => (await telegram()).card(id, payload, beforeReplacement),
-    answer: async id => (await telegram()).answer(id),
+    answer: async (id, text) => (await telegram()).answer(id, text),
     send: async (text, replyTo) => (await telegram()).send(text, replyTo),
     sheets: googleSheetsApi(context),
     upload: oneDriveUpload(context),

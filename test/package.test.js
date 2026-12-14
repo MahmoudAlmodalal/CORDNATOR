@@ -122,6 +122,88 @@ test('the packaged execution paths deliver a synthetic card, export, and schedul
   assert.equal(uploads.length, 2, 'the scheduled run reuses unchanged exports');
 });
 
+test('packaged n8n tells the coordinator when a stale card button saved nothing', async t => {
+  const { executeTracker } = require('../nodes/TrainerTracking.node');
+  const { openDb } = require('../src/db');
+  const dir = mkdtempSync(join(tmpdir(), 'trainer-stale-card-'));
+  t.after(() => rmSync(dir, { recursive: true }));
+  const filename = join(dir, 'tracker.sqlite');
+  const db = openDb(filename);
+  try {
+    db.exec(`INSERT INTO trainers(id,name) VALUES ('a','مدرّب تجريبي');
+      INSERT INTO tasks(id,trainer_id,title,due_at) VALUES(1,'a','تقرير تجريبي','2026-01-16T11:30:00Z');
+      INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,card_id,revision,task_id,candidate_id)
+      VALUES(1,'7:1','أرسل التقرير','2026-01-15T09:00:00Z','a','request','recorded',101,3,1,NULL),
+        (2,'7:2','رفعت التقرير','2026-01-15T10:00:00Z','a','reply','pending',204,3,NULL,1);`);
+  } finally { db.close(); }
+  const snapshot = () => {
+    const current = openDb(filename);
+    try {
+      return {
+        task: { ...current.prepare('SELECT status,due_at,due_draft,last_reply_id FROM tasks WHERE id=1').get() },
+        reply: { ...current.prepare('SELECT review,task_id,card_id,revision FROM messages WHERE id=2').get() },
+      };
+    } finally { current.close(); }
+  };
+  const before = snapshot();
+  const calls = [], uploads = [];
+  const settings = { filename, clock: () => Date.parse('2026-01-15T12:00:00Z'),
+    env: { COORDINATOR_CHAT_ID: '7', COORDINATOR_TELEGRAM_ID: '7' },
+    readTrainers: () => [{ id: 'a', name: 'مدرّب تجريبي' }],
+  };
+  const tap = (id, message_id, data, actor = 7) => executeTracker({
+    getNodeParameter: () => 'update',
+    getInputData: () => [{ json: { callback_query: { id, data, from: { id: actor },
+      message: { message_id, chat: { id: 7, type: 'private' } },
+    } } }],
+    async getCredentials() { return { accessToken: 'fixture' }; },
+    helpers: { async httpRequest({ url, body }) {
+      const method = url.split('/').at(-1);
+      calls.push({ method, body });
+      if (method === 'answerCallbackQuery') {
+        return body.callback_query_id === 'expired'
+          ? { statusCode: 400, body: { ok: false, description: 'Bad Request: query is too old' } }
+          : { statusCode: 200, body: { ok: true, result: true } };
+      }
+      assert.equal(method, 'editMessageText');
+      assert.ok([101, 204].includes(body.message_id));
+      return { statusCode: 200, body: { ok: true, result: { message_id: body.message_id, chat: { id: 7 } } } };
+    }, async httpRequestWithAuthentication(id, { method }) {
+      assert.equal(id, 'microsoftOAuth2Api');
+      assert.equal(method, 'PUT');
+      uploads.push(method);
+      return { id: 'synthetic-drive-item' };
+    } },
+  }, settings);
+
+  await tap('stranger', 104, '2:3:confirm:1', 99);
+  assert.deepEqual(calls, []);
+  for (const [id, card, data] of [['replaced', 104, '2:3:confirm:1'], ['expired', 101, '1:2:startDue:0']]) {
+    await tap(id, card, data);
+    assert.equal(calls.length, 1);
+    const [{ method, body }] = calls.splice(0);
+    assert.equal(method, 'answerCallbackQuery');
+    assert.equal(body.callback_query_id, id);
+    assert.match(body.text, /ما انحفظ اختيارك/u);
+    assert.deepEqual(snapshot(), before);
+  }
+  await tap('wrong-record', 101, '2:3:confirm:1');
+  assert.deepEqual(calls.splice(0), [{ method: 'answerCallbackQuery', body: { callback_query_id: 'wrong-record' } }]);
+  assert.deepEqual(snapshot(), before);
+  assert.deepEqual(uploads, []);
+  await tap('current', 204, '2:3:confirm:1');
+  assert.deepEqual(calls.map(call => call.method).sort(), ['answerCallbackQuery', 'editMessageText', 'editMessageText']);
+  assert.deepEqual(calls.find(call => call.method === 'answerCallbackQuery').body, { callback_query_id: 'current' });
+  const confirmed = snapshot();
+  assert.deepEqual(confirmed, { task: { ...before.task, status: 'done', last_reply_id: 2 },
+    reply: { ...before.reply, review: 'confirmed', task_id: 1, revision: 4 } });
+  calls.length = 0;
+  await tap('replay', 204, '2:3:confirm:1');
+  assert.deepEqual(calls.map(call => call.method), ['answerCallbackQuery']);
+  assert.deepEqual(uploads, ['PUT', 'PUT']);
+  assert.deepEqual(snapshot(), confirmed);
+});
+
 test('an unreadable trainer file still allows private status without altering stored trainers', async t => {
   const { executeTracker } = require('../nodes/TrainerTracking.node');
   const { openDb, markDirty } = require('../src/db');

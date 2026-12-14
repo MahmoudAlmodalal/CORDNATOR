@@ -1,7 +1,7 @@
 import { DurableObject } from 'cloudflare:workers';
 import defaultTrainers from '../config/trainers.example.json';
 import { initSchema, loadTrainers, TrainerDirectoryError } from '../src/db.js';
-import { handleUpdate, deliverCard, cardLookupInput } from '../src/bot.js';
+import { handleUpdate, deliverCard, cardLookupInput, staleCardTap } from '../src/bot.js';
 import { authorized, usableMessageId } from '../src/archive.js';
 import { sendSummary, parsePendingRequest, sendOpenTasks } from '../src/summary.js';
 import { sendReminders, remindDuringDirectoryFailure } from '../src/reminders.js';
@@ -103,8 +103,8 @@ function telegramApi(token, chatId) {
       const sent = await post('sendMessage', { chat_id: chatId, ...card });
       return sent.message_id;
     },
-    async answer(queryId) {
-      await post('answerCallbackQuery', { callback_query_id: queryId }, /query is too old|query ID is invalid/i);
+    async answer(queryId, text) {
+      await post('answerCallbackQuery', { callback_query_id: queryId, ...(text ? { text } : {}) }, /query is too old|query ID is invalid/i);
     },
     async send(text, replyTo = null) {
       const reply = usableMessageId(replyTo)
@@ -348,13 +348,14 @@ export class TrainerTrackerDO extends DurableObject {
 
       const errors = [];
       const attempt = async (service, action) => {
-        try { await action(); } catch (error) {
+        try { return await action(); } catch (error) {
           errors.push(error);
           failedServices.add(service);
         }
       };
       if (!scheduled) {
-        await attempt('telegram', () => handleUpdate(this.db, update, config, telegram, now));
+        const result = await attempt('telegram', () => handleUpdate(this.db, update, config, telegram, now));
+        if (result === staleCardTap) { telegram.finish(); return { ok: true }; }
       } else if (telegram.ready()) {
         await attempt('telegram', () => sendSummary(this.db, now, telegram.send, clock));
         if (telegram.ready()) await attempt('telegram', () => sendReminders(this.db, now, telegram.send));
