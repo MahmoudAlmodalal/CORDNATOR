@@ -238,7 +238,7 @@ function route(db, update, config, now) {
       const task = db.prepare('SELECT due_at,due_draft FROM tasks WHERE id=?').get(m.id);
       existingDue = task?.due_at;
       const dueDraft = readDueDraft(task?.due_draft);
-      if (dueDraft) due = dueDraft.day ? enterDueTime(dueDraft, message.text) : enterDueDate(dueDraft, message.text);
+      if (dueDraft) due = enterDueDate(dueDraft, message.text) ?? enterDueTime(dueDraft, message.text);
     }
     if (!due && !hashtag) return;
     const prefix = hashtag ? 'hashtag:' : 'card_reply:';

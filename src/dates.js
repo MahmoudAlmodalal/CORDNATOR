@@ -220,12 +220,14 @@ function finishExactClock(draft, hour, minute) {
 }
 
 function enterDueDate(draft, text) {
-  if (!draft || draft.day || draft.alternatives || typeof text !== 'string') return null;
+  if (!draft || draft.alternatives || typeof text !== 'string') return null;
   const normalized = normalize(text.trim());
   // Accept a standalone date, optionally followed by an exact local clock.
   const choice = normalized.match(/^(\d{4}-\d{1,2}-\d{1,2}|\d{1,2}\/\d{1,2}\/\d{4})(?:[^\S\r\n]+([01]?\d|2[0-3]):([0-5]\d))?$/u);
   if (!choice) return null;
   const [, date, hour, minute] = choice;
+  // A chosen day needs an explicit replacement clock as well as a new date.
+  if (draft.day && hour == null) return null;
   const [day] = calendarCandidates(date, draft.page);
   if (!day || day.startsWith('0000-')) return null;
   const { calendarChoices, ...base } = draft;
@@ -373,15 +375,16 @@ function duePrompt(draft) {
       ],
     };
   }
+  const typedReplacement = ' لتغيير اليوم، اكتب التاريخ والوقت معًا مثل 2027-02-03 17:30.';
   if (draft.hour === null && draft.period) {
     const options = Array.from({ length: 12 }, (_, i) => {
       const hour = draft.period === 'pm' ? i + 12 : i;
       return { label: String(hour).padStart(2, '0') + ':00', value: 'h' + hour };
     });
-    return { text: 'في أي ساعة يحين الموعد؟ ردّ بوقت دقيق مثل 17:30 أو ٥ ونص مساءً.', options };
+    return { text: 'في أي ساعة يحين الموعد؟ ردّ بوقت دقيق مثل 17:30 أو ٥ ونص مساءً.' + typedReplacement, options };
   }
   return {
-    text: draft.hour === null ? 'اختر الفترة أو ردّ على البطاقة بوقت دقيق مثل 17:30 أو ٥ ونص مساءً.' : 'في أي فترة يحين الموعد؟',
+    text: (draft.hour === null ? 'اختر الفترة أو ردّ على البطاقة بوقت دقيق مثل 17:30 أو ٥ ونص مساءً.' : 'في أي فترة يحين الموعد؟') + typedReplacement,
     options: [{ label: 'صباحًا', value: 'am' }, { label: 'مساءً', value: 'pm' }],
   };
 }

@@ -635,6 +635,39 @@ test('task selection distinguishes recurring titles by local dates without linki
   assert.deepEqual(tasks().filter(task => task.status === 'done').map(task => task.id), [2]);
 });
 
+test('an exact date and clock can replace the chosen day in an active deadline edit', async t => {
+  const now = new Date('2026-12-14T10:00:00Z');
+  const { db, cards, forward, press, update, chat } = fixture(t, now);
+  const task = () => db.prepare('SELECT due_at,due_draft FROM tasks WHERE id=1').get();
+  await forward(1, 'أرسل تقرير الحضور يوم ٢٠٢٦-١٢-١٥ الساعة ١٦', 42, now.getTime() / 1000);
+  const old = task().due_at;
+  assert.equal(old, '2026-12-15T14:00:00.000Z');
+  await press(1000, 'تعديل الموعد');
+  await press(1000, '2026-12-15');
+  const draft = task().due_draft;
+  assert.equal(JSON.parse(draft).day, '2026-12-15');
+  const reply = (message_id, text) => update({ message: { chat, from: { id: 11 }, message_id, text,
+    reply_to_message: { message_id: 1000 } } });
+  await reply(2, '٢٠٢٦-١٢-١٧');
+  await reply(3, '٢٠٢٦-٠٢-٣٠ ١٤:٣٠');
+  await reply(4, '٢٠٢٦-١٢-١٧ ١٤:٣٠+٠٢:٠٠');
+  assert.deepEqual({ ...task() }, { due_at: old, due_draft: draft });
+  await reply(5, '٢٠٢٦-١٢-١٧ ١٤:٣٠');
+  await reply(5, '٢٠٢٦-١٢-١٧ ١٤:٣٠');
+  assert.deepEqual({ ...task() }, { due_at: '2026-12-17T12:30:00.000Z', due_draft: null });
+  assert.match(cards.get(1000).text, /الموعد: 2026-12-17 14:30/u);
+
+  const reminded = [];
+  const tick = iso => sendReminders(db, new Date(iso), async (text, replyTo) => reminded.push({ text, replyTo }));
+  await tick('2026-12-15T14:00:00Z');
+  assert.deepEqual(reminded, []);
+  await tick('2026-12-17T12:30:00Z');
+  await tick('2026-12-17T12:31:00Z');
+  assert.equal(reminded.length, 1);
+  assert.equal(reminded[0].replyTo, 1000);
+  assert.match(reminded[0].text, /2026-12-17 14:30/u);
+});
+
 test('a typed time sets a deadline later on the original undated assignment', async t => {
   const { cards, forward, press, update, chat } = fixture(t);
   await forward(1, 'يرجى إرسال تقرير الحضور', 42);
