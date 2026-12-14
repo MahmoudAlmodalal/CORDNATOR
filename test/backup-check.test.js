@@ -327,6 +327,46 @@ test('backup validation agrees with confirmed reply outcomes and the recorded la
   finally { upgraded.close(); }
 });
 
+test('backup validation detects unreadable reminder receipts but accepts rescheduled tasks', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'trainer-backup-reminder-test-'));
+  t.after(() => rmSync(dir, { recursive: true }));
+  const filename = join(dir, 'private-reminder.sqlite');
+  const script = resolve(__dirname, '../scripts/check-backup.js');
+  const source = openDb(filename);
+  try {
+    source.exec(`INSERT INTO trainers(id,name) VALUES ('a','اسم خاص خيالي');
+      INSERT INTO tasks(id,trainer_id,title,due_at,last_reminder_for) VALUES
+        (1,'a','تكليف خاص','2026-01-15T12:00:00Z','2026-01-15T14:00:00+02:00'),
+        (2,'a','تكليف غيّر موعده','2026-01-18T12:00:00Z','2026-01-15T12:00:00Z');
+      INSERT INTO messages(id,message_key,received_at,original_text,type,trainer_id,review,task_id) VALUES
+        (1,'fixture:1','2026-01-15T09:00:00Z','نص غير متاح','request','a','recorded',1),
+        (2,'fixture:2','2026-01-15T09:00:00Z','نص غير متاح','request','a','recorded',2);`);
+  } finally { source.close(); }
+  const check = () => {
+    const original = readFileSync(filename), files = readdirSync(dir);
+    const result = spawnSync(process.execPath, [script, filename], { cwd: dir, env: {}, encoding: 'utf8' });
+    assert.deepEqual(readFileSync(filename), original);
+    assert.deepEqual(readdirSync(dir), files);
+    assert.doesNotMatch(result.stdout + result.stderr, /private-reminder|اسم خاص خيالي|نص غير متاح|2026-02-30|fictional stamp/u);
+    return result;
+  };
+  const good = check();
+  assert.equal(good.status, 0, good.stderr);
+  const save = value => {
+    const db = openDb(filename);
+    try { db.prepare('UPDATE tasks SET last_reminder_for=? WHERE id=1').run(value); }
+    finally { db.close(); }
+  };
+  for (const bad of ['2026-02-30T12:00:00Z', 'now', 'fictional stamp']) {
+    save(bad);
+    const result = check();
+    assert.equal(result.status, 1, bad);
+    assert.match(result.stderr, /A saved reminder receipt has an invalid deadline/u);
+  }
+  save(null);
+  assert.equal(check().status, 0, 'a reminder that has never been sent has no receipt to check');
+});
+
 test('backup validation catches inconsistent excluded replies without modifying the input', t => {
   const dir = mkdtempSync(join(tmpdir(), 'trainer-backup-review-test-'));
   t.after(() => rmSync(dir, { recursive: true }));

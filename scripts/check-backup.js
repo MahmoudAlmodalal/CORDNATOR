@@ -8,6 +8,7 @@ const { openDb, additiveColumns, lastReplyMigrationKey } = require('../src/db');
 const { readCorrectionDraft } = require('../src/corrections');
 const { readDueDraft } = require('../src/dates');
 const { confirmedLink, confirmedReplyOrder } = require('../src/replies');
+const { sqlDeadline } = require('../src/sql-timestamps');
 
 class BackupCheckError extends Error {}
 
@@ -138,6 +139,14 @@ function checkTaskLastReply(db) {
   if (invalid) throw new BackupCheckError('A saved task does not reference its latest confirmed reply.');
 }
 
+function checkReminderReceipts(db) {
+  // Use the same date rules as the sender. A valid receipt may belong to an
+  // earlier deadline after rescheduling and need not equal the current one.
+  const invalid = db.prepare(`SELECT 1 FROM tasks WHERE last_reminder_for IS NOT NULL
+    AND ${sqlDeadline('last_reminder_for')} IS NULL LIMIT 1`).get();
+  if (invalid) throw new BackupCheckError('A saved reminder receipt has an invalid deadline; restoring could repeat the reminder.');
+}
+
 function checkExcludedReview(db) {
   // Exclusion keeps the original reply, but clears its suggested task and
   // unconfirmed outcome. A partial record can otherwise be impossible to reopen.
@@ -183,6 +192,7 @@ function checkBackup(args) {
       checkExcludedReview(db);
       checkTaskStatus(db);
       checkTaskLastReply(db);
+      checkReminderReceipts(db);
       console.log('Tracking database passed its local integrity check.');
     } finally {
       db.close();
