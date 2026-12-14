@@ -14,6 +14,20 @@ const localClock = new Intl.DateTimeFormat('en-CA', {
   hour: '2-digit', hourCycle: 'h23',
 });
 const limit = 4096;
+const taskSources = `tasks JOIN trainers ON trainers.id=tasks.trainer_id
+  LEFT JOIN messages request ON request.id=tasks.id AND request.type='request' AND request.task_id=tasks.id`;
+const openTask = "tasks.status IN ('waiting', 'following')";
+// A correction preview disables deadline choices until the coordinator resolves it.
+const unlockedDeadlineDraft = 'tasks.due_draft IS NOT NULL AND request.draft IS NULL';
+
+function actionableDeadlineCount(db) {
+  let count = 0;
+  for (const { due_draft: raw } of db.prepare(`SELECT tasks.due_draft FROM ${taskSources}
+    WHERE ${openTask} AND ${unlockedDeadlineDraft}`).all()) {
+    if (readDueDraft(raw)) count++;
+  }
+  return count;
+}
 
 function summarySchedule(now) {
   const local = Object.fromEntries(localClock.formatToParts(now).map(({ type, value }) => [type, value]));
@@ -45,10 +59,9 @@ function summaryPages(db, now, {
       ${dueInstant} AS due_instant,
       request.draft IS NOT NULL AS correction_pending,
       ${proposedReplies ? '1' : hasProposedReply} AS review_pending
-    FROM tasks JOIN trainers ON trainers.id = tasks.trainer_id
-    LEFT JOIN messages request ON request.id=tasks.id AND request.type='request' AND request.task_id=tasks.id
-    WHERE tasks.status IN ('waiting', 'following') ${onlyTrainer == null ? '' : 'AND tasks.trainer_id = ?'}
-      ${deadlineChoices ? 'AND tasks.due_draft IS NOT NULL' : ''}
+    FROM ${taskSources}
+    WHERE ${openTask} ${onlyTrainer == null ? '' : 'AND tasks.trainer_id = ?'}
+      ${deadlineChoices ? `AND ${unlockedDeadlineDraft}` : ''}
       ${proposedReplies ? `AND ${hasProposedReply}` : ''}
       ${dueReminders ? `AND ${reminderUnsent} AND ${dueInstant} <= ?` : ''}
       ${bounded ? `AND ${dueInstant} >= ? AND ${dueInstant} < ?` : ''}
@@ -69,8 +82,7 @@ function summaryPages(db, now, {
     const localDay = localDeadline?.slice(0, 10);
     if (dayRange && (!localDay || localDay < dayRange.first || localDay > dayRange.last)) continue;
     const draft = readDueDraft(row.due_draft);
-    // A correction preview disables deadline actions on the card until it is resolved.
-    if (deadlineChoices && (!draft || row.correction_pending)) continue;
+    if (deadlineChoices && !draft) continue;
     let when = dated ? localDeadline + (due < asOf ? ' (متأخر)' : '')
       : row.due_at ? 'موعد غير صالح' : 'بلا موعد';
     // Keep the saved date (and its overdue status) authoritative during edits.
@@ -442,4 +454,5 @@ async function sendOpenTasks(db, now, message, request, send) {
   await deliverPages(progress, send, save);
 }
 
-module.exports = { sendSummary, dailySummaryProgress, summaryDeliveryStatus, parsePendingRequest, sendOpenTasks };
+module.exports = { sendSummary, dailySummaryProgress, summaryDeliveryStatus, actionableDeadlineCount,
+  parsePendingRequest, sendOpenTasks };

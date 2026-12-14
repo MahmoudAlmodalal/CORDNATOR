@@ -306,7 +306,7 @@ test('open-task reports distinguish a deadline draft from an active or absent de
   assert.match(inbox[3].text, /^فات موعد[^#]+#3/u);
 });
 
-test('/pending توضيح الموعد finds both first dates and replacements without changing their reminders', async t => {
+test('/sync counts first dates and replacements that /pending توضيح الموعد can show', async t => {
   const draft = JSON.stringify(parseDue('اليوم الساعة ١٢ ليلًا', '2026-01-15T12:00:00Z').draft);
   const { request, filename } = fixture(t, db => {
     db.exec("INSERT INTO trainers(id,name,alias,active) VALUES ('a','أحمد الأول','أحمد',1),('b','أحمد السابق','أحمد',0)");
@@ -338,6 +338,12 @@ test('/pending توضيح الموعد finds both first dates and replacements w
   await request('/pending توضيح الموعد #أحمد_السابق', api, 63);
   assert.match(inbox[2], /تكليف المدرب السابق[^\n]+\/task 6/u);
   assert.doesNotMatch(inbox[2], /\/task [1-5]/u);
+  await request('/sync', api, 64, 99);
+  await request('/sync', api, 64, 7, 'group');
+  assert.equal(inbox.length, 3, 'only the private coordinator can see the count');
+  await request('/sync ٢٠٢٦-٠١', api, 64);
+  assert.match(inbox[3], /مواعيد بانتظار الاختيار: 3 · \/pending توضيح الموعد/u);
+  assert.doesNotMatch(inbox[3], /موعد أول|موعد بديل|تكليف المدرب السابق|synthetic-corrupt|\/task [1-6]/u);
   assert.deepEqual(snapshot(), before);
 });
 
@@ -360,6 +366,9 @@ test('a deadline choice becomes actionable again after cancelling a pending card
   };
   await request('/pending توضيح الموعد', api, 81);
   assert.match(sent.at(-1), /لا توجد مواعيد تنتظر اختيارًا/u);
+  await request('/sync', api, 85);
+  assert.match(sent.at(-1), /مسودّات تصحيح معلّقة: 1/u);
+  assert.doesNotMatch(sent.at(-1), /مواعيد بانتظار الاختيار/u);
   await request('/pending', api, 82);
   assert.match(sent.at(-1), /التقرير[^\n]+2026-01-15 16:30[^\n]+راجع تصحيح البطاقة أولًا/u);
   await request('/task 1', api, 83);
@@ -370,6 +379,8 @@ test('a deadline choice becomes actionable again after cancelling a pending card
   } } });
   await request('/pending توضيح الموعد', api, 84);
   assert.match(sent.at(-1), /التقرير[^\n]+تعديل الموعد بانتظار الاختيار · \/task 1/u);
+  await request('/sync', api, 86);
+  assert.match(sent.at(-1), /مواعيد بانتظار الاختيار: 1 · \/pending توضيح الموعد/u);
   const db = openDb(filename);
   try {
     assert.deepEqual({ ...db.prepare('SELECT due_at,due_draft,last_reminder_for FROM tasks WHERE id=1').get() },

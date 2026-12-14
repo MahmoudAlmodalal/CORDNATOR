@@ -206,10 +206,17 @@ async function check(bundle, tooling) {
     assert.match(sends.at(-1).text, /^رسالة #26 · تكليف/u);
     await webhook({ message_id: 29, text: '/pending بطاقات' });
     assert.doesNotMatch(sends.at(-1).text, /رسالة #26/u);
+    await webhook({ ...forward, message_id: 32, text: 'أرسل تقرير الموعد التجريبي بكرا الساعة ٥' });
+    await webhook({ message_id: 33, text: '/sync' });
+    assert.match(sends.at(-1).text, /مواعيد بانتظار الاختيار: 1 · \/pending توضيح الموعد/u);
+    assert.doesNotMatch(sends.at(-1).text, /تقرير الموعد التجريبي/u);
+    await webhook({ message_id: 34, text: '/pending توضيح الموعد' });
+    assert.match(sends.at(-1).text, /تقرير الموعد التجريبي[^\n]+\/task 32/u);
     await restart({ TRAINERS_JSON: { type: 'json', value: '{synthetic-invalid-directory' } });
     await webhook({ message_id: 17, text: '/sync' });
     assert.match(sends.at(-1).text, /دليل المدربين في Cloudflare غير صالح[^\n]+TRAINERS_JSON/u);
     assert.match(sends.at(-1).text, /رسائل بانتظار الفرز: 1/u, 'an invalid new directory did not replace persisted work');
+    assert.match(sends.at(-1).text, /مواعيد بانتظار الاختيار: 1/u, 'the deadline draft survives a Worker restart');
     assert.doesNotMatch(sends.at(-1).text, /synthetic-invalid-directory/u);
     await webhook({ message_id: 23, text: '/pending تصحيح #أحمد' });
     assert.match(sends.at(-1).text, /مسودّات التصحيح المعلّقة: 1 · المدرب المحفوظ: أحمد[^]*رسالة #10/u);

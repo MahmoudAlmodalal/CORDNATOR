@@ -6,7 +6,7 @@ const { exportStatus } = require('./exports');
 const { sendCommandReply } = require('./command-reply');
 const { telegramRetryAt } = require('./telegram-delivery');
 const { dueReminderCount } = require('./reminders');
-const { summaryDeliveryStatus } = require('./summary');
+const { summaryDeliveryStatus, actionableDeadlineCount } = require('./summary');
 const { lastScheduledCheck, scheduledExecutionStart, scheduledResult } = require('./schedule-status');
 const { readDirectory } = require('./db');
 const { parseTrainerScope, trainersMatchingAlias } = require('./trainers');
@@ -163,11 +163,13 @@ function coordinatorQueueText(db) {
     (SELECT count(*) FROM messages m WHERE ${awaitingIntake()}) AS intake,
     (SELECT count(*) FROM messages m WHERE ${awaitingReview()}) AS review,
     (SELECT count(*) FROM messages m WHERE ${awaitingCorrection()}) AS correction`).get();
-  if (!intake && !review && !correction) return '';
+  const deadlines = actionableDeadlineCount(db);
+  if (!intake && !review && !correction && !deadlines) return '';
   const lines = ['بانتظار قرار المنسّق'];
   if (intake) lines.push(`رسائل بانتظار الفرز: ${intake} · /pending فرز`);
   if (review) lines.push(`ردود بانتظار تأكيد الربط: ${review} · /pending مراجعة`);
   if (correction) lines.push(`مسودّات تصحيح معلّقة: ${correction} · /pending تصحيح`);
+  if (deadlines) lines.push(`مواعيد بانتظار الاختيار: ${deadlines} · /pending توضيح الموعد`);
   return lines.join('\n');
 }
 
