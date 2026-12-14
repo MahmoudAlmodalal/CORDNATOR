@@ -532,6 +532,55 @@ test('a KPI report written in January can name December without touching the Jan
   assert.deepEqual(row(january, 4, 7)[3], {});
 });
 
+test('an invalid archived request link holds only the known affected Sheets month', async t => {
+  const db = openDb();
+  t.after(() => db.close());
+  const trainer = { id: 'a', name: 'أحمد', google_sheets: { '2026-01': 'fake-january-a', '2026-02': 'fake-february-a' } };
+  const other = { id: 'b', name: 'سارة', google_sheets: { '2026-01': 'fake-january-b' } };
+  loadTrainers(db, [trainer, other]);
+  db.exec(`INSERT INTO messages(id,message_key,trainer_id,type,review,task_id,original_text,received_at) VALUES
+      (1,'fixture:1','b','request','recorded',1,'طلب خاص بمدرّب آخر للأسبوع ٣','2026-01-15T08:00:00Z'),
+      (2,'fixture:2','a','request','recorded',2,'أرسل الجدول','2026-01-17T08:00:00Z'),
+      (3,'fixture:3','b','request','recorded',3,'أرسل الخطة','2026-01-15T10:00:00Z');
+    INSERT INTO tasks(id,trainer_id,title,due_at) VALUES
+      (1,'a','تقرير تجريبي','2026-01-15T15:00:00Z'),
+      (2,'a','جدول الشهر القادم','2026-02-10T13:00:00Z'),
+      (3,'b','خطة الشهر','2026-01-15T13:00:00Z');`);
+  const books = new Map([
+    ['fake-january-a', fakeWorkbook(trainer.name, 1, 2026).workbook],
+    ['fake-february-a', fakeWorkbook(trainer.name, 2, 2026).workbook],
+    ['fake-january-b', fakeWorkbook(other.name, 1, 2026).workbook],
+  ]);
+  const janBefore = structuredClone(books.get('fake-january-a'));
+  const reads = [], writes = [];
+  const api = {
+    async read(id) { reads.push(id); return structuredClone(books.get(id)); },
+    async write(id, requests) { writes.push(id); applyCellChanges(books.get(id), requests); },
+  };
+  const now = new Date('2026-01-15T12:00:00Z');
+  const sync = () => syncTrainerSheets(db, sheetTargets([trainer, other]), api, now, () => now.getTime());
+  for (const mutation of ['', "UPDATE messages SET trainer_id='a', task_id=2 WHERE id=1",
+    "DELETE FROM messages WHERE id=1"]) {
+    if (mutation) db.exec(mutation);
+    await assert.rejects(sync(), /Invalid archived request link for task #1/u);
+    assert.deepEqual(books.get('fake-january-a'), janBefore);
+    assert.equal(sheetSyncStatus(db, 'fake-january-a', now.getTime()).issue?.code, 'record_link');
+  }
+  assert.deepEqual(reads, ['fake-february-a', 'fake-january-b']);
+  assert.deepEqual(writes, ['fake-february-a', 'fake-january-b']);
+  const reports = [];
+  await sendSyncReport(db, [trainer, other], { message_id: 7, chat: { id: 7 } }, { month: '2026-01' },
+    async text => { reports.push(text); }, () => now.getTime());
+  assert.match(reports[0], /أحمد.+رابط رسالة التكليف #1 غير صالح/u);
+  assert.doesNotMatch(reports[0], /طلب خاص|تقرير تجريبي|fake-january/u);
+
+  db.exec(`INSERT INTO messages(id,message_key,trainer_id,type,review,task_id,original_text,received_at) VALUES
+    (1,'fixture:restored','a','request','recorded',1,'أرسل التقرير','2026-01-15T08:00:00Z')`);
+  await sync();
+  assert.deepEqual(writes, ['fake-february-a', 'fake-january-b', 'fake-january-a']);
+  assert.equal(sheetSyncStatus(db, 'fake-january-a', now.getTime()).issue, undefined);
+});
+
 test('an unreadable KPI timestamp blocks only its explicitly named workbook', async t => {
   const db = openDb();
   t.after(() => db.close());

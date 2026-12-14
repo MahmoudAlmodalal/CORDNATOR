@@ -1,7 +1,7 @@
 'use strict';
 
 const { createHash } = require('node:crypto');
-const { RecordDateError, kpiRow, sheetRecordsByMonth, sheetText, sheetWeek } = require('./trainer-sheet-data');
+const { RecordDateError, RecordLinkError, kpiRow, sheetRecordsByMonth, sheetText, sheetWeek } = require('./trainer-sheet-data');
 const { transaction } = require('./db');
 const { ProviderRequestError, MissingSheetsConfirmationError, UnverifiedSpreadsheetError } = require('./provider-errors');
 const { readThrottle, nextThrottle } = require('./provider-throttle');
@@ -21,7 +21,7 @@ class UnsupportedSubjectRoutingError extends Error {
 }
 
 function syncIssue(error) {
-  if (error instanceof TemplateError || error instanceof RecordDateError) return error.issue;
+  if (error instanceof TemplateError || error instanceof RecordDateError || error instanceof RecordLinkError) return error.issue;
   if (error instanceof MissingSheetsConfirmationError) return { code: 'write_unconfirmed' };
   if (error instanceof UnverifiedSpreadsheetError) return { code: 'read_identity_unverified' };
   if (error instanceof ProviderRequestError) {

@@ -105,6 +105,13 @@ class RecordDateError extends Error {
   }
 }
 
+class RecordLinkError extends Error {
+  constructor(taskId) {
+    super(`Invalid archived request link for task #${taskId}`);
+    this.issue = { code: 'record_link', taskId };
+  }
+}
+
 function taskType(title) {
   if (/كويز|اختبار تفاعلي/u.test(title)) return 'كويز تفاعلي';
   if (/ملخص|تلخيص/u.test(title)) return 'ملخصات';
@@ -123,21 +130,32 @@ function taskStatus(task, now) {
 }
 
 function sheetRecordsByMonth(db, trainerId, months, now) {
-  /** @type {Map<string, { plans: object[], evaluations: object[], error?: RecordDateError }>} */
+  /** @type {Map<string, { plans: object[], evaluations: object[], error?: RecordDateError | RecordLinkError }> } */
   const byMonth = new Map(months.map(month => [month, { plans: [], evaluations: [] }]));
   const tasks = db.prepare(`
-    SELECT t.id, t.title, t.due_at, t.status, m.original_text,
+    SELECT t.id, t.title, t.due_at, t.status, m.id AS request_id, m.original_text,
       ${sqlDeadline('t.due_at')} AS due_instant,
       ${messageInstant('m')} AS requested_at,
       reply.original_text AS last_reply, (
         SELECT MIN(${messageInstant('done')}) FROM messages done
         WHERE ${confirmedLink('done', 't')} AND done.outcome='done'
       ) AS completed_instant
-    FROM tasks t JOIN messages m ON m.id=t.id
+    FROM tasks t
+    LEFT JOIN messages m ON m.id=t.id AND m.type='request' AND m.trainer_id=t.trainer_id
+      AND (m.task_id=t.id OR m.task_id IS NULL)
     LEFT JOIN messages reply ON reply.id=t.last_reply_id AND ${confirmedLink('reply', 't')}
     WHERE t.trainer_id=? ORDER BY requested_at,t.id
   `).all(trainerId);
   for (const task of tasks) {
+    // Never use a mismatched request's words or timestamps to choose a
+    // workbook. A valid saved deadline can still identify the affected month.
+    if (task.request_id == null) {
+      const error = new RecordLinkError(task.id);
+      if (task.due_instant == null) throw error;
+      const records = byMonth.get(period(task.due_instant, 0).month);
+      if (records) records.error ??= error;
+      continue;
+    }
     const date = task.due_at ? task.due_instant : task.requested_at;
     if (date == null) throw new RecordDateError(task.id);
     const destination = period(date, sheetWeek(task.original_text));
@@ -174,4 +192,4 @@ function sheetRecordsByMonth(db, trainerId, months, now) {
   return byMonth;
 }
 
-module.exports = { RecordDateError, kpiEntry, inspectKpi, kpiRow, sheetRecordsByMonth, sheetText, sheetWeek };
+module.exports = { RecordDateError, RecordLinkError, kpiEntry, inspectKpi, kpiRow, sheetRecordsByMonth, sheetText, sheetWeek };

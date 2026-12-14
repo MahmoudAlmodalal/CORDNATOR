@@ -45,6 +45,9 @@ function describeIssue(issue) {
     case 'plan_sections': return 'راجع ترتيب أقسام الأسابيع الأربعة وعناوينها في الخطة';
     case 'plan_row_duplicate': return `نفس التكليف مرتبط بصفّين في خطة المهام${cell}${other}؛ راجع ملاحظات الربط`;
     case 'plan_row_mixed': return `أكثر من تكليف مرتبط بصف واحد في خطة المهام${cell}؛ راجع ملاحظات الربط`;
+    case 'record_link': return Number.isSafeInteger(issue.taskId) && issue.taskId > 0
+      ? `رابط رسالة التكليف #${issue.taskId} غير صالح؛ راجع الطلب الأصلي قبل إعادة المزامنة`
+      : 'رابط طلب محفوظ غير صالح؛ راجع سجل التكليفات قبل إعادة المزامنة';
     case 'record_date': return Number.isSafeInteger(issue.taskId) && issue.taskId > 0
       ? `تاريخ غير صالح للتكليف #${issue.taskId}؛ راجع البطاقة عبر /task ${issue.taskId}`
       : 'تاريخ غير صالح في ملاحظة تقييم؛ راجع أرشيف المدرب';
