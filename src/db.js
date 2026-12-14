@@ -64,11 +64,12 @@ function initSchema(db) {
     -- A newly queued export starts at generation 1. Receipts and issues
     -- left without a pending export do not belong to it. Preserve any
     -- provider-wide throttle; an UPSERT of an existing export skips this trigger.
-    CREATE TRIGGER IF NOT EXISTS clear_stale_receipts_for_new_export AFTER INSERT ON settings
+    CREATE TRIGGER IF NOT EXISTS clear_stale_receipts_for_new_export_v2 AFTER INSERT ON settings
     WHEN NEW.key = 'export_pending'
     BEGIN
-      DELETE FROM settings WHERE key IN ('export_archive_uploaded', 'export_last_issue');
+      DELETE FROM settings WHERE key IN ('export_archive_uploaded', 'export_archive_snapshot', 'export_last_issue');
     END;
+    DROP TRIGGER IF EXISTS clear_stale_receipts_for_new_export;
     CREATE TRIGGER IF NOT EXISTS refresh_exports_after_trainer_rename AFTER UPDATE OF name ON trainers
     WHEN NEW.name IS NOT OLD.name AND (
       EXISTS (SELECT 1 FROM messages WHERE trainer_id=NEW.id) OR

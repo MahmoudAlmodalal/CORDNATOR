@@ -347,6 +347,7 @@ for (const change of ['a new record', 'a trainer rename']) {
     const setting = key => db.prepare('SELECT value FROM settings WHERE key=?').get(key)?.value;
     const throttle = JSON.stringify({ until: wall + 90_000, attempts: 1 });
     set.run('export_archive_uploaded', '1');
+    set.run('export_archive_snapshot', `1:${archiveSnapshot(db).hash}`);
     set.run('export_last_issue', JSON.stringify({ generation: '1', file: 'tracking', status: 503 }));
     set.run('export_throttle', throttle);
 
@@ -354,6 +355,7 @@ for (const change of ['a new record', 'a trainer rename']) {
     else markDirty(db);
     assert.equal(setting('export_pending'), '1');
     assert.equal(setting('export_archive_uploaded'), undefined);
+    assert.equal(setting('export_archive_snapshot'), undefined);
     assert.equal(setting('export_last_issue'), undefined);
     assert.equal(setting('export_throttle'), throttle, 'the provider delay survives a new export');
 
@@ -373,6 +375,40 @@ for (const change of ['a new record', 'a trainer rename']) {
     assert.deepEqual(attempts, [archive, tracking, tracking]);
   });
 }
+
+test('upgrading the queue trigger clears stale fingerprints only when a new export begins', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'trainer-export-trigger-upgrade-'));
+  const filename = join(dir, 'tracker.sqlite');
+  const old = openDb(filename);
+  let receipt;
+  try {
+    old.exec(`DROP TRIGGER IF EXISTS clear_stale_receipts_for_new_export_v2;
+      CREATE TRIGGER IF NOT EXISTS clear_stale_receipts_for_new_export AFTER INSERT ON settings
+      WHEN NEW.key='export_pending' BEGIN
+        DELETE FROM settings WHERE key IN ('export_archive_uploaded','export_last_issue');
+      END;`);
+    markDirty(old);
+    old.exec("INSERT INTO settings(key,value) VALUES('export_archive_uploaded','1')");
+    receipt = `1:${archiveSnapshot(old).hash}`;
+    old.prepare("INSERT INTO settings(key,value) VALUES('export_archive_snapshot',?)").run(receipt);
+  } finally { old.close(); }
+
+  const db = openDb(filename);
+  t.after(() => { db.close(); rmSync(dir, { recursive: true, force: true }); });
+  const select = db.prepare('SELECT value FROM settings WHERE key=?');
+  assert.equal(select.get('export_archive_snapshot').value, receipt, 'upgrading preserves a pending receipt');
+  markDirty(db);
+  assert.equal(select.get('export_pending').value, '2');
+  assert.equal(select.get('export_archive_snapshot').value, receipt, 'queuing newer data in the same export preserves its receipt');
+  const attempts = [];
+  await exportPending(db, async name => attempts.push(name));
+  assert.deepEqual(attempts, [tracking]);
+  assert.equal(select.get('export_archive_snapshot'), undefined, 'success clears the confirmed fingerprint');
+  db.prepare("INSERT INTO settings(key,value) VALUES('export_archive_snapshot',?)").run(receipt);
+  markDirty(db);
+  assert.equal(select.get('export_pending').value, '1');
+  assert.equal(select.get('export_archive_snapshot'), undefined, 'a new export drops an isolated old fingerprint');
+});
 
 test('a change during an upload remains eligible for the next export', async t => {
   const db = openDb();
