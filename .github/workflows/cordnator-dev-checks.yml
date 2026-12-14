@@ -150,10 +150,16 @@ jobs:
 
           check_archived_tracker_integrity() {
             local archive="$backup_dir/n8n-backup.tar.gz" copy_dir="$backup_dir/broken-link"
+            local warning="$backup_dir/tracker-check-warning.log" expected_warning
             local bad_archive="$backup_dir/broken-link.tar.gz" output before member
             before="$(sha256sum "$archive")"
-            output="$(NODE_NO_WARNINGS=1 node scripts/check-backup.js "$archive" 2>&1)"
+            output="$(NODE_NO_WARNINGS=1 node scripts/check-backup.js "$archive" 2> "$warning")"
             [[ "$output" == 'Tracking database passed its local integrity check.' ]]
+            # The disposable archive has one unconfirmed reminder, not a broken receipt.
+            expected_warning="$(printf '%s\n' 'Telegram reminders with unconfirmed delivery: 1.' \
+              'Some reminders may already have arrived; review the private Telegram chat before resuming scheduled reminders.' \
+              'After restoring, use /pending محاولات التذكير to list current attempts without resending them.')"
+            [[ "$(cat "$warning")" == "$expected_warning" ]]
             printf '%s\n' 'The tracker integrity check passed on the exact saved backup archive.'
 
             # Make a negative control from only the tracker file in the synthetic
