@@ -18,5 +18,10 @@ const dueRemindersSql = `SELECT t.id, t.title, t.due_at, ${due} AS due_instant, 
   ORDER BY ${due}, t.id`;
 const dueReminderCountSql = `SELECT count(*) AS total FROM tasks t JOIN trainers r ON r.id = t.trainer_id
   WHERE ${unsent} AND ${due} <= ?`;
+// A real receipt for a previous deadline is normal after rescheduling.
+// Warn only when the saved value cannot be read and the task can still remind.
+const unreadableReminderReceiptCountSql = `SELECT count(*) AS total FROM tasks t JOIN trainers r ON r.id = t.trainer_id
+  WHERE ${unsent} AND ${due} IS NOT NULL AND t.last_reminder_for IS NOT NULL
+    AND ${sqlDeadline('t.last_reminder_for')} IS NULL`;
 
-module.exports = { reminderQueue, dueRemindersSql, dueReminderCountSql };
+module.exports = { reminderQueue, dueRemindersSql, dueReminderCountSql, unreadableReminderReceiptCountSql };

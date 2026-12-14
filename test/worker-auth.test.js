@@ -763,6 +763,35 @@ for (const successBody of [false, true]) test(`Worker defers reminders on a rate
   assert.equal(marker(), '2026-12-13T11:00:00Z');
 });
 
+test('Worker /sync reports unreadable reminder history even before the deadline', async t => {
+  t.mock.method(Date, 'now', () => Date.parse('2026-12-13T12:00:00Z'));
+  const trainers = [{ id: 'a', name: 'اسم خاص تجريبي' }];
+  const { db, call } = workerTracker(t, { TRAINERS_JSON: JSON.stringify(trainers) });
+  loadTrainers(db, trainers);
+  db.exec("INSERT INTO tasks(id,trainer_id,title,due_at,last_reminder_for) " +
+    "VALUES (801,'a','private fixture','2026-12-14T10:00:00Z','invalid private receipt')");
+  const reports = [];
+  fixtureFetch = async (address, options) => {
+    const url = new URL(address);
+    assert.equal(url.hostname, 'api.telegram.org');
+    assert.ok(url.pathname.endsWith('/sendMessage'));
+    reports.push(JSON.parse(options.body));
+    return Response.json({ ok: true, result: { message_id: 101, chat: { id: 1 } } });
+  };
+  const sync = (from, type) => call('/update', { message: { message_id: 77, text: '/sync',
+    from: { id: from }, chat: { id: 1, type } } });
+  await sync(2, 'private');
+  await sync(1, 'group');
+  assert.deepEqual(reports, []);
+  await sync(1, 'private');
+  assert.equal(reports.length, 1);
+  assert.match(reports[0].text, /تعذّر قراءة تأكيد تذكير محفوظ: 1/u);
+  assert.match(reports[0].text, /تذكيرات مستحقة غير مؤكّدة الإرسال: 0/u);
+  assert.doesNotMatch(reports[0].text, /private|اسم خاص تجريبي|#801/u);
+  assert.equal(db.prepare('SELECT last_reminder_for FROM tasks WHERE id=801').get().last_reminder_for,
+    'invalid private receipt');
+});
+
 test('Worker /sync lists Telegram and OneDrive failures from the same scheduled check', async t => {
   let wall = Date.parse('2026-12-13T12:00:00Z');
   t.mock.method(Date, 'now', () => wall);

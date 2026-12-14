@@ -63,6 +63,41 @@ test('a forwarded /help is archived instead of running the command', async t => 
   finally { db.close(); }
 });
 
+test('/sync privately warns about unreadable active reminder receipts without changing delivery', async t => {
+  t.mock.method(Date, 'now', () => Date.parse('2026-01-15T12:00:00Z'));
+  const { request, filename } = fixture(t, db => db.exec(
+    "INSERT INTO trainers(id,name) VALUES ('a','اسم خاص تجريبي'); " +
+    "INSERT INTO tasks(id,trainer_id,title,status,due_at,last_reminder_for) VALUES " +
+    "(801,'a','private due','waiting','2026-01-15T10:00:00Z','private receipt'), " +
+    "(802,'a','private future','following','2026-01-16T10:00:00Z','2026-02-30T10:00:00Z'), " +
+    "(803,'a','private closed','done','2026-01-15T10:00:00Z','private receipt'), " +
+    "(804,'a','private invalid deadline','waiting','2026-02-30T10:00:00Z','private receipt'), " +
+    "(805,'a','private rescheduled','waiting','2026-01-15T10:00:00Z','2026-01-14T10:00:00Z'), " +
+    "(806,'a','private confirmed','waiting','2026-01-15T10:00:00Z','2026-01-15T12:00:00+02:00');"));
+  const reports = [];
+  const api = { async send(text, id) { reports.push({ text, id }); },
+    async card() { assert.fail('/sync must not deliver cards'); },
+    async upload() { assert.fail('/sync must not upload'); } };
+  await request('/sync', api, 77, 99);
+  await request('/sync', api, 77, 7, 'group');
+  assert.deepEqual(reports, []);
+  await request('/sync', api, 77);
+  assert.equal(reports[0].id, 77);
+  assert.match(reports[0].text, /تذكيرات مستحقة غير مؤكّدة الإرسال: 2/u);
+  assert.match(reports[0].text, /تعذّر قراءة تأكيد تذكير محفوظ: 2/u);
+  assert.doesNotMatch(reports[0].text, /private|اسم خاص تجريبي|2026-02-30|#80[1-6]/u);
+
+  const db = openDb(filename);
+  try {
+    const saved = db.prepare('SELECT last_reminder_for FROM tasks WHERE id BETWEEN 801 AND 802 ORDER BY id').all();
+    assert.deepEqual(saved.map(row => row.last_reminder_for), ['private receipt', '2026-02-30T10:00:00Z']);
+    db.exec('UPDATE tasks SET last_reminder_for=due_at WHERE id IN (801,802)');
+  } finally { db.close(); }
+  await request('/sync', api, 78);
+  assert.doesNotMatch(reports[1].text, /تعذّر قراءة تأكيد تذكير محفوظ/u);
+  assert.match(reports[1].text, /تذكيرات مستحقة لم تُرسل: 1/u);
+});
+
 test('/sync separates intake, reply review, and saved corrections from undelivered Telegram cards', async t => {
   const { request, filename } = fixture(t, db => db.exec(`
     INSERT INTO trainers(id,name) VALUES ('a','اسم خاص تجريبي');

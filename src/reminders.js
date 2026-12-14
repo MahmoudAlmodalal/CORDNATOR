@@ -1,7 +1,7 @@
 'use strict';
 const { formatDeadline } = require('./dates');
 const { isRateLimit } = require('./provider-errors');
-const { dueRemindersSql, dueReminderCountSql } = require('./reminder-query');
+const { dueRemindersSql, dueReminderCountSql, unreadableReminderReceiptCountSql } = require('./reminder-query');
 
 function clip(text, limit) {
   return text.length <= limit ? text : text.slice(0, limit - 1).replace(/[\uD800-\uDBFF]$/u, '') + '…';
@@ -9,6 +9,10 @@ function clip(text, limit) {
 
 function dueReminderCount(db, now) {
   return db.prepare(dueReminderCountSql).get(now.getTime() / 1000).total;
+}
+
+function unreadableReminderReceiptCount(db) {
+  return db.prepare(unreadableReminderReceiptCountSql).get().total;
 }
 
 async function sendReminders(db, now, send) {
@@ -49,4 +53,4 @@ async function remindDuringDirectoryFailure(db, now, telegram, directoryError) {
   throw directoryError;
 }
 
-module.exports = { sendReminders, dueReminderCount, remindDuringDirectoryFailure };
+module.exports = { sendReminders, dueReminderCount, unreadableReminderReceiptCount, remindDuringDirectoryFailure };
