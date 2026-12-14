@@ -134,6 +134,7 @@ function summaryDeliveryStatus(db, asOf) {
   const state = dailySummaryProgress(db);
   const { date, due } = summarySchedule(asOf);
   if (state?.unreadable && (!state.date || state.date === date)) return { kind: 'unreadable' };
+  if (state?.date > date) return { kind: 'future', date: state.date };
   if (state?.pages && state.date < date) {
     // Older pages won't be delivered on a new local date, but keep the last
     // incomplete attempt visible until a current summary replaces it.

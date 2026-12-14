@@ -355,6 +355,38 @@ test('/sync reports a partially delivered summary after midnight without replayi
   assert.doesNotMatch(reports[2], /لم يكتمل|لم يُسجّل إرسال ملخّص اليوم/u);
 });
 
+test('/sync explains a future summary record without resending or exposing the saved pages', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'trainer-future-summary-'));
+  t.after(() => rmSync(dir, { recursive: true }));
+  const filename = join(dir, 'tracker.sqlite');
+  let wall = Date.parse('2026-07-11T13:00:00Z');
+  const progress = JSON.stringify({ date: '2026-07-12', pages: ['synthetic future private page'], next: 0 });
+  const db = openDb(filename);
+  try { db.prepare("INSERT INTO settings(key,value) VALUES('daily_summary',?)").run(progress); }
+  finally { db.close(); }
+  const sent = [];
+  const options = { filename, trainers: [], clock: () => wall, config: { chatId: 7, coordinatorId: 7 }, api: {
+    async send(text, replyTo) { sent.push({ text, replyTo }); },
+    async upload() { assert.fail('neither a status report nor an empty scheduled check should upload'); },
+  } };
+  const news = message_id => run({ ...options, update: { message: {
+    message_id, text: '/sync', chat: { id: 7, type: 'private' }, from: { id: 7 },
+  } } });
+  await news(20);
+  wall = Date.parse('2026-07-11T14:10:00Z');
+  await run(options);
+  await news(21);
+  assert.deepEqual(sent.map(row => row.replyTo), [20, 21]);
+  for (const { text } of sent) {
+    assert.match(text, /تاريخ الملخّص المحفوظ \(2026-07-12\) لاحق لليوم/u);
+    assert.match(text, /راجع ساعة التشغيل/);
+    assert.doesNotMatch(text, /synthetic future private page|لم يُسجّل إرسال ملخّص اليوم بعد/u);
+  }
+  const after = openDb(filename);
+  try { assert.equal(after.prepare("SELECT value FROM settings WHERE key='daily_summary'").get().value, progress); }
+  finally { after.close(); }
+});
+
 test('/sync shows when the daily summary is due but Telegram has not started it', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'trainer-summary-not-started-'));
   t.after(() => rmSync(dir, { recursive: true }));
