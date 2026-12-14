@@ -97,6 +97,7 @@ async function check(bundle, tooling) {
             if (failure === 'rate-limit') return Response.json({
               ok: false, error_code: 429, parameters: { retry_after: 300 },
             }, { status: 429 });
+            if (failure === 'timeout') return Response.json({ ok: false, error_code: 408 }, { status: 408 });
             return Response.json({ ok: true, result: {
               message_id: 200 + downloads.length, chat: { id: 7 },
               document: { file_id: 'synthetic-file', file_unique_id: 'synthetic-unique',
@@ -407,6 +408,22 @@ async function check(bundle, tooling) {
       assert.ok(legacyDeadlineIndexes.every(index => !indexNames.has(index) && indexNames.has(`${index}_v2`)));
     } finally { migrated.close(); }
     console.log('Local workerd upgraded the deadline indexes, retained the invalid record and sent only the valid reminder.');
+
+    stateDir = mkdtempSync(join(dataDir, 'export-timeout-probe-'));
+    runtime = boot();
+    const beforeTimeout = downloads.length;
+    const archive = 'أرشيف الرسائل.xlsx', tracking = 'متابعة التكليفات.xlsx';
+    const timedExport = { message_id: 601, text: '/export' };
+    trackingFailure = 'timeout';
+    await webhook(timedExport, null);
+    assert.deepEqual(downloads.slice(beforeTimeout), [archive, tracking]);
+    await restart();
+    await webhook(timedExport, { ok: true, exported: false, unconfirmed: true });
+    assert.match(await status(602), /تأكّد إرسال الأرشيف؛ تعذّر تأكيد وصول ملف المتابعة/u);
+    assert.deepEqual(downloads.slice(beforeTimeout), [archive, tracking], 'replaying a timed-out export must not send any file');
+    await webhook({ ...timedExport, message_id: 603 }, { ok: true, exported: true });
+    assert.deepEqual(downloads.slice(beforeTimeout), [archive, tracking, archive, tracking]);
+    console.log('Local workerd retained the uncertain Excel delivery after restart and sent files only for a fresh export.');
   } finally {
     try { await runtime?.dispose(); } finally { rmSync(dataDir, { recursive: true, force: true }); }
   }
