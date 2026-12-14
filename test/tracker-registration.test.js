@@ -1,6 +1,10 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const { spawnSync } = require('node:child_process');
+const { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
+const { tmpdir } = require('node:os');
+const { join, resolve } = require('node:path');
 const test = require('node:test');
 const { checkRegistration } = require('../scripts/check-tracker-registration');
 
@@ -16,4 +20,30 @@ test('the n8n boot probe requires loaded node metadata, version and operations',
   assert.throws(() => checkRegistration([base, { ...tracker, version: 2 }], true), /version 1/u);
   assert.throws(() => checkRegistration([base, { ...tracker,
     properties: [{ name: 'operation', type: 'options', options: [{ value: 'update' }] }] }], true), /update and tick/u);
+});
+
+test('the n8n probe runs when Docker passes it to Node through stdin', t => {
+  const home = mkdtempSync(join(tmpdir(), 'tracker-registration-probe-'));
+  t.after(() => rmSync(home, { recursive: true }));
+  const inventory = join(home, '.cache/n8n/public/types');
+  mkdirSync(inventory, { recursive: true });
+  const input = readFileSync(resolve(__dirname, '../scripts/check-tracker-registration.js'));
+  const probe = mode => spawnSync(process.execPath, ['--input-type=commonjs', '-', mode], {
+    input, env: { HOME: home, USERPROFILE: home }, encoding: 'utf8',
+  });
+  const base = { name: 'n8n-nodes-base.manualTrigger' };
+  const tracker = { name: 'CUSTOM.trainerTracking', version: 1,
+    properties: [{ name: 'operation', type: 'options', options: [{ value: 'update' }, { value: 'tick' }] }] };
+  const save = nodes => writeFileSync(join(inventory, 'nodes.json'), JSON.stringify(nodes));
+  save([base]);
+  const missing = probe('present');
+  assert.equal(missing.status, 1, 'stdin must fail if the tracker is missing');
+  assert.match(missing.stderr, /registration count/u);
+  const control = probe('absent');
+  assert.equal(control.status, 0, control.stderr);
+  assert.match(control.stdout, /empty-extension control/u);
+  save([base, tracker]);
+  const loaded = probe('present');
+  assert.equal(loaded.status, 0, loaded.stderr);
+  assert.match(loaded.stdout, /v1 with update and tick/u);
 });

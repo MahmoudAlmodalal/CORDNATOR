@@ -20,7 +20,8 @@ function checkRegistration(nodes, expectTracker) {
   assert.ok(values?.includes('update') && values.includes('tick'), 'CUSTOM.trainerTracking must offer update and tick');
 }
 
-if (require.main === module) {
+// Node's stdin entry has no require.main; Docker supplies this file that way.
+if (require.main === module || process.argv[1] === '-') {
   const mode = process.argv[2];
   try {
     assert.ok(mode === 'present' || mode === 'absent', 'select present or absent');
