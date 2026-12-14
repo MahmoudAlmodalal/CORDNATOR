@@ -89,8 +89,10 @@ const pastWeekday = /^\s+(?:(?:اللي|الي)\s+)?(?:الماضي|السابق
 const morningWords = 'صباحا?|فجرا?';
 const eveningWords = 'مساء|عصرا?|ظهرا?|ليلا?';
 const periodWords = `${morningWords}|${eveningWords}`;
+const deadlineBoundary = String.raw`قبل\s+(?:الظهر|وقت\s+الظهر|ما\s+ينتهي\s+الدوام)|(?:قبل\s+)?ب?(?:نهاي[ةه]|انتهاء|اخر)\s+(?:الدوام|دوام)`;
+const boundaryWithoutClock = dayPhrase(deadlineBoundary);
 const calendarOffset = dayPhrase(String.raw`بعد\s+(?:يومين|(\d+)\s+(?:ايام|يوما?))`);
-const calendarOffsetTail = new RegExp(String.raw`^(?:\s+من\s+(?:الان|اليوم)(?![\p{L}\p{M}\p{N}_]))?[\s،,.;؛!?؟]*(?:$|(?:عند\s+)?الساع[ةه](?![\p{L}\p{M}\p{N}_])|\d{1,2}:|(?:${periodWords})(?![\p{L}\p{M}\p{N}_]))`, 'u');
+const calendarOffsetTail = new RegExp(String.raw`^(?:\s+من\s+(?:الان|اليوم)(?![\p{L}\p{M}\p{N}_]))?[\s،,.;؛!?؟]*(?:$|(?:عند\s+)?الساع[ةه](?![\p{L}\p{M}\p{N}_])|\d{1,2}:|(?:${periodWords}|${deadlineBoundary})(?![\p{L}\p{M}\p{N}_]))`, 'u');
 
 const writtenHours = new Map([
   'الواحدة|واحدة|واحد', 'الثانية|اثنين|ثنتين|تنتين', 'الثالثة|ثلاثة|تلاتة',
@@ -305,6 +307,10 @@ function parseDue(text, anchorIso) {
     // A non-local clock can cross midnight during conversion. Ask for both
     // fields instead of applying the configured zone to the written date.
     return finish({ page: anchor, day: null, hour: null, minute: 0, period: null, zoneReview: true });
+  }
+  if (!clockMatch && boundaryWithoutClock.test(normalized)) {
+    // An end-of-work or noon cutoff is not the end of the calendar day.
+    return finish({ ...dateDraft, hour: null, minute: 0, period: null });
   }
   const clauseClocks = clauses.length > 1 ? clauses.flatMap(clause => {
     const match = findClock(clause);

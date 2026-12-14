@@ -119,6 +119,24 @@ test('deadlines written in another timezone ask for a Jerusalem date and clock',
   assert.equal(parseDue('أرسل تقريرًا عن اختلاف توقيت المدن', anchor).draft, null);
 });
 
+test('a workday or noon boundary does not silently schedule the end of the day', () => {
+  const anchor = '2026-12-14T13:00:00Z';
+  for (const text of ['أرسل التقرير بكرا قبل نهاية الدوام', 'أرسل التقرير بكرا قبل ما ينتهي الدوام',
+    'أرسل التقرير بكرا قبل الظهر', 'أرسل التقرير بكرا آخر الدوام']) {
+    const parsed = parseDue(text, anchor);
+    assert.equal(parsed.dueAt, null, text);
+    assert.equal(parsed.draft?.day, '2026-12-15', text);
+    assert.equal(parsed.draft?.hour, null, text);
+    assert.match(duePrompt(parsed.draft).text, /وقت دقيق/u);
+    assert.equal(enterDueTime(parsed.draft, '١١:٣٠').dueAt, '2026-12-15T09:30:00.000Z');
+  }
+  const offset = parseDue('أرسل التقرير بعد يومين قبل نهاية الدوام', anchor);
+  assert.equal(offset.dueAt, null);
+  assert.equal(offset.draft?.day, '2026-12-16');
+  assert.equal(parseDue('أرسل التقرير بكرا آخر اليوم', anchor).dueAt, '2026-12-15T21:59:00.000Z');
+  assert.equal(parseDue('أرسل التقرير بكرا قبل نهاية الدوام الساعة ١٦', anchor).dueAt, '2026-12-15T14:00:00.000Z');
+});
+
 test('spaces around a clock colon preserve the minutes and still reject malformed times', () => {
   const anchor = '2025-01-06T10:00:00Z';
   const expected = '2025-01-07T15:30:00.000Z';
