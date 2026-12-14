@@ -1,6 +1,6 @@
 'use strict';
 const { statuses } = require('./labels');
-const { formatDeadline, readDueDraft, shiftDay, validCalendarDay, calendarMidnight } = require('./dates');
+const { formatDeadline, formatSavedDeadline, readDueDraft, shiftDay, validCalendarDay, calendarMidnight } = require('./dates');
 const { trainerChoices, parseTrainerScope } = require('./trainers');
 const { sqlInstant, instantMillis } = require('./sql-timestamps');
 const { reminderQueue, unreadableReminderReceiptCountSql, unreadableReminderReceiptPageSql,
@@ -85,7 +85,7 @@ function summaryPages(db, now, {
     const due = dated ? Math.round(row.due_instant * 1000) : NaN;
     if (filter === 'overdue' && !(dated && due < asOf)) continue;
     if (filter === 'undated' && dated) continue;
-    const localDeadline = dated ? formatDeadline(due) : null;
+    const localDeadline = dated ? formatSavedDeadline(due) : null;
     const localDay = localDeadline?.slice(0, 10);
     if (dayRange && (!localDay || localDay < dayRange.first || localDay > dayRange.last)) continue;
     const draft = readDueDraft(row.due_draft);

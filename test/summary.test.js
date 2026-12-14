@@ -6,7 +6,7 @@ const { mkdtempSync, rmSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join, resolve } = require('node:path');
 const { openDb } = require('../src/db');
-const { sendSummary, sendOpenTasks, summaryDeliveryStatus } = require('../src/summary');
+const { sendSummary, sendOpenTasks, parsePendingRequest, summaryDeliveryStatus } = require('../src/summary');
 const { confirmReply } = require('../src/replies');
 const { stageCorrection, commitCorrection } = require('../src/corrections');
 
@@ -28,6 +28,47 @@ test('sends once at five in Jerusalem in winter and summer, including an empty s
   await tick('2026-07-15T15:00:00Z');
   assert.equal(inbox.length, 2);
   assert.match(inbox[1], /وقت إعداد القائمة: 2026-07-15 17:00 بتوقيت القدس/u);
+});
+
+test('pending and daily rows distinguish the repeated hour without changing filters or overdue order', async t => {
+  const db = openDb();
+  t.after(() => db.close());
+  db.exec(`INSERT INTO trainers(id,name) VALUES('a','مدرّب تجريبي');
+    INSERT INTO tasks(id,trainer_id,title,due_at) VALUES
+      (2,'a','التكليف الثاني','2025-10-26T01:30:00+02:00'),
+      (8,'a','التكليف الأول','2025-10-26T01:30:00+03:00'),
+      (9,'a','اليوم التالي','2025-10-27T01:30:00+02:00');`);
+  const saved = () => db.prepare('SELECT id,due_at,status,last_reminder_for FROM tasks ORDER BY id').all();
+  const before = saved();
+  const rows = page => page.split('\n').filter(line => line.startsWith('• '));
+  const between = new Date('2025-10-25T23:00:00Z');
+  const message = { chat: { id: 7, type: 'private' }, from: { id: 7 }, message_id: 1, text: '/pending ٢٠٢٥-١٠-٢٦' };
+  const dateFilter = parsePendingRequest(message);
+  assert.ok(dateFilter);
+  const pending = [];
+  const reply = async page => pending.push(page);
+  await sendOpenTasks(db, between, message, dateFilter, reply);
+  await sendOpenTasks(db, between, message, dateFilter, reply);
+  assert.equal(pending.length, 1);
+  const view = rows(pending[0]);
+  assert.equal(view.length, 2);
+  assert.match(view[0], /2025-10-26 01:30 \(الأولى\) \(متأخر\) · #8$/u);
+  assert.match(view[1], /2025-10-26 01:30 \(الثانية\) · #2$/u);
+  assert.doesNotMatch(pending[0], /اليوم التالي/u);
+
+  const daily = [];
+  const tick = async () => sendSummary(db, new Date('2025-10-26T15:00:00Z'), async page => daily.push(page));
+  await tick();
+  await tick();
+  assert.equal(daily.length, 1);
+  assert.match(daily[0], /وقت إعداد القائمة: 2025-10-26 17:00 بتوقيت القدس/u);
+  const overview = rows(daily[0]);
+  assert.equal(overview.length, 3);
+  assert.match(overview[0], /2025-10-26 01:30 \(الأولى\) \(متأخر\) · #8$/u);
+  assert.match(overview[1], /2025-10-26 01:30 \(الثانية\) \(متأخر\) · #2$/u);
+  assert.match(overview[2], /2025-10-27 01:30 · #9$/u);
+  assert.deepEqual(saved(), before);
+  assert.equal(db.prepare("SELECT value FROM settings WHERE key='export_pending'").get(), undefined);
 });
 
 test('catches up once the same day if the five o’clock tick is missed', async t => {
