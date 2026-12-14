@@ -162,14 +162,15 @@ function summaryDeliveryStatus(db, asOf) {
   const { date, due } = summarySchedule(asOf);
   if (state?.unreadable && (!state.date || state.date === date)) return { kind: 'unreadable' };
   if (state?.date > date) return { kind: 'future', date: state.date };
-  if (state?.date < date && (state.unreadable || state.recovered || state.unconfirmed)) {
-    // Preserve the warning across midnight without inventing a page count.
-    return { kind: 'expired_unreadable', date: state.date, todayDue: due };
-  }
-  if (state?.pages && state.date < date) {
-    // Older pages won't be delivered on a new local date, but keep the last
-    // incomplete attempt visible until a current summary replaces it.
-    return { kind: 'expired', date: state.date, confirmed: state.next, total: state.pages.length, todayDue: due };
+  if (state?.date < date) {
+    // Older pages won't be sent on a new local day. Keep their last known
+    // status visible without inventing counts for an unreadable record.
+    const previous = { date: state.date, todayDue: due };
+    if (state.unreadable || state.recovered) return { kind: 'expired_unreadable', ...previous };
+    if (state.unconfirmed) {
+      return { kind: 'expired_unconfirmed', ...previous, confirmed: state.confirmed, total: state.total };
+    }
+    if (state.pages) return { kind: 'expired', ...previous, confirmed: state.next, total: state.pages.length };
   }
   if (state?.date !== date) return due ? { kind: 'not_recorded' } : null;
   if (state.recovered) return { kind: 'unreadable' };
