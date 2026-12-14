@@ -216,11 +216,18 @@ function writeEvaluations(requests, protectedScores, sheet, week, { plans, evalu
       const cell = `E${index + 1}`;
       throw new TemplateError(`KPI week ${week}: missing formula in ${cell}`, 'missing_formula', week, cell);
     }
+    const key = `kpi:${criterion}`;
+    for (const column of [2, 3, 5]) {
+      const marker = owner(cells[column]);
+      if (marker && marker.key !== key) {
+        const cell = `${String.fromCharCode(65 + column)}${index + 1}`;
+        throw new TemplateError(`KPI week ${week}: mismatched criterion marker in ${cell}`, 'kpi_row_link', week, cell);
+      }
+    }
     criteria.add(criterion);
     const evaluation = current.get(criterion);
     const tasks = plans.filter(plan => plan.week === week && plan.criterion === criterion);
     const plan = evaluation?.plan ?? [...new Set(tasks.map(task => task.values[1]))].join('\n');
-    const key = `kpi:${criterion}`;
     writeCell(requests, sheet.properties.sheetId, index, 2, cells[2], key, plan || null);
     const score = evaluation?.score ?? null;
     const existing = cells[3]?.userEnteredValue?.numberValue;

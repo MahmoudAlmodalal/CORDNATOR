@@ -32,11 +32,12 @@ function parseSyncRequest(message) {
 
 function describeIssue(issue) {
   const week = [1, 2, 3, 4].includes(issue.week) ? `، تبويب «الأسبوع ${issue.week}»` : '';
-  const cell = typeof issue.cell === 'string' && /^[ABE][1-9]\d{0,6}$/u.test(issue.cell) ? ` في ${issue.cell}` : '';
+  const cell = typeof issue.cell === 'string' && /^[A-F][1-9]\d{0,6}$/u.test(issue.cell) ? ` في ${issue.cell}` : '';
   const other = typeof issue.otherCell === 'string' && /^B[1-9]\d{0,6}$/u.test(issue.otherCell) ? ` و${issue.otherCell}` : '';
   const status = Number.isInteger(issue.status) && issue.status >= 400 && issue.status <= 599 ? ` (HTTP ${issue.status})` : '';
   switch (issue.code) {
     case 'missing_formula': return `صيغة مفقودة${cell}${week}`;
+    case 'kpi_row_link': return `خلية مرتبطة بمعيار مختلف${cell}${week}؛ راجع عنوان الصف وموقع الخلية`;
     case 'duplicate_criterion': return `معيار مكرّر${cell}${week}`;
     case 'criteria_count': {
       const ids = Array.isArray(issue.missingCriteria) ? issue.missingCriteria.slice(0, kpiLabels.length) : [];

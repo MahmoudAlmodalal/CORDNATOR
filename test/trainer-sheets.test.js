@@ -622,6 +622,53 @@ test('near-match KPI row labels are not treated as the official criteria', async
   assert.equal(sheetSyncStatus(db, 'fake-january', now.getTime()).issue, undefined);
 });
 
+test('sync holds KPI writes if a previously written score sits under a different criterion', async t => {
+  const db = openDb();
+  t.after(() => db.close());
+  const trainer = { id: 'a', name: 'أحمد', google_sheets: { '2026-01': 'fake-january', '2026-02': 'fake-february' } };
+  loadTrainers(db, [trainer]);
+  const jan = fakeWorkbook(trainer.name, 1, 2026);
+  const feb = fakeWorkbook(trainer.name, 2, 2026);
+  const books = new Map([['fake-january', jan.workbook], ['fake-february', feb.workbook]]);
+  const add = (id, text) => db.prepare(`INSERT INTO messages(id,message_key,trainer_id,type,review,original_text,received_at)
+    VALUES (?,?,'a','note','recorded',?,'2026-02-01T10:00:00Z')`).run(id, `fixture:${id}`, text);
+  const writes = [];
+  const api = { async read(id) { return structuredClone(books.get(id)); },
+    async write(id, requests) { writes.push(id); applyCellChanges(books.get(id), requests); } };
+  const now = new Date('2026-02-01T12:00:00Z');
+  const sync = () => syncTrainerSheets(db, sheetTargets([trainer]), api, now, () => now.getTime());
+  add(1, 'تقييم جودة الشرح للأسبوع ١ شهر ٢٠٢٦-٠١: ٨٠٪');
+  await sync();
+  assert.deepEqual(writes, ['fake-january']);
+  const janQuality = jan.weeks[0].data[0].rowData[7].values;
+  const janSummaries = jan.weeks[0].data[0].rowData[8].values;
+  assert.match(janQuality[3].note, /\|kpi:2\|/u);
+  const first = janQuality[0].userEnteredValue, second = janSummaries[0].userEnteredValue;
+  janQuality[0].userEnteredValue = second;
+  janSummaries[0].userEnteredValue = first;
+  const unchanged = structuredClone(jan.workbook);
+  add(2, 'تقييم جودة التلاخيص للأسبوع ١ شهر ٢٠٢٦-٠١: ٦٠٪');
+  add(3, 'تقييم جودة الشرح للأسبوع ١ شهر ٢٠٢٦-٠٢: ٧٠٪');
+  await assert.rejects(sync(), /KPI week 1: mismatched criterion marker in D8/u);
+  assert.deepEqual(writes, ['fake-january', 'fake-february']);
+  assert.deepEqual(jan.workbook, unchanged);
+  const issue = sheetSyncStatus(db, 'fake-january', now.getTime()).issue;
+  assert.equal(issue?.code, 'kpi_row_link');
+  const replies = [];
+  await sendSyncReport(db, [trainer], { chat: { id: 7 }, message_id: 9 }, { month: '2026-01' },
+    async text => { replies.push(text); }, () => now.getTime());
+  assert.match(replies[0], /خلية مرتبطة بمعيار مختلف في D8، تبويب «الأسبوع 1»/u);
+  assert.doesNotMatch(replies[0], /٨٠٪|٦٠٪|kpi:2/u);
+
+  janQuality[0].userEnteredValue = first;
+  janSummaries[0].userEnteredValue = second;
+  await sync();
+  assert.deepEqual(writes, ['fake-january', 'fake-february', 'fake-january']);
+  assert.equal(janQuality[3].userEnteredValue.numberValue, 0.8);
+  assert.equal(janSummaries[3].userEnteredValue.numberValue, 0.6);
+  assert.deepEqual(janQuality[4], jan.formula);
+});
+
 test('sync shows only known missing criteria and keeps older diagnostics readable', async t => {
   const db = openDb();
   t.after(() => db.close());
