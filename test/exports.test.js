@@ -8,7 +8,7 @@ const ExcelJS = require('exceljs');
 const { openDb, loadTrainers, markDirty } = require('../src/db');
 const { confirmReply } = require('../src/replies');
 const { stageCorrection, commitCorrection } = require('../src/corrections');
-const { exportPending, trackingWorkbook } = require('../src/exports');
+const { exportPending, exportStatus, trackingWorkbook } = require('../src/exports');
 const { archiveSnapshot } = require('../src/archive-export');
 const { MissingUploadConfirmationError } = require('../src/provider-errors');
 const { run } = require('../src/runtime');
@@ -191,6 +191,7 @@ test('retry replaces both OneDrive workbooks with the latest confirmed links', a
   stageCorrection(db, 3, {task_id: 2});
   commitCorrection(db, 3);
   markDirty(db);
+  assert.equal(exportStatus(db).archiveUploaded, false, 'the archive must still be uploaded if the confirmed link changed');
   await exportPending(db, upload);
   await exportPending(db, upload);
   assert.deepEqual(files, [archive, tracking, archive, archive, tracking]);
@@ -262,6 +263,9 @@ for (const reuse of [true, false]) {
     }
     db.close();
     db = openDb(filename);
+    const status = exportStatus(db);
+    assert.equal(status.archiveUploaded, reuse);
+    assert.equal(status.archiveMatchesEarlier, reuse);
     unavailable = false;
     await exportPending(db, upload);
     await exportPending(db, upload);

@@ -70,7 +70,7 @@ function describeIssue(issue) {
 }
 
 function oneDriveStatusText(db, asOf, configured) {
-  const { pending, archiveUploaded, lastSuccess, lastSuccessUnreadable, issue, retryAt } = exportStatus(db, asOf);
+  const { pending, archiveUploaded, archiveMatchesEarlier, lastSuccess, lastSuccessUnreadable, issue, retryAt } = exportStatus(db, asOf);
   const lines = ['OneDrive (بتوقيت القدس)', lastSuccess != null
     ? `آخر رفع مؤكّد للملفّين: ${formatDeadline(lastSuccess)}`
     : lastSuccessUnreadable ? 'وقت آخر رفع محفوظ غير صالح؛ سيظهر الوقت بعد رفع ناجح.' : 'لا يوجد رفع مؤكّد للملفّين بعد'];
@@ -78,8 +78,11 @@ function oneDriveStatusText(db, asOf, configured) {
     lines.push('الرفع إلى OneDrive غير مفعّل في نسخة Cloudflare. استخدم /export للحصول على ملفّي Excel.');
     return lines.join('\n');
   }
-  if (pending) lines.push(archiveUploaded
-    ? 'رُفع الأرشيف؛ ملف المتابعة بانتظار الرفع.' : 'ملفّا الأرشيف والمتابعة بانتظار الرفع.');
+  if (pending) {
+    if (archiveMatchesEarlier) lines.push('الأرشيف المرفوع مطابق؛ ملف المتابعة بانتظار الرفع.');
+    else if (archiveUploaded) lines.push('رُفع الأرشيف؛ ملف المتابعة بانتظار الرفع.');
+    else lines.push('ملفّا الأرشيف والمتابعة بانتظار الرفع.');
+  }
   if (issue) {
     const file = issue.file === 'tracking' ? 'ملف المتابعة' : 'ملف الأرشيف';
     const { status } = issue;

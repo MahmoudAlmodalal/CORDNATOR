@@ -43,6 +43,13 @@ function earlierGeneration(previous, current) {
   return generation.test(previous ?? '') && generation.test(current ?? '') && BigInt(previous) < BigInt(current);
 }
 
+function earlierArchiveHash(select, archiveGeneration, pending) {
+  if (!earlierGeneration(archiveGeneration, pending)) return null;
+  const stored = select.get(archiveSnapshotCheckpoint)?.value ?? '';
+  const receipt = /^([1-9][0-9]{0,18}):([0-9a-f]{64})$/u.exec(stored);
+  return receipt?.[1] === archiveGeneration ? receipt[2] : null;
+}
+
 function issueForSnapshot(raw, pending, file) {
   if (!raw || pending == null) return null;
   try {
@@ -57,13 +64,19 @@ function issueForSnapshot(raw, pending, file) {
 function exportStatus(db, asOf = Date.now()) {
   const select = db.prepare('SELECT value FROM settings WHERE key=?');
   const pending = select.get('export_pending')?.value;
-  const archiveUploaded = pending != null && select.get(archiveCheckpoint)?.value === pending;
+  const archiveGeneration = select.get(archiveCheckpoint)?.value;
+  const earlierHash = earlierArchiveHash(select, archiveGeneration, pending);
+  // Compare the exported cells locally, without rendering a workbook, advancing
+  // the receipt, or asking OneDrive to read or write a file.
+  const archiveMatchesEarlier = earlierHash != null && archiveSnapshot(db).hash === earlierHash;
+  const archiveUploaded = pending != null && (archiveGeneration === pending || archiveMatchesEarlier);
   const until = pending != null ? readThrottle(select.get(exportThrottle)?.value)?.until : null;
   const savedSuccess = select.get(lastExportSuccess)?.value;
   const lastSuccess = confirmedAtMillis(savedSuccess, asOf);
   return {
     pending: pending != null,
     archiveUploaded,
+    archiveMatchesEarlier,
     lastSuccess,
     lastSuccessUnreadable: savedSuccess != null && lastSuccess == null,
     issue: issueForSnapshot(select.get(lastExportIssue)?.value, pending, archiveUploaded ? 'tracking' : 'archive'),
@@ -84,8 +97,7 @@ async function exportPending(db, upload, clock = Date.now) {
   const snapshot = archiveUploaded ? null : archiveSnapshot(db);
   // A changed deadline can queue a newer tracking workbook while the earlier
   // archive is already confirmed. Reuse only the exact received archive.
-  const reuseArchive = snapshot && earlierGeneration(archiveGeneration, pending.value) &&
-    select.get(archiveSnapshotCheckpoint)?.value === `${archiveGeneration}:${snapshot.hash}`;
+  const reuseArchive = snapshot && snapshot.hash === earlierArchiveHash(select, archiveGeneration, pending.value);
   const save = db.prepare('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value');
   const remove = db.prepare('DELETE FROM settings WHERE key=?');
   async function uploadWorkbook(file, name, data) {

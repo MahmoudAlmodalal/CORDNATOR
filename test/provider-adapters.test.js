@@ -254,10 +254,18 @@ test('/sync keeps the OneDrive issue tied to the failed snapshot and retries onl
   await assert.rejects(tick(), /OneDrive upload: HTTP 429/u);
   assert.match(await report(3), /حدّ الطلبات/u);
   mark();
+  const exportState = () => {
+    const db = openDb(filename);
+    try { return db.prepare("SELECT * FROM settings WHERE key GLOB 'export_*' ORDER BY key").all(); }
+    finally { db.close(); }
+  };
+  const beforeReport = exportState(), previous = uploads.length;
   const newSnapshot = await report(4);
+  assert.match(newSnapshot, /الأرشيف المرفوع مطابق؛ ملف المتابعة بانتظار الرفع/u);
   assert.doesNotMatch(newSnapshot, /HTTP 429|synthetic/u);
   assert.match(newSnapshot, /الرفع مؤجّل/u);
-  const previous = uploads.length;
+  assert.equal(uploads.length, previous, '/sync must not run the upload while it is waiting');
+  assert.deepEqual(exportState(), beforeReport, 'checking the archive does not advance its receipt');
   wall += 59_999;
   await tick();
   assert.equal(uploads.length, previous);
