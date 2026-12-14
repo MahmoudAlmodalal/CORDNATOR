@@ -1,5 +1,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
+const { spawn } = require('node:child_process');
+const { once } = require('node:events');
 const { mkdtempSync, rmSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
@@ -44,11 +46,58 @@ test('an unconfirmed reminder survives restart without treating the attempt as d
   assert.equal(unconfirmedReminderCount(db), 1);
   db.prepare('UPDATE tasks SET due_at=? WHERE id=1').run(due);
   assert.equal(unconfirmedReminderCount(db), 1, 'an equivalent timezone spelling preserves the same attempt');
-  await sendReminders(db, new Date(later), async text => { ids.push(Number(/\(#(\d+)\)/u.exec(text)[1])); });
-  assert.deepEqual(ids, [1, 2, 1, 2], 'existing retry behavior is unchanged');
+  await assert.rejects(sendReminders(db, new Date(later), async text => {
+    ids.push(Number(/\(#(\d+)\)/u.exec(text)[1]));
+    throw new ProviderRequestError('Telegram sendMessage', 429, '90');
+  }), /تعذّر إرسال بعض التذكيرات/u);
+  assert.equal(unconfirmedReminderCount(db), 1, 'a rejection of the retry does not settle the earlier attempt');
+  await sendReminders(db, new Date(Date.parse(later) + 90_000), async text => { ids.push(Number(/\(#(\d+)\)/u.exec(text)[1])); });
+  assert.deepEqual(ids, [1, 2, 1, 1, 2], 'existing retry behavior is unchanged');
   assert.equal(unconfirmedReminderCount(db), 0);
   assert.equal(db.prepare('SELECT count(*) AS total FROM reminder_unconfirmed').get().total, 0);
   assert.equal(dueReminderCount(db, new Date(later)), 0);
+});
+
+test('a terminated sender leaves the in-flight reminder unconfirmed in SQLite', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'tracker-reminder-interrupted-'));
+  t.after(() => rmSync(dir, { recursive: true }));
+  const file = join(dir, 'tracker.sqlite');
+  const seeded = openDb(file);
+  try {
+    seeded.exec("INSERT INTO trainers(id,name) VALUES ('a','Synthetic trainer'); " +
+      "INSERT INTO tasks(id,trainer_id,title,due_at) VALUES (1,'a','Synthetic assignment','2026-12-10T12:00:00Z')");
+  } finally { seeded.close(); }
+  const child = spawn(process.execPath, ['-e', `
+    const [dbModule, remindersModule, file, now] = process.argv.slice(1);
+    const { openDb } = require(dbModule);
+    const { sendReminders } = require(remindersModule);
+    const db = openDb(file);
+    sendReminders(db, new Date(now), () => new Promise(() => {
+      process.send('response still pending');
+      setInterval(() => {}, 1000);
+    })).catch(() => process.exit(2));
+  `, require.resolve('../src/db'), require.resolve('../src/reminders'), file, due], {
+    stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
+  });
+  const exited = once(child, 'exit');
+  try {
+    const [message] = await once(child, 'message', { signal: AbortSignal.timeout(10_000) });
+    assert.equal(message, 'response still pending');
+  } finally {
+    child.kill('SIGKILL');
+    await exited;
+  }
+  const restored = openDb(file);
+  try {
+    assert.equal(unconfirmedReminderCount(restored), 1, 'the attempt must commit before the response');
+    assert.equal(dueReminderCount(restored, new Date(due)), 1, 'an interruption does not mark the reminder sent');
+    assert.equal(restored.prepare('SELECT last_reminder_for FROM tasks WHERE id=1').get().last_reminder_for, null);
+    const retries = [];
+    await sendReminders(restored, new Date(later), async text => { retries.push(text); });
+    assert.equal(retries.length, 1);
+    assert.equal(unconfirmedReminderCount(restored), 0);
+    assert.equal(dueReminderCount(restored, new Date(later)), 0);
+  } finally { restored.close(); }
 });
 
 test('a changed deadline or closed task discards uncertain reminder state', async t => {
@@ -66,6 +115,19 @@ test('a changed deadline or closed task discards uncertain reminder state', asyn
   assert.equal(db.prepare('SELECT count(*) AS total FROM reminder_unconfirmed').get().total, 0);
   assert.equal(unconfirmedReminderCount(db), 0);
   assert.equal(dueReminderCount(db, new Date(later)), 2);
+});
+
+test('an explicit rejection clears only a fresh attempt; a server error stays uncertain', async t => {
+  const { db, add } = fixture(t);
+  const rejected = Number(add('synthetic rejection').lastInsertRowid);
+  const uncertain = Number(add('synthetic gateway').lastInsertRowid);
+  await assert.rejects(sendReminders(db, new Date(due), async text => {
+    const id = Number(/\(#(\d+)\)/u.exec(text)[1]);
+    throw new ProviderRequestError('Telegram sendMessage', id === rejected ? 403 : 502);
+  }));
+  assert.equal(unconfirmedReminderCount(db), 1);
+  assert.deepEqual(db.prepare('SELECT task_id FROM reminder_unconfirmed').all().map(row => row.task_id), [uncertain]);
+  assert.equal(dueReminderCount(db, new Date(due)), 2, 'neither outcome counts as delivery');
 });
 
 test('reminders and queue counts agree across legacy time formats and ignore unusable dates', async t => {

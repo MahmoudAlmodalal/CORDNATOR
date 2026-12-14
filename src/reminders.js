@@ -1,6 +1,6 @@
 'use strict';
 const { formatDeadline } = require('./dates');
-const { isRateLimit, TelegramSendUnconfirmedError } = require('./provider-errors');
+const { isRateLimit, ProviderRequestError } = require('./provider-errors');
 const { dueRemindersSql, dueReminderCountSql, unreadableReminderReceiptCountSql,
   markUnconfirmedReminderSql, unconfirmedReminderCountSql } = require('./reminder-query');
 
@@ -20,13 +20,21 @@ function unconfirmedReminderCount(db) {
   return db.prepare(unconfirmedReminderCountSql()).get().total;
 }
 
+function explicitlyRejected(error) {
+  // Treat timeouts, gateway/server errors and unreadable replies as uncertain.
+  return error instanceof ProviderRequestError && error.status >= 400 && error.status < 500 && error.status !== 408;
+}
+
 async function sendReminders(db, now, send) {
   const due = db.prepare(dueRemindersSql).all(now.getTime() / 1000);
   const markSent = db.prepare('UPDATE tasks SET last_reminder_for = ? WHERE id = ? AND due_at = ?');
   const markUnconfirmed = db.prepare(markUnconfirmedReminderSql);
+  const clearUnconfirmed = db.prepare('DELETE FROM reminder_unconfirmed WHERE task_id=? AND deadline=?');
   const failures = [];
   for (const task of due) {
     const dueAt = Math.round(task.due_instant * 1000);
+    const canonicalDeadline = new Date(dueAt).toISOString();
+    let startedHere = false;
     try {
       // Seconds of jitter are normal for the once-per-minute schedule.
       const headline = now.getTime() - dueAt >= 60_000 ? 'فات موعد' : 'حان موعد';
@@ -35,14 +43,17 @@ async function sendReminders(db, now, send) {
       const header = `${headline} تكليف ${trainer} (#${task.id})${deadline}\n`;
       // Reserve the task number and deadline before truncating free-text fields.
       const message = header + clip(task.title, 4096 - header.length);
+      // Commit before the provider call. If we stop while waiting for the
+      // reply, the next check cannot mistake this for a never-attempted send.
+      startedHere = markUnconfirmed.run(canonicalDeadline, task.id, task.due_instant).changes > 0;
       if (task.card_id == null) await send(message);
       else await send(message, task.card_id);
     } catch (error) {
       failures.push(error);
-      if (error instanceof TelegramSendUnconfirmedError) {
-        // Telegram may have received the reminder, but no usable confirmation
-        // returned. Keep this separate from delivery and the retry schedule.
-        markUnconfirmed.run(new Date(dueAt).toISOString(), task.id, task.due_instant);
+      if (startedHere && explicitlyRejected(error)) {
+        // This reply only settles this attempt. If a prior uncertain attempt
+        // existed for the same deadline, keep it even after a rejected retry.
+        clearUnconfirmed.run(task.id, canonicalDeadline);
       }
       if (isRateLimit(error)) break;
       continue;
