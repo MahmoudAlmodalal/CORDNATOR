@@ -287,6 +287,32 @@ for (const { failure, status, error } of [
   assert.doesNotMatch(attempts[1], /synthetic possibly delivered page/u);
 });
 
+test('Worker does not replay a /sync or /help reply without confirmation', async t => {
+  const { call } = workerTracker(t);
+  const replies = [];
+  fixtureFetch = async (address, options) => {
+    const url = new URL(address);
+    assert.equal(url.hostname, 'api.telegram.org');
+    assert.match(url.pathname, /\/sendMessage$/u);
+    const { reply_parameters: { message_id } } = JSON.parse(options.body);
+    replies.push(message_id);
+    if (message_id === 71) return new Response(null, { status: 503 });
+    if (message_id === 72) return Response.json({ ok: true, result: { chat: { id: 1 } } });
+    return Response.json({ ok: true, result: { message_id: 100 + replies.length, chat: { id: 1 } } });
+  };
+  const run = (text, message_id) => call('/update', { message: {
+    text, message_id, from: { id: 1 }, chat: { id: 1, type: 'private' },
+  } });
+  await assert.rejects(run('/sync', 71), /HTTP 503/u);
+  await assert.rejects(run('/help', 72), /missing or invalid message ID/u);
+  await run('/sync', 71);
+  await run('/help', 72);
+  assert.deepEqual(replies, [71, 72]);
+  await run('/sync', 73);
+  await run('/help', 74);
+  assert.deepEqual(replies, [71, 72, 73, 74]);
+});
+
 test('Worker does not continue a relative task report across Jerusalem midnight', async t => {
   const { db, call } = workerTracker(t);
   let wall = Date.parse('2026-12-31T21:59:59.900Z');

@@ -41,6 +41,12 @@ class TelegramSendUnconfirmedError extends Error {
   constructor(detail) { super(`Telegram sendMessage: ${detail}`); }
 }
 
+// A failed transport or server response does not prove a text reply failed to arrive.
+function telegramDeliveryUncertain(error) {
+  return error instanceof TelegramSendUnconfirmedError ||
+    (error instanceof ProviderRequestError && error.status != null && error.status >= 500);
+}
+
 class MissingUploadConfirmationError extends Error {
   constructor() { super('OneDrive upload: missing or invalid confirmation'); }
 }
@@ -64,4 +70,4 @@ class UnverifiedSpreadsheetError extends Error {
 
 module.exports = { ProviderRequestError, TelegramCredentialUnavailableError, TelegramSendUnconfirmedError,
   MissingUploadConfirmationError, MissingSheetsConfirmationError, UnverifiedSpreadsheetError,
-  requireUploadConfirmation, isRateLimit, httpErrorStatus, telegramErrorStatus };
+  requireUploadConfirmation, isRateLimit, httpErrorStatus, telegramErrorStatus, telegramDeliveryUncertain };

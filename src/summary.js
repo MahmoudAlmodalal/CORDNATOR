@@ -9,7 +9,7 @@ const { awaitingReview, excludedFromReview } = require('./replies');
 const { awaitingIntake } = require('./archive');
 const { awaitingCorrection, readCorrectionDraft } = require('./corrections');
 const { telegramRetryAt } = require('./telegram-delivery');
-const { ProviderRequestError, TelegramSendUnconfirmedError } = require('./provider-errors');
+const { telegramDeliveryUncertain } = require('./provider-errors');
 const timeZone = 'Asia/Jerusalem';
 const localClock = new Intl.DateTimeFormat('en-CA', {
   timeZone, year: 'numeric', month: '2-digit', day: '2-digit',
@@ -129,10 +129,8 @@ async function deliverPages(progress, send, save, canSend = () => true) {
     try {
       await send(progress.pages[progress.next]);
     } catch (error) {
-      const uncertain = error instanceof TelegramSendUnconfirmedError ||
-        (error instanceof ProviderRequestError && error.status != null && error.status >= 500);
       // A definite rejection or known local failure can resume the snapshot.
-      if (!uncertain) save(progress);
+      if (!telegramDeliveryUncertain(error)) save(progress);
       throw error;
     }
     progress.next++;

@@ -48,6 +48,45 @@ for (const [command, heading] of [['/help', /\/pending متأخر #أحمد/u], 
   });
 }
 
+for (const { command, prefix, failure, error } of [
+  { command: '/help', prefix: 'help', failure: 'missing receipt', error: /missing or invalid message ID/u },
+  { command: '/sync ٢٠٢٦-١٢', prefix: 'sync_report', failure: 'gateway error', error: /HTTP 502/u },
+]) test(`${command} does not replay the same reply after a ${failure}`, async t => {
+  const { request, filename } = fixture(t, db => {
+    db.prepare("INSERT INTO settings(key,value) VALUES(?,'1')").run(prefix + ':7:31');
+  });
+  const read = id => {
+    const db = openDb(filename);
+    try { return db.prepare('SELECT value FROM settings WHERE key=?').get(prefix + ':7:' + id)?.value; }
+    finally { db.close(); }
+  };
+  const replies = [];
+  let duringSend;
+  const api = { ...telegramApi({ helpers: { async httpRequest({ url, body }) {
+    assert.match(url, /\/sendMessage$/u);
+    const id = body.reply_parameters?.message_id;
+    replies.push(id);
+    if (replies.length === 1) {
+      duringSend = read(id);
+      return failure === 'gateway error' ? { statusCode: 502, body: null }
+        : { statusCode: 200, body: { ok: true, result: { chat: { id: 7 } } } };
+    }
+    return { statusCode: 200, body: { ok: true, result: { message_id: 101, chat: { id: 7 } } } };
+  } } }, { accessToken: 'fixture' }, '7'), async upload() { assert.fail('command must not upload'); } };
+
+  await request(command, api, 31);
+  assert.deepEqual(replies, [], 'a completed existing receipt is respected');
+  await assert.rejects(request(command, api, 32), error);
+  await request(command, api, 32);
+  assert.deepEqual(replies, [32], 'same command cannot send a possibly delivered reply twice');
+  assert.equal(duringSend, 'unconfirmed');
+  assert.equal(read(32), 'unconfirmed', 'keep only status, never reply content');
+  await request(command, api, 33);
+  await request(command, api, 33);
+  assert.deepEqual(replies, [32, 33], 'a fresh request can still be answered');
+  assert.equal(read(33), '1');
+});
+
 test('a forwarded /help is archived instead of running the command', async t => {
   const { options, filename } = fixture(t);
   const cards = [];
