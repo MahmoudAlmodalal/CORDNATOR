@@ -581,6 +581,45 @@ test('an invalid archived request link holds only the known affected Sheets mont
   assert.equal(sheetSyncStatus(db, 'fake-january-a', now.getTime()).issue, undefined);
 });
 
+test('near-match KPI row labels are not treated as the official criteria', async t => {
+  const db = openDb();
+  t.after(() => db.close());
+  const trainer = { id: 'a', name: 'أحمد', google_sheets: { '2026-01': 'fake-january', '2026-02': 'fake-february' } };
+  loadTrainers(db, [trainer]);
+  const january = fakeWorkbook(trainer.name, 1, 2026);
+  const february = fakeWorkbook(trainer.name, 2, 2026);
+  const janRow = january.weeks[0].data[0].rowData[7].values;
+  janRow[0].userEnteredValue.stringValue = 'ملاحظات عامة عن جودة الشرح';
+  const before = structuredClone(january.workbook);
+  db.exec(`INSERT INTO messages(id,message_key,trainer_id,type,review,original_text,received_at) VALUES
+      (1,'fixture:1','a','note','recorded','تقييم جودة الشرح للأسبوع ١ شهر ٢٠٢٦-٠١: ٨٠٪','2026-02-01T10:00:00Z'),
+      (2,'fixture:2','a','note','recorded','تقييم جودة الشرح للأسبوع ١ شهر ٢٠٢٦-٠٢: ٦٠٪','2026-02-01T10:00:00Z')`);
+  const books = new Map([['fake-january', january.workbook], ['fake-february', february.workbook]]);
+  const written = [];
+  const api = { async read(id) { return structuredClone(books.get(id)); },
+    async write(id, requests) { written.push(id); applyCellChanges(books.get(id), requests); } };
+  const now = new Date('2026-02-01T12:00:00Z');
+  const sync = () => syncTrainerSheets(db, sheetTargets([trainer]), api, now, () => now.getTime());
+  await assert.rejects(sync(), /KPI week 1: expected nine criteria in column A, found 8/u);
+  assert.deepEqual(written, ['fake-february']);
+  assert.deepEqual(january.workbook, before);
+  assert.equal(sheetSyncStatus(db, 'fake-january', now.getTime()).issue?.code, 'criteria_count');
+  const reported = [];
+  await sendSyncReport(db, [trainer], { chat: { id: 7 }, message_id: 9 }, { month: '2026-01' },
+    async text => { reported.push(text); }, () => now.getTime());
+  assert.match(reported[0], /تحقّق من وجود المعايير التسعة في العمود A/u);
+  assert.doesNotMatch(reported[0], /ملاحظات عامة|٨٠٪/u);
+
+  janRow[0].userEnteredValue.stringValue = 'جودة الشرح، بما فيها الصوت والفيديو وأسلوب التدريب وتوصيل المعلومة';
+  const formula = structuredClone(janRow[4]);
+  await sync();
+  assert.deepEqual(written, ['fake-february', 'fake-january']);
+  const changed = january.weeks[0].data[0].rowData[7].values;
+  assert.deepEqual(changed[3].userEnteredValue, { numberValue: 0.8 });
+  assert.deepEqual(changed[4], formula);
+  assert.equal(sheetSyncStatus(db, 'fake-january', now.getTime()).issue, undefined);
+});
+
 test('an unreadable KPI timestamp blocks only its explicitly named workbook', async t => {
   const db = openDb();
   t.after(() => db.close());

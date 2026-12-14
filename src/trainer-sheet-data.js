@@ -82,11 +82,10 @@ const kpiEntry = text => inspectKpi(text)?.entry ?? null;
 
 function kpiRow(label) {
   const text = sheetText(label);
-  // Supervisor names also occur in the section headers and the video criterion.
-  if (text.startsWith(supervisorPrefix)) {
-    return kpiCriteria.indexOf(text.slice(supervisorPrefix.length));
-  }
-  return kpiCriteria.slice(0, 6).findIndex(criterion => text.includes(criterion));
+  const criterion = criterionNames.get(text);
+  // Descriptive headers and notes can contain a criterion name. Match a
+  // known label exactly, and require the full label for supervisor rows.
+  return criterion != null && (criterion < 6 || text.startsWith(supervisorPrefix)) ? criterion : -1;
 }
 
 function localDate(seconds) {
