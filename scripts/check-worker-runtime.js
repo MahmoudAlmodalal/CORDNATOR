@@ -205,8 +205,9 @@ async function check(bundle, tooling) {
     rejectNextCard = true;
     await webhook({ ...forward, message_id: 26, text: 'أرسل التقرير الخاص بقائمة التسليم' }, null);
     const sentBeforeReport = sends.length;
-    await webhook({ message_id: 27, text: '/pending بطاقات' });
+    await webhook({ message_id: 27, text: '/pending بطاقات بلا تأكيد' });
     assert.equal(sends.length, sentBeforeReport + 1, 'viewing the queue must not resend cards');
+    assert.match(sends.at(-1).text, /بطاقات جديدة بلا تأكيد وصول: 1/u);
     // A server error is not proof that Telegram never created the card.
     assert.match(sends.at(-1).text, /رسالة #26 · لم يتأكّد وصول البطاقة · \/task 26/u);
     assert.match(sends.at(-1).text, /قد تكون البطاقة وصلت؛ راجع المحادثة/u);
@@ -219,6 +220,7 @@ async function check(bundle, tooling) {
     assert.match(sends.at(-1).text, /^رسالة #26 · تكليف/u);
     await webhook({ message_id: 29, text: '/pending بطاقات' });
     assert.doesNotMatch(sends.at(-1).text, /رسالة #26/u);
+    console.log('Local workerd listed only unconfirmed card deliveries without resending cards.');
     await webhook({ ...forward, message_id: 32, text: 'أرسل تقرير الموعد التجريبي بكرا الساعة ٥' });
     await webhook({ message_id: 33, text: '/sync' });
     assert.match(sends.at(-1).text, /مواعيد بانتظار الاختيار: 1 · \/pending توضيح الموعد/u);

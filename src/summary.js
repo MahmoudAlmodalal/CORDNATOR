@@ -249,8 +249,8 @@ function parsePendingRequest(message) {
   if (argument == null) return null;
   const intake = filterLabel(argument).match(/^(?:فرز|intake)(?: (?:بعد|after) (.+))?$/u);
   if (intake) return { filter: 'intake', after: readCursorNumber(intake[1]) };
-  const cards = filterLabel(argument).match(/^(?:بطاقات|cards)(?: (?:بعد|after) (.+))?$/u);
-  if (cards) return { filter: 'card_queue', after: readCursorNumber(cards[1]) };
+  const cards = filterLabel(argument).match(/^(?:بطاقات|cards)(?: (بلا تاكيد|unconfirmed))?(?: (?:بعد|after) (.+))?$/u);
+  if (cards) return { filter: cards[1] ? 'unconfirmed_card_queue' : 'card_queue', after: readCursorNumber(cards[2]) };
   const scope = parseTrainerScope(argument);
   if (scope) return { filter: 'all', ...scope };
   // Put the filter before the selector so a trainer's multiword name is unambiguous.
@@ -410,13 +410,22 @@ function unresolvedMessageReport(db, after, correction, trainer) {
   return lines.join('\n');
 }
 
-function pendingCardReport(db, now, after) {
-  const command = '/pending بطاقات';
+const unconfirmedCardCommand = '/pending بطاقات بلا تأكيد';
+const unconfirmedCardSql = 'card_id IS NULL AND card_creation_unconfirmed=1';
+
+function pendingCardCounts(db) {
+  return db.prepare(`SELECT count(*) AS total, count(*) FILTER (WHERE ${unconfirmedCardSql}) AS unconfirmed
+    FROM messages WHERE pending_view IS NOT NULL`).get();
+}
+
+function pendingCardReport(db, now, after, onlyUnconfirmed = false) {
+  const command = onlyUnconfirmed ? unconfirmedCardCommand : '/pending بطاقات';
   if (after !== undefined && (!Number.isSafeInteger(after) || after <= 0)) {
     return `رقم المتابعة غير صالح. ابدأ من جديد بالأمر ${command}.`;
   }
-  const { total } = db.prepare('SELECT count(*) AS total FROM messages WHERE pending_view IS NOT NULL').get();
-  if (!total) return 'لا توجد بطاقات بانتظار الإرسال أو التحديث.';
+  const counts = pendingCardCounts(db);
+  const total = onlyUnconfirmed ? counts.unconfirmed : counts.total;
+  if (!total) return onlyUnconfirmed ? 'لا توجد بطاقات جديدة بلا تأكيد وصول.' : 'لا توجد بطاقات بانتظار الإرسال أو التحديث.';
   const max = 20;
   const rows = db.prepare(`SELECT m.id, m.card_id, m.card_creation_unconfirmed, CASE
       WHEN ${awaitingCorrection()} THEN 'correction'
@@ -425,8 +434,10 @@ function pendingCardReport(db, now, after) {
       WHEN ${awaitingIntake()} THEN 'intake'
       ELSE 'card'
     END AS lookup
-    FROM messages m WHERE m.pending_view IS NOT NULL AND m.id>? ORDER BY m.id LIMIT ?`).all(after ?? 0, max + 1);
-  const lines = [`بطاقات بانتظار الإرسال أو التحديث: ${total}`];
+    FROM messages m WHERE m.pending_view IS NOT NULL ${onlyUnconfirmed ? 'AND ' + unconfirmedCardSql : ''}
+      AND m.id>? ORDER BY m.id LIMIT ?`).all(after ?? 0, max + 1);
+  const heading = onlyUnconfirmed ? 'بطاقات جديدة بلا تأكيد وصول' : 'بطاقات بانتظار الإرسال أو التحديث';
+  const lines = [`${heading}: ${total}`];
   if (!rows.length) return `لا توجد بطاقات أخرى بعد هذا الرقم. للعودة إلى البداية، أرسل ${command}.\n${lines[0]}`;
   let uncertain = false;
   for (const { id, card_id, card_creation_unconfirmed, lookup } of rows.slice(0, max)) {
@@ -481,7 +492,9 @@ function reminderReviewReport(db, view, after, trainer) {
 
 function pendingPages(db, now, { filter, alias, localId, after, day, month }) {
   if (filter === 'intake') return [unresolvedMessageReport(db, after, false)];
-  if (filter === 'card_queue') return [pendingCardReport(db, now, after)];
+  if (filter === 'card_queue' || filter === 'unconfirmed_card_queue') {
+    return [pendingCardReport(db, now, after, filter === 'unconfirmed_card_queue')];
+  }
   const correction = filter === 'correction';
   const reminderView = reminderReviewViews[filter];
   const replyView = replyViews[filter];
@@ -573,4 +586,4 @@ async function sendOpenTasks(db, now, message, request, send, clock = () => now.
 }
 
 module.exports = { sendSummary, dailySummaryProgress, summaryDeliveryStatus, deadlineDecisionStatus,
-  parsePendingRequest, sendOpenTasks, reminderReceiptCommand, unconfirmedReminderCommand };
+  parsePendingRequest, sendOpenTasks, pendingCardCounts, unconfirmedCardCommand, reminderReceiptCommand, unconfirmedReminderCommand };

@@ -6,7 +6,8 @@ const { exportStatus } = require('./exports');
 const { sendCommandReply } = require('./command-reply');
 const { telegramRetryAt } = require('./telegram-delivery');
 const { dueReminderCount, unreadableReminderReceiptCount, unconfirmedReminderCount } = require('./reminders');
-const { summaryDeliveryStatus, deadlineDecisionStatus, reminderReceiptCommand, unconfirmedReminderCommand } = require('./summary');
+const { summaryDeliveryStatus, deadlineDecisionStatus, pendingCardCounts, unconfirmedCardCommand,
+  reminderReceiptCommand, unconfirmedReminderCommand } = require('./summary');
 const { lastScheduledCheck, scheduledExecutionStart, scheduledResult } = require('./schedule-status');
 const { readDirectory } = require('./db');
 const { parseTrainerScope, trainersMatchingAlias } = require('./trainers');
@@ -109,7 +110,7 @@ function oneDriveStatusText(db, asOf, configured) {
 }
 
 function telegramStatusText(db, asOf) {
-  const cards = db.prepare('SELECT count(*) AS total FROM messages WHERE pending_view IS NOT NULL').get().total;
+  const { total: cards, unconfirmed: unconfirmedCards } = pendingCardCounts(db);
   const reminders = dueReminderCount(db, new Date(asOf));
   const unreadableReminders = unreadableReminderReceiptCount(db);
   const unconfirmedReminders = unconfirmedReminderCount(db);
@@ -120,6 +121,8 @@ function telegramStatusText(db, asOf) {
   const reminderLabel = uncertain ? 'تذكيرات مستحقة غير مؤكّدة الإرسال' : 'تذكيرات مستحقة لم تُرسل';
   const lines = ['Telegram (بتوقيت القدس)', `بطاقات بانتظار الإرسال: ${cards} · ${reminderLabel}: ${reminders}`];
   if (cards) lines.push('لعرض البطاقات بانتظار الإرسال أو التحديث: /pending بطاقات');
+  if (unconfirmedCards) lines.push(
+    `بطاقات جديدة بلا تأكيد وصول: ${unconfirmedCards}. لعرضها: ${unconfirmedCardCommand}`);
   if (unreadableReminders) lines.push(
     `تعذّر قراءة تأكيد تذكير محفوظ: ${unreadableReminders}. قد يتكرّر تذكير سبق وصوله؛ راجع المحادثة قبل إعادة الإرسال يدويًا.`,
     `لعرض التكليفات المعنيّة: ${reminderReceiptCommand}`);

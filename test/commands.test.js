@@ -375,6 +375,8 @@ test('the private card queue distinguishes an unclear initial delivery from a re
   assert.match(reports[0], /رسالة #2 · لم تُرسل بعد · \/card 2/u);
   assert.match(reports[0], /رسالة #3 · تحديث معلّق · \/card 3/u);
   assert.doesNotMatch(reports[0], /نص خاص|fixture:/u);
+  await request('/sync', api, 65);
+  assert.match(reports.at(-1), /بطاقات جديدة بلا تأكيد وصول: 1[^\n]*\/pending بطاقات بلا تأكيد/u);
 
   await request('/card 1', { ...api, async card(previous) {
     assert.equal(previous, null);
@@ -383,11 +385,52 @@ test('the private card queue distinguishes an unclear initial delivery from a re
   await request('/pending بطاقات', api, 63);
   assert.doesNotMatch(reports.at(-1), /رسالة #1|لم يتأكّد وصول البطاقة/u);
   assert.match(reports.at(-1), /رسالة #2 · لم تُرسل بعد/u);
+  await request('/sync', api, 66);
+  assert.doesNotMatch(reports.at(-1), /بطاقات جديدة بلا تأكيد وصول/u);
+  await request('/pending بطاقات بلا تأكيد', api, 67);
+  assert.match(reports.at(-1), /لا توجد بطاقات جديدة بلا تأكيد وصول/u);
   const db = openDb(filename);
   try {
     assert.deepEqual({ ...db.prepare('SELECT card_id,pending_view,card_creation_unconfirmed FROM messages WHERE id=1').get() },
       { card_id: 201, pending_view: null, card_creation_unconfirmed: 0 });
   } finally { db.close(); }
+});
+
+test('/pending lists unconfirmed new cards separately and preserves the filter on later pages', async t => {
+  const { request, filename } = fixture(t, db => db.exec(`
+    WITH RECURSIVE entries(id) AS (SELECT 1 UNION ALL SELECT id+1 FROM entries WHERE id<46)
+    INSERT INTO messages(id,message_key,original_text,received_at,type,review,card_id,pending_view,card_creation_unconfirmed)
+      SELECT id,'probe:'||id,'نص غير معروض','2026-01-15T10:00:00Z','note','recorded',
+        CASE WHEN id%2=1 AND id>1 THEN id+100 END,
+        CASE WHEN id<46 THEN '{}' END,
+        CASE WHEN id%2=0 OR id=45 THEN 1 ELSE 0 END
+      FROM entries;`));
+  const sent = [];
+  const api = {
+    async send(text, replyTo) { sent.push({ text, replyTo }); },
+    async card() { assert.fail('the report must not send or edit cards'); },
+    async upload() { assert.fail('the report must not export'); },
+  };
+  const ids = ({ text }) => [...text.matchAll(/• رسالة #(\d+)/gu)].map(match => Number(match[1]));
+  await request('/pending بطاقات بلا تأكيد', api, 72, 7, 'group');
+  assert.deepEqual(sent, []);
+  await request('/pending بطاقات بلا تأكيد', api, 72);
+  assert.match(sent[0].text, /بطاقات جديدة بلا تأكيد وصول: 22/u);
+  assert.deepEqual(ids(sent[0]), Array.from({ length: 20 }, (_, i) => (i + 1) * 2));
+  assert.match(sent[0].text, /\/pending بطاقات بلا تأكيد بعد 40/u);
+  await request('/pending بطاقات بلا تأكيد بعد ٤٠', api, 73);
+  assert.deepEqual(ids(sent[1]), [42, 44]);
+  assert.doesNotMatch(sent[1].text, /لبقية البطاقات/u);
+  await request('/pending بطاقات بلا تأكيد بعد ٤٤', api, 74);
+  assert.match(sent[2].text, /لا توجد بطاقات أخرى بعد هذا الرقم/u);
+  assert.match(sent[2].text, /إلى البداية، أرسل \/pending بطاقات بلا تأكيد/u);
+  await request('/pending بطاقات', api, 75);
+  assert.deepEqual(ids(sent[3]), Array.from({ length: 20 }, (_, i) => i + 1));
+  assert.match(sent[3].text, /لبقية البطاقات: \/pending بطاقات بعد 20/u);
+  assert.ok(sent.every(report => !/نص غير معروض|probe:/u.test(report.text)));
+  const db = openDb(filename);
+  try { assert.equal(db.prepare('SELECT count(*) AS total FROM messages WHERE pending_view IS NOT NULL').get().total, 45); }
+  finally { db.close(); }
 });
 
 test('/card retries only the requested pending card, including a recorded note', async t => {
