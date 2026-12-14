@@ -330,7 +330,10 @@ function parseDue(text, anchorIso) {
   const clauses = deadlineText.split(alternativeDays);
   // A date or time attached to a duration's reference may be the start of
   // the duration, not the deadline (e.g. "two days after a dated meeting").
-  const missingAnchor = clauses.map(clause => {
+  const missingAnchor = clauses.map((clause, i) => {
+    // A trailing "or" before the meeting reference introduces a separate
+    // alternative with no known date, not an exact time for the first option.
+    if (reference && i > 0 && i === clauses.length - 1 && !clause.trim()) return true;
     if (needsOffsetAnchor(clause)) return true;
     const offset = reference && calendarOffset.exec(clause);
     // "Two days after the meeting" might count from the meeting rather
