@@ -227,11 +227,11 @@ test('backup validation rejects inconsistent confirmed reply links, not pending 
     db.exec(`INSERT INTO trainers(id,name) VALUES ('t1','اسم خاص'),('t2','اسم آخر');
       INSERT INTO tasks(id,trainer_id,title,status,last_reply_id)
         VALUES (1,'t1','تكليف تجريبي','following',10),(2,'t2','تكليف آخر','waiting',NULL);
-      INSERT INTO messages(id,message_key,trainer_id,type,original_text,received_at,review,task_id,candidate_id) VALUES
-      (1,'fixture:1','t1','request','synthetic private request','2026-01-15T09:00:00Z','recorded',1,NULL),
-      (2,'fixture:2','t2','request','synthetic private request','2026-01-15T09:01:00Z','recorded',2,NULL),
-      (10,'fixture:10','t1','reply','synthetic private reply','2026-01-15T10:00:00Z','confirmed',1,1),
-      (11,'fixture:11','t1','reply','synthetic private preview','2026-01-15T10:01:00Z','pending',NULL,555);`);
+      INSERT INTO messages(id,message_key,trainer_id,type,original_text,received_at,review,task_id,candidate_id,outcome) VALUES
+      (1,'fixture:1','t1','request','synthetic private request','2026-01-15T09:00:00Z','recorded',1,NULL,NULL),
+      (2,'fixture:2','t2','request','synthetic private request','2026-01-15T09:01:00Z','recorded',2,NULL,NULL),
+      (10,'fixture:10','t1','reply','synthetic private reply','2026-01-15T10:00:00Z','confirmed',1,1,'followup'),
+      (11,'fixture:11','t1','reply','synthetic private preview','2026-01-15T10:01:00Z','pending',NULL,555,NULL);`);
   } finally { db.close(); }
   function check() {
     const before = readFileSync(filename);
@@ -372,6 +372,48 @@ test('backup validation agrees with confirmed reply outcomes and the recorded la
   const upgraded = openDb(restored);
   try { assert.equal(upgraded.prepare('SELECT last_reply_id FROM tasks WHERE id=2').get().last_reply_id, 22); }
   finally { upgraded.close(); }
+});
+
+test('backup validation rejects a missing or invalid stored outcome only on a confirmed reply', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'trainer-backup-outcome-test-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const filename = join(dir, 'private-outcome.sqlite');
+  const script = resolve(__dirname, '../scripts/check-backup.js');
+  function edit(callback) {
+    const db = openDb(filename);
+    try { callback(db); } finally { db.close(); }
+  }
+  edit(db => db.exec(`INSERT INTO trainers(id,name) VALUES ('a','مدرّب خاص');
+    INSERT INTO tasks(id,trainer_id,title,status,last_reply_id) VALUES (1,'a','تكليف خاص','following',2);
+    INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,task_id,candidate_id,outcome) VALUES
+      (1,'fixture:1','طلب خاص','2026-01-15T10:00:00Z','a','request','recorded',1,NULL,NULL),
+      (2,'fixture:2','رفعت التقرير','2026-01-15T10:30:00Z','a','reply','confirmed',1,1,'followup'),
+      (3,'fixture:3','ردّ خاص ينتظر المراجعة','2026-01-15T11:00:00Z','a','reply','pending',NULL,1,NULL),
+      (4,'fixture:4','ردّ خاص خارج المراجعة','2026-01-15T12:00:00Z','a','reply','excluded',NULL,NULL,NULL);`));
+  const setOutcome = value => edit(db => db.prepare('UPDATE messages SET outcome=? WHERE id=2').run(value));
+  const check = () => {
+    const bytes = readFileSync(filename), files = readdirSync(dir);
+    const result = spawnSync(process.execPath, [script, filename], { cwd: dir, env: {}, encoding: 'utf8' });
+    assert.deepEqual(readFileSync(filename), bytes);
+    assert.deepEqual(readdirSync(dir), files);
+    assert.doesNotMatch(result.stdout + result.stderr, /private-outcome|مدرّب خاص|تكليف خاص|ردّ خاص|رفعت التقرير|fixture:/u);
+    return result;
+  };
+
+  // The wording might be interpreted differently now; trust the valid stored outcome.
+  assert.equal(check().status, 0);
+  for (const bad of [null, '', 'private-outcome-value', 'Done']) {
+    setOutcome(bad);
+    const invalid = check();
+    assert.equal(invalid.status, 1);
+    assert.match(invalid.stderr, /A confirmed reply has a missing or invalid saved outcome/u);
+  }
+
+  edit(db => db.exec(`UPDATE messages SET outcome='done' WHERE id=2;
+    UPDATE tasks SET status='done' WHERE id=1;
+    ALTER TABLE messages DROP COLUMN card_view;
+    DELETE FROM settings WHERE key='last_reply_same_trainer_v4';`));
+  assert.equal(check().status, 0, 'a valid outcome is accepted on the older supported schema');
 });
 
 test('backup validation detects unreadable reminder receipts but accepts rescheduled tasks', t => {

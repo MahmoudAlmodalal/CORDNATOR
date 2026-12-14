@@ -119,6 +119,16 @@ function checkRequestTaskPairs(db) {
   if (orphan) throw new BackupCheckError('A saved task is missing its matching recorded request.');
 }
 
+function checkConfirmedReplyOutcomes(db) {
+  // Confirmation always saves an outcome. In particular, NULL must not be
+  // treated as a follow-up just because the task's current status is following.
+  const missing = db.prepare(`SELECT 1 FROM messages
+    WHERE type='reply' AND review='confirmed'
+      AND (outcome IS NULL OR outcome COLLATE BINARY NOT IN ('done', 'followup'))
+    LIMIT 1`).get();
+  if (missing) throw new BackupCheckError('A confirmed reply has a missing or invalid saved outcome.');
+}
+
 function checkTaskStatus(db) {
   // Mirror the reply reducer without replaying messages. Use the outcome
   // stored when each reply was confirmed, not the current wording rules.
@@ -287,6 +297,7 @@ function checkBackup(args) {
       checkConfirmedLinks(db);
       checkRequestTaskPairs(db);
       checkExcludedReview(db);
+      checkConfirmedReplyOutcomes(db);
       checkTaskStatus(db);
       checkTaskLastReply(db);
       checkReminderReceipts(db);
