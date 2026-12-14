@@ -29,12 +29,26 @@ docker compose ps
 
 افتح نطاقك عبر HTTPS وأنشئ حساب مالك n8n. يدير Caddy الشهادة ويوجّه الطلبات إلى n8n على الشبكة الداخلية. إن تعذّر الاتصال، راجع `docker compose logs --tail=50 caddy n8n` وتحقّق من DNS والمنافذ. شغّل خدمة n8n بنسخة واحدة وفي وضع `regular` كما في ملف Compose لكي تتسلسل الكتابة وعمليات الرفع. [إعداد عنوان webhook خلف وكيل عكسي](https://docs.n8n.io/hosting/configuration/configuration-examples/webhook-url/)
 
+### فحص العقدة قبل ربط الحسابات
+
+بعد تشغيل الحاوية، نفّذ الأمر التالي من مجلد المشروع. ظهور `Up` في `docker compose ps` لا يكفي؛ قد يعمل n8n من دون تحميل عقدة CORDNATOR.
+
+```sh
+docker compose exec -T n8n node --input-type=commonjs - present < scripts/check-tracker-registration.js
+```
+
+النتيجة المتوقّعة: `n8n registered CUSTOM.trainerTracking v1 with update and tick.` يقرأ الأمر قائمة العقد التي حمّلتها الحاوية فعلًا؛ لا يستورد مسارًا ولا يشغّل أي عقدة أو يطلب اعتمادًا.
+
+إذا لم تُنشأ قائمة العقد بعد، انتظر اكتمال الإقلاع ثم أعد الفحص. إذا بقيت العقدة غائبة، راجع `docker compose logs --tail=80 n8n` بحثًا عن `Skipping custom node` وتأكّد أن الحاوية مبنية من نسخة المشروع الحالية. لا تحذف وحدة التخزين ولا تبدأ ربط الحسابات قبل نجاح الفحص.
+
+يمكنك بعدها استيراد `workflows/trainer-tracking.json` من **Import from File** وتركه غير منشور. تأكّد من ظهور عقدتَي **Process forwarded messages** و**Send reminders and retry exports** في المحرّر، ومن ضبط **Operation** على **Process Telegram Update** في الأولى و**Check Scheduled Work** في الثانية. نجاح الفحص لا يؤكّد صلاحيات Telegram أو OneDrive أو Google Sheets.
+
 ## ٢. ربط Telegram وOneDrive
 
 1. أنشئ بوتًا خاصًا بالمسار باستخدام `/newbot` لدى @BotFather. في n8n أضف اعتماد **Telegram API** وأدخل الرمز. افتح البوت من حساب المنسّق واضغط «بدء».
 2. أنشئ في جذر OneDrive الشخصي مجلدًا باسم **متابعة المدربين**.
 3. أضف اعتماد **Microsoft OAuth2 API** في n8n وانسخ **OAuth Redirect URL**. في Microsoft Entra سجّل تطبيقًا يقبل الحسابات الشخصية وحسابات المؤسسات، وأضف عنوان إعادة التوجيه ضمن منصة **Web**. أضف إذن Microsoft Graph المفوّض `Files.ReadWrite` وأنشئ Client Secret. أدخل معرّف التطبيق وقيمة السر في اعتماد n8n، واكتب في **Scope** القيمة `openid offline_access Files.ReadWrite`. اتصل بحساب المنسّق الشخصي الذي يحتوي على المجلد. [اعتماد Microsoft في n8n](https://docs.n8n.io/integrations/builtin/credentials/microsoft/) · [رفع الملفات إلى OneDrive](https://learn.microsoft.com/en-us/graph/api/driveitem-put-content?view=graph-rest-1.0)
-4. من محرّر n8n اختر **Import from File** ثم `workflows/trainer-tracking.json`. اختر اعتماد البوت في عقدة **Telegram**. في كلٍّ من عقدتَي **Process forwarded messages** و**Send reminders and retry exports** اختر اعتمادَي Telegram وMicrosoft نفسيهما. احفظ المسار ثم اضغط **Publish**.
+4. افتح المسار الذي استوردته في الخطوة السابقة (أو اختر **Import from File** ثم `workflows/trainer-tracking.json` إن لم تستورده بعد). اختر اعتماد البوت في عقدة **Telegram**. في كلٍّ من عقدتَي **Process forwarded messages** و**Send reminders and retry exports** اختر اعتمادَي Telegram وMicrosoft نفسيهما. احفظ المسار ثم اضغط **Publish**.
 5. تستقبل عقدة Telegram رسائل **Message** و**Callback Query** عبر HTTPS وتتحقّق من سرّ webhook. للتصفية عند نقطة الاستقبال، أدخل معرّفي المنسّق والمحادثة أيضًا في **Additional Fields → Restrict to User IDs / Restrict to Chat IDs**. تتحقّق عقدة المتابعة بنفسها من الحساب والمحادثة الخاصة قبل فتح السجل. بعد تعديل الإعدادات أعد النشر. يستخدم Telegram عنوان webhook واحدًا لكل بوت. [مرجع Telegram Trigger](https://docs.n8n.io/integrations/builtin/trigger-nodes/n8n-nodes-base.telegramtrigger/)
 
 قالب المسار لا يحتفظ ببيانات التنفيذ الناجح أو الفاشل، ولا يحفظ التشغيل اليدوي أو لقطات تقدّم العقد. هذا يحدّ من نسخ رسائل المدربين في سجل n8n ولا يغيّر أرشيف المتابعة المقصود. إذا سبق أن استوردت المسار، راجع هذه الخيارات في إعداداته؛ تعديل القالب لا يغيّر المسار الموجود أو يمسح سجله القديم. [إعدادات المسار في n8n](https://docs.n8n.io/workflows/settings/)
