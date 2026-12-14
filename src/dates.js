@@ -75,15 +75,17 @@ function normalize(text) {
 
 // JavaScript's \b does not recognize Arabic letters as word characters.
 // Allow attached conjunctions, but not fragments of words such as اليومية.
-function dayPhrase(pattern) {
-  return new RegExp(String.raw`(?<![\p{L}\p{M}\p{N}_])[وف]?(?:${pattern})(?![\p{L}\p{M}\p{N}_])`, 'u');
+function dayPhrase(pattern, flags = 'u') {
+  return new RegExp(String.raw`(?<![\p{L}\p{M}\p{N}_])[وف]?(?:${pattern})(?![\p{L}\p{M}\p{N}_])`, flags);
 }
 
 const tomorrowWords = 'بكرا|بكرة|غدا?';
 const afterTomorrow = dayPhrase(String.raw`بعد\s+(?:${tomorrowWords})`);
 const tomorrow = dayPhrase(tomorrowWords);
 const today = dayPhrase('اليوم');
-const weekdays = ['الاحد', 'الاثنين', 'الثلاثاء', 'الاربعاء', 'الخميس', 'الجمعة', 'السبت'].map(dayPhrase);
+const weekdays = ['الاحد', 'الاثنين', 'الثلاثاء', 'الاربعاء', 'الخميس', 'الجمعة', 'السبت'].map(day => dayPhrase(day, 'gu'));
+const nextWeekday = /^\s+(?:(?:اللي|الي)\s+)?(?:الجاي|جاي|القادم|المقبل)(?![\p{L}\p{M}\p{N}_])/u;
+const pastWeekday = /^\s+(?:(?:اللي|الي)\s+)?(?:الماضي|السابق|فات)(?![\p{L}\p{M}\p{N}_])/u;
 const morningWords = 'صباحا?|فجرا?';
 const eveningWords = 'مساء|عصرا?|ظهرا?|ليلا?';
 const periodWords = `${morningWords}|${eveningWords}`;
@@ -158,10 +160,18 @@ function calendarCandidates(text, anchor) {
   if (afterTomorrow.test(text)) return [shiftDay(anchor, 2)];
   if (tomorrow.test(text)) return [shiftDay(anchor, 1)];
   if (today.test(text)) return [anchor];
-  const weekday = weekdays.findIndex(pattern => pattern.test(text));
-  if (weekday < 0) return [];
   const currentDay = new Date(anchor + 'T00:00:00Z').getUTCDay();
-  return [shiftDay(anchor, (weekday + 7 - currentDay) % 7)];
+  let mentionedPast = false;
+  for (const [weekday, pattern] of weekdays.entries()) {
+    for (const match of text.matchAll(pattern)) {
+      const suffix = text.slice(match.index + match[0].length);
+      // An old weekday can describe a report, not schedule a new deadline.
+      if (pastWeekday.test(suffix)) { mentionedPast = true; continue; }
+      const nearest = (weekday + 7 - currentDay) % 7;
+      return [shiftDay(anchor, nearest === 0 && nextWeekday.test(suffix) ? 7 : nearest)];
+    }
+  }
+  return mentionedPast ? [null] : [];
 }
 
 function finish(draft) {

@@ -44,6 +44,18 @@ test('standalone formal and colloquial day phrases work with Arabic conjunctions
   assert.equal(parseDue('والخميس، أرسل التقرير', anchor).dueAt, '2025-01-09T21:59:00.000Z');
 });
 
+test('a named upcoming weekday is not mistaken for today or a past reference', () => {
+  // A Sunday UTC timestamp that is already Monday in Jerusalem.
+  const anchor = '2026-07-05T22:35:00Z';
+  assert.equal(parseDue('أرسل التقرير الاثنين الجاي الساعة ١٧', anchor).dueAt, '2026-07-13T14:00:00.000Z');
+  assert.equal(parseDue('أرسل التقرير يوم الاثنين المقبل الساعة ١٧', anchor).dueAt, '2026-07-13T14:00:00.000Z');
+  assert.equal(parseDue('أرسل التقرير الاثنين الساعة ١٧', anchor).dueAt, '2026-07-06T14:00:00.000Z');
+  assert.equal(parseDue('أرسل التقرير الخميس القادم الساعة ١٧', anchor).dueAt, '2026-07-09T14:00:00.000Z');
+  assert.equal(parseDue('أرسل تقرير الخميس الماضي الساعة ١٧', anchor).dueAt, null);
+  assert.equal(parseDue('أرسل تقرير الخميس اللي فات الجمعة الساعة ١٧', anchor).dueAt, '2026-07-10T14:00:00.000Z');
+  assert.equal(parseDue('أرسل تقرير الخميس الماضي بكرا الساعة ١٧', anchor).dueAt, '2026-07-07T14:00:00.000Z');
+});
+
 test('explicit calendar-day offsets are counted from the message’s Jerusalem date', () => {
   // This UTC instant is already December 31 in Jerusalem.
   const anchor = '2026-12-30T23:00:00Z';
