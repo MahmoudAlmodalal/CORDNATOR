@@ -275,9 +275,13 @@ test('a written deadline held during a directory failure stays unapplied after r
   const delayed = reply(5, '٢٠٢٦-٠١-١٦ ١٩:٠٠');
   delayed.message.date = Date.parse('2026-01-15T11:55:00Z') / 1000;
   await run({ ...options, update: delayed, trainers: ready });
+  await run({ ...options, update: delayed, trainers: ready });
   assert.deepEqual(saved(), reopened);
   assert.equal(edits.length, 2);
   assert.equal(uploads.length, 2);
+  assert.equal(notices.length, 2, 'a stale typed time gets one notice, even when delivery fails');
+  assert.equal(notices.at(-1).reply_parameters.message_id, 5);
+  assert.match(notices.at(-1).text, /قبل فتح تعديل الموعد الحالي/u);
 });
 
 test('a button press with two retry delays leaves background cards paused for the longer one', async t => {

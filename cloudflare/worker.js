@@ -1,7 +1,7 @@
 import { DurableObject } from 'cloudflare:workers';
 import defaultTrainers from '../config/trainers.example.json';
 import { initSchema, loadTrainers, TrainerDirectoryError } from '../src/db.js';
-import { handleUpdate, deliverCard, cardLookupInput, staleCardTap, acknowledgeDirectoryHeldUpdate } from '../src/bot.js';
+import { handleUpdate, deliverCard, cardLookupInput, passiveCardUpdate, acknowledgeDirectoryHeldUpdate } from '../src/bot.js';
 import { authorized, usableMessageId } from '../src/archive.js';
 import { sendSummary, parsePendingRequest, sendOpenTasks } from '../src/summary.js';
 import { sendReminders, remindDuringDirectoryFailure } from '../src/reminders.js';
@@ -362,7 +362,7 @@ export class TrainerTrackerDO extends DurableObject {
       };
       if (!scheduled) {
         const result = await attempt('telegram', () => handleUpdate(this.db, update, config, telegram, now));
-        if (result === staleCardTap) { telegram.finish(); return { ok: true }; }
+        if (result === passiveCardUpdate) { telegram.finish(); return { ok: true }; }
       } else if (telegram.ready()) {
         await attempt('telegram', () => sendSummary(this.db, now, telegram.send, clock));
         if (telegram.ready()) await attempt('telegram', () => sendReminders(this.db, now, telegram.send));

@@ -1,6 +1,6 @@
 'use strict';
 const { openDb, loadTrainers, TrainerDirectoryError } = require('./db');
-const { handleUpdate, deliverCard, cardLookupInput, staleCardTap, acknowledgeDirectoryHeldUpdate } = require('./bot');
+const { handleUpdate, deliverCard, cardLookupInput, passiveCardUpdate, acknowledgeDirectoryHeldUpdate } = require('./bot');
 const { authorized } = require('./archive');
 const { sendSummary, parsePendingRequest, sendOpenTasks } = require('./summary');
 const { sendReminders, remindDuringDirectoryFailure } = require('./reminders');
@@ -73,8 +73,8 @@ async function execute({
     }
     if (update !== undefined) {
       const result = await attempt('telegram', () => handleUpdate(db, update, config, telegram, now));
-      // A notice about a stale button is not a request to retry queued cards.
-      if (result === staleCardTap) { telegram.finish(); return; }
+      // A notice about a stale card action is not a request to retry queued cards.
+      if (result === passiveCardUpdate) { telegram.finish(); return; }
     } else if (telegram.ready()) {
       await attempt('telegram', () => sendSummary(db, now, telegram.send, deliveryClock));
       if (telegram.ready()) await attempt('telegram', () => sendReminders(db, now, telegram.send));

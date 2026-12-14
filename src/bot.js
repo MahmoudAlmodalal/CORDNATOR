@@ -7,11 +7,15 @@ const { renderCard } = require('./cards');
 const { confirmReply, prepareReply, awaitingReview, excludedFromReview } = require('./replies');
 const { stageCorrection, commitCorrection, readCorrectionDraft, awaitingCorrection } = require('./corrections');
 const { transaction, markDirty } = require('./db');
-const { isRateLimit, telegramDefinitelyNotDelivered } = require('./provider-errors');
+const { isRateLimit, telegramDefinitelyNotDelivered, ProviderRequestError,
+  TelegramCredentialUnavailableError, TelegramSendUnconfirmedError } = require('./provider-errors');
 const { sqlCalendarInstant, sqlDeadline, instantMillis } = require('./sql-timestamps');
 const { unconfirmedCardCommand } = require('./summary');
 
-const staleCardTap = Symbol('staleCardTap');
+const passiveCardUpdate = Symbol('passiveCardUpdate');
+const notifyStaleDeadline = Symbol('notifyStaleDeadline');
+const staleDeadlineReceipt = 'stale-deadline';
+const staleDeadlineNotice = 'ردّك انبعت قبل فتح تعديل الموعد الحالي. ما انحفظ الموعد؛ ابعته من جديد على البطاقة.';
 const useLatestCard = 'ما انحفظ اختيارك. افتح أحدث بطاقة وحاول من جديد.';
 const directoryHeldTap = 'ما انحفظ اختيارك بسبب دليل المدرّبين. راجع /sync واضغط من جديد بعد ما ينصلح.';
 const directoryHeldDeadline = 'ما انحفظ الموعد بسبب دليل المدرّبين. راجع /sync وابعت الموعد من جديد بعد ما ينصلح.';
@@ -258,29 +262,36 @@ function routeCallback(db, query, now) {
 function route(db, update, config, now) {
   const message = update.message;
   if (!message.forward_origin && typeof message.text === 'string' && message.reply_to_message) {
+    const hashtag = /^#\S/u.test(message.text);
+    const prefix = hashtag ? 'hashtag:' : 'card_reply:';
+    const key = `${prefix}${message.chat.id}:${message.message_id}`;
+    if (!hashtag && db.prepare('SELECT value FROM settings WHERE key=?').get(key)?.value === staleDeadlineReceipt) {
+      return passiveCardUpdate;
+    }
     const m = db.prepare('SELECT * FROM messages WHERE card_id=?').get(message.reply_to_message.message_id);
     if (!m || m.review === 'excluded') return;
-    const hashtag = /^#\S/u.test(message.text);
     const taskCard = m.type === 'request' && m.task_id === m.id;
     if (hashtag ? m.draft != null && !readCorrectionDraft(m.draft, m.id) : !taskCard) return;
-    const prefix = hashtag ? 'hashtag:' : 'card_reply:';
     // Remember the delivery even if a task-card reply cannot be used now.
     // A replay must not apply old text to a deadline edit opened afterward.
-    const seen = db.prepare("INSERT OR IGNORE INTO settings(key,value) VALUES(?,'1')")
-      .run(prefix + message.chat.id + ':' + message.message_id);
+    const seen = db.prepare("INSERT OR IGNORE INTO settings(key,value) VALUES(?,'1')").run(key);
     if (!seen.changes) return;
     if (!hashtag) {
       if (m.draft != null) return;
       const task = dueState(db, m.id);
       const dueDraft = readDueDraft(task?.due_draft);
       if (!dueDraft) return;
+      const due = enterDueDate(dueDraft, message.text) ?? enterDueTime(dueDraft, message.text);
+      if (!due) return;
       const opened = dueDraft.openedAtSecond, sent = message.date;
       // Telegram timestamps only have second precision. A matching second,
       // legacy draft, or missing sent time is not proof that the reply is old.
       if (Number.isSafeInteger(opened) && opened > 0 && opened <= Math.floor(now.getTime() / 1000) &&
-          Number.isSafeInteger(sent) && sent > 0 && sent < opened) return;
-      const due = enterDueDate(dueDraft, message.text) ?? enterDueTime(dueDraft, message.text);
-      if (!due) return;
+          Number.isSafeInteger(sent) && sent > 0 && sent < opened) {
+        // Save before requesting the one-off notice, including when the receipt is lost.
+        db.prepare('UPDATE settings SET value=? WHERE key=?').run(staleDeadlineReceipt, key);
+        return notifyStaleDeadline;
+      }
       saveDueEdit(db, m.id, task.due_instant, due);
       return queueCard(db, m.id);
     }
@@ -390,6 +401,17 @@ async function handleUpdate(db, update, config, api, now = new Date()) {
   const query = update.callback_query;
   const { id, notice } = transaction(db, () => query
     ? routeCallback(db, query, now) : { id: route(db, update, config, now) });
+  if (id === passiveCardUpdate) return passiveCardUpdate;
+  if (id === notifyStaleDeadline) {
+    if (api.ready?.() !== false) {
+      try { await api.send(staleDeadlineNotice, update.message.message_id); } catch (error) {
+        // The change was already rejected. A failed notice must not start unrelated retries.
+        if (!(error instanceof ProviderRequestError || error instanceof TelegramSendUnconfirmedError ||
+            error instanceof TelegramCredentialUnavailableError)) throw error;
+      }
+    }
+    return passiveCardUpdate;
+  }
   // Acknowledging the button press and displaying the committed state are
   // independent. A timeout from one Telegram request must not block the other.
   const requests = [];
@@ -399,7 +421,7 @@ async function handleUpdate(db, update, config, api, now = new Date()) {
   const errors = results.flatMap(result => result.status === 'rejected' ? [result.reason] : []);
   if (errors.length === 1) throw errors[0];
   if (errors.length) throw new AggregateError(errors, 'Telegram acknowledgement and card delivery failed');
-  return notice ? staleCardTap : true;
+  return notice ? passiveCardUpdate : true;
 }
 
-module.exports = { handleUpdate, deliverCard, cardLookupInput, staleCardTap, acknowledgeDirectoryHeldUpdate };
+module.exports = { handleUpdate, deliverCard, cardLookupInput, passiveCardUpdate, acknowledgeDirectoryHeldUpdate };

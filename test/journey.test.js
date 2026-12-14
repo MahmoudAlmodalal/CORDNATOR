@@ -929,7 +929,9 @@ test('editing a saved deadline keeps it active until a replacement is complete',
 
 test('a first-seen deadline reply sent before a reopened edit cannot replace the saved deadline', async t => {
   const now = new Date('2026-12-14T10:00:00Z');
-  const { db, cards, forward, press, update, chat } = fixture(t, now);
+  const { db, cards, forward, press, update, chat, api } = fixture(t, now);
+  const replies = [];
+  api.send = async (text, replyTo) => replies.push({ text, replyTo });
   await forward(1, 'أرسل تقرير الحضور يوم ٢٠٢٦-١٢-١٥ الساعة ١٦', 42, now.getTime() / 1000);
   await press(1000, 'تعديل الموعد');
   await press(1000, 'إلغاء تعديل الموعد');
@@ -946,9 +948,16 @@ test('a first-seen deadline reply sent before a reopened edit cannot replace the
   assert.equal(before.due_at, '2026-12-15T14:00:00.000Z');
   assert.equal(JSON.parse(before.due_draft).day, '2026-12-15');
   now.setTime(Date.parse('2026-12-14T10:06:00Z'));
-  const old = () => reply(2, Date.parse('2026-12-14T10:00:00Z') / 1000, '١٧:٣٠');
+  const oldDate = Date.parse('2026-12-14T10:00:00Z') / 1000;
+  const old = () => reply(2, oldDate, '١٧:٣٠');
+  await reply(4, oldDate, 'بنلتقي بعد الاجتماع');
+  assert.deepEqual(replies, []);
   await old();
   await old();
+  assert.equal(replies.length, 1);
+  assert.equal(replies[0].replyTo, 2);
+  assert.match(replies[0].text, /قبل فتح تعديل الموعد الحالي.*ما انحفظ الموعد/u);
+  assert.doesNotMatch(replies[0].text, /١٧:٣٠|تقرير الحضور/u);
   assert.deepEqual(task(), before);
   assert.equal(generation(), beforeGeneration);
   assert.equal(cards.get(1000), beforeCard);

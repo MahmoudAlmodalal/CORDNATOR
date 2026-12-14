@@ -376,6 +376,12 @@ test('Worker rejects a first-seen written time sent before the current edit open
     const method = url.pathname.split('/').at(-1);
     methods.push(method);
     if (method === 'answerCallbackQuery') return Response.json({ ok: true, result: true });
+    if (method === 'sendMessage') {
+      const body = JSON.parse(options.body);
+      assert.equal(body.reply_parameters.message_id, 20);
+      assert.match(body.text, /ما انحفظ الموعد/u);
+      return Response.json({ ok: false, error_code: 503 }, { status: 503 });
+    }
     assert.equal(method, 'editMessageText');
     return Response.json({ ok: true, result: { chat: { id: 1 }, message_id: JSON.parse(options.body).message_id } });
   };
@@ -390,14 +396,18 @@ test('Worker rejects a first-seen written time sent before the current edit open
   assert.ok(opened.due_draft);
   assert.deepEqual(methods.sort(), ['answerCallbackQuery', 'editMessageText']);
   methods.length = 0;
+  db.exec(`INSERT INTO messages(id,message_key,original_text,received_at,type,review,revision,pending_view)
+    VALUES(22,'1:22','بطاقة تجريبية معلّقة','2026-12-13T09:00:00Z','unknown','pending',1,'{}');`);
   const old = reply(20, Math.floor(wall / 1000) - 60);
-  await call('/update', old);
-  await call('/update', old);
+  assert.deepEqual(await (await call('/update', old)).json(), { ok: true });
+  assert.deepEqual(await (await call('/update', old)).json(), { ok: true });
   assert.deepEqual(save(), opened);
-  assert.deepEqual(methods, []);
+  assert.deepEqual(methods, ['sendMessage']);
+  assert.equal(db.prepare('SELECT pending_view FROM messages WHERE id=22').get().pending_view, '{}');
+  db.exec('DELETE FROM messages WHERE id=22');
   await call('/update', reply(21, Math.floor(wall / 1000)));
   assert.deepEqual(save(), { due_at: '2026-12-15T15:30:00.000Z', due_draft: null });
-  assert.deepEqual(methods, ['editMessageText']);
+  assert.deepEqual(methods, ['sendMessage', 'editMessageText']);
 });
 
 test('Worker does not replay a /sync or /help reply without confirmation', async t => {
