@@ -1123,6 +1123,54 @@ test('/pending accepts an exact Jerusalem date and preserves it when choosing a 
   assert.deepEqual(messages.map(x => x.replyTo), [1, 2, 3, 4, 5]);
 });
 
+test('/pending shows one Jerusalem calendar month and keeps the month when choosing a trainer', async t => {
+  const { request, filename } = fixture(t, db => db.exec(`
+    INSERT INTO trainers(id,name,alias) VALUES ('a','أحمد حسن','أحمد'),('b','أحمد علي','احمد');
+    INSERT INTO tasks(id,trainer_id,title,status,due_at) VALUES
+      (1,'a','قبل أول فبراير','waiting','2028-01-31T21:59:59Z'),
+      (2,'a','أول دقيقة في فبراير','waiting','2028-01-31T22:00:00Z'),
+      (3,'a','آخر دقيقة في فبراير','following','2028-02-29T23:59:59+02:00'),
+      (4,'a','أول مارس','waiting','2028-02-29T22:00:00Z'),
+      (5,'a','تكليف مكتمل في فبراير','done','2028-02-16T10:00:00Z'),
+      (6,'b','تكليف المدرّب الثاني','waiting','2028-02-16T10:00:00Z'),
+      (7,'a','تكليف من دون موعد','waiting',NULL),
+      (8,'a','آخر دقيقة السنة','waiting','2027-12-31T21:59:59Z'),
+      (9,'a','أول دقيقة السنة التالية','waiting','2027-12-31T22:00:00Z');
+    INSERT INTO settings(key,value) VALUES ('export_pending','1');`));
+  const reports = [];
+  const api = {
+    async send(text, replyTo) { reports.push({ text, replyTo }); },
+    async card() { assert.fail('the month report must not change a card'); },
+    async upload() { assert.fail('the month report must not upload'); },
+  };
+  await request('/pending ٢٠٢٨-٠٢ #أحمد', api, 90, 7, 'group');
+  assert.deepEqual(reports, [], 'monthly task lists stay in the private coordinator chat');
+  await request('/pending ٢٠٢٨-٠٢ #أحمد', api, 1);
+  assert.match(reports[0].text, /\/pending 2028-02 id a/u);
+  assert.match(reports[0].text, /\/pending 2028-02 id b/u);
+  await request('/pending 2028-02 id a', api, 2);
+  assert.match(reports[1].text, /بتوقيت القدس\) · 2028-02-01 إلى 2028-02-29/u);
+  assert.match(reports[1].text, /أول دقيقة في فبراير[^\n]+00:00 · #2/u);
+  assert.match(reports[1].text, /آخر دقيقة في فبراير[^\n]+23:59 · #3/u);
+  assert.doesNotMatch(reports[1].text, /#(?:1|4|5|6|7|8|9)\b/u);
+  await request('/pending ۲۰۲۸-۰۲', api, 3);
+  assert.match(reports[2].text, /تكليف المدرّب الثاني[^\n]+#6/u);
+  await request('/pending ٢٠٢٨-١٣ #أحمد', api, 4);
+  assert.match(reports[3].text, /الشهر غير صالح/u);
+  assert.doesNotMatch(reports[3].text, /#\d/u);
+  await request('/pending 2027-12 id a', api, 5);
+  assert.match(reports[4].text, /آخر دقيقة السنة[^\n]+23:59 · #8/u);
+  assert.doesNotMatch(reports[4].text, /#9/u);
+  await request('/pending 2028-04 id a', api, 6);
+  assert.match(reports[5].text, /لا توجد تكليفات تستحق في هذا الشهر/u);
+  assert.deepEqual(reports.map(report => report.replyTo), [1, 2, 3, 4, 5, 6]);
+  const saved = openDb(filename);
+  try {
+    assert.equal(saved.prepare('SELECT count(*) AS total FROM tasks').get().total, 9);
+    assert.equal(saved.prepare("SELECT value FROM settings WHERE key='export_pending'").get().value, '1');
+  } finally { saved.close(); }
+});
+
 test('/task only opens the requested card, leaving other card and export retries queued', async t => {
   const { request, filename } = fixture(t, db => db.exec(`
     INSERT INTO trainers(id,name) VALUES ('a','أحمد');

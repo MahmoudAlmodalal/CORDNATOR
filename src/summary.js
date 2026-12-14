@@ -262,6 +262,10 @@ function parsePendingRequest(message) {
   const correction = filterLabel(filterText).match(/^(?:تصحيح|correction)(?: (?:بعد|after) (.+))?$/u);
   if (correction) return { filter: 'correction', after: readCursorNumber(correction[1]), ...scoped };
   const day = westernDigits(filterText.trim());
+  if (/^\d{4}-\d{1,2}$/u.test(day)) {
+    return /^(?!0000-)\d{4}-(?:0[1-9]|1[0-2])$/u.test(day)
+      ? { filter: 'month', month: day, ...scoped } : { filter: 'invalid_month' };
+  }
   if (/^\d{4}-\d{1,2}-\d{1,2}$/u.test(day)) {
     return validCalendarDay(day) ? { filter: 'date', day, ...scoped } : { filter: 'invalid_date' };
   }
@@ -287,6 +291,7 @@ const pendingViews = {
   tomorrow: { heading: 'تكليفات بكرا (بتوقيت القدس)', empty: 'لا توجد تكليفات تستحق بكرا', prefix: 'بكرا ' },
   next_week: { heading: 'تكليفات الأيام السبعة القادمة (بتوقيت القدس)', empty: 'لا توجد تكليفات تستحق في هذه الفترة', prefix: '٧ أيام ' },
   date: { heading: 'تكليفات التاريخ المحدّد (بتوقيت القدس)', empty: 'لا توجد تكليفات تستحق في هذا التاريخ', prefix: '' },
+  month: { heading: 'تكليفات الشهر المحدّد (بتوقيت القدس)', empty: 'لا توجد تكليفات تستحق في هذا الشهر', prefix: '' },
   deadline_draft: { heading: 'مواعيد بانتظار اختيار المنسّق (بتوقيت القدس)', empty: 'لا توجد مواعيد تنتظر اختيارًا', prefix: 'توضيح الموعد ' },
   due_reminders: { heading: 'تذكيرات مستحقة لم يُؤكّد إرسالها (بتوقيت القدس)', empty: 'لا توجد تذكيرات مستحقة غير مؤكّدة', prefix: 'تذكيرات ' },
   proposed_reply: { heading: 'تكليفات لها ردّ مقترح بانتظار التأكيد', empty: 'لا توجد تكليفات مفتوحة لها ردّ مقترح بانتظار التأكيد', prefix: 'رد مقترح ' },
@@ -348,8 +353,15 @@ function reviewReport(db, view, after, trainer) {
   return lines.join('\n');
 }
 
-function reportDayRange(now, filter, day) {
+function reportDayRange(now, { filter, day, month }) {
   if (day) return { first: day, last: day };
+  if (month) {
+    const first = month + '-01';
+    const end = new Date(first + 'T00:00:00Z');
+    // Day zero of the next month is the last day of this calendar month.
+    end.setUTCMonth(end.getUTCMonth() + 1, 0);
+    return { first, last: end.toISOString().slice(0, 10) };
+  }
   if (!['today', 'tomorrow', 'next_week'].includes(filter)) return null;
   const today = formatDeadline(now).slice(0, 10);
   // Advance the calendar, not the clock by a multiple of 24 hours.
@@ -461,7 +473,7 @@ function reminderReviewReport(db, view, after, trainer) {
   return lines.join('\n');
 }
 
-function pendingPages(db, now, { filter, alias, localId, after, day }) {
+function pendingPages(db, now, { filter, alias, localId, after, day, month }) {
   if (filter === 'intake') return [unresolvedMessageReport(db, after, false)];
   if (filter === 'card_queue') return [pendingCardReport(db, now, after)];
   const correction = filter === 'correction';
@@ -473,8 +485,9 @@ function pendingPages(db, now, { filter, alias, localId, after, day }) {
   if (queueCommand && after !== undefined && (!Number.isSafeInteger(after) || after <= 0)) {
     return [`رقم المتابعة غير صالح. ابدأ من جديد بالأمر ${queueCommand(undefined, localId)}.`];
   }
+  if (filter === 'invalid_month') return ['الشهر غير صالح. اكتب السنة بأربعة أرقام والشهر برقمين مثل /pending 2027-01.'];
   if (filter === 'invalid_date') return ['التاريخ غير صالح. اكتب تاريخًا موجودًا بصيغة السنة-الشهر-اليوم. مثال: /pending 2026-01-15.'];
-  if (filter === 'invalid') return ['استخدم /pending لعرض الكل، أو /pending اليوم، أو /pending بكرا، أو /pending ٧ أيام، أو /pending 2026-01-15، أو /pending متأخر، أو /pending بلا موعد، أو /pending توضيح الموعد لاختيارات المواعيد، أو /pending رد مقترح للتكليفات التي لها ردّ ينتظر التأكيد، أو /pending مراجعة لقائمة الردود، أو /pending تذكيرات للتذكيرات المستحقة غير المرسلة، أو /pending تأكيد التذكيرات لمراجعة سجلات التذكير غير المقروءة، أو /pending محاولات التذكير للمحاولات التي لم يصل تأكيدها. مثال لتصفية التكليفات: /pending اليوم #أحمد.'];
+  if (filter === 'invalid') return ['استخدم /pending لعرض الكل، أو /pending اليوم، أو /pending بكرا، أو /pending ٧ أيام، أو /pending 2026-01-15، أو /pending 2027-01، أو /pending متأخر، أو /pending بلا موعد، أو /pending توضيح الموعد لاختيارات المواعيد، أو /pending رد مقترح للتكليفات التي لها ردّ ينتظر التأكيد، أو /pending مراجعة لقائمة الردود، أو /pending تذكيرات للتذكيرات المستحقة غير المرسلة، أو /pending تأكيد التذكيرات لمراجعة سجلات التذكير غير المقروءة، أو /pending محاولات التذكير للمحاولات التي لم يصل تأكيدها. مثال لتصفية التكليفات: /pending اليوم #أحمد.'];
   const view = pendingViews[filter];
   let trainer;
   if (alias || localId) {
@@ -487,7 +500,8 @@ function pendingPages(db, now, { filter, alias, localId, after, day }) {
     if (matches.length > 1) {
       const choices = matches.slice(0, 12).map(option => {
         const retired = option.active === 0 ? ' (غير نشط)' : '';
-        const prefix = day ? `${day} ` : view?.prefix;
+        const period = day ?? month;
+        const prefix = period ? `${period} ` : view?.prefix;
         const command = queueCommand ? queueCommand(after, option.id) : `/pending ${prefix}id ${option.id}`;
         return `${preview(option.name, 100)}${retired}: ${command}`;
       });
@@ -500,7 +514,7 @@ function pendingPages(db, now, { filter, alias, localId, after, day }) {
   if (replyView) return [reviewReport(db, replyView, after, trainer)];
   if (reminderView) return [reminderReviewReport(db, reminderView, after, trainer)];
   const scopeText = trainer ? ` لهذا المدرب: ${preview(trainer.name, 100)}` : '';
-  const dayRange = reportDayRange(now, filter, day);
+  const dayRange = reportDayRange(now, { filter, day, month });
   const span = dayRange && (dayRange.first === dayRange.last ? dayRange.first : `${dayRange.first} إلى ${dayRange.last}`);
   const heading = span ? `${view.heading} · ${span}` : view.heading;
   return summaryPages(db, now, {
