@@ -1,6 +1,6 @@
 'use strict';
 
-const { isRateLimit } = require('./provider-errors');
+const { telegramShouldDefer } = require('./provider-errors');
 const { readThrottle, nextThrottle } = require('./provider-throttle');
 
 const key = 'scheduled_telegram_throttle';
@@ -19,7 +19,7 @@ function telegramDelivery(db, api, clock) {
   let deferred = null;
   async function call(action) {
     try { return await action(); } catch (error) {
-      if (isRateLimit(error)) {
+      if (telegramShouldDefer(error)) {
         const next = nextThrottle(previous, error.retryAfterSeconds, clock(), error.retryAfterAt);
         // A button acknowledgement and its card edit may fail concurrently.
         // A later, shorter delay must not let background retries resume early.

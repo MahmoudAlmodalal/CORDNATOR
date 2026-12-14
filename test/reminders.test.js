@@ -130,6 +130,31 @@ test('an explicit rejection clears only a fresh attempt; a server error stays un
   assert.equal(dueReminderCount(db, new Date(due)), 2, 'neither outcome counts as delivery');
 });
 
+test('a Telegram 503 with Retry-After stops the current reminder batch without marking delivery', async t => {
+  const { telegramDelivery, telegramRetryAt } = require('../src/telegram-delivery');
+  const { db, add } = fixture(t);
+  const first = Number(add('synthetic first').lastInsertRowid);
+  const second = Number(add('synthetic second').lastInsertRowid);
+  const now = Date.parse(due);
+  const sent = [];
+  const offline = telegramDelivery(db, { async send(text) {
+    sent.push(text);
+    throw new ProviderRequestError('Telegram sendMessage', 503, '120');
+  } }, () => now);
+  await assert.rejects(sendReminders(db, new Date(now), offline.send));
+  assert.equal(sent.length, 1);
+  assert.match(sent[0], new RegExp(`#${first}\\)`));
+  assert.deepEqual(db.prepare('SELECT task_id FROM reminder_unconfirmed').all().map(row => row.task_id), [first]);
+  assert.equal(telegramRetryAt(db, now), now + 120_000);
+  assert.equal(telegramDelivery(db, {}, () => now + 119_999).ready(), false);
+  assert.equal(telegramDelivery(db, {}, () => now + 120_000).ready(), true);
+  assert.equal(dueReminderCount(db, new Date(now)), 2);
+  await sendReminders(db, new Date(now + 120_000), async text => sent.push(text));
+  assert.equal(sent.length, 3);
+  assert.match(sent[2], new RegExp(`#${second}\\)`));
+  assert.equal(unconfirmedReminderCount(db), 0);
+});
+
 test('reminders and queue counts agree across legacy time formats and ignore unusable dates', async t => {
   const { db, add } = fixture(t);
   add('موعد قديم', 'waiting', '2026-12-10T11:58:00Z');

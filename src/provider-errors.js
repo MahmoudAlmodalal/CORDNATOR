@@ -38,6 +38,8 @@ class ProviderRequestError extends Error {
 }
 
 const isRateLimit = error => error instanceof ProviderRequestError && error.status === 429;
+const telegramShouldDefer = error => isRateLimit(error) || (error instanceof ProviderRequestError
+  && error.status === 503 && (error.retryAfterSeconds != null || error.retryAfterAt != null));
 
 // Only throw this when no Telegram request was started.
 class TelegramCredentialUnavailableError extends Error {
@@ -83,4 +85,5 @@ class UnverifiedSpreadsheetError extends Error {
 
 module.exports = { ProviderRequestError, TelegramCredentialUnavailableError, TelegramSendUnconfirmedError,
   MissingUploadConfirmationError, MissingSheetsConfirmationError, UnverifiedSpreadsheetError,
-  requireUploadConfirmation, isRateLimit, httpErrorStatus, telegramErrorStatus, telegramDeliveryUncertain, telegramDefinitelyNotDelivered };
+  requireUploadConfirmation, isRateLimit, telegramShouldDefer, httpErrorStatus, telegramErrorStatus,
+  telegramDeliveryUncertain, telegramDefinitelyNotDelivered };

@@ -686,7 +686,7 @@ for (const bodyDelay of [90, undefined, 'invalid']) test(`Worker defers Excel re
   ]);
 });
 
-test('a Telegram export retry delay also defers scheduled reminders without blocking OneDrive', async t => {
+for (const providerStatus of [429, 503]) test(`Telegram HTTP ${providerStatus} with a retry delay defers reminders without blocking OneDrive`, async t => {
   let wall = Date.parse('2026-12-13T12:00:00Z');
   t.mock.method(Date, 'now', () => wall);
   const trainers = [{ id: 'a', name: 'مدرّب تجريبي' }];
@@ -704,7 +704,7 @@ test('a Telegram export retry delay also defers scheduled reminders without bloc
         const file = options.body.get('document');
         files.push(file.name);
         if (files.length === 2) return Response.json({
-          ok: false, error_code: 429, parameters: { retry_after: 90 }, description: 'synthetic provider details',
+          ok: false, error_code: providerStatus, parameters: { retry_after: 90 }, description: 'synthetic provider details',
         });
         return documentReceipt(file, 100 + files.length);
       }
@@ -724,7 +724,7 @@ test('a Telegram export retry delay also defers scheduled reminders without bloc
     message_id: 14, text: '/export', from: { id: 1 }, chat: { id: 1, type: 'private' },
   } });
   const tick = () => call('/tick', { scheduledTime: wall });
-  await assert.rejects(download(), /Telegram sendDocument: HTTP 429/u);
+  await assert.rejects(download(), new RegExp(`Telegram sendDocument: HTTP ${providerStatus}`, 'u'));
   assert.equal(uploads.length, 0);
   await tick();
   assert.equal(uploads.length, 2);

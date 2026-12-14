@@ -1,6 +1,6 @@
 'use strict';
 const { formatSavedDeadline } = require('./dates');
-const { isRateLimit, telegramDefinitelyNotDelivered } = require('./provider-errors');
+const { telegramShouldDefer, telegramDefinitelyNotDelivered } = require('./provider-errors');
 const { dueRemindersSql, dueReminderCountSql, unreadableReminderReceiptCountSql,
   markUnconfirmedReminderSql, unconfirmedReminderCountSql } = require('./reminder-query');
 
@@ -50,7 +50,7 @@ async function sendReminders(db, now, send) {
         // existed for the same deadline, keep it until delivery is confirmed.
         clearUnconfirmed.run(task.id, canonicalDeadline);
       }
-      if (isRateLimit(error)) break;
+      if (telegramShouldDefer(error)) break;
       continue;
     }
     markSent.run(task.due_at, task.id, task.due_at);
