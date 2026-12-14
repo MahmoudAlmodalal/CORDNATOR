@@ -48,6 +48,8 @@ function describeIssue(issue) {
     }
     case 'duplicate_sheet_tab': return `أكثر من تبويب يطابق ${week ? `«الأسبوع ${issue.week}»` : 'خطة المهام'}؛ أعد تسمية التبويب الزائد إن كان نسخة أرشيفية`;
     case 'kpi_period': return `راجع اسم تبويب التقييم والفترة في B5 بصيغة «الشهر - السنة»${week}`;
+    case 'plan_tab_missing': return 'تبويب خطة المهام غير موجود لهذا الشهر؛ راجع اسم التبويب ورقم الشهر';
+    case 'plan_trainer_name': return 'اسم المدرب في B2 لا يطابق دليل المدربين؛ راجع خلية الاسم في تبويب الخطة';
     case 'plan_header': return 'راجع اسم تبويب الخطة واسم المدرب في B2';
     case 'plan_sections': return 'راجع ترتيب أقسام الأسابيع الأربعة وعناوينها في الخطة';
     case 'plan_row_duplicate': return `نفس التكليف مرتبط بصفّين في خطة المهام${cell}${other}؛ راجع ملاحظات الربط`;

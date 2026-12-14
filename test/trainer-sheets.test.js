@@ -1420,6 +1420,68 @@ test('a private /sync reports a broken template and recovery without making extr
   assert.deepEqual([reads, writes], [2, 1]);
 });
 
+test('/sync distinguishes a missing plan tab from a wrong trainer in B2', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'trainer-sheets-plan-identity-'));
+  t.after(() => rmSync(dir, { recursive: true }));
+  const filename = join(dir, 'tracker.sqlite');
+  const [first, second] = ['fixture-plan-wrong', 'fixture-plan-healthy'];
+  const trainers = [
+    { id: 'a', name: 'مدرب أول', google_sheets: { '2026-01': first } },
+    { id: 'b', name: 'مدرب ثان', google_sheets: { '2026-01': second } },
+  ];
+  const db = openDb(filename);
+  try {
+    loadTrainers(db, trainers);
+    const insert = db.prepare(`INSERT INTO messages(message_key,original_text,received_at,trainer_id,type,review)
+      VALUES(?,'تقييم جودة الشرح للأسبوع ٢: ٨٠٪','2026-01-15T08:00:00Z',?,'note','recorded')`);
+    insert.run('fixture:plan-a', 'a');
+    insert.run('fixture:plan-b', 'b');
+  } finally { db.close(); }
+
+  const { workbook, weeks } = fakeWorkbook(trainers[0].name, 1, 2026);
+  const plan = workbook.sheets[0];
+  const title = plan.properties.title;
+  const trainerCell = plan.data[0].rowData[1].values;
+  const name = trainerCell[1];
+  plan.properties.title = 'عنوان تبويب خاص تجريبي';
+  const books = new Map([[first, workbook], [second, fakeWorkbook(trainers[1].name, 1, 2026).workbook]]);
+  const writes = [], messages = [];
+  const now = new Date('2026-01-15T10:00:00Z');
+  const options = { filename, trainers, config: { chatId: 7, coordinatorId: 7 }, now, clock: () => now.getTime(),
+    api: { async send(text) { messages.push(text); }, async upload() { assert.fail('must not upload'); },
+      sheets: { async read(id) { return structuredClone(books.get(id)); },
+        async write(id, requests) { writes.push(id); applyCellChanges(books.get(id), requests); } } } };
+  const report = async message_id => {
+    await run({ ...options, update: { message: { message_id, text: '/sync ٢٠٢٦-٠١ id a',
+      chat: { id: 7, type: 'private' }, from: { id: 7 } } } });
+    return messages.at(-1);
+  };
+
+  await assert.rejects(run(options), /missing plan tab/u);
+  const missing = await report(86);
+  assert.match(missing, /تبويب خطة المهام غير موجود لهذا الشهر/u);
+  assert.doesNotMatch(missing, /B2|خاص تجريبي|fixture-plan|٨٠٪/u);
+  assert.deepEqual(writes, [second]);
+
+  plan.properties.title = title;
+  trainerCell[1] = cell('مدرب خاص تجريبي آخر');
+  await assert.rejects(run(options), /trainer name in B2 does not match/u);
+  const mismatch = await report(87);
+  assert.match(mismatch, /اسم المدرب في B2 لا يطابق دليل المدربين/u);
+  assert.doesNotMatch(mismatch, /غير موجود لهذا الشهر|خاص تجريبي|fixture-plan|٨٠٪/u);
+  assert.deepEqual(writes, [second]);
+  assert.equal(weeks[1].data[0].rowData[7].values[3].userEnteredValue, undefined);
+
+  trainerCell[1] = name;
+  await run(options);
+  await run(options);
+  const repaired = await report(88);
+  assert.match(repaired, /آخر نجاح مؤكّد: 2026-01-15 12:00/u);
+  assert.doesNotMatch(repaired, /B2|غير موجود لهذا الشهر/u);
+  assert.deepEqual(writes, [second, first]);
+  assert.deepEqual(weeks[1].data[0].rowData[7].values[3].userEnteredValue, { numberValue: 0.8 });
+});
+
 test('a mixed-year KPI header blocks only its workbook until an exact month and year are set', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'trainer-sheets-mixed-period-'));
   t.after(() => rmSync(dir, { recursive: true }));

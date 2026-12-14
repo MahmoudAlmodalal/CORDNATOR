@@ -277,8 +277,11 @@ function workbookChanges(workbook, trainer, month, records) {
   const protectedScores = [];
   const sheets = workbook.sheets ?? [];
   const plan = uniqueTab(sheets, `خطة المهام - شهر ${Number(monthNumber)}`);
-  if (!plan || sheetText(textOf(cellsOf(rowsOf(plan), 1)[1])) !== sheetText(trainer.name)) {
-    throw new TemplateError(`Trainer ${trainer.id}: plan tab or trainer name does not match ${month}`, 'plan_header');
+  if (!plan) {
+    throw new TemplateError(`Trainer ${trainer.id}: missing plan tab for ${month}`, 'plan_tab_missing');
+  }
+  if (sheetText(textOf(cellsOf(rowsOf(plan), 1)[1])) !== sheetText(trainer.name)) {
+    throw new TemplateError(`Trainer ${trainer.id}: trainer name in B2 does not match ${month}`, 'plan_trainer_name');
   }
   writePlan(requests, plan, records.plans);
   for (let week = 1; week <= 4; week += 1) {
