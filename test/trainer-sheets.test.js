@@ -1756,3 +1756,48 @@ test('/sync only counts valid plan destinations for trainers using Sheets and ho
   assert.doesNotMatch(await report(3, '/sync id b'), /تكليفات محفوظة بلا ملف خطة للشهر/u);
   assert.equal(db.prepare('SELECT count(*) AS n FROM tasks').get().n, 5);
 });
+
+test('/sync lists the closest missing plan and KPI months before older backlog across trainers', async t => {
+  const db = openDb();
+  t.after(() => db.close());
+  const directory = [
+    { id: 'a', name: 'أحمد', google_sheets: { '2026-08': 'fixture-august' } },
+    { id: 'b', name: 'سارة', google_sheets: { '2026-07': 'fixture-july' } },
+  ];
+  loadTrainers(db, directory);
+  const task = db.prepare("INSERT INTO tasks(id,trainer_id,title,due_at) VALUES (?,?,'عنوان خاص تجريبي',?)");
+  const message = db.prepare(`INSERT INTO messages(id,message_key,received_at,original_text,type,review,trainer_id,task_id)
+    VALUES (?,?,'2026-12-31T22:01:00Z',?,?,'recorded',?,?)`);
+  for (const [index, [trainer, month]] of [
+    ['a', '2031-01'], ['a', '2026-09'], ['a', '2026-10'], ['a', '2026-11'], ['a', '2026-12'], ['a', '2027-02'],
+    ['b', '2027-01'], ['b', '2027-02'], ['b', '2027-02'],
+  ].entries()) {
+    const id = index + 1;
+    task.run(id, trainer, `${month}-05T12:00:00Z`);
+    message.run(id, `plan:${id}`, 'نص خاص تجريبي', 'request', trainer, id);
+    message.run(id + 100, `kpi:${id}`, `تقييم جودة الشرح للأسبوع ١ شهر ${month}: ٧٦٪`, 'note', trainer, null);
+  }
+  const report = async (id, text, trainers = directory) => {
+    const command = { message_id: id, text, chat: { id: 7, type: 'private' } };
+    let answer;
+    await sendSyncReport(db, trainers, command, parseSyncRequest(command), async reply => { answer = reply; },
+      () => Date.parse('2026-12-31T22:04:00Z'));
+    return answer;
+  };
+  const notices = text => text.split('\n\n').filter(block =>
+    /^(?:تكليفات محفوظة بلا ملف خطة للشهر|مدخلات تقييم بلا ملف شهر مرتبط)/u.test(block));
+  const whole = await report(1, '/sync');
+  const sections = notices(whole);
+  assert.equal(sections.length, 2);
+  for (const section of sections) {
+    assert.deepEqual(section.split('\n').filter(line => line.startsWith('• ')), [
+      '• سارة · 2027-01: 1', '• سارة · 2027-02: 2', '• أحمد · 2027-02: 1', '• أحمد · 2026-12: 1',
+    ]);
+    assert.match(section, /و4 فترات أخرى/u);
+  }
+  assert.deepEqual(notices(await report(2, '/sync', [...directory].reverse())), sections);
+  const scoped = await report(3, '/sync ٢٠٢٦-١١ id a');
+  assert.match(scoped, /أحمد · 2026-11: 1/u);
+  assert.doesNotMatch(scoped, /سارة|2031-01|فترات أخرى|خاص تجريبي|٧٦٪/u);
+  assert.doesNotMatch(whole, /خاص تجريبي|٧٦٪|2031-01|fixture-august/u);
+});

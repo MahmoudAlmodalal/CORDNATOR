@@ -186,13 +186,30 @@ function coordinatorQueueText(db) {
 }
 
 const trainerName = name => name.replace(/\s+/gu, ' ').trim().slice(0, 160).replace(/[\uD800-\uDBFF]$/u, '');
+const monthIndex = month => Number(month.slice(0, 4)) * 12 + Number(month.slice(5, 7));
 
-function unlinkedKpiText(db, trainers, targets, month) {
+function missingMonthsText(groups, currentMonth, heading, action) {
+  const top = [];
+  let omitted = 0;
+  const current = monthIndex(currentMonth);
+  for (const group of groups) {
+    top.push({ ...group, gap: monthIndex(group.month) - current });
+    // Keep the nearest four across all trainers. An upcoming month wins a
+    // tie with a past one, then the larger queue wins within the same month.
+    top.sort((a, b) => Math.abs(a.gap) - Math.abs(b.gap) || b.gap - a.gap ||
+      b.count - a.count || a.trainer.id.localeCompare(b.trainer.id));
+    if (top.length > 4) { top.pop(); omitted++; }
+  }
+  if (!top.length) return '';
+  const lines = top.map(({ trainer, month, count }) => `• ${trainerName(trainer.name)} · ${month}: ${count}`);
+  if (omitted) lines.push(`و${omitted} فترات أخرى؛ ضيّق العرض بذكر الشهر أو المدرّب.`);
+  return [heading, ...lines, action].join('\n');
+}
+
+function* unlinkedKpiGroups(db, trainers, targets, month) {
   const linked = new Set(targets.map(target => `${target.trainer.id}:${target.month}`));
   const notes = db.prepare(`SELECT original_text FROM messages
     WHERE trainer_id=? AND type='note' AND review='recorded'`);
-  const lines = [];
-  let omitted = 0;
   for (const trainer of trainers) {
     const missing = new Map();
     for (const { original_text: text } of notes.iterate(trainer.id)) {
@@ -200,37 +217,20 @@ function unlinkedKpiText(db, trainers, targets, month) {
       if (!period || (month && month !== period) || linked.has(`${trainer.id}:${period}`)) continue;
       missing.set(period, (missing.get(period) ?? 0) + 1);
     }
-    for (const period of [...missing.keys()].sort().reverse()) {
-      if (lines.length === 4) omitted++;
-      else lines.push(`• ${trainerName(trainer.name)} · ${period}: ${missing.get(period)}`);
-    }
+    for (const [period, count] of missing) yield { trainer, month: period, count };
   }
-  if (!lines.length) return '';
-  if (omitted) lines.push(`و${omitted} فترات أخرى؛ ضيّق العرض بذكر الشهر أو المدرّب.`);
-  lines.push('اربط ملف الشهر في دليل المدرّبين لتشمله المزامنة التالية.');
-  return ['مدخلات تقييم بلا ملف شهر مرتبط', ...lines].join('\n');
 }
 
-function unlinkedPlanText(db, targets, month) {
+function* unlinkedPlanGroups(db, targets, month) {
   const configured = new Map();
   for (const target of targets) {
     const group = configured.get(target.trainer.id) ?? { trainer: target.trainer, months: new Set() };
     group.months.add(target.month);
     configured.set(target.trainer.id, group);
   }
-  const lines = [];
-  let omitted = 0;
   for (const { trainer, months } of configured.values()) {
-    const missing = unlinkedPlanMonths(db, trainer.id, months, month);
-    for (const period of [...missing.keys()].sort().reverse()) {
-      if (lines.length === 4) omitted++;
-      else lines.push(`• ${trainerName(trainer.name)} · ${period}: ${missing.get(period)}`);
-    }
+    for (const [period, count] of unlinkedPlanMonths(db, trainer.id, months, month)) yield { trainer, month: period, count };
   }
-  if (!lines.length) return '';
-  if (omitted) lines.push(`و${omitted} فترات أخرى؛ ضيّق العرض بذكر الشهر أو المدرّب.`);
-  lines.push('التكليفات محفوظة محليًا. اربط ملف الشهر لتظهر في الخطة عند المزامنة التالية.');
-  return ['تكليفات محفوظة بلا ملف خطة للشهر', ...lines].join('\n');
 }
 
 function protectedScoreText(protectedScores) {
@@ -284,8 +284,13 @@ function buildReport(db, trainers, { month, alias, localId }, asOf, { runtime = 
     trainer = matches[0];
     targets = targets.filter(target => target.trainer.id === trainer.id);
   }
-  const notices = [status, unlinkedPlanText(db, targets, month),
-    unlinkedKpiText(db, trainer ? [trainer] : directory.values(), targets, month)].filter(Boolean).join('\n\n');
+  const currentMonth = formatDeadline(asOf).slice(0, 7);
+  const notices = [status,
+    missingMonthsText(unlinkedPlanGroups(db, targets, month), currentMonth, 'تكليفات محفوظة بلا ملف خطة للشهر',
+      'التكليفات محفوظة محليًا. اربط ملف الشهر لتظهر في الخطة عند المزامنة التالية.'),
+    missingMonthsText(unlinkedKpiGroups(db, trainer ? [trainer] : directory.values(), targets, month), currentMonth,
+      'مدخلات تقييم بلا ملف شهر مرتبط', 'اربط ملف الشهر في دليل المدرّبين لتشمله المزامنة التالية.'),
+  ].filter(Boolean).join('\n\n');
   if (!targets.length && !trainer) return `${notices}\n\nلا توجد ملفات Google Sheets مرتبطة.`;
   if (month) targets = targets.filter(target => target.month === month);
   if (!targets.length) return `${notices}\n\nلا توجد ملفات Google Sheets مرتبطة${month ? ` لشهر ${month}` : ''}${trainer ? ` للمدرّب ${trainerName(trainer.name)}` : ''}.`;
