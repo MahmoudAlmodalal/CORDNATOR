@@ -339,6 +339,57 @@ test('the delivery queue shows unsent cards and pending updates without retrying
   assert.ok(reports.every(({ text }) => !/نص خاص|اسم خاص|عنوان خاص|fixture:/u.test(text)));
 });
 
+test('the private card queue distinguishes an unclear initial delivery from a rejection or failed edit', async t => {
+  const { request, filename } = fixture(t, db => db.exec(`
+    INSERT INTO messages(id,message_key,original_text,received_at,type,review,card_id,pending_view) VALUES
+      (1,'fixture:1','نص خاص تجريبي ١','2026-01-15T10:00:00Z','note','recorded',NULL,'{}'),
+      (2,'fixture:2','نص خاص تجريبي ٢','2026-01-15T10:01:00Z','note','recorded',NULL,'{}'),
+      (3,'fixture:3','نص خاص تجريبي ٣','2026-01-15T10:02:00Z','note','recorded',103,'{}');`));
+  const { deliverCard } = require('../src/bot');
+  const card = async (id, operation, response) => {
+    const db = openDb(filename);
+    try {
+      return await deliverCard(db, telegramApi({ helpers: { async httpRequest({ url }) {
+        assert.equal(url.split('/').at(-1), operation);
+        return response;
+      } } }, { accessToken: 'fixture' }, '7'), id);
+    } finally { db.close(); }
+  };
+  const unreadableReceipt = { statusCode: 200, body: { ok: true, result: { chat: { id: 7 } } } };
+  const rejection = { statusCode: 403, body: { ok: false } };
+  await assert.rejects(card(1, 'sendMessage', unreadableReceipt), /missing or invalid message ID/u);
+  await assert.rejects(card(2, 'sendMessage', rejection), /HTTP 403/u);
+  await assert.rejects(card(3, 'editMessageText', { statusCode: 502, body: null }), /HTTP 502/u);
+  await assert.rejects(card(1, 'sendMessage', rejection), /HTTP 403/u);
+
+  const reports = [];
+  const api = {
+    async send(text) { reports.push(text); },
+    async card() { assert.fail('the private list must not retry cards'); },
+    async upload() { assert.fail('the private list must not export'); },
+  };
+  await request('/pending بطاقات', api, 61, 7, 'group');
+  assert.deepEqual(reports, []);
+  await request('/pending بطاقات', api, 61);
+  assert.match(reports[0], /رسالة #1 · لم يتأكّد وصول البطاقة · \/card 1/u);
+  assert.match(reports[0], /رسالة #2 · لم تُرسل بعد · \/card 2/u);
+  assert.match(reports[0], /رسالة #3 · تحديث معلّق · \/card 3/u);
+  assert.doesNotMatch(reports[0], /نص خاص|fixture:/u);
+
+  await request('/card 1', { ...api, async card(previous) {
+    assert.equal(previous, null);
+    return 201;
+  } }, 62);
+  await request('/pending بطاقات', api, 63);
+  assert.doesNotMatch(reports.at(-1), /رسالة #1|لم يتأكّد وصول البطاقة/u);
+  assert.match(reports.at(-1), /رسالة #2 · لم تُرسل بعد/u);
+  const db = openDb(filename);
+  try {
+    assert.deepEqual({ ...db.prepare('SELECT card_id,pending_view,card_creation_unconfirmed FROM messages WHERE id=1').get() },
+      { card_id: 201, pending_view: null, card_creation_unconfirmed: 0 });
+  } finally { db.close(); }
+});
+
 test('/card retries only the requested pending card, including a recorded note', async t => {
   const { request, filename } = fixture(t, db => db.exec(`
     INSERT INTO trainers(id,name) VALUES ('a','أحمد');

@@ -41,6 +41,12 @@ class TelegramSendUnconfirmedError extends Error {
   constructor(detail) { super(`Telegram sendMessage: ${detail}`); }
 }
 
+function telegramDefinitelyNotDelivered(error) {
+  // No request was started, or Telegram clearly rejected it without timing out.
+  return error instanceof TelegramCredentialUnavailableError ||
+    (error instanceof ProviderRequestError && error.status >= 400 && error.status < 500 && error.status !== 408);
+}
+
 // A failed transport or server response does not prove a text reply failed to arrive.
 function telegramDeliveryUncertain(error) {
   return error instanceof TelegramSendUnconfirmedError ||
@@ -70,4 +76,4 @@ class UnverifiedSpreadsheetError extends Error {
 
 module.exports = { ProviderRequestError, TelegramCredentialUnavailableError, TelegramSendUnconfirmedError,
   MissingUploadConfirmationError, MissingSheetsConfirmationError, UnverifiedSpreadsheetError,
-  requireUploadConfirmation, isRateLimit, httpErrorStatus, telegramErrorStatus, telegramDeliveryUncertain };
+  requireUploadConfirmation, isRateLimit, httpErrorStatus, telegramErrorStatus, telegramDeliveryUncertain, telegramDefinitelyNotDelivered };

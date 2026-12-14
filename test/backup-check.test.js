@@ -125,6 +125,7 @@ test('backup validation rejects missing runtime fields and primary keys but acce
   const supported = buildAndCheck('private-legacy.sqlite', `
     ALTER TABLE trainers DROP COLUMN active;
     ALTER TABLE messages DROP COLUMN card_view;
+    ALTER TABLE messages DROP COLUMN card_creation_unconfirmed;
     ALTER TABLE tasks DROP COLUMN due_cleared;`);
   assert.equal(supported.status, 0, supported.stderr);
   assert.match(supported.stdout, /passed its local integrity check/u);

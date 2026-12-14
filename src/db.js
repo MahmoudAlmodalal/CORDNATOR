@@ -13,6 +13,7 @@ const lastReplyMigrationKey = 'last_reply_same_trainer_v4';
 const additiveColumns = [
   ['trainers', 'active', 'INTEGER NOT NULL DEFAULT 1'],
   ['messages', 'card_view', 'TEXT'],
+  ['messages', 'card_creation_unconfirmed', 'INTEGER NOT NULL DEFAULT 0'],
   ['tasks', 'due_cleared', 'INTEGER NOT NULL DEFAULT 0'],
 ];
 
@@ -33,7 +34,8 @@ function initSchema(db) {
       received_at TEXT NOT NULL, original_at TEXT, origin_user_id TEXT, origin_name TEXT,
       trainer_id TEXT REFERENCES trainers(id), type TEXT NOT NULL DEFAULT 'unknown',
       review TEXT NOT NULL DEFAULT 'pending', outcome TEXT, task_id INTEGER, candidate_id INTEGER,
-      draft TEXT, card_id INTEGER UNIQUE, pending_view TEXT, card_view TEXT, revision INTEGER NOT NULL DEFAULT 0
+      draft TEXT, card_id INTEGER UNIQUE, pending_view TEXT, card_view TEXT, revision INTEGER NOT NULL DEFAULT 0,
+      card_creation_unconfirmed INTEGER NOT NULL DEFAULT 0
     );
     CREATE TABLE IF NOT EXISTS tasks (
       id INTEGER PRIMARY KEY, trainer_id TEXT NOT NULL REFERENCES trainers(id), title TEXT NOT NULL,

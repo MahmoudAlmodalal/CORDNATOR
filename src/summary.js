@@ -390,7 +390,7 @@ function unresolvedMessageReport(db, after, correction, trainer) {
   const { total } = db.prepare(`SELECT count(*) AS total FROM messages m WHERE ${predicate} ${scope}`).get(...params);
   if (!total) return correction ? `لا توجد مسودّات تصحيح معلّقة${savedTrainer}.` : 'لا توجد رسائل بانتظار الفرز.';
   const max = 20;
-  const nextRows = db.prepare(`SELECT m.id, m.type, m.trainer_id, m.card_id, ${received} AS received${correction ? ', m.draft' : ''}
+  const nextRows = db.prepare(`SELECT m.id, m.type, m.trainer_id, m.card_id, m.card_creation_unconfirmed, ${received} AS received${correction ? ', m.draft' : ''}
     FROM messages m WHERE ${predicate} ${scope} ${cursor.sql}
     ORDER BY received IS NULL, received, m.id LIMIT ?`).all(...params, ...cursor.params, max + 1);
   const rows = nextRows.slice(0, max);
@@ -401,7 +401,8 @@ function unresolvedMessageReport(db, after, correction, trainer) {
     const time = row.received == null ? 'وقت التحويل غير متاح' : formatDeadline(instantMillis(row.received));
     const needs = correction ? readCorrectionDraft(row.draft, row.id) ? 'تصحيح بانتظار المراجعة' : 'مسودّة غير قابلة للقراءة؛ ألغِها من البطاقة'
       : row.type === 'unknown' ? row.trainer_id == null ? 'تحديد النوع والمدرب' : 'تحديد النوع' : 'تحديد المدرب';
-    const missing = row.card_id > 0 ? '' : ' · لم تُرسل البطاقة بعد';
+    const missing = row.card_id > 0 ? '' : row.card_creation_unconfirmed === 1
+      ? ' · لم يتأكّد وصول البطاقة' : ' · لم تُرسل البطاقة بعد';
     lines.push(`• رسالة #${row.id} · ${time} · ${needs}${missing}`);
   }
   lines.push(`أوقات التحويل بتوقيت القدس. لفتح بطاقة، أرسل /${correction ? 'correction' : 'intake'} ${rows[0].id} مع رقم الرسالة المطلوبة.`);
@@ -417,7 +418,7 @@ function pendingCardReport(db, now, after) {
   const { total } = db.prepare('SELECT count(*) AS total FROM messages WHERE pending_view IS NOT NULL').get();
   if (!total) return 'لا توجد بطاقات بانتظار الإرسال أو التحديث.';
   const max = 20;
-  const rows = db.prepare(`SELECT m.id, m.card_id, CASE
+  const rows = db.prepare(`SELECT m.id, m.card_id, m.card_creation_unconfirmed, CASE
       WHEN ${awaitingCorrection()} THEN 'correction'
       WHEN m.type='request' AND m.task_id=m.id AND EXISTS (SELECT 1 FROM tasks WHERE id=m.id) THEN 'task'
       WHEN (${awaitingReview()}) OR (${excludedFromReview()}) THEN 'review'
@@ -427,10 +428,14 @@ function pendingCardReport(db, now, after) {
     FROM messages m WHERE m.pending_view IS NOT NULL AND m.id>? ORDER BY m.id LIMIT ?`).all(after ?? 0, max + 1);
   const lines = [`بطاقات بانتظار الإرسال أو التحديث: ${total}`];
   if (!rows.length) return `لا توجد بطاقات أخرى بعد هذا الرقم. للعودة إلى البداية، أرسل ${command}.\n${lines[0]}`;
-  for (const { id, card_id, lookup } of rows.slice(0, max)) {
-    const state = card_id > 0 ? 'تحديث معلّق' : 'لم تُرسل بعد';
+  let uncertain = false;
+  for (const { id, card_id, card_creation_unconfirmed, lookup } of rows.slice(0, max)) {
+    const mayHaveArrived = card_id == null && card_creation_unconfirmed === 1;
+    const state = card_id > 0 ? 'تحديث معلّق' : mayHaveArrived ? 'لم يتأكّد وصول البطاقة' : 'لم تُرسل بعد';
     lines.push(`• رسالة #${id} · ${state} · /${lookup} ${id}`);
+    uncertain ||= mayHaveArrived;
   }
+  if (uncertain) lines.push('قد تكون البطاقة وصلت؛ راجع المحادثة قبل إعادة المحاولة يدويًا.');
   lines.push('هذه القائمة لا تعيد الإرسال؛ تحاول الجدولة تسليم البطاقات المعلّقة.');
   const retryAt = telegramRetryAt(db, now.getTime());
   if (retryAt) lines.push(`إعادة محاولة البطاقات مؤجّلة حتى نحو ${formatDeadline(Math.ceil(retryAt / 60_000) * 60_000)} بتوقيت القدس.`);

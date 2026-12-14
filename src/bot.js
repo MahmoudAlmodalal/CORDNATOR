@@ -7,7 +7,7 @@ const { renderCard } = require('./cards');
 const { confirmReply, prepareReply, awaitingReview, excludedFromReview } = require('./replies');
 const { stageCorrection, commitCorrection, readCorrectionDraft, awaitingCorrection } = require('./corrections');
 const { transaction, markDirty } = require('./db');
-const { isRateLimit } = require('./provider-errors');
+const { isRateLimit, telegramDefinitelyNotDelivered } = require('./provider-errors');
 const { sqlCalendarInstant, sqlDeadline, instantMillis } = require('./sql-timestamps');
 
 const byId = (db, id) => db.prepare(`SELECT *, ${sqlCalendarInstant('original_at')} AS original_instant
@@ -277,8 +277,22 @@ async function deliverCard(db, api, id) {
   if (m.pending_view == null) return;
   const view = readCardView(m.pending_view);
   const card = renderCard(db, m, view);
-  const cardId = await api.card(m.card_id, card);
-  db.prepare('UPDATE messages SET card_id=?, card_view=?, pending_view=NULL WHERE id=? AND revision=?')
+  // Creation and editing differ: a lost receipt can hide a second copy only
+  // when a new Telegram message is sent. Keep any older uncertainty on retry.
+  const startedHere = m.card_id == null && db.prepare(`UPDATE messages SET card_creation_unconfirmed=1
+    WHERE id=? AND revision=? AND card_id IS NULL AND card_creation_unconfirmed=0`).run(id, m.revision).changes > 0;
+  let cardId;
+  try {
+    cardId = await api.card(m.card_id, card);
+  } catch (error) {
+    if (startedHere && telegramDefinitelyNotDelivered(error)) {
+      db.prepare(`UPDATE messages SET card_creation_unconfirmed=0
+        WHERE id=? AND revision=? AND card_id IS NULL`).run(id, m.revision);
+    }
+    throw error;
+  }
+  db.prepare(`UPDATE messages SET card_id=?, card_view=?, pending_view=NULL, card_creation_unconfirmed=0
+    WHERE id=? AND revision=?`)
     .run(cardId, JSON.stringify(view), id, m.revision);
   return cardId;
 }
