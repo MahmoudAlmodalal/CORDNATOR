@@ -15,7 +15,7 @@ const { ProviderRequestError } = require('../src/provider-errors');
 const { sheetTargets, syncTrainerSheets, sheetSyncStatus } = require('../src/trainer-sheets');
 const { sheetRecordsByMonth } = require('../src/trainer-sheet-data');
 const { parseSyncRequest, sendSyncReport } = require('../src/sync-report');
-const { googleSheetsApi } = require('../nodes/TrainerTracking.node');
+const { googleSheetsApi, oneDriveUpload, telegramApi } = require('../nodes/TrainerTracking.node');
 
 const criteria = [
   'الالتزام بالخطة ومواعيد تسليم المحاضرات', 'التعديل على ملاحظات الفيديو', 'جودة الشرح',
@@ -1604,6 +1604,79 @@ test('a Google quota error pauses remaining spreadsheets but not OneDrive, then 
   await sync(2);
   assert.match(messages[1], /بها مشكلة: 0/u);
   assert.doesNotMatch(messages[1], /مؤجّلة|HTTP 429/u);
+});
+
+test('a rejected Sheets credential does not block confirmed reminders or OneDrive exports', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'trainer-sheets-credential-isolation-'));
+  t.after(() => rmSync(dir, { recursive: true }));
+  const filename = join(dir, 'tracker.sqlite');
+  const spreadsheetId = 'fixture-credential-book';
+  const trainers = [{ id: 'a', name: 'مدرب تجريبي', google_sheets: { '2026-01': spreadsheetId } }];
+  const reminderDeadline = '2026-01-15T11:55:00Z';
+  const db = openDb(filename);
+  try {
+    loadTrainers(db, trainers);
+    db.prepare("INSERT INTO tasks(id,trainer_id,title,due_at) VALUES (1,'a','تقرير تجريبي',?)").run(reminderDeadline);
+    db.exec(`INSERT INTO messages(message_key,original_text,received_at,trainer_id,type,review,task_id) VALUES
+      ('fixture:request','أرسل التقرير','2026-01-15T11:00:00Z','a','request','recorded',1),
+      ('fixture:score','تقييم جودة الشرح للأسبوع ٢: ٨٠٪','2026-01-15T11:00:00Z','a','note','recorded',NULL);`);
+    markDirty(db);
+  } finally { db.close(); }
+  const { workbook, weeks } = fakeWorkbook(trainers[0].name, 1, 2026);
+  const score = weeks[1].data[0].rowData[7].values;
+  const uploads = [], messages = [], sheetsRequests = [];
+  let rejected = true;
+  const context = { helpers: {
+    async httpRequest({ url, body }) {
+      assert.equal(url.split('/').at(-1), 'sendMessage');
+      messages.push(body.text);
+      return { statusCode: 200, body: { ok: true, result: { message_id: messages.length, chat: { id: 7 } } } };
+    },
+    async httpRequestWithAuthentication(credential, { method, url, body }) {
+      if (credential === 'microsoftOAuth2Api') {
+        assert.equal(method, 'PUT');
+        uploads.push(decodeURIComponent(url.split('/').at(-2).replace(/:$/u, '')));
+        return { id: `synthetic-file-${uploads.length}` };
+      }
+      assert.equal(credential, 'googleSheetsOAuth2Api');
+      sheetsRequests.push(method);
+      if (rejected) throw Object.assign(new Error('synthetic private credential payload'), { response: { status: 401 } });
+      if (method === 'GET') return { ...structuredClone(workbook), spreadsheetId };
+      assert.equal(method, 'POST');
+      applyCellChanges(workbook, body.requests);
+      return { spreadsheetId, replies: body.requests.map(() => ({})) };
+    },
+  } };
+  let wall = Date.parse('2026-01-15T12:00:00Z');
+  const options = { filename, trainers, config: { chatId: 7, coordinatorId: 7 }, clock: () => wall,
+    api: { ...telegramApi(context, { accessToken: 'synthetic-token' }, '7'),
+      upload: oneDriveUpload(context), sheets: googleSheetsApi(context) } };
+  const report = message_id => run({ ...options, update: { message: {
+    message_id, chat: { id: 7, type: 'private' }, from: { id: 7 }, text: '/sync',
+  } } });
+
+  await assert.rejects(run(options), /Google Sheets read: HTTP 401/u);
+  assert.deepEqual(sheetsRequests, ['GET']);
+  assert.deepEqual(uploads, ['أرشيف الرسائل.xlsx', 'متابعة التكليفات.xlsx']);
+  assert.equal(messages.length, 1);
+  assert.match(messages[0], /فات موعد[^\n]+#1/u);
+  assert.equal(score[3].userEnteredValue, undefined);
+  await report(91);
+  assert.match(messages.at(-1), /آخر رفع مؤكّد للملفّين: 2026-01-15 14:00/u);
+  assert.match(messages.at(-1), /أعد ربط اعتماد Google Sheets OAuth2[^\n]+HTTP 401/u);
+  assert.doesNotMatch(messages.at(-1), /synthetic private|fixture-credential-book/u);
+
+  wall += 60_000;
+  rejected = false;
+  await run(options);
+  await run(options);
+  assert.deepEqual(sheetsRequests, ['GET', 'GET', 'POST']);
+  assert.deepEqual(score[3].userEnteredValue, { numberValue: 0.8 });
+  assert.equal(messages.length, 2, 'do not repeat the confirmed reminder during Sheets recovery');
+  assert.equal(uploads.length, 2, 'do not repeat the confirmed exports during Sheets recovery');
+  await report(92);
+  assert.match(messages.at(-1), /آخر نجاح مؤكّد: 2026-01-15 14:01/u);
+  assert.doesNotMatch(messages.at(-1), /HTTP 401/u);
 });
 
 test('an unavailable Sheets file backs off without pausing other files or OneDrive', async t => {
