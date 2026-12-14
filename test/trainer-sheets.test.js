@@ -1065,7 +1065,9 @@ test('a private /sync reports a broken template and recovery without making extr
   const dir = mkdtempSync(join(tmpdir(), 'trainer-sheets-status-'));
   t.after(() => rmSync(dir, { recursive: true }));
   const filename = join(dir, 'tracker.sqlite');
-  const trainer = { id: 'demo', name: 'مدرب تجريبي', google_sheets: { '2025-12': 'fake-private-sheet' } };
+  const trainer = { id: 'demo', name: 'مدرب تجريبي', google_sheets: {
+    '2025-12': 'fake-private-sheet', '2026-01': 'fake-private-empty',
+  } };
   const db = openDb(filename);
   loadTrainers(db, [trainer]);
   db.exec(`INSERT INTO messages (message_key, original_text, received_at, trainer_id, type, review)
@@ -1086,7 +1088,11 @@ test('a private /sync reports a broken template and recovery without making extr
       async send(text) { texts.push(text); },
       async upload() { assert.fail('unexpected OneDrive upload'); },
       sheets: {
-        async read() { reads++; return structuredClone(workbook); },
+        async read(id) {
+          assert.equal(id, 'fake-private-sheet', 'empty month does not require reading the workbook');
+          reads++;
+          return structuredClone(workbook);
+        },
         async write(id, requests) {
           assert.equal(id, 'fake-private-sheet');
           writes++;
@@ -1096,21 +1102,24 @@ test('a private /sync reports a broken template and recovery without making extr
       },
     },
   };
-  const status = (id, actor = 7, type = 'private') => run({ ...options, update: { message: {
-    message_id: id, chat: { id: 7, type }, from: { id: actor }, text: '/sync',
+  const status = (id, actor = 7, type = 'private', text = '/sync') => run({ ...options, update: { message: {
+    message_id: id, chat: { id: 7, type }, from: { id: actor }, text,
   } } });
   await status(1, 99);
   await status(1, 7, 'group');
   assert.deepEqual(texts, []);
   await status(2);
-  assert.match(texts[0], /لا يوجد نجاح مؤكّد بعد/u);
+  assert.match(texts[0], /الملفات: 2 · بها مشكلة: 0 · بلا نتيجة مسجّلة: 2/u);
+  assert.match(texts[0], /2025-12: لا توجد نتيجة مزامنة مسجّلة/u);
   assert.equal(reads, 0);
 
   await assert.rejects(run(options), /missing formula in E8/);
   await status(3);
   await status(3);
   assert.equal(texts.length, 2);
-  assert.match(texts[1], /مدرب تجريبي.*2025-12.*صيغة.*E8.*الأسبوع 4/u);
+  assert.match(texts[1], /الملفات: 2 · بها مشكلة: 1 · بلا نتيجة مسجّلة: 1/u);
+  assert.match(texts[1], /مدرب تجريبي.*2025-12.*صيغة.*E8.*الأسبوع 4.*لا يوجد نجاح مؤكّد بعد/u);
+  assert.match(texts[1], /2026-01: لا توجد نتيجة مزامنة مسجّلة/u);
   assert.doesNotMatch(texts[1], /fake-private|٨٠٪|missing formula/u);
   assert.deepEqual([reads, writes], [1, 0]);
 
@@ -1118,7 +1127,11 @@ test('a private /sync reports a broken template and recovery without making extr
   await run(options);
   await status(4);
   assert.match(texts[2], /آخر نجاح مؤكّد: 2025-12-03 12:02/u);
+  assert.match(texts[2], /الملفات: 2 · بها مشكلة: 0 · بلا نتيجة مسجّلة: 1/u);
   assert.doesNotMatch(texts[2], /E8/u);
+  await status(5, 7, 'private', '/sync ٢٠٢٦-٠١ id demo');
+  assert.match(texts[3], /الملفات: 1 · بها مشكلة: 0 · بلا نتيجة مسجّلة: 1/u);
+  assert.doesNotMatch(texts[3], /· 2025-12:|آخر نجاح مؤكّد|fake-private/u);
   assert.deepEqual([reads, writes], [2, 1]);
 });
 
