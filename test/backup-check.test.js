@@ -430,19 +430,20 @@ test('backup validation rejects orphaned or impossible OneDrive archive checkpoi
   t.after(() => rmSync(dir, { recursive: true }));
   const filename = join(dir, 'private-export.sqlite');
   const script = resolve(__dirname, '../scripts/check-backup.js');
-  const check = (pending, archive) => {
+  const check = (pending, archive, snapshot = null) => {
     const db = openDb(filename);
     try {
-      db.exec("DELETE FROM settings WHERE key IN ('export_pending','export_archive_uploaded')");
+      db.exec("DELETE FROM settings WHERE key IN ('export_pending','export_archive_uploaded','export_archive_snapshot')");
       const set = db.prepare('INSERT INTO settings(key,value) VALUES(?,?)');
       if (pending !== null) set.run('export_pending', pending);
       if (archive !== null) set.run('export_archive_uploaded', archive);
+      if (snapshot !== null) set.run('export_archive_snapshot', snapshot);
     } finally { db.close(); }
     const original = readFileSync(filename), files = readdirSync(dir);
     const result = spawnSync(process.execPath, [script, filename], { cwd: dir, env: {}, encoding: 'utf8' });
     assert.deepEqual(readFileSync(filename), original);
     assert.deepEqual(readdirSync(dir), files);
-    assert.doesNotMatch(result.stdout + result.stderr, /private-export|fictional pending|fictional archive/u);
+    assert.doesNotMatch(result.stdout + result.stderr, /private-export|fictional pending|fictional archive|private snapshot|a{64}/u);
     return result;
   };
   for (const [pending, archive] of [[null, '1'], ['2', '3'], ['fictional pending', null],
@@ -453,6 +454,18 @@ test('backup validation rejects orphaned or impossible OneDrive archive checkpoi
   }
   for (const [pending, archive] of [[null, null], ['3', null], ['3', '3'], ['4', '3']]) {
     const result = check(pending, archive);
+    assert.equal(result.status, 0, result.stderr);
+  }
+  const hash = 'a'.repeat(64);
+  for (const args of [[null, null, `3:${hash}`], ['3', null, `3:${hash}`],
+    ['4', '3', `4:${hash}`], ['4', '3', `9999999999999999999:${hash}`],
+    ['3', '3', 'private snapshot'], ['3', '3', '3:short']]) {
+    const result = check(...args);
+    assert.equal(result.status, 1, 'rejects an unpaired or malformed archive fingerprint');
+    assert.match(result.stderr, /OneDrive archive fingerprint does not match the saved upload receipt/u);
+  }
+  for (const args of [['3', '3', `3:${hash}`], ['4', '3', `3:${hash}`]]) {
+    const result = check(...args);
     assert.equal(result.status, 0, result.stderr);
   }
 });

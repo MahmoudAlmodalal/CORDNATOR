@@ -10,6 +10,7 @@ const { readDueDraft } = require('../src/dates');
 const { confirmedLink, confirmedReplyOrder } = require('../src/replies');
 const { sqlDeadline } = require('../src/sql-timestamps');
 const { dailySummaryProgress } = require('../src/summary');
+const { validExportGeneration, readArchiveSnapshotReceipt } = require('../src/export-receipts');
 
 class BackupCheckError extends Error {}
 
@@ -152,14 +153,21 @@ function checkExportProgress(db) {
   const setting = db.prepare('SELECT value FROM settings WHERE key=?');
   const pending = setting.get('export_pending')?.value;
   const archive = setting.get('export_archive_uploaded')?.value;
-  const validGeneration = value => typeof value === 'string' && /^[1-9][0-9]{0,18}$/u.test(value)
-    && BigInt(value) <= 9223372036854775807n;
+  const snapshot = setting.get('export_archive_snapshot')?.value;
   // A newer pending snapshot can leave an older archive receipt behind.
   // Without a pending snapshot, an orphan receipt could be mistaken for the
   // next export's receipt when its generation starts at 1 again.
-  if ((pending != null && !validGeneration(pending))
-      || (archive != null && (!validGeneration(archive) || pending == null || BigInt(archive) > BigInt(pending)))) {
+  if ((pending != null && !validExportGeneration(pending))
+      || (archive != null && (!validExportGeneration(archive) || pending == null || BigInt(archive) > BigInt(pending)))) {
     throw new BackupCheckError('OneDrive upload progress is inconsistent; the saved archive receipt may not match a pending export.');
+  }
+  // The fingerprint describes what reached OneDrive, not necessarily the
+  // current cells in the backup. Check the receipt, not the current workbook.
+  if (snapshot != null) {
+    const receipt = readArchiveSnapshotReceipt(snapshot);
+    if (!receipt || receipt.generation !== archive) {
+      throw new BackupCheckError('OneDrive archive fingerprint does not match the saved upload receipt.');
+    }
   }
 }
 

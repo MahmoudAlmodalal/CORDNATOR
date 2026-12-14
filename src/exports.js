@@ -5,6 +5,7 @@ const { ProviderRequestError, MissingUploadConfirmationError } = require('./prov
 const { readThrottle, nextThrottle } = require('./provider-throttle');
 const { sqlCalendarInstant, sqlDeadline, instantMillis, confirmedAtMillis } = require('./sql-timestamps');
 const { confirmedLink } = require('./replies');
+const { validExportGeneration, readArchiveSnapshotReceipt } = require('./export-receipts');
 
 const { statuses } = require('./labels');
 const trackingColumns = [
@@ -39,12 +40,10 @@ const lastExportIssue = 'export_last_issue';
 const exportThrottle = 'export_throttle';
 
 function confirmedArchiveHash(select, archiveGeneration, pending) {
-  const generation = /^[1-9][0-9]{0,18}$/u;
-  if (!generation.test(archiveGeneration ?? '') || !generation.test(pending ?? '') ||
+  if (!validExportGeneration(archiveGeneration) || !validExportGeneration(pending) ||
       BigInt(archiveGeneration) > BigInt(pending)) return null;
-  const stored = select.get(archiveSnapshotCheckpoint)?.value ?? '';
-  const receipt = /^([1-9][0-9]{0,18}):([0-9a-f]{64})$/u.exec(stored);
-  return receipt && receipt[1] === archiveGeneration ? receipt[2] : null;
+  const receipt = readArchiveSnapshotReceipt(select.get(archiveSnapshotCheckpoint)?.value);
+  return receipt?.generation === archiveGeneration ? receipt.hash : null;
 }
 
 function issueForSnapshot(raw, pending, file) {
