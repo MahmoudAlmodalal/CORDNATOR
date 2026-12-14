@@ -67,11 +67,17 @@ jobs:
               git cat-file -e "$PREVIOUS_COMMIT^{commit}" 2>/dev/null &&
               git diff --quiet "$PREVIOUS_COMMIT" HEAD -- Dockerfile .dockerignore package.json package-lock.json compose.yaml Caddyfile \
                 src nodes workflows/trainer-tracking.json scripts/check-tracker-registration.js \
-                scripts/check-tracker-import.js scripts/check-restored-workflows.js .github/workflows/cordnator-dev-checks.yml; then
+                scripts/check-tracker-import.js scripts/check-restored-workflows.js scripts/save-tracker-backup.js \
+                .github/workflows/cordnator-dev-checks.yml; then
             echo 'run=false' >> "$GITHUB_OUTPUT"
           else
             echo 'run=true' >> "$GITHUB_OUTPUT"
           fi
+      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
+        if: steps.n8n_changes.outputs.run == 'true'
+        with:
+          node-version: '22'
+          package-manager-cache: false
       - name: Build and verify n8n registration without provider access
         if: steps.n8n_changes.outputs.run == 'true'
         shell: bash
@@ -90,7 +96,18 @@ jobs:
           [[ "$webhook" == "$origin/" && "$editor" == "$origin" && "$protocol" == https && "$host" == "$domain" && "$hops" == 1 ]]
           container=
           restored_volume=
+          backup_dir=
+          backup_project="cordnator-backup-${GITHUB_SHA:0:12}"
+
+          backup_compose() {
+            docker compose --env-file /dev/null -f "$backup_dir/compose.json" -p "$backup_project" "$@"
+          }
+
           cleanup() {
+            if [[ -n "$backup_dir" ]]; then
+              if [[ -s "$backup_dir/compose.json" ]]; then backup_compose down >/dev/null || true; fi
+              rm -rf -- "$backup_dir"
+            fi
             if [[ -n "$container" ]]; then docker rm -fv "$container" >/dev/null || true; fi
             if [[ -n "$restored_volume" ]]; then docker volume rm "$restored_volume" >/dev/null || true; fi
           }
@@ -98,15 +115,48 @@ jobs:
           git archive HEAD Dockerfile .dockerignore package.json package-lock.json src nodes |
             docker build --tag "$image" -
 
+          save_offline_fixture_archive() {
+            local volume holder archive output before
+            # n8n is already stopped. A no-op Compose service exposes only
+            # the same synthetic volume to the operator's real backup command.
+            volume="$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/home/node/.n8n"}}{{.Name}}{{end}}{{end}}' "$container")"
+            [[ -n "$volume" ]]
+            backup_dir="$(mktemp -d)"
+            archive="$backup_dir/n8n-backup.tar.gz"
+            jq -n --arg image "$image" --arg volume "$volume" '{
+              services: {n8n: {image: $image, entrypoint: ["/bin/sh", "-c", "exit 0"], network_mode: "none",
+                volumes: [{type: "volume", source: "fixture", target: "/home/node/.n8n", read_only: true}]}},
+              volumes: {fixture: {external: true, name: $volume}}
+            }' > "$backup_dir/compose.json"
+            backup_compose create n8n
+            backup_compose start n8n
+            holder="$(backup_compose ps --all --quiet n8n)"
+            [[ -n "$holder" && "$(docker wait "$holder")" == "0" ]]
+            [[ "$(docker inspect --format '{{.State.Running}}' "$container")" == false ]]
+
+            local -a project_env=(COMPOSE_FILE="$backup_dir/compose.json" COMPOSE_PROJECT_NAME="$backup_project"
+              COMPOSE_DISABLE_ENV_FILE=1)
+            output="$(env "${project_env[@]}" node scripts/save-tracker-backup.js "$archive")"
+            [[ "$output" == 'Saved a new n8n backup archive.' && "$(stat -c %a "$archive")" == 600 ]]
+            printf '%s\n' 'The backup command saved an archive from a stopped, isolated n8n volume.'
+            before="$(sha256sum "$archive")"
+            if output="$(env "${project_env[@]}" node scripts/save-tracker-backup.js "$archive" 2>&1)"; then
+              echo "The backup command accepted an existing destination" >&2
+              return 1
+            fi
+            [[ "$output" == 'Choose a new backup filename; it already exists.' && "$(sha256sum "$archive")" == "$before" ]]
+            printf '%s\n' 'A second backup attempt left the existing archive unchanged.'
+          }
+
           check_offline_restore() {
             local output
             restored_volume="$(docker volume create)"
             local -a restored=(--network none --mount "type=volume,source=$restored_volume,target=/home/node/.n8n"
               -e N8N_DIAGNOSTICS_ENABLED=false -e N8N_VERSION_NOTIFICATIONS_ENABLED=false)
             docker stop "$container" >/dev/null
-            docker run --rm --network none --volumes-from "$container:ro" --entrypoint tar "$image" \
-              -C /home/node/.n8n -czf - . |
-              docker run --rm -i "${restored[@]}" --entrypoint tar "$image" -C /home/node/.n8n -xzf -
+            save_offline_fixture_archive
+            docker run --rm -i "${restored[@]}" --entrypoint tar "$image" -C /home/node/.n8n -xzf - \
+              < "$backup_dir/n8n-backup.tar.gz"
 
             output="$(docker run --rm -i "${restored[@]}" --entrypoint node "$image" \
               --input-type=commonjs - --check-disposable-restore published < scripts/check-tracker-import.js)"
@@ -171,6 +221,7 @@ jobs:
                 cleanup
                 container=
                 restored_volume=
+                backup_dir=
                 return
               fi
               if [[ "$(docker inspect --format '{{.State.Running}}' "$container")" != true ]]; then break; fi
