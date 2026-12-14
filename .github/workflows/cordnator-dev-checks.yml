@@ -67,7 +67,7 @@ jobs:
               git cat-file -e "$PREVIOUS_COMMIT^{commit}" 2>/dev/null &&
               git diff --quiet "$PREVIOUS_COMMIT" HEAD -- Dockerfile .dockerignore package.json package-lock.json compose.yaml Caddyfile \
                 src nodes workflows/trainer-tracking.json scripts/check-tracker-registration.js \
-                scripts/check-tracker-import.js scripts/check-restored-workflows.js scripts/save-tracker-backup.js \
+                scripts/check-tracker-import.js scripts/check-restored-workflows.js scripts/save-tracker-backup.js scripts/check-backup.js \
                 .github/workflows/cordnator-dev-checks.yml; then
             echo 'run=false' >> "$GITHUB_OUTPUT"
           else
@@ -148,6 +148,38 @@ jobs:
             printf '%s\n' 'A second backup attempt left the existing archive unchanged.'
           }
 
+          check_archived_tracker_integrity() {
+            local archive="$backup_dir/n8n-backup.tar.gz" copy_dir="$backup_dir/broken-link"
+            local bad_archive="$backup_dir/broken-link.tar.gz" output before member
+            before="$(sha256sum "$archive")"
+            output="$(NODE_NO_WARNINGS=1 node scripts/check-backup.js "$archive" 2>&1)"
+            [[ "$output" == 'Tracking database passed its local integrity check.' ]]
+            printf '%s\n' 'The tracker integrity check passed on the exact saved backup archive.'
+
+            # Make a negative control from only the tracker file in the synthetic
+            # archive. Preserve the genuine archive used for the restore rehearsal.
+            mkdir -m 700 "$copy_dir"
+            member="$(tar -tzf "$archive" | grep -xE '(\./)?trainer-tracking\.sqlite')"
+            [[ "$member" == './trainer-tracking.sqlite' || "$member" == 'trainer-tracking.sqlite' ]]
+            tar -xOzf "$archive" -- "$member" > "$copy_dir/trainer-tracking.sqlite"
+            NODE_NO_WARNINGS=1 node --input-type=commonjs - "$copy_dir/trainer-tracking.sqlite" <<'BREAK_FIXTURE_LINK'
+          const { DatabaseSync } = require('node:sqlite');
+          const db = new DatabaseSync(process.argv[2]);
+          try {
+            const result = db.prepare("DELETE FROM messages WHERE id=41 AND message_key='restore:41'").run();
+            if (result.changes !== 1) throw Error('Could not create the broken-link control.');
+          } finally { db.close(); }
+          BREAK_FIXTURE_LINK
+            tar -czf "$bad_archive" -C "$copy_dir" -- trainer-tracking.sqlite
+            if output="$(NODE_NO_WARNINGS=1 node scripts/check-backup.js "$bad_archive" 2>&1)"; then
+              echo "The archive checker accepted the broken-link control" >&2
+              return 1
+            fi
+            [[ "$output" == 'A saved task is missing its matching recorded request.' ]]
+            [[ "$(sha256sum "$archive")" == "$before" ]]
+            printf '%s\n' 'The tracker integrity check rejected a missing request without changing the good archive.'
+          }
+
           check_offline_restore() {
             local output
             restored_volume="$(docker volume create)"
@@ -155,6 +187,7 @@ jobs:
               -e N8N_DIAGNOSTICS_ENABLED=false -e N8N_VERSION_NOTIFICATIONS_ENABLED=false)
             docker stop "$container" >/dev/null
             save_offline_fixture_archive
+            check_archived_tracker_integrity
             docker run --rm -i "${restored[@]}" --entrypoint tar "$image" -C /home/node/.n8n -xzf - \
               < "$backup_dir/n8n-backup.tar.gz"
 
