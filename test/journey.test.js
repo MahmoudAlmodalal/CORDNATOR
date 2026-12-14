@@ -515,6 +515,29 @@ test('reminders use the labeled delivery clock, not a separate meeting clock', a
   assert.equal(alerts[0][1], 1000);
 });
 
+test('a time attached to a referenced meeting cannot trigger a reminder', async t => {
+  const { db, forward, update, chat } = fixture(t);
+  await forward(1, 'يرجى إرسال التقرير بكرا بعد الاجتماع الساعة ١٥', 42);
+  const task = () => db.prepare('SELECT due_at,due_draft FROM tasks WHERE id=1').get();
+  assert.equal(task().due_at, null);
+  assert.equal(JSON.parse(task().due_draft).day, '2025-01-07');
+  assert.equal(JSON.parse(task().due_draft).hour, null);
+  const alerts = [];
+  const tick = iso => sendReminders(db, new Date(iso), async (...args) => { alerts.push(args); });
+  await tick('2025-01-07T13:00:00Z');
+  assert.deepEqual(alerts, []);
+  await update({ message: { chat, from: { id: 11 }, message_id: 2, text: '١٧:٠٠',
+    reply_to_message: { message_id: 1000 } } });
+  assert.deepEqual({ ...task() }, { due_at: '2025-01-07T15:00:00.000Z', due_draft: null });
+  await tick('2025-01-07T14:59:00Z');
+  assert.deepEqual(alerts, []);
+  await tick('2025-01-07T15:00:00Z');
+  await tick('2025-01-07T15:01:00Z');
+  assert.equal(alerts.length, 1);
+  assert.match(alerts[0][0], /2025-01-07 17:00/u);
+  assert.equal(alerts[0][1], 1000);
+});
+
 test('relative deadlines use the valid forwarding date when original archive dates are unusable', async t => {
   const { db, forward, press } = fixture(t);
   await forward(1, 'يرجى إرسال تقرير الحضور بكرا الساعة ١٧');

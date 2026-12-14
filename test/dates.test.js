@@ -379,6 +379,54 @@ test('a separately labeled delivery date and clock do not inherit the meeting ti
   assert.equal(otherZone.draft.zoneReview, true);
 });
 
+test('a date or clock belonging to a referenced meeting does not become a deadline', () => {
+  const anchor = '2026-12-14T13:00:00Z';
+  for (const input of [
+    'أرسل الملف بكرا بعد الاجتماع الساعة ١٥',
+    'أرسل الملف بكرا عقب اللقاء الساعة ۱۵:۳۰',
+    'أرسل الملف بكرا بعد الاجتماع',
+    'أرسل الملف بكرا بعد الاجتماع يوم الخميس الساعة ١٥',
+  ]) {
+    const { dueAt, draft } = parseDue(input, anchor);
+    assert.equal(dueAt, null, input);
+    assert.equal(draft.day, '2026-12-15', input);
+    assert.equal(draft.hour, null, input);
+    assert.equal(draft.period, null, input);
+    assert.equal(enterDueTime(draft, '١٧:٠٠').dueAt, '2026-12-15T15:00:00.000Z', input);
+  }
+  for (const input of [
+    'أرسل الملف بعد اجتماع بكرا الساعة ١٥',
+    'أرسل الملف بعد الاجتماع يوم الخميس',
+    'عندي اجتماع بكرا الساعة ١٥؛ أرسل الملف بعد الاجتماع الساعة ١٥',
+    'أرسل الملف بعد ٣ أيام عمل بعد اجتماع بكرا الساعة ١٥',
+    'أرسل الملف بعد يومين بعد الاجتماع الساعة ١٥',
+  ]) {
+    const { dueAt, draft } = parseDue(input, anchor);
+    assert.equal(dueAt, null, input);
+    assert.equal(draft.day, null, input);
+    assert.equal(draft.hour, null, input);
+  }
+  const twoClocks = parseDue('أرسل الملف بكرا الساعة ١٧ بعد الاجتماع الساعة ١٥', anchor);
+  assert.equal(twoClocks.dueAt, null);
+  assert.equal(twoClocks.draft.day, '2026-12-15');
+  assert.equal(twoClocks.draft.hour, null);
+  const relativeDay = parseDue('أرسل الملف بعد يومين من اليوم بعد الاجتماع الساعة ١٥', anchor);
+  assert.equal(relativeDay.dueAt, null);
+  assert.equal(relativeDay.draft.day, '2026-12-16');
+  assert.equal(relativeDay.draft.hour, null);
+  const options = parseDue('أرسل الملف الخميس أو الجمعة بعد الاجتماع الساعة ١٥', anchor);
+  assert.equal(options.dueAt, null);
+  assert.deepEqual(options.draft.calendarChoices, ['2026-12-17', '2026-12-18']);
+  assert.equal(options.draft.hour, null);
+  const otherZone = parseDue('أرسل الملف بكرا بعد الاجتماع الساعة ١٥ بتوقيت دبي', anchor);
+  assert.equal(otherZone.dueAt, null);
+  assert.equal(otherZone.draft.zoneReview, true);
+  const explicit = parseDue('أرسل الملف بعد الاجتماع الساعة ١٥، موعد التسليم بكرا الساعة ١٧', anchor);
+  assert.equal(explicit.dueAt, '2026-12-15T15:00:00.000Z');
+  const independent = parseDue('أرسل الملف بكرا الساعة ١٧ بعد الاجتماع', anchor);
+  assert.equal(independent.dueAt, '2026-12-15T15:00:00.000Z');
+});
+
 test('a quarter to the hour uses the previous hour or date after the period is known', () => {
   const anchor = '2025-01-06T10:00:00Z';
   assert.equal(parseDue('بكرا الساعة ٥ إلّا ربع مساءً', anchor).dueAt, '2025-01-07T14:45:00.000Z');

@@ -300,17 +300,20 @@ const meetingWords = '(?:ال)?(?:اجتماع|لقاء)';
 const separateMeeting = new RegExp(String.raw`(?:^|:\s*)(?:(?:عندي|عندنا|لدينا|عنا|فيه)\s+)?${meetingWords}(?![\p{L}\p{M}\p{N}_])`, 'u');
 const deliveryLabel = /^[وف]?(?:موعد\s+)?(?:ال)?تسليم(?![\p{L}\p{M}\p{N}_])/u;
 const meetingMention = dayPhrase(meetingWords);
+const relativeMeeting = dayPhrase(String.raw`(?:بعد|عقب)\s+${meetingWords}`);
+const clauseBreak = /[،,؛;\r\n]+/u;
 
 function separateDeliveryClause(normalized) {
   // Only separate a recognizable timed meeting from an independently
   // labeled delivery clause. Do not strip references inside a deadline or
   // discard a third clause that might correct the delivery time.
-  const clauses = normalized.split(/[،,؛;\r\n]+/u).map(clause => clause.trim()).filter(Boolean);
+  const clauses = normalized.split(clauseBreak).map(clause => clause.trim()).filter(Boolean);
   if (clauses.length !== 2) return null;
   const delivery = clauses.filter(clause => deliveryLabel.test(clause));
   if (delivery.length !== 1 || meetingMention.test(delivery[0])) return null;
   const meeting = clauses.find(clause => clause !== delivery[0]);
-  return separateMeeting.test(meeting) && findClock(meeting) ? delivery[0] : null;
+  return (separateMeeting.test(meeting) || relativeMeeting.test(meeting)) && findClock(meeting)
+    ? delivery[0] : null;
 }
 
 function parseDue(text, anchorIso) {
@@ -319,11 +322,22 @@ function parseDue(text, anchorIso) {
   const anchor = jerusalem.format(anchorTime).slice(0, 10);
   const normalized = normalize(text);
   const labeledDelivery = separateDeliveryClause(normalized);
-  const deadlineText = labeledDelivery ?? normalized;
+  const wording = labeledDelivery ?? normalized;
+  const reference = relativeMeeting.exec(wording);
+  // Dates following "after the meeting" may belong to the meeting. Keep
+  // only an independent date from the same clause before the reference.
+  const deadlineText = reference ? wording.slice(0, reference.index).split(clauseBreak).at(-1)?.trim() ?? '' : wording;
   const clauses = deadlineText.split(alternativeDays);
   // A date or time attached to a duration's reference may be the start of
   // the duration, not the deadline (e.g. "two days after a dated meeting").
-  const missingAnchor = clauses.map(needsOffsetAnchor);
+  const missingAnchor = clauses.map(clause => {
+    if (needsOffsetAnchor(clause)) return true;
+    const offset = reference && calendarOffset.exec(clause);
+    // "Two days after the meeting" might count from the meeting rather
+    // than the forwarded message. Require an explicit "from now/today".
+    return !!offset && !/^\s+من\s+(?:الان|اليوم)(?![\p{L}\p{M}\p{N}_])/u
+      .test(clause.slice(offset.index + offset[0].length));
+  });
   const candidates = clauses.map((clause, i) => missingAnchor[i] ? [null] : calendarCandidates(clause, anchor));
   const dates = candidates.flat();
   const alternatives = [...new Set(dates.filter(Boolean))].sort();
@@ -335,7 +349,7 @@ function parseDue(text, anchorIso) {
   const clockMatch = findClock(deadlineText);
   const otherZone = [...normalized.matchAll(statedZone)]
     .some(([, name]) => !['القدس', 'asia/jerusalem'].includes(name.toLowerCase()));
-  if (clockWithOffset.test(normalized) || (otherZone && (clockMatch || dates.length))) {
+  if (clockWithOffset.test(normalized) || (otherZone && (findClock(wording) || dates.length))) {
     // A non-local clock can cross midnight during conversion. Ask for both
     // fields instead of applying the configured zone to the written date.
     return finish({ page: anchor, day: null, hour: null, minute: 0, period: null, zoneReview: true });
@@ -344,6 +358,9 @@ function parseDue(text, anchorIso) {
     // A date introduced by "before" is a cutoff, not the day of delivery.
     // Choose both fields instead of setting the deadline at 23:59 on that date.
     return startDue(anchorIso);
+  }
+  if (reference && (!clockMatch || findClock(wording.slice(reference.index + reference[0].length)))) {
+    return finish({ ...dateDraft, hour: null, minute: 0, period: null });
   }
   if (!clockMatch && (labeledDelivery || boundaryWithoutClock.test(deadlineText))) {
     // A meeting's time cannot fill an unspecified delivery hour. A
