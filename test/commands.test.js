@@ -942,8 +942,58 @@ test('/pending resumes the failed page as a reply without changing the daily sum
   assert.deepEqual(linkedTo, [8, 8, 8, undefined, undefined]);
 });
 
+test('/pending does not replay a monthly page without a receipt, but a new message shows current tasks', async t => {
+  const { request, filename } = fixture(t, db => {
+    db.exec("INSERT INTO trainers(id,name) VALUES ('a','أحمد')");
+    const insert = db.prepare(`INSERT INTO tasks(id,trainer_id,title,status,due_at)
+      VALUES (?,'a',?,'waiting','2027-01-12T11:00:00Z')`);
+    for (const id of [1, 2, 3]) insert.run(id, `تكليف تجريبي ${id} ` + '📌'.repeat(2200));
+  });
+  const read = () => {
+    const saved = openDb(filename);
+    try {
+      return JSON.parse(saved.prepare("SELECT value FROM settings WHERE key='pending_report:7:40'").get().value);
+    } finally { saved.close(); }
+  };
+  const attempts = [];
+  let stateDuringSend;
+  const api = telegramApi({ helpers: { async httpRequest({ url, body }) {
+    assert.match(url, /\/sendMessage$/u);
+    assert.ok(body.text.length <= 4096);
+    attempts.push({ text: body.text, replyTo: body.reply_parameters?.message_id });
+    if (attempts.length === 2) return { statusCode: 429, body: { ok: false } };
+    if (attempts.length === 3) {
+      stateDuringSend = read();
+      return { statusCode: 502, body: null };
+    }
+    return { statusCode: 200, body: { ok: true, result: { message_id: 100 + attempts.length, chat: { id: 7 } } } };
+  } } }, { accessToken: 'fixture' }, '7');
+
+  await assert.rejects(request('/pending ٢٠٢٧-٠١', api, 40), /HTTP 429/u);
+  assert.equal(read().next, 1, 'a clear rejection retains the snapshot');
+  await assert.rejects(request('/pending ٢٠٢٧-٠١', api, 40), /HTTP 502/u);
+  assert.equal(attempts[1].text, attempts[2].text, 'a clear rejection only resends the failed page');
+  await request('/pending ٢٠٢٧-٠١', api, 40);
+  assert.deepEqual(attempts.map(sent => sent.replyTo), [40, 40, 40], 'no replay and no skip ahead after a server error without a receipt');
+  assert.deepEqual(stateDuringSend, { unconfirmed: true, confirmed: 1, total: 3 });
+  assert.deepEqual(read(), stateDuringSend);
+
+  const updated = openDb(filename);
+  try {
+    updated.exec("UPDATE tasks SET status='done' WHERE id IN (1,2); UPDATE tasks SET title='عنوان التكليف الحالي' WHERE id=3;");
+  } finally { updated.close(); }
+  await request('/pending ٢٠٢٧-٠١', api, 41);
+  await request('/pending ٢٠٢٧-٠١', api, 41);
+  assert.equal(attempts.length, 4);
+  assert.equal(attempts[3].replyTo, 41);
+  assert.match(attempts[3].text, /عنوان التكليف الحالي/u);
+  assert.doesNotMatch(attempts[3].text, /تكليف تجريبي/u);
+});
+
 test('/pending asks for a fresh command when saved pages are unreadable', async t => {
   const invalid = ['{"secret":"synthetic', 'null', '[]', '{"unexpected":true}',
+    '{"unconfirmed":true,"confirmed":2,"total":2}',
+    '{"unconfirmed":true,"confirmed":0,"total":2,"pages":["synthetic"]}',
     '{"pages":["synthetic"],"next":1}', '{"pages":["synthetic",5],"next":0}',
     '{"pages":[""],"next":0}', JSON.stringify({ pages: ['x'.repeat(4097)], next: 0 })];
   const { request, filename } = fixture(t, db => {

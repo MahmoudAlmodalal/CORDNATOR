@@ -123,7 +123,18 @@ function summaryPages(db, now, {
 async function deliverPages(progress, send, save, canSend = () => true) {
   if (!progress.pages) return;
   while (progress.next < progress.pages.length && canSend()) {
-    await send(progress.pages[progress.next]);
+    // Store only the counts while the request is in flight. If the process
+    // stops or the response is lost, the same request must not replay a page.
+    save({ unconfirmed: true, confirmed: progress.next, total: progress.pages.length });
+    try {
+      await send(progress.pages[progress.next]);
+    } catch (error) {
+      const uncertain = error instanceof TelegramSendUnconfirmedError ||
+        (error instanceof ProviderRequestError && error.status != null && error.status >= 500);
+      // A definite rejection or known local failure can resume the snapshot.
+      if (!uncertain) save(progress);
+      throw error;
+    }
     progress.next++;
     save(progress.next === progress.pages.length ? null : progress);
   }
@@ -133,6 +144,11 @@ function validPageProgress(saved) {
   const { pages, next } = saved ?? {};
   return Array.isArray(pages) && Number.isSafeInteger(next) && next >= 0 && next < pages.length &&
     pages.every(page => typeof page === 'string' && page.length > 0 && page.length <= limit);
+}
+
+function validUnconfirmedPageCount(saved) {
+  return saved?.unconfirmed === true && Number.isSafeInteger(saved.confirmed) &&
+    Number.isSafeInteger(saved.total) && saved.confirmed >= 0 && saved.confirmed < saved.total;
 }
 
 function dailySummaryProgress(db) {
@@ -148,8 +164,7 @@ function dailySummaryProgress(db) {
   const fields = Object.keys(saved).length;
   if (fields === 1) return { date, recovered: false };
   if (fields === 2 && saved.recovered === true) return { date, recovered: true };
-  if (fields === 4 && saved.unconfirmed === true && Number.isSafeInteger(saved.confirmed) &&
-      saved.confirmed >= 0 && Number.isSafeInteger(saved.total) && saved.confirmed < saved.total) {
+  if (fields === 4 && validUnconfirmedPageCount(saved)) {
     return { date, unconfirmed: true, confirmed: saved.confirmed, total: saved.total };
   }
   const { pages, next } = saved;
@@ -202,21 +217,7 @@ async function sendSummary(db, now, send, clock = () => now.getTime()) {
   // Keep the rendered snapshot and confirmed pages, but another page
   // cannot start after the local day changes while a send is in flight.
   const sameDay = () => summarySchedule(clock()).date === date;
-  await deliverPages(progress, async page => {
-    // Write the compact marker before crossing the network boundary. If the
-    // sender stops mid-request, the page may have arrived and must not replay.
-    save.run(JSON.stringify({ date, unconfirmed: true, confirmed: progress.next, total: progress.pages.length }));
-    try {
-      await send(page);
-    } catch (error) {
-      // A gateway error does not prove that Telegram rejected the send. A rate
-      // limit or local credential error can still resume the original snapshot.
-      const uncertain = error instanceof TelegramSendUnconfirmedError ||
-        (error instanceof ProviderRequestError && error.status != null && error.status >= 500);
-      if (!uncertain) save.run(JSON.stringify(progress));
-      throw error;
-    }
-  }, state => save.run(JSON.stringify(state ?? { date })), sameDay);
+  await deliverPages(progress, send, state => save.run(JSON.stringify({ date, ...state })), sameDay);
 }
 
 const filterLabel = argument => argument.replace(/[\u064B-\u065F\u0670ـ]/gu, '').replace(/[أإآ]/gu, 'ا')
@@ -530,9 +531,11 @@ async function sendOpenTasks(db, now, message, request, send) {
   let progress;
   if (saved) {
     try { progress = JSON.parse(saved.value); } catch { /* Handle as unreadable below. */ }
-    const complete = progress && typeof progress === 'object' && !Array.isArray(progress) &&
-      Object.keys(progress).length === 0;
-    if (complete) return;
+    const fields = progress && typeof progress === 'object' && !Array.isArray(progress)
+      ? Object.keys(progress).length : -1;
+    // A fresh command gets a new message ID and a live report; replaying this
+    // ID cannot repeat a possibly delivered page or silently skip ahead.
+    if (fields === 0 || (fields === 3 && validUnconfirmedPageCount(progress))) return;
     if (!validPageProgress(progress)) {
       // Do not guess which old pages were sent or reuse a damaged snapshot.
       await send('تعذّر استئناف هذا التقرير. أرسل الأمر نفسه كرسالة جديدة لعرض القائمة الحالية.');
