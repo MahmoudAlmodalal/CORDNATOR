@@ -17,12 +17,35 @@ const confirmedLink = (reply, task) => `${reply}.type='reply' AND ${reply}.revie
 const remainder = 'الباقي|المتبقي';
 const finalVersion = String.raw`النسخ[ةه]\s+النهائي[ةه]`;
 const deliverableEnd = String.raw`(?![\p{L}\p{M}\p{N}_])`;
-const nextDeliveryClause = new RegExp(String.raw`[.،,؛;!]+\s*|\s+(?=[وف]\s*(?:${remainder}|${finalVersion})${deliverableEnd})`, 'u');
+const deliveryClause = lead => new RegExp(String.raw`[.،,؛;!]+\s*|\s+(?=[وف]\s*(?:${lead})${deliverableEnd})`, 'u');
+const nextDeliveryClause = deliveryClause(`${remainder}|${finalVersion}`);
+const namedDeliveryClause = deliveryClause(`باقي|${remainder}|${finalVersion}`);
 const remainderLead = new RegExp(String.raw`^[وف]?\s*(?:${remainder})\s+(.+)$`, 'u');
 const finalVersionLead = new RegExp(String.raw`^[وف]?\s*${finalVersion}\s+(.+)$`, 'u');
+const namedRemainderLead = new RegExp(String.raw`^[وف]?\s*(?:باقي\s+|(?:${remainder})\s+من\s+)`, 'u');
+const namedFinalVersionLead = new RegExp(String.raw`^[وف]?\s*${finalVersion}\s+من\s+`, 'u');
 const firstPart = /^(?:(?:الجزء|النصف)\s+الاول|اول\s+(?:صفح(?:ة|تان|تين)|[0-9٠-٩۰-۹]+\s+(?:صفحات|صفح[ةه])))(?:\s|$)/u;
 const draftVersion = /^(?:(?:ال)?مسود[ةه]|(?:ال)?نسخ[ةه]\s+(?:ال)?اولي[ةه])(?:\s|$)/u;
 const futureRemainder = /^(?:(?:بكرا|بكرة|غدا?|بعدين|لاحقا)(?:\s|$)|بعد\s+\S)/u;
+
+function unfinishedTiming(timing) {
+  return !!timing && !completionReport.test(timing) &&
+    (futureRemainder.test(timing) || startsWithPlannedDelivery(timing) || startsWithInProgressDelivery(timing));
+}
+
+function namedUnfinishedDelivery(delivery) {
+  const [first = '', next = ''] = delivery.split(namedDeliveryClause, 2).map(clause => clause.trim());
+  const part = firstPart.exec(first);
+  const draft = draftVersion.exec(first);
+  const detail = first.slice((part ?? draft)?.[0].length ?? 0);
+  if ((!part && !draft) || (part && !detail.startsWith('من '))) return false;
+  const name = detail.replace(/^من /u, '');
+  const lead = (part ? namedRemainderLead : namedFinalVersionLead).exec(next);
+  if (!name || !lead) return false;
+  const rest = next.slice(lead[0].length);
+  // Only a full literal match counts, not a shared prefix or a different file.
+  return rest.startsWith(`${name} `) && unfinishedTiming(rest.slice(name.length + 1));
+}
 
 function unfinishedDelivery(delivery) {
   // Require an adjacent subject that refers back to the same item. A
@@ -31,8 +54,7 @@ function unfinishedDelivery(delivery) {
   const [first = '', next = ''] = delivery.split(nextDeliveryClause, 2).map(clause => clause.trim());
   const timing = (firstPart.test(first) ? remainderLead.exec(next)
     : draftVersion.test(first) ? finalVersionLead.exec(next) : null)?.[1];
-  return !!timing && !completionReport.test(timing) &&
-    (futureRemainder.test(timing) || startsWithPlannedDelivery(timing) || startsWithInProgressDelivery(timing));
+  return unfinishedTiming(timing) || namedUnfinishedDelivery(delivery);
 }
 
 function replyOutcome(text) {

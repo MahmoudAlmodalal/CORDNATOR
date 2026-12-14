@@ -200,6 +200,31 @@ test('a partial delivery is not complete when its own remainder or final version
   }
 });
 
+test('a repeated deliverable name ties the unfinished remainder or final version to the same delivery', () => {
+  for (const text of [
+    'رفعت مسودة التقرير، والنسخة النهائية من التقرير بكرا',
+    'رفعت مسودة تقرير الحُضور والنسخة النهائية من تقرير   الحضور غدًا',
+    'أرسلت نسخة أولية من تقرير الحضور، النسخة النهائية من تقرير الحضور عم برفعها',
+    'رفعت أول صفحتين من التقرير وباقي التقرير بعد الاجتماع',
+    'رفعت النصف الأول من تقرير الحضور، وباقي تقرير الحضور رح أرفعه بكرا',
+    'تم رفع أول ٣ صفحات من التقرير، والمتبقي من التقرير غدًا',
+  ]) {
+    assert.equal(classify(text), 'reply', text);
+    assert.equal(replyOutcome(text), 'followup', text);
+  }
+  for (const text of [
+    'رفعت مسودة التقرير، والنسخة النهائية من الفيديو بكرا',
+    'رفعت النصف الأول من التقرير، وباقي العرض بكرا',
+    'رفعت مسودة تقرير الحضور، والنسخة النهائية من تقرير الحضور الشهري بكرا',
+    'رفعت أول صفحتين من التقرير، وباقي التقريرات بكرا',
+    'رفعت أول صفحتين من التقرير وباقي التقرير بعد الاجتماع رفعته',
+    'رفعت مسودة التقرير، والنسخة النهائية من التقرير رفعتها كمان',
+  ]) {
+    assert.equal(classify(text), 'reply', text);
+    assert.equal(replyOutcome(text), 'done', text);
+  }
+});
+
 test('a reply forwarded later does not replace a more recent original reply', t => {
   const { db, incoming } = fixture(t);
   const task = () => candidates(db, 'a')[0];
