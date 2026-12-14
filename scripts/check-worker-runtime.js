@@ -98,6 +98,9 @@ async function check(bundle, tooling) {
               ok: false, error_code: 429, parameters: { retry_after: 300 },
             }, { status: 429 });
             if (failure === 'timeout') return Response.json({ ok: false, error_code: 408 }, { status: 408 });
+            if (failure === 'outage') return Response.json({ ok: false, error_code: 503 }, {
+              status: 503, headers: { 'Retry-After': new Date(Date.now() + 240_000).toUTCString() },
+            });
             return Response.json({ ok: true, result: {
               message_id: 200 + downloads.length, chat: { id: 7 },
               document: { file_id: 'synthetic-file', file_unique_id: 'synthetic-unique',
@@ -424,6 +427,31 @@ async function check(bundle, tooling) {
     await webhook({ ...timedExport, message_id: 603 }, { ok: true, exported: true });
     assert.deepEqual(downloads.slice(beforeTimeout), [archive, tracking, archive, tracking]);
     console.log('Local workerd retained the uncertain Excel delivery after restart and sent files only for a fresh export.');
+
+    stateDir = mkdtempSync(join(dataDir, 'telegram-outage-probe-'));
+    await restart();
+    await webhook({ ...datedRequest, message_id: 701 });
+    const beforeOutage = [downloads.length, reminderAttempts.length];
+    const outageExport = { message_id: 702, text: '/export' };
+    trackingFailure = 'outage';
+    await webhook(outageExport, null);
+    assert.deepEqual(downloads.slice(beforeOutage[0]), [archive, tracking]);
+    const outageDelay = async message => {
+      const response = await postUpdate(coordinatorMessage(message));
+      assert.equal(response.status, 503);
+      assert.deepEqual(await response.json(), { ok: false, exported: false, deferred: true });
+      const seconds = Number(response.headers.get('Retry-After'));
+      assert.ok(Number.isInteger(seconds) && seconds > 195 && seconds <= 240, 'respect the dated delay, not the default retry');
+      return seconds;
+    };
+    const beforeOutageRestart = await outageDelay(outageExport);
+    await restart();
+    assert.ok(await outageDelay(outageExport) <= beforeOutageRestart);
+    await outageDelay({ ...outageExport, message_id: 703 });
+    await tick(200);
+    assert.equal(reminderAttempts.length, beforeOutage[1]);
+    assert.deepEqual(downloads.slice(beforeOutage[0]), [archive, tracking]);
+    console.log('Local workerd preserved the dated Telegram outage delay and sent no reminders or Excel files during it.');
   } finally {
     try { await runtime?.dispose(); } finally { rmSync(dataDir, { recursive: true, force: true }); }
   }
