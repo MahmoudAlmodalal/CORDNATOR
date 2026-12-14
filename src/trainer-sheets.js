@@ -59,16 +59,15 @@ function safeProtectedScores(value) {
   return [...cells.values()];
 }
 
-/** @returns {{lastSuccess?: string, issue?: {code: string}, protectedScores?: Array<{week: number, cell: string, nonNumeric?: boolean}>}} */
+/** @returns {{lastSuccess?: string, pendingWrite?: boolean, issue?: {code: string}, protectedScores?: Array<{week: number, cell: string, nonNumeric?: boolean}>}} */
 function sheetSyncStatus(db, spreadsheetId, asOf = Date.now()) {
   const get = db.prepare('SELECT value FROM settings WHERE key=?');
   const row = get.get(statusKey(spreadsheetId));
-  // An interruption may leave the write marker but never save an outcome.
-  // Prefer any recorded issue (e.g. a newer failed read) over this fallback.
-  const pendingIssue = () => get.get(progressKey(spreadsheetId))?.value === writePending
-    ? { issue: { code: 'write_pending_confirmation' } } : {};
-  if (!row) return pendingIssue();
-  const unreadable = { issue: { code: 'status_unreadable' } };
+  // A failed re-read can replace the last issue without confirming the write.
+  const pending = get.get(progressKey(spreadsheetId))?.value === writePending
+    ? { pendingWrite: true } : {};
+  if (!row) return pending;
+  const unreadable = { ...pending, issue: { code: 'status_unreadable' } };
   let saved;
   try { saved = JSON.parse(row.value); } catch { return unreadable; }
   if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return unreadable;
@@ -79,7 +78,7 @@ function sheetSyncStatus(db, spreadsheetId, asOf = Date.now()) {
   if ((lastSuccess != null && !validTime) || (issue != null && typeof issue.code !== 'string')) {
     return { ...previous, ...unreadable };
   }
-  return { ...previous, ...(issue ? { issue } : pendingIssue()) };
+  return { ...previous, ...pending, ...(issue ? { issue } : {}) };
 }
 
 function sheetRetryAt(db, asOf, spreadsheetId = null) {

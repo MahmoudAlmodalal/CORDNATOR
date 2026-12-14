@@ -926,12 +926,12 @@ test('Sheets re-reads after an incomplete receipt and does not repeat applied ch
     return true;
   });
   assert.equal(weeks[1].data[0].rowData[7].values[3].userEnteredValue.numberValue, 0.8);
-  assert.deepEqual(status(), { issue: { code: 'write_unconfirmed' } });
+  assert.deepEqual(status(), { pendingWrite: true, issue: { code: 'write_unconfirmed' } });
   const report = [];
   await sendSyncReport(db, trainers, { message_id: 31, chat: { id: 7 } }, { month: '' },
     async text => { report.push(text); }, () => instant);
   assert.match(report[0], /لم يصل تأكيد الكتابة[^\n]+لا يوجد نجاح مؤكّد بعد/u);
-  assert.doesNotMatch(report[0], /synthetic-private-receipt|fake-sheet-01/u);
+  assert.doesNotMatch(report[0], /synthetic-private-receipt|fake-sheet-01|آخر كتابة بلا تأكيد محفوظ/u);
 
   await sync();
   await sync();
@@ -948,7 +948,7 @@ test('a verified manual-score observation survives failed writes and unavailable
   const status = () => sheetSyncStatus(db, 'fake-sheet-01');
   loseNextResponse();
   await assert.rejects(sync(), /response lost after applying writes/u);
-  assert.deepEqual(status(), { protectedScores: [{ week: 2, cell: 'D8' }], issue: { code: 'unavailable' } });
+  assert.deepEqual(status(), { pendingWrite: true, protectedScores: [{ week: 2, cell: 'D8' }], issue: { code: 'unavailable' } });
   assert.deepEqual(row[3], { ...cell(0.75), note: 'manual fixture' });
   assert.equal(weeks[3].data[0].rowData[7].values[3].userEnteredValue.numberValue, 0.6);
 
@@ -1028,7 +1028,7 @@ test('a lost Sheets response is reconciled without repeating an applied batch', 
   loseNextResponse();
   await assert.rejects(sync(), /response lost after applying writes/);
   assert.equal(checkpoint(), 'pending');
-  assert.deepEqual(sheetSyncStatus(db, 'fake-sheet-01'), { issue: { code: 'unavailable' } });
+  assert.deepEqual(sheetSyncStatus(db, 'fake-sheet-01'), { pendingWrite: true, issue: { code: 'unavailable' } });
   await sync();
   assert.match(checkpoint(), /^[a-f0-9]{64}$/u);
   assert.deepEqual(sheetSyncStatus(db, 'fake-sheet-01'), { lastSuccess: '2025-12-03T10:00:00.000Z' });
@@ -1038,7 +1038,7 @@ test('a lost Sheets response is reconciled without repeating an applied batch', 
 });
 
 test('/sync shows an interrupted Sheets write beside the older confirmed success', async t => {
-  const { sync, db, calls, weeks, loseNextResponse } = fixture(t);
+  const { sync, db, calls, weeks, loseNextResponse, failNextRead } = fixture(t);
   const spreadsheetId = 'fake-sheet-01';
   const trainers = [{ id: 'trainer', name: 'مدرب تجريبي', google_sheets: { '2025-12': spreadsheetId } }];
   const instant = Date.parse('2025-12-03T10:02:00Z');
@@ -1069,12 +1069,20 @@ test('/sync shows an interrupted Sheets write beside the older confirmed success
   assert.equal(get.get(statusKey).value, earlier);
   assert.deepEqual([calls.reads, calls.batches.length], [2, 2]);
 
+  failNextRead();
+  await assert.rejects(sync(), /fixture sheet read unavailable/u);
+  const blocked = await report(42);
+  assert.match(blocked, /الملفات: 1 · بها مشكلة: 1/u);
+  assert.match(blocked, /تعذّرت المزامنة[^\n]+آخر كتابة بلا تأكيد محفوظ[^\n]+آخر نجاح مؤكّد/u);
+  assert.doesNotMatch(blocked, /fixture sheet read unavailable|٦٠٪|fake-sheet-01/u);
+  assert.deepEqual([calls.reads, calls.batches.length], [3, 2]);
+
   await sync();
   await sync();
-  const recovered = await report(42);
+  const recovered = await report(43);
   assert.match(recovered, /بها مشكلة: 0/u);
   assert.doesNotMatch(recovered, /بلا تأكيد محفوظ/u);
-  assert.deepEqual([calls.reads, calls.batches.length], [3, 2], 'recovery reads rather than resending the applied batch');
+  assert.deepEqual([calls.reads, calls.batches.length], [4, 2], 'recovery reads rather than resending the applied batch');
 });
 
 test('a pending first Sheets write is not treated as an untouched workbook', t => {
@@ -1084,7 +1092,7 @@ test('a pending first Sheets write is not treated as an untouched workbook', t =
   const save = db.prepare('INSERT INTO settings(key,value) VALUES(?,?)');
   assert.deepEqual(sheetSyncStatus(db, spreadsheetId), {});
   save.run(`google_sheets:${spreadsheetId}`, 'pending');
-  assert.deepEqual(sheetSyncStatus(db, spreadsheetId), { issue: { code: 'write_pending_confirmation' } });
+  assert.deepEqual(sheetSyncStatus(db, spreadsheetId), { pendingWrite: true });
 });
 
 test('a broken KPI formula points to its cell and the corrected template syncs once', async t => {

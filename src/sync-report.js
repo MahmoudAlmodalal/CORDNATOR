@@ -61,7 +61,6 @@ function describeIssue(issue) {
     case 'status_unreadable': return 'حالة المزامنة المحفوظة غير قابلة للقراءة؛ سيُعاد التحقق في الجدولة';
     case 'access': return `راجع اعتماد Google وصلاحية تعديل الملف${status}`;
     case 'not_found': return `راجع معرّف ملف Google Sheets وصلاحية الوصول إليه${status}`;
-    case 'write_pending_confirmation': return 'آخر كتابة بلا تأكيد محفوظ؛ سيُعاد التحقّق من الملف قبل تكرارها';
     case 'write_unconfirmed': return 'لم يصل تأكيد الكتابة؛ سيُعاد التحقّق من الملف قبل تكرارها';
     case 'read_identity_unverified': return 'تعذّر التحقّق من هوية الملف المقروء؛ لم تُكتب تغييرات';
     case 'rate_limit': return `بلغت المزامنة حدّ الطلبات، وستُعاد المحاولة ضمن الجدولة${status}`;
@@ -295,26 +294,31 @@ function buildReport(db, trainers, { month, alias, localId }, asOf, { runtime = 
   if (!targets.length && !trainer) return `${notices}\n\nلا توجد ملفات Google Sheets مرتبطة.`;
   if (month) targets = targets.filter(target => target.month === month);
   if (!targets.length) return `${notices}\n\nلا توجد ملفات Google Sheets مرتبطة${month ? ` لشهر ${month}` : ''}${trainer ? ` للمدرّب ${trainerName(trainer.name)}` : ''}.`;
-  const states = targets.map(target => ({ ...target, state: sheetSyncStatus(db, target.spreadsheetId, asOf) }));
-  const failures = states.filter(({ state }) => !!state.issue).length;
-  const withoutResult = states.filter(({ state }) => !state.issue && !state.lastSuccess).length;
-  states.sort((a, b) => Number(!!b.state.issue) - Number(!!a.state.issue) ||
+  const states = targets.map(target => {
+    const state = sheetSyncStatus(db, target.spreadsheetId, asOf);
+    return { ...target, state, hasProblem: Boolean(state.issue || state.pendingWrite) };
+  });
+  const failures = states.filter(({ hasProblem }) => hasProblem).length;
+  const withoutResult = states.filter(({ hasProblem, state }) => !hasProblem && !state.lastSuccess).length;
+  states.sort((a, b) => Number(b.hasProblem) - Number(a.hasProblem) ||
     Number(!!b.state.protectedScores?.length) - Number(!!a.state.protectedScores?.length) || b.month.localeCompare(a.month));
   const period = (month ? ` · ${month}` : '') + (trainer ? ` · ${trainerName(trainer.name)}` : '');
   const retryAt = sheetRetryAt(db, asOf);
   let text = `${notices}\n\nآخر حالة مسجّلة لمزامنة Google Sheets (بتوقيت القدس)${period}\nالملفات: ${states.length} · بها مشكلة: ${failures}`;
   if (withoutResult) text += ` · بلا نتيجة مسجّلة: ${withoutResult}`;
   if (retryAt) text += `\nمزامنة Google Sheets مؤجّلة حتى نحو ${formatDeadline(Math.ceil(retryAt / 60_000) * 60_000)}.`;
-  for (const [index, { trainer: targetTrainer, month: fileMonth, state, spreadsheetId }] of states.entries()) {
+  for (const [index, { trainer: targetTrainer, month: fileMonth, state, spreadsheetId, hasProblem }] of states.entries()) {
     const name = trainerName(targetTrainer.name);
     const success = Date.parse(state.lastSuccess);
     const result = Number.isFinite(success) ? `آخر نجاح مؤكّد: ${formatDeadline(success)}`
-      : state.issue ? 'لا يوجد نجاح مؤكّد بعد' : 'لا توجد نتيجة مزامنة مسجّلة';
+      : hasProblem ? 'لا يوجد نجاح مؤكّد بعد' : 'لا توجد نتيجة مزامنة مسجّلة';
     const issue = state.issue ? `${describeIssue(state.issue)}. ` : '';
+    const pending = state.pendingWrite && state.issue?.code !== 'write_unconfirmed'
+      ? 'آخر كتابة بلا تأكيد محفوظ؛ سيُعاد التحقّق من الملف قبل تكرارها. ' : '';
     const fileRetryAt = sheetRetryAt(db, asOf, spreadsheetId);
     const retry = fileRetryAt != null && fileRetryAt > (retryAt ?? 0)
       ? `؛ مؤجّل حتى نحو ${formatDeadline(Math.ceil(fileRetryAt / 60_000) * 60_000)}` : '';
-    const line = `\n• ${name} · ${fileMonth}: ${issue}${result}${retry}${protectedScoreText(state.protectedScores)}`;
+    const line = `\n• ${name} · ${fileMonth}: ${issue}${pending}${result}${retry}${protectedScoreText(state.protectedScores)}`;
     if (text.length + line.length > 3980) {
       const hint = trainer ? ` أضف الشهر، مثل /sync 2026-01 id ${trainer.id}، لتضييق العرض.`
         : ` أضف وسم المدرّب، مثل /sync ${month || '2026-01'} #أحمد.`;
