@@ -21,6 +21,13 @@ test('the offline demo produces a before-and-after transcript and real synthetic
   const transcript = readFileSync(join(output, 'اقرأني.txt'), 'utf8');
   const [before, after] = transcript.split('بعد التأكيد (17:05)');
   assert.match(before, /بيانات تجريبية فقط/u);
+  const [deadline, review] = before.split('قبل التأكيد (17:00)');
+  const [undecided, chosen] = deadline.split('بعد اختيار «مساءً» (16:56)');
+  assert.match(undecided, /الموعد: غير محدد/u);
+  assert.match(undecided, /في أي فترة يحين الموعد/u);
+  assert.match(undecided, /16:55: لم يصدر تذكير/u);
+  assert.match(chosen, /الموعد: 2026-12-13 17:30/u);
+  assert.match(review, /بطاقة الرد/u);
   assert.match(before, /الردود بانتظار تأكيد الربط: 1/u);
   assert.match(before, /بانتظار الرد/u);
   assert.match(after, /آخر ردّ مؤكّد: تم الإرسال/u);
