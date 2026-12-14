@@ -94,10 +94,11 @@ function telegramApi(token, chatId) {
   }
 
   return {
-    async card(id, card) {
+    async card(id, card, beforeReplacement = () => {}) {
       if (id != null) {
         const edited = await post('editMessageText', { chat_id: chatId, message_id: id, ...card }, /message is not modified/i);
         if (edited !== deletedCard) return id;
+        beforeReplacement();
       }
       const sent = await post('sendMessage', { chat_id: chatId, ...card });
       return sent.message_id;

@@ -52,10 +52,11 @@ function telegramApi(context, credential, chatId) {
     throw new ProviderRequestError(`Telegram ${method}`, status, response.body?.parameters?.retry_after);
   }
   return {
-    async card(id, card) {
+    async card(id, card, beforeReplacement = () => {}) {
       if (id != null) {
         const edited = await post('editMessageText', { chat_id: chatId, message_id: id, ...card }, /message is not modified/i);
         if (edited !== deletedCard) return id;
+        beforeReplacement();
       }
       const sent = await post('sendMessage', { chat_id: chatId, ...card });
       return sent.message_id;
@@ -163,7 +164,7 @@ async function executeTracker(context, {
     return telegramApi(context, credential, config.chatId);
   })();
   const api = {
-    card: async (id, payload) => (await telegram()).card(id, payload),
+    card: async (id, payload, beforeReplacement) => (await telegram()).card(id, payload, beforeReplacement),
     answer: async id => (await telegram()).answer(id),
     send: async (text, replyTo) => (await telegram()).send(text, replyTo),
     sheets: googleSheetsApi(context),

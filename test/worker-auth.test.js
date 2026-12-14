@@ -287,6 +287,48 @@ for (const { failure, status, error } of [
   assert.doesNotMatch(attempts[1], /synthetic possibly delivered page/u);
 });
 
+test('Worker tracks a missing card replacement as a new delivery before requesting it', async t => {
+  const { db, call } = workerTracker(t);
+  db.exec(`INSERT INTO messages(id,message_key,received_at,original_text,type,review,card_id,pending_view,revision)
+    VALUES(4,'4:4','2026-12-13T10:00:00Z','Synthetic replacement body','note','recorded',101,'{}',1);`);
+  const saved = () => ({ ...db.prepare('SELECT card_id,card_creation_unconfirmed,pending_view,revision FROM messages WHERE id=4').get() });
+  const attempts = [];
+  let statusReport, atReplacement;
+  fixtureFetch = async (address, options) => {
+    const url = new URL(address);
+    assert.equal(url.hostname, 'api.telegram.org');
+    const method = url.pathname.split('/').at(-1);
+    const body = JSON.parse(options.body);
+    if (method === 'editMessageText') {
+      attempts.push(method);
+      assert.equal(body.message_id, 101);
+      return Response.json({ ok: false, description: 'Bad Request: message to edit not found' }, { status: 400 });
+    }
+    assert.equal(method, 'sendMessage');
+    if (body.text.startsWith('بطاقات بانتظار الإرسال')) statusReport = body.text;
+    else {
+      attempts.push(method);
+      if (attempts.length === 2) {
+        atReplacement = saved();
+        return Response.json({ ok: true, result: { chat: { id: 1 } } });
+      }
+    }
+    return Response.json({ ok: true, result: { message_id: 201, chat: { id: 1 } } });
+  };
+  const command = (text, message_id) => call('/update', { message: {
+    text, message_id, from: { id: 1 }, chat: { id: 1, type: 'private' },
+  } });
+  await assert.rejects(command('/card 4', 24), /missing or invalid message ID/u);
+  assert.deepEqual(atReplacement, { card_id: null, card_creation_unconfirmed: 1, pending_view: '{}', revision: 1 });
+  await command('/pending بطاقات', 25);
+  assert.match(statusReport, /رسالة #4 · لم يتأكّد وصول البطاقة/u);
+  assert.doesNotMatch(statusReport, /Synthetic replacement body|تحديث معلّق/u);
+  assert.deepEqual(saved(), atReplacement);
+  await command('/card 4', 26);
+  assert.deepEqual(attempts, ['editMessageText', 'sendMessage', 'sendMessage']);
+  assert.deepEqual(saved(), { card_id: 201, card_creation_unconfirmed: 0, pending_view: null, revision: 1 });
+});
+
 test('Worker does not replay a /sync or /help reply without confirmation', async t => {
   const { call } = workerTracker(t);
   const replies = [];

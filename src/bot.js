@@ -279,11 +279,19 @@ async function deliverCard(db, api, id) {
   const card = renderCard(db, m, view);
   // Creation and editing differ: a lost receipt can hide a second copy only
   // when a new Telegram message is sent. Keep any older uncertainty on retry.
-  const startedHere = m.card_id == null && db.prepare(`UPDATE messages SET card_creation_unconfirmed=1
+  let startedHere = m.card_id == null && db.prepare(`UPDATE messages SET card_creation_unconfirmed=1
     WHERE id=? AND revision=? AND card_id IS NULL AND card_creation_unconfirmed=0`).run(id, m.revision).changes > 0;
+  const beforeReplacement = () => {
+    // The adapter has a definite not-found response for this exact edit.
+    // Retire the old binding and mark the new attempt before sending again.
+    const replaced = db.prepare(`UPDATE messages SET card_id=NULL, card_creation_unconfirmed=1
+      WHERE id=? AND revision=? AND card_id=? AND pending_view IS NOT NULL`).run(id, m.revision, m.card_id);
+    if (!replaced.changes) throw new Error('The saved card changed before replacement.');
+    startedHere = true;
+  };
   let cardId;
   try {
-    cardId = await api.card(m.card_id, card);
+    cardId = await api.card(m.card_id, card, beforeReplacement);
   } catch (error) {
     if (startedHere && telegramDefinitelyNotDelivered(error)) {
       db.prepare(`UPDATE messages SET card_creation_unconfirmed=0

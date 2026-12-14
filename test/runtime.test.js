@@ -111,6 +111,49 @@ test('a mismatched Telegram edit receipt keeps the same card queued without re-e
   assert.equal(uploads.length, 2);
 });
 
+for (const failure of ['missing replacement receipt', 'replacement rate limit']) {
+  test(`n8n retires the confirmed missing card before sending a replacement: ${failure}`, async t => {
+    const dir = mkdtempSync(join(tmpdir(), 'trainer-replacement-card-'));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const filename = join(dir, 'tracker.sqlite');
+    const db = openDb(filename);
+    try {
+      db.exec(`INSERT INTO trainers(id,name) VALUES ('a','أحمد');
+        INSERT INTO messages(id,message_key,received_at,original_text,type,trainer_id,card_id,pending_view,revision)
+        VALUES (7,'7:7','2025-01-06T08:00:00Z','Synthetic card','note','a',101,'{}',2);`);
+    } finally { db.close(); }
+    const snapshot = () => {
+      const current = openDb(filename);
+      try { return { ...current.prepare('SELECT card_id,card_creation_unconfirmed,pending_view,revision FROM messages WHERE id=7').get() }; }
+      finally { current.close(); }
+    };
+    const attempts = [];
+    let stateAtReplacement;
+    let wall = Date.parse('2025-01-06T10:00:00Z');
+    const api = telegramApi({ helpers: { async httpRequest({ url, body }) {
+      attempts.push([url.split('/').at(-1), body.message_id]);
+      if (attempts.length === 1) return { statusCode: 400, body: { ok: false, description: 'Bad Request: message to edit not found' } };
+      if (attempts.length === 2) {
+        stateAtReplacement = snapshot();
+        return failure === 'replacement rate limit'
+          ? { statusCode: 429, body: { ok: false, parameters: { retry_after: 90 } } }
+          : { statusCode: 200, body: { ok: true, result: { chat: { id: 7 } } } };
+      }
+      return { statusCode: 200, body: { ok: true, result: { message_id: 201, chat: { id: 7 } } } };
+    } } }, { accessToken: 'fixture' }, '7');
+    const options = { filename, trainers: [{ id: 'a', name: 'أحمد' }],
+      config: { chatId: 7, coordinatorId: 7 }, clock: () => wall, api };
+    await assert.rejects(run(options), failure === 'replacement rate limit' ? /HTTP 429/u : /missing or invalid message ID/u);
+    assert.deepEqual(stateAtReplacement, { card_id: null, card_creation_unconfirmed: 1, pending_view: '{}', revision: 2 });
+    assert.deepEqual(snapshot(), { ...stateAtReplacement, card_creation_unconfirmed: failure === 'replacement rate limit' ? 0 : 1 });
+    wall += 90_000;
+    await run(options);
+    await run(options);
+    assert.deepEqual(attempts, [['editMessageText', 101], ['sendMessage', undefined], ['sendMessage', undefined]]);
+    assert.deepEqual(snapshot(), { card_id: 201, card_creation_unconfirmed: 0, pending_view: null, revision: 2 });
+  });
+}
+
 test('Telegram throttling defers scheduled reminders and cards without delaying OneDrive', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'trainer-telegram-throttle-'));
   t.after(() => rmSync(dir, { recursive: true }));
