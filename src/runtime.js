@@ -79,7 +79,8 @@ async function execute({
     telegram.finish();
     await attempt(() => exportPending(db, api.upload, clock));
     // Sheets reflects current deadlines, even when n8n replays an old tick.
-    await attempt(() => syncTrainerSheets(db, sheetTargets(trainers), api.sheets, new Date(clock()), clock));
+    await attempt(() => syncTrainerSheets(db, sheetTargets(trainers), api.sheets, new Date(clock()), clock,
+      { recheckProtectedScores: scheduled }));
     if (errors.length) throw errors[0];
     if (started != null) recordScheduledResult(db, started, true, clock());
   } catch (error) {

@@ -45,6 +45,7 @@ function syncIssue(error) {
 
 const progressKey = spreadsheetId => `google_sheets:${spreadsheetId}`;
 const writePending = 'pending';
+const protectedScoreRecheckMs = 60 * 60_000;
 const statusKey = spreadsheetId => `google_sheets_status:${spreadsheetId}`;
 const throttleKey = 'google_sheets_throttle';
 const fileThrottleKey = spreadsheetId => `google_sheets_file_throttle:${spreadsheetId}`;
@@ -319,7 +320,7 @@ function sheetTargets(trainers) {
   return targets;
 }
 
-async function syncTrainerSheets(db, targets, api, now, clock = Date.now) {
+async function syncTrainerSheets(db, targets, api, now, clock = Date.now, { recheckProtectedScores = false } = {}) {
   if (!targets.length) return;
   if (!api) throw Error('Connect Google Sheets OAuth2 on both Trainer Tracking nodes');
   const failures = [];
@@ -339,9 +340,10 @@ async function syncTrainerSheets(db, targets, api, now, clock = Date.now) {
     const fileKey = fileThrottleKey(spreadsheetId);
     const storedFileThrottle = get.get(fileKey)?.value;
     const fileThrottle = readThrottle(storedFileThrottle);
-    if (fileThrottle?.until > clock()) continue;
+    const asOf = clock();
+    if (fileThrottle?.until > asOf) continue;
     const clearFileThrottle = () => { if (storedFileThrottle != null) remove.run(fileKey); };
-    const status = sheetSyncStatus(db, spreadsheetId, clock());
+    const status = sheetSyncStatus(db, spreadsheetId, asOf);
     const saveStatus = value => save.run(statusKey(spreadsheetId), JSON.stringify(value));
     let observedScores = status.protectedScores;
     try {
@@ -364,7 +366,11 @@ async function syncTrainerSheets(db, targets, api, now, clock = Date.now) {
         continue;
       }
       const fingerprint = digest([1, trainer.id, trainer.name, month, records]);
-      if (previous === fingerprint && !status.issue) {
+      // A supervisor may resolve a conflict directly in Sheets. Recheck
+      // protected scores on scheduled runs without polling healthy files.
+      const recheckDue = recheckProtectedScores && status.protectedScores?.length &&
+        (!status.lastSuccess || asOf - Date.parse(status.lastSuccess) >= protectedScoreRecheckMs);
+      if (previous === fingerprint && !status.issue && !recheckDue) {
         clearFileThrottle();
         continue;
       }
