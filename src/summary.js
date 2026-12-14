@@ -201,16 +201,19 @@ async function sendSummary(db, now, send, clock = () => now.getTime()) {
   // Keep the rendered snapshot and confirmed pages, but another page
   // cannot start after the local day changes while a send is in flight.
   const sameDay = () => summarySchedule(clock()).date === date;
-  try {
-    await deliverPages(progress, send, state => save.run(JSON.stringify(state ?? { date })), sameDay);
-  } catch (error) {
-    if (error instanceof TelegramSendUnconfirmedError) {
-      // The next page may have arrived. Stop automatic delivery for this date,
-      // keeping the confirmed count but no page text that could be replayed.
-      save.run(JSON.stringify({ date, unconfirmed: true, confirmed: progress.next, total: progress.pages.length }));
+  await deliverPages(progress, async page => {
+    // Write the compact marker before crossing the network boundary. If the
+    // sender stops mid-request, the page may have arrived and must not replay.
+    save.run(JSON.stringify({ date, unconfirmed: true, confirmed: progress.next, total: progress.pages.length }));
+    try {
+      await send(page);
+    } catch (error) {
+      // A rejected send (such as a rate limit) can still resume this snapshot.
+      // A lost acknowledgement leaves only the marker and its confirmed count.
+      if (!(error instanceof TelegramSendUnconfirmedError)) save.run(JSON.stringify(progress));
+      throw error;
     }
-    throw error;
-  }
+  }, state => save.run(JSON.stringify(state ?? { date })), sameDay);
 }
 
 const filterLabel = argument => argument.replace(/[\u064B-\u065F\u0670ـ]/gu, '').replace(/[أإآ]/gu, 'ا')

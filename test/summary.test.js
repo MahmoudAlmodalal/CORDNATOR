@@ -1,6 +1,10 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { spawnSync } = require('node:child_process');
+const { mkdtempSync, rmSync } = require('node:fs');
+const { tmpdir } = require('node:os');
+const { join, resolve } = require('node:path');
 const { openDb } = require('../src/db');
 const { sendSummary, sendOpenTasks, summaryDeliveryStatus } = require('../src/summary');
 const { confirmReply } = require('../src/replies');
@@ -126,6 +130,49 @@ test('the daily summary shows Jerusalem deadlines in order and flags only overdu
   assert.match(entries[3], /بلا موعد/);
   assert.ok(entries.slice(1).every(line => !line.includes('متأخر')));
   assert.deepEqual(entries.map(line => line.match(/#\d+$/u)?.[0]), ['#3', '#4', '#2', '#1']);
+});
+
+test('an interrupted sender leaves durable evidence instead of repeating a daily summary page', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'trainer-summary-interrupt-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = join(dir, 'tracker.sqlite');
+  const date = '2026-01-15';
+  const pages = ['Synthetic acknowledged page', 'Synthetic page with no acknowledgement', 'Synthetic unopened page'];
+  const db = openDb(file);
+  try {
+    db.prepare("INSERT INTO settings(key,value) VALUES('daily_summary',?)")
+      .run(JSON.stringify({ date, pages, next: 0 }));
+  } finally { db.close(); }
+
+  const code = `
+    const { openDb } = require(${JSON.stringify(resolve(__dirname, '../src/db'))});
+    const { sendSummary } = require(${JSON.stringify(resolve(__dirname, '../src/summary'))});
+    const db = openDb(process.argv[1]);
+    let seen = 0;
+    sendSummary(db, new Date('2026-01-15T15:03:00Z'), async () => {
+      // The synthetic provider saw a second request; stop before returning its receipt.
+      if (++seen === 2) process.exit(23);
+    }).then(() => process.exit(1), () => process.exit(2));
+  `;
+  const child = spawnSync(process.execPath, ['-e', code, file], { cwd: dir, env: {}, timeout: 5_000, encoding: 'utf8' });
+  assert.equal(child.status, 23, child.stderr);
+  const restored = openDb(file);
+  t.after(() => restored.close());
+  const stillToday = new Date('2026-01-15T15:04:00Z');
+  const stored = restored.prepare("SELECT value FROM settings WHERE key='daily_summary'").get().value;
+  assert.deepEqual(JSON.parse(stored), { date, unconfirmed: true, confirmed: 1, total: 3 });
+  assert.deepEqual(summaryDeliveryStatus(restored, stillToday), { kind: 'unconfirmed', confirmed: 1, total: 3 });
+  const sent = [];
+  const tick = when => sendSummary(restored, when, async text => sent.push(text));
+  await tick(stillToday);
+  await tick(new Date('2026-01-16T14:59:00Z'));
+  assert.deepEqual(sent, []);
+  const tomorrow = new Date('2026-01-16T15:00:00Z');
+  await tick(tomorrow);
+  await tick(tomorrow);
+  assert.equal(sent.length, 1);
+  assert.match(sent[0], /2026-01-16 17:00/u);
+  assert.doesNotMatch(sent[0], /Synthetic/u);
 });
 
 test('a resumed daily summary preserves its evaluation time and original pages', async t => {
