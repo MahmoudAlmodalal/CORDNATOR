@@ -8,7 +8,10 @@ function analysisText(text) {
 
 const politeRequest = /^(?:يرجى|الرجاء|برجاء|نرجو|من فضلك|لو سمحت)(?:\s*[:،,]\s*|\s+)/u;
 const questionLead = /^(?:أي|اي|هل|متى|كيف|ماذا|شو|وين|(?:ممكن|فيكي?)\s+(?:[أا]عرف|[أا]ت[أا]كد|[أا]س[أا]ل))(?=\s|[؟?]|$)/u;
-const completionReport = /(?:^|[^\p{L}])(?:تم (?:ال)?(?:[اأإآ]رسال|تسليم|[اأإآ]نجاز|رفع)|[اأإآ]رسلت|بعثت|رفعت|سلمت|[اأإآ]نجزت)(?=$|[^\p{L}])/u;
+const deliveredVerb = String.raw`(?:[اأإآ]رسلت|بعثت|رفعت|سلمت|[اأإآ]نجزت)(?:ها?|هم|هن|لكم?)?`;
+const completionReport = new RegExp(String.raw`(?:^|[^\p{L}])(?:تم (?:ال)?(?:[اأإآ]رسال|تسليم|[اأإآ]نجاز|رفع)|${deliveredVerb})(?=$|[^\p{L}])`, 'u');
+const deliveryReplyLead = new RegExp(String.raw`^(?:(?:ما|لم|(?:لسه|لسا|لسى) ما)\s+)?(?:تم|يتم|رفعتش|${deliveredVerb})(?=$|[\s.!،])`, 'u');
+const startsWithDeliveryReply = normalized => deliveryReplyLead.test(normalized);
 // Skip the subject and auxiliary in phrases such as «لو أنت كنت قد بعثت».
 // The completion still has to start immediately after this conditional lead.
 const conditionalLead = /^(?:(?:تمام|حاضر)(?:\s*[،,:]\s*|\s+))?(?:[اإ]ذا|لو|في حال)\s+(?:(?:[أإا]نا|[أإا]نت|[أإا]حنا)\s+)?(?:(?:كنت|كان|كانت|كنا)\s+)?(?:قد\s+)?/u;
@@ -31,4 +34,4 @@ const startsWithConditionalCompletion = normalized => completionAfterLead(normal
 const startsWithUncertainCompletion = normalized => completionAfterLead(normalized, uncertainLead);
 
 module.exports = { analysisText, politeRequest, startsWithQuestion, completionReport,
-  startsWithConditionalCompletion, startsWithUncertainCompletion, startsWithPlannedDelivery };
+  startsWithConditionalCompletion, startsWithUncertainCompletion, startsWithPlannedDelivery, startsWithDeliveryReply };

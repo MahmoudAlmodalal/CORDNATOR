@@ -1,7 +1,7 @@
 'use strict';
 const { kpiEntry } = require('./trainer-sheet-data');
 const { analysisText, politeRequest, startsWithQuestion, startsWithConditionalCompletion,
-  startsWithUncertainCompletion, startsWithPlannedDelivery } = require('./arabic-message');
+  startsWithUncertainCompletion, startsWithPlannedDelivery, startsWithDeliveryReply } = require('./arabic-message');
 const requestAction = /^(?:[اإأ]رسال|[اإأ]رسل|[اإأ]بع[تث]ي?(?:لي|لنا)?|[اإأ]رفع|[إا]عداد|تحضير|تجهيز|تقديم|تسليم|زودني)\s+/u;
 const courtesyAction = /^(?:ممكن|فيكي?|بتقدري?|تقدري?)\s+(?:تبع[تث]|ترسل|ترفع|تجهز|تحضر|تسلم|تنشر)ي?(?:لي|لنا)?\s+(?=[\p{L}\p{N}])/u;
 
@@ -16,7 +16,7 @@ function classify(text) {
       || startsWithPlannedDelivery(copy)) return 'reply';
   if (politeRequest.test(copy) || requestAction.test(copy) || /^(?:[اأ]نشر|نشر)\s+/u.test(copy)) return 'request';
   if (/[؟?]/u.test(copy)) return 'reply';
-  if (/^(?:(?:ما|لم|(?:لسه|لسا|لسى) ما)\s+)?(?:تم|يتم|[أا]رسلت|بعثت|رفعتش?|[أا]نجزت|سلمت)(?:\s|$|[.!،])/u.test(copy)) return 'reply';
+  if (startsWithDeliveryReply(copy)) return 'reply';
   return 'unknown';
 }
 

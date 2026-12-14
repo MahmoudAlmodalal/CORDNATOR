@@ -132,6 +132,26 @@ test('future Arabic delivery promises are replies but never close a linked task'
   assert.equal(candidates(db, 'a')[0].status, 'done');
 });
 
+test('Arabic delivery with an attached object pronoun still needs an affirmative reply and confirmation', t => {
+  const { db, incoming } = fixture(t);
+  const followups = ['لسّا ما بعثته', 'إذا رفعته بخبرك', 'يمكن سلّمتها', 'أرسلته؟'];
+  for (const [i, text] of followups.entries()) {
+    assert.equal(classify(text), 'reply', text);
+    const reply = prepareReply(db, incoming(i + 2, text));
+    assert.equal(reply.outcome, 'followup', text);
+    assert.equal(confirmReply(db, reply.id, 1).outcome, 'followup');
+    assert.equal(candidates(db, 'a')[0].status, 'following');
+  }
+  for (const [i, text] of ['بعثته', 'رفعتها على المجلد', 'أرسلته لكم، شكرًا'].entries()) {
+    assert.equal(classify(text), 'reply', text);
+    assert.equal(prepareReply(db, incoming(i + 6, text)).outcome, 'done', text);
+    assert.equal(candidates(db, 'a')[0].status, 'following');
+  }
+  assert.equal(confirmReply(db, 6, 1).outcome, 'done');
+  assert.equal(candidates(db, 'a')[0].status, 'done');
+  assert.equal(classify('ابعتلي التقرير'), 'request');
+});
+
 test('a reply forwarded later does not replace a more recent original reply', t => {
   const { db, incoming } = fixture(t);
   const task = () => candidates(db, 'a')[0];
