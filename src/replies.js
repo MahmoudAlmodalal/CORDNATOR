@@ -130,12 +130,18 @@ function explicitlyUnsentRemainder(delivery) {
 
 function hasUntimedRemainder(delivery) {
   const [first = '', next = '', later = ''] = delivery.split(untimedRemainderClause, 3).map(clause => clause.trim());
-  const portion = firstPart.exec(first);
-  if (later || !portion) return false;
-  const name = /^من\s+(\S.*)$/u.exec(first.slice(portion[0].length))?.[1];
+  if (later) return false;
   const remaining = untimedRemainder.exec(next);
-  // An explicit name must match the complete subject, not another file with a shared prefix.
-  return !!name && remaining != null && (remaining[1] == null || remaining[1] === name);
+  if (!remaining) return false;
+  const portion = firstPart.exec(first);
+  if (portion) {
+    const name = /^من\s+(\S.*)$/u.exec(first.slice(portion[0].length))?.[1];
+    return !!name && (remaining[1] == null || remaining[1] === name);
+  }
+  // «نص» may mean the full text, not half. Here only an explicitly named
+  // remaining amount of the same item resolves that ambiguity.
+  const half = halfOf.exec(first);
+  return half != null && remaining[1] === first.slice(half[0].length);
 }
 
 function unfinishedDelivery(delivery) {

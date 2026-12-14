@@ -411,6 +411,23 @@ test('a named untimed remainder applies only to the exact same report', () => {
   ]) assert.equal(replyOutcome(text), 'done', text);
 });
 
+test('a named outstanding amount disambiguates colloquial half from report text', () => {
+  for (const text of [
+    'رفعت نص تقرير الحضور ولسه باقي صفحتين من تقرير الحضور',
+    'رفعت نصف تقرير الحضور وباقي جزء من تقرير الحضور',
+  ]) {
+    assert.equal(classify(text), 'reply');
+    assert.equal(replyOutcome(text), 'followup', text);
+  }
+  for (const text of [
+    'رفعت نص تقرير الحضور',
+    'رفعت نص تقرير الحضور ولسه باقي صفحتين',
+    'رفعت نص تقرير الحضور وباقي صفحتين من العرض',
+    'رفعت نص تقرير الحضور وباقي صفحتين من تقرير الحضور الشهري',
+    'رفعت نص تقرير الحضور وباقي صفحتين من تقرير الحضور، وبعدين رفعت النسخة الكاملة',
+  ]) assert.equal(replyOutcome(text), 'done', text);
+});
+
 test('a leading joined negative delivery is a reply, never proof of delivery', () => {
   for (const text of [
     'وما بعثته', 'فما رفعت التقرير', 'حاضر، وما سلّمتها', 'ولم أرفع التقرير',
