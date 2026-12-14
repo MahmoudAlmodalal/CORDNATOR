@@ -66,7 +66,8 @@ function exportStatus(db, asOf = Date.now()) {
   // the receipt, or asking OneDrive to read or write a file.
   const archiveUploaded = confirmedHash != null && archiveSnapshot(db).hash === confirmedHash;
   const archiveMatchesEarlier = archiveUploaded && archiveGeneration !== pending;
-  const until = pending != null ? readThrottle(select.get(exportThrottle)?.value)?.until : null;
+  const storedThrottle = pending != null ? select.get(exportThrottle)?.value : null;
+  const throttle = readThrottle(storedThrottle);
   const savedSuccess = select.get(lastExportSuccess)?.value;
   const lastSuccess = confirmedAtMillis(savedSuccess, asOf);
   return {
@@ -76,7 +77,8 @@ function exportStatus(db, asOf = Date.now()) {
     lastSuccess,
     lastSuccessUnreadable: savedSuccess != null && lastSuccess == null,
     issue: issueForSnapshot(select.get(lastExportIssue)?.value, pending, archiveUploaded ? 'tracking' : 'archive'),
-    retryAt: until > asOf ? until : null,
+    retryAt: throttle?.until > asOf ? throttle.until : null,
+    retryDelayUnreadable: storedThrottle != null && throttle == null,
   };
 }
 

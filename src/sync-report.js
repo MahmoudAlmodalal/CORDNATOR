@@ -80,7 +80,8 @@ function describeIssue(issue) {
 }
 
 function oneDriveStatusText(db, asOf, configured) {
-  const { pending, archiveUploaded, archiveMatchesEarlier, lastSuccess, lastSuccessUnreadable, issue, retryAt } = exportStatus(db, asOf);
+  const { pending, archiveUploaded, archiveMatchesEarlier, lastSuccess, lastSuccessUnreadable, issue, retryAt,
+    retryDelayUnreadable } = exportStatus(db, asOf);
   const lines = ['OneDrive (بتوقيت القدس)', lastSuccess != null
     ? `آخر رفع مؤكّد للملفّين: ${formatDeadline(lastSuccess)}`
     : lastSuccessUnreadable ? 'وقت آخر رفع محفوظ غير صالح؛ سيظهر الوقت بعد رفع ناجح.' : 'لا يوجد رفع مؤكّد للملفّين بعد'];
@@ -106,6 +107,7 @@ function oneDriveStatusText(db, asOf, configured) {
     lines.push(`${file}: ${detail}${code}.`);
   }
   if (retryAt) lines.push(`الرفع مؤجّل حتى نحو ${formatDeadline(Math.ceil(retryAt / 60_000) * 60_000)}.`);
+  if (retryDelayUnreadable) lines.push('تعذّر قراءة مهلة إعادة الرفع المحفوظة في OneDrive؛ لا يمكن تأكيد وقت الاستئناف. راجع سجلّ التشغيل إذا استمر تعذّر الرفع.');
   return lines.join('\n');
 }
 

@@ -1153,6 +1153,41 @@ test('/sync rejects year zero in Arabic or ASCII without dropping the month filt
   assert.deepEqual(parseSyncRequest({ message_id: 93, text: '/sync ٠٠٠١-٠١ id a' }), { month: '0001-01', localId: 'a' });
 });
 
+test('/sync reports an unreadable OneDrive retry delay only when a configured upload is pending', async () => {
+  const { sendSyncReport } = require('../src/sync-report');
+  const db = openDb();
+  try {
+    const now = Date.parse('2026-01-15T12:00:00Z');
+    const save = db.prepare('INSERT OR REPLACE INTO settings(key,value) VALUES (?,?)');
+    const read = () => db.prepare("SELECT value FROM settings WHERE key='export_throttle'").get()?.value;
+    let message_id = 0;
+    const report = async (runtime, oneDriveConfigured) => {
+      const sent = [];
+      await sendSyncReport(db, [], { chat: { id: 7 }, message_id: ++message_id }, { month: '' },
+        async text => sent.push(text), () => now, { runtime, oneDriveConfigured });
+      assert.equal(sent.length, 1);
+      assert.doesNotMatch(sent[0], /private invalid OneDrive delay|export_throttle|"until"/u);
+      return sent[0];
+    };
+    const warning = /تعذّر قراءة مهلة إعادة الرفع المحفوظة في OneDrive/u;
+    save.run('export_throttle', 'private invalid OneDrive delay');
+    assert.doesNotMatch(await report('n8n', true), warning);
+    save.run('export_pending', '1');
+    assert.doesNotMatch(await report('Cloudflare', false), warning);
+    assert.match(await report('Cloudflare', true), warning);
+    const pending = await report('n8n', true);
+    assert.match(pending, warning);
+    assert.match(pending, /ملفّا الأرشيف والمتابعة بانتظار الرفع/u);
+    assert.doesNotMatch(pending, /الرفع مؤجّل حتى/u);
+    assert.equal(read(), 'private invalid OneDrive delay');
+    save.run('export_throttle', JSON.stringify({ until: now + 120_000, attempts: 1 }));
+    const deferred = await report('n8n', true);
+    assert.doesNotMatch(deferred, warning);
+    assert.match(deferred, /الرفع مؤجّل حتى نحو 2026-01-15 14:02/u);
+    assert.equal(db.prepare("SELECT value FROM settings WHERE key='export_pending'").get().value, '1');
+  } finally { db.close(); }
+});
+
 test('/sync distinguishes a damaged Telegram retry delay from an active or absent pause', async () => {
   const { sendSyncReport } = require('../src/sync-report');
   const db = openDb();
