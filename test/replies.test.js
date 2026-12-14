@@ -270,6 +270,31 @@ test('colloquial and formal half deliveries keep only the same unfinished report
   }
 });
 
+test('a contrast before the same unfinished report does not turn partial delivery into completion', () => {
+  for (const text of [
+    'رفعت مسودة التقرير بس النسخة النهائية بكرا',
+    'رفعت مسودة التقرير، بس النسخة النهائية من التقرير بكرا',
+    'رفعت مسودة تقرير الحضور لكن النسخة النهائية من تقرير الحضور غدًا',
+    'رفعت نص تقرير الحضور ولكن باقي تقرير الحضور بعد الاجتماع',
+    'رفعت النصف الأول من التقرير ولكن الباقي جاري رفعه',
+    'رفعت أول صفحتين من التقرير، لكن المتبقي من التقرير رح أرفعه بكرا',
+  ]) {
+    assert.equal(classify(text), 'reply', text);
+    assert.equal(replyOutcome(text), 'followup', text);
+  }
+  for (const text of [
+    'رفعت بس المسودة',
+    'رفعت مسودة التقرير، لكن النسخة النهائية من الفيديو بكرا',
+    'رفعت التقرير كامل بس باقي العرض بكرا',
+    'رفعت نص التقرير بس الباقي بعد الاجتماع رفعته',
+    'رفعت مسودة التقرير بسّ النسخة النهائية من التقرير الكامل بكرا',
+    'رفعت مسودة التقرير لكن جدول التدريب مكتوب بشكل مختلف',
+  ]) {
+    assert.equal(classify(text), 'reply', text);
+    assert.equal(replyOutcome(text), 'done', text);
+  }
+});
+
 test('a reply forwarded later does not replace a more recent original reply', t => {
   const { db, incoming } = fixture(t);
   const task = () => candidates(db, 'a')[0];

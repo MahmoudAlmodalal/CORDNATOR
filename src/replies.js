@@ -17,13 +17,15 @@ const confirmedLink = (reply, task) => `${reply}.type='reply' AND ${reply}.revie
 const remainder = 'الباقي|المتبقي';
 const finalVersion = String.raw`النسخ[ةه]\s+النهائي[ةه]`;
 const deliverableEnd = String.raw`(?![\p{L}\p{M}\p{N}_])`;
-const deliveryClause = lead => new RegExp(String.raw`[.،,؛;!]+\s*|\s+(?=[وف]\s*(?:${lead})${deliverableEnd})`, 'u');
+// A contrast can introduce the same remainder; only split before a known subject.
+const clauseConnector = String.raw`(?:و?(?:بس|لكن)\s+|[وف]\s*)`;
+const deliveryClause = lead => new RegExp(String.raw`[.،,؛;!]+\s*|\s+(?=${clauseConnector}(?:${lead})${deliverableEnd})`, 'u');
 const nextDeliveryClause = deliveryClause(`${remainder}|${finalVersion}`);
 const namedDeliveryClause = deliveryClause(`باقي|${remainder}|${finalVersion}`);
-const remainderLead = new RegExp(String.raw`^[وف]?\s*(?:${remainder})\s+(.+)$`, 'u');
-const finalVersionLead = new RegExp(String.raw`^[وف]?\s*${finalVersion}\s+(.+)$`, 'u');
-const namedRemainderLead = new RegExp(String.raw`^[وف]?\s*(?:باقي\s+|(?:${remainder})\s+من\s+)`, 'u');
-const namedFinalVersionLead = new RegExp(String.raw`^[وف]?\s*${finalVersion}\s+من\s+`, 'u');
+const remainderLead = new RegExp(String.raw`^${clauseConnector}?(?:${remainder})\s+(.+)$`, 'u');
+const finalVersionLead = new RegExp(String.raw`^${clauseConnector}?${finalVersion}\s+(.+)$`, 'u');
+const namedRemainderLead = new RegExp(String.raw`^${clauseConnector}?(?:باقي\s+|(?:${remainder})\s+من\s+)`, 'u');
+const namedFinalVersionLead = new RegExp(String.raw`^${clauseConnector}?${finalVersion}\s+من\s+`, 'u');
 const firstPart = /^(?:(?:الجزء|النصف)\s+الاول|اول\s+(?:صفح(?:ة|تان|تين)|[0-9٠-٩۰-۹]+\s+(?:صفحات|صفح[ةه])))(?:\s|$)/u;
 // Colloquial «نص» can also mean the text; only use it with an unfinished remainder.
 const halfOf = /^نصف?\s+(?=\S)/u;
