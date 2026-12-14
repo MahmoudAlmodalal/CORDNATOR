@@ -47,6 +47,8 @@ test('check:backup reads only the tracker database and its journal from a compre
       db.prepare('INSERT INTO settings(key,value) VALUES (?,?)').run('google_sheets:synthetic-id', 'pending');
       db.prepare('INSERT INTO settings(key,value) VALUES (?,?)').run('daily_summary',
         JSON.stringify({ date: '2026-01-15', unconfirmed: true, confirmed: 0, total: 2 }));
+      db.exec(`INSERT INTO messages(id,message_key,original_text,received_at,type,review,pending_view,card_creation_unconfirmed)
+        VALUES(77,'synthetic-card:77','synthetic private card body','2026-01-15T08:00:00Z','note','recorded','{}',1)`);
       withWal = build('private-full', ['./' + tracker, './' + wal, './database.sqlite', './private-config']);
       lostWal = build('private-no-journal', [tracker, 'database.sqlite']);
       duplicate = build('private-two-databases', [tracker, './' + tracker, wal]);
@@ -58,6 +60,7 @@ test('check:backup reads only the tracker database and its journal from a compre
     assert.match(good.stdout, /passed its local integrity check/u);
     assert.match(good.stderr, /Google Sheets workbooks with unconfirmed writes: 1/u);
     assert.match(good.stderr, /Unconfirmed daily summary delivery: 0 of 2 pages confirmed/u);
+    assert.match(good.stderr, /New Telegram cards with unconfirmed delivery: 1/u);
     assert.equal(verify(lostWal).status, 1, 'schema should not pass when its journal is missing');
 
     const noTracker = build('private-n8n-only', ['database.sqlite', 'private-config']);

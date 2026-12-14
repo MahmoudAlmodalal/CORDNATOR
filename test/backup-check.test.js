@@ -457,6 +457,40 @@ test('backup validation warns about unusable reminder attempts without exposing 
   assert.doesNotMatch(check(), /reminder attempts/u);
 });
 
+test('backup validation warns only for pending unbound cards with uncertain delivery', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'trainer-backup-card-warning-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const filename = join(dir, 'private-card-warning.sqlite');
+  const db = openDb(filename);
+  try {
+    db.exec(`INSERT INTO messages(id,message_key,original_text,received_at,type,review,card_id,pending_view,card_creation_unconfirmed) VALUES
+      (101,'private:101','نص خاص تجريبي','2026-01-15T10:00:00Z','note','recorded',NULL,'{}',1),
+      (102,'private:102','نص خاص تجريبي','2026-01-15T10:00:00Z','note','recorded',NULL,'{}',0),
+      (103,'private:103','نص خاص تجريبي','2026-01-15T10:00:00Z','note','recorded',201,'{}',1),
+      (104,'private:104','نص خاص تجريبي','2026-01-15T10:00:00Z','note','recorded',NULL,NULL,1);`);
+  } finally { db.close(); }
+  const check = () => {
+    const original = readFileSync(filename), entries = readdirSync(dir);
+    const result = spawnSync(process.execPath, [resolve(__dirname, '../scripts/check-backup.js'), filename],
+      { cwd: dir, env: {}, encoding: 'utf8' });
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /passed its local integrity check/u);
+    assert.doesNotMatch(result.stdout + result.stderr, /private-card-warning|private:|نص خاص|2026-01-15|\b10[1-4]\b|\b201\b/u);
+    assert.deepEqual(readFileSync(filename), original);
+    assert.deepEqual(readdirSync(dir), entries);
+    return result.stderr;
+  };
+  const advisory = check();
+  assert.match(advisory, /New Telegram cards with unconfirmed delivery: 1\./u);
+  assert.match(advisory, /review the coordinator's Telegram chat before resuming automatic delivery/u);
+  assert.match(advisory, /\/pending بطاقات بلا تأكيد/u);
+
+  const legacy = new DatabaseSync(filename);
+  try { legacy.exec('ALTER TABLE messages DROP COLUMN card_creation_unconfirmed'); }
+  finally { legacy.close(); }
+  assert.doesNotMatch(check(), /unconfirmed delivery/u, 'older backups do not claim uncertainty they did not track');
+});
+
 test('backup validation detects unreadable daily summaries and preserves a resumable one', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'trainer-backup-summary-test-'));
   t.after(() => rmSync(dir, { recursive: true }));

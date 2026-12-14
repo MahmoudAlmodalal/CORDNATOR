@@ -11,7 +11,7 @@ const { readDueDraft } = require('../src/dates');
 const { confirmedLink, confirmedReplyOrder } = require('../src/replies');
 const { sqlDeadline } = require('../src/sql-timestamps');
 const { unconfirmedReminderCountSql } = require('../src/reminder-query');
-const { dailySummaryProgress } = require('../src/summary');
+const { dailySummaryProgress, pendingCardCounts, unconfirmedCardCommand } = require('../src/summary');
 const { validExportGeneration, readArchiveSnapshotReceipt } = require('../src/export-receipts');
 const { sheetSyncBackupWarnings } = require('../src/trainer-sheets');
 
@@ -152,6 +152,16 @@ function checkReminderReceipts(db) {
   if (invalid) throw new BackupCheckError('A saved reminder receipt has an invalid deadline; restoring could repeat the reminder.');
 }
 
+function warnAboutCardAttempts(db) {
+  // The backup may predate tracking these attempts. Inspect it without
+  // running the migration, and never infer uncertainty from an empty ID.
+  if (!db.prepare("SELECT 1 FROM pragma_table_info('messages') WHERE name='card_creation_unconfirmed'").get()) return;
+  const { unconfirmed } = pendingCardCounts(db);
+  if (!unconfirmed) return;
+  console.warn(`New Telegram cards with unconfirmed delivery: ${unconfirmed}.`);
+  console.warn(`Some cards may already have arrived; review the coordinator's Telegram chat before resuming automatic delivery. After restoring, use ${unconfirmedCardCommand} to see the cards still pending confirmation.`);
+}
+
 function warnAboutReminderAttempts(db) {
   // Older supported backups predate attempt tracking. A saved attempt is not
   // a delivery receipt; report unusable rows without changing retry policy.
@@ -287,6 +297,7 @@ function checkBackup(args) {
         console.warn(`Unconfirmed daily summary delivery: ${summary.confirmed} of ${summary.total} pages confirmed.`);
         console.warn("The next page may already have arrived, so that day's summary will not replay automatically. After restoring, use /pending to see current assignments.");
       }
+      warnAboutCardAttempts(db);
       warnAboutReminderAttempts(db);
       const { pendingWrites, unreadableStatuses } = sheetSyncBackupWarnings(db);
       if (pendingWrites) console.warn(`Google Sheets workbooks with unconfirmed writes: ${pendingWrites}.`);
