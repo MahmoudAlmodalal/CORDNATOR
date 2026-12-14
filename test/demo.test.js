@@ -19,7 +19,7 @@ test('the offline demo produces a before-and-after transcript and real synthetic
   assert.equal(result.status, 0, result.stderr);
   assert.deepEqual(readdirSync(output).sort(), ['أرشيف الرسائل.xlsx', 'اقرأني.txt', 'متابعة التكليفات.xlsx'].sort());
   const transcript = readFileSync(join(output, 'اقرأني.txt'), 'utf8');
-  const [before, after] = transcript.split('بعد التأكيد (17:05)');
+  const [before, partial, after] = transcript.split(/بعد تأكيد التسليم الجزئي \(17:05\)|بعد تأكيد التسليم الكامل \(17:33\)/u);
   assert.match(before, /بيانات تجريبية فقط/u);
   const [deadline, review] = before.split('قبل التأكيد (17:00)');
   const [undecided, chosen] = deadline.split('بعد اختيار «مساءً» (16:56)');
@@ -27,12 +27,17 @@ test('the offline demo produces a before-and-after transcript and real synthetic
   assert.match(undecided, /في أي فترة يحين الموعد/u);
   assert.match(undecided, /16:55: لم يصدر تذكير/u);
   assert.match(chosen, /الموعد: 2026-12-13 17:30/u);
-  assert.match(review, /بطاقة الرد/u);
+  assert.match(review, /بطاقة ردّ التسليم الجزئي/u);
   assert.match(before, /الردود بانتظار تأكيد الربط: 1/u);
   assert.match(before, /بانتظار الرد/u);
-  assert.match(after, /آخر ردّ مؤكّد: تم الإرسال/u);
+  assert.match(partial, /قيد المتابعة/u);
+  assert.match(partial, /آخر ردّ مؤكّد: رفعت نصف تقرير الحضور ولسه باقي صفحتين/u);
+  assert.match(partial, /حان موعد تكليف/u);
+  assert.match(partial, /ردّ مقترح بانتظار التأكيد/u);
+  assert.doesNotMatch(partial, /أبلغ بالإنجاز/u);
+  assert.match(after, /آخر ردّ مؤكّد: رفعت تقرير الحضور كاملًا/u);
   assert.match(after, /لا توجد تكليفات مفتوحة/u);
-  assert.match(after, /17:31: لم يصدر تذكير/u);
+  assert.match(after, /17:34: لم يتكرّر التذكير/u);
 
   async function sheet(name) {
     const workbook = new ExcelJS.Workbook();
@@ -42,16 +47,19 @@ test('the offline demo produces a before-and-after transcript and real synthetic
     return first;
   }
   const archive = await sheet('أرشيف الرسائل');
-  assert.equal(archive.rowCount, 3, 'the replay did not archive a second copy of the reply');
-  assert.equal(archive.getCell('B3').value, 'تم الإرسال');
+  assert.equal(archive.rowCount, 4, 'both real replies appear once, even with the replay');
+  assert.equal(archive.getCell('B3').value, 'رفعت نصف تقرير الحضور ولسه باقي صفحتين');
   assert.equal(archive.getCell('G3').value, 'مؤكد');
   assert.equal(archive.getCell('H3').value, 1);
+  assert.equal(archive.getCell('B4').value, 'رفعت تقرير الحضور كاملًا');
+  assert.equal(archive.getCell('G4').value, 'مؤكد');
+  assert.equal(archive.getCell('H4').value, 1);
   const tracker = await sheet('متابعة التكليفات');
   assert.equal(tracker.rowCount, 2);
   assert.equal(tracker.getCell('A2').value, 1);
   assert.equal(tracker.getCell('D2').value, '2026-12-13 17:30:00');
   assert.equal(tracker.getCell('E2').value, 'أبلغ بالإنجاز');
-  assert.equal(tracker.getCell('F2').value, 'تم الإرسال');
+  assert.equal(tracker.getCell('F2').value, 'رفعت تقرير الحضور كاملًا');
   assert.equal(run().status, 1, 'an existing output directory must not be overwritten');
   assert.equal(readFileSync(join(output, 'اقرأني.txt'), 'utf8'), transcript);
 });

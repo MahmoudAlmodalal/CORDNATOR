@@ -61,7 +61,7 @@ async function demo(output) {
     assert.match(scheduledTask, /الموعد: 2026-12-13 17:30/u);
 
     wall = Date.parse('2026-12-13T14:58:00Z');
-    const reply = forward(2, 'تم الإرسال', wall / 1000 - 60);
+    const reply = forward(2, 'رفعت نصف تقرير الحضور ولسه باقي صفحتين', wall / 1000 - 60);
     await update(reply);
     await update(reply);
     const [, replyCardId] = cards.keys();
@@ -72,16 +72,36 @@ async function demo(output) {
     const digest = messages.at(-1);
     assert.match(digest, /ردّ مقترح بانتظار التأكيد/u);
     wall = Date.parse('2026-12-13T15:05:00Z');
-    await press(replyCardId, 'تأكيد الربط', 'demo-confirm');
+    await press(replyCardId, 'تأكيد الربط', 'demo-partial');
+    const partialTask = cards.get(taskCardId).text;
+    assert.match(partialTask, /قيد المتابعة/u);
+    assert.match(partialTask, /الموعد: 2026-12-13 17:30/u);
+    const afterPartial = await command(4, '/pending');
+    assert.match(afterPartial, /قيد المتابعة/u);
+    const beforeDeadline = messages.length;
+    await tick('2026-12-13T15:30:00Z');
+    assert.equal(messages.length, beforeDeadline + 1, 'a confirmed partial delivery still needs its reminder');
+    const reminder = messages.at(-1);
+    assert.match(reminder, /حان موعد تكليف/u);
+    assert.match(reminder, /تقرير الحضور/u);
+
+    wall = Date.parse('2026-12-13T15:32:00Z');
+    await update(forward(5, 'رفعت تقرير الحضور كاملًا', wall / 1000 - 60));
+    const [, , finalCardId] = cards.keys();
+    const beforeFinal = await command(6, '/pending');
+    assert.match(beforeFinal, /ردّ مقترح بانتظار التأكيد/u);
+    assert.match(beforeFinal, /قيد المتابعة/u);
+    wall = Date.parse('2026-12-13T15:33:00Z');
+    await press(finalCardId, 'تأكيد الربط', 'demo-final');
     const updatedTask = cards.get(taskCardId).text;
     assert.match(updatedTask, /أبلغ بالإنجاز/u);
-    const afterReview = await command(4, '/pending مراجعة');
-    const afterOpen = await command(5, '/pending');
+    const afterReview = await command(7, '/pending مراجعة');
+    const afterOpen = await command(8, '/pending');
     assert.match(afterReview, /لا توجد ردود بانتظار تأكيد الربط/u);
     assert.match(afterOpen, /لا توجد تكليفات مفتوحة/u);
-    const beforeDeadlineCheck = messages.length;
-    await tick('2026-12-13T15:31:00Z');
-    assert.equal(messages.length, beforeDeadlineCheck, 'the completed task should not send a reminder');
+    const beforeFinalCheck = messages.length;
+    await tick('2026-12-13T15:34:00Z');
+    assert.equal(messages.length, beforeFinalCheck, 'the completed task should not repeat the reminder');
     assert.equal(workbooks.size, 2);
 
     const transcript = [
@@ -98,22 +118,32 @@ async function demo(output) {
       scheduledTask,
       '',
       'قبل التأكيد (17:00)',
-      'بطاقة الرد «تم الإرسال» بعد إعادة معالجة حدث التحويل نفسه:',
+      'بطاقة ردّ التسليم الجزئي بعد إعادة معالجة حدث التحويل نفسه:',
       pendingCard.text,
       'نتيجة /pending مراجعة:',
       beforeReview,
       'رسالة الملخّص اليومي:',
       digest,
       '',
-      'بعد التأكيد (17:05)',
-      'اختار المنسّق «تأكيد الربط». هذه بطاقة التكليف بعدها:',
+      'بعد تأكيد التسليم الجزئي (17:05)',
+      'أكّد المنسّق ربط الردّ الجزئي. بقي التكليف مفتوحًا وبقي موعده كما هو:',
+      partialTask,
+      'نتيجة /pending بعد الربط الجزئي:',
+      afterPartial,
+      'تذكير الموعد (17:30):',
+      reminder,
+      'التكليف بعد تحويل ردّ التسليم الكامل وقبل تأكيده (17:32):',
+      beforeFinal,
+      '',
+      'بعد تأكيد التسليم الكامل (17:33)',
+      'أكّد المنسّق ربط الردّ الكامل. هذه بطاقة التكليف بعدها:',
       updatedTask,
       'نتيجة /pending مراجعة:',
       afterReview,
       'نتيجة /pending:',
       afterOpen,
       '',
-      'فحص 17:31: لم يصدر تذكير للتكليف بعد تأكيد إنجازه.',
+      'فحص 17:34: لم يتكرّر التذكير بعد تأكيد إنجاز التكليف.',
       'ملفّا Excel المرفقان يمثّلان حالة الأرشيف والمتابعة بعد التأكيد.',
     ].join('\n') + '\n';
     mkdirSync(output); // Require a fresh directory; never overwrite existing sample files.
