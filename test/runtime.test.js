@@ -6,7 +6,7 @@ const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const ExcelJS = require('exceljs');
 const { openDb, markDirty } = require('../src/db');
-const { startDue, enterDueDate } = require('../src/dates');
+const { startDue, enterDueDate, parseDue } = require('../src/dates');
 const { run } = require('../src/runtime');
 const { recordScheduledCheck, recordScheduledResult } = require('../src/schedule-status');
 const { telegramApi } = require('../nodes/TrainerTracking.node');
@@ -203,6 +203,65 @@ test('Telegram throttling defers scheduled reminders and cards without delaying 
   assert.match(calls[2].text, /التكليف الأول/u);
   assert.match(calls[3].text, /التكليف الثاني/u);
   assert.match(calls[4].text, /بطاقة معلّقة/u);
+});
+
+test('both repeated Jerusalem times stay distinct on reopened cards and reminders', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'trainer-repeated-hour-'));
+  t.after(() => rmSync(dir, { recursive: true }));
+  const filename = join(dir, 'tracker.sqlite');
+  const draft = parseDue('اليوم الساعة ١:٣٠ صباحًا', '2025-10-26T09:30:00Z').draft;
+  const instants = ['2025-10-25T22:30:00.000Z', '2025-10-25T23:30:00.000Z'];
+  const labels = ['2025-10-26 01:30 (الأولى)', '2025-10-26 01:30 (الثانية)'];
+  const db = openDb(filename);
+  try {
+    db.exec("INSERT INTO trainers(id,name) VALUES('a','مدرّب تجريبي')");
+    for (const id of [1, 2]) {
+      db.prepare("INSERT INTO tasks(id,trainer_id,title,due_draft) VALUES(?,'a',?,?)")
+        .run(id, `تقرير تجريبي ${id}`, JSON.stringify(draft));
+      db.prepare(`INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,task_id,card_id,revision)
+        VALUES(?,?,?,'2025-10-25T09:00:00Z','a','request','recorded',?,?,3)`)
+        .run(id, `7:${id}`, `أرسل التقرير ${id}`, id, 100 + id);
+    }
+  } finally { db.close(); }
+  const opened = new Map(), sent = [];
+  const from = { id: 7 }, chat = { id: 7, type: 'private' };
+  const choices = ['dst0', 'dst1'];
+  let wall = Date.parse('2025-10-25T21:00:00Z');
+  const options = { filename, clock: () => wall, config: { chatId: 7, coordinatorId: 7 },
+    trainers: [{ id: 'a', name: 'مدرّب تجريبي' }], api: {
+      async answer() {}, async upload() {},
+      async card(id, card) { opened.set(id, card.text); return id; },
+      async send(text, replyTo) { sent.push({ text, replyTo }); },
+    },
+  };
+  for (const [index, value] of choices.entries()) {
+    const id = index + 1, cardId = 100 + id;
+    await run({ ...options, update: { callback_query: { id: `choice-${id}`, data: `${id}:3:due:${value}`, from,
+      message: { message_id: cardId, chat },
+    } } });
+  }
+  const persisted = openDb(filename);
+  try {
+    assert.deepEqual(persisted.prepare('SELECT due_at FROM tasks ORDER BY id').all().map(row => row.due_at), instants);
+    persisted.prepare('UPDATE tasks SET due_at=? WHERE id=2').run('2025-10-26T01:30:00+02:00');
+  } finally { persisted.close(); }
+  opened.clear();
+  for (const id of [1, 2]) {
+    await run({ ...options, update: { message: { message_id: id + 10, text: `/task ${id}`, from, chat } } });
+    assert.equal(opened.get(100 + id).split('\n').find(line => line.startsWith('الموعد: ')), `الموعد: ${labels[id - 1]}`);
+  }
+  sent.length = 0;
+  for (const [index, instant] of instants.entries()) {
+    wall = Date.parse(instant) - 1;
+    await run(options);
+    assert.equal(sent.length, index);
+    wall++;
+    await run(options);
+    await run(options);
+    assert.equal(sent.length, index + 1);
+    assert.equal(sent[index].replyTo, 101 + index);
+    assert.ok(sent[index].text.includes(`الموعد: ${labels[index]} بتوقيت القدس`));
+  }
 });
 
 test('a written deadline held during a directory failure stays unapplied after restart and repair', async t => {

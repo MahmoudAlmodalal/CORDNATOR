@@ -1,6 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { parseDue, duePrompt, clarifyDue, startDue, enterDueDate, enterDueTime, changeDueDay, readDueDraft } = require('../src/dates');
+const { parseDue, duePrompt, clarifyDue, startDue, enterDueDate, enterDueTime, changeDueDay, readDueDraft,
+  formatDeadline, formatSavedDeadline } = require('../src/dates');
 
 test('tomorrow is based on the original message’s Jerusalem calendar day', () => {
   // Sunday evening UTC, already Monday in Jerusalem.
@@ -500,6 +501,22 @@ test('DST gaps and overlapping hours present the valid alternatives', () => {
   assert.deepEqual(options.map(option => clarifyDue(overlap.draft, option.value).dueAt), [
     '2025-10-25T22:30:00.000Z', '2025-10-25T23:30:00.000Z',
   ]);
+});
+
+test('saved deadline labels distinguish a repeated hour but leave other date labels unchanged', () => {
+  const first = Date.parse('2025-10-25T22:30:00Z');
+  const second = Date.parse('2025-10-26T01:30:00.500+02:00');
+  assert.equal(formatDeadline(first), '2025-10-26 01:30');
+  assert.equal(formatDeadline(second), '2025-10-26 01:30');
+  assert.equal(formatSavedDeadline(first), '2025-10-26 01:30 (الأولى)');
+  assert.equal(formatSavedDeadline(second), '2025-10-26 01:30 (الثانية)');
+  const gap = parseDue('الساعة ٢:٣٠ صباحًا اليوم', '2025-03-28T07:00:00Z').draft;
+  for (const option of duePrompt(gap).options) {
+    const instant = Date.parse(clarifyDue(gap, option.value).dueAt);
+    assert.equal(formatSavedDeadline(instant), formatDeadline(instant));
+  }
+  const normal = Date.parse('2025-10-27T01:30:00+02:00');
+  assert.equal(formatSavedDeadline(normal), '2025-10-27 01:30');
 });
 
 test('saved clock-change options must represent the requested local time in the original order', () => {

@@ -1,5 +1,5 @@
 'use strict';
-const { formatDeadline } = require('./dates');
+const { formatSavedDeadline } = require('./dates');
 const { isRateLimit, telegramDefinitelyNotDelivered } = require('./provider-errors');
 const { dueRemindersSql, dueReminderCountSql, unreadableReminderReceiptCountSql,
   markUnconfirmedReminderSql, unconfirmedReminderCountSql } = require('./reminder-query');
@@ -34,7 +34,7 @@ async function sendReminders(db, now, send) {
       // Seconds of jitter are normal for the once-per-minute schedule.
       const headline = now.getTime() - dueAt >= 60_000 ? 'فات موعد' : 'حان موعد';
       const trainer = clip(task.trainer.replace(/\s+/gu, ' ').trim() || 'غير محدد', 250);
-      const deadline = `\nالموعد: ${formatDeadline(dueAt)} بتوقيت القدس`;
+      const deadline = `\nالموعد: ${formatSavedDeadline(dueAt)} بتوقيت القدس`;
       const header = `${headline} تكليف ${trainer} (#${task.id})${deadline}\n`;
       // Reserve the task number and deadline before truncating free-text fields.
       const message = header + clip(task.title, 4096 - header.length);

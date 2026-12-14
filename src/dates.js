@@ -6,6 +6,21 @@ const DAY = 86_400_000;
 const maxCalendarChoices = 6;
 
 const formatDeadline = timestamp => jerusalem.format(timestamp);
+const labelOccurrence = (time, index) => `${time} (${index === 0 ? 'الأولى' : 'الثانية'})`;
+
+function formatSavedDeadline(timestamp) {
+  const label = formatDeadline(timestamp);
+  const wall = /^(\d{4}-\d{2}-\d{2}) (\d{2}):(\d{2})$/u.exec(label);
+  if (!wall) return label;
+  const [, day, hour, minute] = wall;
+  const dates = instants(day, Number(hour), Number(minute));
+  if (dates.length !== 2) return label;
+  // Identify the choice from the saved instant, not from its source offset
+  // spelling. The displayed minute can have stored seconds or milliseconds.
+  const absoluteMinute = Math.floor(Number(timestamp) / 60_000) * 60_000;
+  const index = dates.findIndex(iso => Date.parse(iso) === absoluteMinute);
+  return index < 0 ? label : labelOccurrence(label, index);
+}
 
 function validCalendarDay(value) {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/u.test(value)) return false;
@@ -400,10 +415,10 @@ function parseDue(text, anchorIso) {
 function duePrompt(draft) {
   if (!draft) return { text: '', options: [] };
   if (draft.alternatives) {
-    const options = draft.alternatives.map((iso, i) => ({
-      label: jerusalem.format(new Date(iso)) + (draft.repeated ? (i ? ' (الثانية)' : ' (الأولى)') : ''),
-      value: 'dst' + i,
-    }));
+    const options = draft.alternatives.map((iso, i) => {
+      const label = formatDeadline(new Date(iso));
+      return { label: draft.repeated ? labelOccurrence(label, i) : label, value: 'dst' + i };
+    });
     return { text: 'تتغير الساعة في هذا اليوم. اختر التوقيت المقصود', options };
   }
   if (!draft.day) {
@@ -473,5 +488,5 @@ function changeDueDay(draft) {
   return { dueAt: null, draft: { ...fields, page: day, day: null } };
 }
 
-module.exports = { parseDue, duePrompt, clarifyDue, startDue, enterDueDate, enterDueTime, changeDueDay, formatDeadline, readDueDraft, shiftDay,
+module.exports = { parseDue, duePrompt, clarifyDue, startDue, enterDueDate, enterDueTime, changeDueDay, formatDeadline, formatSavedDeadline, readDueDraft, shiftDay,
   validCalendarDay, calendarMidnight };

@@ -1,7 +1,7 @@
 'use strict';
 const { trainerChoices, trainerLabel } = require('./trainers');
 const { candidates, requestAfterReply, confirmedLink } = require('./replies');
-const { duePrompt, formatDeadline, readDueDraft } = require('./dates');
+const { duePrompt, formatDeadline, formatSavedDeadline, readDueDraft } = require('./dates');
 const { inspectKpi } = require('./trainer-sheet-data');
 const { sqlCalendarInstant, sqlDeadline, instantMillis } = require('./sql-timestamps');
 const { readCorrectionDraft, correctionTrainerUnavailable } = require('./corrections');
@@ -70,7 +70,7 @@ function renderCard(db, m, view = {}) {
   }
   if (task) {
     lines.push(`التكليف #${task.id}: ${clipText(task.title, 300)}`, statuses[task.status],
-      'الموعد: ' + (Number.isFinite(deadline) ? formatDeadline(deadline)
+      'الموعد: ' + (Number.isFinite(deadline) ? formatSavedDeadline(deadline)
         : task.due_at ? 'تاريخ غير صالح؛ عدّل الموعد أو أزله.' : 'غير محدد'));
     if (type === 'reply' && (draft || m.review !== 'confirmed') && requestAfterReply(task, m)) {
       lines.push('تنبيه: هذا التكليف أُرسل بعد هذا الرد. تأكّد من الاختيار قبل الربط.');
