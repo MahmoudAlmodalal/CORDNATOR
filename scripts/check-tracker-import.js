@@ -2,8 +2,8 @@
 
 const assert = require('node:assert/strict');
 const { spawnSync } = require('node:child_process');
-const { randomBytes } = require('node:crypto');
-const { mkdtempSync, readFileSync, rmSync } = require('node:fs');
+const { randomBytes, randomUUID } = require('node:crypto');
+const { mkdtempSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 
@@ -66,6 +66,55 @@ function cli(...args) {
   return result.stdout;
 }
 
+const restoreProbeId = 'cordnatorRestore';
+
+function addRestoreProbe(dir) {
+  // This workflow cannot contact a provider even if the server loaded it.
+  // Publish a harmless fixture, not the credential-free tracker template.
+  const file = join(dir, 'restore-probe.json');
+  writeFileSync(file, JSON.stringify({
+    id: restoreProbeId,
+    name: 'Disposable restore probe',
+    active: false,
+    versionId: randomUUID(),
+    nodes: [{
+      id: randomUUID(), name: 'Manual Trigger', type: 'n8n-nodes-base.manualTrigger',
+      typeVersion: 1, parameters: {}, position: [0, 0],
+    }],
+    connections: {},
+    settings: {},
+  }));
+  assert.match(cli('import:workflow', `--input=${file}`, '--activeState=false'), /Successfully imported 1 workflow\./u);
+  cli('publish:workflow', `--id=${restoreProbeId}`);
+}
+
+function checkRestoredState(state) {
+  assert.ok(state === 'published' || state === 'inactive', 'choose a restore state to verify');
+  const dir = mkdtempSync(join(tmpdir(), 'tracker-restored-'));
+  try {
+    const output = join(dir, 'restored.json');
+    cli('export:workflow', '--all', `--output=${output}`);
+    const workflows = JSON.parse(readFileSync(output, 'utf8'));
+    assert.ok(Array.isArray(workflows) && workflows.length === 2, 'both synthetic workflows must survive restore');
+    const probe = workflows.find(workflow => workflow.id === restoreProbeId);
+    checkInactiveTracker(workflows.find(workflow => workflow.id !== restoreProbeId));
+    assert.deepEqual(probe?.nodes?.map(node => node.type), ['n8n-nodes-base.manualTrigger'],
+      'the restored fixture must contain only the manual trigger');
+    if (state === 'published') {
+      assert.equal(probe.active, true, 'missing positive control: the restored probe was not published');
+      assert.ok(typeof probe.activeVersionId === 'string' && probe.activeVersionId,
+        'missing positive control: the restored probe had no published version');
+      console.log('The archived n8n fixture restored with a published workflow.');
+    } else {
+      assert.equal(probe.active, false, 'the restored probe is still active after unpublishing');
+      assert.equal(probe.activeVersionId, null, 'the restored probe still has a published version');
+      console.log('The restored n8n workflows are inactive after offline unpublish.');
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
 async function smoke(input, publicOrigin) {
   checkInactiveTracker(JSON.parse(readFileSync(input, 'utf8')));
   // The workflow import command needs an owner/project. Create a throwaway
@@ -94,6 +143,7 @@ async function smoke(input, publicOrigin) {
     assert.ok(Array.isArray(workflows) && workflows.length === 1, 'expected one imported workflow in the disposable instance');
     checkInactiveTracker(workflows[0]);
     console.log('n8n imported and exported the inactive tracker workflow with both operations and no credentials.');
+    addRestoreProbe(dir);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -104,6 +154,10 @@ async function main() {
   if (mode === '--check-only') {
     checkInactiveTracker(JSON.parse(readFileSync(file, 'utf8')));
     console.log('Inactive tracker workflow passed the local preflight.');
+    return;
+  }
+  if (mode === '--check-disposable-restore') {
+    checkRestoredState(file);
     return;
   }
   assert.equal(mode, '--disposable', 'import probe is only for a disposable n8n container');
