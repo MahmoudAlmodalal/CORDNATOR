@@ -17,6 +17,9 @@ async function check(bundle, tooling) {
   const sends = [];
   const edits = [];
   const downloads = [];
+  const reminderAttempts = [];
+  let stateDir = dataDir;
+  let reminderOutcome = null;
   let trackingFailure = null;
   let rejectNextCard = false;
   const bindings = Object.fromEntries(Object.entries({
@@ -29,7 +32,7 @@ async function check(bundle, tooling) {
   try {
     const boot = (override = {}) => new Miniflare({
       host: '127.0.0.1', port: 0, cf: false, enableDevRegistry: false,
-      telemetry: { enabled: false }, resourcePersistencePath: dataDir,
+      telemetry: { enabled: false }, resourcePersistencePath: stateDir,
       workers: [{
         config: {
           name,
@@ -73,6 +76,13 @@ async function check(bundle, tooling) {
             return Response.json({ ok: false, error_code: 503 }, { status: 503 });
           }
           sends.push(message);
+          if (/^(?:فات موعد|حان موعد) تكليف /u.test(message.text)) {
+            reminderAttempts.push(message);
+            const outcome = reminderOutcome;
+            reminderOutcome = null;
+            if (outcome === 'rejected') return Response.json({ ok: false, error_code: 403 }, { status: 403 });
+            if (outcome === 'missing-receipt') return Response.json({ ok: true, result: { chat: { id: 7 } } });
+          }
           return Response.json({ ok: true, result: { message_id: 100 + sends.length, chat: { id: 7 } } });
         } } },
       }],
@@ -257,6 +267,50 @@ async function check(bundle, tooling) {
     console.log('The proposed-reply task filter showed only the matching open task without exposing reply text.');
     console.log('Unassigned forwarded requests stayed discoverable through intake and their card could be reopened.');
     console.log('Private diagnostics and saved cards remained available with an invalid trainer directory, without exporting.');
+
+    // Use fresh disposable storage so the export throttle above cannot
+    // affect this reminder. The Worker itself is the unchanged bundle.
+    stateDir = mkdtempSync(join(dataDir, 'reminder-probe-'));
+    await restart();
+    const datedRequest = {
+      ...forward, message_id: 101,
+      text: 'يرجى إرسال تقرير التذكير التجريبي بتاريخ 2020-01-15 الساعة ١٧ : ٣٠',
+      date: 1579089600,
+      forward_origin: { ...forward.forward_origin, date: 1579089600 },
+    };
+    await webhook(datedRequest);
+    const reminderCard = 100 + sends.length;
+    assert.match(sends.at(-1).text, /رسالة #101 · تكليف/u);
+    const tick = async expectedStatus => {
+      const response = await runtime.dispatchFetch('https://worker.invalid/tick', {
+        method: 'POST', headers: { Authorization: 'Bearer ' + token },
+      });
+      assert.equal(response.status, expectedStatus, (await response.text()).slice(0, 500));
+    };
+    const status = async message_id => {
+      await webhook({ message_id, text: '/sync' });
+      return sends.at(-1).text;
+    };
+    reminderOutcome = 'rejected';
+    await tick(500);
+    assert.doesNotMatch(await status(102), /محاولات تذكير بلا تأكيد وصول/u,
+      'workerd must clear the new marker on explicit rejection');
+    reminderOutcome = 'missing-receipt';
+    await tick(500);
+    assert.match(await status(103), /محاولات تذكير بلا تأكيد وصول: 1/u);
+    assert.equal(reminderAttempts.length, 2);
+    await restart();
+    assert.match(await status(104), /محاولات تذكير بلا تأكيد وصول: 1/u);
+    await webhook({ message_id: 105, text: '/pending محاولات التذكير' });
+    assert.match(sends.at(-1).text, /\/task 101 · أحمد · 2020-01-15 17:30/u);
+    assert.doesNotMatch(sends.at(-1).text, /تقرير التذكير التجريبي/u);
+    assert.equal(reminderAttempts.length, 2, 'viewing the restored report is not a delivery attempt');
+    await tick(200);
+    assert.doesNotMatch(await status(106), /محاولات تذكير بلا تأكيد وصول/u);
+    await tick(200);
+    assert.equal(reminderAttempts.length, 3, 'a confirmed retry is not repeated');
+    assert.ok(reminderAttempts.every(reminder => reminder.reply_parameters?.message_id === reminderCard));
+    console.log('Local workerd kept the uncertain reminder through restart and cleared it only after a confirmed retry.');
   } finally {
     try { await runtime?.dispose(); } finally { rmSync(dataDir, { recursive: true, force: true }); }
   }
