@@ -22,6 +22,7 @@ function readDueDraft(raw) {
       !Number.isInteger(draft.minute) || draft.minute < 0 || draft.minute > 59 ||
       (draft.beforeHour != null && typeof draft.beforeHour !== 'boolean') ||
       ![null, 'am', 'pm', '24h'].includes(draft.period)) return null;
+  if (draft.zoneReview != null && draft.zoneReview !== true) return null;
   if (draft.nightBoundary != null && (draft.nightBoundary !== true || draft.hour !== 12 ||
       draft.period !== null || draft.alternatives != null)) return null;
   if (draft.alternatives != null && (!Array.isArray(draft.alternatives) ||
@@ -267,6 +268,9 @@ function clockKey({ hour, beforeHour, minute, period, conflictingMinutes, nightB
   return JSON.stringify([wallHour, minute, !!qualifier, !!beforeHour, conflictingMinutes, !!nightBoundary]);
 }
 
+const statedZone = /(?<![\p{L}\p{M}\p{N}_])(?:بتوقيت|بالتوقيت|حسب\s+توقيت)\s+(Asia\/Jerusalem|[\p{L}\p{M}]+)/giu;
+const clockWithOffset = /(?<![\d:])\d{1,2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?[^\S\r\n]*(?:Z|[+−-]\d{2}:?\d{2})(?![\p{L}\p{M}\p{N}_])/iu;
+
 function parseDue(text, anchorIso) {
   const anchorTime = Date.parse(anchorIso);
   if (!Number.isFinite(anchorTime)) return { dueAt: null, draft: null };
@@ -285,6 +289,13 @@ function parseDue(text, anchorIso) {
   const dateDraft = { page, day, ...(alternatives.length > 1
     ? { calendarChoices: alternatives.slice(0, maxCalendarChoices) } : {}) };
   const clockMatch = findClock(normalized);
+  const otherZone = [...normalized.matchAll(statedZone)]
+    .some(([, name]) => !['القدس', 'asia/jerusalem'].includes(name.toLowerCase()));
+  if (clockWithOffset.test(normalized) || (otherZone && (clockMatch || dates.length))) {
+    // A non-local clock can cross midnight during conversion. Ask for both
+    // fields instead of applying the configured zone to the written date.
+    return finish({ page: anchor, day: null, hour: null, minute: 0, period: null, zoneReview: true });
+  }
   const clauseClocks = clauses.length > 1 ? clauses.flatMap(clause => {
     const match = findClock(clause);
     return match ? [readClock(clause, match)] : [];
@@ -331,7 +342,9 @@ function duePrompt(draft) {
     });
     options.push({ label: 'الأسبوع السابق', value: 'w' + shiftDay(draft.page, -7) },
       { label: 'الأسبوع التالي', value: 'w' + shiftDay(draft.page, 7) });
-    return { text: `في أي يوم يحين الموعد؟ اختر يومًا ${typedDate}`, options };
+    const text = draft.zoneReview ? `الموعد مكتوب بتوقيت آخر. اختر التاريخ والوقت بتوقيت القدس. ${typedDate}`
+      : `في أي يوم يحين الموعد؟ اختر يومًا ${typedDate}`;
+    return { text, options };
   }
   if (draft.nightBoundary) {
     const date = offset => shiftDay(draft.day, offset - (draft.beforeHour ? 1 : 0));

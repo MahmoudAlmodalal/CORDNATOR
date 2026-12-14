@@ -87,6 +87,26 @@ test('explicit Arabic dates and times resolve in the Jerusalem zone', () => {
   assert.equal(parseDue('بعد بكرا 09:00 صباحا', anchor).dueAt, '2025-03-29T06:00:00.000Z');
 });
 
+test('deadlines written in another timezone ask for a Jerusalem date and clock', () => {
+  const anchor = '2026-12-14T13:00:00Z';
+  for (const text of [
+    'أرسل التقرير بكرا الساعة ١٧ بتوقيت مكة',
+    'أرسل التقرير بكرا الساعة ١٧:٣٠+٠٣:٠٠',
+    'أرسل التقرير بتاريخ 2026-12-15T00:20Z',
+    'أرسل التقرير يوم ٢٠٢٦-١٢-١٥ ٠٥:٠٠−٠٤٠٠',
+  ]) {
+    const parsed = parseDue(text, anchor);
+    assert.equal(parsed.dueAt, null, text);
+    const draft = readDueDraft(JSON.stringify(parsed.draft));
+    assert.equal(draft?.day, null, text);
+    assert.equal(draft?.hour, null, text);
+    assert.match(duePrompt(draft).text, /اختر التاريخ والوقت بتوقيت القدس/u);
+    assert.equal(enterDueDate(draft, '٢٠٢٦-١٢-١٥ ١٦:٣٠').dueAt, '2026-12-15T14:30:00.000Z');
+  }
+  assert.equal(parseDue('أرسل التقرير بكرا الساعة ١٧ بتوقيت القدس', anchor).dueAt, '2026-12-15T15:00:00.000Z');
+  assert.equal(parseDue('أرسل تقريرًا عن اختلاف توقيت المدن', anchor).draft, null);
+});
+
 test('spaces around a clock colon preserve the minutes and still reject malformed times', () => {
   const anchor = '2025-01-06T10:00:00Z';
   const expected = '2025-01-07T15:30:00.000Z';
