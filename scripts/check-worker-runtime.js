@@ -16,12 +16,15 @@ async function check(bundle, tooling) {
   const token = 'synthetic-smoke-fixture';
   const sends = [];
   const edits = [];
+  const answers = [];
   const downloads = [];
   const reminderAttempts = [];
   let stateDir = dataDir;
   let reminderOutcome = null;
   let trackingFailure = null;
   let rejectNextCard = false;
+  let rejectNextAnswer = false;
+  let tapSequence = 0;
   const bindings = Object.fromEntries(Object.entries({
     TELEGRAM_BOT_TOKEN: 'synthetic',
     TELEGRAM_WEBHOOK_SECRET: token,
@@ -64,7 +67,14 @@ async function check(bundle, tooling) {
             } });
           }
           const message = await request.json();
-          if (url.pathname === '/botsynthetic/answerCallbackQuery') return Response.json({ ok: true, result: true });
+          if (url.pathname === '/botsynthetic/answerCallbackQuery') {
+            answers.push(message);
+            if (rejectNextAnswer) {
+              rejectNextAnswer = false;
+              return Response.json({ ok: false, error_code: 502 }, { status: 502 });
+            }
+            return Response.json({ ok: true, result: true });
+          }
           assert.equal(String(message.chat_id), '7');
           if (url.pathname === '/botsynthetic/editMessageText') {
             edits.push(message);
@@ -116,8 +126,9 @@ async function check(bundle, tooling) {
     };
     const coordinatorMessage = message => ({ message: { chat: { id: 7, type: 'private' }, from: { id: 7 }, ...message } });
     const webhook = (message, expected) => update(coordinatorMessage(message), expected);
-    const press = (message_id, data, expected) => update({ callback_query: { id: 'fixture-query', data, from: { id: 7 },
-      message: { message_id, chat: { id: 7, type: 'private' } } } }, expected);
+    const buttonTap = (message_id, data) => ({ callback_query: { id: `fixture-query-${++tapSequence}`, data, from: { id: 7 },
+      message: { message_id, chat: { id: 7, type: 'private' } } } });
+    const press = (message_id, data, expected) => update(buttonTap(message_id, data), expected);
     await webhook(forward);
     await webhook({ message_id: 2, text: '/pending ٢٠٢٧-٠١-١٥ #أحمد' });
     assert.equal(sends.length, 2);
@@ -240,12 +251,25 @@ async function check(bundle, tooling) {
     assert.equal(sends.at(-1).reply_parameters?.message_id, replyCardId);
     const apply = edits.at(-1).reply_markup.inline_keyboard.flat().find(button => button.text === 'تأكيد الربط والتعديل');
     assert.ok(apply);
-    await press(replyCardId, apply.callback_data, null);
+    const heldTap = buttonTap(replyCardId, apply.callback_data);
+    rejectNextAnswer = true;
+    await update(heldTap, null);
+    const heldNotice = answers.at(-1);
+    assert.equal(heldNotice.callback_query_id, heldTap.callback_query.id);
+    assert.match(heldNotice.text, /ما انحفظ اختيارك.*دليل المدرّبين.*\/sync/u);
     await webhook({ message_id: 25, text: '/pending تصحيح' });
     assert.match(sends.at(-1).text, /مسودّات التصحيح المعلّقة: 1[^]*رسالة #10/u);
     await webhook({ message_id: 18, text: '/export' }, null);
     assert.deepEqual(downloads, [...bothFiles, ...bothFiles, bothFiles[1]], 'the invalid directory blocks exports');
     await restart();
+    const beforeTapReplay = [edits.length, sends.length, downloads.length, answers.length];
+    await update(heldTap);
+    assert.deepEqual(answers.at(-1), heldNotice, 'a replay gets the notice, not the effect of pressing the button');
+    assert.deepEqual([edits.length, sends.length, downloads.length, answers.length],
+      [...beforeTapReplay.slice(0, 3), beforeTapReplay[3] + 1]);
+    await webhook({ message_id: 35, text: '/pending تصحيح' });
+    assert.match(sends.at(-1).text, /مسودّات التصحيح المعلّقة: 1[^]*رسالة #10/u);
+    console.log('Local workerd kept a held button from applying after a lost acknowledgement and directory repair.');
     const heldExport = { message_id: 30, text: '/export' };
     const downloadsBeforeHold = downloads.length;
     trackingFailure = 'rate-limit';
