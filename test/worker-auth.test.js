@@ -521,7 +521,7 @@ test('/export never checkpoints a missing or contradictory workbook receipt', as
 });
 
 for (const fileIndex of [1, 2]) {
-  test(`/export does not replay workbook ${fileIndex} after HTTP 408`, async t => {
+  for (const failure of ['http', 'local', 'receipt']) test(`/export does not replay workbook ${fileIndex} after a ${failure} timeout`, async t => {
     const { db, call } = workerTracker(t);
     const downloads = [], reports = [];
     fixtureFetch = async (address, options) => {
@@ -530,7 +530,13 @@ for (const fileIndex of [1, 2]) {
       if (url.pathname.endsWith('/sendDocument')) {
         const file = options.body.get('document');
         downloads.push(file.name);
-        if (downloads.length === fileIndex) return Response.json({ ok: false, error_code: 408 }, { status: 408 });
+        if (downloads.length === fileIndex) {
+          assert.ok(options.signal instanceof AbortSignal);
+          if (failure === 'http') return Response.json({ ok: false, error_code: 408 }, { status: 408 });
+          const timedOut = new DOMException('synthetic deadline', 'TimeoutError');
+          if (failure === 'local') throw timedOut;
+          return { ok: true, status: 200, async json() { throw timedOut; } };
+        }
         return documentReceipt(file, 100 + downloads.length);
       }
       assert.ok(url.pathname.endsWith('/sendMessage'));
@@ -540,7 +546,7 @@ for (const fileIndex of [1, 2]) {
     const command = (id, text = '/export') => call('/update', { message: {
       message_id: id, text, from: { id: 1 }, chat: { id: 1, type: 'private' },
     } });
-    await assert.rejects(command(14), /Telegram sendDocument: HTTP 408/u);
+    await assert.rejects(command(14), failure === 'http' ? /Telegram sendDocument: HTTP 408/u : /Telegram sendDocument: timed out/u);
     const replay = await command(14);
     assert.equal(downloads.length, fileIndex);
     assert.deepEqual(await replay.json(), { ok: true, exported: false, unconfirmed: true });

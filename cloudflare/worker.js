@@ -17,6 +17,13 @@ import { coordinatorConfig } from '../src/coordinator-config.js';
 const deletedCard = Symbol('deleted Telegram card');
 const protectedRoutes = new Set(['/webhook', '/tick', '/reset-db', '/setup-webhook']);
 
+class TelegramDocumentTimeoutError extends Error {
+  constructor() { super('Telegram sendDocument: timed out'); }
+}
+
+const documentTimedOut = (signal, error) => error?.name === 'TimeoutError'
+  || (signal.aborted && signal.reason?.name === 'TimeoutError');
+
 function webhookSecret(env) {
   const secret = env.TELEGRAM_WEBHOOK_SECRET;
   // Use the same format Telegram accepts when registering the webhook.
@@ -118,17 +125,23 @@ function telegramApi(token, chatId) {
       form.append('document', new Blob([buffer], {
         type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
       }), filename);
+      const signal = AbortSignal.timeout(30000);
       let res;
       try {
         res = await fetch(`${baseUrl}/sendDocument`, {
           method: 'POST',
           body: form,
-          signal: AbortSignal.timeout(30000),
+          signal,
         });
-      } catch {
+      } catch (error) {
+        if (documentTimedOut(signal, error)) throw new TelegramDocumentTimeoutError();
         throw new Error('Telegram sendDocument: connection failed');
       }
-      const data = await res.json().catch(() => null);
+      const data = await res.json().catch(error => {
+        // Keep explicit HTTP rejections actionable, even if the body times out.
+        if (res.ok && documentTimedOut(signal, error)) throw new TelegramDocumentTimeoutError();
+        return null;
+      });
       const status = telegramErrorStatus(res.status, data?.error_code);
       if (status != null || !res.ok || data?.ok !== true) {
         throw new ProviderRequestError('Telegram sendDocument', status, data?.parameters?.retry_after);
@@ -275,7 +288,9 @@ export class TrainerTrackerDO extends DurableObject {
       try { await tgApi.sendDocument(name, bytes); } catch (error) {
         // A timed-out upload may already have reached this chat. Preserve
         // the distinction from a definite rejection without claiming delivery.
-        if (error instanceof ProviderRequestError && error.status === 408) save.run(key, timeout);
+        if (error instanceof TelegramDocumentTimeoutError || (error instanceof ProviderRequestError && error.status === 408)) {
+          save.run(key, timeout);
+        }
         throw error;
       }
     };
