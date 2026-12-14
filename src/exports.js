@@ -1,5 +1,5 @@
 'use strict';
-const { archiveWorkbook, writeWorkbook, localTimestamp } = require('./archive-export');
+const { archiveSnapshot, writeWorkbook, localTimestamp } = require('./archive-export');
 const { transaction } = require('./db');
 const { ProviderRequestError, MissingUploadConfirmationError } = require('./provider-errors');
 const { readThrottle, nextThrottle } = require('./provider-throttle');
@@ -33,9 +33,15 @@ function trackingWorkbook(db) {
 }
 
 const archiveCheckpoint = 'export_archive_uploaded';
+const archiveSnapshotCheckpoint = 'export_archive_snapshot';
 const lastExportSuccess = 'export_last_success';
 const lastExportIssue = 'export_last_issue';
 const exportThrottle = 'export_throttle';
+
+function earlierGeneration(previous, current) {
+  const generation = /^[1-9][0-9]{0,18}$/u;
+  return generation.test(previous ?? '') && generation.test(current ?? '') && BigInt(previous) < BigInt(current);
+}
 
 function issueForSnapshot(raw, pending, file) {
   if (!raw || pending == null) return null;
@@ -73,7 +79,13 @@ async function exportPending(db, upload, clock = Date.now) {
   const throttle = readThrottle(select.get(exportThrottle)?.value);
   // The limit applies to the provider, even if newer local data arrives.
   if (throttle?.until > clock()) return;
-  const archiveUploaded = select.get(archiveCheckpoint)?.value === pending.value;
+  const archiveGeneration = select.get(archiveCheckpoint)?.value;
+  const archiveUploaded = archiveGeneration === pending.value;
+  const snapshot = archiveUploaded ? null : archiveSnapshot(db);
+  // A changed deadline can queue a newer tracking workbook while the earlier
+  // archive is already confirmed. Reuse only the exact received archive.
+  const reuseArchive = snapshot && earlierGeneration(archiveGeneration, pending.value) &&
+    select.get(archiveSnapshotCheckpoint)?.value === `${archiveGeneration}:${snapshot.hash}`;
   const save = db.prepare('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value');
   const remove = db.prepare('DELETE FROM settings WHERE key=?');
   async function uploadWorkbook(file, name, data) {
@@ -90,17 +102,27 @@ async function exportPending(db, upload, clock = Date.now) {
       throw error;
     }
   }
-  const [archive, tracking] = await Promise.all([archiveUploaded ? null : archiveWorkbook(db), trackingWorkbook(db)]);
-  if (archive) {
-    await uploadWorkbook('archive', 'أرشيف الرسائل.xlsx', archive);
-    // Persist success only for this snapshot; newer data needs both uploads.
-    save.run(archiveCheckpoint, pending.value);
+  const [archive, tracking] = await Promise.all([snapshot && !reuseArchive ? snapshot.workbook() : null, trackingWorkbook(db)]);
+  if (snapshot) {
+    if (archive) {
+      // Once a replacement begins, a lost response may leave the new file
+      // on OneDrive. The previous confirmation can no longer justify a skip.
+      transaction(db, () => {
+        remove.run(archiveCheckpoint);
+        remove.run(archiveSnapshotCheckpoint);
+      });
+      await uploadWorkbook('archive', 'أرشيف الرسائل.xlsx', archive);
+    }
+    transaction(db, () => {
+      save.run(archiveCheckpoint, pending.value);
+      save.run(archiveSnapshotCheckpoint, `${pending.value}:${snapshot.hash}`);
+    });
   }
   await uploadWorkbook('tracking', 'متابعة التكليفات.xlsx', tracking);
   transaction(db, () => {
     const clear = db.prepare('DELETE FROM settings WHERE key=? AND value=?');
     const completed = clear.run('export_pending', pending.value);
-    clear.run(archiveCheckpoint, pending.value);
+    if (clear.run(archiveCheckpoint, pending.value).changes) remove.run(archiveSnapshotCheckpoint);
     if (throttle) remove.run(exportThrottle);
     if (completed.changes) {
       remove.run(lastExportIssue);

@@ -263,14 +263,17 @@ test('/sync keeps the OneDrive issue tied to the failed snapshot and retries onl
   assert.equal(uploads.length, previous);
   wall++;
   await assert.rejects(tick(), /OneDrive upload: HTTP 429/u);
-  assert.deepEqual(uploads.slice(previous), ['أرشيف الرسائل.xlsx', 'متابعة التكليفات.xlsx']);
+  assert.deepEqual(uploads.slice(previous), ['متابعة التكليفات.xlsx'], 'the newer snapshot has the same confirmed archive');
+  const retry = await report(5);
+  assert.match(retry, /رُفع الأرشيف؛ ملف المتابعة بانتظار الرفع/u);
+  assert.match(retry, /ملف المتابعة: بلغ الرفع حدّ الطلبات.+HTTP 429/u);
   failure = 0;
   wall += 119_999;
   await tick();
-  assert.equal(uploads.length, previous + 2);
+  assert.equal(uploads.length, previous + 1);
   wall++;
   await tick();
-  assert.deepEqual(uploads.slice(previous + 2), ['متابعة التكليفات.xlsx']);
+  assert.deepEqual(uploads.slice(previous + 1), ['متابعة التكليفات.xlsx']);
 });
 
 test('/sync points to the OneDrive folder when the first file cannot be uploaded', async t => {

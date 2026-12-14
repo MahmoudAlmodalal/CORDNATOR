@@ -9,6 +9,8 @@ const { openDb, loadTrainers, markDirty } = require('../src/db');
 const { confirmReply } = require('../src/replies');
 const { stageCorrection, commitCorrection } = require('../src/corrections');
 const { exportPending, trackingWorkbook } = require('../src/exports');
+const { archiveSnapshot } = require('../src/archive-export');
+const { MissingUploadConfirmationError } = require('../src/provider-errors');
 const { run } = require('../src/runtime');
 
 const archive = 'أرشيف الرسائل.xlsx';
@@ -228,6 +230,74 @@ test('the same export resumes after restart without uploading the successful arc
   markDirty(db);
   await exportPending(db, upload);
   assert.deepEqual(attempts, [archive, tracking, tracking, archive, tracking]);
+});
+
+for (const reuse of [true, false]) {
+  test(`a changed deadline reuses a partial export archive only with its matching receipt (${reuse})`, async t => {
+    const dir = mkdtempSync(join(tmpdir(), 'trainer-export-deadline-retry-'));
+    const filename = join(dir, 'tracker.sqlite');
+    let db = openDb(filename);
+    t.after(() => { db.close(); rmSync(dir, { recursive: true, force: true }); });
+    loadTrainers(db, [{ id: 'a', name: 'أحمد' }]);
+    db.exec(`INSERT INTO messages(id,message_key,received_at,original_text,trainer_id,type,review,task_id)
+      VALUES(1,'fixture:1','2026-12-14T10:00:00Z','أرسل تقرير الحضور','a','request','recorded',1);
+      INSERT INTO tasks(id,trainer_id,title,due_at) VALUES(1,'a','تقرير الحضور','2026-12-15T14:00:00Z');`);
+    const attempts = [], remote = new Map();
+    let unavailable = true;
+    const upload = async (name, data) => {
+      attempts.push(name);
+      if (name === tracking && unavailable) throw Error('synthetic tracking failure');
+      remote.set(name, data);
+    };
+    markDirty(db);
+    await assert.rejects(exportPending(db, upload), /synthetic tracking failure/u);
+    assert.deepEqual(attempts, [archive, tracking]);
+    const firstArchive = remote.get(archive);
+    const fingerprint = archiveSnapshot(db).hash;
+    db.exec("UPDATE tasks SET due_at='2026-12-16T15:30:00Z' WHERE id=1");
+    markDirty(db);
+    if (!reuse) {
+      // The right fingerprint with the wrong generation is not a receipt.
+      db.prepare("INSERT OR REPLACE INTO settings(key,value) VALUES('export_archive_snapshot',?)").run(`9:${fingerprint}`);
+    }
+    db.close();
+    db = openDb(filename);
+    unavailable = false;
+    await exportPending(db, upload);
+    await exportPending(db, upload);
+    assert.deepEqual(attempts, reuse ? [archive, tracking, tracking] : [archive, tracking, archive, tracking]);
+    if (reuse) assert.equal(remote.get(archive), firstArchive);
+    const sheet = await rows(remote.get(tracking));
+    assert.equal(sheet[1][sheet[0].indexOf('الموعد (القدس)')], '2026-12-16 17:30:00');
+    assert.equal(db.prepare("SELECT value FROM settings WHERE key='export_archive_snapshot'").get(), undefined);
+  });
+}
+
+test('an unconfirmed archive replacement invalidates the previous archive receipt', async t => {
+  const db = openDb();
+  t.after(() => db.close());
+  const rename = name => loadTrainers(db, [{ id: 'a', name }]);
+  rename('الاسم الأصلي');
+  db.exec(`INSERT INTO messages(id,message_key,received_at,original_text,trainer_id)
+    VALUES (1,'fixture:1','2026-12-14T10:00:00Z','ملاحظة تجريبية','a')`);
+  markDirty(db);
+  await assert.rejects(exportPending(db, async name => {
+    if (name === tracking) throw Error('synthetic tracking failure');
+  }), /synthetic tracking failure/u);
+
+  rename('الاسم الجديد');
+  let currentArchive;
+  await assert.rejects(exportPending(db, async (name, data) => {
+    assert.equal(name, archive);
+    currentArchive = data; // The service received the replacement, but the confirmation was lost.
+    throw new MissingUploadConfirmationError();
+  }), MissingUploadConfirmationError);
+  assert.ok((await rows(currentArchive))[1].includes('الاسم الجديد'));
+  rename('الاسم الأصلي');
+  const retried = [];
+  await exportPending(db, async (name, data) => { retried.push(name); if (name === archive) currentArchive = data; });
+  assert.deepEqual(retried, [archive, tracking]);
+  assert.ok((await rows(currentArchive))[1].includes('الاسم الأصلي'));
 });
 
 for (const change of ['a new record', 'a trainer rename']) {
