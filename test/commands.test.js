@@ -1153,6 +1153,37 @@ test('/sync rejects year zero in Arabic or ASCII without dropping the month filt
   assert.deepEqual(parseSyncRequest({ message_id: 93, text: '/sync ٠٠٠١-٠١ id a' }), { month: '0001-01', localId: 'a' });
 });
 
+test('/sync distinguishes a damaged Telegram retry delay from an active or absent pause', async () => {
+  const { sendSyncReport } = require('../src/sync-report');
+  const db = openDb();
+  try {
+    const now = Date.parse('2026-01-15T12:00:00Z');
+    const key = 'scheduled_telegram_throttle';
+    const insert = db.prepare('INSERT OR REPLACE INTO settings(key,value) VALUES (?,?)');
+    const read = () => db.prepare('SELECT value FROM settings WHERE key=?').get(key)?.value;
+    let message_id = 0;
+    const expected = /تعذّر قراءة مهلة إعادة الإرسال المحفوظة في Telegram/u;
+    for (const runtime of ['n8n', 'Cloudflare']) {
+      for (const [value, kind] of [[null, 'absent'], ['', 'unreadable'], ['private invalid pause', 'unreadable'],
+        [JSON.stringify({ until: now + 120_000, attempts: 1 }), 'active'],
+        [JSON.stringify({ until: now - 1, attempts: 1 }), 'expired']]) {
+        if (value === null) db.prepare('DELETE FROM settings WHERE key=?').run(key);
+        else insert.run(key, value);
+        const reports = [];
+        await sendSyncReport(db, [], { chat: { id: 7 }, message_id: ++message_id }, { month: '' },
+          async text => reports.push(text), () => now, { runtime, oneDriveConfigured: false });
+        assert.equal(reports.length, 1);
+        if (kind === 'unreadable') assert.match(reports[0], expected);
+        else assert.doesNotMatch(reports[0], expected);
+        if (kind === 'active') assert.match(reports[0], /الإرسال التلقائي مؤجّل حتى نحو 2026-01-15 14:02/u);
+        else assert.doesNotMatch(reports[0], /الإرسال التلقائي مؤجّل حتى/u);
+        assert.doesNotMatch(reports[0], /private invalid pause|scheduled_telegram_throttle|"until"/u);
+        assert.equal(read(), value ?? undefined);
+      }
+    }
+  } finally { db.close(); }
+});
+
 test('/sync shows the overall invalid deadline count in either runtime without exposing the records', async () => {
   const { sendSyncReport } = require('../src/sync-report');
   const db = openDb();

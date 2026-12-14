@@ -4,7 +4,7 @@ const { formatDeadline, validCalendarMonth } = require('./dates');
 const { sheetTargets, sheetSyncStatus, sheetRetryAt, UnsupportedSubjectRoutingError, DuplicateSheetMappingError } = require('./trainer-sheets');
 const { exportStatus } = require('./exports');
 const { sendCommandReply } = require('./command-reply');
-const { telegramRetryAt } = require('./telegram-delivery');
+const { telegramRetryAt, telegramRetryDelayUnreadable } = require('./telegram-delivery');
 const { dueReminderCount, unreadableReminderReceiptCount, unconfirmedReminderCount } = require('./reminders');
 const { summaryDeliveryStatus, deadlineDecisionStatus, pendingCardCounts, unconfirmedCardCommand,
   reminderReceiptCommand, unconfirmedReminderCommand, invalidDeadlineCount, invalidDeadlineCommand } = require('./summary');
@@ -115,8 +115,9 @@ function telegramStatusText(db, asOf) {
   const unreadableReminders = unreadableReminderReceiptCount(db);
   const unconfirmedReminders = unconfirmedReminderCount(db);
   const retryAt = telegramRetryAt(db, asOf);
+  const unreadableRetry = telegramRetryDelayUnreadable(db);
   const summary = summaryDeliveryStatus(db, asOf);
-  if (!cards && !reminders && !unreadableReminders && !unconfirmedReminders && !retryAt && !summary) return '';
+  if (!cards && !reminders && !unreadableReminders && !unconfirmedReminders && !retryAt && !unreadableRetry && !summary) return '';
   const uncertain = unreadableReminders || unconfirmedReminders;
   const reminderLabel = uncertain ? 'تذكيرات مستحقة غير مؤكّدة الإرسال' : 'تذكيرات مستحقة لم تُرسل';
   const lines = ['Telegram (بتوقيت القدس)', `بطاقات بانتظار الإرسال: ${cards} · ${reminderLabel}: ${reminders}`];
@@ -133,6 +134,7 @@ function telegramStatusText(db, asOf) {
     ? 'لعرض قائمة التذكيرات المستحقة: /pending تذكيرات'
     : 'لعرض التذكيرات المستحقة غير المرسلة: /pending تذكيرات');
   if (retryAt) lines.push(`الإرسال التلقائي مؤجّل حتى نحو ${formatDeadline(Math.ceil(retryAt / 60_000) * 60_000)}.`);
+  if (unreadableRetry) lines.push('تعذّر قراءة مهلة إعادة الإرسال المحفوظة في Telegram؛ لا يمكن تأكيد وقت الاستئناف. راجع سجلّ التشغيل إذا استمر تعذّر الإرسال.');
   if (summary?.kind === 'unreadable') lines.push('تعذّر تأكيد إرسال ملخّص اليوم؛ استخدم /pending لعرض التكليفات المفتوحة.');
   else if (summary?.kind === 'future') lines.push(
     `تاريخ الملخّص المحفوظ (${summary.date}) لاحق لليوم؛ راجع ساعة التشغيل أو النسخة المستعادة. استخدم /pending لعرض التكليفات المفتوحة.`);
