@@ -49,7 +49,8 @@ function telegramApi(context, credential, chatId) {
       return deletedCard;
     }
     if (status === 400 && ignorable?.test(description)) return;
-    throw new ProviderRequestError(`Telegram ${method}`, status, response.body?.parameters?.retry_after);
+    const header = Object.entries(response.headers ?? {}).find(([key]) => key.toLowerCase() === 'retry-after')?.[1];
+    throw new ProviderRequestError(`Telegram ${method}`, status, response.body?.parameters?.retry_after ?? header);
   }
   return {
     async card(id, card, beforeReplacement = () => {}) {

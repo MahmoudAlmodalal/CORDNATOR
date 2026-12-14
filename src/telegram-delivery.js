@@ -20,7 +20,7 @@ function telegramDelivery(db, api, clock) {
   async function call(action) {
     try { return await action(); } catch (error) {
       if (isRateLimit(error)) {
-        const next = nextThrottle(previous, error.retryAfterSeconds, clock());
+        const next = nextThrottle(previous, error.retryAfterSeconds, clock(), error.retryAfterAt);
         // A button acknowledgement and its card edit may fail concurrently.
         // A later, shorter delay must not let background retries resume early.
         deferred = { ...next, until: Math.max(next.until, previous?.until ?? 0, deferred?.until ?? 0) };

@@ -633,7 +633,7 @@ test('Cloudflare sync distinguishes a partial Telegram Excel delivery from a new
   assert.equal(downloads.length, 4);
 });
 
-test('Worker defers Excel webhook retries until the saved Telegram delay expires', async t => {
+for (const headerOnly of [false, true]) test(`Worker defers Excel retries using a ${headerOnly ? 'dated Retry-After header' : 'Telegram body delay'}`, async t => {
   let wall = Date.parse('2026-12-13T12:00:00Z');
   t.mock.method(Date, 'now', () => wall);
   const { db, tracker } = workerTracker(t);
@@ -648,9 +648,9 @@ test('Worker defers Excel webhook retries until the saved Telegram delay expires
     assert.ok(url.pathname.endsWith('/sendDocument'));
     const file = options.body.get('document');
     downloads.push(file.name);
-    if (downloads.length === 4) return Response.json({
-      ok: false, error_code: 429, parameters: { retry_after: 90 },
-    }, { status: 429 });
+    if (downloads.length === 4) return Response.json(headerOnly ? { ok: false, error_code: 429 }
+      : { ok: false, error_code: 429, parameters: { retry_after: 90 } }, { status: 429,
+      headers: { 'Retry-After': headerOnly ? new Date(wall + 90_000).toUTCString() : '120' } });
     return documentReceipt(file, 100 + downloads.length);
   };
   const send = (message_id, text = '/export') => worker.fetch(request('/webhook',
