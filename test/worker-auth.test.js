@@ -287,6 +287,36 @@ for (const { failure, status, error } of [
   assert.doesNotMatch(attempts[1], /synthetic possibly delivered page/u);
 });
 
+test('Worker does not continue a relative task report across Jerusalem midnight', async t => {
+  const { db, call } = workerTracker(t);
+  let wall = Date.parse('2026-12-31T21:59:59.900Z');
+  t.mock.method(Date, 'now', () => wall);
+  db.exec("INSERT INTO trainers(id,name) VALUES ('a','أحمد')");
+  const insert = db.prepare(`INSERT INTO tasks(id,trainer_id,title,due_at) VALUES (?,'a',?,'2026-12-31T15:00:00Z')`);
+  for (const id of [1, 2]) insert.run(id, `تكليف ${id} ` + '📌'.repeat(2200));
+  const sent = [];
+  fixtureFetch = async (address, options) => {
+    const url = new URL(address);
+    assert.equal(url.hostname, 'api.telegram.org');
+    assert.match(url.pathname, /\/sendMessage$/u);
+    const { text } = JSON.parse(options.body);
+    sent.push(text);
+    if (sent.length === 1) wall += 200;
+    return Response.json({ ok: true, result: { message_id: 100 + sent.length, chat: { id: 1 } } });
+  };
+  const report = message_id => call('/update', { message: {
+    message_id, text: '/pending اليوم', from: { id: 1 }, chat: { id: 1, type: 'private' },
+  } });
+  await report(25);
+  await report(25);
+  assert.equal(sent.length, 2);
+  assert.match(sent[0], /تكليف 1 /u);
+  assert.ok(/أرسل الأمر من جديد/u.test(sent[1]), 'the second response is a freshness notice, not the old page');
+  assert.doesNotMatch(sent.join('\n'), /تكليف 2 /u);
+  await report(26);
+  assert.match(sent[2], /2027-01-01[\s\S]+لا توجد تكليفات تستحق اليوم/u);
+});
+
 test('Excel export is marked complete only after confirmed delivery to the coordinator', async t => {
   const { call } = workerTracker(t);
   const downloads = [];

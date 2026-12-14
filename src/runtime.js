@@ -26,7 +26,7 @@ async function execute({
   if (update !== undefined && !authorized(update, config)) return;
   const began = clock();
   const now = observedNow ?? new Date(began);
-  const summaryClock = observedNow == null ? clock : () => now.getTime() + (clock() - began);
+  const deliveryClock = observedNow == null ? clock : () => now.getTime() + (clock() - began);
   const db = openDb(filename);
   const scheduled = update === undefined;
   let started = null;
@@ -47,7 +47,7 @@ async function execute({
     }
     const pendingRequest = parsePendingRequest(message);
     if (pendingRequest) {
-      await sendOpenTasks(db, now, message, pendingRequest, reply);
+      await sendOpenTasks(db, now, message, pendingRequest, reply, deliveryClock);
       return;
     }
     if (cardLookupInput(message)) {
@@ -71,7 +71,7 @@ async function execute({
     if (update !== undefined) {
       await attempt('telegram', () => handleUpdate(db, update, config, telegram, now));
     } else if (telegram.ready()) {
-      await attempt('telegram', () => sendSummary(db, now, telegram.send, summaryClock));
+      await attempt('telegram', () => sendSummary(db, now, telegram.send, deliveryClock));
       if (telegram.ready()) await attempt('telegram', () => sendReminders(db, now, telegram.send));
     }
     if ((update === undefined || !errors.length) && telegram.ready()) {

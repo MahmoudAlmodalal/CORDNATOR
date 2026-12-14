@@ -325,7 +325,7 @@ export class TrainerTrackerDO extends DurableObject {
       }
       const pending = parsePendingRequest(message);
       if (pending) {
-        await sendOpenTasks(this.db, now, message, pending, reply);
+        await sendOpenTasks(this.db, now, message, pending, reply, clock);
         return { ok: true };
       }
       if (cardLookupInput(message)) {

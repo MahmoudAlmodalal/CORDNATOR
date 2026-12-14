@@ -990,6 +990,88 @@ test('/pending does not replay a monthly page without a receipt, but a new messa
   assert.doesNotMatch(attempts[3].text, /تكليف تجريبي/u);
 });
 
+test('/pending retires a relative snapshot at Jerusalem midnight but lets an explicit month resume', async t => {
+  const { options, filename } = fixture(t, db => {
+    db.exec("INSERT INTO trainers(id,name) VALUES ('a','أحمد')");
+    const insert = db.prepare('INSERT INTO tasks(id,trainer_id,title,due_at) VALUES (?,\'a\',?,?)');
+    for (const id of [1, 2, 3]) insert.run(id, `تكليف قبل منتصف الليل ${id} ` + '📌'.repeat(2200), '2026-12-31T11:00:00Z');
+    insert.run(4, 'تكليف يوم جديد', '2027-01-01T11:00:00Z');
+  });
+  let wall = Date.parse('2026-12-31T21:58:00Z');
+  const attempts = [];
+  let rejectContinuation = true;
+  const api = {
+    async send(text, id) {
+      attempts.push({ text, id });
+      if (rejectContinuation && text.includes('(متابعة)')) throw new ProviderRequestError('Telegram sendMessage', 429);
+    },
+    async upload() { assert.fail('pending reports must not upload'); },
+  };
+  const request = (text, message_id) => run({ ...options, now: undefined, clock: () => wall, api, update: {
+    message: { text, message_id, from: { id: 7 }, chat: { id: 7, type: 'private' } },
+  } });
+  const saved = id => {
+    const db = openDb(filename);
+    try { return JSON.parse(db.prepare('SELECT value FROM settings WHERE key=?').get('pending_report:7:' + id).value); }
+    finally { db.close(); }
+  };
+  await assert.rejects(request('/pending اليوم', 40), /HTTP 429/u);
+  await assert.rejects(request('/pending 2026-12', 50), /HTTP 429/u);
+  assert.equal(saved(40).renderedOn, '2026-12-31');
+  assert.equal(saved(50).renderedOn, undefined);
+  wall = Date.parse('2026-12-31T21:59:00Z');
+  await assert.rejects(request('/pending اليوم', 40), /HTTP 429/u);
+  assert.equal(attempts[4].text, attempts[1].text, 'a same-day retry resumes just the rejected page');
+
+  rejectContinuation = false;
+  wall = Date.parse('2026-12-31T22:03:00Z');
+  await request('/pending اليوم', 40);
+  await request('/pending اليوم', 40);
+  assert.equal(attempts.length, 6);
+  assert.equal(attempts[5].id, 40);
+  assert.match(attempts[5].text, /أرسل الأمر من جديد/u);
+  assert.doesNotMatch(attempts[5].text, /تكليف قبل منتصف الليل|تكليف يوم جديد/u);
+  assert.deepEqual(saved(40), {});
+  await request('/pending اليوم', 41);
+  assert.match(attempts[6].text, /2027-01-01[\s\S]+تكليف يوم جديد/u);
+  await request('/pending 2026-12', 50);
+  assert.deepEqual(attempts.slice(7).map(page => page.id), [50, 50]);
+  assert.equal(attempts[7].text, attempts[3].text, 'the explicit month kept its original snapshot');
+  assert.doesNotMatch(attempts[7].text, /تكليف يوم جديد/u);
+});
+
+test('/pending stops an in-progress relative report between pages when the real clock crosses midnight', async t => {
+  const { options, filename } = fixture(t, db => {
+    db.exec("INSERT INTO trainers(id,name) VALUES ('a','أحمد')");
+    const insert = db.prepare(`INSERT INTO tasks(id,trainer_id,title,due_at) VALUES (?,'a',?,'2027-01-01T11:00:00Z')`);
+    for (const id of [1, 2]) insert.run(id, `تكليف ${id} ` + '📌'.repeat(2200));
+    const setting = db.prepare("INSERT INTO settings(key,value) VALUES (?,?)");
+    setting.run('pending_report:7:51', JSON.stringify({ pages: ['Synthetic legacy page'], next: 0 }));
+    setting.run('pending_report:7:52', JSON.stringify({ unconfirmed: true, confirmed: 1, total: 2 }));
+  });
+  let wall = Date.parse('2026-12-31T21:59:59.900Z');
+  const sent = [];
+  const request = (text, message_id) => run({ ...options, now: undefined, clock: () => wall, api: {
+    async send(text) { sent.push(text); if (sent.length === 1) wall += 200; },
+  }, update: { message: { text, message_id, from: { id: 7 }, chat: { id: 7, type: 'private' } } } });
+  await request('/pending بكرا', 50);
+  await request('/pending بكرا', 50);
+  assert.equal(sent.length, 2);
+  assert.match(sent[0], /تكليف 1 /u);
+  assert.match(sent[1], /أرسل الأمر من جديد/u);
+  await request('/pending ٧ أيام', 51);
+  await request('/pending ٧ أيام', 51);
+  assert.match(sent[2], /أرسل الأمر من جديد/u);
+  assert.doesNotMatch(sent.join('\n'), /Synthetic legacy page|تكليف 2 /u);
+  await request('/pending ٧ أيام', 52);
+  assert.equal(sent.length, 3, 'an earlier uncertain delivery stays quiet');
+  const db = openDb(filename);
+  try {
+    for (const id of [50, 51]) assert.equal(db.prepare('SELECT value FROM settings WHERE key=?')
+      .get('pending_report:7:' + id).value, '{}');
+  } finally { db.close(); }
+});
+
 test('/pending asks for a fresh command when saved pages are unreadable', async t => {
   const invalid = ['{"secret":"synthetic', 'null', '[]', '{"unexpected":true}',
     '{"unconfirmed":true,"confirmed":2,"total":2}',

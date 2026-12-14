@@ -354,6 +354,8 @@ function reviewReport(db, view, after, trainer) {
   return lines.join('\n');
 }
 
+const relativeDayFilters = new Set(['today', 'tomorrow', 'next_week']);
+
 function reportDayRange(now, { filter, day, month }) {
   if (day) return { first: day, last: day };
   if (month) {
@@ -363,7 +365,7 @@ function reportDayRange(now, { filter, day, month }) {
     end.setUTCMonth(end.getUTCMonth() + 1, 0);
     return { first, last: end.toISOString().slice(0, 10) };
   }
-  if (!['today', 'tomorrow', 'next_week'].includes(filter)) return null;
+  if (!relativeDayFilters.has(filter)) return null;
   const today = formatDeadline(now).slice(0, 10);
   // Advance the calendar, not the clock by a multiple of 24 hours.
   const first = filter === 'tomorrow' ? shiftDay(today, 1) : today;
@@ -523,11 +525,13 @@ function pendingPages(db, now, { filter, alias, localId, after, day, month }) {
   });
 }
 
-async function sendOpenTasks(db, now, message, request, send) {
+async function sendOpenTasks(db, now, message, request, send, clock = () => now.getTime()) {
   const key = `pending_report:${message.chat.id}:${message.message_id}`;
+  const relative = relativeDayFilters.has(request.filter);
+  let renderedOn = null;
   const saved = db.prepare('SELECT value FROM settings WHERE key=?').get(key);
   const save = state => db.prepare('INSERT OR REPLACE INTO settings(key,value) VALUES (?,?)')
-    .run(key, JSON.stringify(state ?? {}));
+    .run(key, JSON.stringify(state?.pages && renderedOn ? { ...state, renderedOn } : (state ?? {})));
   let progress;
   if (saved) {
     try { progress = JSON.parse(saved.value); } catch { /* Handle as unreadable below. */ }
@@ -542,11 +546,27 @@ async function sendOpenTasks(db, now, message, request, send) {
       save(null);
       return;
     }
+    // Old snapshots did not record their render date. The original message
+    // timestamp does not tell us when its relative dates were evaluated.
+    if (relative && validCalendarDay(progress.renderedOn)) renderedOn = progress.renderedOn;
   } else {
+    if (relative) renderedOn = summarySchedule(now).date;
     progress = { pages: pendingPages(db, now, request), next: 0 };
     save(progress);
   }
-  await deliverPages(progress, send, save);
+  let expired = false;
+  const canSend = () => {
+    if (!relative || renderedOn === summarySchedule(clock()).date) return true;
+    expired = true;
+    return false;
+  };
+  await deliverPages(progress, send, save, canSend);
+  if (expired) {
+    // Retire old page bodies before sending any notice, so a lost notice
+    // acknowledgement cannot trigger another one for the same command.
+    save(null);
+    await send('القائمة المحفوظة لم تعد صالحة لهذا اليوم. أرسل الأمر من جديد لعرض التكليفات الحالية.');
+  }
 }
 
 module.exports = { sendSummary, dailySummaryProgress, summaryDeliveryStatus, deadlineDecisionStatus,
