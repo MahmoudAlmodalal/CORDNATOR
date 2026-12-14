@@ -46,3 +46,71 @@ jobs:
           test -s "$tmp/bundle/worker.js"
           env -i PATH="$PATH" HOME="$tmp/home" CI=1 WRANGLER_SEND_METRICS=false CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV=false \
             timeout 45s node scripts/check-worker-runtime.js "$tmp/bundle/worker.js" "$tmp/cli"
+
+  n8n-registration:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Check for n8n runtime changes
+        id: n8n_changes
+        env:
+          PREVIOUS_COMMIT: ${{ github.event.before }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          # If the prior push is outside the shallow checkout, run the check.
+          if [[ "$PREVIOUS_COMMIT" =~ ^[0-9a-f]{40}$ ]] &&
+              git cat-file -e "$PREVIOUS_COMMIT^{commit}" 2>/dev/null &&
+              git diff --quiet "$PREVIOUS_COMMIT" HEAD -- Dockerfile .dockerignore package.json package-lock.json \
+                src nodes scripts/check-tracker-registration.js .github/workflows/cordnator-dev-checks.yml; then
+            echo 'run=false' >> "$GITHUB_OUTPUT"
+          else
+            echo 'run=true' >> "$GITHUB_OUTPUT"
+          fi
+      - name: Build and verify n8n registration without provider access
+        if: steps.n8n_changes.outputs.run == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          image="cordnator-n8n-smoke:${GITHUB_SHA:0:12}"
+          container=
+          cleanup() {
+            if [[ -n "$container" ]]; then docker rm -fv "$container" >/dev/null || true; fi
+          }
+          trap cleanup EXIT
+          git archive HEAD Dockerfile .dockerignore package.json package-lock.json src nodes |
+            docker build --tag "$image" -
+
+          boot_and_check() {
+            local mode=$1
+            shift
+            container="$(docker run --detach --network none \
+              -e N8N_LISTEN_ADDRESS=127.0.0.1 -e N8N_DIAGNOSTICS_ENABLED=false \
+              -e N8N_VERSION_NOTIFICATIONS_ENABLED=false -e N8N_TEMPLATES_ENABLED=false \
+              "$@" "$image")"
+            local attempt
+            for attempt in {1..60}; do
+              if docker exec "$container" node -e '
+                fetch("http://127.0.0.1:5678/healthz/readiness", { signal: AbortSignal.timeout(2000) })
+                  .then(response => { if (!response.ok) process.exitCode = 1; }, () => { process.exitCode = 1; });
+              ' && docker exec -i "$container" node --input-type=commonjs - "$mode" < scripts/check-tracker-registration.js; then
+                cleanup
+                container=
+                return
+              fi
+              if [[ "$(docker inspect --format '{{.State.Running}}' "$container")" != true ]]; then break; fi
+              sleep 2
+            done
+            echo "n8n readiness or node inventory check failed ($mode)" >&2
+            docker logs --tail 40 "$container" || true
+            return 1
+          }
+
+          boot_and_check present
+          # App readiness alone must also pass with the custom extension disabled.
+          boot_and_check absent --tmpfs /tmp/cordnator-empty-extensions:ro,mode=0755 \
+            -e N8N_CUSTOM_EXTENSIONS=/tmp/cordnator-empty-extensions
