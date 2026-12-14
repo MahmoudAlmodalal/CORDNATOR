@@ -10,6 +10,39 @@ const { DatabaseSync } = require('node:sqlite');
 const { openDb } = require('../src/db');
 const { parseDue } = require('../src/dates');
 
+test('backup validation warns only for an unreadable stored Telegram retry delay', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'cordnator-backup-telegram-delay-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const filename = join(dir, 'private-retry.sqlite');
+  openDb(filename).close();
+  const check = () => {
+    const before = readFileSync(filename), files = readdirSync(dir);
+    const result = spawnSync(process.execPath, [resolve(__dirname, '../scripts/check-backup.js'), filename],
+      { cwd: dir, env: {}, encoding: 'utf8' });
+    assert.deepEqual(readFileSync(filename), before);
+    assert.deepEqual(readdirSync(dir), files);
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /passed its local integrity check/u);
+    assert.doesNotMatch(result.stdout + result.stderr, /private-retry|private malformed|scheduled_telegram_throttle|"until"/u);
+    return result.stderr;
+  };
+  const save = value => {
+    const db = openDb(filename);
+    try { db.prepare("INSERT OR REPLACE INTO settings(key,value) VALUES('scheduled_telegram_throttle',?)").run(value); }
+    finally { db.close(); }
+  };
+  const warning = /The saved Telegram retry delay could not be read/u;
+  assert.doesNotMatch(check(), warning);
+  for (const until of [1, Date.UTC(2099, 0, 1)]) {
+    save(JSON.stringify({ until, attempts: 1 }));
+    assert.doesNotMatch(check(), warning);
+  }
+  for (const value of ['', 'private malformed', '{"until":9000000000000000,"attempts":1}', '{"until":1000,"attempts":6}']) {
+    save(value);
+    assert.match(check(), warning);
+  }
+});
+
 test('the backup check reads a staged SQLite backup, including its journal, without modifying the input', t => {
   const dir = mkdtempSync(join(tmpdir(), 'trainer-backup-check-test-'));
   t.after(() => rmSync(dir, { recursive: true }));

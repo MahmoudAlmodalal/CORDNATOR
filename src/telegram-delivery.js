@@ -5,8 +5,12 @@ const { readThrottle, nextThrottle } = require('./provider-throttle');
 
 const key = 'scheduled_telegram_throttle';
 
-function telegramThrottle(db) {
-  return readThrottle(db.prepare('SELECT value FROM settings WHERE key=?').get(key)?.value);
+const savedTelegramThrottle = db => db.prepare('SELECT value FROM settings WHERE key=?').get(key)?.value;
+const telegramThrottle = db => readThrottle(savedTelegramThrottle(db));
+
+function telegramRetryDelayUnreadable(db) {
+  const saved = savedTelegramThrottle(db);
+  return saved != null && readThrottle(saved) == null;
 }
 
 function telegramRetryAt(db, asOf) {
@@ -45,4 +49,4 @@ function telegramDelivery(db, api, clock) {
   };
 }
 
-module.exports = { telegramDelivery, telegramRetryAt };
+module.exports = { telegramDelivery, telegramRetryAt, telegramRetryDelayUnreadable };

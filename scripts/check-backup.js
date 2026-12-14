@@ -10,6 +10,7 @@ const { readCorrectionDraft } = require('../src/corrections');
 const { readDueDraft } = require('../src/dates');
 const { confirmedLink, confirmedReplyOrder } = require('../src/replies');
 const { sqlDeadline } = require('../src/sql-timestamps');
+const { telegramRetryDelayUnreadable } = require('../src/telegram-delivery');
 const { unconfirmedReminderCountSql } = require('../src/reminder-query');
 const { dailySummaryProgress, pendingCardCounts, unconfirmedCardCommand, unconfirmedReminderCommand,
   invalidDeadlineCount, invalidDeadlineCommand } = require('../src/summary');
@@ -318,6 +319,9 @@ function checkBackup(args) {
       }
       warnAboutCardAttempts(db);
       warnAboutReminderAttempts(db);
+      if (telegramRetryDelayUnreadable(db)) {
+        console.warn('The saved Telegram retry delay could not be read. Verify the waiting period before resuming automatic Telegram delivery.');
+      }
       const { pendingWrites, unreadableStatuses } = sheetSyncBackupWarnings(db);
       if (pendingWrites) console.warn(`Google Sheets workbooks with unconfirmed writes: ${pendingWrites}.`);
       if (unreadableStatuses) console.warn(`Google Sheets workbooks with unreadable saved sync status: ${unreadableStatuses}.`);
