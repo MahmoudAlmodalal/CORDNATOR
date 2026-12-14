@@ -7,7 +7,7 @@ const { sendCommandReply } = require('./command-reply');
 const { telegramRetryAt } = require('./telegram-delivery');
 const { dueReminderCount, unreadableReminderReceiptCount, unconfirmedReminderCount } = require('./reminders');
 const { summaryDeliveryStatus, deadlineDecisionStatus, pendingCardCounts, unconfirmedCardCommand,
-  reminderReceiptCommand, unconfirmedReminderCommand } = require('./summary');
+  reminderReceiptCommand, unconfirmedReminderCommand, invalidDeadlineCount, invalidDeadlineCommand } = require('./summary');
 const { lastScheduledCheck, scheduledExecutionStart, scheduledResult } = require('./schedule-status');
 const { readDirectory } = require('./db');
 const { parseTrainerScope, trainersMatchingAlias } = require('./trainers');
@@ -203,12 +203,14 @@ function coordinatorQueueText(db) {
     (SELECT count(*) FROM messages m WHERE ${awaitingReview()}) AS review,
     (SELECT count(*) FROM messages m WHERE ${awaitingCorrection()}) AS correction`).get();
   const { actionable, unreadable, recoveryCards } = deadlineDecisionStatus(db);
-  if (!intake && !review && !correction && !actionable && !unreadable) return '';
+  const invalidDeadlines = invalidDeadlineCount(db);
+  if (!intake && !review && !correction && !actionable && !unreadable && !invalidDeadlines) return '';
   const lines = ['بانتظار قرار المنسّق'];
   if (intake) lines.push(`رسائل بانتظار الفرز: ${intake} · /pending فرز`);
   if (review) lines.push(`ردود بانتظار تأكيد الربط: ${review} · /pending مراجعة`);
   if (correction) lines.push(`مسودّات تصحيح معلّقة: ${correction} · /pending تصحيح`);
   if (actionable) lines.push(`مواعيد بانتظار الاختيار: ${actionable} · /pending توضيح الموعد`);
+  if (invalidDeadlines) lines.push(`مواعيد محفوظة غير صالحة لكلّ المدرّبين: ${invalidDeadlines} · ${invalidDeadlineCommand}`);
   if (unreadable) {
     lines.push(`مسودّات موعد غير قابلة للقراءة: ${unreadable} · ${recoveryCards.map(id => `/task ${id}`).join('، ')}`);
     lines.push('افتح البطاقة واختر «إعادة اختيار الموعد». يبقى الموعد المحفوظ كما هو حتى تختار موعدًا بديلًا.');

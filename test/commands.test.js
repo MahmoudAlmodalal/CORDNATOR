@@ -1138,6 +1138,43 @@ test('/pending مواعيد غير صالحة privately lists only corrupt saved
   assert.deepEqual(snapshot(), before);
 });
 
+test('/sync shows the overall invalid deadline count in either runtime without exposing the records', async () => {
+  const { sendSyncReport } = require('../src/sync-report');
+  const db = openDb();
+  try {
+    db.exec(`INSERT INTO trainers(id,name) VALUES ('a','أحمد'),('b','سارة');
+      INSERT INTO tasks(id,trainer_id,title,status,due_at) VALUES
+        (1,'a','private task one','waiting','2026-02-30T10:00:00Z'),
+        (2,'b','private task two','following','private bad date'),
+        (3,'a','private task three','waiting',NULL),
+        (4,'b','private task four','waiting',''),
+        (5,'b','private task five','waiting','2028-02-29T12:00:00Z'),
+        (6,'b','private task six','done','private corrupt closed date');`);
+    const read = () => db.prepare('SELECT * FROM tasks ORDER BY id').all();
+    const before = read();
+    let message_id = 0;
+    const report = async (runtime, scope) => {
+      const sent = [];
+      await sendSyncReport(db, [], { chat: { id: 7 }, message_id: ++message_id }, scope,
+        async text => sent.push(text), () => Date.parse('2026-01-15T12:00:00Z'), { runtime, oneDriveConfigured: false });
+      assert.equal(sent.length, 1);
+      return sent[0];
+    };
+    for (const runtime of ['n8n', 'Cloudflare']) {
+      for (const scope of [{ month: '' }, { month: '2026-01', localId: 'a' }]) {
+        const text = await report(runtime, scope);
+        assert.match(text, /مواعيد محفوظة غير صالحة لكلّ المدرّبين: 2 · \/pending مواعيد غير صالحة/u);
+        assert.doesNotMatch(text, /private|2026-02-30|مسودّات موعد غير قابلة للقراءة/u);
+      }
+    }
+    assert.deepEqual(read(), before);
+    db.exec('UPDATE tasks SET due_at=NULL WHERE id IN (1,2)');
+    for (const runtime of ['n8n', 'Cloudflare']) {
+      assert.doesNotMatch(await report(runtime, { month: '' }), /مواعيد محفوظة غير صالحة|\/pending مواعيد غير صالحة/u);
+    }
+  } finally { db.close(); }
+});
+
 test('/pending resumes the failed page as a reply without changing the daily summary', async t => {
   const { request, options } = fixture(t, db => {
     db.exec("INSERT INTO trainers(id,name) VALUES ('a','أحمد')");
