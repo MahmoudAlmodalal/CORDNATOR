@@ -26,10 +26,21 @@ function checkInactiveTracker(workflow) {
     const candidates = workflow.nodes.filter(node => node.type === type);
     assert.equal(candidates.length, 1, `expected one ${type}`);
     const [trigger] = candidates;
+    if (operation === 'update') {
+      const updates = trigger.parameters?.updates;
+      assert.ok(Array.isArray(updates) && updates.length === 2 &&
+        updates.includes('message') && updates.includes('callback_query'),
+      'the Telegram trigger must receive messages and button callbacks');
+    } else {
+      const intervals = trigger.parameters?.rule?.interval;
+      assert.ok(Array.isArray(intervals) && intervals.length === 1 &&
+        intervals[0]?.field === 'minutes' && intervals[0].minutesInterval === 1,
+      'the scheduled trigger must use one one-minute timer');
+    }
     const target = trackerNodes.find(node => node.parameters.operation === operation);
     const links = workflow.connections?.[trigger.name]?.main;
     const edge = links?.[0]?.[0];
-    assert.ok(links?.length === 1 && links[0]?.length === 1 &&
+    assert.ok(Array.isArray(links) && links.length === 1 && Array.isArray(links[0]) && links[0].length === 1 &&
       edge?.node === target.name && edge.type === 'main' && edge.index === 0, `incorrect trigger route for ${operation}`);
     expectedSources.push(trigger.name);
   }

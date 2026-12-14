@@ -91,3 +91,21 @@ test('local workflow preflight rejects a draft with swapped routes, pinned sampl
   assert.equal(zone.status, 1);
   assert.match(zone.stderr, /Jerusalem time/u);
 });
+
+test('workflow preflight preserves the one-minute timer and Telegram button callbacks', () => {
+  const { checkInactiveTracker } = require('../scripts/check-tracker-import');
+  const template = require('../workflows/trainer-tracking.json');
+  const change = (type, update) => {
+    const copy = structuredClone(template);
+    update(copy.nodes.find(node => node.type === `n8n-nodes-base.${type}`).parameters);
+    return copy;
+  };
+  const withoutButtons = change('telegramTrigger', params => { params.updates = ['message']; });
+  assert.throws(() => checkInactiveTracker(withoutButtons), /messages and button callbacks/u);
+  const reversed = change('telegramTrigger', params => params.updates.reverse());
+  assert.doesNotThrow(() => checkInactiveTracker(reversed));
+  const longDelay = change('scheduleTrigger', params => { params.rule.interval[0].minutesInterval = 5; });
+  assert.throws(() => checkInactiveTracker(longDelay), /one-minute timer/u);
+  const duplicateTimer = change('scheduleTrigger', params => params.rule.interval.push({ field: 'minutes', minutesInterval: 1 }));
+  assert.throws(() => checkInactiveTracker(duplicateTimer), /one-minute timer/u);
+});
