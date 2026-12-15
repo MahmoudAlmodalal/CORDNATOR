@@ -305,6 +305,12 @@ export class TrainerTrackerDO extends DurableObject {
           save.run(key, `${file}-timeout`);
         } else if (error instanceof TelegramDocumentUnconfirmedError) {
           save.run(key, `${file}-unconfirmed`);
+        } else if (file === 'archive' && (previous == null || previous === 'archive-rejected')
+            && error instanceof ProviderRequestError && error.status >= 400 && error.status < 500
+            && error.status !== 429) {
+          // Record the rejection for /sync without changing replay behavior
+          // or replacing any previously confirmed send for this request.
+          save.run(key, 'archive-rejected');
         }
         throw error;
       }

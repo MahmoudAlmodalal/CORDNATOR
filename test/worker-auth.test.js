@@ -714,6 +714,41 @@ test('Cloudflare sync distinguishes a partial Telegram Excel delivery from a new
   assert.equal(downloads.length, 4);
 });
 
+test('Cloudflare sync shows a newer archive rejection without resending or hiding confirmed receipts', async t => {
+  const { db, call } = workerTracker(t);
+  db.exec("INSERT INTO settings(key,value) VALUES ('export_pending','9')");
+  const archive = 'أرشيف الرسائل.xlsx', tracking = 'متابعة التكليفات.xlsx';
+  const downloads = [], reports = [];
+  fixtureFetch = async (address, options) => {
+    const url = new URL(address);
+    assert.equal(url.hostname, 'api.telegram.org');
+    if (url.pathname.endsWith('/sendDocument')) {
+      const file = options.body.get('document');
+      downloads.push(file.name);
+      if (downloads.length === 3) return Response.json({ ok: false, error_code: 403 }, { status: 403 });
+      return documentReceipt(file, 100 + downloads.length);
+    }
+    assert.ok(url.pathname.endsWith('/sendMessage'));
+    reports.push(JSON.parse(options.body).text);
+    return Response.json({ ok: true, result: { message_id: 200 + reports.length, chat: { id: 1 } } });
+  };
+  const command = (message_id, text = '/export') => call('/update', { message: {
+    message_id, text, from: { id: 1 }, chat: { id: 1, type: 'private' },
+  } });
+  await command(8);
+  await assert.rejects(command(9), /Telegram sendDocument: HTTP 403/u);
+  await command(10, '/sync');
+  assert.match(reports.at(-1), /آخر طلب Excel مسجّل في Telegram \(#9\): رفض Telegram إرسال ملف الأرشيف؛ لم تُجرَ محاولة إرسال ملف المتابعة/u);
+  assert.doesNotMatch(reports.at(-1), /#8|تأكّد إرسال الملفّين|HTTP 403/u);
+  assert.deepEqual(downloads, [archive, tracking, archive]);
+  assert.equal(db.prepare("SELECT value FROM settings WHERE key='telegram_export:1:8'").get().value, '1');
+  assert.deepEqual(await (await command(9)).json(), { ok: true, exported: true });
+  await command(11, '/sync');
+  assert.match(reports.at(-1), /\(#9\): تأكّد إرسال الملفّين/u);
+  assert.deepEqual(downloads, [archive, tracking, archive, archive, tracking]);
+  assert.equal(db.prepare("SELECT value FROM settings WHERE key='export_pending'").get().value, '9');
+});
+
 for (const bodyDelay of [90, undefined, 'invalid']) test(`Worker defers Excel retries using a valid hint (body: ${bodyDelay})`, async t => {
   let wall = Date.parse('2026-12-13T12:00:00Z');
   t.mock.method(Date, 'now', () => wall);

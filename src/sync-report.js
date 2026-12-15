@@ -163,7 +163,7 @@ function telegramExcelText(db, chatId) {
   if (!Number.isSafeInteger(chatId) || chatId <= 0) return '';
   const prefix = `telegram_export:${chatId}:`;
   // Request IDs order the commands, not the order in which retries arrive.
-  // These are existing receipt checkpoints, not a queue of all requests.
+  // These are recorded delivery outcomes, not a queue of all requests.
   const latest = db.prepare(`SELECT command_id, value FROM (
     SELECT substr(key, ?) AS command_id, value FROM settings WHERE key GLOB ?
   ) WHERE command_id NOT GLOB '*[^0-9]*' AND CAST(command_id AS INTEGER) <= 9007199254740991
@@ -171,6 +171,9 @@ function telegramExcelText(db, chatId) {
   if (!latest) return '';
   const label = `آخر طلب Excel مسجّل في Telegram (#${latest.command_id}): `;
   if (latest.value === '1') return label + 'تأكّد إرسال الملفّين.';
+  if (latest.value === 'archive-rejected') {
+    return label + 'رفض Telegram إرسال ملف الأرشيف؛ لم تُجرَ محاولة إرسال ملف المتابعة.';
+  }
   if (['archive-timeout', 'tracking-timeout', 'archive-unconfirmed', 'tracking-unconfirmed'].includes(latest.value)) {
     const part = latest.value.startsWith('archive-') ? 'تعذّر تأكيد وصول ملف الأرشيف'
       : 'تأكّد إرسال الأرشيف؛ تعذّر تأكيد وصول ملف المتابعة';
