@@ -11,7 +11,7 @@ const legacyDeadlineIndexes = ['unsent_reminders_calendar', 'reminder_receipts_b
   'reminder_receipts_by_trainer', 'open_tasks_by_deadline'];
 const probeBadDate = '0000-02-29T12:00:00Z';
 
-function seedLegacyDeadlines(disposableDir) {
+function findDisposableTracker(disposableDir, taskIds) {
   // Only inspect the fresh scratch storage for this probe, with workerd stopped.
   const candidates = readdirSync(disposableDir, { recursive: true, withFileTypes: true })
     .filter(entry => entry.isFile() && entry.name.endsWith('.sqlite')).map(entry => join(entry.parentPath, entry.name));
@@ -19,11 +19,16 @@ function seedLegacyDeadlines(disposableDir) {
     const db = new DatabaseSync(filename, { readOnly: true });
     try {
       return db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='tasks'").get()
-        && db.prepare('SELECT id FROM tasks ORDER BY id').all().map(row => row.id).join(',') === '501,502';
+        && db.prepare('SELECT id FROM tasks ORDER BY id').all().map(row => row.id).join(',') === taskIds.join(',');
     } finally { db.close(); }
   });
-  assert.equal(matches.length, 1, 'expected one disposable tracker store with both probe tasks');
-  const db = new DatabaseSync(matches[0]);
+  assert.equal(matches.length, 1, 'expected one disposable tracker store with the probe tasks');
+  return matches[0];
+}
+
+function seedLegacyDeadlines(disposableDir) {
+  const filename = findDisposableTracker(disposableDir, [501, 502]);
+  const db = new DatabaseSync(filename);
   const due = sqlCalendarInstant('due_at'), last = sqlCalendarInstant('last_reminder_for');
   const open = "status IN ('waiting', 'following')";
   const unsent = `${open} AND ${last} IS NOT ${due}`;
@@ -39,7 +44,7 @@ function seedLegacyDeadlines(disposableDir) {
       UPDATE tasks SET due_at='${probeBadDate}' WHERE id=501;
       COMMIT;`);
   } finally { db.close(); }
-  return matches[0];
+  return filename;
 }
 
 async function check(bundle, tooling) {
@@ -499,6 +504,61 @@ async function check(bundle, tooling) {
     await tick(200);
     assert.deepEqual([reminderAttempts.length, downloads.length], afterAccessRestart);
     console.log('Local workerd retained the access-card preview and confirmed hint after restart without reopening the task.');
+
+    stateDir = mkdtempSync(join(dataDir, 'pending-outcome-upgrade-probe-'));
+    await restart();
+    await webhook({ ...accessRequest, message_id: 901 });
+    await forwardReply(902, 'رفعت التقرير', 60);
+    await press(100 + sends.length, confirmationButton(sends.at(-1)));
+    await forwardReply(903, 'رفعت التقرير بس الرابط خربان', 120);
+    await forwardReply(904, 'تمت إعادة إرسال التقرير', 180);
+    await runtime.dispose();
+    runtime = undefined;
+    const replyStore = findDisposableTracker(stateDir, [901]);
+    const savedTask = db => db.prepare('SELECT status,due_at,last_reply_id,last_reminder_for FROM tasks WHERE id=901').get();
+    const savedReplies = db => db.prepare(`SELECT id,review,outcome,task_id,candidate_id,card_id,revision FROM messages
+      WHERE id BETWEEN 902 AND 904 ORDER BY id`).all();
+    const seed = new DatabaseSync(replyStore);
+    let originalTask, originalReplies;
+    try {
+      originalTask = savedTask(seed);
+      originalReplies = savedReplies(seed);
+      assert.equal(originalTask.status, 'done');
+      assert.deepEqual(originalReplies.map(row => row.outcome), ['done', 'followup', 'done']);
+      seed.exec(`BEGIN;
+        DELETE FROM settings WHERE key='pending_reply_outcome_v1';
+        UPDATE messages SET outcome='done' WHERE id=903 AND review='pending';
+        UPDATE messages SET outcome='followup' WHERE id=904 AND review='pending';
+        COMMIT;`);
+    } finally { seed.close(); }
+
+    runtime = boot();
+    const beforeUpgradeReview = [edits.length, reminderAttempts.length, downloads.length];
+    const filter = async (message_id, type, included, excluded) => {
+      await webhook({ message_id, text: '/pending مراجعة ' + type });
+      const result = sends.at(-1);
+      assert.equal(result.reply_parameters?.message_id, message_id);
+      assert.deepEqual([...result.text.matchAll(/رسالة #(\d+)/gu)].map(match => Number(match[1])), [included]);
+      assert.ok(!result.text.includes('رسالة #' + excluded));
+      assert.doesNotMatch(result.text, /الرابط خربان|إعادة إرسال التقرير/u);
+    };
+    await filter(905, 'متابعة', 903, 904);
+    await filter(906, 'تسليم', 904, 903);
+    await restart();
+    await filter(907, 'تسليم', 904, 903);
+    await webhook({ message_id: 908, text: '/pending' });
+    assert.match(sends.at(-1).text, /لا توجد تكليفات مفتوحة/u);
+    await tick(200);
+    assert.deepEqual([edits.length, reminderAttempts.length, downloads.length], beforeUpgradeReview);
+    await runtime.dispose();
+    runtime = undefined;
+    const upgraded = new DatabaseSync(replyStore, { readOnly: true });
+    try {
+      assert.equal(upgraded.prepare("SELECT value FROM settings WHERE key='pending_reply_outcome_v1'").get().value, '1');
+      assert.deepEqual(savedReplies(upgraded), originalReplies);
+      assert.deepEqual(savedTask(upgraded), originalTask);
+    } finally { upgraded.close(); }
+    console.log('Local workerd migrated pending outcomes across restart without changing saved cards, links or reminders.');
   } finally {
     try { await runtime?.dispose(); } finally { rmSync(dataDir, { recursive: true, force: true }); }
   }
