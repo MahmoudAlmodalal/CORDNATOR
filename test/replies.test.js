@@ -1688,3 +1688,42 @@ test('permission repairs to a named link do not complete a future resend', t => 
   assert.equal(candidates(db, 'a')[0].status, 'done');
   assert.equal(dueReminderCount(db, when), 0);
 });
+
+test('a named link working again is not itself a resend', t => {
+  const { db, incoming } = fixture(t);
+  const { reportsDeliveryAccessFailure } = require('../src/replies');
+  const { dueReminderCount } = require('../src/reminders');
+  const when = new Date('2026-05-10T09:00:00.000Z');
+  db.exec("UPDATE tasks SET due_at='2026-05-10T08:59:00.000Z' WHERE id=1");
+  const fixed = 'رابط التقرير اللي بعثته صار شغّال';
+  const tomorrow = 'رابط التقرير اللي بعثته صار شغال، وبعدين أعدت إرسال التقرير بكرا';
+  for (const text of [
+    fixed,
+    tomorrow,
+    'رابط التقرير صار شغال',
+    'ملف الفيديو اللي رفعته صار يفتح وبعدين أعدت إرسال الفيديو بكرا',
+    'رابط تقرير الحضور عاد يعمل، وبعدين أرسلت كلمة السر',
+    'رابط التقرير صار شغال، وبعدين رفعت جزء من التقرير',
+  ]) {
+    assert.equal(classify(text), 'reply', text);
+    assert.equal(replyOutcome(text), 'followup', text);
+    assert.equal(reportsDeliveryAccessFailure(text), false, text);
+  }
+  const past = 'رابط التقرير صار شغال، وبعدها أعدت إرسال التقرير';
+  assert.equal(classify(past), 'reply');
+  assert.equal(replyOutcome(past), 'done');
+  assert.equal(classify('رابط التقرير القديم صار شغال'), 'unknown');
+  assert.equal(classify('يرجى فتح رابط التقرير'), 'request');
+  assert.equal(prepareReply(db, incoming(2, fixed)).outcome, 'followup');
+  assert.equal(candidates(db, 'a')[0].status, 'waiting');
+  confirmReply(db, 2, 1);
+  assert.equal(prepareReply(db, incoming(3, tomorrow)).outcome, 'followup');
+  confirmReply(db, 3, 1);
+  assert.equal(candidates(db, 'a')[0].status, 'following');
+  assert.equal(dueReminderCount(db, when), 1);
+  assert.equal(prepareReply(db, incoming(4, past)).outcome, 'done');
+  assert.equal(dueReminderCount(db, when), 1);
+  confirmReply(db, 4, 1);
+  assert.equal(candidates(db, 'a')[0].status, 'done');
+  assert.equal(dueReminderCount(db, when), 0);
+});
