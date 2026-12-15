@@ -102,10 +102,14 @@ async function exportPending(db, upload, clock = Date.now) {
   // The limit applies to the provider, even if newer local data arrives.
   if (throttle?.until > clock()) return;
   const archiveGeneration = select.get(archiveCheckpoint)?.value;
-  const snapshot = archiveSnapshot(db);
   // Even the same generation can need a fresh archive after the column layout
   // changes. Legacy receipts without a fingerprint cannot prove a match.
-  const reuseArchive = snapshot.hash === savedArchiveReceipt(select, archiveGeneration, pending.value).hash;
+  const { hash: savedHash } = savedArchiveReceipt(select, archiveGeneration, pending.value);
+  const reuseArchive = savedHash != null && archiveFingerprint(db) === savedHash;
+  // Keep a captured snapshot only for uploads. A replacement uses the hash
+  // of its own captured rows, not the preliminary comparison.
+  const snapshot = reuseArchive ? null : archiveSnapshot(db);
+  const archiveHash = snapshot?.hash ?? savedHash;
   const save = db.prepare('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value');
   const remove = db.prepare('DELETE FROM settings WHERE key=?');
   async function uploadWorkbook(file, name, data) {
@@ -122,7 +126,7 @@ async function exportPending(db, upload, clock = Date.now) {
       throw error;
     }
   }
-  const [archive, tracking] = await Promise.all([reuseArchive ? null : snapshot.workbook(), trackingWorkbook(db)]);
+  const [archive, tracking] = await Promise.all([snapshot?.workbook(), trackingWorkbook(db)]);
   if (archive) {
     // Once a replacement begins, a lost response may leave the new file
     // on OneDrive. The previous confirmation can no longer justify a skip.
@@ -135,7 +139,7 @@ async function exportPending(db, upload, clock = Date.now) {
   if (archive || archiveGeneration !== pending.value) {
     transaction(db, () => {
       save.run(archiveCheckpoint, pending.value);
-      save.run(archiveSnapshotCheckpoint, `${pending.value}:${snapshot.hash}`);
+      save.run(archiveSnapshotCheckpoint, `${pending.value}:${archiveHash}`);
     });
   }
   await uploadWorkbook('tracking', 'متابعة التكليفات.xlsx', tracking);
