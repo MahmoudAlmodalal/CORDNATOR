@@ -513,7 +513,8 @@ test('confirmed partial deliveries leave the task open and its reminder active',
   const task = () => db.prepare('SELECT status,due_at FROM tasks WHERE id=1').get();
   const due = task().due_at;
   assert.equal(due, '2026-12-15T14:00:00.000Z');
-  const partial = ['رفعت جزءًا من التقرير', 'تم إرسال التقرير جزئيًا',
+  const partial = ['رفعت جزءًا من التقرير', 'تم إرسال التقرير جزئيًا', 'رفعت نصف التقرير',
+    'أرسلت النصف الأول من التقرير',
     'أرسلت نسخة غير مكتملة من التقرير', 'بعثت فقط جزء من التقرير',
     'رفعت النصف الأول من التقرير، والباقي بكرا', 'رفعت أول صفحتين من التقرير والباقي بعد الاجتماع',
     'رفعت مسودة التقرير، والنسخة النهائية بكرا',

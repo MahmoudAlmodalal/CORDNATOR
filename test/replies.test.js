@@ -247,6 +247,25 @@ test('a repeated deliverable name ties the unfinished remainder or final version
   }
 });
 
+test('a standalone formal half-delivery reports progress, not full delivery', () => {
+  for (const text of [
+    'رفعت نصف التقرير.',
+    'أرسلت نصف تقرير الحضور',
+    'أرسلت النصف الأول من التقرير',
+    'سلّمت النصف الأول من العرض فقط',
+  ]) {
+    assert.equal(classify(text), 'reply', text);
+    assert.equal(replyOutcome(text), 'followup', text);
+  }
+  for (const text of [
+    'رفعت نص التقرير كامل',
+    'أرسلت التقرير بعد نصف ساعة',
+    'أرسلت التقرير كامل',
+    'رفعت نصف التقرير، وباقي التقرير رفعته قبل الاجتماع',
+    'رفعت النصف الأول من التقرير والباقي رفعته من قبل',
+  ]) assert.equal(replyOutcome(text), 'done', text);
+});
+
 test('colloquial and formal half deliveries keep only the same unfinished report open', () => {
   for (const text of [
     'رفعت نص التقرير، والباقي بكرا',
