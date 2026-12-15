@@ -52,7 +52,8 @@ const protectedScoreRecheckMs = 60 * 60_000;
 const statusPrefix = 'google_sheets_status:';
 const statusKey = spreadsheetId => `${statusPrefix}${spreadsheetId}`;
 const throttleKey = 'google_sheets_throttle';
-const fileThrottleKey = spreadsheetId => `google_sheets_file_throttle:${spreadsheetId}`;
+const fileThrottlePrefix = 'google_sheets_file_throttle:';
+const fileThrottleKey = spreadsheetId => `${fileThrottlePrefix}${spreadsheetId}`;
 function safeProtectedScores(value) {
   const cells = new Map();
   if (Array.isArray(value)) for (const entry of value.slice(0, 36)) {
@@ -93,16 +94,22 @@ function readSheetStatus(value, asOf) {
 function sheetSyncBackupWarnings(db, asOf = Date.now()) {
   let pendingWrites = 0;
   let unreadableStatuses = 0;
-  const rows = db.prepare('SELECT key, value FROM settings WHERE key GLOB ? OR key GLOB ?')
-    .iterate(`${progressPrefix}?*`, `${statusPrefix}?*`);
+  let unreadableGlobalRetry = false;
+  let unreadableFileRetries = 0;
+  const rows = db.prepare('SELECT key, value FROM settings WHERE key = ? OR key GLOB ? OR key GLOB ? OR key GLOB ?')
+    .iterate(throttleKey, `${fileThrottlePrefix}?*`, `${progressPrefix}?*`, `${statusPrefix}?*`);
   for (const { key, value } of rows) {
-    if (key.startsWith(progressPrefix)) {
+    if (key === throttleKey) {
+      unreadableGlobalRetry = !readThrottle(value);
+    } else if (key.startsWith(fileThrottlePrefix)) {
+      if (!readThrottle(value)) unreadableFileRetries++;
+    } else if (key.startsWith(progressPrefix)) {
       if (value === writePending) pendingWrites++;
     } else if (readSheetStatus(value, asOf).issue?.code === 'status_unreadable') {
       unreadableStatuses++;
     }
   }
-  return { pendingWrites, unreadableStatuses };
+  return { pendingWrites, unreadableStatuses, unreadableGlobalRetry, unreadableFileRetries };
 }
 
 function sheetRetryStatus(db, asOf, spreadsheetId = null) {

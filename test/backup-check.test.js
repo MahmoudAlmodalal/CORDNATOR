@@ -136,7 +136,7 @@ test('backup check warns about Sheets reconciliation without rejecting a usable 
     set.run('google_sheets_status:synthetic-blocked-template', '{"issue":{"code":"plan_tab_missing"}}');
     set.run('google_sheets_status:synthetic-confirmed', '{"lastSuccess":"2024-02-29T12:00:00.000Z"}');
     set.run('google_sheets:synthetic-confirmed', 'b'.repeat(64));
-    set.run('google_sheets_file_throttle:synthetic-ignored', 'pending');
+    set.run('google_sheets_file_throttle:synthetic-expired', '{"until":1,"attempts":1}');
     set.run('example_integration:synthetic-ignored', 'pending');
   } finally { db.close(); }
   const before = readFileSync(file);
@@ -812,4 +812,45 @@ test('backup validation catches inconsistent excluded replies without modifying 
     edit(good);
   }
   assert.equal(check().status, 0);
+});
+
+test('backup check separates malformed global and per-workbook Sheets retry delays', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'cordnator-backup-sheets-delay-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = join(dir, 'private-sheets-delay.sqlite');
+  const write = entries => {
+    const db = openDb(file);
+    try {
+      const set = db.prepare('INSERT OR REPLACE INTO settings(key,value) VALUES (?,?)');
+      for (const entry of entries) set.run(...entry);
+    } finally { db.close(); }
+  };
+  const global = 'google_sheets_throttle', filePrefix = 'google_sheets_file_throttle:';
+  const valid = until => JSON.stringify({ until, attempts: 1 });
+  const check = () => {
+    const before = readFileSync(file), files = readdirSync(dir);
+    const result = spawnSync(process.execPath, [resolve(__dirname, '../scripts/check-backup.js'), file],
+      { cwd: dir, env: {}, encoding: 'utf8' });
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /passed its local integrity check/u);
+    assert.doesNotMatch(result.stdout + result.stderr, /private-|google_sheets|attempts/u);
+    assert.deepEqual(readFileSync(file), before);
+    assert.deepEqual(readdirSync(dir), files);
+    return result.stderr;
+  };
+  const globalWarning = /The saved global Google Sheets retry delay could not be read/u;
+  const countWarning = /Saved Google Sheets workbook retry delays that could not be read: (\d+)\./u;
+  write([[filePrefix, 'private-orphan-prefix'], [filePrefix + 'private-valid', valid(Date.UTC(2099, 0, 1))],
+    [filePrefix + 'private-expired', valid(1)], ['ignored:' + filePrefix, 'private-unrelated']]);
+  assert.doesNotMatch(check(), /Google Sheets/u);
+  write([[global, '']]);
+  const blockedGlobal = check();
+  assert.match(blockedGlobal, globalWarning);
+  assert.doesNotMatch(blockedGlobal, countWarning);
+  write([[global, valid(Date.UTC(2099, 0, 1))], [filePrefix + 'private-broken', 'private-bad-value'],
+    [filePrefix + 'private-bounds', '{"until":1000,"attempts":6}']]);
+  const blockedFiles = check();
+  assert.doesNotMatch(blockedFiles, globalWarning);
+  assert.equal(blockedFiles.match(countWarning)?.[1], '2');
+  assert.match(blockedFiles, /Verify the waiting period before resuming scheduled Google Sheets sync/u);
 });
