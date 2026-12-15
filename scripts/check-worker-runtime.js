@@ -526,7 +526,7 @@ async function check(bundle, tooling) {
     await webhook({ ...accessRequest, message_id: 901 });
     await forwardReply(902, 'رفعت التقرير', 60);
     await press(100 + sends.length, confirmationButton(sends.at(-1)));
-    await forwardReply(903, 'رفعت التقرير بس الرابط خربان', 120);
+    await forwardReply(903, 'رفعت التقرير، بس الرابط بيفتحش', 120);
     await forwardReply(904, 'تمت إعادة إرسال التقرير', 180);
     await runtime.dispose();
     runtime = undefined;
@@ -543,6 +543,7 @@ async function check(bundle, tooling) {
       assert.deepEqual(originalReplies.map(row => row.outcome), ['done', 'followup', 'done']);
       seed.exec(`BEGIN;
         DELETE FROM settings WHERE key='${pendingOutcomeMigrationKey}';
+        INSERT OR IGNORE INTO settings(key,value) VALUES('pending_reply_outcome_v2','1');
         UPDATE messages SET outcome='done' WHERE id=903 AND review='pending';
         UPDATE messages SET outcome='followup' WHERE id=904 AND review='pending';
         COMMIT;`);
@@ -556,7 +557,7 @@ async function check(bundle, tooling) {
       assert.equal(result.reply_parameters?.message_id, message_id);
       assert.deepEqual([...result.text.matchAll(/رسالة #(\d+)/gu)].map(match => Number(match[1])), [included]);
       assert.ok(!result.text.includes('رسالة #' + excluded));
-      assert.doesNotMatch(result.text, /الرابط خربان|إعادة إرسال التقرير/u);
+      assert.doesNotMatch(result.text, /الرابط بيفتحش|إعادة إرسال التقرير/u);
     };
     await filter(905, 'متابعة', 903, 904);
     await filter(906, 'تسليم', 904, 903);
@@ -570,7 +571,9 @@ async function check(bundle, tooling) {
     runtime = undefined;
     const upgraded = new DatabaseSync(replyStore, { readOnly: true });
     try {
-      assert.equal(upgraded.prepare("SELECT value FROM settings WHERE key=?").get(pendingOutcomeMigrationKey).value, '1');
+      const marker = upgraded.prepare('SELECT value FROM settings WHERE key=?');
+      assert.equal(marker.get(pendingOutcomeMigrationKey).value, '1');
+      assert.equal(marker.get('pending_reply_outcome_v2').value, '1');
       assert.deepEqual(savedReplies(upgraded), originalReplies);
       assert.deepEqual(savedTask(upgraded), originalTask);
     } finally { upgraded.close(); }

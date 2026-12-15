@@ -2113,10 +2113,13 @@ test('/pending saves only the unsent suffix and keeps full receipt counts across
   assert.deepEqual(state(71), {});
 });
 
-test('upgrading a v1 tracker corrects only unconfirmed access-repair proposals', async t => {
+for (const [priorVersion, accessReport, draftReport] of [
+  [1, 'الرابط اللي بعثته صار شغال', 'رجّعت صلاحية الرابط اللي بعثته'],
+  [2, 'رفعت التقرير، بس الرابط بيفتحش', 'الرابط اللي بعثته بيفتحش'],
+]) test(`upgrading a v${priorVersion} tracker corrects only unconfirmed access proposals`, async t => {
   const { filename, request } = fixture(t, db => db.exec(`
-    DELETE FROM settings WHERE key='pending_reply_outcome_v2';
-    INSERT OR IGNORE INTO settings(key,value) VALUES('pending_reply_outcome_v1','1');
+    DELETE FROM settings WHERE key='pending_reply_outcome_v3';
+    INSERT OR IGNORE INTO settings(key,value) VALUES('pending_reply_outcome_v${priorVersion}','1');
     INSERT INTO trainers(id,name) VALUES('a','أحمد');
     INSERT INTO tasks(id,trainer_id,title,status,due_at,last_reply_id)
       VALUES(1,'a','تقرير تجريبي','waiting','2026-01-15T10:00:00Z',NULL),
@@ -2125,10 +2128,10 @@ test('upgrading a v1 tracker corrects only unconfirmed access-repair proposals',
       VALUES(99,'sample-v1:99','ارفع التقرير','2026-01-15T07:00:00Z','a','request','recorded',99);
     INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,outcome,candidate_id,task_id,draft,revision)
       VALUES
-      (2,'sample-v1:2','الرابط اللي بعثته صار شغال','2026-01-15T08:00:00Z','a','reply','pending','done',1,NULL,NULL,5),
+      (2,'sample-v1:2','${accessReport}','2026-01-15T08:00:00Z','a','reply','pending','done',1,NULL,NULL,5),
       (3,'sample-v1:3','رفعت التقرير والرابط شغال','2026-01-15T09:00:00Z','a','reply','pending','done',1,NULL,NULL,6),
-      (4,'sample-v1:4','الرابط اللي بعثته صار شغال','2026-01-15T09:00:00Z','a','reply','confirmed','done',NULL,99,NULL,7),
-      (5,'sample-v1:5','رجّعت صلاحية الرابط اللي بعثته','2026-01-15T09:00:00Z','a','reply','pending','done',1,NULL,'{}',8),
+      (4,'sample-v1:4','${accessReport}','2026-01-15T09:00:00Z','a','reply','confirmed','done',NULL,99,NULL,7),
+      (5,'sample-v1:5','${draftReport}','2026-01-15T09:00:00Z','a','reply','pending','done',1,NULL,'{}',8),
       (6,'sample-v1:6','الملف اللي أرسلته صار يفتح','2026-01-15T09:00:00Z','a','unknown','pending',NULL,NULL,NULL,NULL,9),
       (7,'sample-v1:7','الرابط اللي بعثته صار شغال','2026-01-15T09:00:00Z','a','reply','excluded',NULL,NULL,NULL,NULL,10);
   `));
@@ -2143,7 +2146,7 @@ test('upgrading a v1 tracker corrects only unconfirmed access-repair proposals',
   assert.match(sent[0], /رسالة #2[^\n]+اقتراح: متابعة/u);
   assert.doesNotMatch(sent[1], /رسالة #2/u);
   assert.match(sent[1], /رسالة #3[^\n]+اقتراح: تسليم/u);
-  assert.ok(sent.every(text => !text.includes('صار شغال')));
+  assert.ok(sent.every(text => !text.includes(accessReport)));
   const db = openDb(filename);
   try {
     const rows = db.prepare('SELECT type,review,outcome,candidate_id,task_id,revision FROM messages WHERE id<99 ORDER BY id').all();
@@ -2155,7 +2158,7 @@ test('upgrading a v1 tracker corrects only unconfirmed access-repair proposals',
       ['unknown', 'pending', null, null, null, 9],
       ['reply', 'excluded', null, null, null, 10],
     ]);
-    assert.equal(db.prepare("SELECT value FROM settings WHERE key='pending_reply_outcome_v2'").get().value, '1');
+    assert.equal(db.prepare("SELECT value FROM settings WHERE key='pending_reply_outcome_v3'").get().value, '1');
     assert.equal(db.prepare("SELECT value FROM settings WHERE key='export_pending'").get(), undefined);
     assert.equal(db.prepare("SELECT status FROM tasks WHERE id=1").get().status, 'waiting');
   } finally { db.close(); }
