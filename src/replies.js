@@ -4,7 +4,7 @@ const { sqlCalendarInstant, sqlDeadline } = require('./sql-timestamps');
 const { validCalendarDay } = require('./dates');
 const { analysisText, startsWithQuestion, completionReport, findReportedDelivery, startsWithConditionalCompletion,
   startsWithUncertainCompletion, startsWithPlannedDelivery, startsWithInProgressDelivery,
-  startsWithNegatedDelivery, passiveDeliveryHasFutureTiming, attachmentAccessIssue, startsWithAccessFailure } = require('./arabic-message');
+  startsWithNegatedDelivery, passiveDeliveryHasFutureTiming, attachmentAccessIssue, isAttachmentAccessFollowup } = require('./arabic-message');
 
 function confirmedReplyOrder(alias) {
   const received = sqlCalendarInstant(`${alias}.received_at`);
@@ -197,7 +197,7 @@ function replyOutcome(text) {
       || startsWithQuestion(words) || startsWithConditionalCompletion(words)
       || startsWithUncertainCompletion(words) || startsWithPlannedDelivery(words)
       || startsWithInProgressDelivery(words) || startsWithNegatedDelivery(words)
-      || passiveDeliveryHasFutureTiming(words) || startsWithAccessFailure(words) || /[؟?]/u.test(words)) return 'followup';
+      || passiveDeliveryHasFutureTiming(words) || isAttachmentAccessFollowup(words) || /[؟?]/u.test(words)) return 'followup';
   const completion = findReportedDelivery(words);
   if (!completion) return 'followup';
   // Check the delivery clause, not a later comment about another file.

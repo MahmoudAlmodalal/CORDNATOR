@@ -947,3 +947,27 @@ test('a standalone broken-link report stays a follow-up even if it mentions send
   assert.equal(replyOutcome('رفعت التقرير، والرابط الثاني خربان'), 'done');
   assert.equal(replyOutcome('أعدت إرسال التقرير والرابط متاح للمستلمين'), 'done');
 });
+
+test('a standalone change to file access is not a new confirmed delivery', t => {
+  const { db, incoming } = fixture(t);
+  const due = '2026-12-15T14:00:00.000Z';
+  db.prepare('UPDATE tasks SET due_at=? WHERE id=1').run(due);
+  for (const [i, text] of ['عدّلت صلاحية الرابط', 'فعّلت صلاحية الوصول للرابط',
+    'فتحت صلاحية الملف للمستلمين', 'وعدّلت صلاحية الرابط اللي بعثته',
+    'تم تعديل صلاحية الدخول إلى الرابط'].entries()) {
+    assert.equal(classify(text), 'reply', text);
+    assert.equal(replyOutcome(text), 'followup', text);
+    prepareReply(db, incoming(i + 2, text));
+    confirmReply(db, i + 2, 1);
+    const task = candidates(db, 'a')[0];
+    assert.equal(task.status, 'following');
+    assert.equal(task.due_at, due);
+  }
+  assert.equal(classify('يرجى تعديل صلاحية الرابط'), 'request');
+  assert.equal(classify('عدّل صلاحية الرابط'), 'unknown');
+  assert.equal(classify('عدلت صلاحية الحساب'), 'unknown');
+  assert.equal(replyOutcome('أعدت إرسال التقرير والرابط متاح للمستلمين'), 'done');
+  prepareReply(db, incoming(7, 'أعدت إرسال التقرير والرابط متاح للمستلمين'));
+  confirmReply(db, 7, 1);
+  assert.equal(candidates(db, 'a')[0].status, 'done');
+});

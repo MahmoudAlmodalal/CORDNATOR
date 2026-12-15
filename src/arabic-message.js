@@ -41,7 +41,10 @@ const negativeDeliveryLead = new RegExp(String.raw`^(?:(?:تمام|حاضر)(?:\
 const startsWithNegatedDelivery = normalized => negativeDeliveryLead.test(normalized);
 const attachmentAccessIssue = String.raw`(?:خربان|معطل|تالف|مقفول|منتهي(?:\s+الصلاحية)?|(?:بده|يحتاج|يتطلب)\s+(?:صلاحية(?:\s+(?:دخول|وصول))?|[اإ]ذن\s+الوصول))`;
 const standaloneAccessReport = new RegExp(String.raw`^${leadingConjunction}(?:الرابط|الملف)(?:\s+(?:اللي|الذي)\s+(?:بعثته|[اأإ]رسلته|رفعته))?\s*(?:[,،]\s*|\s+)${attachmentAccessIssue}(?=$|[.!،,؛;؟?])`, 'u');
-const startsWithAccessFailure = normalized => standaloneAccessReport.test(normalized);
+const standalonePermissionUpdate = new RegExp(String.raw`^${leadingConjunction}(?:عدلت|فعلت|فتحت|تم\s+تعديل)\s+صلاحي[ةه](?:\s+(?:الوصول|الدخول))?\s+(?:(?:[اإ]لى\s+)?ال|لل)(?:رابط|ملف)(?:\s+(?:(?:اللي|الذي)\s+(?:بعثته|[اأإ]رسلته|رفعته)|للمستلمين))?[.!؟?]*$`, 'u');
+// A report about access (even a repair) is not a new delivery.
+const isAttachmentAccessFollowup = normalized =>
+  standaloneAccessReport.test(normalized) || standalonePermissionUpdate.test(normalized);
 // Skip the subject, auxiliary and emphasis in phrases such as «لو كنت فعلاً قد بعثت».
 // The completion still has to start immediately after this conditional lead.
 const conditionalLead = new RegExp(String.raw`^(?:(?:تمام|حاضر)(?:\s*[،,:]\s*|\s+))?${leadingConjunction}(?:[اإ]ذا|لو|في حال)\s+(?:(?:[أإا]نا|[أإا]نت|[أإا]حنا)\s+)?(?:(?:كنت|كان|كانت|كنا)\s+)?(?:(?:قد(?:\s+فعلا)?|فعلا(?:\s+قد)?)\s+)?`, 'u');
@@ -79,4 +82,4 @@ const startsWithUncertainCompletion = normalized => completionAfterLead(normaliz
 module.exports = { analysisText, politeRequest, startsWithQuestion, completionReport, findReportedDelivery,
   startsWithConditionalCompletion, startsWithUncertainCompletion, startsWithPlannedDelivery,
   startsWithInProgressDelivery, startsWithDeliveryReply, startsWithNegatedDelivery, passiveDeliveryHasFutureTiming,
-  attachmentAccessIssue, startsWithAccessFailure };
+  attachmentAccessIssue, isAttachmentAccessFollowup };
