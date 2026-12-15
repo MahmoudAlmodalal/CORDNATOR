@@ -150,9 +150,10 @@ function hasUntimedRemainder(delivery) {
 const namedAccessSubject = 'التقرير|العرض|الفيديو';
 const attachedToArtifact = String.raw`(?:(?:رابط|ملف)\s+|(?:الرابط|الملف)\s+الخاص\s+ب)`;
 const namedAttachment = String.raw`${attachedToArtifact}(${namedAccessSubject})`;
-// Repeating a recognized full report title can bind a failure to that file,
-// but a title variant is not enough to disregard a negative statement.
-const faultSubject = String.raw`${namedAccessSubject}|${namedReportTitle}`;
+// Exact report titles and video ordinals can bind a failure to the repeated
+// object; they do not prove that a differently worded object is unrelated.
+const ordinalVideo = String.raw`الفيديو\s+(?:الاول|الثاني)`;
+const faultSubject = String.raw`${namedAccessSubject}|${namedReportTitle}|${ordinalVideo}`;
 const accessTarget = String.raw`الرابط|الملف|${attachedToArtifact}(?:${faultSubject})`;
 const accessClause = deliveryClause(accessTarget);
 const joinedPassiveAccess = new RegExp(String.raw`^[وف]\s*(?:${accessTarget})${deliverableEnd}`, 'u');

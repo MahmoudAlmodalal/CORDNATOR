@@ -1391,3 +1391,36 @@ test('an explicit permission prompt is an access failure, not a completed delive
   assert.equal(candidates(db, 'a')[0].status, 'done');
   assert.equal(dueReminderCount(db, when), 0);
 });
+
+test('a repeated video ordinal identifies the same adjacent access fault', t => {
+  const { db, incoming } = fixture(t);
+  const { reportsDeliveryAccessFailure } = require('../src/replies');
+  const sample = 'رفعت الفيديو الثاني، بس رابط الفيديو الثاني تالف';
+  for (const text of [
+    sample,
+    'رفعت الفيديو الأول، بس رابط الفيديو الأول بيطلب صلاحية',
+    'بعثت الفيديو الثاني وملف الفيديو الثاني تالف عند المستلمين',
+    'تم رفع الفيديو الأول، لكن الرابط الخاص بالفيديو الأول لا يعمل',
+  ]) {
+    assert.equal(classify(text), 'reply', text);
+    assert.equal(replyOutcome(text), 'followup', text);
+    assert.equal(reportsDeliveryAccessFailure(text), true, text);
+  }
+  for (const [text, outcome] of [
+    ['رفعت الفيديو الأول، بس رابط الفيديو الثاني تالف', 'done'],
+    ['رفعت الفيديو الثاني، بس رابط الفيديو الأول ما بيفتح', 'followup'],
+    ['رفعت الفيديو، بس رابط الفيديو الثاني ما بيفتح', 'followup'],
+    ['رفعت الفيديو الثاني، بس رابط الفيديو ما بيفتح', 'followup'],
+    ['رفعت الفيديو الثاني، بس رابط الفيديو الثاني عشر تالف', 'done'],
+    ['رفعت الفيديو الثاني عشر، بس رابط الفيديو الثاني تالف', 'done'],
+    ['رفعت الفيديو الثاني، وراجعت العرض، ورابط الفيديو الثاني تالف', 'done'],
+    ['رفعت جزء من الفيديو الثاني، ورابط الفيديو الثاني تالف', 'followup'],
+  ]) {
+    assert.equal(replyOutcome(text), outcome, text);
+    assert.equal(reportsDeliveryAccessFailure(text), false, text);
+  }
+  assert.equal(prepareReply(db, incoming(2, sample)).outcome, 'followup');
+  assert.equal(candidates(db, 'a')[0].status, 'waiting');
+  assert.equal(confirmReply(db, 2, 1).outcome, 'followup');
+  assert.equal(candidates(db, 'a')[0].status, 'following');
+});
