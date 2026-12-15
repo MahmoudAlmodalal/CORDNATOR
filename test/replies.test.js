@@ -1888,3 +1888,46 @@ test('numbered video permission updates leave promised resends in follow-up', t 
   assert.equal(candidates(db, 'a')[0].status, 'done');
   assert.equal(dueReminderCount(db, when), 0);
 });
+
+test('explicit recipient unavailability prevents a delivery proposal for the same file', t => {
+  const { db, incoming } = fixture(t);
+  const { reportsDeliveryAccessFailure } = require('../src/replies');
+  const { dueReminderCount } = require('../src/reminders');
+  const when = new Date('2026-05-10T09:00:00.000Z');
+  db.exec("UPDATE tasks SET due_at='2026-05-10T08:59:00.000Z' WHERE id=1");
+  const sample = 'رفعت التقرير، بس الرابط غير متاح عند المستلمين';
+  for (const text of [
+    sample,
+    'رابط التقرير غير متاح عند المستلمين',
+    'رفعت التقرير، لكن رابط التقرير غير متاح لدى المستلمين',
+    'ملف الفيديو الثاني اللي رفعته غير متاح عند المستلمين',
+  ]) {
+    assert.equal(classify(text), 'reply', text);
+    assert.equal(replyOutcome(text), 'followup', text);
+    assert.equal(reportsDeliveryAccessFailure(text), true, text);
+  }
+  for (const text of [
+    'رفعت التقرير ورابط الفيديو الثاني غير متاح عند المستلمين',
+    'رفعت التقرير، الرابط غير متاح عندي بس شغال عند المستلمين',
+    'رفعت التقرير، الرابط كان غير متاح وصار شغال',
+    'رفعت التقرير، الرابط غير متاح',
+    'رفعت التقرير، الرابط متاح عند المستلمين',
+    'رفعت التقرير، راجعت العرض، ورابط العرض غير متاح عند المستلمين',
+  ]) {
+    assert.equal(replyOutcome(text), 'done', text);
+    assert.equal(reportsDeliveryAccessFailure(text), false, text);
+  }
+  assert.equal(classify('غير متاح عند المستلمين'), 'unknown');
+  assert.equal(prepareReply(db, incoming(2, sample)).outcome, 'followup');
+  assert.equal(candidates(db, 'a')[0].status, 'waiting');
+  confirmReply(db, 2, 1);
+  assert.equal(candidates(db, 'a')[0].status, 'following');
+  assert.equal(dueReminderCount(db, when), 1);
+  prepareReply(db, incoming(3, 'أعدت إرسال التقرير والرابط صار شغال'));
+  confirmReply(db, 3, 1);
+  assert.equal(candidates(db, 'a')[0].status, 'done');
+  prepareReply(db, incoming(4, sample));
+  confirmReply(db, 4, 1);
+  assert.equal(candidates(db, 'a')[0].status, 'done');
+  assert.equal(dueReminderCount(db, when), 0);
+});

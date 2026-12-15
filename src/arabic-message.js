@@ -43,7 +43,7 @@ const startsWithNegatedDelivery = normalized => negativeDeliveryLead.test(normal
 const cannotOpenAttachment = String.raw`(?:(?:ما|لا)\s+(?:ب?يفتحش?|ب?يشتغلش?|يعمل)|مش\s+(?:راضي\s+يفتح|شغال)|ب?يفتحش)`;
 // A recipient-side qualifier does not change the fault, but a sender-only
 // observation or a longer ambiguous continuation is not the same evidence.
-const recipientAccessScope = String.raw`(?:\s+(?:عند|لدى)\s+المستلمين)?`;
+const recipientAccessScope = String.raw`\s+(?:عند|لدى)\s+المستلمين`;
 const accessPermission = String.raw`صلاحية(?:\s+(?:ال)?(?:دخول|وصول))?`;
 const missingAttachmentPermission = String.raw`(?:بده|يحتاج|يتطلب|يطلب|بيطلب|بطلب)\s+(?:${accessPermission}|[اإ]ذن\s+الوصول)`;
 // Fold case for these exact ASCII screen strings, not the surrounding reply.
@@ -63,7 +63,8 @@ function normalizePermissionScreenPunctuation(words) {
   if (!/[.!]\s*["»”]/u.test(words)) return words;
   return punctuatedPermissionScreens.reduce((copy, pattern) => copy.replace(pattern, '$1$2$3'), words);
 }
-const attachmentAccessIssue = String.raw`(?:${cannotOpenAttachment}|خربان|معطل|تالف|مقفول|منتهي(?:\s+الصلاحية)?|${missingAttachmentPermission}|${attachmentPermissionPrompt})${recipientAccessScope}`;
+const attachmentFault = String.raw`(?:${cannotOpenAttachment}|خربان|معطل|تالف|مقفول|منتهي(?:\s+الصلاحية)?|${missingAttachmentPermission}|${attachmentPermissionPrompt})`;
+const attachmentAccessIssue = String.raw`(?:${attachmentFault}(?:${recipientAccessScope})?|غير\s+متاح${recipientAccessScope})`;
 const sentAttachmentReference = String.raw`(?:اللي|الذي)\s+(?:بعثته|[اأإ]رسلته|رفعته)`;
 const ordinalVideo = String.raw`الفيديو\s+(?:ال[اأ]ول|الثاني)`;
 const namedAttachmentObject = String.raw`(?:رابط|ملف)\s+(?:${namedDeliverySubject}|${ordinalVideo})`;
