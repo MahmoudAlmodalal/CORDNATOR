@@ -2711,6 +2711,36 @@ test('/sync only counts valid plan destinations for trainers using Sheets and ho
   assert.equal(db.prepare('SELECT count(*) AS n FROM tasks').get().n, 5);
 });
 
+test('month-scoped Sheets evaluations keep original notes, order and date errors in scope', t => {
+  const db = openDb();
+  t.after(() => db.close());
+  loadTrainers(db, [{ id: 'a', name: 'مدرب تجريبي' }]);
+  const insert = db.prepare(`INSERT INTO messages(message_key,original_text,original_at,received_at,trainer_id,type,review)
+    VALUES (?,?,?,?,'a','note','recorded')`);
+  const jan = '2027-01-02T09:00:00Z';
+  const dec = '2026-12-30T09:00:00Z';
+  const long = 'سطر تجريبي بلا بيانات شخصية.\r\n'.repeat(80).trim();
+  for (let i = 0; i < 400; i++) {
+    insert.run(`old:${i}`, `ملاحظة جودة الشرح للأسبوع ٤ شهر ٢٠٢٦-١٢:\r\n${long}`, jan, jan);
+  }
+  insert.run('old:damaged', 'تقييم جودة الشرح للأسبوع ٤ شهر ٢٠٢٦-١٢: ٧٠٪', 'invalid', 'invalid');
+  insert.run('january:legacy', 'تقييم جودة الشرح للأسبوع ١: ٨٠٪\r\nتقييم تجريبي', 'invalid', jan);
+  insert.run('january:named', 'ملاحظة جودة الشرح للأسبوع ٢ شهر ٢٠٢٧-٠١: أول\r\nثانٍ', dec, jan);
+  insert.run('january:blank', 'ملاحظة جودة الشرح للأسبوع ٢ شهر ٢٠٢٧-٠١: \r\n  ', 'invalid', 'invalid');
+  const now = new Date(jan);
+  const scoped = sheetRecordsByMonth(db, 'a', ['2027-01'], now);
+  const broader = sheetRecordsByMonth(db, 'a', ['2026-12', '2027-01'], now);
+  assert.deepEqual(scoped.get('2027-01'), broader.get('2027-01'));
+  assert.deepEqual(scoped.get('2027-01').evaluations, [
+    { criterion: 2, week: 2, month: '2027-01', notes: 'أول\nثانٍ' },
+    { criterion: 2, week: 1, score: 0.8, notes: 'تقييم تجريبي' },
+  ]);
+  assert.equal(scoped.get('2027-01').error, undefined);
+  assert.equal(broader.get('2026-12').evaluations.length, 400);
+  assert.equal(broader.get('2026-12').evaluations[0].notes, long.replace(/\r\n/gu, '\n'));
+  assert.ok(broader.get('2026-12').error instanceof Error);
+});
+
 test('/sync for one month skips evaluation history for trainers already linked that month', async t => {
   const db = openDb();
   t.after(() => db.close());

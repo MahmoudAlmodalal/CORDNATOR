@@ -49,12 +49,10 @@ const fullCriteria = [
 ];
 fullCriteria.forEach((label, index) => criterionNames.set(sheetText(label), index));
 
-function readKpi(text, monthOnly = false) {
+function readKpi(text, monthOnly = false, targetMonths = null) {
   const input = String(text ?? '').trim();
-  const newline = monthOnly ? input.indexOf('\n') : -1;
-  const pieces = monthOnly ? null : input.split(/\r?\n/u);
-  const firstLine = monthOnly ? (newline < 0 ? input : input.slice(0, input[newline - 1] === '\r' ? newline - 1 : newline))
-    : pieces.shift();
+  const newline = input.indexOf('\n');
+  const firstLine = newline < 0 ? input : input.slice(0, input[newline - 1] === '\r' ? newline - 1 : newline);
   const title = sheetText(firstLine);
   const score = title.match(/^(?:تقييم|KPI)\s+(.+?)\s*[:=]?\s*([-−]?\d{1,9}(?:[.,٫]\d+)?)\s*[%٪]$/iu);
   // Normalize the label and criterion, but keep the original comment body.
@@ -69,6 +67,9 @@ function readKpi(text, monthOnly = false) {
   if (explicit && (!selected || !validCalendarMonth(selected[3]) ||
       monthWord.test(selected[1]) || weekPattern.test(selected[1]))) return { invalidKpiPeriod: true };
   if (monthOnly && !selected) return null;
+  // An explicit month never falls back to the saved timestamp. Out-of-scope
+  // notes cannot contribute to these workbooks, even with an unreadable date.
+  if (selected && targetMonths && !targetMonths.has(selected[3])) return null;
   const name = selected?.[1] ?? normalized.replace(weekPattern, '').trim().replace(/\s*[:=]$/u, '');
   const criterion = criterionNames.get(name);
   if (criterion == null) return null;
@@ -78,13 +79,14 @@ function readKpi(text, monthOnly = false) {
     const value = Number(score[2].replace(/[,٫]/u, '.').replace('−', '-'));
     if (value < 0 || value > 100) return { invalidKpiScore: true };
     if (monthOnly) return { entry };
-    const notes = pieces.join('\n').trim();
+    const notes = newline < 0 ? '' : input.slice(newline + 1).replace(/\r\n/gu, '\n').trim();
     return { entry: { ...entry, score: value / 100, ...(notes ? { notes } : {}) } };
   }
   // The status report counts only valid comments; do not rebuild their text.
   if (monthOnly) return /\S/u.test(parts[2]) || (newline >= 0 && /\S/u.test(input.slice(newline + 1)))
     ? { entry } : null;
-  const body = [parts[2], ...pieces].join('\n').trim();
+  const body = (newline < 0 ? parts[2]
+    : parts[2] + '\n' + input.slice(newline + 1).replace(/\r\n/gu, '\n')).trim();
   return body ? { entry: { ...entry, [comment[1] === 'خطة' ? 'plan' : 'notes']: body } } : null;
 }
 
@@ -234,7 +236,7 @@ function sheetRecordsByMonth(db, trainerId, months, now) {
     FROM messages WHERE type='note' AND review='recorded' AND trainer_id=? ORDER BY sent_at,id`).iterate(trainerId);
   const evaluations = [];
   for (const message of messages) {
-    const entry = kpiEntry(message.original_text);
+    const entry = readKpi(message.original_text, false, byMonth)?.entry;
     if (!entry) continue;
     if (message.sent_instant == null) {
       // A named month still needs a valid timestamp to order its evaluations,
