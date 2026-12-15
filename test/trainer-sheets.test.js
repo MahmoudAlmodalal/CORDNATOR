@@ -274,6 +274,53 @@ test('a new plan task does not claim rows with manual notes or formulas outside 
   assert.equal(rows.filter(r => r.values[1]?.note?.includes('|plan:1|')).length, 1);
 });
 
+test('plan rows prefer an existing task, then the first empty row, then overflow', async t => {
+  const db = openDb();
+  t.after(() => db.close());
+  const trainer = { id: 'a', name: 'مدرّب تجريبي', google_sheets: { '2025-12': 'fixture-plan' } };
+  loadTrainers(db, [trainer]);
+  const task = db.prepare("INSERT INTO tasks(id,trainer_id,title,due_at) VALUES (?,'a',?,'2025-12-04T16:00:00Z')");
+  const request = db.prepare(`INSERT INTO messages(id,message_key,trainer_id,type,original_text,received_at,task_id)
+    VALUES (?,?,'a','request','أرسل التقرير','2025-12-03T07:00:00Z',?)`);
+  const add = id => { task.run(id, `تكليف ${id}`); request.run(id, `fixture:${id}`, id); };
+  add(1);
+  const { workbook } = fakeWorkbook(trainer.name, 12, 2025);
+  const rows = workbook.sheets[0].data[0].rowData;
+  rows[5] = row(cell('صف مؤقت'));
+  rows[6] = row({}, {}, {}, {}, {}, { note: 'ملاحظة يدوية محفوظة' }, { userEnteredValue: { formulaValue: '=1+1' } });
+  const manual = structuredClone(rows[6]);
+  const batches = [];
+  const api = {
+    async read() { return structuredClone(workbook); },
+    async write(_id, changes) {
+      batches.push(changes);
+      for (const change of changes) {
+        if (change.insertDimension) {
+          const { startIndex, endIndex } = change.insertDimension.range;
+          rows.splice(startIndex, 0, ...Array.from({ length: endIndex - startIndex }, () => row()));
+        } else if (!change.copyPaste) applyCellChanges(workbook, [change]);
+      }
+    },
+  };
+  const now = new Date('2025-12-03T14:00:00Z');
+  const sync = () => syncTrainerSheets(db, sheetTargets([trainer]), api, now, () => now.getTime());
+  await sync();
+  const owned = structuredClone(rows[7]);
+  assert.match(owned.values[1].note, /\|plan:1\|/u);
+  rows[5] = row();
+  add(2);
+  add(3);
+  await sync();
+  assert.equal(rows[5].values[1].userEnteredValue.stringValue, 'تكليف 2');
+  assert.deepEqual(rows[6], manual);
+  assert.equal(rows[7].values[1].userEnteredValue.stringValue, 'تكليف 3');
+  assert.deepEqual(rows[8], owned);
+  assert.deepEqual(batches[1].flatMap(change => change.insertDimension ? [change.insertDimension.range] : []),
+    [{ sheetId: 0, dimension: 'ROWS', startIndex: 7, endIndex: 8 }]);
+  await sync();
+  assert.equal(batches.length, 2);
+});
+
 test('copied or mixed task markers block writes only in the ambiguous workbook', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'trainer-sheets-copied-row-'));
   t.after(() => rmSync(dir, { recursive: true }));

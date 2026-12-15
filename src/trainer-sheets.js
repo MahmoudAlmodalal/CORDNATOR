@@ -248,7 +248,7 @@ function writePlan(requests, sheet, plans, protectedDeadlines) {
           'plan_row_duplicate', null, otherCell, cell);
       }
       if (key) seen.set(key, cell);
-      return { row, cells, key, empty: !allCells.some(occupied), used: false };
+      return { row, cells, key, empty: !allCells.some(occupied) };
     }),
   }));
   const insertions = [];
@@ -257,14 +257,21 @@ function writePlan(requests, sheet, plans, protectedDeadlines) {
     const tasks = plans.filter(plan => plan.week === week);
     const desired = new Set(tasks.map(task => `plan:${task.id}`));
     const extra = [];
+    const owned = new Map();
+    const empty = [];
+    for (const slot of slots) {
+      if (slot.key) owned.set(slot.key, slot);
+      else if (slot.empty) empty.push(slot);
+    }
+    let nextEmpty = 0;
     for (const plan of tasks) {
       const key = `plan:${plan.id}`;
-      const available = slots.filter(slot => !slot.used);
       // Notes, formulas, or values anywhere in the row can belong to a
       // manual entry. Only our own task marker authorizes reusing that row.
-      const slot = available.find(slot => slot.key === key) ?? available.find(slot => slot.empty);
+      const existing = owned.get(key);
+      if (existing) owned.delete(key);
+      const slot = existing ?? empty[nextEmpty++];
       if (!slot) { extra.push(plan); continue; }
-      slot.used = true;
       plan.values.forEach((value, column) => {
         const cell = slot.cells[column];
         const result = writeCell(requests, sheet.properties.sheetId, slot.row, column, cell, key, value);
