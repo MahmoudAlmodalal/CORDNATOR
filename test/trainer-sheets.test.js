@@ -2417,3 +2417,52 @@ test('/sync distinguishes unreadable Sheets retry times and respects the selecte
   assert.doesNotMatch(worker, general);
   assert.doesNotMatch(worker, file);
 });
+
+test('a successful Sheets reconciliation clears the stale unreadable global retry delay', async t => {
+  const db = openDb();
+  t.after(() => db.close());
+  const trainer = { id: 'a', name: 'أحمد', google_sheets: { '2026-01': 'fixture-workbook' } };
+  loadTrainers(db, [trainer]);
+  const targets = sheetTargets([trainer]);
+  const now = new Date('2026-01-15T12:00:00Z');
+  let wall = now.getTime();
+  const save = db.prepare("INSERT OR REPLACE INTO settings(key,value) VALUES('google_sheets_throttle',?)");
+  const pause = () => db.prepare("SELECT value FROM settings WHERE key='google_sheets_throttle'").get()?.value;
+  const workbook = fakeWorkbook(trainer.name, 1, 2026).workbook;
+  let reads = 0, writes = 0, status = null;
+  const api = {
+    async read() {
+      reads++;
+      if (status) throw new ProviderRequestError('Google Sheets read', status, '90');
+      return workbook;
+    },
+    async write(_id, requests) { writes++; applyCellChanges(workbook, requests); },
+  };
+  const sync = () => syncTrainerSheets(db, targets, api, now, () => wall);
+  save.run('invalid saved pause');
+  await sync();
+  assert.equal(reads, 0);
+  assert.equal(pause(), 'invalid saved pause');
+  db.prepare(`INSERT INTO messages(message_key,received_at,original_text,type,trainer_id,review)
+    VALUES('fixture:1','2026-01-15T11:00:00Z','تقييم جودة الشرح للأسبوع ٢: ٨٠٪','note','a','recorded')`).run();
+  status = 403;
+  await assert.rejects(sync(), /HTTP 403/u);
+  assert.equal(pause(), 'invalid saved pause');
+  status = null;
+  await sync();
+  assert.equal(writes, 1);
+  assert.equal(pause(), undefined);
+
+  db.prepare("UPDATE messages SET original_text='تقييم جودة الشرح للأسبوع ٢: ٩٠٪'").run();
+  save.run('');
+  status = 429;
+  await assert.rejects(sync(), /HTTP 429/u);
+  assert.deepEqual(JSON.parse(pause()), { until: wall + 90_000, attempts: 1 });
+  status = null;
+  await sync();
+  assert.equal(reads, 3);
+  wall += 90_000;
+  await sync();
+  assert.equal(writes, 2);
+  assert.equal(pause(), undefined);
+});

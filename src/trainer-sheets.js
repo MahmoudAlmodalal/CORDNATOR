@@ -361,13 +361,15 @@ async function syncTrainerSheets(db, targets, api, now, clock = Date.now, { rech
   if (!api) throw Error('Connect Google Sheets OAuth2 on both Trainer Tracking nodes');
   const failures = [];
   const get = db.prepare('SELECT value FROM settings WHERE key=?');
-  const throttle = readThrottle(get.get(throttleKey)?.value);
+  const storedThrottle = get.get(throttleKey)?.value;
+  const throttle = readThrottle(storedThrottle);
   if (throttle?.until > clock()) return;
   const save = db.prepare('INSERT INTO settings(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value');
   const remove = db.prepare('DELETE FROM settings WHERE key=?');
   const monthsByTrainer = new Map();
   const recordsByTrainer = new Map();
   let limited = false;
+  let reconciled = false;
   for (const { trainer, month } of targets) {
     if (!monthsByTrainer.has(trainer.id)) monthsByTrainer.set(trainer.id, []);
     monthsByTrainer.get(trainer.id).push(month);
@@ -431,6 +433,7 @@ async function syncTrainerSheets(db, targets, api, now, clock = Date.now, { rech
         saveStatus({ lastSuccess: new Date(clock()).toISOString(), protectedScores: observedScores });
         clearFileThrottle();
       });
+      reconciled = true;
     } catch (error) {
       const issue = syncIssue(error, operation);
       limited = issue.code === 'rate_limit';
@@ -451,7 +454,10 @@ async function syncTrainerSheets(db, targets, api, now, clock = Date.now, { rech
       if (limited) break;
     }
   }
-  if (throttle && !limited) remove.run(throttleKey);
+  // No-op or failed passes do not show that a damaged global delay is stale.
+  if (storedThrottle !== undefined && !limited && (throttle || (reconciled && !failures.length))) {
+    db.prepare('DELETE FROM settings WHERE key=? AND value=?').run(throttleKey, storedThrottle);
+  }
   if (failures.length) throw new AggregateError(failures, failures.map(error => error.message).join('\n'));
 }
 
