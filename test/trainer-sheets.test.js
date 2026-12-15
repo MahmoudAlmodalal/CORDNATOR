@@ -839,9 +839,14 @@ test('a reused workbook never reports the old mapping success as the new month',
   assert.deepEqual(writes, [id], 'binding an unchanged legacy result requires no new write');
   trainer.google_sheets = { '2027-01': id };
   wall += 60_000;
+  const switchProgress = db.prepare('UPDATE settings SET value=? WHERE key=?');
+  switchProgress.run('pending', progressKey);
   const held = await status(12, '2027-01');
   assert.match(held, /تغيّر ربط الملف؛ لم يُؤكّد نجاح المزامنة للربط الحالي/u);
   assert.doesNotMatch(held, /آخر نجاح مؤكّد/u);
+  assert.match(held, /في هذا الملف كتابة سابقة بلا تأكيد محفوظ؛ لم يُتحقّق منها بعد/u);
+  assert.equal(settings.get(progressKey).value, 'pending', 'the report must not consume an unconfirmed write');
+  assert.deepEqual(reads, [id], 'the report must not read Google Sheets');
   assert.deepEqual(writes, [id]);
   await assert.rejects(sync());
   assert.doesNotMatch(await status(13, '2027-01'), /آخر نجاح مؤكّد/u);
@@ -849,7 +854,9 @@ test('a reused workbook never reports the old mapping success as the new month',
   workbook = fakeWorkbook(trainer.name, 1, 2027).workbook;
   wall += 60_000;
   await sync();
-  assert.match(await status(14, '2027-01'), /آخر نجاح مؤكّد: 2027-01-02 13:02/u);
+  const verified = await status(14, '2027-01');
+  assert.match(verified, /آخر نجاح مؤكّد: 2027-01-02 13:02/u);
+  assert.doesNotMatch(verified, /بلا تأكيد محفوظ/u);
   assert.deepEqual(writes, [id, id]);
 });
 

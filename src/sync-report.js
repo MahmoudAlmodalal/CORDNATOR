@@ -383,8 +383,12 @@ function buildReport(db, trainers, { month, alias, localId }, asOf, { runtime = 
     const result = Number.isFinite(success) ? `آخر نجاح مؤكّد: ${formatDeadline(success)}`
       : hasProblem ? 'لا يوجد نجاح مؤكّد بعد' : 'لا توجد نتيجة مزامنة مسجّلة';
     const issue = state.issue ? `${describeIssue(state.issue)}. ` : '';
-    const pending = state.pendingWrite && state.issue?.code !== 'write_unconfirmed'
-      ? 'آخر كتابة بلا تأكيد محفوظ؛ سيُعاد التحقّق من الملف قبل تكرارها. ' : '';
+    let pending = '';
+    if (state.pendingWrite && state.issue?.code !== 'write_unconfirmed') {
+      pending = state.issue?.code === 'mapping_changed'
+        ? 'في هذا الملف كتابة سابقة بلا تأكيد محفوظ؛ لم يُتحقّق منها بعد. '
+        : 'آخر كتابة بلا تأكيد محفوظ؛ سيُعاد التحقّق من الملف قبل تكرارها. ';
+    }
     const progressWarning = state.unreadableProgress
       ? 'تعذّر قراءة سجلّ تقدّم المزامنة المحفوظ؛ راجع الحالة بعد الفحص المجدول. ' : '';
     const { retryAt: fileRetryAt } = delay;

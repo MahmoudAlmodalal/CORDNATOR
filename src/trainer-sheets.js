@@ -80,10 +80,10 @@ function safePlanDeadlines(value) {
 /** @returns {SavedSheetStatus & {pendingWrite?: boolean, unreadableProgress?: boolean}} */
 function lookupSheetStatus(get, spreadsheetId, asOf, mapping) {
   const saved = readSheetStatus(get.get(statusKey(spreadsheetId))?.value, asOf, mapping);
-  if (saved.issue?.code === 'mapping_changed') return saved;
   const progress = get.get(progressKey(spreadsheetId))?.value;
   // A failed re-read can replace the last issue without confirming the write.
   if (progress === writePending) return { ...saved, pendingWrite: true };
+  if (saved.issue?.code === 'mapping_changed') return saved;
   if (progress !== undefined && !validFingerprint(progress)) return { ...saved, unreadableProgress: true };
   return saved;
 }
