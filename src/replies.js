@@ -188,7 +188,7 @@ function replyOutcome(text) {
   // Check the delivery clause, not a later comment about another file.
   const delivery = words.slice(completion.index + completion[0].length).trim();
   const detail = delivery.split(/[.،,؛;!]/u, 1)[0].trim();
-  if (/^(?:فقط\s+)?جزءا?\s+من(?:\s|$)/u.test(detail)
+  if (/^(?:فقط\s+)?جزءا?\s+(?:من|منها?)(?:\s|$)/u.test(detail)
       || /(?:^|[^\p{L}])جزئيا(?=$|[^\p{L}])/u.test(detail)
       || /^(?:ال)?نسخ[ةه]\s+غير\s+(?:كامل|مكتمل)[ةه]?(?:\s|$)/u.test(detail)
       || unfinishedDelivery(delivery)) return 'followup';

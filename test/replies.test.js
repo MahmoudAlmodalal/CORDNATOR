@@ -767,3 +767,26 @@ test('leading colloquial passive delivery reports count without guessing from em
   confirmReply(db, 2, 1);
   assert.equal(candidates(db, 'a')[0].status, 'done');
 });
+
+test('subject-first colloquial delivery reports require a whole, named item', t => {
+  const { db, incoming } = fixture(t);
+  const delivered = ['التقرير انبعت', 'تقرير الحضور اتبعت', 'والملف انرفع', 'النسخة النهائية اتسلّمت'];
+  for (const text of delivered) {
+    assert.equal(classify(text), 'reply', text);
+    assert.equal(replyOutcome(text), 'done', text);
+  }
+  for (const text of [
+    'نص التقرير انبعت', 'مسودة التقرير انبعت', 'أول صفحتين من التقرير انبعتوا',
+    'التقرير انبعت على المجلد الغلط', 'التقرير انبعت جزئياً', 'التقرير انبعت جزء منه',
+    'التقرير انبعت؟', 'ممكن التقرير انبعت', 'إذا التقرير انبعت بخبرك',
+    'التقرير ما انبعت', 'التقرير انبعت٢', 'خبرني إذا التقرير انبعت',
+  ]) assert.equal(replyOutcome(text), 'followup', text);
+  assert.equal(classify('ممكن التقرير انبعت'), 'reply');
+  const text = 'تقرير الحضور اتبعت';
+  const id = 2;
+  assert.equal(prepareReply(db, incoming(id, text)).candidate_id, 1);
+  assert.equal(candidates(db, 'a')[0].status, 'waiting');
+  confirmReply(db, id, 1);
+  assert.equal(candidates(db, 'a')[0].status, 'done');
+  assert.equal(db.prepare('SELECT original_text FROM messages WHERE id=?').get(id).original_text, text);
+});

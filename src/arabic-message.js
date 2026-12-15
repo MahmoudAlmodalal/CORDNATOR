@@ -17,8 +17,10 @@ const completionReport = new RegExp(String.raw`(?:^|[^\p{L}])${completionPhrase}
 // Only a leading و/ف attached to a complete phrase counts; don't change interior matching.
 const joinedCompletion = new RegExp(String.raw`^[وف]\s*${completionPhrase}(?=$|[^\p{L}\p{M}\p{N}_])`, 'u');
 // Colloquial passive verbs are evidence only at the start of a report.
-const passiveDeliveryVerb = String.raw`[اإ](?:نبعت|تبعت|نرفع|ترفع|نسلم|تسلم)`;
-const passiveDeliveryLead = new RegExp(String.raw`^(?:[وف]\s*)?${passiveDeliveryVerb}(?=$|[^\p{L}\p{M}\p{N}_])`, 'u');
+const passiveDeliveryVerb = String.raw`[اإ](?:نبعت|تبعت|نرفع|ترفع|نسلم|تسلم)ت?`;
+// Do not treat fronted parts, drafts or arbitrary subjects as a full delivery.
+const namedDeliverySubject = String.raw`(?:التقرير|تقرير\s+(?:الحضور|المتابع[ةه])|الملف|الفيديو|النسخ[ةه]\s+(?:النهائي[ةه]|المطلوب[ةه]))`;
+const passiveDeliveryLead = new RegExp(String.raw`^(?:[وف]\s*)?(?:${namedDeliverySubject}\s+)?${passiveDeliveryVerb}(?=$|[^\p{L}\p{M}\p{N}_])`, 'u');
 const findReportedDelivery = normalized =>
   passiveDeliveryLead.exec(normalized) ?? joinedCompletion.exec(normalized) ?? completionReport.exec(normalized);
 const deliveryReplyLead = new RegExp(String.raw`^(?:(?:ما|لم|(?:لسه|لسا|لسى) ما)\s+)?(?:تم|يتم|رفعتش|${deliveredVerb}|${resendPhrase})(?=$|[\s.!،])`, 'u');
