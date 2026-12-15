@@ -53,7 +53,7 @@ test('monthly plans compare deadlines and confirmed completion by instant, not t
   ]);
 });
 
-test('monthly plans check completion only for included finished tasks with a deadline', t => {
+test('monthly plans read only in-scope confirmed replies and needed completion times', t => {
   const db = openDb();
   t.after(() => db.close());
   loadTrainers(db, [{ id: 'a', name: 'أحمد' }, { id: 'b', name: 'سارة' }]);
@@ -74,14 +74,17 @@ test('monthly plans check completion only for included finished tasks with a dea
     [1102, 'a', 'confirmed', '2027-01-02T09:00:00Z', 'following'],
     [1103, 'a', 'confirmed', '2027-02-30T09:00:00Z', 'done'],
   ]) reply.run(id, `extra:${id}`, trainer, review, time, 31, outcome, 'رد لا يثبت التسليم');
-  const visited = [];
+  const visited = [], bodies = [];
   db.function('fixture_completion', (id, instant) => { visited.push(id); return instant; });
+  db.function('fixture_body', (id, body) => { if (body != null) bodies.push(id); return body; });
   const traced = { prepare(sql) {
     return db.prepare(sql.replace(/SELECT MIN\(([\s\S]+?)\) FROM messages done/u,
-      'SELECT MIN(fixture_completion(done.task_id, $1)) FROM messages done'));
+      'SELECT MIN(fixture_completion(done.task_id, $1)) FROM messages done')
+      .replace(/reply\.original_text AS last_reply/u, 'fixture_body(reply.task_id, reply.original_text) AS last_reply'));
   } };
   const records = sheetRecordsByMonth(traced, 'a', ['2027-01'], new Date('2027-01-02T10:00:00Z')).get('2027-01');
   assert.deepEqual(visited, [31, 31]);
+  assert.deepEqual(bodies, [31, 32, 33]);
   assert.deepEqual(records.plans.map(({ values }) => values.slice(3)), [
     ['تم التسليم متأخر', 'آخر رد مؤكّد: آخر رد تجريبي'],
     ['قيد التنفيذ', 'آخر رد مؤكّد: آخر رد تجريبي'],
@@ -118,7 +121,7 @@ test('monthly Sheets plans stream tasks and preserve explicit and Jerusalem fall
   let inspected = 0;
   const streaming = { prepare(sql) {
     const statement = db.prepare(sql);
-    if (!sql.includes('FROM tasks t')) return statement;
+    if (!sql.includes('ORDER BY requested_at,t.id')) return statement;
     return {
       all() { assert.fail('Archived task history must not be materialized up front'); },
       *iterate(id) { for (const task of statement.iterate(id)) { inspected++; yield task; } },

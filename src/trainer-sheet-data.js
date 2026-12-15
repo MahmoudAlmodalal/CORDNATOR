@@ -173,16 +173,14 @@ function sheetRecordsByMonth(db, trainerId, months, now) {
   /** @type {Map<string, { plans: object[], evaluations: object[], error?: RecordDateError | RecordLinkError }> } */
   const byMonth = new Map(months.map(month => [month, { plans: [], evaluations: [] }]));
   const tasks = db.prepare(`
-    SELECT t.id, t.title, t.due_at, t.status, m.id AS request_id, m.original_text,
+    SELECT t.id, t.title, t.due_at, t.status, t.last_reply_id, m.id AS request_id, m.original_text,
       ${sqlDeadline('t.due_at')} AS due_instant,
-      ${messageInstant('m')} AS requested_at,
-      reply.original_text AS last_reply
+      ${messageInstant('m')} AS requested_at
     FROM tasks t
     LEFT ${planRequestJoin}
-    LEFT JOIN messages reply ON reply.id=t.last_reply_id AND ${confirmedLink('reply', 't')}
     WHERE t.trainer_id=? ORDER BY requested_at,t.id
   `).iterate(trainerId);
-  let findCompletion;
+  let findReplyDetails;
   for (const task of tasks) {
     // Never use a mismatched request's words or timestamps to choose a
     // workbook. A valid saved deadline can still identify the affected month.
@@ -200,22 +198,26 @@ function sheetRecordsByMonth(db, trainerId, months, now) {
     if (!records) continue;
     const week = sheetWeek(task.original_text) || destination.week;
     const type = taskType(sheetText(task.title));
-    const notes = task.last_reply ? `آخر رد مؤكّد: ${task.last_reply}` : null;
     const due = task.due_instant == null ? null
       : `${localDay.format(localDate(task.due_instant))} ${localTime.format(localDate(task.due_instant))}`;
     const criterion = /(?:نشر|منشور)/u.test(task.original_text) ? 4 : type === 'شرح شباتر' ? 0 : null;
-    let completedInstant;
-    if (task.status === 'done' && task.due_instant != null) {
-      // Only a finished task with a deadline in a target workbook needs
-      // the earliest confirmed delivery, which can differ from its last reply.
-      findCompletion ??= db.prepare(`SELECT (
-        SELECT MIN(${messageInstant('done')}) FROM messages done
-        WHERE ${confirmedLink('done', 't')} AND done.outcome='done'
-      ) AS completed_instant FROM tasks t WHERE t.id=?`);
-      completedInstant = findCompletion.get(task.id)?.completed_instant;
+    const needsCompletion = task.status === 'done' && task.due_instant != null;
+    let details;
+    if (needsCompletion || task.last_reply_id != null) {
+      // Read reply text only in scope. The last confirmed reply can differ
+      // from the earliest delivery needed to compare a finished task's deadline.
+      findReplyDetails ??= db.prepare(`SELECT CASE WHEN ? THEN (
+          SELECT MIN(${messageInstant('done')}) FROM messages done
+          WHERE ${confirmedLink('done', 't')} AND done.outcome='done'
+        ) END AS completed_instant, reply.original_text AS last_reply
+        FROM tasks t
+        LEFT JOIN messages reply ON reply.id=t.last_reply_id AND ${confirmedLink('reply', 't')}
+        WHERE t.id=?`);
+      details = findReplyDetails.get(Number(needsCompletion), task.id);
     }
+    const notes = details?.last_reply ? `آخر رد مؤكّد: ${details.last_reply}` : null;
     records.plans.push({ id: task.id, week, criterion,
-      values: [type, task.title, due, taskStatus(task, now, completedInstant), notes] });
+      values: [type, task.title, due, taskStatus(task, now, details?.completed_instant), notes] });
   }
   const messages = db.prepare(`SELECT id, original_text, COALESCE(original_at,received_at) AS sent_at,
     ${messageInstant()} AS sent_instant
