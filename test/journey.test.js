@@ -1596,3 +1596,23 @@ for (const damaged of [false, true]) test(`canceling a preserved legacy reply dr
   assert.deepEqual(confirmed(), beforeConfirmed);
   assert.equal(db.prepare("SELECT value FROM settings WHERE key='export_pending'").get(), undefined);
 });
+
+test('a restored link leaves a task and reminder open until an explicit resend is confirmed', async t => {
+  const now = new Date('2026-12-15T14:01:00Z');
+  const { db, cards, forward, press } = fixture(t, now);
+  const task = () => ({ ...db.prepare('SELECT status,due_at,last_reply_id FROM tasks WHERE id=1').get() });
+  await forward(1, 'ارفع التقرير يوم ٢٠٢٦-١٢-١٥ الساعة ١٦', 42);
+  const deadline = task().due_at;
+  await forward(2, 'الرابط اللي بعثته صار شغال', 42);
+  assert.match(cards.get(1001).text, /بانتظار التأكيد/u);
+  assert.equal(task().status, 'waiting');
+  await press(1001, 'تأكيد الربط');
+  assert.deepEqual(task(), { status: 'following', due_at: deadline, last_reply_id: 2 });
+  assert.doesNotMatch(cards.get(1001).text, /بلاغ لا يعيد فتح التكليف/u);
+  assert.equal(dueReminderCount(db, now), 1);
+  await forward(3, 'أعدت إرسال التقرير', 42);
+  assert.equal(dueReminderCount(db, now), 1);
+  await press(1002, 'تأكيد الربط');
+  assert.deepEqual(task(), { status: 'done', due_at: deadline, last_reply_id: 3 });
+  assert.equal(dueReminderCount(db, now), 0);
+});

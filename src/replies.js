@@ -4,7 +4,7 @@ const { sqlCalendarInstant, sqlDeadline } = require('./sql-timestamps');
 const { validCalendarDay } = require('./dates');
 const { analysisText, startsWithQuestion, completionReport, findReportedDelivery, startsWithConditionalCompletion,
   startsWithUncertainCompletion, startsWithPlannedDelivery, startsWithInProgressDelivery,
-  startsWithNegatedDelivery, passiveDeliveryHasFutureTiming, attachmentAccessIssue, startsWithAccessFailure, isAttachmentAccessFollowup, deliveryAfterPermissionUpdate } = require('./arabic-message');
+  startsWithNegatedDelivery, passiveDeliveryHasFutureTiming, attachmentAccessIssue, startsWithAccessFailure, isAttachmentAccessFollowup, deliveryAfterAccessUpdate } = require('./arabic-message');
 
 function confirmedReplyOrder(alias) {
   const received = sqlCalendarInstant(`${alias}.received_at`);
@@ -205,7 +205,7 @@ function replyOutcome(text) {
       || startsWithUncertainCompletion(words) || startsWithPlannedDelivery(words)
       || startsWithInProgressDelivery(words) || startsWithNegatedDelivery(words)
       || passiveDeliveryHasFutureTiming(words) || isAttachmentAccessFollowup(words) || /[؟?]/u.test(words)) return 'followup';
-  const replacement = deliveryAfterPermissionUpdate(words);
+  const replacement = deliveryAfterAccessUpdate(words);
   if (replacement != null) return replacement;
   const completion = findReportedDelivery(words);
   if (!completion) return 'followup';

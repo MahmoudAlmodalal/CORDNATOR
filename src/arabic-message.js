@@ -40,14 +40,17 @@ const leadingConjunction = String.raw`(?:[وف]\s*)?`;
 const negativeDeliveryLead = new RegExp(String.raw`^(?:(?:تمام|حاضر)(?:\s*[،,:]\s*|\s+))?${leadingConjunction}(?:(?:ما|لا)\s+(?:${deliveredVerb}|${resendPhrase}|${passiveDeliveryVerb})|(?:لم|لن)\s+(?:[اأإآ](?:رسل|بع[تث]|رفع|سلم|نجز)${deliveryObject}|[اأإ](?:عد|عيد)\s+${repeatDelivery}))(?=$|[^\p{L}\p{M}\p{N}_])`, 'u');
 const startsWithNegatedDelivery = normalized => negativeDeliveryLead.test(normalized);
 const attachmentAccessIssue = String.raw`(?:خربان|معطل|تالف|مقفول|منتهي(?:\s+الصلاحية)?|(?:بده|يحتاج|يتطلب)\s+(?:صلاحية(?:\s+(?:دخول|وصول))?|[اإ]ذن\s+الوصول))`;
-const standaloneAccessReport = new RegExp(String.raw`^${leadingConjunction}(?:الرابط|الملف)(?:\s+(?:اللي|الذي)\s+(?:بعثته|[اأإ]رسلته|رفعته))?\s*(?:[,،]\s*|\s+)${attachmentAccessIssue}(?=$|[.!،,؛;؟?])`, 'u');
-const permissionUpdateAction = String.raw`(?:عدلت|فعلت|فتحت|تم\s+تعديل)\s+`;
+const attachmentReference = String.raw`(?:الرابط|الملف)(?:\s+(?:اللي|الذي)\s+(?:بعثته|[اأإ]رسلته|رفعته))?\s*(?:[,،]\s*|\s+)`;
+const standaloneAccessReport = new RegExp(String.raw`^${leadingConjunction}${attachmentReference}${attachmentAccessIssue}(?=$|[.!،,؛;؟?])`, 'u');
+const restoredAccess = String.raw`${attachmentReference}(?:(?:صار|[اأ]صبح)\s+(?:يفتح|بيفتح|شغال|متاح)|اشتغل|عاد\s+يعمل)`;
+const standaloneAccessRepair = new RegExp(String.raw`^${leadingConjunction}${restoredAccess}[.!؟?]*$`, 'u');
+const permissionUpdateAction = String.raw`(?:عدلت|فعلت|فتحت|رجعت|تم\s+تعديل)\s+`;
 const permissionUpdateObject = String.raw`صلاحي[ةه](?:\s+(?:الوصول|الدخول))?\s+(?:(?:[اإ]لى\s+)?ال|لل)(?:رابط|ملف)(?:\s+(?:(?:اللي|الذي)\s+(?:بعثته|[اأإ]رسلته|رفعته)|للمستلمين))?`;
 const standalonePermissionUpdate = new RegExp(String.raw`^${leadingConjunction}${permissionUpdateAction}${permissionUpdateObject}[.!؟?]*$`, 'u');
-const permissionThen = new RegExp(String.raw`^${leadingConjunction}${permissionUpdateAction}(?:${permissionUpdateObject}|الصلاحي[ةه])(?:\s*[،,؛;.]\s*${leadingConjunction}|\s+[وف]\s*)(?:(?:ثم|بعدين|بعدها)\s+)?(.+)$`, 'u');
+const accessThen = new RegExp(String.raw`^${leadingConjunction}(?:${permissionUpdateAction}(?:${permissionUpdateObject}|الصلاحي[ةه])|${restoredAccess})(?:\s*[،,؛;.]\s*${leadingConjunction}|\s+[وف]\s*)(?:(?:ثم|بعدين|بعدها)\s+)?(.+)$`, 'u');
 const explicitReplacementDelivery = new RegExp(String.raw`^${completionPhrase}\s+${namedDeliverySubject}[.!]*$`, 'u');
-function deliveryAfterPermissionUpdate(normalized) {
-  const tail = permissionThen.exec(normalized)?.[1].trim();
+function deliveryAfterAccessUpdate(normalized) {
+  const tail = accessThen.exec(normalized)?.[1].trim();
   if (!tail) return null;
   // Only a complete, adjacent resend of the named file counts here.
   return explicitReplacementDelivery.test(tail) ? 'done' : 'followup';
@@ -55,7 +58,7 @@ function deliveryAfterPermissionUpdate(normalized) {
 const startsWithAccessFailure = normalized => standaloneAccessReport.test(normalized);
 // A report about access (even a repair) is not a new delivery.
 const isAttachmentAccessFollowup = normalized =>
-  startsWithAccessFailure(normalized) || standalonePermissionUpdate.test(normalized);
+  startsWithAccessFailure(normalized) || standalonePermissionUpdate.test(normalized) || standaloneAccessRepair.test(normalized);
 // Skip the subject, auxiliary and emphasis in phrases such as «لو كنت فعلاً قد بعثت».
 // The completion still has to start immediately after this conditional lead.
 const conditionalLead = new RegExp(String.raw`^(?:(?:تمام|حاضر)(?:\s*[،,:]\s*|\s+))?${leadingConjunction}(?:[اإ]ذا|لو|في حال)\s+(?:(?:[أإا]نا|[أإا]نت|[أإا]حنا)\s+)?(?:(?:كنت|كان|كانت|كنا)\s+)?(?:(?:قد(?:\s+فعلا)?|فعلا(?:\s+قد)?)\s+)?`, 'u');
@@ -93,4 +96,4 @@ const startsWithUncertainCompletion = normalized => completionAfterLead(normaliz
 module.exports = { analysisText, politeRequest, startsWithQuestion, completionReport, findReportedDelivery,
   startsWithConditionalCompletion, startsWithUncertainCompletion, startsWithPlannedDelivery,
   startsWithInProgressDelivery, startsWithDeliveryReply, startsWithNegatedDelivery, passiveDeliveryHasFutureTiming,
-  attachmentAccessIssue, startsWithAccessFailure, isAttachmentAccessFollowup, deliveryAfterPermissionUpdate };
+  attachmentAccessIssue, startsWithAccessFailure, isAttachmentAccessFollowup, deliveryAfterAccessUpdate };

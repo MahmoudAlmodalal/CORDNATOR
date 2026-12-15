@@ -1061,3 +1061,25 @@ test('a failed later batch of the pending classifier upgrade rolls back before a
     assert.deepEqual(snapshot(reopened), original);
   } finally { reopened.close(); }
 });
+
+test('restored attachment access is a follow-up unless a distinct delivery is reported', () => {
+  for (const text of [
+    'الرابط اللي بعثته صار شغال',
+    'الرابط اللي رفعته صار يفتح',
+    'الملف اللي أرسلته صار يفتح',
+    'رجّعت صلاحية الرابط اللي بعثته',
+  ]) {
+    assert.equal(classify(text), 'reply', text);
+    assert.equal(replyOutcome(text), 'followup', text);
+  }
+  for (const text of [
+    'الرابط اللي بعثته صار شغال، وبعدين أعدت إرسال التقرير',
+    'رفعت التقرير والرابط شغال',
+  ]) {
+    assert.equal(classify(text), 'reply', text);
+    assert.equal(replyOutcome(text), 'done', text);
+  }
+  const passwordOnly = 'الرابط اللي بعثته صار شغال، وبعدين أرسلت كلمة السر';
+  assert.equal(classify(passwordOnly), 'reply');
+  assert.equal(replyOutcome(passwordOnly), 'followup');
+});
