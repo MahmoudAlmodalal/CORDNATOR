@@ -1727,3 +1727,46 @@ test('a named link working again is not itself a resend', t => {
   assert.equal(candidates(db, 'a')[0].status, 'done');
   assert.equal(dueReminderCount(db, when), 0);
 });
+
+test('a standalone fault on a named link or file goes to reply review', t => {
+  const { db, incoming } = fixture(t);
+  const { reportsDeliveryAccessFailure } = require('../src/replies');
+  const { dueReminderCount } = require('../src/reminders');
+  const when = new Date('2026-05-10T09:00:00.000Z');
+  db.exec("UPDATE tasks SET due_at='2026-05-10T08:59:00.000Z' WHERE id=1");
+  const sample = 'ملف الفيديو اللي رفعته تالف';
+  for (const text of [
+    sample,
+    'رابط التقرير خربان',
+    'رابط التقرير اللي بعثته ما بيفتح',
+    'رابط تقرير الحضور بيظهر: “Access denied”',
+    'وملف التقرير الذي أرسلته بيطلب صلاحية عند المستلمين',
+  ]) {
+    assert.equal(classify(text), 'reply', text);
+    assert.equal(replyOutcome(text), 'followup', text);
+    assert.equal(reportsDeliveryAccessFailure(text), true, text);
+  }
+  for (const text of [
+    'رابط التقرير القديم خربان',
+    'رابط التقرير بيظهر “Sign in”',
+    'رابط التقرير بيطلب إدخال الاسم',
+    'ملف الفيديو بيظهر طلب كلمة السر',
+  ]) {
+    assert.equal(classify(text), 'unknown', text);
+    assert.equal(reportsDeliveryAccessFailure(text), false, text);
+  }
+  assert.equal(classify('يرجى إرسال رابط التقرير'), 'request');
+  assert.equal(reportsDeliveryAccessFailure('رابط التقرير صار شغال'), false);
+  assert.equal(prepareReply(db, incoming(2, sample)).outcome, 'followup');
+  assert.equal(candidates(db, 'a')[0].status, 'waiting');
+  confirmReply(db, 2, 1);
+  assert.equal(candidates(db, 'a')[0].status, 'following');
+  assert.equal(dueReminderCount(db, when), 1);
+  prepareReply(db, incoming(3, 'أعدت إرسال الفيديو والرابط شغّال'));
+  confirmReply(db, 3, 1);
+  assert.equal(candidates(db, 'a')[0].status, 'done');
+  prepareReply(db, incoming(4, sample));
+  confirmReply(db, 4, 1);
+  assert.equal(candidates(db, 'a')[0].status, 'done');
+  assert.equal(dueReminderCount(db, when), 0);
+});

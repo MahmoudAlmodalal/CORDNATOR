@@ -57,9 +57,9 @@ const attachmentAccessIssue = String.raw`(?:${cannotOpenAttachment}|خربان|�
 const sentAttachmentReference = String.raw`(?:اللي|الذي)\s+(?:بعثته|[اأإ]رسلته|رفعته)`;
 const namedAttachmentObject = String.raw`(?:رابط|ملف)\s+${namedDeliverySubject}`;
 const attachmentReferenceTail = String.raw`(?:\s+${sentAttachmentReference})?\s*(?:[,،]\s*|\s+)`;
-const attachmentReference = String.raw`(?:الرابط|الملف)${attachmentReferenceTail}`;
+const attachmentReference = String.raw`(?:الرابط|الملف|${namedAttachmentObject})${attachmentReferenceTail}`;
 const standaloneAccessReport = new RegExp(String.raw`^${leadingConjunction}${attachmentReference}${attachmentAccessIssue}(?=$|[.!،,؛;؟?])`, 'u');
-const restoredAccess = String.raw`(?:الرابط|الملف|${namedAttachmentObject})${attachmentReferenceTail}(?:(?:صار|[اأ]صبح)\s+(?:يفتح|بيفتح|شغال|متاح)|اشتغل|عاد\s+يعمل)`;
+const restoredAccess = String.raw`${attachmentReference}(?:(?:صار|[اأ]صبح)\s+(?:يفتح|بيفتح|شغال|متاح)|اشتغل|عاد\s+يعمل)`;
 const standaloneAccessRepair = new RegExp(String.raw`^${leadingConjunction}${restoredAccess}[.!؟?]*$`, 'u');
 const permissionUpdateAction = String.raw`(?:عدلت|فعلت|فتحت|رجعت|تم\s+تعديل)\s+`;
 const permissionUpdateTarget = String.raw`(?:(?:(?:[اإ]لى\s+)?ال|لل)(?:رابط|ملف)|(?:(?:[اإ]لى\s+)|ل)?${namedAttachmentObject})`;
