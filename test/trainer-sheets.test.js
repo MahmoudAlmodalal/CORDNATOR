@@ -2726,6 +2726,7 @@ test('month-scoped Sheets evaluations keep original notes, order and date errors
   insert.run('old:damaged', 'تقييم جودة الشرح للأسبوع ٤ شهر ٢٠٢٦-١٢: ٧٠٪', 'invalid', 'invalid');
   insert.run('january:legacy', 'تقييم جودة الشرح للأسبوع ١: ٨٠٪\r\nتقييم تجريبي', 'invalid', jan);
   insert.run('january:named', 'ملاحظة جودة الشرح للأسبوع ٢ شهر ٢٠٢٧-٠١: أول\r\nثانٍ', dec, jan);
+  insert.run('january:tie', 'ملاحظة جودة الشرح للأسبوع ٢ شهر ٢٠٢٧-٠١: نفس اللحظة', '2026-12-30T08:00:00-01:00', jan);
   insert.run('january:blank', 'ملاحظة جودة الشرح للأسبوع ٢ شهر ٢٠٢٧-٠١: \r\n  ', 'invalid', 'invalid');
   const now = new Date(jan);
   const scoped = sheetRecordsByMonth(db, 'a', ['2027-01'], now);
@@ -2733,6 +2734,7 @@ test('month-scoped Sheets evaluations keep original notes, order and date errors
   assert.deepEqual(scoped.get('2027-01'), broader.get('2027-01'));
   assert.deepEqual(scoped.get('2027-01').evaluations, [
     { criterion: 2, week: 2, month: '2027-01', notes: 'أول\nثانٍ' },
+    { criterion: 2, week: 2, month: '2027-01', notes: 'نفس اللحظة' },
     { criterion: 2, week: 1, score: 0.8, notes: 'تقييم تجريبي' },
   ]);
   assert.equal(scoped.get('2027-01').error, undefined);
