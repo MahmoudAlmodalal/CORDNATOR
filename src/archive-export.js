@@ -49,32 +49,45 @@ function reviewLabel(message) {
   return 'بانتظار المراجعة';
 }
 
-function archiveRows(db) {
-  const messages = db.prepare(`SELECT m.*, t.name AS trainer_name,
+function* archiveRows(db) {
+  const select = db.prepare(`SELECT m.id, m.message_key, m.original_text, m.trainer_id, m.type, m.review, m.task_id,
+    t.name AS trainer_name,
     ${sqlInstant('m.received_at', { validateDay: true })} AS received_instant,
     ${sqlInstant('m.original_at', { validateDay: true })} AS original_instant
     FROM messages m LEFT JOIN trainers t ON t.id=m.trainer_id
-    ORDER BY received_instant IS NULL, received_instant, m.id`).all();
-  return messages.map(message => ({
-    ...message,
-    received_at: localTimestamp(instantMillis(message.received_instant)),
-    original_at: localTimestamp(instantMillis(message.original_instant)),
-    type: types[message.type],
-    review: reviewLabel(message),
-  }));
+    ORDER BY received_instant IS NULL, received_instant, m.id`);
+  // The Durable Object adapter currently offers all() only.
+  const messages = typeof select.iterate === 'function' ? select.iterate() : select.all();
+  for (const message of messages) {
+    yield {
+      ...message,
+      received_at: localTimestamp(instantMillis(message.received_instant)),
+      original_at: localTimestamp(instantMillis(message.original_instant)),
+      type: types[message.type],
+      review: reviewLabel(message),
+    };
+  }
 }
 
 function archiveWorkbook(db) {
-  return writeWorkbook('أرشيف الرسائل', archiveColumns, archiveRows(db));
+  return writeWorkbook('أرشيف الرسائل', archiveColumns, Array.from(archiveRows(db)));
 }
 
-function archiveSnapshot(db) {
-  const rows = archiveRows(db);
+function fingerprintRows(rows) {
   // The XLSX container contains timestamps. Fingerprint the exported cells,
   // not the ZIP bytes, so an unchanged snapshot survives a retry.
   const hash = createHash('sha256').update(JSON.stringify(archiveColumns));
   for (const row of rows) hash.update(JSON.stringify(rowValues(archiveColumns, row)));
-  return { hash: hash.digest('hex'), workbook: () => writeWorkbook('أرشيف الرسائل', archiveColumns, rows) };
+  return hash.digest('hex');
 }
 
-module.exports = { archiveWorkbook, archiveSnapshot, writeWorkbook, localTimestamp };
+function archiveFingerprint(db) {
+  return fingerprintRows(archiveRows(db));
+}
+
+function archiveSnapshot(db) {
+  const rows = Array.from(archiveRows(db));
+  return { hash: fingerprintRows(rows), workbook: () => writeWorkbook('أرشيف الرسائل', archiveColumns, rows) };
+}
+
+module.exports = { archiveWorkbook, archiveFingerprint, archiveSnapshot, writeWorkbook, localTimestamp };

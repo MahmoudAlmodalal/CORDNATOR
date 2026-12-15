@@ -308,6 +308,42 @@ for (const reuse of [true, false]) {
   });
 }
 
+test('OneDrive status fingerprints archive rows without collecting internal message fields', t => {
+  const db = openDb();
+  t.after(() => db.close());
+  const put = db.prepare(`INSERT INTO messages(id,message_key,original_text,received_at,pending_view,draft)
+    VALUES (?,?,?,?,'fixture internal view','fixture internal draft')`);
+  for (let id = 1; id <= 50; id++) {
+    put.run(id, `fixture:${id}`, `نص تجريبي ${id}`, id === 1 ? 'fixture invalid' : '2027-01-01T06:00:00Z');
+  }
+  const hash = archiveSnapshot(db).hash;
+  db.exec("INSERT INTO settings(key,value) VALUES ('export_pending','2'),('export_archive_uploaded','1')");
+  db.prepare("INSERT INTO settings(key,value) VALUES ('export_archive_snapshot',?)").run(`1:${hash}`);
+  const seen = { streamed: 0, fallback: 0 };
+  const traced = canStream => ({ prepare(sql) {
+    const statement = db.prepare(sql);
+    if (!sql.includes('FROM messages m LEFT JOIN trainers t')) return statement;
+    const verify = row => {
+      assert.ok(!Object.hasOwn(row, 'pending_view') && !Object.hasOwn(row, 'draft'));
+      return row;
+    };
+    return canStream ? {
+      all() { assert.fail('Fingerprint-only status must not materialize the complete archive'); },
+      *iterate() { for (const row of statement.iterate()) { seen.streamed++; yield verify(row); } },
+    } : { all() { seen.fallback += 1; return statement.all().map(verify); } };
+  } });
+  const asOf = Date.parse('2027-01-01T09:00:00Z');
+  db.exec("UPDATE messages SET pending_view='new private view' WHERE id=1");
+  const status = exportStatus(traced(true), asOf);
+  assert.equal(status.archiveUploaded, true);
+  assert.equal(status.archiveMatchesEarlier, true);
+  assert.deepEqual(exportStatus(traced(false), asOf), status);
+  assert.deepEqual(seen, { streamed: 50, fallback: 1 });
+  db.exec("UPDATE messages SET original_text='new exported row content' WHERE id=1");
+  assert.equal(exportStatus(traced(true), asOf).archiveUploaded, false);
+  assert.equal(db.prepare("SELECT value FROM settings WHERE key='export_archive_snapshot'").get().value, `1:${hash}`);
+});
+
 test('an unconfirmed archive replacement invalidates the previous archive receipt', async t => {
   const db = openDb();
   t.after(() => db.close());

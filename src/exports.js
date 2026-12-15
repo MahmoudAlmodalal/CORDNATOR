@@ -1,5 +1,5 @@
 'use strict';
-const { archiveSnapshot, writeWorkbook, localTimestamp } = require('./archive-export');
+const { archiveFingerprint, archiveSnapshot, writeWorkbook, localTimestamp } = require('./archive-export');
 const { transaction } = require('./db');
 const { ProviderRequestError, MissingUploadConfirmationError } = require('./provider-errors');
 const { readThrottle, nextThrottle } = require('./provider-throttle');
@@ -63,7 +63,7 @@ function exportStatus(db, asOf = Date.now()) {
   const confirmedHash = confirmedArchiveHash(select, archiveGeneration, pending);
   // Compare the exported cells locally, without rendering a workbook, advancing
   // the receipt, or asking OneDrive to read or write a file.
-  const archiveUploaded = confirmedHash != null && archiveSnapshot(db).hash === confirmedHash;
+  const archiveUploaded = confirmedHash != null && archiveFingerprint(db) === confirmedHash;
   const archiveMatchesEarlier = archiveUploaded && archiveGeneration !== pending;
   const { until, unreadable: retryDelayUnreadable } = pendingExportRetryDelay(select, pending);
   const savedSuccess = select.get(lastExportSuccess)?.value;
