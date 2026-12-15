@@ -1518,3 +1518,39 @@ test('the original task card explains only the latest matching confirmed access 
   });
   await sendReminders(db, now, async () => assert.fail('must not remind for a confirmed delivery'));
 });
+
+test('a legacy pending reply card previews the classification used at confirmation', async t => {
+  const { db, cards, api, chat, update, forward, press } = fixture(t);
+  api.send = async () => {};
+  await forward(1, 'ارفع التقرير يوم ٢٠٢٦-١٢-١٥ الساعة ١٦', 42);
+  await forward(2, 'رفعت التقرير', 42);
+  await press(1001, 'تأكيد الربط');
+  await forward(3, 'رفعت التقرير بس الرابط خربان', 42);
+  await forward(4, 'تمت إعادة إرسال التقرير', 42);
+  db.exec("UPDATE messages SET outcome='done' WHERE id=3; UPDATE messages SET outcome='followup' WHERE id=4;");
+  const replies = () => db.prepare('SELECT id,review,outcome,task_id,candidate_id FROM messages WHERE id IN (3,4) ORDER BY id').all();
+  const task = () => db.prepare('SELECT status,last_reply_id,due_at,last_reminder_for FROM tasks WHERE id=1').get();
+  const before = replies();
+  const original = task();
+  const preview = /إذا أكّدت الربط، لن يُفتح التكليف من جديد ولن يُشغّل تذكيره/u;
+  const open = (id, message_id) => update({ message: { chat, from: { id: 11 }, message_id, text: '/review ' + id } });
+  await open(3, 100);
+  assert.match(cards.get(1002).text, /التصنيف الحالي قبل التأكيد: متابعة/u);
+  assert.match(cards.get(1002).text, preview);
+  await open(4, 101);
+  assert.match(cards.get(1003).text, /التصنيف الحالي قبل التأكيد: تسليم/u);
+  assert.doesNotMatch(cards.get(1003).text, preview);
+  assert.deepEqual(replies(), before);
+  assert.deepEqual(task(), original);
+
+  await press(1002, 'تأكيد الربط');
+  await press(1003, 'تأكيد الربط');
+  assert.deepEqual(replies().map(({ review, outcome }) => [review, outcome]), [
+    ['confirmed', 'followup'], ['confirmed', 'done'],
+  ]);
+  assert.doesNotMatch(cards.get(1002).text, /التصنيف الحالي قبل التأكيد/u);
+  assert.match(cards.get(1002).text, /هذا البلاغ لا يعيد فتح التكليف/u);
+  assert.equal(task().status, 'done');
+  assert.equal(task().due_at, original.due_at);
+  assert.equal(task().last_reminder_for, original.last_reminder_for);
+});

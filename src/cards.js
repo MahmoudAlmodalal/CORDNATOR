@@ -91,12 +91,19 @@ function renderCard(db, m, view = {}) {
   if (unavailableTrainer) lines.push('المدرب المختار لم يعد نشطًا؛ اختر مدربًا آخر أو ألغِ المسودّة. لم تتغيّر البيانات المؤكّدة.');
   else if (draft) lines.push('راجِع التعديل ثم أكّده لتطبيقه.');
   else if (type === 'reply') lines.push(m.review === 'confirmed' ? 'تم تأكيد الربط' : 'بانتظار التأكيد');
+  const pendingReply = !draft && type === 'reply' && m.review === 'pending' && m.task_id == null;
+  // An upgrade can change the classifier without changing saved proposals.
+  // Render the same outcome confirmation will use, without updating the queue.
+  const previewOutcome = type === 'reply' && (pendingReply || (draft && !unavailableTrainer))
+    ? replyOutcome(m.original_text) : null;
+  if (pendingReply && previewOutcome !== m.outcome) {
+    lines.push('التصنيف الحالي قبل التأكيد: ' + (previewOutcome === 'done' ? 'تسليم' : 'متابعة'));
+  }
   if (type === 'reply' && task?.status === 'done' && !unavailableTrainer
       && reportsDeliveryAccessFailure(m.original_text)) {
     if (!draft && m.review === 'confirmed' && m.outcome === 'followup' && m.task_id === task.id) {
       lines.push('هذا البلاغ لا يعيد فتح التكليف ولا يشغّل التذكير؛ يبقى التسليم السابق مؤكّدًا.');
-    } else if (draft ? replyOutcome(m.original_text) === 'followup'
-      : m.review === 'pending' && m.task_id == null && m.candidate_id === task.id && m.outcome === 'followup') {
+    } else if (previewOutcome === 'followup' && (draft || m.candidate_id === task.id)) {
       lines.push('إذا أكّدت الربط، لن يُفتح التكليف من جديد ولن يُشغّل تذكيره.');
     }
   }
