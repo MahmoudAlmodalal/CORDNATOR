@@ -914,6 +914,9 @@ test('/pending مراجعة lists unconfirmed replies without changing tasks or 
       (24,'fixture:24','private reply 4','2026-01-15T08:00:00Z','a','reply','confirmed',10,10,104,NULL),
       (25,'fixture:25','private recorded note','2026-01-15T08:00:00Z','a','note','pending',NULL,NULL,105,NULL),
       (26,'fixture:26','private draft','2026-01-15T08:00:00Z','a','reply','pending',NULL,10,106,'{}');
+    UPDATE messages SET outcome='done' WHERE id IN (21,24);
+    UPDATE messages SET outcome='followup' WHERE id=22;
+    UPDATE messages SET outcome='private-invalid-outcome' WHERE id=23;
     INSERT INTO settings(key,value) VALUES ('export_pending','1');`));
   const inbox = [];
   const api = { async send(text, replyTo) { inbox.push([text, replyTo]); },
@@ -928,10 +931,11 @@ test('/pending مراجعة lists unconfirmed replies without changing tasks or 
   assert.equal(replyTo, 62);
   assert.match(report, /الردود بانتظار تأكيد الربط: 3/u);
   assert.deepEqual([...report.matchAll(/رسالة #([0-9]+)/gu)].map(match => Number(match[1])), [22, 21, 23]);
-  assert.match(report, /رسالة #21[^\n]+التكليف المقترح #10/u);
+  assert.match(report, /رسالة #21[^\n]+التكليف المقترح #10 · اقتراح: تسليم/u);
   assert.match(report, /\/review 22/u);
-  assert.match(report, /رسالة #22[^\n]+يحتاج اختيار تكليف[^\n]+لم تُرسل البطاقة/u);
+  assert.match(report, /رسالة #22[^\n]+يحتاج اختيار تكليف · اقتراح: متابعة[^\n]+لم تُرسل البطاقة/u);
   assert.match(report, /رسالة #23[^\n]+يحتاج اختيار تكليف/u);
+  assert.doesNotMatch(report, /رسالة #23[^\n]+اقتراح:/u);
   assert.doesNotMatch(report, /private|عنوان خاص|#11|#24|#25|#26/u);
   const db = openDb(filename);
   try {

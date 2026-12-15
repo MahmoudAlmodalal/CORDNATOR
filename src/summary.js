@@ -339,7 +339,7 @@ function reviewReport(db, view, after, trainer) {
   if (!total) return `لا توجد ردود ${view.label}${trainer ? ` لهذا المدرّب: ${preview(trainer.name, 100)}` : ''}.`;
   const maxRows = 20;
   const nextRows = db.prepare(`
-    SELECT m.id, m.card_id, tr.name, t.id AS candidate,
+    SELECT m.id, m.card_id, tr.name, t.id AS candidate, m.outcome,
       ${received} AS received
     FROM messages m
     LEFT JOIN trainers tr ON tr.id=m.trainer_id
@@ -356,8 +356,11 @@ function reviewReport(db, view, after, trainer) {
     const time = row.received == null ? 'وقت التحويل غير متاح' : formatDeadline(instantMillis(row.received));
     const candidate = view === replyViews.excluded ? 'محفوظ دون ربط' : row.candidate == null
       ? 'يحتاج اختيار تكليف' : `التكليف المقترح #${row.candidate}`;
+    const outcome = view === replyViews.review && (row.outcome === 'done' ? 'تسليم'
+      : row.outcome === 'followup' ? 'متابعة' : '');
+    const proposal = outcome ? ` · اقتراح: ${outcome}` : '';
     const card = row.card_id > 0 ? '' : ' · لم تُرسل البطاقة بعد';
-    lines.push(`• رسالة #${row.id} · ${trainer} · ${time} · ${candidate}${card}`);
+    lines.push(`• رسالة #${row.id} · ${trainer} · ${time} · ${candidate}${proposal}${card}`);
   }
   lines.push(`أوقات التحويل بتوقيت القدس. لفتح بطاقة، أرسل /review ${rows[0].id} مع رقم الرد المطلوب.`);
   if (nextRows.length > maxRows) lines.push(`لبقية الردود: ${reviewCommand(view, rows.at(-1).id, trainer?.id)}`);
