@@ -1,5 +1,5 @@
 'use strict';
-const { confirmedReplyOrder, confirmedLink, awaitingReview, excludedFromReview } = require('./replies');
+const { confirmedReplyOrder, confirmedLink, awaitingReview, excludedFromReview, replyOutcome } = require('./replies');
 const { reminderQueue, unreadableReminderReceipt, reminderReceiptIndex, scopedReminderReceiptIndex } = require('./reminder-query');
 const { sqlDeadline, sqlCalendarInstant } = require('./sql-timestamps');
 const { awaitingIntake } = require('./archive');
@@ -8,6 +8,25 @@ const { awaitingCorrection } = require('./corrections');
 const markDirtySql = `INSERT INTO settings(key, value) VALUES ('export_pending', '1')
   ON CONFLICT(key) DO UPDATE SET value = CAST(value AS INTEGER) + 1`;
 const lastReplyMigrationKey = 'last_reply_same_trainer_v4';
+// Bump when a classifier release changes the outcome of existing proposals.
+const pendingOutcomeMigrationKey = 'pending_reply_outcome_v1';
+
+function refreshPendingOutcomes(db) {
+  const scope = `${awaitingReview('')} AND task_id IS NULL AND outcome IN ('done','followup')`;
+  const batch = db.prepare(`SELECT id, original_text, outcome FROM messages
+    WHERE id > ? AND ${scope} ORDER BY id LIMIT 200`);
+  const update = db.prepare('UPDATE messages SET outcome=? WHERE id=?');
+  // Message IDs used by the bot are positive. Walk the primary key in
+  // batches rather than retaining all queued message bodies in memory.
+  let after = 0;
+  for (let rows = batch.all(after); rows.length; rows = batch.all(after)) {
+    for (const row of rows) {
+      const outcome = replyOutcome(row.original_text);
+      if (outcome !== row.outcome) update.run(outcome, row.id);
+    }
+    after = rows[rows.length - 1].id;
+  }
+}
 
 // Older backups may omit these fields; the runtime adds them on open.
 const additiveColumns = [
@@ -138,6 +157,10 @@ function initSchema(db) {
       `).run();
       if (updated.changes) markDirty(db);
       db.prepare("INSERT INTO settings(key,value) VALUES(?,'1')").run(lastReplyMigrationKey);
+    }
+    if (!db.prepare('SELECT 1 FROM settings WHERE key=?').get(pendingOutcomeMigrationKey)) {
+      refreshPendingOutcomes(db);
+      db.prepare("INSERT INTO settings(key,value) VALUES(?,'1')").run(pendingOutcomeMigrationKey);
     }
   });
 }

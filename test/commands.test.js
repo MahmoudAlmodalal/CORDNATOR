@@ -1978,3 +1978,48 @@ test('private review filters preserve the proposed outcome and trainer across pa
     assert.equal(db.prepare("SELECT count(*) AS n FROM messages WHERE review='pending' AND task_id IS NULL").get().n, 44);
   } finally { db.close(); }
 });
+
+test('opening a legacy tracker refreshes only pending proposals for the review filters', async t => {
+  const key = 'pending_reply_outcome_v1';
+  const { filename, request } = fixture(t, db => db.exec(`
+    DELETE FROM settings WHERE key='${key}';
+    INSERT INTO trainers(id,name) VALUES('a','أحمد');
+    INSERT INTO tasks(id,trainer_id,title,status,due_at,last_reply_id,last_reminder_for)
+      VALUES(1,'a','تقرير','done','2026-01-15T10:00:00Z',4,'2026-01-15T10:00:00Z');
+    INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,outcome,candidate_id,task_id,draft)
+      VALUES
+      (2,'legacy:2','رفعت التقرير بس الرابط خربان','2026-01-15T08:00:00Z','a','reply','pending','done',1,NULL,NULL),
+      (3,'legacy:3','تمت إعادة إرسال التقرير','2026-01-15T09:00:00Z','a','reply','pending','followup',1,NULL,NULL),
+      (4,'legacy:4','رفعت التقرير بس الرابط خربان','2026-01-15T10:00:00Z','a','reply','confirmed','done',1,1,NULL),
+      (5,'legacy:5','تمت إعادة إرسال التقرير','2026-01-15T10:00:00Z','a','reply','pending','followup',1,NULL,'{}'),
+      (6,'legacy:6','تمت إعادة إرسال التقرير','2026-01-15T10:00:00Z','a','reply','excluded','followup',NULL,NULL,NULL),
+      (7,'legacy:7','تمت إعادة إرسال التقرير','2026-01-15T10:00:00Z','a','reply','pending','followup',1,1,NULL);
+  `));
+  const inbox = [];
+  const api = { async send(text) { inbox.push(text); },
+    async upload() { assert.fail('opening the review list must not upload'); },
+    async card() { assert.fail('opening the review list must not deliver cards'); } };
+  await request('/pending مراجعة تسليم', api, 700);
+  await request('/pending مراجعة متابعة', api, 701);
+  assert.match(inbox[0], /رسالة #3[^\n]+اقتراح: تسليم/u);
+  assert.doesNotMatch(inbox[0], /رسالة #2/u);
+  assert.match(inbox[1], /رسالة #2[^\n]+اقتراح: متابعة/u);
+  assert.doesNotMatch(inbox[1], /رسالة #3/u);
+  assert.ok(inbox.every(text => !text.includes('الرابط خربان') && !text.includes('إعادة إرسال')));
+
+  const db = openDb(filename);
+  try {
+    assert.deepEqual(db.prepare('SELECT outcome,candidate_id FROM messages ORDER BY id').all()
+      .map(row => [row.outcome, row.candidate_id]), [
+      ['followup', 1], ['done', 1], ['done', 1], ['followup', 1], ['followup', null], ['followup', 1],
+    ]);
+    assert.deepEqual({ ...db.prepare('SELECT status,due_at,last_reply_id,last_reminder_for FROM tasks WHERE id=1').get() }, {
+      status: 'done', due_at: '2026-01-15T10:00:00Z', last_reply_id: 4, last_reminder_for: '2026-01-15T10:00:00Z',
+    });
+    assert.equal(db.prepare("SELECT 1 FROM settings WHERE key='export_pending'").get(), undefined);
+    assert.equal(db.prepare('SELECT value FROM settings WHERE key=?').get(key).value, '1');
+    db.exec("CREATE TRIGGER no_repeat BEFORE UPDATE OF outcome ON messages BEGIN SELECT RAISE(ABORT,'already migrated'); END;");
+  } finally { db.close(); }
+  await request('/pending مراجعة تسليم', api, 702);
+  assert.match(inbox[2], /رسالة #3[^\n]+اقتراح: تسليم/u);
+});
