@@ -811,9 +811,9 @@ test('a reused workbook never reports the old mapping success as the new month',
   put.run('january', 'تقييم جودة الشرح للأسبوع ٢ شهر ٢٠٢٧-٠١: ٧٠٪', '2027-01-02T09:00:00Z');
   let wall = Date.parse('2027-01-02T11:00:00Z');
   let workbook = fakeWorkbook(trainer.name, 12, 2026).workbook;
-  const writes = [];
+  const writes = [], reads = [];
   const sync = () => syncTrainerSheets(db, sheetTargets([trainer]), {
-    async read() { return structuredClone(workbook); },
+    async read() { reads.push(id); return structuredClone(workbook); },
     async write(spreadsheetId, changes) { writes.push(spreadsheetId); applyCellChanges(workbook, changes); },
   }, new Date(wall), () => wall);
   const status = async (message_id, month) => {
@@ -824,6 +824,19 @@ test('a reused workbook never reports the old mapping success as the new month',
   };
   await sync();
   assert.match(await status(11, '2026-12'), /آخر نجاح مؤكّد: 2027-01-02 13:00/u);
+  const settings = db.prepare('SELECT value FROM settings WHERE key=?');
+  const statusKey = `google_sheets_status:${id}`, progressKey = `google_sheets:${id}`;
+  const confirmed = JSON.parse(settings.get(statusKey).value);
+  const { mapping, ...legacy } = confirmed;
+  const progress = settings.get(progressKey).value;
+  db.prepare('UPDATE settings SET value=? WHERE key=?').run(JSON.stringify(legacy), statusKey);
+  await status(15, '2026-12');
+  assert.deepEqual(JSON.parse(settings.get(statusKey).value), legacy, 'the report stays read-only');
+  await sync();
+  assert.deepEqual(JSON.parse(settings.get(statusKey).value), { ...legacy, mapping });
+  assert.equal(settings.get(progressKey).value, progress);
+  assert.deepEqual(reads, [id], 'binding an unchanged legacy result requires no new read');
+  assert.deepEqual(writes, [id], 'binding an unchanged legacy result requires no new write');
   trainer.google_sheets = { '2027-01': id };
   wall += 60_000;
   const held = await status(12, '2027-01');

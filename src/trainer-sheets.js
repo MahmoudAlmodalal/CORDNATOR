@@ -75,7 +75,7 @@ function safePlanDeadlines(value) {
   }
 }
 
-/** @typedef {{lastSuccess?: string, unreadablePlanObservation?: boolean, unreadableScoreObservation?: boolean, issue?: {code: string}, protectedPlanDeadlines?: {count: number, cells: string[], afterConfirmedInsert?: boolean}, protectedScores?: Array<{week: number, cell: string, nonNumeric?: boolean}>}} SavedSheetStatus */
+/** @typedef {{lastSuccess?: string, legacyMapping?: boolean, unreadablePlanObservation?: boolean, unreadableScoreObservation?: boolean, issue?: {code: string}, protectedPlanDeadlines?: {count: number, cells: string[], afterConfirmedInsert?: boolean}, protectedScores?: Array<{week: number, cell: string, nonNumeric?: boolean}>}} SavedSheetStatus */
 
 /** @returns {SavedSheetStatus & {pendingWrite?: boolean, unreadableProgress?: boolean}} */
 function lookupSheetStatus(get, spreadsheetId, asOf, mapping) {
@@ -119,7 +119,8 @@ function readSheetStatus(value, asOf, mapping) {
   if ((lastSuccess != null && !validTime) || (issue != null && typeof issue.code !== 'string')) {
     return { ...previous, ...unreadable };
   }
-  return { ...previous, ...(issue ? { issue } : {}) };
+  return { ...previous, ...(issue ? { issue } : {}),
+    ...(mapping !== undefined && saved.mapping === undefined && validTime ? { legacyMapping: true } : {}) };
 }
 
 function sheetSyncBackupWarnings(db, asOf = Date.now()) {
@@ -486,7 +487,8 @@ async function syncTrainerSheets(db, targets, api, now, clock = Date.now, { rech
       if (storedFileThrottle !== undefined && (fileThrottle || reconciled)) remove.run(fileKey, storedFileThrottle);
     };
     const mapping = mappingFingerprint(trainer, month);
-    const status = readSheetStatus(get.get(statusKey(spreadsheetId))?.value, asOf, mapping);
+    const savedStatus = get.get(statusKey(spreadsheetId))?.value;
+    const status = readSheetStatus(savedStatus, asOf, mapping);
     const saveStatus = value => save.run(statusKey(spreadsheetId), JSON.stringify({ ...value, mapping }));
     let observedScores = status.protectedScores;
     let unreadableScoreObservation = status.unreadableScoreObservation;
@@ -520,6 +522,12 @@ async function syncTrainerSheets(db, targets, api, now, clock = Date.now, { rech
         (status.protectedScores?.length || status.protectedPlanDeadlines || status.unreadablePlanObservation || unreadableScoreObservation) &&
         (!status.lastSuccess || asOf - Date.parse(status.lastSuccess) >= protectedCellRecheckMs);
       if (previous === fingerprint && !status.issue && !recheckDue) {
+        // Only an exact, confirmed snapshot proves which mapping produced a
+        // legacy success. Preserve its saved time and observations as-is.
+        if (status.legacyMapping && !status.unreadablePlanObservation && !status.unreadableScoreObservation) {
+          db.prepare('UPDATE settings SET value=? WHERE key=? AND value=?')
+            .run(JSON.stringify({ ...JSON.parse(savedStatus), mapping }), statusKey(spreadsheetId), savedStatus);
+        }
         clearFileThrottle();
         continue;
       }
