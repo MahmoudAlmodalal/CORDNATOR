@@ -491,6 +491,52 @@ test('OneDrive status fingerprints archive rows without collecting internal mess
   assert.equal(db.prepare("SELECT value FROM settings WHERE key='export_archive_snapshot'").get().value, `1:${hash}`);
 });
 
+test('/sync distinguishes inconsistent OneDrive receipts from a routine archive refresh', async t => {
+  const db = openDb();
+  t.after(() => db.close());
+  const { sendSyncReport } = require('../src/sync-report');
+  const instant = Date.parse('2026-12-14T09:00:00Z');
+  db.exec(`INSERT INTO messages(id,message_key,received_at,original_text)
+    VALUES (1,'fixture:1','2026-12-13T09:00:00Z','نص أرشيف تجريبي');
+    INSERT INTO settings(key,value) VALUES ('export_pending','2'),('export_archive_uploaded','1');`);
+  const save = db.prepare('INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)');
+  const get = key => db.prepare('SELECT value FROM settings WHERE key=?').get(key)?.value;
+  const hash = archiveSnapshot(db).hash;
+  const earlier = new Date(instant - 60_000).toISOString();
+  save.run('export_last_success', earlier);
+  const warning = /تأكيد رفع الأرشيف المحفوظ غير صالح/u;
+  let message_id = 890;
+  const report = async () => {
+    let output;
+    await sendSyncReport(db, [], { message_id: ++message_id, chat: { id: 7 } }, { month: '' },
+      async text => { output = text; }, () => instant);
+    assert.doesNotMatch(output, /fixture private|نص أرشيف|export_archive|[a-f0-9]{64}/u);
+    return output;
+  };
+  const legacy = await report();
+  assert.match(legacy, /ملفّا الأرشيف والمتابعة بانتظار الرفع/u);
+  assert.doesNotMatch(legacy, warning);
+  for (const raw of ['fixture private receipt', '', `2:${hash}`]) {
+    save.run('export_archive_snapshot', raw);
+    const output = await report();
+    assert.match(output, warning);
+    assert.match(output, /آخر رفع مؤكّد للملفّين: 2026-12-14 10:59/u);
+    assert.doesNotMatch(output, /الأرشيف المرفوع مطابق/u);
+    assert.equal(get('export_archive_snapshot'), raw);
+  }
+  save.run('export_archive_snapshot', `1:${hash}`);
+  assert.match(await report(), /الأرشيف المرفوع مطابق/u);
+  db.exec("UPDATE messages SET original_text='محتوى تجريبي جديد' WHERE id=1");
+  const changed = await report();
+  assert.doesNotMatch(changed, warning);
+  assert.match(changed, /ملفّا الأرشيف والمتابعة بانتظار الرفع/u);
+  save.run('export_archive_snapshot', `2:${hash}`);
+  const files = [];
+  await exportPending(db, async name => files.push(name), () => instant);
+  assert.deepEqual(files, [archive, tracking], 'an inconsistent receipt cannot skip the archive');
+  assert.doesNotMatch(await report(), warning);
+});
+
 test('an unconfirmed archive replacement invalidates the previous archive receipt', async t => {
   const db = openDb();
   t.after(() => db.close());

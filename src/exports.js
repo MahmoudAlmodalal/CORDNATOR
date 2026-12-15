@@ -38,11 +38,17 @@ const archiveSnapshotCheckpoint = 'export_archive_snapshot';
 const lastExportSuccess = 'export_last_success';
 const lastExportIssue = 'export_last_issue';
 
-function confirmedArchiveHash(select, archiveGeneration, pending) {
-  if (!validExportGeneration(archiveGeneration) || !validExportGeneration(pending) ||
-      BigInt(archiveGeneration) > BigInt(pending)) return null;
-  const receipt = readArchiveSnapshotReceipt(select.get(archiveSnapshotCheckpoint)?.value);
-  return receipt?.generation === archiveGeneration ? receipt.hash : null;
+function savedArchiveReceipt(select, archiveGeneration, pending) {
+  if (!validExportGeneration(pending)) return { hash: null, unreadable: false };
+  const snapshot = select.get(archiveSnapshotCheckpoint)?.value;
+  if (archiveGeneration == null) return { hash: null, unreadable: snapshot != null };
+  if (!validExportGeneration(archiveGeneration) || BigInt(archiveGeneration) > BigInt(pending)) {
+    return { hash: null, unreadable: true };
+  }
+  if (snapshot == null) return { hash: null, unreadable: false }; // Legacy receipt without a fingerprint.
+  const receipt = readArchiveSnapshotReceipt(snapshot);
+  return receipt?.generation === archiveGeneration
+    ? { hash: receipt.hash, unreadable: false } : { hash: null, unreadable: true };
 }
 
 function issueForSnapshot(raw, pending, file) {
@@ -61,7 +67,7 @@ function exportStatus(db, asOf = Date.now()) {
   const pending = select.get('export_pending')?.value;
   const pendingUnreadable = pending != null && !validExportGeneration(pending);
   const archiveGeneration = select.get(archiveCheckpoint)?.value;
-  const confirmedHash = confirmedArchiveHash(select, archiveGeneration, pending);
+  const { hash: confirmedHash, unreadable: archiveReceiptUnreadable } = savedArchiveReceipt(select, archiveGeneration, pending);
   // Compare the exported cells locally, without rendering a workbook, advancing
   // the receipt, or asking OneDrive to read or write a file.
   const archiveUploaded = confirmedHash != null && archiveFingerprint(db) === confirmedHash;
@@ -74,6 +80,7 @@ function exportStatus(db, asOf = Date.now()) {
     pendingUnreadable,
     archiveUploaded,
     archiveMatchesEarlier,
+    archiveReceiptUnreadable,
     lastSuccess,
     lastSuccessUnreadable: savedSuccess != null && lastSuccess == null,
     issue: pendingUnreadable ? null
@@ -98,7 +105,7 @@ async function exportPending(db, upload, clock = Date.now) {
   const snapshot = archiveSnapshot(db);
   // Even the same generation can need a fresh archive after the column layout
   // changes. Legacy receipts without a fingerprint cannot prove a match.
-  const reuseArchive = snapshot.hash === confirmedArchiveHash(select, archiveGeneration, pending.value);
+  const reuseArchive = snapshot.hash === savedArchiveReceipt(select, archiveGeneration, pending.value).hash;
   const save = db.prepare('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value');
   const remove = db.prepare('DELETE FROM settings WHERE key=?');
   async function uploadWorkbook(file, name, data) {
