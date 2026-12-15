@@ -809,3 +809,26 @@ test('tomorrow in the passive delivery clause is not a report of completed work'
   confirmReply(db, 3, 1);
   assert.equal(candidates(db, 'a')[0].status, 'done');
 });
+
+test('explicit passive delivery plans can be linked without closing or rescheduling the task', t => {
+  const { db, incoming } = fixture(t);
+  const due = '2026-12-15T14:00:00.000Z';
+  db.prepare('UPDATE tasks SET due_at=? WHERE id=1').run(due);
+  for (const [index, text] of ['التقرير رح ينبعت بكرا', 'الملف راح ينرفع اليوم',
+    'رح ينبعت التقرير', 'والنسخة النهائية رح تتسلّم بكرا', 'تقرير الحضور سوف يُرفع غدًا'].entries()) {
+    assert.equal(classify(text), 'reply', text);
+    assert.equal(replyOutcome(text), 'followup', text);
+    const id = index + 2;
+    prepareReply(db, incoming(id, text));
+    confirmReply(db, id, 1);
+    assert.equal(candidates(db, 'a')[0].status, 'following');
+    assert.equal(candidates(db, 'a')[0].due_at, due);
+  }
+  for (const text of ['رح ينفتح الاجتماع', 'التقرير بينرفع عند الحاجة', 'رح ينبعتان تقريران']) {
+    assert.equal(classify(text), 'unknown', text);
+    assert.equal(replyOutcome(text), 'followup', text);
+  }
+  assert.equal(classify('ممكن تبعت التقرير بكرا؟'), 'request');
+  assert.equal(replyOutcome('الملف انرفع أمس'), 'done');
+  assert.equal(replyOutcome('انبعت التقرير، والعرض رح ينبعت بكرا'), 'done');
+});

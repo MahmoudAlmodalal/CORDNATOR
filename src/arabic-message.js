@@ -46,7 +46,12 @@ const uncertainPhrases = String.raw`يمكن|ممكن|غالبا|على ال[أ�
 const uncertainLead = new RegExp(String.raw`^(?:(?:تمام|حاضر|معلش|عفوا)(?:\s*[،,:]\s*|\s+))?${leadingConjunction}(?:[أا]نا\s+)?(?:${uncertainPhrases})(?:\s*[:،,]\s*|\s+)(?:(?:[أإا]ن(?:ني|ي|ك|ه|ها)?|[تي]كون)\s+)*(?:قد\s+)?`, 'u');
 
 const plannedDelivery = new RegExp(String.raw`^(?:(?:تمام|حاضر|[إا]ن شاء الله)(?:\s*[،,:]\s*|\s+))?${leadingConjunction}(?:[أا]نا\s+)?(?:(?:رح|راح|سوف)\s+|س)(?:[أا](?:رسل|بع[تث]|رفع|سلم|نجز)(?:ها?|هم|لكم?)?|[أا]عيد\s+${repeatDelivery})(?=$|[^\p{L}])`, 'u');
-const startsWithPlannedDelivery = normalized => plannedDelivery.test(normalized.replace(politeRequest, ''));
+const explicitFuture = String.raw`(?:(?:رح|راح|سوف)\s+|س)`;
+const plannedPassiveDelivery = new RegExp(String.raw`^${leadingConjunction}(?:(?:${namedDeliverySubject}\s+)?${explicitFuture}[يت](?:نبعت|تبعت|نرفع|ترفع|نسلم|تسلم)|${namedDeliverySubject}\s+${explicitFuture}[يت]رفع)(?=$|[^\p{L}\p{M}\p{N}_])`, 'u');
+const startsWithPlannedDelivery = normalized => {
+  const words = normalized.replace(politeRequest, '');
+  return plannedDelivery.test(words) || plannedPassiveDelivery.test(words);
+};
 const deliveryNoun = String.raw`(?:[اأإآ]رسال|تسليم|رفع)`;
 // A delivery noun can take a definite article or an attached pronoun, not both.
 const inProgressNoun = String.raw`(?:جاري?|قيد)\s+(?:ال${deliveryNoun}|${deliveryNoun}(?:ها?|هما?|هن)?|[اإ]عاد[ةه]\s+${repeatDelivery})`;
