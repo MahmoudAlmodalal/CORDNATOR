@@ -210,23 +210,26 @@ function sheetRecordsByMonth(db, trainerId, months, now) {
   }
   const messages = db.prepare(`SELECT id, original_text, COALESCE(original_at,received_at) AS sent_at,
     ${messageInstant()} AS sent_instant
-    FROM messages WHERE type='note' AND review='recorded' AND trainer_id=? ORDER BY sent_at,id`).all(trainerId);
-  const evaluations = messages.flatMap(message => {
+    FROM messages WHERE type='note' AND review='recorded' AND trainer_id=? ORDER BY sent_at,id`).iterate(trainerId);
+  const evaluations = [];
+  for (const message of messages) {
     const entry = kpiEntry(message.original_text);
-    if (!entry) return [];
+    if (!entry) continue;
     if (message.sent_instant == null) {
       // A named month still needs a valid timestamp to order its evaluations,
       // but an unreadable timestamp cannot affect the other workbooks.
       if (!entry.month) throw new RecordDateError();
       const records = byMonth.get(entry.month);
       if (records) records.error ??= new RecordDateError();
-      return [];
+      continue;
     }
-    return [{ entry, sent: message.sent_instant, id: message.id }];
-  }).sort((a, b) => a.sent - b.sent || a.id - b.id);
-  for (const { entry: evaluation, sent } of evaluations) {
-    const destination = evaluation.month ? evaluation : period(sent, evaluation.week);
-    byMonth.get(destination.month)?.evaluations.push({ ...evaluation, week: destination.week });
+    const destination = entry.month ? entry : period(message.sent_instant, entry.week);
+    const records = byMonth.get(destination.month);
+    if (records) evaluations.push({ entry, sent: message.sent_instant, id: message.id, week: destination.week, records });
+  }
+  evaluations.sort((a, b) => a.sent - b.sent || a.id - b.id);
+  for (const { entry, week, records } of evaluations) {
+    records.evaluations.push({ ...entry, week });
   }
   return byMonth;
 }

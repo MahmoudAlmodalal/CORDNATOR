@@ -68,6 +68,38 @@ test('monthly plans use forwarding time for malformed original dates and keep KP
   assert.deepEqual(records.get('2026-01').evaluations.map(entry => entry.score), [0.8, 0.6]);
 });
 
+test('monthly Sheets sync streams KPI history and preserves targeted order and date errors', t => {
+  const db = openDb();
+  t.after(() => db.close());
+  loadTrainers(db, [{ id: 'a', name: 'أحمد' }]);
+  const note = db.prepare(`INSERT INTO messages(message_key,trainer_id,type,review,original_text,received_at)
+    VALUES (?,'a','note','recorded',?,?)`);
+  for (let i = 0; i < 80; i++) note.run(`old:${i}`, 'تقييم جودة الشرح للأسبوع ١ شهر ٢٠٢٦-١١: ٧٠٪', '2026-11-02T09:00:00Z');
+  note.run('tied:1', 'تقييم جودة الشرح للأسبوع ١ شهر ٢٠٢٧-٠١: ٨٠٪', '2027-01-01T00:30:00+02:00');
+  note.run('tied:2', 'تقييم جودة الشرح للأسبوع ١ شهر ٢٠٢٧-٠١: ٩٠٪', '2026-12-31T22:30:00Z');
+  note.run('implicit', 'تقييم جودة الشرح للأسبوع ١: ٦٠٪', '2026-12-31T22:15:00Z');
+  note.run('bad:named', 'تقييم جودة الشرح للأسبوع ١ شهر ٢٠٢٦-١١: ١٠٪', 'fixture invalid date');
+  let inspected = 0;
+  const streaming = { prepare(sql) {
+    const statement = db.prepare(sql);
+    if (!sql.includes("FROM messages WHERE type='note'")) return statement;
+    return {
+      all() { assert.fail('KPI note history must not be materialized up front'); },
+      *iterate(id) { for (const message of statement.iterate(id)) { inspected++; yield message; } },
+    };
+  } };
+  const read = months => sheetRecordsByMonth(streaming, 'a', months, new Date('2027-01-02T09:00:00Z'));
+  const january = read(['2027-01']).get('2027-01');
+  assert.deepEqual(january.evaluations.map(({ score }) => score), [0.6, 0.8, 0.9]);
+  assert.equal(january.error, undefined);
+  assert.equal(inspected, 84, 'notes still need inspection because their text can name another month');
+  const both = read(['2026-11', '2027-01']);
+  assert.equal(both.get('2026-11').error?.issue.code, 'record_date');
+  assert.deepEqual(both.get('2027-01'), january);
+  note.run('bad:implicit', 'تقييم جودة الشرح للأسبوع ١: ١٠٪', 'fixture invalid date');
+  assert.throws(() => read(['2027-01']), /Invalid date in recorded KPI note/u);
+});
+
 test('monthly plans ignore a wrong-trainer completion and stale last-reply text', t => {
   const db = openDb();
   t.after(() => db.close());
