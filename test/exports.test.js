@@ -308,6 +308,55 @@ for (const reuse of [true, false]) {
   });
 }
 
+test('queueing new data preserves an unreadable OneDrive generation across a trigger upgrade', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'trainer-export-queue-upgrade-'));
+  const filename = join(dir, 'tracker.sqlite');
+  let db = openDb(filename);
+  t.after(() => { db?.close(); rmSync(dir, { recursive: true, force: true }); });
+  loadTrainers(db, [{ id: 'a', name: 'اسم تجريبي قديم' }]);
+  db.exec(`INSERT INTO messages(id,message_key,received_at,original_text,trainer_id)
+    VALUES (1,'fixture:1','2026-12-14T10:00:00Z','سجل تجريبي','a');
+    DROP TRIGGER IF EXISTS refresh_exports_after_trainer_rename;
+    DROP TRIGGER IF EXISTS refresh_exports_after_trainer_rename_v2;
+    CREATE TRIGGER refresh_exports_after_trainer_rename AFTER UPDATE OF name ON trainers
+    WHEN NEW.name IS NOT OLD.name BEGIN
+      INSERT INTO settings(key,value) VALUES ('export_pending','1')
+      ON CONFLICT(key) DO UPDATE SET value=CAST(value AS INTEGER)+1;
+    END;
+    INSERT INTO settings(key,value) VALUES ('export_pending','fixture damaged queue'),
+      ('export_archive_uploaded','1'),('export_throttle','fixture saved pause');`);
+  db.close();
+  db = undefined;
+  db = openDb(filename);
+  const get = key => db.prepare('SELECT value FROM settings WHERE key=?').get(key)?.value;
+  loadTrainers(db, [{ id: 'a', name: 'اسم تجريبي جديد' }]);
+  assert.equal(db.prepare("SELECT name FROM trainers WHERE id='a'").get().name, 'اسم تجريبي جديد');
+  assert.equal(get('export_pending'), 'fixture damaged queue', 'an upgraded legacy trigger keeps the hold');
+  const set = db.prepare("UPDATE settings SET value=? WHERE key='export_pending'");
+  for (const invalid of ['fixture damaged queue', '01', '1e2', '9223372036854775808']) {
+    set.run(invalid);
+    markDirty(db);
+    assert.equal(get('export_pending'), invalid);
+  }
+  assert.equal(get('export_archive_uploaded'), '1');
+  assert.equal(get('export_throttle'), 'fixture saved pause');
+  await assert.rejects(exportPending(db, () => assert.fail('damaged progress must not reach OneDrive')),
+    /Unreadable saved OneDrive upload queue/u);
+  set.run('1');
+  markDirty(db);
+  assert.equal(get('export_pending'), '2');
+  loadTrainers(db, [{ id: 'a', name: 'اسم تجريبي آخر' }]);
+  assert.equal(get('export_pending'), '3');
+  set.run('9223372036854775806');
+  markDirty(db);
+  assert.equal(get('export_pending'), '9223372036854775807');
+  markDirty(db);
+  const exhausted = get('export_pending');
+  assert.equal(exportStatus(db).pendingUnreadable, true);
+  markDirty(db);
+  assert.equal(get('export_pending'), exhausted, 'an exhausted generation is not reused or reset');
+});
+
 test('an invalid local OneDrive queue stops upload and stays distinct from a provider retry', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'trainer-export-invalid-queue-'));
   const filename = join(dir, 'tracker.sqlite');

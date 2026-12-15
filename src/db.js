@@ -4,9 +4,14 @@ const { reminderQueue, unreadableReminderReceipt, reminderReceiptIndex, scopedRe
 const { sqlDeadline, sqlCalendarInstant } = require('./sql-timestamps');
 const { awaitingIntake } = require('./archive');
 const { awaitingCorrection } = require('./corrections');
+const { maxExportGeneration } = require('./export-receipts');
 
+// A cast alone turns damaged text into a plausible counter. Require an
+// exact positive integer round trip and never wrap an exhausted generation.
 const markDirtySql = `INSERT INTO settings(key, value) VALUES ('export_pending', '1')
-  ON CONFLICT(key) DO UPDATE SET value = CAST(value AS INTEGER) + 1`;
+  ON CONFLICT(key) DO UPDATE SET value = CASE
+    WHEN CAST(value AS INTEGER) = ${maxExportGeneration} THEN 'exhausted' ELSE CAST(value AS INTEGER) + 1 END
+  WHERE CAST(value AS INTEGER) > 0 AND value = CAST(CAST(value AS INTEGER) AS TEXT) COLLATE BINARY`;
 const lastReplyMigrationKey = 'last_reply_same_trainer_v4';
 // Bump when a classifier release changes the outcome of existing proposals.
 const pendingOutcomeMigrationKey = 'pending_reply_outcome_v27';
@@ -117,7 +122,7 @@ function initSchema(db) {
       DELETE FROM settings WHERE key IN ('export_archive_uploaded', 'export_archive_snapshot', 'export_last_issue');
     END;
     DROP TRIGGER IF EXISTS clear_stale_receipts_for_new_export;
-    CREATE TRIGGER IF NOT EXISTS refresh_exports_after_trainer_rename AFTER UPDATE OF name ON trainers
+    CREATE TRIGGER IF NOT EXISTS refresh_exports_after_trainer_rename_v2 AFTER UPDATE OF name ON trainers
     WHEN NEW.name IS NOT OLD.name AND (
       EXISTS (SELECT 1 FROM messages WHERE trainer_id=NEW.id) OR
       EXISTS (SELECT 1 FROM tasks WHERE trainer_id=NEW.id)
@@ -125,6 +130,7 @@ function initSchema(db) {
     BEGIN
       ${markDirtySql};
     END;
+    DROP TRIGGER IF EXISTS refresh_exports_after_trainer_rename;
     CREATE TRIGGER IF NOT EXISTS refresh_request_card AFTER UPDATE OF status,last_reply_id ON tasks
     WHEN NEW.status IS NOT OLD.status OR NEW.last_reply_id IS NOT OLD.last_reply_id
     BEGIN
