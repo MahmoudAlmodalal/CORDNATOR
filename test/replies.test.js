@@ -1770,3 +1770,39 @@ test('a standalone fault on a named link or file goes to reply review', t => {
   assert.equal(candidates(db, 'a')[0].status, 'done');
   assert.equal(dueReminderCount(db, when), 0);
 });
+
+test('terminal punctuation stays inside an exact quoted permission-screen message', t => {
+  const { db, incoming } = fixture(t);
+  const { reportsDeliveryAccessFailure } = require('../src/replies');
+  const sample = 'رفعت التقرير، الرابط بيظهر «الوصول مرفوض.»';
+  for (const text of [
+    sample,
+    'رابط التقرير بيظهر “Access denied!”',
+    'رفعت التقرير، الرابط بيظهر: «طلب وصول!»',
+    'أرسلت الفيديو والرابط بيظهر "You need access." عند المستلمين',
+    'رفعت التقرير، الرابط بيظهر «الوصول مرفوض».',
+  ]) {
+    assert.equal(classify(text), 'reply', text);
+    assert.equal(replyOutcome(text), 'followup', text);
+    assert.equal(reportsDeliveryAccessFailure(text), true, text);
+  }
+  for (const text of [
+    'رفعت التقرير، الرابط بيظهر «خطأ!»',
+    'رفعت التقرير، الرابط بيظهر «الوصول مرفوض للملف القديم!»',
+    'رفعت التقرير، الرابط بيظهر «الوصول مرفوض!"',
+    'رفعت التقرير، الرابط بيظهر «الوصول مرفوض!!»',
+    'رفعت التقرير، راجعت العرض، والرابط بيظهر «الوصول مرفوض.»',
+    'رفعت التقرير، بس رابط الفيديو الثاني بيظهر «ما عندك صلاحية!»',
+  ]) {
+    assert.equal(replyOutcome(text), 'done', text);
+    assert.equal(reportsDeliveryAccessFailure(text), false, text);
+  }
+  const question = 'رفعت التقرير، الرابط بيظهر «الوصول مرفوض؟»';
+  assert.equal(replyOutcome(question), 'followup');
+  assert.equal(reportsDeliveryAccessFailure(question), false);
+  assert.equal(prepareReply(db, incoming(2, sample)).outcome, 'followup');
+  assert.equal(candidates(db, 'a')[0].status, 'waiting');
+  assert.equal(confirmReply(db, 2, 1).outcome, 'followup');
+  assert.equal(candidates(db, 'a')[0].status, 'following');
+  assert.equal(db.prepare('SELECT original_text FROM messages WHERE id=2').get().original_text, sample);
+});

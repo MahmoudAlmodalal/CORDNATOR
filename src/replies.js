@@ -5,7 +5,7 @@ const { validCalendarDay } = require('./dates');
 const { analysisText, startsWithQuestion, completionReport, findReportedDelivery, startsWithConditionalCompletion,
   startsWithUncertainCompletion, startsWithPlannedDelivery, startsWithInProgressDelivery,
   startsWithNegatedDelivery, passiveDeliveryHasFutureTiming, attachmentAccessIssue, sentAttachmentReference, namedReportTitle,
-  startsWithAccessFailure, isAttachmentAccessFollowup, deliveryAfterAccessUpdate } = require('./arabic-message');
+  startsWithAccessFailure, isAttachmentAccessFollowup, deliveryAfterAccessUpdate, normalizePermissionScreenPunctuation } = require('./arabic-message');
 
 function confirmedReplyOrder(alias) {
   const received = sqlCalendarInstant(`${alias}.received_at`);
@@ -168,7 +168,7 @@ function attachmentFailureApplies(comment, subject) {
 }
 
 function undeliverableAttachment(delivery, leadingSubject) {
-  const [first = '', next = ''] = delivery.split(accessClause, 2).map(clause => clause.trim());
+  const [first = '', next = ''] = normalizePermissionScreenPunctuation(delivery).split(accessClause, 2).map(clause => clause.trim());
   const contrast = /^(?:و?(?:بس|لكن))\s+/u;
   if (leadingSubject != null && joinedPassiveAccess.test(first)) {
     const immediate = attachmentFailureApplies(first.replace(leadingConnector, ''), leadingSubject);
@@ -185,7 +185,7 @@ function undeliverableAttachment(delivery, leadingSubject) {
 function hasDistinctAccessComment(words) {
   const completion = findReportedDelivery(words);
   if (completion?.index !== 0) return false;
-  const comment = separateNamedAccessComment.exec(words.slice(completion[0].length).trim());
+  const comment = separateNamedAccessComment.exec(normalizePermissionScreenPunctuation(words.slice(completion[0].length).trim()));
   // Different kinds are explicit. Bare or differently numbered videos
   // alone do not prove which video was delivered or completed.
   return !!comment && accessArtifactKind(comment[1]) !== accessArtifactKind(comment[2]);

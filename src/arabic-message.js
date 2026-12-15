@@ -52,7 +52,17 @@ const englishPermissionScreens = ['access denied', 'you need access', 'request a
 const permissionScreenText = String.raw`(?:طلب\s+(?:وصول|[اإ]ذن\s+الوصول)|الوصول\s+مرفوض|ما\s+عندك\s+${accessPermission}|${englishPermissionScreens})`;
 // Only the complete known screen text can be wrapped in a matching pair.
 const quotedPermissionScreen = String.raw`\s*${permissionScreenText}\s*`;
-const attachmentPermissionPrompt = String.raw`(?:بيطلع|بطلع|بيظهر|يظهر)(?:\s*:\s*|\s+)(?:${permissionScreenText}|"${quotedPermissionScreen}"|«${quotedPermissionScreen}»|“${quotedPermissionScreen}”)`;
+const permissionAppearanceLead = String.raw`(?:بيطلع|بطلع|بيظهر|يظهر)(?:\s*:\s*|\s+)`;
+const permissionQuotePairs = [['"', '"'], ['«', '»'], ['“', '”']];
+const quotedPermissionAlternatives = permissionQuotePairs.map(([open, close]) => open + quotedPermissionScreen + close).join('|');
+const attachmentPermissionPrompt = String.raw`${permissionAppearanceLead}(?:${permissionScreenText}|${quotedPermissionAlternatives})`;
+const punctuatedPermissionScreens = permissionQuotePairs.map(([open, close]) =>
+  new RegExp(String.raw`(^|[^\p{L}\p{M}\p{N}_])(${permissionAppearanceLead}${open}\s*${permissionScreenText})[.!](\s*${close})`, 'gu'));
+function normalizePermissionScreenPunctuation(words) {
+  // Only skip one terminal mark inside an exact, matched access-screen quote.
+  if (!/[.!]\s*["»”]/u.test(words)) return words;
+  return punctuatedPermissionScreens.reduce((copy, pattern) => copy.replace(pattern, '$1$2$3'), words);
+}
 const attachmentAccessIssue = String.raw`(?:${cannotOpenAttachment}|خربان|معطل|تالف|مقفول|منتهي(?:\s+الصلاحية)?|${missingAttachmentPermission}|${attachmentPermissionPrompt})${recipientAccessScope}`;
 const sentAttachmentReference = String.raw`(?:اللي|الذي)\s+(?:بعثته|[اأإ]رسلته|رفعته)`;
 const namedAttachmentObject = String.raw`(?:رابط|ملف)\s+${namedDeliverySubject}`;
@@ -73,7 +83,7 @@ function deliveryAfterAccessUpdate(normalized) {
   // Only a complete, adjacent resend of the named file counts here.
   return explicitReplacementDelivery.test(tail) ? 'done' : 'followup';
 }
-const startsWithAccessFailure = normalized => standaloneAccessReport.test(normalized);
+const startsWithAccessFailure = normalized => standaloneAccessReport.test(normalizePermissionScreenPunctuation(normalized));
 // A report about access (even a repair) is not a new delivery.
 const isAttachmentAccessFollowup = normalized =>
   startsWithAccessFailure(normalized) || standalonePermissionUpdate.test(normalized) || standaloneAccessRepair.test(normalized);
@@ -115,4 +125,4 @@ module.exports = { analysisText, politeRequest, startsWithQuestion, completionRe
   startsWithConditionalCompletion, startsWithUncertainCompletion, startsWithPlannedDelivery,
   startsWithInProgressDelivery, startsWithDeliveryReply, startsWithNegatedDelivery, passiveDeliveryHasFutureTiming,
   attachmentAccessIssue, sentAttachmentReference, namedReportTitle,
-  startsWithAccessFailure, isAttachmentAccessFollowup, deliveryAfterAccessUpdate };
+  startsWithAccessFailure, isAttachmentAccessFollowup, deliveryAfterAccessUpdate, normalizePermissionScreenPunctuation };
