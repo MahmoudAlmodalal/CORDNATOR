@@ -64,6 +64,7 @@ function summaryPages(db, now, {
   const proposedReplies = filter === 'proposed_reply';
   const dueReminders = filter === 'due_reminders';
   const overdue = filter === 'overdue';
+  const undated = filter === 'undated';
   const asOf = now.getTime();
   const hasProposedReply = `EXISTS (SELECT 1 FROM messages m WHERE ${awaitingReview()}
     AND m.candidate_id=tasks.id AND m.trainer_id=tasks.trainer_id)`;
@@ -84,6 +85,7 @@ function summaryPages(db, now, {
       ${proposedReplies ? `AND ${hasProposedReply}` : ''}
       ${dueReminders ? `AND ${reminderUnsent} AND ${dueInstant} <= ?` : ''}
       ${overdue ? `AND ${dueInstant} < ?` : ''}
+      ${undated ? `AND ${dueInstant} IS NULL` : ''}
       ${bounded ? `AND ${dueInstant} >= ? AND ${dueInstant} < ?` : ''}
     ORDER BY trainers.name, tasks.trainer_id, due_instant IS NULL, due_instant, tasks.id
   `).all(...(onlyTrainer == null ? [] : [onlyTrainer]), ...(dueReminders || overdue ? [asOf / 1000] : []),
@@ -95,7 +97,6 @@ function summaryPages(db, now, {
   for (const row of rows) {
     const dated = row.due_instant != null;
     const due = dated ? Math.round(row.due_instant * 1000) : NaN;
-    if (filter === 'undated' && dated) continue;
     const localDeadline = dated ? formatSavedDeadline(due) : null;
     const localDay = localDeadline?.slice(0, 10);
     if (dayRange && (!localDay || localDay < dayRange.first || localDay > dayRange.last)) continue;

@@ -344,3 +344,44 @@ test('the overdue list retrieves only the matching past deadlines from SQLite', 
   assert.doesNotMatch(pages.join('\n'), /موعد الآن|تالف|بلا وقت|مدرّب آخر|منجَز|مستقبلي/u);
   assert.equal(db.prepare('SELECT count(*) AS n FROM tasks').get().n, 5006);
 });
+
+test('the undated list retrieves only tasks without a usable deadline and keeps the distinct labels', async t => {
+  const db = openDb();
+  t.after(() => db.close());
+  const { startDue } = require('../src/dates');
+  const now = new Date('2026-01-15T15:00:00.000Z');
+  db.exec(`INSERT INTO trainers(id,name) VALUES ('a','أحمد'),('b','سارة');
+    INSERT INTO tasks(id,trainer_id,title,due_at,status) VALUES
+    (1,'a','الخانة الفارغة','','waiting'),
+    (2,'a','التاريخ غير الممكن','2026-02-30T10:00:00Z','waiting'),
+    (3,'a','موعد جديد لم يُحفظ',NULL,'following'),
+    (4,'a','موعد نشط قيد التعديل','2026-01-17T12:00:00Z','waiting'),
+    (5,'b','تكليف مدرّب آخر',NULL,'following'),
+    (6,'a','تكليف منجَز',NULL,'done'),
+    (7,'a','التكليف غير المؤرّخ',NULL,'waiting');
+    WITH RECURSIVE fixtures(id) AS (VALUES(100) UNION ALL SELECT id+1 FROM fixtures WHERE id<3099)
+    INSERT INTO tasks(id,trainer_id,title,due_at) SELECT id,'a','تكليف مؤرّخ','2026-01-17T10:00:00Z' FROM fixtures;`);
+  db.prepare('UPDATE tasks SET due_draft=? WHERE id IN (3,4)').run(JSON.stringify(startDue(now.toISOString()).draft));
+  const before = db.prepare('SELECT id,due_at,due_draft,status FROM tasks WHERE id<=7 ORDER BY id').all();
+  const rowsRead = [];
+  const counted = { prepare(sql) {
+    const statement = db.prepare(sql);
+    if (!sql.includes('AS review_pending')) return statement;
+    return { all(...args) {
+      const rows = statement.all(...args);
+      rowsRead.push({ count: rows.length, sample: rows.slice(0, 5).map(row => row.id) });
+      return rows;
+    } };
+  } };
+  const pages = [];
+  const message = { chat: { type: 'private', id: 7 }, message_id: 202, text: '/pending بلا موعد id a' };
+  await sendOpenTasks(counted, now, message, parsePendingRequest(message), async page => { pages.push(page); });
+  assert.deepEqual(rowsRead, [{ count: 4, sample: [1, 2, 3, 7] }]);
+  const report = pages.join('\n');
+  assert.match(report, /الخانة الفارغة[^\n]+بلا موعد/u);
+  assert.match(report, /التاريخ غير الممكن[^\n]+موعد غير صالح/u);
+  assert.match(report, /موعد جديد لم يُحفظ[^\n]+موعد بانتظار التحديد/u);
+  assert.match(report, /التكليف غير المؤرّخ[^\n]+بلا موعد/u);
+  assert.doesNotMatch(report, /موعد نشط|مدرّب آخر|تكليف منجَز|تكليف مؤرّخ/u);
+  assert.deepEqual(db.prepare('SELECT id,due_at,due_draft,status FROM tasks WHERE id<=7 ORDER BY id').all(), before);
+});
