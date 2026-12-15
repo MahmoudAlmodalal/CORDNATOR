@@ -102,7 +102,8 @@ function oneDriveStatusText(db, asOf, configured) {
     const { status } = issue;
     const code = status ? ` (HTTP ${status})` : '';
     let detail = 'تعذّر الرفع. راجع الاتصال إذا استمر العطل';
-    if (issue.unconfirmed) detail = 'لم يصل تأكيد الرفع؛ بقي الملف بانتظار المحاولة التالية';
+    if (issue.unconfirmed) detail = retryDelayUnreadable ? 'لم يصل تأكيد الرفع'
+      : 'لم يصل تأكيد الرفع؛ بقي الملف بانتظار المحاولة التالية';
     if (status === 401 || status === 403) detail = 'راجع صلاحية حساب Microsoft للكتابة في مجلد «متابعة المدربين»';
     if (status === 404) detail = 'تحقّق من وجود مجلد «متابعة المدربين» في OneDrive للحساب المتصل';
     if (status === 429) detail = `بلغ الرفع حدّ الطلبات${retryDelayUnreadable ? '' : '، وستُعاد المحاولة ضمن الجدولة'}`;

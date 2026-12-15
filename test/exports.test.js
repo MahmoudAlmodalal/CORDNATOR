@@ -477,6 +477,50 @@ test('an unreadable OneDrive retry delay holds a pending export without losing i
   assert.equal(get('export_throttle'), undefined);
 });
 
+test('OneDrive status does not promise a retry when an unconfirmed upload is held', async t => {
+  const db = openDb();
+  t.after(() => db.close());
+  const { sendSyncReport } = require('../src/sync-report');
+  let now = Date.parse('2026-12-14T09:00:00Z');
+  let confirmTracking = false;
+  const uploads = [];
+  const runExport = () => exportPending(db, async name => {
+    uploads.push(name);
+    if (name === tracking && !confirmTracking) throw new MissingUploadConfirmationError();
+  }, () => now);
+  const save = db.prepare('INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)');
+  const get = key => db.prepare('SELECT value FROM settings WHERE key=?').get(key)?.value;
+  const report = async message_id => {
+    let output;
+    await sendSyncReport(db, [], { message_id, chat: { id: 7 } }, { month: '' },
+      async text => { output = text; }, () => now);
+    return output;
+  };
+  markDirty(db);
+  await assert.rejects(runExport(), MissingUploadConfirmationError);
+  assert.match(await report(813), /ملف المتابعة: لم يصل تأكيد الرفع؛ بقي الملف بانتظار المحاولة التالية/u);
+  const receipt = get('export_archive_snapshot');
+  assert.ok(receipt);
+  save.run('export_throttle', 'fixture corrupt hold');
+  const held = await report(814);
+  assert.match(held, /ملف المتابعة: لم يصل تأكيد الرفع\./u);
+  assert.match(held, /تعذّر قراءة مهلة إعادة الرفع المحفوظة في OneDrive؛ أُوقف الرفع التلقائي/u);
+  assert.doesNotMatch(held, /المحاولة التالية|fixture corrupt hold/u);
+  await assert.rejects(runExport(), /Unreadable saved OneDrive retry delay/u);
+  assert.deepEqual(uploads, [archive, tracking]);
+  assert.equal(get('export_archive_snapshot'), receipt);
+
+  confirmTracking = true;
+  const retryAt = now + 60_000;
+  save.run('export_throttle', JSON.stringify({ until: retryAt, attempts: 1 }));
+  await runExport();
+  assert.deepEqual(uploads, [archive, tracking]);
+  now = retryAt;
+  await runExport();
+  assert.deepEqual(uploads, [archive, tracking, tracking]);
+  assert.doesNotMatch(await report(815), /لم يصل تأكيد الرفع|أُوقف الرفع التلقائي/u);
+});
+
 test('OneDrive status fingerprints archive rows without collecting internal message fields', t => {
   const db = openDb();
   t.after(() => db.close());
