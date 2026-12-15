@@ -6,7 +6,7 @@ const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const ExcelJS = require('exceljs');
 const { openDb, loadTrainers, markDirty } = require('../src/db');
-const { confirmReply } = require('../src/replies');
+const { prepareReply, confirmReply } = require('../src/replies');
 const { stageCorrection, commitCorrection } = require('../src/corrections');
 const { exportPending, exportStatus, trackingWorkbook } = require('../src/exports');
 const { archiveSnapshot } = require('../src/archive-export');
@@ -455,4 +455,35 @@ test('renaming a referenced trainer refreshes both workbooks without another mes
   loadTrainers(db, [{ id: 'a', name: 'الاسم الجديد', alias: 'وسم جديد' }]);
   await exportPending(db, upload);
   assert.equal(uploads, 4);
+});
+
+test('tracking Excel shows a confirmed broken-link follow-up until the replacement is confirmed', async t => {
+  const db = openDb();
+  t.after(() => db.close());
+  loadTrainers(db, [{ id: 'a', name: 'أحمد' }]);
+  db.exec(`INSERT INTO messages(id,message_key,received_at,original_text,type,trainer_id)
+    VALUES(1,'fixture:1','2026-12-15T11:00:00Z','أرسل تقرير الحضور','request','a');
+    INSERT INTO tasks(id,trainer_id,title,due_at)
+    VALUES(1,'a','تقرير الحضور','2026-12-15T14:00:00Z');`);
+  const addReply = (id, text, sentAt) => prepareReply(db, db.prepare(`INSERT INTO messages
+    (id,message_key,received_at,original_at,original_text,type,trainer_id)
+    VALUES(?,?,'2026-12-15T14:30:00Z',?,?,'reply','a') RETURNING *`)
+    .get(id, `fixture:${id}`, sentAt, text));
+  const snapshot = async () => {
+    const [header, row] = await rows(await trackingWorkbook(db));
+    return ['الموعد (القدس)', 'الحالة', 'آخر رد مؤكّد', 'وقت آخر رد مؤكّد (القدس)']
+      .map(label => { assert.ok(header.includes(label)); return row[header.indexOf(label)] ?? null; });
+  };
+  const deadline = '2026-12-15 16:00:00';
+  const broken = 'رفعت التقرير بس الرابط خربان';
+  const replacement = 'أعدت إرسال التقرير والرابط شغّال';
+  assert.equal(addReply(2, broken, '2026-12-15T13:55:00Z').outcome, 'followup');
+  assert.deepEqual(await snapshot(), [deadline, 'بانتظار الرد', null, null]);
+  confirmReply(db, 2, 1);
+  const openRow = [deadline, 'قيد المتابعة', broken, '2026-12-15 15:55:00'];
+  assert.deepEqual(await snapshot(), openRow);
+  assert.equal(addReply(3, replacement, '2026-12-15T14:10:00Z').outcome, 'done');
+  assert.deepEqual(await snapshot(), openRow);
+  confirmReply(db, 3, 1);
+  assert.deepEqual(await snapshot(), [deadline, 'أبلغ بالإنجاز', replacement, '2026-12-15 16:10:00']);
 });
