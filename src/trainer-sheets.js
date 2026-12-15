@@ -295,7 +295,19 @@ function writePlan(requests, sheet, plans, protectedDeadlines) {
   requests.push(...insertions);
 }
 
-function writeEvaluations(requests, protectedScores, sheet, week, { plans, evaluations }) {
+function planTitlesByWeekAndCriterion(plans) {
+  /** @type {Map<string, Set<string>>} */
+  const groups = new Map();
+  for (const { week, criterion, values } of plans) {
+    if (criterion == null) continue;
+    const key = `${week}:${criterion}`;
+    if (!groups.has(key)) groups.set(key, new Set());
+    groups.get(key).add(values[1]);
+  }
+  return groups;
+}
+
+function writeEvaluations(requests, protectedScores, sheet, week, evaluations, planTitles) {
   const rows = rowsOf(sheet);
   const criteria = new Set();
   const current = new Map();
@@ -325,8 +337,7 @@ function writeEvaluations(requests, protectedScores, sheet, week, { plans, evalu
     }
     criteria.add(criterion);
     const evaluation = current.get(criterion);
-    const tasks = plans.filter(plan => plan.week === week && plan.criterion === criterion);
-    const plan = evaluation?.plan ?? [...new Set(tasks.map(task => task.values[1]))].join('\n');
+    const plan = evaluation?.plan ?? Array.from(planTitles.get(`${week}:${criterion}`) ?? []).join('\n');
     writeCell(requests, sheet.properties.sheetId, index, 2, cells[2], key, plan || null);
     const score = evaluation?.score ?? null;
     const existing = cells[3]?.userEnteredValue?.numberValue;
@@ -383,6 +394,7 @@ function workbookChanges(workbook, trainer, month, records) {
     throw new TemplateError(`Trainer ${trainer.id}: trainer name in B2 does not match ${month}`, 'plan_trainer_name');
   }
   writePlan(requests, plan, records.plans, protectedPlanDeadlines);
+  const planTitles = planTitlesByWeekAndCriterion(records.plans);
   for (let week = 1; week <= 4; week += 1) {
     const sheet = uniqueTab(sheets, `الاسبوع ${week}`, week);
     if (!sheet) {
@@ -393,7 +405,7 @@ function workbookChanges(workbook, trainer, month, records) {
     if (!period || Number(period[1]) !== Number(monthNumber) || period[2] !== year) {
       throw new TemplateError(`Trainer ${trainer.id}: KPI week ${week} does not match ${month}`, 'kpi_period_mismatch', week);
     }
-    writeEvaluations(requests, protectedScores, sheet, week, records);
+    writeEvaluations(requests, protectedScores, sheet, week, records.evaluations, planTitles);
   }
   return { requests, protectedScores, protectedPlanDeadlines, planSheetId: plan.properties.sheetId };
 }

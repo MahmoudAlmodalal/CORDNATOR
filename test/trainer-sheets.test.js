@@ -274,6 +274,44 @@ test('a new plan task does not claim rows with manual notes or formulas outside 
   assert.equal(rows.filter(r => r.values[1]?.note?.includes('|plan:1|')).length, 1);
 });
 
+test('weekly KPI plans keep ordered unique task titles unless the supervisor supplied a plan', async t => {
+  const db = openDb();
+  t.after(() => db.close());
+  const trainer = { id: 'a', name: 'مدرّب تجريبي', google_sheets: { '2027-01': 'fixture-kpi-plan' } };
+  loadTrainers(db, [trainer]);
+  const task = db.prepare("INSERT INTO tasks(id,trainer_id,title,due_at) VALUES (?,'a',?,?)");
+  const request = db.prepare(`INSERT INTO messages(id,message_key,trainer_id,type,original_text,received_at,task_id)
+    VALUES (?,?,'a','request',?,?,?)`);
+  for (const [index, [title, text, day]] of [
+    ['محاضرة ب', 'أرسل المحاضرة', '02'], ['محاضرة أ', 'أرسل المحاضرة', '02'],
+    ['محاضرة ب', 'أرسل المحاضرة', '02'], ['محاضرة ثانية', 'أرسل المحاضرة', '09'],
+    ['منشور الأسبوع الثاني', 'أرسل المنشور للنشر', '09'],
+  ].entries()) {
+    const id = index + 1;
+    task.run(id, title, `2027-01-${day}T16:00:00Z`);
+    request.run(id, `fixture:${id}`, text, `2027-01-${day}T08:00:00Z`, id);
+  }
+  const note = db.prepare(`INSERT INTO messages(message_key,trainer_id,type,review,original_text,received_at)
+    VALUES (?,'a','note','recorded',?,'2027-01-09T10:00:00Z')`);
+  note.run('fixture:plan', 'خطة الالتزام بالخطة ومواعيد تسليم المحاضرات للأسبوع ٢: خطة المشرف للأسبوع الثاني');
+  note.run('fixture:score', 'تقييم جودة الشرح للأسبوع ١: ٨٠٪');
+  const { workbook, weeks } = fakeWorkbook(trainer.name, 1, 2027);
+  const first = weeks[0].data[0].rowData, second = weeks[1].data[0].rowData;
+  const manual = { ...cell(0.7), note: 'درجة يدوية' };
+  first[7].values[3] = structuredClone(manual);
+  const now = new Date('2027-01-09T12:00:00Z');
+  const api = { async read() { return structuredClone(workbook); },
+    async write(_id, changes) { applyCellChanges(workbook, changes); } };
+  await syncTrainerSheets(db, sheetTargets([trainer]), api, now, () => now.getTime());
+  const planAt = (rows, criterion) => rows[criterion + 5].values[2].userEnteredValue?.stringValue;
+  assert.equal(planAt(first, 0), 'محاضرة ب\nمحاضرة أ');
+  assert.equal(planAt(first, 4), undefined);
+  assert.equal(planAt(second, 0), 'خطة المشرف للأسبوع الثاني');
+  assert.equal(planAt(second, 4), 'منشور الأسبوع الثاني');
+  assert.deepEqual(first[7].values[3], manual);
+  assert.deepEqual(sheetSyncStatus(db, 'fixture-kpi-plan', now.getTime()).protectedScores, [{ week: 1, cell: 'D8' }]);
+});
+
 test('plan rows prefer an existing task, then the first empty row, then overflow', async t => {
   const db = openDb();
   t.after(() => db.close());
