@@ -1554,3 +1554,45 @@ test('a legacy pending reply card previews the classification used at confirmati
   assert.equal(task().due_at, original.due_at);
   assert.equal(task().last_reminder_for, original.last_reminder_for);
 });
+
+for (const damaged of [false, true]) test(`canceling a preserved legacy reply draft refreshes only its pending proposal (damaged=${damaged})`, async t => {
+  const now = new Date('2026-12-15T14:01:00Z');
+  const { db, cards, api, chat, update, forward, press } = fixture(t, now);
+  api.send = async () => {};
+  await forward(1, 'ارفع التقرير يوم ٢٠٢٦-١٢-١٥ الساعة ١٦', 42);
+  await forward(2, 'رفعت التقرير', 42);
+  await press(1001, 'تأكيد الربط');
+  await forward(3, 'رفعت التقرير بس الرابط خربان', 42);
+  await forward(4, 'أرسل ملخص الورشة', 42);
+  await press(1002, 'اختيار تكليف آخر');
+  await press(1002, '#4');
+  db.prepare("UPDATE messages SET outcome='done' WHERE id=3").run();
+  if (damaged) db.prepare('UPDATE messages SET draft=? WHERE id=3').run('{synthetic');
+  await update({ message: { chat, from: { id: 11 }, message_id: 100, text: '/correction 3' } });
+  const reply = () => ({ ...db.prepare('SELECT review,outcome,candidate_id,task_id,draft FROM messages WHERE id=3').get() });
+  assert.ok(reply().draft);
+  assert.equal(reply().candidate_id, 1);
+  const candidate = reply().candidate_id;
+  const tasks = () => db.prepare('SELECT * FROM tasks ORDER BY id').all();
+  const before = tasks();
+  const confirmed = () => db.prepare('SELECT review,outcome,candidate_id,task_id FROM messages WHERE id=2').get();
+  const beforeConfirmed = confirmed();
+  db.exec("DELETE FROM settings WHERE key='export_pending'");
+  let reportId = 100;
+  const report = async text => {
+    const message = { chat, message_id: ++reportId, text };
+    const pages = [];
+    await sendOpenTasks(db, now, message, parsePendingRequest(message), async page => { pages.push(page); });
+    return pages.join('\n');
+  };
+  assert.doesNotMatch(await report('/pending مراجعة متابعة'), /رسالة #3/u);
+
+  await press(1002, damaged ? 'إلغاء مسودّة التصحيح' : 'إلغاء');
+  assert.deepEqual(reply(), { review: 'pending', outcome: 'followup', candidate_id: candidate, task_id: null, draft: null });
+  assert.match(cards.get(1002).text, /إذا أكّدت الربط، لن يُفتح التكليف من جديد/u);
+  assert.match(await report('/pending مراجعة متابعة'), /رسالة #3[^\n]+اقتراح: متابعة/u);
+  assert.doesNotMatch(await report('/pending مراجعة تسليم'), /رسالة #3/u);
+  assert.deepEqual(tasks(), before);
+  assert.deepEqual(confirmed(), beforeConfirmed);
+  assert.equal(db.prepare("SELECT value FROM settings WHERE key='export_pending'").get(), undefined);
+});

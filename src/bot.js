@@ -4,7 +4,7 @@ const { trainerChoices, identify } = require('./trainers');
 const { classify, ensureTask } = require('./assignments');
 const { parseDue, clarifyDue, startDue, enterDueDate, enterDueTime, changeDueDay, readDueDraft } = require('./dates');
 const { renderCard } = require('./cards');
-const { confirmReply, prepareReply, awaitingReview, excludedFromReview } = require('./replies');
+const { confirmReply, prepareReply, replyOutcome, awaitingReview, excludedFromReview } = require('./replies');
 const { stageCorrection, commitCorrection, readCorrectionDraft, awaitingCorrection } = require('./corrections');
 const { transaction, markDirty } = require('./db');
 const { isRateLimit, telegramDefinitelyNotDelivered, ProviderRequestError,
@@ -125,9 +125,16 @@ function act(db, m, action, value, now) {
       }
       break;
     }
-    case 'cancel':
-      db.prepare('UPDATE messages SET draft=NULL WHERE id=?').run(m.id);
+    case 'cancel': {
+      if (m.draft == null) break;
+      // Saved drafts bypass the pending-outcome upgrade. On leaving a draft,
+      // refresh only the proposal; preserve the original target and link.
+      const pending = m.type === 'reply' && m.review === 'pending' && m.task_id == null;
+      if (pending) db.prepare('UPDATE messages SET draft=NULL, outcome=? WHERE id=?')
+        .run(replyOutcome(m.original_text), m.id);
+      else db.prepare('UPDATE messages SET draft=NULL WHERE id=?').run(m.id);
       break;
+    }
     case 'excludeReview':
       if (db.prepare(`UPDATE messages SET review='excluded',candidate_id=NULL,outcome=NULL
           WHERE id=? AND type='reply' AND review='pending' AND task_id IS NULL AND draft IS NULL`).run(m.id).changes) markDirty(db);
