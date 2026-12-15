@@ -1,7 +1,7 @@
 'use strict';
 
 const { formatDeadline, validCalendarMonth } = require('./dates');
-const { sheetTargets, sheetSyncStatus, sheetRetryStatus, UnsupportedSubjectRoutingError, DuplicateSheetMappingError } = require('./trainer-sheets');
+const { sheetTargets, sheetDiagnosticsReader, UnsupportedSubjectRoutingError, DuplicateSheetMappingError } = require('./trainer-sheets');
 const { exportStatus } = require('./exports');
 const { sendCommandReply } = require('./command-reply');
 const { telegramRetryAt, telegramRetryDelayUnreadable } = require('./telegram-delivery');
@@ -350,9 +350,10 @@ function buildReport(db, trainers, { month, alias, localId }, asOf, { runtime = 
   if (!targets.length && !trainer) return `${notices}\n\nلا توجد ملفات Google Sheets مرتبطة.`;
   if (month) targets = targets.filter(target => target.month === month);
   if (!targets.length) return `${notices}\n\nلا توجد ملفات Google Sheets مرتبطة${month ? ` لشهر ${month}` : ''}${trainer ? ` للمدرّب ${trainerName(trainer.name)}` : ''}.`;
+  const reader = sheetDiagnosticsReader(db, asOf);
   const states = targets.map(target => {
-    const state = sheetSyncStatus(db, target.spreadsheetId, asOf);
-    const delay = sheetRetryStatus(db, asOf, target.spreadsheetId);
+    const state = reader.status(target.spreadsheetId);
+    const delay = reader.retry(target.spreadsheetId);
     return { ...target, state, delay, hasProblem: Boolean(state.issue || state.pendingWrite || delay.unreadable) };
   });
   const failures = states.filter(({ hasProblem }) => hasProblem).length;
@@ -362,7 +363,7 @@ function buildReport(db, trainers, { month, alias, localId }, asOf, { runtime = 
   states.sort((a, b) => Number(b.hasProblem) - Number(a.hasProblem) ||
     Number(hasProtectionNotice(b.state)) - Number(hasProtectionNotice(a.state)) || b.month.localeCompare(a.month));
   const period = (month ? ` · ${month}` : '') + (trainer ? ` · ${trainerName(trainer.name)}` : '');
-  const { retryAt, unreadable } = sheetRetryStatus(db, asOf);
+  const { retryAt, unreadable } = reader.retry();
   let text = `${notices}\n\nآخر حالة مسجّلة لمزامنة Google Sheets (بتوقيت القدس)${period}\nالملفات: ${states.length} · بها مشكلة: ${failures}`;
   if (withoutResult) text += ` · بلا نتيجة مسجّلة: ${withoutResult}`;
   if (unreadable) text += `\nتعذّر قراءة المهلة العامة المحفوظة لمزامنة Google Sheets؛ وقت الاستئناف غير معروف.`;

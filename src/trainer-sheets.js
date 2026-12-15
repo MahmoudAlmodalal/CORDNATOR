@@ -75,13 +75,16 @@ function safePlanDeadlines(value) {
 }
 
 /** @returns {{lastSuccess?: string, pendingWrite?: boolean, unreadablePlanObservation?: boolean, issue?: {code: string}, protectedPlanDeadlines?: {count: number, cells: string[], afterConfirmedInsert?: boolean}, protectedScores?: Array<{week: number, cell: string, nonNumeric?: boolean}>}} */
-function sheetSyncStatus(db, spreadsheetId, asOf = Date.now()) {
-  const get = db.prepare('SELECT value FROM settings WHERE key=?');
+function lookupSheetStatus(get, spreadsheetId, asOf) {
   const saved = readSheetStatus(get.get(statusKey(spreadsheetId))?.value, asOf);
   // A failed re-read can replace the last issue without confirming the write.
   const pending = get.get(progressKey(spreadsheetId))?.value === writePending
     ? { pendingWrite: true } : {};
   return { ...saved, ...pending };
+}
+
+function sheetSyncStatus(db, spreadsheetId, asOf = Date.now()) {
+  return lookupSheetStatus(db.prepare('SELECT value FROM settings WHERE key=?'), spreadsheetId, asOf);
 }
 
 function readSheetStatus(value, asOf) {
@@ -128,11 +131,25 @@ function sheetSyncBackupWarnings(db, asOf = Date.now()) {
   return { pendingWrites, unreadableStatuses, unreadablePlanObservations, unreadableGlobalRetry, unreadableFileRetries };
 }
 
-function sheetRetryStatus(db, asOf, spreadsheetId = null) {
+function lookupSheetRetry(get, asOf, spreadsheetId = null) {
   const key = spreadsheetId == null ? throttleKey : fileThrottleKey(spreadsheetId);
-  const value = db.prepare('SELECT value FROM settings WHERE key=?').get(key)?.value;
+  const value = get.get(key)?.value;
   const throttle = readThrottle(value);
   return { retryAt: throttle?.until > asOf ? throttle.until : null, unreadable: value !== undefined && !throttle };
+}
+
+function sheetRetryStatus(db, asOf, spreadsheetId = null) {
+  return lookupSheetRetry(db.prepare('SELECT value FROM settings WHERE key=?'), asOf, spreadsheetId);
+}
+
+function sheetDiagnosticsReader(db, asOf) {
+  // Each key stays scoped to the visible workbook, but one statement serves
+  // both workbook and global diagnostics for this report.
+  const get = db.prepare('SELECT value FROM settings WHERE key=?');
+  return {
+    status: spreadsheetId => lookupSheetStatus(get, spreadsheetId, asOf),
+    retry: (spreadsheetId = null) => lookupSheetRetry(get, asOf, spreadsheetId),
+  };
 }
 
 const notePrefix = 'متابعة المدربين';
@@ -517,4 +534,5 @@ async function syncTrainerSheets(db, targets, api, now, clock = Date.now, { rech
   if (failures.length) throw new AggregateError(failures, failures.map(error => error.message).join('\n'));
 }
 
-module.exports = { sheetTargets, syncTrainerSheets, sheetSyncStatus, sheetSyncBackupWarnings, sheetRetryStatus, UnsupportedSubjectRoutingError, DuplicateSheetMappingError };
+module.exports = { sheetTargets, syncTrainerSheets, sheetSyncStatus, sheetSyncBackupWarnings, sheetRetryStatus,
+  sheetDiagnosticsReader, UnsupportedSubjectRoutingError, DuplicateSheetMappingError };

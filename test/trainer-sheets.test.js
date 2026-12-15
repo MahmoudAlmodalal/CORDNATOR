@@ -2462,6 +2462,60 @@ test('/sync for one month skips evaluation history for trainers already linked t
   assert.equal(db.prepare('SELECT COUNT(*) AS count FROM messages').get().count, 5003);
 });
 
+test('/sync reuses one targeted SQLite lookup for visible sheet statuses and delays', async t => {
+  const db = openDb();
+  t.after(() => db.close());
+  const asOf = Date.parse('2027-01-02T09:00:00Z');
+  const directory = Array.from({ length: 24 }, (_, index) => ({
+    id: `t${index}`, name: `مدرب ${index}`,
+    google_sheets: { '2027-01': `fixture-january-${index}`, '2027-02': `fixture-offscope-${index}` },
+  }));
+  loadTrainers(db, directory);
+  const save = db.prepare('INSERT INTO settings(key,value) VALUES (?,?)');
+  const recent = new Date(asOf - 60_000).toISOString();
+  save.run('google_sheets_status:fixture-january-0', JSON.stringify({ lastSuccess: recent,
+    protectedScores: [{ week: 2, cell: 'D14' }],
+    protectedPlanDeadlines: { count: 1, cells: ['C12'] } }));
+  save.run('google_sheets:fixture-january-0', 'pending');
+  save.run('google_sheets_file_throttle:fixture-january-1', 'private malformed fixture');
+  save.run('google_sheets_file_throttle:fixture-january-0', JSON.stringify({ until: asOf + 180_000, attempts: 1 }));
+  save.run('google_sheets_throttle', JSON.stringify({ until: asOf + 60_000, attempts: 1 }));
+  save.run('google_sheets_status:fixture-offscope-0', JSON.stringify({ issue: { code: 'access' } }));
+  let groups = [];
+  const traced = { prepare(sql) {
+    const statement = db.prepare(sql);
+    if (sql !== 'SELECT value FROM settings WHERE key=?') return statement;
+    const keys = [];
+    groups.push(keys);
+    return { get(key) { keys.push(key); return statement.get(key); } };
+  } };
+  const report = async (message_id, text) => {
+    groups = [];
+    let answer;
+    const message = { message_id, text, chat: { id: 7, type: 'private' } };
+    await sendSyncReport(traced, directory, message, parseSyncRequest(message), async reply => { answer = reply; }, () => asOf);
+    const lookups = groups.filter(keys => keys.some(key => key.startsWith('google_sheets')));
+    assert.equal(lookups.length, 1);
+    assert.doesNotMatch(answer, /fixture-|private malformed/u);
+    return { answer, keys: lookups.flat() };
+  };
+  const month = await report(1, '/sync ٢٠٢٧-٠١');
+  assert.equal(month.keys.length, 73);
+  assert.equal(new Set(month.keys).size, 73);
+  assert.ok(month.keys.every(key => !key.includes('offscope')));
+  assert.match(month.answer, /الملفات: 24 · بها مشكلة: 2/u);
+  assert.match(month.answer, /آخر كتابة بلا تأكيد محفوظ/u);
+  assert.match(month.answer, /تعذّر قراءة مهلة هذا الملف المحفوظة/u);
+  assert.match(month.answer, /D14/u);
+  assert.match(month.answer, /C12/u);
+  const scoped = await report(2, '/sync ٢٠٢٧-٠١ id t0');
+  assert.deepEqual(scoped.keys, ['google_sheets_status:fixture-january-0', 'google_sheets:fixture-january-0',
+    'google_sheets_file_throttle:fixture-january-0', 'google_sheets_throttle']);
+  assert.match(scoped.answer, /الملفات: 1 · بها مشكلة: 1/u);
+  assert.doesNotMatch(scoped.answer, /تعذّر قراءة مهلة هذا الملف المحفوظة/u);
+  assert.equal(db.prepare('SELECT value FROM settings WHERE key=?').get('google_sheets:fixture-january-0').value, 'pending');
+});
+
 test('/sync lists the closest missing plan and KPI months before older backlog across trainers', async t => {
   const db = openDb();
   t.after(() => db.close());
