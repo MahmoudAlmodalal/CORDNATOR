@@ -9,7 +9,7 @@ const { join, resolve } = require('node:path');
 const { openDb, loadTrainers, markDirty } = require('../src/db');
 const { handleUpdate } = require('../src/bot');
 const { classify } = require('../src/assignments');
-const { confirmReply } = require('../src/replies');
+const { prepareReply, confirmReply } = require('../src/replies');
 const { run } = require('../src/runtime');
 const { ProviderRequestError } = require('../src/provider-errors');
 const { sheetTargets, syncTrainerSheets, sheetSyncStatus } = require('../src/trainer-sheets');
@@ -2594,4 +2594,39 @@ test('a malformed Sheets file delay remains visible until that workbook is recon
   await sync();
   assert.equal(reads, 4);
   assert.equal(pause(), undefined);
+});
+
+test('monthly Sheets plans measure the confirmed replacement, not the earlier broken link or forwarding time', t => {
+  for (const [replacementAt, expected] of [
+    ['2026-12-15T15:57:00+02:00', 'تم التسليم قبل الموعد'],
+    ['2026-12-15T16:10:00+02:00', 'تم التسليم متأخر'],
+  ]) {
+    const db = openDb();
+    t.after(() => db.close());
+    loadTrainers(db, [{ id: 'a', name: 'أحمد' }]);
+    db.exec(`INSERT INTO messages(id,message_key,received_at,original_text,type,trainer_id)
+      VALUES(1,'fixture:1','2026-12-15T11:00:00Z','أرسل تقرير الحضور','request','a');
+      INSERT INTO tasks(id,trainer_id,title,due_at)
+      VALUES(1,'a','تقرير الحضور','2026-12-15T14:00:00Z');`);
+    const reply = (id, text, originalAt) => prepareReply(db, db.prepare(`INSERT INTO messages
+      (id,message_key,received_at,original_at,original_text,type,trainer_id)
+      VALUES(?,?,'2026-12-15T14:30:00Z',?,?,'reply','a') RETURNING *`)
+      .get(id, `fixture:${id}`, originalAt, text));
+    const plan = time => sheetRecordsByMonth(db, 'a', ['2026-12'], new Date(time)).get('2026-12').plans[0].values;
+    const broken = 'رفعت التقرير بس الرابط خربان';
+    const replacement = 'أعدت إرسال التقرير والرابط شغّال';
+    assert.equal(reply(2, broken, '2026-12-15T13:55:00Z').outcome, 'followup');
+    confirmReply(db, 2, 1);
+    assert.equal(plan('2026-12-15T13:59:00Z')[3], 'قيد التنفيذ');
+    const overdue = plan('2026-12-15T14:31:00Z');
+    assert.equal(overdue[3], 'متأخر');
+    assert.equal(overdue[4], `آخر رد مؤكّد: ${broken}`);
+    assert.equal(reply(3, replacement, replacementAt).outcome, 'done');
+    assert.deepEqual(plan('2026-12-15T14:31:00Z'), overdue, 'a proposed replacement is not yet delivery');
+    confirmReply(db, 3, 1);
+    const closed = plan('2026-12-15T14:31:00Z');
+    assert.equal(closed[2], overdue[2]);
+    assert.equal(closed[3], expected);
+    assert.equal(closed[4], `آخر رد مؤكّد: ${replacement}`);
+  }
 });
