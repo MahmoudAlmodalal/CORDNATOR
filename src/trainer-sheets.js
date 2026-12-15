@@ -78,8 +78,9 @@ function safePlanDeadlines(value) {
 /** @typedef {{lastSuccess?: string, unreadablePlanObservation?: boolean, unreadableScoreObservation?: boolean, issue?: {code: string}, protectedPlanDeadlines?: {count: number, cells: string[], afterConfirmedInsert?: boolean}, protectedScores?: Array<{week: number, cell: string, nonNumeric?: boolean}>}} SavedSheetStatus */
 
 /** @returns {SavedSheetStatus & {pendingWrite?: boolean, unreadableProgress?: boolean}} */
-function lookupSheetStatus(get, spreadsheetId, asOf) {
-  const saved = readSheetStatus(get.get(statusKey(spreadsheetId))?.value, asOf);
+function lookupSheetStatus(get, spreadsheetId, asOf, mapping) {
+  const saved = readSheetStatus(get.get(statusKey(spreadsheetId))?.value, asOf, mapping);
+  if (saved.issue?.code === 'mapping_changed') return saved;
   const progress = get.get(progressKey(spreadsheetId))?.value;
   // A failed re-read can replace the last issue without confirming the write.
   if (progress === writePending) return { ...saved, pendingWrite: true };
@@ -92,12 +93,18 @@ function sheetSyncStatus(db, spreadsheetId, asOf = Date.now()) {
 }
 
 /** @returns {SavedSheetStatus} */
-function readSheetStatus(value, asOf) {
+function readSheetStatus(value, asOf, mapping) {
   if (value === undefined) return {};
   const unreadable = { issue: { code: 'status_unreadable' } };
   let saved;
   try { saved = JSON.parse(value); } catch { return unreadable; }
   if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return unreadable;
+  // Legacy statuses had no mapping identity. Preserve their existing display
+  // until the next reconciliation records an identity for the workbook.
+  if (saved.mapping !== undefined && !validFingerprint(saved.mapping)) return unreadable;
+  if (mapping !== undefined && saved.mapping !== undefined && saved.mapping !== mapping) {
+    return { issue: { code: 'mapping_changed' } };
+  }
   const { lastSuccess, issue } = saved;
   const validTime = confirmedAtMillis(lastSuccess, asOf) != null;
   const protectedScores = safeProtectedScores(saved.protectedScores);
@@ -160,13 +167,14 @@ function sheetDiagnosticsReader(db, asOf) {
   // both workbook and global diagnostics for this report.
   const get = db.prepare('SELECT value FROM settings WHERE key=?');
   return {
-    status: spreadsheetId => lookupSheetStatus(get, spreadsheetId, asOf),
+    status: (spreadsheetId, trainer, month) => lookupSheetStatus(get, spreadsheetId, asOf, mappingFingerprint(trainer, month)),
     retry: (spreadsheetId = null) => lookupSheetRetry(get, asOf, spreadsheetId),
   };
 }
 
 const notePrefix = 'متابعة المدربين';
 const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+const mappingFingerprint = (trainer, month) => digest([trainer.id, trainer.name, month]);
 const rowsOf = sheet => sheet.data?.[0]?.rowData ?? [];
 const cellsOf = (rows, index) => rows[index]?.values ?? [];
 const scalar = value => typeof value === 'number' ? { numberValue: value } : { stringValue: value };
@@ -477,8 +485,9 @@ async function syncTrainerSheets(db, targets, api, now, clock = Date.now, { rech
     const clearFileThrottle = (reconciled = false) => {
       if (storedFileThrottle !== undefined && (fileThrottle || reconciled)) remove.run(fileKey, storedFileThrottle);
     };
-    const status = readSheetStatus(get.get(statusKey(spreadsheetId))?.value, asOf);
-    const saveStatus = value => save.run(statusKey(spreadsheetId), JSON.stringify(value));
+    const mapping = mappingFingerprint(trainer, month);
+    const status = readSheetStatus(get.get(statusKey(spreadsheetId))?.value, asOf, mapping);
+    const saveStatus = value => save.run(statusKey(spreadsheetId), JSON.stringify({ ...value, mapping }));
     let observedScores = status.protectedScores;
     let unreadableScoreObservation = status.unreadableScoreObservation;
     let observedPlanDeadlines = status.protectedPlanDeadlines;
@@ -499,7 +508,7 @@ async function syncTrainerSheets(db, targets, api, now, clock = Date.now, { rech
       const records = snapshot.months.get(month);
       if (records.error) throw records.error;
       if (!previous && !records.plans.length && !records.evaluations.length) {
-        if (status.issue) saveStatus({ lastSuccess: status.lastSuccess, protectedScores: observedScores,
+        if (status.issue && status.issue.code !== 'mapping_changed') saveStatus({ lastSuccess: status.lastSuccess, protectedScores: observedScores,
           protectedPlanDeadlines: observedPlanDeadlines, unreadablePlanObservation, unreadableScoreObservation });
         clearFileThrottle();
         continue;

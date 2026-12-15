@@ -799,6 +799,47 @@ test('a scoped status explains that an unrelated duplicate stops the entire sche
   assert.equal(replies.slice(-2).length, 2);
 });
 
+test('a reused workbook never reports the old mapping success as the new month', async t => {
+  const db = openDb();
+  t.after(() => db.close());
+  const id = 'fixture-moved-workbook';
+  const trainer = { id: 'a', name: 'مدرّب تجريبي', google_sheets: { '2026-12': id } };
+  loadTrainers(db, [trainer]);
+  const put = db.prepare(`INSERT INTO messages(message_key,original_text,received_at,trainer_id,type,review)
+    VALUES (?,?,?,'a','note','recorded')`);
+  put.run('december', 'تقييم جودة الشرح للأسبوع ٤ شهر ٢٠٢٦-١٢: ٨٠٪', '2026-12-30T09:00:00Z');
+  put.run('january', 'تقييم جودة الشرح للأسبوع ٢ شهر ٢٠٢٧-٠١: ٧٠٪', '2027-01-02T09:00:00Z');
+  let wall = Date.parse('2027-01-02T11:00:00Z');
+  let workbook = fakeWorkbook(trainer.name, 12, 2026).workbook;
+  const writes = [];
+  const sync = () => syncTrainerSheets(db, sheetTargets([trainer]), {
+    async read() { return structuredClone(workbook); },
+    async write(spreadsheetId, changes) { writes.push(spreadsheetId); applyCellChanges(workbook, changes); },
+  }, new Date(wall), () => wall);
+  const status = async (message_id, month) => {
+    let saved;
+    await sendSyncReport(db, [trainer], { message_id, chat: { id: 7 } }, { month }, async text => { saved = text; }, () => wall);
+    assert.doesNotMatch(saved, /fixture-moved-workbook/u);
+    return saved;
+  };
+  await sync();
+  assert.match(await status(11, '2026-12'), /آخر نجاح مؤكّد: 2027-01-02 13:00/u);
+  trainer.google_sheets = { '2027-01': id };
+  wall += 60_000;
+  const held = await status(12, '2027-01');
+  assert.match(held, /تغيّر ربط الملف؛ لم يُؤكّد نجاح المزامنة للربط الحالي/u);
+  assert.doesNotMatch(held, /آخر نجاح مؤكّد/u);
+  assert.deepEqual(writes, [id]);
+  await assert.rejects(sync());
+  assert.doesNotMatch(await status(13, '2027-01'), /آخر نجاح مؤكّد/u);
+  assert.deepEqual(writes, [id]);
+  workbook = fakeWorkbook(trainer.name, 1, 2027).workbook;
+  wall += 60_000;
+  await sync();
+  assert.match(await status(14, '2027-01'), /آخر نجاح مؤكّد: 2027-01-02 13:02/u);
+  assert.deepEqual(writes, [id, id]);
+});
+
 test('an invalid archived request link holds only the known affected Sheets month', async t => {
   const db = openDb();
   t.after(() => db.close());

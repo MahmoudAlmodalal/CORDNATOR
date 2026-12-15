@@ -64,6 +64,7 @@ function describeIssue(issue) {
     case 'record_date': return Number.isSafeInteger(issue.taskId) && issue.taskId > 0
       ? `تاريخ غير صالح للتكليف #${issue.taskId}؛ راجع البطاقة عبر /task ${issue.taskId}`
       : 'تاريخ غير صالح في ملاحظة تقييم؛ راجع أرشيف المدرب';
+    case 'mapping_changed': return 'تغيّر ربط الملف؛ لم يُؤكّد نجاح المزامنة للربط الحالي';
     case 'status_unreadable': return 'حالة المزامنة المحفوظة غير قابلة للقراءة؛ سيُعاد التحقق في الجدولة';
     case 'access':
       if (issue.status === 401) return `رفض Google الاعتماد؛ أعد ربط اعتماد Google Sheets OAuth2 في عقدتَي n8n${status}`;
@@ -359,7 +360,7 @@ function buildReport(db, trainers, { month, alias, localId }, asOf, { runtime = 
   if (!targets.length) return `${notices}\n\nلا توجد ملفات Google Sheets مرتبطة${month ? ` لشهر ${month}` : ''}${trainer ? ` للمدرّب ${trainerName(trainer.name)}` : ''}.`;
   const reader = sheetDiagnosticsReader(db, asOf);
   const states = targets.map(target => {
-    const state = reader.status(target.spreadsheetId);
+    const state = reader.status(target.spreadsheetId, target.trainer, target.month);
     const delay = reader.retry(target.spreadsheetId);
     return { ...target, state, delay,
       hasProblem: Boolean(state.issue || state.pendingWrite || state.unreadableProgress || delay.unreadable) };
