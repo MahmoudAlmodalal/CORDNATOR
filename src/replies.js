@@ -158,7 +158,8 @@ const accessClause = deliveryClause(accessTarget);
 const joinedPassiveAccess = new RegExp(String.raw`^[وف]\s*(?:${accessTarget})${deliverableEnd}`, 'u');
 const accessFailure = new RegExp(String.raw`^(?:الرابط|الملف)(?:\s+(?:الخاص\s+ب(التقرير|الملف|الفيديو)|${sentAttachmentReference}))?\s+${attachmentAccessIssue}$`, 'u');
 const namedAccessFailure = new RegExp(String.raw`^${attachedToArtifact}(${faultSubject})\s+${attachmentAccessIssue}$`, 'u');
-const separateNamedAccessComment = new RegExp(String.raw`^(${namedAccessSubject})\s*[.،,؛;!]+\s*${clauseConnector}?${namedAttachment}\s+${attachmentAccessIssue}[.!]*$`, 'u');
+const namedAccessSeparator = String.raw`(?:\s*[.،,؛;!]+\s*${clauseConnector}?|\s+[وف]\s*)`;
+const separateNamedAccessComment = new RegExp(String.raw`^(${namedAccessSubject})${namedAccessSeparator}${namedAttachment}\s+${attachmentAccessIssue}[.!]*$`, 'u');
 function attachmentFailureApplies(comment, subject) {
   const issue = namedAccessFailure.exec(comment) ?? accessFailure.exec(comment);
   return issue == null ? undefined : !issue[1] || subject === issue[1];

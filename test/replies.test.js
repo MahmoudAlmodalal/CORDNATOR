@@ -1317,3 +1317,36 @@ test('a passive report can connect its immediate access fault without a comma', 
   assert.equal(confirmReply(db, 2, 1).outcome, 'followup');
   assert.equal(candidates(db, 'a')[0].status, 'following');
 });
+
+test('a conjunction without a comma can introduce a fault for a different named artifact', t => {
+  const { db, incoming } = fixture(t);
+  const { reportsDeliveryAccessFailure } = require('../src/replies');
+  const sample = 'رفعت التقرير ورابط الفيديو ما بيفتح';
+  for (const text of [
+    sample,
+    'أرسلت العرض و الرابط الخاص بالتقرير لا يعمل عند المستلمين',
+    'أرسلت الفيديو فملف العرض مش راضي يفتح',
+  ]) {
+    assert.equal(classify(text), 'reply', text);
+    assert.equal(replyOutcome(text), 'done', text);
+    assert.equal(reportsDeliveryAccessFailure(text), false, text);
+  }
+  const same = 'رفعت التقرير ورابط التقرير ما بيفتح';
+  assert.equal(reportsDeliveryAccessFailure(same), true);
+  for (const text of [
+    same, 'رفعت التقرير والرابط الثاني ما بيفتح',
+    'رفعت التقرير رابط الفيديو ما بيفتح',
+    'رفعت التقرير ورابط الفيديو الثاني ما بيفتح',
+    'رفعت تقرير الحضور ورابط تقرير المتابعة ما بيفتح',
+    'رفعت جزء من التقرير ورابط الفيديو ما بيفتح',
+    'ما رفعت التقرير ورابط الفيديو ما بيفتح',
+    'لو رفعت التقرير ورابط الفيديو ما بيفتح',
+    'انبعت التقرير بكرا ورابط الفيديو ما بيفتح',
+    'رفعت التقرير ورابط الفيديو ما بيفتح، وما رفعت التقرير كامل',
+    'رفعت التقرير ورابط الفيديو ما بيفتح؟',
+  ]) assert.equal(replyOutcome(text), 'followup', text);
+  assert.equal(prepareReply(db, incoming(2, sample)).outcome, 'done');
+  assert.equal(candidates(db, 'a')[0].status, 'waiting');
+  assert.equal(confirmReply(db, 2, 1).outcome, 'done');
+  assert.equal(candidates(db, 'a')[0].status, 'done');
+});
