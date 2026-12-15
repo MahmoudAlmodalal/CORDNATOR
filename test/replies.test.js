@@ -1214,3 +1214,39 @@ test('a same-attachment failure at recipients keeps a reminder due until confirm
   assert.equal(candidates(db, 'a')[0].status, 'done');
   assert.equal(dueReminderCount(db, now), 0);
 });
+
+test('the exact repeated report title binds an adjacent access failure to its delivery', t => {
+  const { db, incoming } = fixture(t);
+  const { reportsDeliveryAccessFailure } = require('../src/replies');
+  const sample = 'رفعت تقرير الحضور، والرابط الخاص بتقرير الحضور خربان';
+  for (const text of [
+    sample,
+    'رفعت تقرير الحضور ورابط تقرير الحضور تالف عند المستلمين',
+    'أرسلت تقرير المتابعة بس ملف تقرير المتابعة مقفول',
+  ]) {
+    assert.equal(classify(text), 'reply', text);
+    assert.equal(replyOutcome(text), 'followup', text);
+    assert.equal(reportsDeliveryAccessFailure(text), true, text);
+  }
+  for (const text of [
+    'رفعت تقرير الحضور، ورابط تقرير المتابعة خربان',
+    'رفعت تقرير الحضور، ورابط التقرير خربان',
+    'رفعت تقرير الحضور، ورابط تقرير الحضور الشهري خربان',
+    'رفعت تقرير الحضور الشهري، ورابط تقرير الحضور خربان',
+    'رفعت تقرير الحضور، وراجعت العرض، ورابط تقرير الحضور خربان',
+  ]) {
+    assert.equal(replyOutcome(text), 'done', text);
+    assert.equal(reportsDeliveryAccessFailure(text), false, text);
+  }
+  for (const text of [
+    'رفعت تقرير الحضور، ورابط تقرير المتابعة ما بيفتح',
+    'رفعت تقرير الحضور، ورابط التقرير ما بيفتح',
+  ]) {
+    assert.equal(replyOutcome(text), 'followup', text);
+    assert.equal(reportsDeliveryAccessFailure(text), false, text);
+  }
+  assert.equal(prepareReply(db, incoming(2, sample)).outcome, 'followup');
+  assert.equal(candidates(db, 'a')[0].status, 'waiting');
+  confirmReply(db, 2, 1);
+  assert.equal(candidates(db, 'a')[0].status, 'following');
+});

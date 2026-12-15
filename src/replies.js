@@ -4,7 +4,7 @@ const { sqlCalendarInstant, sqlDeadline } = require('./sql-timestamps');
 const { validCalendarDay } = require('./dates');
 const { analysisText, startsWithQuestion, completionReport, findReportedDelivery, startsWithConditionalCompletion,
   startsWithUncertainCompletion, startsWithPlannedDelivery, startsWithInProgressDelivery,
-  startsWithNegatedDelivery, passiveDeliveryHasFutureTiming, attachmentAccessIssue, sentAttachmentReference,
+  startsWithNegatedDelivery, passiveDeliveryHasFutureTiming, attachmentAccessIssue, sentAttachmentReference, namedReportTitle,
   startsWithAccessFailure, isAttachmentAccessFollowup, deliveryAfterAccessUpdate } = require('./arabic-message');
 
 function confirmedReplyOrder(alias) {
@@ -150,9 +150,12 @@ function hasUntimedRemainder(delivery) {
 const namedAccessSubject = 'التقرير|العرض|الفيديو';
 const attachedToArtifact = String.raw`(?:(?:رابط|ملف)\s+|(?:الرابط|الملف)\s+الخاص\s+ب)`;
 const namedAttachment = String.raw`${attachedToArtifact}(${namedAccessSubject})`;
-const accessClause = deliveryClause(String.raw`الرابط|الملف|${attachedToArtifact}(?:${namedAccessSubject})`);
+// Repeating a recognized full report title can bind a failure to that file,
+// but a title variant is not enough to disregard a negative statement.
+const faultSubject = String.raw`${namedAccessSubject}|${namedReportTitle}`;
+const accessClause = deliveryClause(String.raw`الرابط|الملف|${attachedToArtifact}(?:${faultSubject})`);
 const accessFailure = new RegExp(String.raw`^(?:الرابط|الملف)(?:\s+(?:الخاص\s+ب(التقرير|الملف|الفيديو)|${sentAttachmentReference}))?\s+${attachmentAccessIssue}$`, 'u');
-const namedAccessFailure = new RegExp(String.raw`^${namedAttachment}\s+${attachmentAccessIssue}$`, 'u');
+const namedAccessFailure = new RegExp(String.raw`^${attachedToArtifact}(${faultSubject})\s+${attachmentAccessIssue}$`, 'u');
 const separateNamedAccessComment = new RegExp(String.raw`^(${namedAccessSubject})\s*[.،,؛;!]+\s*${clauseConnector}?${namedAttachment}\s+${attachmentAccessIssue}[.!]*$`, 'u');
 function undeliverableAttachment(delivery) {
   const [first = '', next = ''] = delivery.split(accessClause, 2).map(clause => clause.trim());
