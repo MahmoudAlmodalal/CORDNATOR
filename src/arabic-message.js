@@ -44,7 +44,8 @@ const cannotOpenAttachment = String.raw`(?:(?:ما|لا)\s+(?:ب?يفتحش?|ب?
 // A recipient-side qualifier does not change the fault, but a sender-only
 // observation or a longer ambiguous continuation is not the same evidence.
 const recipientAccessScope = String.raw`(?:\s+(?:عند|لدى)\s+المستلمين)?`;
-const attachmentAccessIssue = String.raw`(?:${cannotOpenAttachment}|خربان|معطل|تالف|مقفول|منتهي(?:\s+الصلاحية)?|(?:بده|يحتاج|يتطلب)\s+(?:صلاحية(?:\s+(?:دخول|وصول))?|[اإ]ذن\s+الوصول))${recipientAccessScope}`;
+const missingAttachmentPermission = String.raw`(?:بده|يحتاج|يتطلب|يطلب|بيطلب|بطلب)\s+(?:صلاحية(?:\s+(?:ال)?(?:دخول|وصول))?|[اإ]ذن\s+الوصول)`;
+const attachmentAccessIssue = String.raw`(?:${cannotOpenAttachment}|خربان|معطل|تالف|مقفول|منتهي(?:\s+الصلاحية)?|${missingAttachmentPermission})${recipientAccessScope}`;
 const sentAttachmentReference = String.raw`(?:اللي|الذي)\s+(?:بعثته|[اأإ]رسلته|رفعته)`;
 const attachmentReference = String.raw`(?:الرابط|الملف)(?:\s+${sentAttachmentReference})?\s*(?:[,،]\s*|\s+)`;
 const standaloneAccessReport = new RegExp(String.raw`^${leadingConjunction}${attachmentReference}${attachmentAccessIssue}(?=$|[.!،,؛;؟?])`, 'u');

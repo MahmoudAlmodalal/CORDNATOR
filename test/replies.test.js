@@ -1350,3 +1350,44 @@ test('a conjunction without a comma can introduce a fault for a different named 
   assert.equal(confirmReply(db, 2, 1).outcome, 'done');
   assert.equal(candidates(db, 'a')[0].status, 'done');
 });
+
+test('an explicit permission prompt is an access failure, not a completed delivery', t => {
+  const { db, incoming } = fixture(t);
+  const { reportsDeliveryAccessFailure } = require('../src/replies');
+  const { dueReminderCount } = require('../src/reminders');
+  const when = new Date('2026-05-10T09:00:00.000Z');
+  db.exec("UPDATE tasks SET due_at='2026-05-10T08:59:00.000Z' WHERE id=1");
+  const prompt = 'رفعت التقرير، بس الرابط بيطلب صلاحية';
+  for (const text of [
+    prompt,
+    'رفعت التقرير، بس الرابط بطلب صلاحية الدخول',
+    'تم رفع التقرير؛ لكن الرابط الخاص بالتقرير يطلب صلاحية الوصول',
+    'الملف اللي بعثته بيطلب إذن الوصول عند المستلمين',
+    'الرابط بيطلب صلاحية',
+  ]) {
+    assert.equal(classify(text), 'reply', text);
+    assert.equal(replyOutcome(text), 'followup', text);
+    assert.equal(reportsDeliveryAccessFailure(text), true, text);
+  }
+  for (const text of [
+    'رفعت التقرير، بس رابط الفيديو بيطلب صلاحية',
+    'رفعت التقرير، الرابط يطلب إدخال الاسم',
+    'رفعت التقرير، الرابط بيطلب كلمة السر وبعثتها',
+    'رفعت التقرير، الرابط بطلب تسجيل الدخول',
+    'أعدت إرسال التقرير والرابط شغال عند المستلمين',
+  ]) {
+    assert.equal(replyOutcome(text), 'done', text);
+    assert.equal(reportsDeliveryAccessFailure(text), false, text);
+  }
+  assert.equal(classify('الرابط بيطلب الاسم'), 'unknown');
+  assert.equal(prepareReply(db, incoming(2, prompt)).outcome, 'followup');
+  assert.equal(candidates(db, 'a')[0].status, 'waiting');
+  confirmReply(db, 2, 1);
+  assert.equal(candidates(db, 'a')[0].status, 'following');
+  assert.equal(dueReminderCount(db, when), 1);
+  prepareReply(db, incoming(3, 'أعدت إرسال التقرير والرابط شغال عند المستلمين'));
+  assert.equal(dueReminderCount(db, when), 1);
+  confirmReply(db, 3, 1);
+  assert.equal(candidates(db, 'a')[0].status, 'done');
+  assert.equal(dueReminderCount(db, when), 0);
+});

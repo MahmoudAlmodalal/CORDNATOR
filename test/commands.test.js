@@ -2123,9 +2123,10 @@ for (const [priorVersion, accessReport, draftReport] of [
   [7, 'تقرير الحضور انبعت، والرابط الخاص بتقرير الحضور خربان', 'تقرير المتابعة انرفع بس ملف تقرير المتابعة تالف عند المستلمين'],
   [8, 'تقرير الحضور انبعت ورابط تقرير الحضور خربان', 'الفيديو انرفع والرابط خربان'],
   [9, 'رفعت التقرير ورابط التقرير ما بيفتح', 'رفعت التقرير ورابط الفيديو ما بيفتح'],
+  [10, 'رفعت التقرير، بس الرابط بيطلب صلاحية', 'رفعت التقرير، بس الرابط يطلب صلاحية الوصول'],
 ]) test(`upgrading a v${priorVersion} tracker corrects only unconfirmed access proposals`, async t => {
   const { filename, request } = fixture(t, db => db.exec(`
-    DELETE FROM settings WHERE key='pending_reply_outcome_v10';
+    DELETE FROM settings WHERE key='pending_reply_outcome_v11';
     INSERT OR IGNORE INTO settings(key,value) VALUES('pending_reply_outcome_v${priorVersion}','1');
     INSERT INTO trainers(id,name) VALUES('a','أحمد');
     INSERT INTO tasks(id,trainer_id,title,status,due_at,last_reply_id)
@@ -2135,14 +2136,15 @@ for (const [priorVersion, accessReport, draftReport] of [
       VALUES(99,'sample-v1:99','ارفع التقرير','2026-01-15T07:00:00Z','a','request','recorded',99);
     INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,outcome,candidate_id,task_id,draft,revision)
       VALUES
-      (2,'sample-v1:2','${accessReport}','2026-01-15T08:00:00Z','a','reply','pending','${priorVersion >= 9 ? 'followup' : 'done'}',1,NULL,NULL,5),
+      (2,'sample-v1:2','${accessReport}','2026-01-15T08:00:00Z','a','reply','pending','${priorVersion === 9 ? 'followup' : 'done'}',1,NULL,NULL,5),
       (3,'sample-v1:3','رفعت التقرير والرابط شغال','2026-01-15T09:00:00Z','a','reply','pending','done',1,NULL,NULL,6),
       (4,'sample-v1:4','${accessReport}','2026-01-15T09:00:00Z','a','reply','confirmed','done',NULL,99,NULL,7),
       (5,'sample-v1:5','${draftReport}','2026-01-15T09:00:00Z','a','reply','pending','${priorVersion === 9 ? 'followup' : 'done'}',1,NULL,'{}',8),
       (6,'sample-v1:6','الملف اللي أرسلته صار يفتح','2026-01-15T09:00:00Z','a','unknown','pending',NULL,NULL,NULL,NULL,9),
       (7,'sample-v1:7','الرابط اللي بعثته صار شغال','2026-01-15T09:00:00Z','a','reply','excluded',NULL,NULL,NULL,NULL,10),
       (8,'sample-v1:8','رفعت التقرير، رابط العرض ما بيفتح','2026-01-15T09:00:00Z','a','reply','pending','${priorVersion >= 4 ? 'done' : 'followup'}',1,NULL,NULL,11),
-      (9,'sample-v1:9','رفعت التقرير ورابط الفيديو ما بيفتح','2026-01-15T09:00:00Z','a','reply','pending','followup',1,NULL,NULL,12);
+      (9,'sample-v1:9','رفعت التقرير ورابط الفيديو ما بيفتح','2026-01-15T09:00:00Z','a','reply','pending','${priorVersion >= 10 ? 'done' : 'followup'}',1,NULL,NULL,12),
+      (10,'sample-v1:10','الرابط بيطلب صلاحية','2026-01-15T09:00:00Z','a','unknown','pending',NULL,NULL,NULL,NULL,13);
   `));
   const sent = [];
   const api = {
@@ -2172,8 +2174,9 @@ for (const [priorVersion, accessReport, draftReport] of [
       ['reply', 'excluded', null, null, null, 10],
       ['reply', 'pending', 'done', 1, null, 11],
       ['reply', 'pending', 'done', 1, null, 12],
+      ['unknown', 'pending', null, null, null, 13],
     ]);
-    assert.equal(db.prepare("SELECT value FROM settings WHERE key='pending_reply_outcome_v10'").get().value, '1');
+    assert.equal(db.prepare("SELECT value FROM settings WHERE key='pending_reply_outcome_v11'").get().value, '1');
     assert.equal(db.prepare("SELECT value FROM settings WHERE key='export_pending'").get(), undefined);
     assert.equal(db.prepare("SELECT status FROM tasks WHERE id=1").get().status, 'waiting');
   } finally { db.close(); }
