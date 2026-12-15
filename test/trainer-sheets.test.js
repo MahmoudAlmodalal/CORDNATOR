@@ -53,6 +53,42 @@ test('monthly plans compare deadlines and confirmed completion by instant, not t
   ]);
 });
 
+test('monthly plans check completion only for included finished tasks with a deadline', t => {
+  const db = openDb();
+  t.after(() => db.close());
+  loadTrainers(db, [{ id: 'a', name: 'أحمد' }, { id: 'b', name: 'سارة' }]);
+  const request = db.prepare(`INSERT INTO messages(id,message_key,trainer_id,type,received_at,task_id,original_text)
+    VALUES (?,?,'a','request',?,?,'أرسل التقرير')`);
+  const task = db.prepare("INSERT INTO tasks(id,trainer_id,title,due_at,status,last_reply_id) VALUES (?,'a','تقرير تجريبي',?,?,?)");
+  const reply = db.prepare(`INSERT INTO messages(id,message_key,trainer_id,type,review,received_at,task_id,outcome,original_text)
+    VALUES (?,?,?,'reply',?,?,?,?,?)`);
+  for (let i = 1; i <= 33; i++) {
+    const day = i <= 30 ? '2026-12-03' : '2027-01-02';
+    request.run(i, `request:${i}`, `${day}T08:00:00Z`, i);
+    task.run(i, i === 33 ? null : `${day}T12:00:00Z`, i === 32 ? 'following' : 'done', 1000 + i);
+    reply.run(1000 + i, `reply:${i}`, 'a', 'confirmed', `${day}T13:00:00Z`, i, 'done', 'آخر رد تجريبي');
+  }
+  for (const [id, trainer, review, time, outcome] of [
+    [1100, 'b', 'confirmed', '2027-01-02T09:00:00Z', 'done'],
+    [1101, 'a', 'pending', '2027-01-02T09:00:00Z', 'done'],
+    [1102, 'a', 'confirmed', '2027-01-02T09:00:00Z', 'following'],
+    [1103, 'a', 'confirmed', '2027-02-30T09:00:00Z', 'done'],
+  ]) reply.run(id, `extra:${id}`, trainer, review, time, 31, outcome, 'رد لا يثبت التسليم');
+  const visited = [];
+  db.function('fixture_completion', (id, instant) => { visited.push(id); return instant; });
+  const traced = { prepare(sql) {
+    return db.prepare(sql.replace(/SELECT MIN\(([\s\S]+?)\) FROM messages done/u,
+      'SELECT MIN(fixture_completion(done.task_id, $1)) FROM messages done'));
+  } };
+  const records = sheetRecordsByMonth(traced, 'a', ['2027-01'], new Date('2027-01-02T10:00:00Z')).get('2027-01');
+  assert.deepEqual(visited, [31, 31]);
+  assert.deepEqual(records.plans.map(({ values }) => values.slice(3)), [
+    ['تم التسليم متأخر', 'آخر رد مؤكّد: آخر رد تجريبي'],
+    ['قيد التنفيذ', 'آخر رد مؤكّد: آخر رد تجريبي'],
+    [null, 'آخر رد مؤكّد: آخر رد تجريبي'],
+  ]);
+});
+
 test('monthly plans use forwarding time for malformed original dates and keep KPI order', t => {
   const db = openDb();
   t.after(() => db.close());
