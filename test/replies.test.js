@@ -1103,3 +1103,41 @@ test('colloquial reports of a link that will not open are access failures, not d
   }
   assert.equal(reportsDeliveryAccessFailure('الرابط اللي بعثته صار يفتح'), false);
 });
+
+test('an explicitly separate broken link does not negate delivery of the named report', t => {
+  const { db, incoming } = fixture(t);
+  const { reportsDeliveryAccessFailure } = require('../src/replies');
+  for (const text of [
+    'رفعت التقرير، رابط العرض ما بيفتح',
+    'رفعت التقرير؛ لكن الرابط الخاص بالفيديو لا يعمل.',
+    'أرسلت العرض، وملف التقرير مش راضي يفتح',
+  ]) {
+    assert.equal(classify(text), 'reply', text);
+    assert.equal(replyOutcome(text), 'done', text);
+    assert.equal(reportsDeliveryAccessFailure(text), false, text);
+  }
+  for (const text of [
+    'رفعت التقرير، رابط التقرير ما بيفتح',
+    'رفعت العرض بس ملف العرض مش راضي يفتح',
+    'رفعت التقرير؛ لكن الرابط الخاص بالتقرير لا يعمل.',
+  ]) {
+    assert.equal(replyOutcome(text), 'followup', text);
+    assert.equal(reportsDeliveryAccessFailure(text), true, text);
+  }
+  for (const text of [
+    'رفعت التقرير، الرابط الثاني ما بيفتح',
+    'رفعته، رابط العرض ما بيفتح',
+    'رفعت التقرير، رابط الملف ما بيفتح',
+    'رفعت التقرير، رابط العرض ما بيفتح، وما رفعت التقرير كامل',
+    'ما رفعت التقرير، رابط العرض ما بيفتح',
+    'لو رفعت التقرير، رابط العرض ما بيفتح',
+    'رفعت جزء من التقرير، رابط العرض ما بيفتح',
+    'رفعت التقرير، رابط العرض ما بيفتح؟',
+  ]) assert.equal(replyOutcome(text), 'followup', text);
+
+  const reply = prepareReply(db, incoming(2, 'رفعت التقرير، رابط العرض ما بيفتح'));
+  assert.equal(reply.outcome, 'done');
+  assert.equal(candidates(db, 'a')[0].status, 'waiting');
+  confirmReply(db, 2, 1);
+  assert.equal(candidates(db, 'a')[0].status, 'done');
+});

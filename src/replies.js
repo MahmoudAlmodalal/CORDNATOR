@@ -146,16 +146,32 @@ function hasUntimedRemainder(delivery) {
 }
 
 // Only the immediately qualified link or file can block this delivery.
-const accessClause = deliveryClause('الرابط|الملف');
+const namedAccessSubject = 'التقرير|العرض|الفيديو';
+const attachedToArtifact = String.raw`(?:(?:رابط|ملف)\s+|(?:الرابط|الملف)\s+الخاص\s+ب)`;
+const namedAttachment = String.raw`${attachedToArtifact}(${namedAccessSubject})`;
+const accessClause = deliveryClause(String.raw`الرابط|الملف|${attachedToArtifact}(?:${namedAccessSubject})`);
 const accessFailure = new RegExp(String.raw`^(الرابط|الملف)(?:\s+الخاص\s+ب(التقرير|الملف|الفيديو))?\s+${attachmentAccessIssue}$`, 'u');
+const namedAccessFailure = new RegExp(String.raw`^${namedAttachment}\s+${attachmentAccessIssue}$`, 'u');
+const separateNamedAccessComment = new RegExp(String.raw`^(${namedAccessSubject})\s*[.،,؛;!]+\s*${clauseConnector}?${namedAttachment}\s+${attachmentAccessIssue}[.!]*$`, 'u');
 function undeliverableAttachment(delivery) {
   const [first = '', next = ''] = delivery.split(accessClause, 2).map(clause => clause.trim());
   const contrast = /^(?:و?(?:بس|لكن))\s+/u;
   const sameClause = contrast.test(first);
-  const issue = accessFailure.exec((sameClause ? first : next).replace(leadingConnector, ''));
+  const comment = (sameClause ? first : next).replace(leadingConnector, '');
+  const named = namedAccessFailure.exec(comment);
+  if (named) return first === named[1];
+  const issue = accessFailure.exec(comment);
   return !!issue && (!issue[2] || first === issue[2]);
 }
 
+function hasDistinctAccessComment(words) {
+  const completion = findReportedDelivery(words);
+  if (completion?.index !== 0) return false;
+  const comment = separateNamedAccessComment.exec(words.slice(completion[0].length).trim());
+  // Only exempt a final, separate access clause about a different named
+  // artifact. A generic "other link" can still refer to the same delivery.
+  return !!comment && comment[1] !== comment[2];
+}
 function reportsDeliveryAccessFailure(text) {
   const words = analysisText(text).replace(/[أإآ]/gu, 'ا');
   if (startsWithAccessFailure(words)) return true;
@@ -200,7 +216,8 @@ const trailingReviewRequest = /[،,؛;.!]\s*(?:و\s*)?لا\s+تنس[ىي]?\s+(?:
 
 function replyOutcome(text) {
   const words = analysisText(text).replace(/[أإآ]/gu, 'ا');
-  if (/(?:^|[^\p{L}])(?:ما|لم|لن|مش|مو|لا|لسه|لسا|لسى|لمّا|رفعتش)(?=$|[^\p{L}])/u.test(words.replace(trailingReviewRequest, ''))
+  if ((/(?:^|[^\p{L}])(?:ما|لم|لن|مش|مو|لا|لسه|لسا|لسى|لمّا|رفعتش)(?=$|[^\p{L}])/u.test(words.replace(trailingReviewRequest, ''))
+       && !hasDistinctAccessComment(words))
       || startsWithQuestion(words) || startsWithConditionalCompletion(words)
       || startsWithUncertainCompletion(words) || startsWithPlannedDelivery(words)
       || startsWithInProgressDelivery(words) || startsWithNegatedDelivery(words)
