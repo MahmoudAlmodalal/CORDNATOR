@@ -971,3 +971,34 @@ test('a standalone change to file access is not a new confirmed delivery', t => 
   confirmReply(db, 7, 1);
   assert.equal(candidates(db, 'a')[0].status, 'done');
 });
+
+test('a permission update followed by an explicit resend can be confirmed as delivery', t => {
+  const { db, incoming } = fixture(t);
+  const completed = [
+    'عدّلت صلاحية الرابط، وأعدت إرسال التقرير',
+    'عدّلت صلاحية الرابط وأرسلت التقرير',
+    'عدّلت صلاحية الرابط، وبعدين أعدت إرسال التقرير',
+    'عدّلت الصلاحية وأعدت إرسال تقرير الحضور',
+  ];
+  for (const text of completed) {
+    assert.equal(classify(text), 'reply', text);
+    assert.equal(replyOutcome(text), 'done', text);
+  }
+  for (const text of [
+    'عدّلت صلاحية الرابط اللي بعثته',
+    'عدّلت صلاحية الرابط، وأرسلت كلمة السر',
+    'عدّلت صلاحية الرابط، وبعدين رح أرسل التقرير',
+    'عدّلت صلاحية الرابط، وما أعدت إرسال التقرير',
+    'عدّلت صلاحية الرابط، وبعدين أرسلت جزء من التقرير',
+    'عدّلت صلاحية الرابط، وبعدين أعدت إرسال التقرير بس الرابط خربان',
+    'عدّلت صلاحية الرابط، وبعدين أرسلت التقرير جزئياً',
+    'عدّلت صلاحية الرابط، وبعدها ممكن أرسل التقرير؟',
+  ]) {
+    assert.equal(classify(text), 'reply', text);
+    assert.equal(replyOutcome(text), 'followup', text);
+  }
+  prepareReply(db, incoming(2, completed[0]));
+  assert.equal(candidates(db, 'a')[0].status, 'waiting');
+  confirmReply(db, 2, 1);
+  assert.equal(candidates(db, 'a')[0].status, 'done');
+});

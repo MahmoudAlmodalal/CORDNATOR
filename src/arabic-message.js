@@ -41,7 +41,17 @@ const negativeDeliveryLead = new RegExp(String.raw`^(?:(?:تمام|حاضر)(?:\
 const startsWithNegatedDelivery = normalized => negativeDeliveryLead.test(normalized);
 const attachmentAccessIssue = String.raw`(?:خربان|معطل|تالف|مقفول|منتهي(?:\s+الصلاحية)?|(?:بده|يحتاج|يتطلب)\s+(?:صلاحية(?:\s+(?:دخول|وصول))?|[اإ]ذن\s+الوصول))`;
 const standaloneAccessReport = new RegExp(String.raw`^${leadingConjunction}(?:الرابط|الملف)(?:\s+(?:اللي|الذي)\s+(?:بعثته|[اأإ]رسلته|رفعته))?\s*(?:[,،]\s*|\s+)${attachmentAccessIssue}(?=$|[.!،,؛;؟?])`, 'u');
-const standalonePermissionUpdate = new RegExp(String.raw`^${leadingConjunction}(?:عدلت|فعلت|فتحت|تم\s+تعديل)\s+صلاحي[ةه](?:\s+(?:الوصول|الدخول))?\s+(?:(?:[اإ]لى\s+)?ال|لل)(?:رابط|ملف)(?:\s+(?:(?:اللي|الذي)\s+(?:بعثته|[اأإ]رسلته|رفعته)|للمستلمين))?[.!؟?]*$`, 'u');
+const permissionUpdateAction = String.raw`(?:عدلت|فعلت|فتحت|تم\s+تعديل)\s+`;
+const permissionUpdateObject = String.raw`صلاحي[ةه](?:\s+(?:الوصول|الدخول))?\s+(?:(?:[اإ]لى\s+)?ال|لل)(?:رابط|ملف)(?:\s+(?:(?:اللي|الذي)\s+(?:بعثته|[اأإ]رسلته|رفعته)|للمستلمين))?`;
+const standalonePermissionUpdate = new RegExp(String.raw`^${leadingConjunction}${permissionUpdateAction}${permissionUpdateObject}[.!؟?]*$`, 'u');
+const permissionThen = new RegExp(String.raw`^${leadingConjunction}${permissionUpdateAction}(?:${permissionUpdateObject}|الصلاحي[ةه])(?:\s*[،,؛;.]\s*${leadingConjunction}|\s+[وف]\s*)(?:(?:ثم|بعدين|بعدها)\s+)?(.+)$`, 'u');
+const explicitReplacementDelivery = new RegExp(String.raw`^${completionPhrase}\s+${namedDeliverySubject}[.!]*$`, 'u');
+function deliveryAfterPermissionUpdate(normalized) {
+  const tail = permissionThen.exec(normalized)?.[1].trim();
+  if (!tail) return null;
+  // Only a complete, adjacent resend of the named file counts here.
+  return explicitReplacementDelivery.test(tail) ? 'done' : 'followup';
+}
 // A report about access (even a repair) is not a new delivery.
 const isAttachmentAccessFollowup = normalized =>
   standaloneAccessReport.test(normalized) || standalonePermissionUpdate.test(normalized);
@@ -82,4 +92,4 @@ const startsWithUncertainCompletion = normalized => completionAfterLead(normaliz
 module.exports = { analysisText, politeRequest, startsWithQuestion, completionReport, findReportedDelivery,
   startsWithConditionalCompletion, startsWithUncertainCompletion, startsWithPlannedDelivery,
   startsWithInProgressDelivery, startsWithDeliveryReply, startsWithNegatedDelivery, passiveDeliveryHasFutureTiming,
-  attachmentAccessIssue, isAttachmentAccessFollowup };
+  attachmentAccessIssue, isAttachmentAccessFollowup, deliveryAfterPermissionUpdate };
