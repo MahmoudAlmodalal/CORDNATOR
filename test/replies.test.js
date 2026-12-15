@@ -1002,3 +1002,62 @@ test('a permission update followed by an explicit resend can be confirmed as del
   confirmReply(db, 2, 1);
   assert.equal(candidates(db, 'a')[0].status, 'done');
 });
+
+test('a failed later batch of the pending classifier upgrade rolls back before a successful reopen', t => {
+  const { mkdtempSync, rmSync } = require('node:fs');
+  const { tmpdir } = require('node:os');
+  const { join } = require('node:path');
+  const { DatabaseSync } = require('node:sqlite');
+  const dir = mkdtempSync(join(tmpdir(), 'tracker-pending-migration-'));
+  const filename = join(dir, 'tracker.sqlite');
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const migration = 'pending_reply_outcome_v1';
+  const snapshot = db => ({
+    unrelatedReplies: db.prepare('SELECT * FROM messages WHERE id <= 3 ORDER BY id').all(),
+    task: db.prepare('SELECT * FROM tasks WHERE id=1').get(),
+    saved: db.prepare('SELECT * FROM settings WHERE key IN (?,?) ORDER BY key')
+      .all('export_pending', 'scheduled_telegram_throttle'),
+  });
+  const seed = openDb(filename);
+  let original;
+  try {
+    seed.exec(`
+      DELETE FROM settings WHERE key='${migration}';
+      INSERT INTO settings(key,value) VALUES ('export_pending','7'),('scheduled_telegram_throttle','{"until":1797350400000,"attempts":2}');
+      INSERT INTO trainers(id,name) VALUES('a','أحمد');
+      INSERT INTO tasks(id,trainer_id,title,due_at,status,last_reply_id,last_reminder_for)
+        VALUES(1,'a','تقرير','2026-12-15T14:00:00Z','done',2,'2026-12-15T14:00:00Z');
+      INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,outcome,candidate_id,task_id,draft)
+        VALUES
+        (2,'legacy:2','رفعت التقرير بس الرابط خربان','2026-12-15T12:00:00Z','a','reply','confirmed','done',1,1,NULL),
+        (3,'legacy:3','تمت إعادة إرسال التقرير','2026-12-15T13:00:00Z','a','reply','pending','followup',1,NULL,'{}');
+      WITH RECURSIVE ids(id) AS (VALUES(10) UNION ALL SELECT id+1 FROM ids WHERE id<211)
+      INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,outcome,candidate_id)
+      SELECT id,'legacy:'||id,'تمت إعادة إرسال التقرير','2026-12-15T13:00:00Z','a','reply','pending','followup',1 FROM ids;
+      CREATE TRIGGER interrupt_pending_upgrade BEFORE UPDATE OF outcome ON messages WHEN NEW.id=210
+      BEGIN
+        SELECT CASE WHEN (SELECT COUNT(*) FROM messages WHERE id BETWEEN 10 AND 209 AND outcome='done')=200
+          THEN RAISE(ABORT,'synthetic interruption after first batch')
+          ELSE RAISE(ABORT,'first batch not applied') END;
+      END;
+    `);
+    original = snapshot(seed);
+  } finally { seed.close(); }
+
+  const attempt = new DatabaseSync(filename);
+  try {
+    assert.throws(() => initSchema(attempt), /synthetic interruption after first batch/u);
+    assert.equal(attempt.prepare('SELECT COUNT(*) AS n FROM messages WHERE id>=10 AND outcome=?').get('followup').n, 202);
+    assert.equal(attempt.prepare('SELECT value FROM settings WHERE key=?').get(migration), undefined);
+    assert.deepEqual(snapshot(attempt), original);
+    attempt.exec('DROP TRIGGER interrupt_pending_upgrade');
+  } finally { attempt.close(); }
+
+  const reopened = openDb(filename);
+  try {
+    assert.equal(reopened.prepare('SELECT COUNT(*) AS n FROM messages WHERE id>=10 AND outcome=? AND candidate_id=1')
+      .get('done').n, 202);
+    assert.equal(reopened.prepare('SELECT value FROM settings WHERE key=?').get(migration).value, '1');
+    assert.deepEqual(snapshot(reopened), original);
+  } finally { reopened.close(); }
+});
