@@ -597,6 +597,50 @@ for (const fileIndex of [1, 2]) {
   });
 }
 
+for (const disconnected of [true, false]) {
+  test(`/export distinguishes ${disconnected ? 'connection loss' : 'explicit rejection'} from the other`, async t => {
+    const { db, call } = workerTracker(t);
+    db.exec("INSERT INTO settings(key,value) VALUES ('export_pending','9')");
+    const archive = 'أرشيف الرسائل.xlsx', tracking = 'متابعة التكليفات.xlsx';
+    const downloads = [], reports = [];
+    fixtureFetch = async (address, options) => {
+      const url = new URL(address);
+      assert.equal(url.hostname, 'api.telegram.org');
+      if (url.pathname.endsWith('/sendDocument')) {
+        const file = options.body.get('document');
+        downloads.push(file.name);
+        if (downloads.length === 2) {
+          if (disconnected) throw new TypeError('fixture connection lost after send');
+          return Response.json({ ok: false, error_code: 502 }, { status: 502 });
+        }
+        return documentReceipt(file, 100 + downloads.length);
+      }
+      assert.ok(url.pathname.endsWith('/sendMessage'));
+      reports.push(JSON.parse(options.body).text);
+      return Response.json({ ok: true, result: { message_id: 300 + reports.length, chat: { id: 1 } } });
+    };
+    const command = (id, text = '/export') => call('/update', { message: {
+      message_id: id, text, from: { id: 1 }, chat: { id: 1, type: 'private' },
+    } });
+    await assert.rejects(command(41), disconnected ? /delivery unconfirmed/u : /HTTP 502/u);
+    assert.deepEqual(downloads, [archive, tracking]);
+    await command(42, '/sync');
+    if (disconnected) {
+      assert.match(reports.at(-1), /تأكّد إرسال الأرشيف؛ تعذّر تأكيد وصول ملف المتابعة/u);
+      assert.doesNotMatch(reports.at(-1), /بعد انتهاء المهلة/u);
+      assert.deepEqual(await (await command(41)).json(), { ok: true, exported: false, unconfirmed: true });
+      assert.deepEqual(downloads, [archive, tracking]);
+      assert.deepEqual(await (await command(43)).json(), { ok: true, exported: true });
+      assert.deepEqual(downloads, [archive, tracking, archive, tracking]);
+    } else {
+      assert.match(reports.at(-1), /تأكّد إرسال الأرشيف فقط/u);
+      assert.deepEqual(await (await command(41)).json(), { ok: true, exported: true });
+      assert.deepEqual(downloads, [archive, tracking, tracking]);
+    }
+    assert.equal(db.prepare("SELECT value FROM settings WHERE key='export_pending'").get().value, '9');
+  });
+}
+
 for (const archiveChanged of [false, true]) {
   test(`/export retries a failed tracking file (${archiveChanged ? 'archive changed' : 'archive unchanged'})`, async t => {
     const { db, call } = workerTracker(t);
