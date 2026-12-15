@@ -1285,3 +1285,35 @@ test('a report named before the passive verb still owns its adjacent broken link
   assert.equal(candidates(db, 'a')[0].status, 'following');
   assert.equal(dueReminderCount(db, when), 1);
 });
+
+test('a passive report can connect its immediate access fault without a comma', t => {
+  const { db, incoming } = fixture(t);
+  const { reportsDeliveryAccessFailure } = require('../src/replies');
+  const sample = 'تقرير الحضور انبعت ورابط تقرير الحضور خربان';
+  for (const text of [
+    sample,
+    'الفيديو انرفع والرابط خربان',
+    'تقرير المتابعة انرفع فالملف تالف عند المستلمين',
+    'التقرير انبعت و الملف اللي بعثته مش راضي يفتح',
+  ]) {
+    assert.equal(classify(text), 'reply', text);
+    assert.equal(replyOutcome(text), 'followup', text);
+    assert.equal(reportsDeliveryAccessFailure(text), true, text);
+  }
+  for (const text of [
+    'تقرير الحضور انبعت ورابط تقرير المتابعة خربان',
+    'تقرير الحضور انبعت والرابط الثاني خربان',
+    'تقرير الحضور انبعت والرابط شغال',
+    'تقرير الحضور انبعت وراجعت العرض ورابط تقرير الحضور خربان',
+  ]) {
+    assert.equal(replyOutcome(text), 'done', text);
+    assert.equal(reportsDeliveryAccessFailure(text), false, text);
+  }
+  const future = 'تقرير الحضور انبعت بكرا ورابط تقرير الحضور خربان';
+  assert.equal(replyOutcome(future), 'followup');
+  assert.equal(reportsDeliveryAccessFailure(future), false);
+  assert.equal(prepareReply(db, incoming(2, sample)).outcome, 'followup');
+  assert.equal(candidates(db, 'a')[0].status, 'waiting');
+  assert.equal(confirmReply(db, 2, 1).outcome, 'followup');
+  assert.equal(candidates(db, 'a')[0].status, 'following');
+});

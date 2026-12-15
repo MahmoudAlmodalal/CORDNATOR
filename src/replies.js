@@ -153,22 +153,30 @@ const namedAttachment = String.raw`${attachedToArtifact}(${namedAccessSubject})`
 // Repeating a recognized full report title can bind a failure to that file,
 // but a title variant is not enough to disregard a negative statement.
 const faultSubject = String.raw`${namedAccessSubject}|${namedReportTitle}`;
-const accessClause = deliveryClause(String.raw`الرابط|الملف|${attachedToArtifact}(?:${faultSubject})`);
+const accessTarget = String.raw`الرابط|الملف|${attachedToArtifact}(?:${faultSubject})`;
+const accessClause = deliveryClause(accessTarget);
+const joinedPassiveAccess = new RegExp(String.raw`^[وف]\s*(?:${accessTarget})${deliverableEnd}`, 'u');
 const accessFailure = new RegExp(String.raw`^(?:الرابط|الملف)(?:\s+(?:الخاص\s+ب(التقرير|الملف|الفيديو)|${sentAttachmentReference}))?\s+${attachmentAccessIssue}$`, 'u');
 const namedAccessFailure = new RegExp(String.raw`^${attachedToArtifact}(${faultSubject})\s+${attachmentAccessIssue}$`, 'u');
 const separateNamedAccessComment = new RegExp(String.raw`^(${namedAccessSubject})\s*[.،,؛;!]+\s*${clauseConnector}?${namedAttachment}\s+${attachmentAccessIssue}[.!]*$`, 'u');
+function attachmentFailureApplies(comment, subject) {
+  const issue = namedAccessFailure.exec(comment) ?? accessFailure.exec(comment);
+  return issue == null ? undefined : !issue[1] || subject === issue[1];
+}
+
 function undeliverableAttachment(delivery, leadingSubject) {
   const [first = '', next = ''] = delivery.split(accessClause, 2).map(clause => clause.trim());
   const contrast = /^(?:و?(?:بس|لكن))\s+/u;
+  if (leadingSubject != null && joinedPassiveAccess.test(first)) {
+    const immediate = attachmentFailureApplies(first.replace(leadingConnector, ''), leadingSubject);
+    if (immediate !== undefined) return immediate;
+  }
   const sameClause = contrast.test(first);
   const comment = (sameClause ? first : next).replace(leadingConnector, '');
   // A passive report can put the object before its verb. Use that explicit
   // name when the post-verb text starts immediately with the access comment.
   const subject = !first || sameClause ? leadingSubject ?? first : first;
-  const named = namedAccessFailure.exec(comment);
-  if (named) return subject === named[1];
-  const issue = accessFailure.exec(comment);
-  return !!issue && (!issue[1] || subject === issue[1]);
+  return attachmentFailureApplies(comment, subject) === true;
 }
 
 function hasDistinctAccessComment(words) {
