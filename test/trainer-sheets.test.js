@@ -1317,6 +1317,50 @@ test('restoring a SQLite backup keeps an unconfirmed Sheets write until the work
   assert.deepEqual(readFileSync(backup), backupBytes, 'validation and recovery do not modify the backup');
 });
 
+test('a restored Sheets workbook waits for its retry before reconciling an applied but unconfirmed write', async t => {
+  const { db, calls, api, targets, weeks } = fixture(t);
+  const { trainer, spreadsheetId } = targets[0];
+  const now = new Date('2025-12-03T10:05:00Z');
+  let wall = now.getTime();
+  const retryAt = wall + 120_000;
+  const interruptedApi = {
+    read: api.read,
+    async write(id, requests) {
+      await api.write(id, requests);
+      throw new ProviderRequestError('Google Sheets write', 503, new Date(retryAt).toUTCString());
+    },
+  };
+  await assert.rejects(syncTrainerSheets(db, targets, interruptedApi, now, () => wall), /HTTP 503/u);
+  assert.equal(sheetSyncStatus(db, spreadsheetId).pendingWrite, true);
+  assert.deepEqual(weeks[1].data[0].rowData[7].values[3].userEnteredValue, { numberValue: 0.8 });
+  const { backup, restored, backupBytes } = restoreVerifiedSheetsCopy(t, db);
+
+  const messages = [];
+  const options = { filename: restored, trainers: [trainer], config: { chatId: 7, coordinatorId: 7 },
+    now, clock: () => wall,
+    api: { sheets: api, async send(text) { messages.push(text); },
+      async upload() { assert.fail('must not upload synthetic backup'); } } };
+  const report = message_id => run({ ...options, update: { message: {
+    message_id, chat: { id: 7, type: 'private' }, from: { id: 7 }, text: '/sync ٢٠٢٥-١٢',
+  } } });
+
+  wall = retryAt - 1;
+  await run(options);
+  await report(71);
+  assert.match(messages[0], /بلا تأكيد محفوظ[^\n]+مؤجّل حتى نحو 2025-12-03 12:07/u);
+  assert.deepEqual([calls.reads, calls.batches.length], [1, 1], 'restart and status make no Sheets calls during the saved pause');
+
+  wall = retryAt;
+  await run(options);
+  await run(options);
+  await report(72);
+  assert.match(messages[1], /آخر نجاح مؤكّد: 2025-12-03 12:07/u);
+  assert.doesNotMatch(messages[1], /بلا تأكيد محفوظ|مؤجّل/u);
+  assert.deepEqual([calls.reads, calls.batches.length], [2, 1], 'recovery checks the workbook without replaying the applied write');
+  assert.equal(sheetSyncStatus(db, spreadsheetId).pendingWrite, true, 'the original database remains unchanged');
+  assert.deepEqual(readFileSync(backup), backupBytes, 'recovery leaves the verified backup untouched');
+});
+
 test('a restored Sheets backup keeps the weekly template error and syncs once after repair', async t => {
   const { db, sync, calls, weeks, api, targets } = fixture(t);
   const { trainer, spreadsheetId } = targets[0];
