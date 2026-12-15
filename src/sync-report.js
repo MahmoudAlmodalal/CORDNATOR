@@ -103,12 +103,12 @@ function oneDriveStatusText(db, asOf, configured) {
     if (issue.unconfirmed) detail = 'لم يصل تأكيد الرفع؛ بقي الملف بانتظار المحاولة التالية';
     if (status === 401 || status === 403) detail = 'راجع صلاحية حساب Microsoft للكتابة في مجلد «متابعة المدربين»';
     if (status === 404) detail = 'تحقّق من وجود مجلد «متابعة المدربين» في OneDrive للحساب المتصل';
-    if (status === 429) detail = 'بلغ الرفع حدّ الطلبات، وستُعاد المحاولة ضمن الجدولة';
-    if (status === 503) detail = 'OneDrive غير متاح مؤقّتًا، وستُعاد المحاولة بعد المهلة';
+    if (status === 429) detail = `بلغ الرفع حدّ الطلبات${retryDelayUnreadable ? '' : '، وستُعاد المحاولة ضمن الجدولة'}`;
+    if (status === 503) detail = `OneDrive غير متاح مؤقّتًا${retryDelayUnreadable ? '' : '، وستُعاد المحاولة بعد المهلة'}`;
     lines.push(`${file}: ${detail}${code}.`);
   }
   if (retryAt) lines.push(`${pendingUnreadable ? 'مهلة الرفع المحفوظة حتى نحو' : 'الرفع مؤجّل حتى نحو'} ${formatDeadline(Math.ceil(retryAt / 60_000) * 60_000)}.`);
-  if (retryDelayUnreadable) lines.push('تعذّر قراءة مهلة إعادة الرفع المحفوظة في OneDrive؛ لا يمكن تأكيد وقت الاستئناف. راجع سجلّ التشغيل إذا استمر تعذّر الرفع.');
+  if (retryDelayUnreadable) lines.push('تعذّر قراءة مهلة إعادة الرفع المحفوظة في OneDrive؛ أُوقف الرفع التلقائي حتى يمكن التحقّق من المهلة. راجع سجلّ التشغيل.');
   return lines.join('\n');
 }
 

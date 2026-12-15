@@ -89,7 +89,9 @@ async function exportPending(db, upload, clock = Date.now) {
   const pending = select.get('export_pending');
   if (!pending) return;
   if (!validExportGeneration(pending.value)) throw new Error('Unreadable saved OneDrive upload queue');
-  const throttle = readThrottle(select.get(exportThrottle)?.value);
+  const storedThrottle = select.get(exportThrottle)?.value;
+  const throttle = readThrottle(storedThrottle);
+  if (storedThrottle != null && !throttle) throw new Error('Unreadable saved OneDrive retry delay');
   // The limit applies to the provider, even if newer local data arrives.
   if (throttle?.until > clock()) return;
   const archiveGeneration = select.get(archiveCheckpoint)?.value;

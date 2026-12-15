@@ -401,6 +401,60 @@ test('an invalid local OneDrive queue stops upload and stays distinct from a pro
   assert.equal(get('export_pending'), undefined);
 });
 
+test('an unreadable OneDrive retry delay holds a pending export without losing its partial receipt', async t => {
+  const db = openDb();
+  t.after(() => db.close());
+  const { sendSyncReport } = require('../src/sync-report');
+  const instant = Date.parse('2026-12-14T09:00:00Z');
+  let now = instant;
+  const uploads = [];
+  let trackingUnavailable = true;
+  const upload = async name => {
+    uploads.push(name);
+    if (name === tracking && trackingUnavailable) throw new Error('fixture tracking unavailable');
+  };
+  const runExport = () => exportPending(db, upload, () => now);
+  const save = db.prepare('INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)');
+  const get = key => db.prepare('SELECT value FROM settings WHERE key=?').get(key)?.value;
+  const damaged = 'fixture private unreadable export delay';
+  save.run('export_throttle', damaged);
+  await runExport();
+  assert.deepEqual(uploads, [], 'a stale delay alone does not create an export');
+  assert.equal(exportStatus(db, now).retryDelayUnreadable, false);
+
+  db.prepare("DELETE FROM settings WHERE key='export_throttle'").run();
+  markDirty(db);
+  await assert.rejects(runExport(), /fixture tracking unavailable/u);
+  const receipt = get('export_archive_snapshot');
+  assert.ok(receipt);
+  save.run('export_throttle', damaged);
+  markDirty(db); // A tracking-only change can queue more work, not lift the provider pause.
+  const waiting = get('export_pending');
+  await assert.rejects(runExport(), /Unreadable saved OneDrive retry delay/u);
+  assert.deepEqual(uploads, [archive, tracking]);
+  assert.equal(get('export_pending'), waiting);
+  assert.equal(get('export_archive_snapshot'), receipt);
+  assert.equal(get('export_throttle'), damaged);
+  assert.equal(get('export_last_success'), undefined);
+  let output;
+  await sendSyncReport(db, [], { message_id: 812, chat: { id: 7 } }, { month: '' },
+    async text => { output = text; }, () => now);
+  assert.match(output, /الأرشيف المرفوع مطابق؛ ملف المتابعة بانتظار الرفع/u);
+  assert.match(output, /تعذّر قراءة مهلة إعادة الرفع المحفوظة في OneDrive؛ أُوقف الرفع التلقائي/u);
+  assert.doesNotMatch(output, /fixture private|الرفع مؤجّل حتى/u);
+
+  trackingUnavailable = false;
+  save.run('export_throttle', JSON.stringify({ until: instant + 60_000, attempts: 1 }));
+  now = instant + 59_999;
+  await runExport();
+  assert.deepEqual(uploads, [archive, tracking]);
+  now = instant + 60_000;
+  await runExport();
+  assert.deepEqual(uploads, [archive, tracking, tracking]);
+  assert.equal(get('export_pending'), undefined);
+  assert.equal(get('export_throttle'), undefined);
+});
+
 test('OneDrive status fingerprints archive rows without collecting internal message fields', t => {
   const db = openDb();
   t.after(() => db.close());
