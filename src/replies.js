@@ -158,7 +158,7 @@ function unfinishedDelivery(delivery) {
 
 // Only the delivery's object or destination can invalidate it here.
 const wrongDeliveryObject = /^(?:(?:على|في|الى)\s+)?(?:ال)?(?:ملف|مجلد|رابط|نسخ[ةه])\s+(?:ال)?(?:غلط|خط[اأ]|خاطئ[ةه]?)(?=\s|$)/u;
-const wrongDeliveryDestination = /^(التقرير|الملف|الفيديو|النسخ[ةه])\s+(?:على|في|الى)\s+(?:ال)?(ملف|مجلد|رابط)\s+(?:ال)?(?:غلط|خط[اأ]|خاطئ)(?=\s|$)/u;
+const wrongDeliveryDestination = /^(التقرير|الملف|الفيديو|النسخ[ةه])\s+(?:(?:على|في|الى)\s+(?:ال)?|بال)(ملف|مجلد|رابط)\s+(?:ال)?(?:غلط|خط[اأ]|خاطئ)(?=\s|$)/u;
 const supersededDelivery = /^(?:ال)?نسخ[ةه]\s+(?:ال)?قديم[ةه]\s+بدلا?(?:\s+من)?\s+((?:ال)?نسخ[ةه]\s+(?:النهائي[ةه]|المطلوب[ةه]))(?=\s|$)/u;
 
 function explicitlyCorrectedDelivery(delivery, detail) {
@@ -177,9 +177,12 @@ function explicitlyCorrectedDelivery(delivery, detail) {
   return target?.[1] === destination[1] && target?.[2] === destination[2];
 }
 
+// A final, separate request to review the delivered file is not a denial.
+const trailingReviewRequest = /[،,؛;.!]\s*(?:و\s*)?لا\s+تنس[ىي]?\s+(?:تراجع(?:ي)?ها?|مراجعتها?|تت[اأ]كد(?:ي)?\s+منها?)[.!]*$/u;
+
 function replyOutcome(text) {
   const words = analysisText(text).replace(/[أإآ]/gu, 'ا');
-  if (/(?:^|[^\p{L}])(?:ما|لم|لن|مش|مو|لا|لسه|لسا|لسى|لمّا|رفعتش)(?=$|[^\p{L}])/u.test(words)
+  if (/(?:^|[^\p{L}])(?:ما|لم|لن|مش|مو|لا|لسه|لسا|لسى|لمّا|رفعتش)(?=$|[^\p{L}])/u.test(words.replace(trailingReviewRequest, ''))
       || startsWithQuestion(words) || startsWithConditionalCompletion(words)
       || startsWithUncertainCompletion(words) || startsWithPlannedDelivery(words)
       || startsWithInProgressDelivery(words) || startsWithNegatedDelivery(words)

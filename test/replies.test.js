@@ -856,3 +856,22 @@ test('a leading expression of hope does not confirm delivery', t => {
   confirmReply(db, 10, 1);
   assert.equal(candidates(db, 'a')[0].status, 'done');
 });
+
+test('a separate request to review a delivered file is not a denial of delivery', t => {
+  const { db, incoming } = fixture(t);
+  for (const text of ['رفعت التقرير، لا تنسى تراجعه', 'تم إرسال التقرير. ولا تنسَ مراجعته.',
+    'انبعت التقرير؛ لا تنسي تتأكدي منه', 'أرسلت النسخة النهائية، لا تنسى تراجعيها']) {
+    assert.equal(replyOutcome(text), 'done', text);
+  }
+  for (const text of ['ما رفعت التقرير، لا تنسى تراجعه', 'رفعت التقرير، لا لسه باقي صفحتين',
+    'رفعت التقرير، لا تنسى إنّي رفعت جزء منه', 'رفعت جزء من التقرير، لا تنسى تراجعه',
+    'رفعت التقرير بالمجلد الغلط، لا تنسى تراجعه', 'إن شاء الله رفعت التقرير، لا تنسى تراجعه']) {
+    assert.equal(replyOutcome(text), 'followup', text);
+  }
+  const text = 'رفعت التقرير، لا تنسى تراجعه';
+  prepareReply(db, incoming(2, text));
+  assert.equal(candidates(db, 'a')[0].status, 'waiting');
+  confirmReply(db, 2, 1);
+  assert.equal(candidates(db, 'a')[0].status, 'done');
+  assert.equal(db.prepare('SELECT original_text FROM messages WHERE id=2').get().original_text, text);
+});
