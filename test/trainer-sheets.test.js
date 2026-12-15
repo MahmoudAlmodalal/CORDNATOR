@@ -11,6 +11,7 @@ const { handleUpdate } = require('../src/bot');
 const { classify } = require('../src/assignments');
 const { prepareReply, confirmReply } = require('../src/replies');
 const { run } = require('../src/runtime');
+const { dueReminderCount } = require('../src/reminders');
 const { ProviderRequestError } = require('../src/provider-errors');
 const { sheetTargets, syncTrainerSheets, sheetSyncStatus } = require('../src/trainer-sheets');
 const { sheetRecordsByMonth } = require('../src/trainer-sheet-data');
@@ -2628,5 +2629,34 @@ test('monthly Sheets plans measure the confirmed replacement, not the earlier br
     assert.equal(closed[2], overdue[2]);
     assert.equal(closed[3], expected);
     assert.equal(closed[4], `آخر رد مؤكّد: ${replacement}`);
+  }
+});
+
+test('later broken-link reports do not undo an earlier confirmed delivery in the plan', t => {
+  const db = openDb();
+  t.after(() => db.close());
+  loadTrainers(db, [{ id: 'a', name: 'أحمد' }]);
+  const deadline = '2026-12-15T14:00:00Z';
+  const now = new Date('2026-12-15T15:00:00Z');
+  const add = db.prepare(`INSERT INTO messages(id,message_key,received_at,original_at,original_text,type,trainer_id)
+    VALUES(?,?,'2026-12-15T14:40:00Z',?,?,?,'a') RETURNING *`);
+  add.get(1, 'fixture:1', '2026-12-15T11:00:00Z', 'أرسل تقرير الحضور', 'request');
+  db.prepare("INSERT INTO tasks(id,trainer_id,title,due_at) VALUES (1,'a','تقرير الحضور',?)").run(deadline);
+  const task = db.prepare('SELECT status,due_at,last_reply_id FROM tasks WHERE id=1');
+  assert.equal(dueReminderCount(db, now), 1);
+  for (const [id, sentAt, text, outcome] of [
+    [2, '13:50', 'رفعت التقرير', 'done'],
+    [3, '14:01', 'متى بدك تراجع التقرير؟', 'followup'],
+    [4, '14:02', 'الرابط اللي بعثته خربان', 'followup'],
+    [5, '14:10', 'أعدت إرسال التقرير والرابط شغّال', 'done'],
+  ]) {
+    const row = add.get(id, `fixture:${id}`, `2026-12-15T${sentAt}:00Z`, text, 'reply');
+    assert.equal(prepareReply(db, row).outcome, outcome);
+    confirmReply(db, id, 1);
+    assert.deepEqual({ ...task.get() }, { status: 'done', due_at: deadline, last_reply_id: id });
+    assert.equal(dueReminderCount(db, now), 0);
+    const plan = sheetRecordsByMonth(db, 'a', ['2026-12'], now).get('2026-12').plans[0].values;
+    assert.equal(plan[3], 'تم التسليم قبل الموعد');
+    assert.equal(plan[4], `آخر رد مؤكّد: ${text}`);
   }
 });
