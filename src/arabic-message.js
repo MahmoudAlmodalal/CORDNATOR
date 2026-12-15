@@ -21,6 +21,14 @@ const passiveDeliveryVerb = String.raw`[اإ](?:نبعت|تبعت|نرفع|تر�
 // Do not treat fronted parts, drafts or arbitrary subjects as a full delivery.
 const namedDeliverySubject = String.raw`(?:التقرير|تقرير\s+(?:الحضور|المتابع[ةه])|الملف|الفيديو|النسخ[ةه]\s+(?:النهائي[ةه]|المطلوب[ةه]))`;
 const passiveDeliveryLead = new RegExp(String.raw`^(?:[وف]\s*)?(?:${namedDeliverySubject}\s+)?${passiveDeliveryVerb}(?=$|[^\p{L}\p{M}\p{N}_])`, 'u');
+// Keep a directly stated delivery time separate from a report *for* tomorrow's meeting.
+const passiveFutureTiming = new RegExp(String.raw`^(?:${namedDeliverySubject}\s+)?(?:بعد\s+)?(?:بكرا|بكرة|غدا)(?=\s|$)`, 'u');
+function passiveDeliveryHasFutureTiming(normalized) {
+  const report = passiveDeliveryLead.exec(normalized);
+  if (!report) return false;
+  const clause = normalized.slice(report[0].length).split(/[.،,؛;!]/u, 1)[0].trim();
+  return passiveFutureTiming.test(clause);
+}
 const findReportedDelivery = normalized =>
   passiveDeliveryLead.exec(normalized) ?? joinedCompletion.exec(normalized) ?? completionReport.exec(normalized);
 const deliveryReplyLead = new RegExp(String.raw`^(?:(?:ما|لم|(?:لسه|لسا|لسى) ما)\s+)?(?:تم|يتم|رفعتش|${deliveredVerb}|${resendPhrase})(?=$|[\s.!،])`, 'u');
@@ -61,4 +69,4 @@ const startsWithUncertainCompletion = normalized => completionAfterLead(normaliz
 
 module.exports = { analysisText, politeRequest, startsWithQuestion, completionReport, findReportedDelivery,
   startsWithConditionalCompletion, startsWithUncertainCompletion, startsWithPlannedDelivery,
-  startsWithInProgressDelivery, startsWithDeliveryReply, startsWithNegatedDelivery };
+  startsWithInProgressDelivery, startsWithDeliveryReply, startsWithNegatedDelivery, passiveDeliveryHasFutureTiming };

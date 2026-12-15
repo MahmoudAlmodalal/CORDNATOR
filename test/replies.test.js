@@ -790,3 +790,22 @@ test('subject-first colloquial delivery reports require a whole, named item', t 
   assert.equal(candidates(db, 'a')[0].status, 'done');
   assert.equal(db.prepare('SELECT original_text FROM messages WHERE id=?').get(id).original_text, text);
 });
+
+test('tomorrow in the passive delivery clause is not a report of completed work', t => {
+  const { db, incoming } = fixture(t);
+  for (const text of ['التقرير انبعت بكرا', 'انبعت التقرير غدًا', 'اتسلّم تقرير الحضور بعد بُكرا',
+    'الملف انرفع بكرا الصبح', 'انبعت بكرا']) {
+    assert.equal(classify(text), 'reply', text);
+    assert.equal(replyOutcome(text), 'followup', text);
+  }
+  for (const text of ['الملف انرفع أمس', 'انبعت التقرير، والعرض بكرا',
+    'انبعت التقرير لاجتماع بكرا', 'انبعت التقرير عن اجتماع بكرا']) {
+    assert.equal(replyOutcome(text), 'done', text);
+  }
+  prepareReply(db, incoming(2, 'التقرير انبعت بكرا'));
+  confirmReply(db, 2, 1);
+  assert.equal(candidates(db, 'a')[0].status, 'following');
+  prepareReply(db, incoming(3, 'التقرير انبعت أمس'));
+  confirmReply(db, 3, 1);
+  assert.equal(candidates(db, 'a')[0].status, 'done');
+});
