@@ -1250,3 +1250,38 @@ test('the exact repeated report title binds an adjacent access failure to its de
   confirmReply(db, 2, 1);
   assert.equal(candidates(db, 'a')[0].status, 'following');
 });
+
+test('a report named before the passive verb still owns its adjacent broken link', t => {
+  const { db, incoming } = fixture(t);
+  const { reportsDeliveryAccessFailure } = require('../src/replies');
+  const { dueReminderCount } = require('../src/reminders');
+  const when = new Date('2026-05-10T09:00:00.000Z');
+  db.exec("UPDATE tasks SET due_at='2026-05-10T08:59:00.000Z' WHERE id=1");
+  const failure = 'تقرير الحضور انبعت، والرابط الخاص بتقرير الحضور خربان';
+  for (const text of [
+    failure,
+    'تقرير المتابعة انرفع بس ملف تقرير المتابعة تالف عند المستلمين',
+    'التقرير انبعت، والرابط الخاص بالتقرير خربان',
+    'الفيديو انرفع؛ لكن رابط الفيديو ما بيفتح لدى المستلمين',
+    'انبعت تقرير الحضور، والرابط الخاص بتقرير الحضور خربان',
+  ]) {
+    assert.equal(classify(text), 'reply', text);
+    assert.equal(replyOutcome(text), 'followup', text);
+    assert.equal(reportsDeliveryAccessFailure(text), true, text);
+  }
+  for (const text of [
+    'تقرير الحضور انبعت، والرابط الخاص بتقرير المتابعة خربان',
+    'تقرير الحضور انبعت، والرابط الخاص بالتقرير خربان',
+    'تقرير الحضور انبعت، وراجعت العرض، ورابط تقرير الحضور خربان',
+    'تقرير الحضور انبعت، ورابط تقرير الحضور شغال',
+  ]) {
+    assert.equal(replyOutcome(text), 'done', text);
+    assert.equal(reportsDeliveryAccessFailure(text), false, text);
+  }
+  assert.equal(replyOutcome('تقرير الحضور انبعت بكرا'), 'followup');
+  assert.equal(prepareReply(db, incoming(2, failure)).outcome, 'followup');
+  assert.equal(candidates(db, 'a')[0].status, 'waiting');
+  confirmReply(db, 2, 1);
+  assert.equal(candidates(db, 'a')[0].status, 'following');
+  assert.equal(dueReminderCount(db, when), 1);
+});

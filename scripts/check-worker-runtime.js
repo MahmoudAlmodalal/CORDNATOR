@@ -526,7 +526,7 @@ async function check(bundle, tooling) {
     await webhook({ ...accessRequest, message_id: 901 });
     await forwardReply(902, 'رفعت التقرير', 60);
     await press(100 + sends.length, confirmationButton(sends.at(-1)));
-    await forwardReply(903, 'رفعت تقرير الحضور، والرابط الخاص بتقرير الحضور خربان', 120);
+    await forwardReply(903, 'تقرير الحضور انبعت، والرابط الخاص بتقرير الحضور خربان', 120);
     await forwardReply(904, 'رفعت التقرير، رابط العرض ما بيفتح عند المستلمين', 180);
     await runtime.dispose();
     runtime = undefined;
@@ -543,7 +543,7 @@ async function check(bundle, tooling) {
       assert.deepEqual(originalReplies.map(row => row.outcome), ['done', 'followup', 'done']);
       seed.exec(`BEGIN;
         DELETE FROM settings WHERE key='${pendingOutcomeMigrationKey}';
-        INSERT OR IGNORE INTO settings(key,value) VALUES('pending_reply_outcome_v6','1');
+        INSERT OR IGNORE INTO settings(key,value) VALUES('pending_reply_outcome_v7','1');
         UPDATE messages SET outcome='done' WHERE id=903 AND review='pending';
         COMMIT;`);
     } finally { seed.close(); }
@@ -572,7 +572,7 @@ async function check(bundle, tooling) {
     try {
       const marker = upgraded.prepare('SELECT value FROM settings WHERE key=?');
       assert.equal(marker.get(pendingOutcomeMigrationKey).value, '1');
-      assert.equal(marker.get('pending_reply_outcome_v6').value, '1');
+      assert.equal(marker.get('pending_reply_outcome_v7').value, '1');
       assert.deepEqual(savedReplies(upgraded), originalReplies);
       assert.deepEqual(savedTask(upgraded), originalTask);
     } finally { upgraded.close(); }

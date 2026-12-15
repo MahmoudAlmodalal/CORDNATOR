@@ -21,7 +21,7 @@ const passiveDeliveryVerb = String.raw`[اإ](?:نبعت|تبعت|نرفع|تر�
 // Do not treat fronted parts, drafts or arbitrary subjects as a full delivery.
 const namedReportTitle = String.raw`تقرير\s+(?:الحضور|المتابع[ةه])`;
 const namedDeliverySubject = String.raw`(?:التقرير|${namedReportTitle}|الملف|الفيديو|النسخ[ةه]\s+(?:النهائي[ةه]|المطلوب[ةه]))`;
-const passiveDeliveryLead = new RegExp(String.raw`^(?:[وف]\s*)?(?:${namedDeliverySubject}\s+)?${passiveDeliveryVerb}(?=$|[^\p{L}\p{M}\p{N}_])`, 'u');
+const passiveDeliveryLead = new RegExp(String.raw`^(?:[وف]\s*)?(?:(?<leadingSubject>${namedDeliverySubject})\s+)?${passiveDeliveryVerb}(?=$|[^\p{L}\p{M}\p{N}_])`, 'u');
 // Keep a directly stated delivery time separate from a report *for* tomorrow's meeting.
 const passiveFutureTiming = new RegExp(String.raw`^(?:${namedDeliverySubject}\s+)?(?:بعد\s+)?(?:بكرا|بكرة|غدا)(?=\s|$)`, 'u');
 function passiveDeliveryHasFutureTiming(normalized) {

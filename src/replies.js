@@ -157,15 +157,18 @@ const accessClause = deliveryClause(String.raw`الرابط|الملف|${attache
 const accessFailure = new RegExp(String.raw`^(?:الرابط|الملف)(?:\s+(?:الخاص\s+ب(التقرير|الملف|الفيديو)|${sentAttachmentReference}))?\s+${attachmentAccessIssue}$`, 'u');
 const namedAccessFailure = new RegExp(String.raw`^${attachedToArtifact}(${faultSubject})\s+${attachmentAccessIssue}$`, 'u');
 const separateNamedAccessComment = new RegExp(String.raw`^(${namedAccessSubject})\s*[.،,؛;!]+\s*${clauseConnector}?${namedAttachment}\s+${attachmentAccessIssue}[.!]*$`, 'u');
-function undeliverableAttachment(delivery) {
+function undeliverableAttachment(delivery, leadingSubject) {
   const [first = '', next = ''] = delivery.split(accessClause, 2).map(clause => clause.trim());
   const contrast = /^(?:و?(?:بس|لكن))\s+/u;
   const sameClause = contrast.test(first);
   const comment = (sameClause ? first : next).replace(leadingConnector, '');
+  // A passive report can put the object before its verb. Use that explicit
+  // name when the post-verb text starts immediately with the access comment.
+  const subject = !first || sameClause ? leadingSubject ?? first : first;
   const named = namedAccessFailure.exec(comment);
-  if (named) return first === named[1];
+  if (named) return subject === named[1];
   const issue = accessFailure.exec(comment);
-  return !!issue && (!issue[1] || first === issue[1]);
+  return !!issue && (!issue[1] || subject === issue[1]);
 }
 
 function hasDistinctAccessComment(words) {
@@ -180,7 +183,8 @@ function reportsDeliveryAccessFailure(text) {
   const words = analysisText(text).replace(/[أإآ]/gu, 'ا');
   if (startsWithAccessFailure(words)) return true;
   const completion = findReportedDelivery(words);
-  return completion != null && undeliverableAttachment(words.slice(completion.index + completion[0].length).trim());
+  return completion != null && undeliverableAttachment(words.slice(completion.index + completion[0].length).trim(),
+    completion.groups?.leadingSubject);
 }
 
 function unfinishedDelivery(delivery) {
@@ -236,7 +240,7 @@ function replyOutcome(text) {
   if (/^(?:فقط\s+)?جزءا?\s+(?:من|منها?)(?:\s|$)/u.test(detail)
       || /(?:^|[^\p{L}])جزئيا(?=$|[^\p{L}])/u.test(detail)
       || /^(?:ال)?نسخ[ةه]\s+غير\s+(?:كامل|مكتمل)[ةه]?(?:\s|$)/u.test(detail)
-      || undeliverableAttachment(delivery) || unfinishedDelivery(delivery)) return 'followup';
+      || undeliverableAttachment(delivery, completion.groups?.leadingSubject) || unfinishedDelivery(delivery)) return 'followup';
   if ((wrongDeliveryObject.test(detail) || wrongDeliveryDestination.test(detail) || supersededDelivery.test(detail))
       && !explicitlyCorrectedDelivery(delivery, detail)) return 'followup';
   return 'done';
