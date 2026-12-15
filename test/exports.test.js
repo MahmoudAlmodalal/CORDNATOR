@@ -537,6 +537,45 @@ test('/sync distinguishes inconsistent OneDrive receipts from a routine archive 
   assert.doesNotMatch(await report(), warning);
 });
 
+test('a replacement receipt fingerprints the uploaded archive even when its rows change between reads', async t => {
+  const db = openDb();
+  t.after(() => db.close());
+  db.exec(`INSERT INTO messages(id,message_key,received_at,original_text)
+    VALUES (1,'fixture:1','2026-12-14T08:00:00Z','الأرشيف المؤكّد القديم');
+    INSERT INTO settings(key,value) VALUES ('export_pending','2'),('export_archive_uploaded','1');`);
+  db.prepare("INSERT INTO settings(key,value) VALUES('export_archive_snapshot',?)").run(`1:${archiveSnapshot(db).hash}`);
+  const edit = db.prepare('UPDATE messages SET original_text=? WHERE id=1');
+  edit.run('محتوى عند فحص البصمة');
+  const preliminaryHash = archiveSnapshot(db).hash;
+  let reads = 0;
+  const traced = { exec: sql => db.exec(sql), prepare(sql) {
+    const statement = db.prepare(sql);
+    if (!sql.includes('FROM messages m LEFT JOIN trainers t')) return statement;
+    return { *iterate() {
+      const read = ++reads;
+      yield* statement.iterate();
+      if (read === 1) edit.run('محتوى نسخة الرفع الجديدة');
+    } };
+  } };
+  const uploads = [];
+  let trackingUnavailable = true;
+  const upload = async (name, data) => {
+    uploads.push(name);
+    if (name === archive) assert.equal((await rows(data))[1][1], 'محتوى نسخة الرفع الجديدة');
+    else if (trackingUnavailable) throw new Error('fixture tracking unavailable');
+  };
+  await assert.rejects(exportPending(traced, upload), /fixture tracking unavailable/u);
+  assert.equal(reads, 2);
+  const actualHash = archiveSnapshot(db).hash;
+  assert.notEqual(actualHash, preliminaryHash);
+  assert.equal(db.prepare("SELECT value FROM settings WHERE key='export_archive_snapshot'").get().value, `2:${actualHash}`);
+  trackingUnavailable = false;
+  await exportPending(traced, upload);
+  assert.equal(reads, 3);
+  assert.deepEqual(uploads, [archive, tracking, tracking]);
+  assert.equal(exportStatus(db).pending, false);
+});
+
 test('an unconfirmed archive replacement invalidates the previous archive receipt', async t => {
   const db = openDb();
   t.after(() => db.close());
