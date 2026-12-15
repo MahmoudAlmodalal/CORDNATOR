@@ -875,3 +875,31 @@ test('a separate request to review a delivered file is not a denial of delivery'
   assert.equal(candidates(db, 'a')[0].status, 'done');
   assert.equal(db.prepare('SELECT original_text FROM messages WHERE id=2').get().original_text, text);
 });
+
+test('an explicit access failure for the delivered file leaves the task open', t => {
+  const { db, incoming } = fixture(t);
+  for (const [i, text] of [
+    'رفعت التقرير بس الرابط خربان',
+    'رفعت التقرير، بس الرابط منتهي',
+    'رفعت التقرير بس الملف تالف',
+    'رفعته بس الرابط معطّل',
+    'تم رفع التقرير لكن الرابط الخاص بالتقرير معطّل',
+    'انبعت التقرير؛ ولكن الرابط منتهي الصلاحية',
+  ].entries()) {
+    assert.equal(replyOutcome(text), 'followup', text);
+    prepareReply(db, incoming(i + 2, text));
+    confirmReply(db, i + 2, 1);
+    assert.equal(candidates(db, 'a')[0].status, 'following', text);
+  }
+  for (const text of [
+    'رفعت التقرير، والرابط الثاني خربان',
+    'رفعت التقرير والرابط شغّال',
+    'رفعت التقرير، وراجعت العرض، بس الرابط خربان',
+    'رفعت التقرير عن الرابط المعطّل',
+    'رفعت التقرير، لكن رابط العرض خربان',
+  ]) assert.equal(replyOutcome(text), 'done', text);
+  prepareReply(db, incoming(8, 'أعدت إرسال التقرير والرابط شغّال'));
+  assert.equal(candidates(db, 'a')[0].status, 'following');
+  confirmReply(db, 8, 1);
+  assert.equal(candidates(db, 'a')[0].status, 'done');
+});

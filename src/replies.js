@@ -145,6 +145,17 @@ function hasUntimedRemainder(delivery) {
   return remaining[1] == null ? half[0].trimEnd() === 'نصف' : remaining[1] === first.slice(half[0].length);
 }
 
+// Only the immediately qualified link or file can block this delivery.
+const accessClause = deliveryClause('الرابط|الملف');
+const accessFailure = /^(الرابط|الملف)(?:\s+الخاص\s+ب(التقرير|الملف|الفيديو))?\s+(?:خربان|معطل|تالف|منتهي(?:\s+الصلاحية)?)$/u;
+function undeliverableAttachment(delivery) {
+  const [first = '', next = ''] = delivery.split(accessClause, 2).map(clause => clause.trim());
+  const contrast = /^(?:و?(?:بس|لكن))\s+/u;
+  const sameClause = contrast.test(first);
+  const issue = accessFailure.exec((sameClause ? first : next).replace(leadingConnector, ''));
+  return !!issue && (!issue[2] || first === issue[2]);
+}
+
 function unfinishedDelivery(delivery) {
   // Require an adjacent subject that refers back to the same item. A
   // standalone draft can be what was requested; a future unrelated file
@@ -195,7 +206,7 @@ function replyOutcome(text) {
   if (/^(?:فقط\s+)?جزءا?\s+(?:من|منها?)(?:\s|$)/u.test(detail)
       || /(?:^|[^\p{L}])جزئيا(?=$|[^\p{L}])/u.test(detail)
       || /^(?:ال)?نسخ[ةه]\s+غير\s+(?:كامل|مكتمل)[ةه]?(?:\s|$)/u.test(detail)
-      || unfinishedDelivery(delivery)) return 'followup';
+      || undeliverableAttachment(delivery) || unfinishedDelivery(delivery)) return 'followup';
   if ((wrongDeliveryObject.test(detail) || wrongDeliveryDestination.test(detail) || supersededDelivery.test(detail))
       && !explicitlyCorrectedDelivery(delivery, detail)) return 'followup';
   return 'done';
