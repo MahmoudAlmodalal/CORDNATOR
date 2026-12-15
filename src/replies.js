@@ -48,7 +48,7 @@ const halfOf = /^نصف?\s+(?=\S)/u;
 // Chat line breaks are normalized to spaces; a final courtesy still has
 // to match exactly and cannot swallow a later delivery clause.
 const halfDeliveryCourtesy = String.raw`(?:(?:\s*[.،,؛;!]+\s*|\s+)(?:شكرا|يعطيك\s+العافي[ةه]|بارك\s+الله\s+فيك))?`;
-const formalHalfDelivery = new RegExp(String.raw`^(?:فقط\s+)?(?:نصف\s+|النصف\s+الاول\s+من\s+)(?:التقرير|${namedReportTitle}|العرض|الملف|الفيديو|${ordinalVideo})(?:\s+فقط)?${halfDeliveryCourtesy}\s*[.،,؛;!]*$`, 'u');
+const formalHalfDelivery = new RegExp(String.raw`^(?:فقط\s+)?(?:نصف\s+|النصف\s+الاول\s+من\s+)(?:التقرير|${namedReportTitle}|العرض|الملف|الفيديو|${ordinalVideo}|المحاضر[ةه]|الملخص|التلاخيص|ملف\s+التلاخيص)(?:\s+فقط)?${halfDeliveryCourtesy}\s*[.،,؛;!]*$`, 'u');
 const draftVersion = /^(?:(?:ال)?مسود[ةه]|(?:ال)?نسخ[ةه]\s+(?:ال)?اولي[ةه])(?:\s|$)/u;
 const futureRemainder = /^(?:(?:بكرا|بكرة|غدا?|بعدين|لاحقا)(?:\s|$)|بعد\s+\S)/u;
 const fulfillmentDay = /^(?:اليوم|(?:يوم\s+)?(?:الاحد|الاثنين|الثلاثاء|الاربعاء|الخميس|الجمع[ةه]|السبت)(?:\s+(?:الجاي[ةه]?|القادم[ةه]?|المقبل[ةه]?))?|الاسبوع\s+(?:الجاي|القادم|المقبل))(?:\s+|$)/u;

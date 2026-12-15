@@ -266,6 +266,24 @@ test('a standalone formal half-delivery reports progress, not full delivery', ()
   ]) assert.equal(replyOutcome(text), 'done', text);
 });
 
+test('formal half-deliveries of lectures and summaries stay open', () => {
+  for (const text of [
+    'أرسلت نصف المحاضرة',
+    'رفعت النصف الأول من المحاضرة',
+    'رفعت نصف ملف التلاخيص',
+    'أرسلت النصف الأول من الملخص، شكرًا',
+  ]) {
+    assert.equal(classify(text), 'reply', text);
+    assert.equal(replyOutcome(text), 'followup', text);
+  }
+  for (const text of [
+    'أرسلت المحاضرة بعد نصف ساعة',
+    'أرسلت نصف المحاضرة، وباقي المحاضرة رفعته قبل الاجتماع',
+    'أرسلت ملف التلاخيص كامل',
+    'رفعت نص الملخص كامل',
+  ]) assert.equal(replyOutcome(text), 'done', text);
+});
+
 test('a final courtesy does not turn a half-delivery into a completed report', () => {
   for (const text of [
     'أرسلت نصف التقرير، شكرًا!',

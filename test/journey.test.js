@@ -507,6 +507,25 @@ test('a leading negative delivery reply is offered for confirmation and keeps th
   assert.equal(reminders[0].replyTo, 1000);
 });
 
+test('confirmed half-deliveries keep lecture and summary reminders active', async t => {
+  for (const [subject, reply] of [
+    ['المحاضرة', 'أرسلت نصف المحاضرة'],
+    ['ملف التلاخيص', 'رفعت نصف ملف التلاخيص'],
+  ]) {
+    const { db, forward, press } = fixture(t);
+    await forward(1, `ارفع ${subject} يوم ٢٠٢٦-١٢-١٥ الساعة ١٦`, 42);
+    await forward(2, reply, 42);
+    assert.equal(db.prepare('SELECT outcome FROM messages WHERE id=2').get().outcome, 'followup');
+    await press(1001, 'تأكيد الربط');
+    const task = db.prepare('SELECT status,due_at,last_reply_id FROM tasks WHERE id=1').get();
+    assert.deepEqual({ ...task }, { status: 'following', due_at: '2026-12-15T14:00:00.000Z', last_reply_id: 2 });
+    const sent = [];
+    await sendReminders(db, new Date(task.due_at), async text => { sent.push(text); });
+    assert.equal(sent.length, 1);
+    assert.ok(sent[0].includes(subject));
+  }
+});
+
 test('confirmed partial deliveries leave the task open and its reminder active', async t => {
   const { db, forward, press } = fixture(t);
   await forward(1, 'ارفع تقرير الحضور يوم ٢٠٢٦-١٢-١٥ الساعة ١٦', 42);
