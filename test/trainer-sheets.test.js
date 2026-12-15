@@ -68,6 +68,39 @@ test('monthly plans use forwarding time for malformed original dates and keep KP
   assert.deepEqual(records.get('2026-01').evaluations.map(entry => entry.score), [0.8, 0.6]);
 });
 
+test('monthly Sheets plans stream tasks and preserve explicit and Jerusalem fallback weeks', t => {
+  const db = openDb();
+  t.after(() => db.close());
+  loadTrainers(db, [{ id: 'a', name: 'أحمد' }]);
+  db.exec(`INSERT INTO messages(id,message_key,trainer_id,type,task_id,original_text,received_at)
+    VALUES(1,'fixture:1','a','request',1,'أرسل المحاضرة للأسبوع ٣','2026-12-30T08:00:00Z'),
+          (2,'fixture:2','a','request',2,'أرسل التقرير','2026-12-31T22:30:00Z'),
+          (3,'fixture:3','a','request',3,'أرسل الملف للأسبوع ٤','2026-12-10T08:00:00Z');
+    INSERT INTO tasks(id,trainer_id,title,due_at)
+    VALUES(1,'a','محاضرة تجريبية','2027-01-04T16:00:00Z'),(2,'a','تقرير تجريبي',NULL),
+          (3,'a','ملف سابق','2026-12-12T16:00:00Z'),(4,'a','طلب ناقص','2026-12-14T16:00:00Z');`);
+  let inspected = 0;
+  const streaming = { prepare(sql) {
+    const statement = db.prepare(sql);
+    if (!sql.includes('FROM tasks t')) return statement;
+    return {
+      all() { assert.fail('Archived task history must not be materialized up front'); },
+      *iterate(id) { for (const task of statement.iterate(id)) { inspected++; yield task; } },
+    };
+  } };
+  const read = months => sheetRecordsByMonth(streaming, 'a', months, new Date('2027-01-02T09:00:00Z'));
+  const january = read(['2027-01']).get('2027-01');
+  assert.deepEqual(january.plans.map(({ id, week }) => [id, week]), [[1, 3], [2, 1]]);
+  assert.equal(january.error, undefined);
+  assert.equal(inspected, 4);
+  const both = read(['2026-12', '2027-01']);
+  assert.deepEqual(both.get('2027-01'), january);
+  assert.deepEqual(both.get('2026-12').plans.map(({ id, week }) => [id, week]), [[3, 4]]);
+  assert.equal(both.get('2026-12').error?.issue.taskId, 4);
+  db.exec('UPDATE tasks SET due_at=NULL WHERE id=4');
+  assert.throws(() => read(['2027-01']), /Invalid archived request link for task #4/u);
+});
+
 test('monthly Sheets sync streams KPI history and preserves targeted order and date errors', t => {
   const db = openDb();
   t.after(() => db.close());

@@ -184,7 +184,7 @@ function sheetRecordsByMonth(db, trainerId, months, now) {
     LEFT ${planRequestJoin}
     LEFT JOIN messages reply ON reply.id=t.last_reply_id AND ${confirmedLink('reply', 't')}
     WHERE t.trainer_id=? ORDER BY requested_at,t.id
-  `).all(trainerId);
+  `).iterate(trainerId);
   for (const task of tasks) {
     // Never use a mismatched request's words or timestamps to choose a
     // workbook. A valid saved deadline can still identify the affected month.
@@ -197,15 +197,16 @@ function sheetRecordsByMonth(db, trainerId, months, now) {
     }
     const date = planInstant(task);
     if (date == null) throw new RecordDateError(task.id);
-    const destination = period(date, sheetWeek(task.original_text));
+    const destination = period(date, 0);
     const records = byMonth.get(destination.month);
     if (!records) continue;
+    const week = sheetWeek(task.original_text) || destination.week;
     const type = taskType(sheetText(task.title));
     const notes = task.last_reply ? `آخر رد مؤكّد: ${task.last_reply}` : null;
     const due = task.due_instant == null ? null
       : `${localDay.format(localDate(task.due_instant))} ${localTime.format(localDate(task.due_instant))}`;
     const criterion = /(?:نشر|منشور)/u.test(task.original_text) ? 4 : type === 'شرح شباتر' ? 0 : null;
-    records.plans.push({ id: task.id, week: destination.week, criterion,
+    records.plans.push({ id: task.id, week, criterion,
       values: [type, task.title, due, taskStatus(task, now), notes] });
   }
   const messages = db.prepare(`SELECT id, original_text, COALESCE(original_at,received_at) AS sent_at,
