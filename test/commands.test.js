@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const { mkdtempSync, rmSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
-const { openDb } = require('../src/db');
+const { openDb, pendingOutcomeMigrationKey } = require('../src/db');
 const { trainerChoices } = require('../src/trainers');
 const { parseDue } = require('../src/dates');
 const { run } = require('../src/runtime');
@@ -1982,7 +1982,7 @@ test('private review filters preserve the proposed outcome and trainer across pa
 });
 
 test('opening a legacy tracker refreshes only pending proposals for the review filters', async t => {
-  const key = 'pending_reply_outcome_v1';
+  const key = pendingOutcomeMigrationKey;
   const { filename, request } = fixture(t, db => db.exec(`
     DELETE FROM settings WHERE key='${key}';
     INSERT INTO trainers(id,name) VALUES('a','أحمد');
@@ -2111,4 +2111,52 @@ test('/pending saves only the unsent suffix and keeps full receipt counts across
   await request('/pending', { async send(text) { fresh.push(text); } }, 71);
   assert.deepEqual(fresh, sent);
   assert.deepEqual(state(71), {});
+});
+
+test('upgrading a v1 tracker corrects only unconfirmed access-repair proposals', async t => {
+  const { filename, request } = fixture(t, db => db.exec(`
+    DELETE FROM settings WHERE key='pending_reply_outcome_v2';
+    INSERT OR IGNORE INTO settings(key,value) VALUES('pending_reply_outcome_v1','1');
+    INSERT INTO trainers(id,name) VALUES('a','أحمد');
+    INSERT INTO tasks(id,trainer_id,title,status,due_at,last_reply_id)
+      VALUES(1,'a','تقرير تجريبي','waiting','2026-01-15T10:00:00Z',NULL),
+            (99,'a','تقرير مؤكد','done','2026-01-15T10:00:00Z',4);
+    INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,task_id)
+      VALUES(99,'sample-v1:99','ارفع التقرير','2026-01-15T07:00:00Z','a','request','recorded',99);
+    INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,outcome,candidate_id,task_id,draft,revision)
+      VALUES
+      (2,'sample-v1:2','الرابط اللي بعثته صار شغال','2026-01-15T08:00:00Z','a','reply','pending','done',1,NULL,NULL,5),
+      (3,'sample-v1:3','رفعت التقرير والرابط شغال','2026-01-15T09:00:00Z','a','reply','pending','done',1,NULL,NULL,6),
+      (4,'sample-v1:4','الرابط اللي بعثته صار شغال','2026-01-15T09:00:00Z','a','reply','confirmed','done',NULL,99,NULL,7),
+      (5,'sample-v1:5','رجّعت صلاحية الرابط اللي بعثته','2026-01-15T09:00:00Z','a','reply','pending','done',1,NULL,'{}',8),
+      (6,'sample-v1:6','الملف اللي أرسلته صار يفتح','2026-01-15T09:00:00Z','a','unknown','pending',NULL,NULL,NULL,NULL,9),
+      (7,'sample-v1:7','الرابط اللي بعثته صار شغال','2026-01-15T09:00:00Z','a','reply','excluded',NULL,NULL,NULL,NULL,10);
+  `));
+  const sent = [];
+  const api = {
+    async send(text) { sent.push(text); },
+    async card() { assert.fail('listing proposals must not send cards'); },
+    async upload() { assert.fail('listing proposals must not upload'); },
+  };
+  await request('/pending مراجعة متابعة', api, 751);
+  await request('/pending مراجعة تسليم', api, 752);
+  assert.match(sent[0], /رسالة #2[^\n]+اقتراح: متابعة/u);
+  assert.doesNotMatch(sent[1], /رسالة #2/u);
+  assert.match(sent[1], /رسالة #3[^\n]+اقتراح: تسليم/u);
+  assert.ok(sent.every(text => !text.includes('صار شغال')));
+  const db = openDb(filename);
+  try {
+    const rows = db.prepare('SELECT type,review,outcome,candidate_id,task_id,revision FROM messages WHERE id<99 ORDER BY id').all();
+    assert.deepEqual(rows.map(row => [row.type, row.review, row.outcome, row.candidate_id, row.task_id, row.revision]), [
+      ['reply', 'pending', 'followup', 1, null, 5],
+      ['reply', 'pending', 'done', 1, null, 6],
+      ['reply', 'confirmed', 'done', null, 99, 7],
+      ['reply', 'pending', 'done', 1, null, 8],
+      ['unknown', 'pending', null, null, null, 9],
+      ['reply', 'excluded', null, null, null, 10],
+    ]);
+    assert.equal(db.prepare("SELECT value FROM settings WHERE key='pending_reply_outcome_v2'").get().value, '1');
+    assert.equal(db.prepare("SELECT value FROM settings WHERE key='export_pending'").get(), undefined);
+    assert.equal(db.prepare("SELECT status FROM tasks WHERE id=1").get().status, 'waiting');
+  } finally { db.close(); }
 });

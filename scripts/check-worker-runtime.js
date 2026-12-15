@@ -7,6 +7,7 @@ const { join, resolve } = require('node:path');
 const { DatabaseSync } = require('node:sqlite');
 const { sqlCalendarInstant } = require('../src/sql-timestamps');
 const { formatDeadline } = require('../src/dates');
+const { pendingOutcomeMigrationKey } = require('../src/db');
 
 const legacyDeadlineIndexes = ['unsent_reminders_calendar', 'reminder_receipts_by_id',
   'reminder_receipts_by_trainer', 'open_tasks_by_deadline'];
@@ -541,7 +542,7 @@ async function check(bundle, tooling) {
       assert.equal(originalTask.status, 'done');
       assert.deepEqual(originalReplies.map(row => row.outcome), ['done', 'followup', 'done']);
       seed.exec(`BEGIN;
-        DELETE FROM settings WHERE key='pending_reply_outcome_v1';
+        DELETE FROM settings WHERE key='${pendingOutcomeMigrationKey}';
         UPDATE messages SET outcome='done' WHERE id=903 AND review='pending';
         UPDATE messages SET outcome='followup' WHERE id=904 AND review='pending';
         COMMIT;`);
@@ -569,7 +570,7 @@ async function check(bundle, tooling) {
     runtime = undefined;
     const upgraded = new DatabaseSync(replyStore, { readOnly: true });
     try {
-      assert.equal(upgraded.prepare("SELECT value FROM settings WHERE key='pending_reply_outcome_v1'").get().value, '1');
+      assert.equal(upgraded.prepare("SELECT value FROM settings WHERE key=?").get(pendingOutcomeMigrationKey).value, '1');
       assert.deepEqual(savedReplies(upgraded), originalReplies);
       assert.deepEqual(savedTask(upgraded), originalTask);
     } finally { upgraded.close(); }

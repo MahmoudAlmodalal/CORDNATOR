@@ -3,7 +3,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { classify } = require('../src/assignments');
-const { openDb, initSchema } = require('../src/db');
+const { openDb, initSchema, pendingOutcomeMigrationKey } = require('../src/db');
 const { candidates, prepareReply, confirmReply, replyOutcome } = require('../src/replies');
 
 function fixture(t) {
@@ -1011,7 +1011,7 @@ test('a failed later batch of the pending classifier upgrade rolls back before a
   const dir = mkdtempSync(join(tmpdir(), 'tracker-pending-migration-'));
   const filename = join(dir, 'tracker.sqlite');
   t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const migration = 'pending_reply_outcome_v1';
+  const migration = pendingOutcomeMigrationKey;
   const snapshot = db => ({
     unrelatedReplies: db.prepare('SELECT * FROM messages WHERE id <= 3 ORDER BY id').all(),
     task: db.prepare('SELECT * FROM tasks WHERE id=1').get(),
