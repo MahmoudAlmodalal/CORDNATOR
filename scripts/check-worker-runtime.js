@@ -64,6 +64,7 @@ async function check(bundle, tooling) {
   const reminderAttempts = [];
   let stateDir = dataDir;
   let reminderOutcome = null;
+  let recoveryNoticeOutcome = null;
   let trackingFailure = null;
   let rejectNextCard = false;
   let rejectNextAnswer = false;
@@ -133,6 +134,12 @@ async function check(bundle, tooling) {
             return Response.json({ ok: false, error_code: 503 }, { status: 503 });
           }
           sends.push(message);
+          if (/^تعذّر استئناف هذا التقرير/u.test(message.text)) {
+            const outcome = recoveryNoticeOutcome;
+            recoveryNoticeOutcome = null;
+            if (outcome === 'missing-receipt') return Response.json({ ok: true, result: { chat: { id: 7 } } });
+            if (outcome === 'rejected') return Response.json({ ok: false, error_code: 429 }, { status: 429 });
+          }
           if (/^(?:فات موعد|حان موعد) تكليف /u.test(message.text)) {
             reminderAttempts.push(message);
             const outcome = reminderOutcome;
@@ -596,6 +603,56 @@ async function check(bundle, tooling) {
     assert.equal(reminderAttempts.length, beforeRead[0] + 1);
     assert.equal(downloads.length, beforeRead[1]);
     console.log('Local workerd listed evaluated overdue reminders without sending them; only the scheduled tick sent one.');
+
+    stateDir = mkdtempSync(join(dataDir, 'report-recovery-probe-'));
+    await restart();
+    await webhook({ ...datedRequest, message_id: 1101, text: 'يرجى إرسال تقرير الاستعادة التجريبي' });
+    await runtime.dispose();
+    runtime = undefined;
+    const recoveryStore = findDisposableTracker(stateDir, [1101]);
+    const seedRecovery = new DatabaseSync(recoveryStore);
+    try {
+      const insert = seedRecovery.prepare('INSERT INTO settings(key,value) VALUES (?,?)');
+      insert.run('pending_report:7:1102', '{"synthetic":"unreadable');
+      insert.run('pending_report:7:1103', '{"pages":["synthetic private body"],"next":2}');
+    } finally { seedRecovery.close(); }
+    runtime = boot();
+    const beforeRecovery = [edits.length, reminderAttempts.length, downloads.length];
+    const beforeNotices = sends.length;
+    const uncertainCommand = { message_id: 1102, text: '/pending' };
+    const rejectedCommand = { message_id: 1103, text: '/pending' };
+    recoveryNoticeOutcome = 'missing-receipt';
+    await webhook(uncertainCommand, null);
+    assert.equal(sends.length, beforeNotices + 1);
+    assert.match(sends.at(-1).text, /أرسل الأمر نفسه كرسالة جديدة/u);
+    assert.equal(sends.at(-1).reply_parameters?.message_id, 1102);
+    await restart();
+    await webhook(uncertainCommand);
+    assert.equal(sends.length, beforeNotices + 1, 'an uncertain notice is not replayed after restart');
+
+    recoveryNoticeOutcome = 'rejected';
+    await webhook(rejectedCommand, null);
+    assert.equal(sends.length, beforeNotices + 2);
+    await restart();
+    await webhook(rejectedCommand);
+    assert.equal(sends.length, beforeNotices + 3, 'an explicitly rejected notice may be retried');
+    assert.equal(sends.at(-1).reply_parameters?.message_id, 1103);
+    await webhook(rejectedCommand);
+    assert.equal(sends.length, beforeNotices + 3);
+    assert.ok(sends.slice(beforeNotices).every(message => !message.text.includes('synthetic private body')));
+    await webhook({ message_id: 1104, text: '/pending' });
+    assert.match(sends.at(-1).text, /تقرير الاستعادة التجريبي[^\n]+#1101/u);
+    assert.equal(sends.at(-1).reply_parameters?.message_id, 1104);
+    assert.deepEqual([edits.length, reminderAttempts.length, downloads.length], beforeRecovery);
+    await runtime.dispose();
+    runtime = undefined;
+    const recovered = new DatabaseSync(recoveryStore, { readOnly: true });
+    try {
+      const get = recovered.prepare('SELECT value FROM settings WHERE key=?');
+      assert.deepEqual(JSON.parse(get.get('pending_report:7:1102').value), { recoveryNotice: 'unconfirmed' });
+      assert.equal(get.get('pending_report:7:1103').value, '{}');
+    } finally { recovered.close(); }
+    console.log('Local workerd did not replay an uncertain report recovery notice after restart and retried a definite rejection.');
   } finally {
     try { await runtime?.dispose(); } finally { rmSync(dataDir, { recursive: true, force: true }); }
   }
