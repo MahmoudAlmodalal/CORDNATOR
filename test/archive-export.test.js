@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const ExcelJS = require('exceljs');
 const { openDb, loadTrainers } = require('../src/db');
 const { archive } = require('../src/archive');
-const { archiveWorkbook, archiveSnapshot } = require('../src/archive-export');
+const { archiveWorkbook, archiveFingerprint, archiveSnapshot } = require('../src/archive-export');
 const { handleUpdate } = require('../src/bot');
 
 test('whole archive keeps original content and pending records on successive exports', async (t) => {
@@ -109,6 +109,13 @@ test('archive ordering uses actual forwarding time and keeps unreadable dates bl
     (2,'1:2','2026-01-02T00:30:00+02:00','2026-02-30T13:00:00Z','وصل أولًا'),
     (3,'1:3','2026-01-01T22:30:00Z',NULL,'نفس وقت التحويل'),
     (4,'1:4','2026-02-30T12:00:00Z',NULL,'لا يُسقط من الأرشيف');`);
+  let select;
+  const fingerprint = archiveFingerprint({ prepare(sql) { select = sql; return db.prepare(sql); } });
+  const executionPlan = db.prepare('EXPLAIN QUERY PLAN ' + select).all().map(row => row.detail).join('\n');
+  assert.match(executionPlan, /USING INDEX archive_by_received/u);
+  assert.doesNotMatch(executionPlan, /USE TEMP B-TREE FOR ORDER BY/u);
+  db.exec('DROP INDEX archive_by_received');
+  assert.equal(archiveFingerprint(db), fingerprint, 'the indexed scan must keep the legacy fingerprint');
   const book = new ExcelJS.Workbook();
   await book.xlsx.load(await archiveWorkbook(db));
   const sheet = book.getWorksheet('أرشيف الرسائل');

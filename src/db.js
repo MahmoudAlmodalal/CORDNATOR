@@ -95,6 +95,8 @@ function initSchema(db) {
     CREATE INDEX IF NOT EXISTS corrections_by_trainer_received ON messages(trainer_id,(${received}) IS NULL,${received},id)
       WHERE ${awaitingCorrection('')};
     CREATE INDEX IF NOT EXISTS pending_cards ON messages(id) WHERE pending_view IS NOT NULL;
+    -- Archive scans stream in forwarding order, keeping unreadable dates last.
+    CREATE INDEX IF NOT EXISTS archive_by_received ON messages((${received}) IS NULL,${received},id);
     -- Version expressions and partial predicates when SQL deadline rules change.
     CREATE INDEX IF NOT EXISTS unsent_reminders_calendar_v2 ON tasks(${reminders.due},id)
       WHERE ${reminders.unsent};
