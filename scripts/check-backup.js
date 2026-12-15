@@ -14,7 +14,7 @@ const { telegramRetryDelayUnreadable } = require('../src/telegram-delivery');
 const { unconfirmedReminderCountSql } = require('../src/reminder-query');
 const { dailySummaryProgress, pendingCardCounts, unconfirmedCardCommand, unconfirmedReminderCommand,
   invalidDeadlineCount, invalidDeadlineCommand } = require('../src/summary');
-const { validExportGeneration, readArchiveSnapshotReceipt } = require('../src/export-receipts');
+const { validExportGeneration, readArchiveSnapshotReceipt, pendingExportRetryDelay } = require('../src/export-receipts');
 const { sheetSyncBackupWarnings } = require('../src/trainer-sheets');
 
 class BackupCheckError extends Error {}
@@ -208,6 +208,9 @@ function checkExportProgress(db) {
     if (!receipt || receipt.generation !== archive) {
       throw new BackupCheckError('OneDrive archive fingerprint does not match the saved upload receipt.');
     }
+  }
+  if (pendingExportRetryDelay(setting, pending).unreadable) {
+    console.warn('The saved OneDrive retry delay could not be read. Verify the waiting period before resuming scheduled uploads.');
   }
 }
 

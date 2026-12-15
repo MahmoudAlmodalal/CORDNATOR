@@ -5,7 +5,7 @@ const { ProviderRequestError, MissingUploadConfirmationError } = require('./prov
 const { readThrottle, nextThrottle } = require('./provider-throttle');
 const { sqlCalendarInstant, sqlDeadline, instantMillis, confirmedAtMillis } = require('./sql-timestamps');
 const { confirmedLink } = require('./replies');
-const { validExportGeneration, readArchiveSnapshotReceipt } = require('./export-receipts');
+const { validExportGeneration, readArchiveSnapshotReceipt, pendingExportRetryDelay, exportThrottle } = require('./export-receipts');
 
 const { statuses } = require('./labels');
 const trackingColumns = [
@@ -37,7 +37,6 @@ const archiveCheckpoint = 'export_archive_uploaded';
 const archiveSnapshotCheckpoint = 'export_archive_snapshot';
 const lastExportSuccess = 'export_last_success';
 const lastExportIssue = 'export_last_issue';
-const exportThrottle = 'export_throttle';
 
 function confirmedArchiveHash(select, archiveGeneration, pending) {
   if (!validExportGeneration(archiveGeneration) || !validExportGeneration(pending) ||
@@ -66,8 +65,7 @@ function exportStatus(db, asOf = Date.now()) {
   // the receipt, or asking OneDrive to read or write a file.
   const archiveUploaded = confirmedHash != null && archiveSnapshot(db).hash === confirmedHash;
   const archiveMatchesEarlier = archiveUploaded && archiveGeneration !== pending;
-  const storedThrottle = pending != null ? select.get(exportThrottle)?.value : null;
-  const throttle = readThrottle(storedThrottle);
+  const { until, unreadable: retryDelayUnreadable } = pendingExportRetryDelay(select, pending);
   const savedSuccess = select.get(lastExportSuccess)?.value;
   const lastSuccess = confirmedAtMillis(savedSuccess, asOf);
   return {
@@ -77,8 +75,8 @@ function exportStatus(db, asOf = Date.now()) {
     lastSuccess,
     lastSuccessUnreadable: savedSuccess != null && lastSuccess == null,
     issue: issueForSnapshot(select.get(lastExportIssue)?.value, pending, archiveUploaded ? 'tracking' : 'archive'),
-    retryAt: throttle?.until > asOf ? throttle.until : null,
-    retryDelayUnreadable: storedThrottle != null && throttle == null,
+    retryAt: until > asOf ? until : null,
+    retryDelayUnreadable,
   };
 }
 

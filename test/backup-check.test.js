@@ -43,6 +43,41 @@ test('backup validation warns only for an unreadable stored Telegram retry delay
   }
 });
 
+test('backup validation warns about an unreadable OneDrive retry delay only for a pending upload', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'cordnator-backup-export-delay-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const filename = join(dir, 'private-export-delay.sqlite');
+  const save = (key, value) => {
+    const db = openDb(filename);
+    try { db.prepare('INSERT OR REPLACE INTO settings(key,value) VALUES (?,?)').run(key, value); }
+    finally { db.close(); }
+  };
+  const check = () => {
+    const original = readFileSync(filename), files = readdirSync(dir);
+    const result = spawnSync(process.execPath, [resolve(__dirname, '../scripts/check-backup.js'), filename],
+      { cwd: dir, env: {}, encoding: 'utf8' });
+    assert.deepEqual(readFileSync(filename), original);
+    assert.deepEqual(readdirSync(dir), files);
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /passed its local integrity check/u);
+    assert.doesNotMatch(result.stdout + result.stderr, /private-export-delay|private invalid export delay|export_throttle|"until"/u);
+    return result.stderr;
+  };
+  const warning = /The saved OneDrive retry delay could not be read/u;
+  save('export_throttle', 'private invalid export delay');
+  assert.doesNotMatch(check(), warning);
+  save('export_pending', '1');
+  const invalid = check();
+  assert.match(invalid, warning);
+  assert.doesNotMatch(invalid, /saved Telegram retry delay/u);
+  save('export_throttle', '');
+  assert.match(check(), warning);
+  for (const until of [1, Date.UTC(2099, 0, 1)]) {
+    save('export_throttle', JSON.stringify({ until, attempts: 2 }));
+    assert.doesNotMatch(check(), warning);
+  }
+});
+
 test('the backup check reads a staged SQLite backup, including its journal, without modifying the input', t => {
   const dir = mkdtempSync(join(tmpdir(), 'trainer-backup-check-test-'));
   t.after(() => rmSync(dir, { recursive: true }));
