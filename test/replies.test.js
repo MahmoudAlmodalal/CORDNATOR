@@ -1574,3 +1574,35 @@ test('matched quotation pairs preserve an exact access screen without widening i
   assert.equal(confirmReply(db, 2, 1).outcome, 'followup');
   assert.equal(candidates(db, 'a')[0].status, 'following');
 });
+
+test('a colon can introduce an exact permission screen without changing attachment scope', t => {
+  const { db, incoming } = fixture(t);
+  const { reportsDeliveryAccessFailure } = require('../src/replies');
+  const sample = 'رفعت التقرير، الرابط بيظهر: «الوصول مرفوض»';
+  for (const text of [
+    sample,
+    'الرابط بيظهر: "طلب وصول"',
+    'رفعت التقرير والرابط بيظهر:طلب وصول',
+    'الملف الذي أرسلته يظهر : “ما عندك صلاحية” عند المستلمين',
+  ]) {
+    assert.equal(classify(text), 'reply', text);
+    assert.equal(replyOutcome(text), 'followup', text);
+    assert.equal(reportsDeliveryAccessFailure(text), true, text);
+  }
+  for (const text of [
+    'رفعت التقرير، بس رابط الفيديو الثاني بيظهر: «الوصول مرفوض»',
+    'رفعت التقرير، الرابط بيظهر: «خطأ»',
+    'رفعت التقرير، الرابط بيظهر: «طلب تسجيل الدخول»',
+    'رفعت التقرير، الرابط بيظهر: «الوصول مرفوض"',
+    'رفعت التقرير، الرابط بيظهر:: طلب وصول',
+    'رفعت التقرير، الرابط بيظهر: «الوصول مرفوض للملف القديم»',
+    'رفعت التقرير، راجعت العرض، والرابط بيظهر: «الوصول مرفوض»',
+  ]) {
+    assert.equal(replyOutcome(text), 'done', text);
+    assert.equal(reportsDeliveryAccessFailure(text), false, text);
+  }
+  assert.equal(prepareReply(db, incoming(2, sample)).outcome, 'followup');
+  assert.equal(candidates(db, 'a')[0].status, 'waiting');
+  assert.equal(confirmReply(db, 2, 1).outcome, 'followup');
+  assert.equal(candidates(db, 'a')[0].status, 'following');
+});
