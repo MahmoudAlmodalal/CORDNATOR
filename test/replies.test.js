@@ -269,6 +269,9 @@ test('a standalone formal half-delivery reports progress, not full delivery', ()
 test('a final courtesy does not turn a half-delivery into a completed report', () => {
   for (const text of [
     'أرسلت نصف التقرير، شكرًا!',
+    'أرسلت نصف التقرير\nشكرًا!',
+    'رفعت نصف تقرير الحضور\r\nيعطيك العافية',
+    'أرسلت النصف الأول من العرض بارك الله فيك',
     'رفعت نصف تقرير الحضور. يعطيك العافية',
     'أرسلت النصف الأول من العرض فقط؛ بارك الله فيك.',
   ]) {
@@ -277,6 +280,8 @@ test('a final courtesy does not turn a half-delivery into a completed report', (
   }
   for (const text of [
     'أرسلت التقرير كامل، شكرًا',
+    'أرسلت التقرير كامل\nشكرًا',
+    'أرسلت نصف التقرير\nشكرًا\nوأرسلت باقي التقرير',
     'رفعت نص التقرير كامل، يعطيك العافية',
     'رفعت التقرير بعد نصف ساعة، بارك الله فيك',
     'رفعت نصف التقرير، وباقي التقرير رفعته قبل الاجتماع. شكرًا',

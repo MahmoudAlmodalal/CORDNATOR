@@ -45,7 +45,9 @@ const untimedRemainder = new RegExp(String.raw`^${clauseConnector}?${untimedRema
 const halfOf = /^نصف?\s+(?=\S)/u;
 // A standalone formal half is incomplete without needing a second clause.
 // Keep colloquial «نص» and replies with explicit remainder clauses separate.
-const halfDeliveryCourtesy = String.raw`(?:\s*[.،,؛;!]+\s*(?:شكرا|يعطيك\s+العافي[ةه]|بارك\s+الله\s+فيك))?`;
+// Chat line breaks are normalized to spaces; a final courtesy still has
+// to match exactly and cannot swallow a later delivery clause.
+const halfDeliveryCourtesy = String.raw`(?:(?:\s*[.،,؛;!]+\s*|\s+)(?:شكرا|يعطيك\s+العافي[ةه]|بارك\s+الله\s+فيك))?`;
 const formalHalfDelivery = new RegExp(String.raw`^(?:فقط\s+)?(?:نصف\s+|النصف\s+الاول\s+من\s+)(?:التقرير|${namedReportTitle}|العرض|الملف|الفيديو|${ordinalVideo})(?:\s+فقط)?${halfDeliveryCourtesy}\s*[.،,؛;!]*$`, 'u');
 const draftVersion = /^(?:(?:ال)?مسود[ةه]|(?:ال)?نسخ[ةه]\s+(?:ال)?اولي[ةه])(?:\s|$)/u;
 const futureRemainder = /^(?:(?:بكرا|بكرة|غدا?|بعدين|لاحقا)(?:\s|$)|بعد\s+\S)/u;
