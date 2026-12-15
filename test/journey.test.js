@@ -1443,3 +1443,35 @@ test('a confirmed access problem on a completed task shows a private card hint w
   assert.doesNotMatch(cards.get(1006).text, warning);
   assert.equal(db.prepare('SELECT status FROM tasks WHERE id=6').get().status, 'following');
 });
+
+test('the access-report preview follows the selected task without changing a confirmed link', async t => {
+  const { db, cards, forward, press } = fixture(t);
+  const preview = /إذا أكّدت الربط، لن يُفتح التكليف من جديد ولن يُشغّل تذكيره/u;
+  const confirmed = /هذا البلاغ لا يعيد فتح التكليف ولا يشغّل التذكير/u;
+  await forward(1, 'ارفع التقرير يوم ٢٠٢٦-١٢-١٥ الساعة ١٦', 42);
+  await forward(2, 'رفعت التقرير', 42);
+  await press(1001, 'تأكيد الربط');
+  await forward(3, 'الرابط اللي بعثته خربان', 42);
+  assert.match(cards.get(1002).text, preview);
+  assert.doesNotMatch(cards.get(1002).text, confirmed);
+  const reply = () => ({ ...db.prepare('SELECT review,task_id,candidate_id FROM messages WHERE id=3').get() });
+  assert.deepEqual(reply(), { review: 'pending', task_id: null, candidate_id: 1 });
+
+  await press(1002, 'تأكيد الربط');
+  assert.match(cards.get(1002).text, confirmed);
+  assert.doesNotMatch(cards.get(1002).text, preview);
+  await forward(4, 'أرسل ملخص الورشة', 42);
+  const before = reply();
+  await press(1002, 'اختيار تكليف آخر');
+  await press(1002, '#4');
+  assert.doesNotMatch(cards.get(1002).text, preview);
+  assert.doesNotMatch(cards.get(1002).text, confirmed);
+  assert.deepEqual(reply(), before);
+  await press(1002, 'اختيار تكليف آخر');
+  await press(1002, '#1');
+  assert.match(cards.get(1002).text, preview);
+  assert.doesNotMatch(cards.get(1002).text, confirmed);
+  assert.deepEqual(reply(), before);
+  assert.equal(db.prepare('SELECT status FROM tasks WHERE id=1').get().status, 'done');
+  assert.equal(db.prepare('SELECT status FROM tasks WHERE id=4').get().status, 'waiting');
+});
