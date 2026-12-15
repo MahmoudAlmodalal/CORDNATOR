@@ -39,6 +39,9 @@ const leadingConjunction = String.raw`(?:[وف]\s*)?`;
 // still affirms the first delivery; «وما رفعت التقرير» does not.
 const negativeDeliveryLead = new RegExp(String.raw`^(?:(?:تمام|حاضر)(?:\s*[،,:]\s*|\s+))?${leadingConjunction}(?:(?:ما|لا)\s+(?:${deliveredVerb}|${resendPhrase}|${passiveDeliveryVerb})|(?:لم|لن)\s+(?:[اأإآ](?:رسل|بع[تث]|رفع|سلم|نجز)${deliveryObject}|[اأإ](?:عد|عيد)\s+${repeatDelivery}))(?=$|[^\p{L}\p{M}\p{N}_])`, 'u');
 const startsWithNegatedDelivery = normalized => negativeDeliveryLead.test(normalized);
+const attachmentAccessIssue = String.raw`(?:خربان|معطل|تالف|مقفول|منتهي(?:\s+الصلاحية)?|(?:بده|يحتاج|يتطلب)\s+(?:صلاحية(?:\s+(?:دخول|وصول))?|[اإ]ذن\s+الوصول))`;
+const standaloneAccessReport = new RegExp(String.raw`^${leadingConjunction}(?:الرابط|الملف)(?:\s+(?:اللي|الذي)\s+(?:بعثته|[اأإ]رسلته|رفعته))?\s*(?:[,،]\s*|\s+)${attachmentAccessIssue}(?=$|[.!،,؛;؟?])`, 'u');
+const startsWithAccessFailure = normalized => standaloneAccessReport.test(normalized);
 // Skip the subject, auxiliary and emphasis in phrases such as «لو كنت فعلاً قد بعثت».
 // The completion still has to start immediately after this conditional lead.
 const conditionalLead = new RegExp(String.raw`^(?:(?:تمام|حاضر)(?:\s*[،,:]\s*|\s+))?${leadingConjunction}(?:[اإ]ذا|لو|في حال)\s+(?:(?:[أإا]نا|[أإا]نت|[أإا]حنا)\s+)?(?:(?:كنت|كان|كانت|كنا)\s+)?(?:(?:قد(?:\s+فعلا)?|فعلا(?:\s+قد)?)\s+)?`, 'u');
@@ -75,4 +78,5 @@ const startsWithUncertainCompletion = normalized => completionAfterLead(normaliz
 
 module.exports = { analysisText, politeRequest, startsWithQuestion, completionReport, findReportedDelivery,
   startsWithConditionalCompletion, startsWithUncertainCompletion, startsWithPlannedDelivery,
-  startsWithInProgressDelivery, startsWithDeliveryReply, startsWithNegatedDelivery, passiveDeliveryHasFutureTiming };
+  startsWithInProgressDelivery, startsWithDeliveryReply, startsWithNegatedDelivery, passiveDeliveryHasFutureTiming,
+  attachmentAccessIssue, startsWithAccessFailure };

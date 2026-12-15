@@ -4,7 +4,7 @@ const { sqlCalendarInstant, sqlDeadline } = require('./sql-timestamps');
 const { validCalendarDay } = require('./dates');
 const { analysisText, startsWithQuestion, completionReport, findReportedDelivery, startsWithConditionalCompletion,
   startsWithUncertainCompletion, startsWithPlannedDelivery, startsWithInProgressDelivery,
-  startsWithNegatedDelivery, passiveDeliveryHasFutureTiming } = require('./arabic-message');
+  startsWithNegatedDelivery, passiveDeliveryHasFutureTiming, attachmentAccessIssue, startsWithAccessFailure } = require('./arabic-message');
 
 function confirmedReplyOrder(alias) {
   const received = sqlCalendarInstant(`${alias}.received_at`);
@@ -147,7 +147,7 @@ function hasUntimedRemainder(delivery) {
 
 // Only the immediately qualified link or file can block this delivery.
 const accessClause = deliveryClause('الرابط|الملف');
-const accessFailure = /^(الرابط|الملف)(?:\s+الخاص\s+ب(التقرير|الملف|الفيديو))?\s+(?:خربان|معطل|تالف|مقفول|منتهي(?:\s+الصلاحية)?|(?:بده|يحتاج|يتطلب)\s+(?:صلاحية(?:\s+(?:دخول|وصول))?|اذن\s+الوصول))$/u;
+const accessFailure = new RegExp(String.raw`^(الرابط|الملف)(?:\s+الخاص\s+ب(التقرير|الملف|الفيديو))?\s+${attachmentAccessIssue}$`, 'u');
 function undeliverableAttachment(delivery) {
   const [first = '', next = ''] = delivery.split(accessClause, 2).map(clause => clause.trim());
   const contrast = /^(?:و?(?:بس|لكن))\s+/u;
@@ -197,7 +197,7 @@ function replyOutcome(text) {
       || startsWithQuestion(words) || startsWithConditionalCompletion(words)
       || startsWithUncertainCompletion(words) || startsWithPlannedDelivery(words)
       || startsWithInProgressDelivery(words) || startsWithNegatedDelivery(words)
-      || passiveDeliveryHasFutureTiming(words) || /[؟?]/u.test(words)) return 'followup';
+      || passiveDeliveryHasFutureTiming(words) || startsWithAccessFailure(words) || /[؟?]/u.test(words)) return 'followup';
   const completion = findReportedDelivery(words);
   if (!completion) return 'followup';
   // Check the delivery clause, not a later comment about another file.

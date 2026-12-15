@@ -928,3 +928,22 @@ test('missing access to the delivered link is a follow-up without treating prote
   confirmReply(db, 6, 1);
   assert.equal(candidates(db, 'a')[0].status, 'done');
 });
+
+test('a standalone broken-link report stays a follow-up even if it mentions sending', t => {
+  const { db, incoming } = fixture(t);
+  for (const [index, text] of ['الرابط خربان', 'الرابط بدّه صلاحية', 'الملف تالف',
+    'الرابط اللي بعثته خربان', 'والرابط اللي أرسلته يتطلّب إذن الوصول!',
+    'الملف الذي رفعته مقفول'].entries()) {
+    assert.equal(classify(text), 'reply', text);
+    assert.equal(replyOutcome(text), 'followup', text);
+    const id = index + 2;
+    prepareReply(db, incoming(id, text));
+    confirmReply(db, id, 1);
+    assert.equal(candidates(db, 'a')[0].status, 'following');
+  }
+  assert.equal(classify('الرابط شغّال'), 'unknown');
+  assert.equal(replyOutcome('الرابط شغّال'), 'followup');
+  assert.equal(classify('يرجى إرسال رابط بديل'), 'request');
+  assert.equal(replyOutcome('رفعت التقرير، والرابط الثاني خربان'), 'done');
+  assert.equal(replyOutcome('أعدت إرسال التقرير والرابط متاح للمستلمين'), 'done');
+});

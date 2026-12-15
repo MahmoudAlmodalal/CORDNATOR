@@ -2,7 +2,7 @@
 const { kpiEntry } = require('./trainer-sheet-data');
 const { analysisText, politeRequest, startsWithQuestion, startsWithConditionalCompletion,
   startsWithUncertainCompletion, startsWithPlannedDelivery, startsWithInProgressDelivery,
-  startsWithDeliveryReply, startsWithNegatedDelivery } = require('./arabic-message');
+  startsWithDeliveryReply, startsWithNegatedDelivery, startsWithAccessFailure } = require('./arabic-message');
 const requestAction = /^(?:[اإأ]رسال|[اإأ]رسل|[اإأ]بع[تث]ي?(?:لي|لنا)?|[اإأ]رفع|[إا]عداد|تحضير|تجهيز|تقديم|تسليم|زودني)\s+/u;
 const courtesyAction = /^(?:ممكن|فيكي?|بتقدري?|تقدري?)\s+(?:(?:تبع[تث]|ترسل|ترفع|تجهز|تحضر|تسلم|تنشر)ي?(?:لي|لنا)?|تعيد(?:ي)?\s+(?:[اإأ]رسال|تسليم|رفع))\s+(?=[\p{L}\p{N}])/u;
 
@@ -14,7 +14,8 @@ function classify(text) {
   const phrased = copy.replace(politeRequest, '');
   if (courtesyAction.test(phrased)) return 'request';
   if (startsWithQuestion(copy) || startsWithConditionalCompletion(copy) || startsWithUncertainCompletion(copy)
-      || startsWithPlannedDelivery(copy) || startsWithInProgressDelivery(copy) || startsWithNegatedDelivery(copy)) return 'reply';
+      || startsWithPlannedDelivery(copy) || startsWithInProgressDelivery(copy) || startsWithNegatedDelivery(copy)
+      || startsWithAccessFailure(copy)) return 'reply';
   if (politeRequest.test(copy) || requestAction.test(copy) || /^(?:[اأ]نشر|نشر)\s+/u.test(copy)) return 'request';
   if (/[؟?]/u.test(copy)) return 'reply';
   if (startsWithDeliveryReply(copy)) return 'reply';
