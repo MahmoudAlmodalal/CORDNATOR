@@ -39,7 +39,8 @@ function renderCard(db, m, view = {}) {
   const link = draft ? draft.task_id : (m.task_id ?? m.candidate_id);
   // A stale suggestion must not display another trainer's task or invite confirmation.
   const task = link == null ? null : db.prepare(`SELECT t.*, ${sqlCalendarInstant('m.original_at')} AS requested_instant,
-    ${sqlDeadline('t.due_at')} AS due_instant, reply.original_text AS last_reply_text FROM tasks t
+    ${sqlDeadline('t.due_at')} AS due_instant, reply.original_text AS last_reply_text,
+    reply.outcome AS last_reply_outcome FROM tasks t
     LEFT JOIN messages m ON m.id=t.id AND m.type='request'
     LEFT JOIN messages reply ON reply.id=t.last_reply_id AND ${confirmedLink('reply', 't')}
     WHERE t.id=? AND t.trainer_id=?`).get(link, trainer);
@@ -76,6 +77,11 @@ function renderCard(db, m, view = {}) {
       lines.push('تنبيه: هذا التكليف أُرسل بعد هذا الرد. تأكّد من الاختيار قبل الربط.');
     }
     if (task.last_reply_text != null) lines.push('آخر ردّ مؤكّد: ' + clipText(task.last_reply_text, 300));
+    if (!draft && !damagedDraft && type === 'request' && m.id === task.id && task.status === 'done'
+        && task.last_reply_outcome === 'followup' && task.last_reply_text != null
+        && reportsDeliveryAccessFailure(task.last_reply_text)) {
+      lines.push('آخر ردّ مؤكّد يبلّغ عن مشكلة وصول؛ يبقى التكليف منجَزًا ولا يُعاد تشغيل تذكيره.');
+    }
   }
   if (damagedDraft) {
     lines.push('تعذّر قراءة مسودّة التصحيح؛ لم تتغيّر البيانات المؤكّدة.');

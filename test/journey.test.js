@@ -1475,3 +1475,46 @@ test('the access-report preview follows the selected task without changing a con
   assert.equal(db.prepare('SELECT status FROM tasks WHERE id=1').get().status, 'done');
   assert.equal(db.prepare('SELECT status FROM tasks WHERE id=4').get().status, 'waiting');
 });
+
+test('the original task card explains only the latest matching confirmed access report', async t => {
+  const now = new Date('2026-12-15T14:01:00Z');
+  const { db, cards, forward, press, update, api, chat } = fixture(t, now);
+  const task = () => ({ ...db.prepare('SELECT status,due_at,last_reply_id,last_reminder_for FROM tasks WHERE id=1').get() });
+  const warning = /آخر ردّ مؤكّد يبلّغ عن مشكلة وصول؛ يبقى التكليف منجَزًا ولا يُعاد تشغيل تذكيره/u;
+  let command = 100;
+  const sent = [];
+  api.send = async (text, replyTo) => sent.push(replyTo);
+  const lookup = async () => {
+    const before = task();
+    await update({ message: { chat, from: { id: 11 }, message_id: ++command, text: '/task 1' } });
+    assert.equal(sent.at(-1), 1000);
+    assert.deepEqual(task(), before);
+    return cards.get(1000).text;
+  };
+  await forward(1, 'ارفع التقرير يوم ٢٠٢٦-١٢-١٥ الساعة ١٦', 42);
+  await forward(2, 'رفعت التقرير', 42);
+  await press(1001, 'تأكيد الربط');
+  await forward(3, 'الرابط اللي بعثته خربان', 42);
+  assert.doesNotMatch(await lookup(), warning);
+
+  await press(1002, 'تأكيد الربط');
+  const confirmed = await lookup();
+  assert.match(confirmed, warning);
+  assert.match(confirmed, /آخر ردّ مؤكّد: الرابط اللي بعثته خربان/u);
+  assert.equal(task().status, 'done');
+
+  db.prepare("UPDATE messages SET trainer_id='b' WHERE id=3").run();
+  assert.doesNotMatch(await lookup(), /آخر ردّ مؤكّد|مشكلة وصول|الرابط اللي بعثته/u);
+  db.prepare("UPDATE messages SET trainer_id='a' WHERE id=3").run();
+
+  await forward(4, 'أعدت إرسال التقرير', 42);
+  assert.match(await lookup(), warning);
+  await press(1003, 'تأكيد الربط');
+  const replaced = await lookup();
+  assert.doesNotMatch(replaced, warning);
+  assert.match(replaced, /آخر ردّ مؤكّد: أعدت إرسال التقرير/u);
+  assert.deepEqual(task(), {
+    status: 'done', due_at: '2026-12-15T14:00:00.000Z', last_reply_id: 4, last_reminder_for: null,
+  });
+  await sendReminders(db, now, async () => assert.fail('must not remind for a confirmed delivery'));
+});
