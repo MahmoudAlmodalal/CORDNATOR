@@ -25,6 +25,7 @@ const invalidDeadlineCommand = `/pending ${invalidDeadlineLabel}`;
 const invalidSavedDeadline = `tasks.due_at <> '' AND ${sqlDeadline('tasks.due_at')} IS NULL`;
 // A correction preview disables deadline choices until the coordinator resolves it.
 const unlockedDeadlineDraft = 'tasks.due_draft IS NOT NULL AND request.draft IS NULL';
+const readRows = (query, ...params) => typeof query.iterate === 'function' ? query.iterate(...params) : query.all(...params);
 
 function invalidDeadlineCount(db) {
   return db.prepare(`SELECT count(*) AS total FROM tasks WHERE ${openTask} AND ${invalidSavedDeadline}`).get().total;
@@ -33,8 +34,9 @@ function invalidDeadlineCount(db) {
 function deadlineDecisionStatus(db) {
   let actionable = 0, unreadable = 0;
   const recoveryCards = [];
-  for (const { id, due_draft: raw } of db.prepare(`SELECT tasks.id, tasks.due_draft FROM ${taskSources}
-    WHERE ${openTask} AND ${unlockedDeadlineDraft} ORDER BY tasks.id`).all()) {
+  const query = db.prepare(`SELECT tasks.id, tasks.due_draft FROM ${taskSources}
+    WHERE ${openTask} AND ${unlockedDeadlineDraft} ORDER BY tasks.id`);
+  for (const { id, due_draft: raw } of readRows(query)) {
     if (readDueDraft(raw)) actionable++;
     else {
       unreadable++;
@@ -95,7 +97,7 @@ function summaryPages(db, now, {
     ...(bounded ? [first, afterLast] : [])];
   // Finish the snapshot synchronously before sending, but do not retain a
   // second copy of the raw rows alongside the rendered pages.
-  const rows = typeof query.iterate === 'function' ? query.iterate(...params) : query.all(...params);
+  const rows = readRows(query, ...params);
 
   const pages = [];
   let body = firstHeading;

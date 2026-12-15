@@ -6,7 +6,7 @@ const { mkdtempSync, rmSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join, resolve } = require('node:path');
 const { openDb } = require('../src/db');
-const { sendSummary, sendOpenTasks, parsePendingRequest, summaryDeliveryStatus } = require('../src/summary');
+const { sendSummary, sendOpenTasks, parsePendingRequest, summaryDeliveryStatus, deadlineDecisionStatus } = require('../src/summary');
 const { confirmReply } = require('../src/replies');
 const { stageCorrection, commitCorrection } = require('../src/corrections');
 
@@ -309,6 +309,51 @@ test('lists open assignments under their trainer and includes reopened assignmen
   await tick('2026-01-16');
   assert.match(inbox[1], /طلب مغلق/);
   assert.doesNotMatch(inbox[1], /جدول التدريب/);
+});
+
+test('deadline diagnostics stream drafts while keeping counts and recovery links identical', async t => {
+  const db = openDb();
+  t.after(() => db.close());
+  const { startDue } = require('../src/dates');
+  const { sendSyncReport } = require('../src/sync-report');
+  const now = '2026-01-15T15:00:00.000Z';
+  const raw = JSON.stringify(startDue(now).draft);
+  db.exec(`INSERT INTO trainers(id,name) VALUES ('a','أحمد');
+    WITH RECURSIVE fixture(id) AS (VALUES(1) UNION ALL SELECT id+1 FROM fixture WHERE id<2000)
+    INSERT INTO tasks(id,trainer_id,title,due_draft)
+    SELECT id,'a','تكليف تجريبي خاص','synthetic raw draft '||id FROM fixture;
+    INSERT INTO tasks(id,trainer_id,title,status,due_draft) VALUES
+      (2001,'a','تكليف مغلق','done','synthetic closed draft'),
+      (2002,'a','تصحيح معلّق','waiting','synthetic locked draft');
+    INSERT INTO messages(id,message_key,trainer_id,type,original_text,received_at,task_id,draft)
+    VALUES (2002,'fixture:locked','a','request','محتوى تجريبي خاص','2026-01-15T10:00:00Z',2002,'synthetic correction');`);
+  db.prepare('UPDATE tasks SET due_draft=? WHERE id<=2000 AND id%2=0').run(raw);
+  const counts = { streamed: 0, bulk: 0 };
+  const adapter = streaming => ({ prepare(sql) {
+    const statement = db.prepare(sql);
+    if (!sql.includes('SELECT tasks.id, tasks.due_draft FROM')) return statement;
+    return {
+      all() {
+        const rows = statement.all();
+        if (streaming) counts.bulk += rows.length;
+        return rows;
+      },
+      ...(streaming ? { *iterate() {
+        for (const row of statement.iterate()) { counts.streamed++; yield row; }
+      } } : {}),
+    };
+  } });
+  const expected = { actionable: 1000, unreadable: 1000, recoveryCards: [1, 3, 5] };
+  assert.deepEqual(deadlineDecisionStatus(adapter(false)), expected);
+  assert.deepEqual(deadlineDecisionStatus(adapter(true)), expected);
+  assert.deepEqual(counts, { streamed: 2000, bulk: 0 });
+  let reply;
+  await sendSyncReport(db, [], { message_id: 205, chat: { id: 7 } }, { month: '' },
+    async text => { reply = text; }, () => Date.parse(now));
+  assert.match(reply, /مواعيد بانتظار الاختيار: 1000/u);
+  assert.match(reply, /مسودّات موعد غير قابلة للقراءة: 1000 · \/task 1، \/task 3، \/task 5/u);
+  assert.doesNotMatch(reply, /synthetic|تجريبي خاص|\/task 7|\/task 200[12]/u);
+  assert.equal(db.prepare('SELECT due_draft FROM tasks WHERE id=1').get().due_draft, 'synthetic raw draft 1');
 });
 
 test('long assignment lists stream raw rows without changing page text or order', async t => {
