@@ -1171,3 +1171,46 @@ test('a broken just-sent link qualifies the delivery only in the adjacent access
   confirmReply(db, 2, 1);
   assert.equal(candidates(db, 'a')[0].status, 'following');
 });
+
+test('a same-attachment failure at recipients keeps a reminder due until confirmed redelivery', t => {
+  const { db, incoming } = fixture(t);
+  const { reportsDeliveryAccessFailure } = require('../src/replies');
+  const { dueReminderCount } = require('../src/reminders');
+  const now = new Date('2026-05-10T09:00:00.000Z');
+  db.exec("UPDATE tasks SET due_at='2026-05-10T08:59:00.000Z' WHERE id=1");
+  for (const text of [
+    'رفعت التقرير، بس الملف تالف عند المستلمين',
+    'رفعت التقرير؛ رابط التقرير ما بيفتح لدى المستلمين!',
+    'رفعت التقرير، الملف اللي بعثته مقفول عند المستلمين',
+    'الملف تالف عند المستلمين',
+  ]) {
+    assert.equal(classify(text), 'reply', text);
+    assert.equal(replyOutcome(text), 'followup', text);
+    assert.equal(reportsDeliveryAccessFailure(text), true, text);
+  }
+  for (const text of [
+    'رفعت التقرير، رابط الفيديو ما بيفتح عند المستلمين',
+    'رفعت التقرير، الرابط شغّال عند المستلمين',
+    'رفعت التقرير، الرابط خربان عندي بس شغّال عند المستلمين',
+    'رفعت التقرير، راجعت العرض، بس الملف تالف عند المستلمين',
+  ]) {
+    assert.equal(replyOutcome(text), 'done', text);
+    assert.equal(reportsDeliveryAccessFailure(text), false, text);
+  }
+  const failure = 'رفعت التقرير، بس الملف تالف عند المستلمين';
+  assert.equal(prepareReply(db, incoming(2, failure)).outcome, 'followup');
+  assert.equal(candidates(db, 'a')[0].status, 'waiting');
+  assert.equal(dueReminderCount(db, now), 1);
+  confirmReply(db, 2, 1);
+  assert.equal(candidates(db, 'a')[0].status, 'following');
+  assert.equal(dueReminderCount(db, now), 1);
+  prepareReply(db, incoming(3, 'أعدت إرسال التقرير والرابط شغال عند المستلمين'));
+  assert.equal(dueReminderCount(db, now), 1);
+  confirmReply(db, 3, 1);
+  assert.equal(candidates(db, 'a')[0].status, 'done');
+  assert.equal(dueReminderCount(db, now), 0);
+  prepareReply(db, incoming(4, failure));
+  confirmReply(db, 4, 1);
+  assert.equal(candidates(db, 'a')[0].status, 'done');
+  assert.equal(dueReminderCount(db, now), 0);
+});
