@@ -134,12 +134,12 @@ function summaryPages(db, now, {
   return pages;
 }
 
-async function deliverPages(progress, send, save, canSend = () => true) {
+async function deliverPages(progress, send, save, canSend = () => true, confirmedPrefix = 0) {
   if (!progress.pages) return;
   while (progress.next < progress.pages.length && canSend()) {
     // Store only the counts while the request is in flight. If the process
     // stops or the response is lost, the same request must not replay a page.
-    save({ unconfirmed: true, confirmed: progress.next, total: progress.pages.length });
+    save({ unconfirmed: true, confirmed: confirmedPrefix + progress.next, total: confirmedPrefix + progress.pages.length });
     try {
       await send(progress.pages[progress.next]);
     } catch (error) {
@@ -572,7 +572,12 @@ function readPendingReport(value) {
   if (fields === 3 && validUnconfirmedPageCount(progress)) return { kind: 'unconfirmed_page' };
   if (fields === 1 && progress.recoveryNotice === 'unconfirmed') return { kind: 'unconfirmed_notice' };
   if (fields === 1 && progress.recoveryNotice === 'retry') return { kind: 'retry_notice' };
-  if (validPageProgress(progress)) return { kind: 'pages', progress };
+  if (validPageProgress(progress)) {
+    const { confirmedPrefix, pages, next } = progress;
+    if (!Object.hasOwn(progress, 'confirmedPrefix') ||
+        (Number.isSafeInteger(confirmedPrefix) && confirmedPrefix > 0 && next === 0 &&
+          Number.isSafeInteger(confirmedPrefix + pages.length))) return { kind: 'pages', progress };
+  }
   return { kind: 'unreadable' };
 }
 
@@ -593,8 +598,17 @@ async function sendOpenTasks(db, now, message, request, send, clock = () => now.
   const relative = relativeDayFilters.has(request.filter);
   let renderedOn = null;
   const saved = db.prepare('SELECT value FROM settings WHERE key=?').get(key);
-  const save = state => db.prepare('INSERT OR REPLACE INTO settings(key,value) VALUES (?,?)')
-    .run(key, JSON.stringify(state?.pages && renderedOn ? { ...state, renderedOn } : (state ?? {})));
+  const write = db.prepare('INSERT OR REPLACE INTO settings(key,value) VALUES (?,?)');
+  const save = state => {
+    if (state?.pages) {
+      // Only the unsent suffix is needed for a retry. Keep the count, not
+      // the accepted page bodies, and retain the original calendar cutoff.
+      const confirmedPrefix = (state.confirmedPrefix ?? 0) + state.next;
+      return write.run(key, JSON.stringify({ pages: state.pages.slice(state.next), next: 0,
+        ...(confirmedPrefix ? { confirmedPrefix } : {}), ...(renderedOn ? { renderedOn } : {}) }));
+    }
+    return write.run(key, JSON.stringify(state ?? {}));
+  };
   let progress;
   if (saved) {
     const state = readPendingReport(saved.value);
@@ -629,7 +643,7 @@ async function sendOpenTasks(db, now, message, request, send, clock = () => now.
     expired = true;
     return false;
   };
-  await deliverPages(progress, send, save, canSend);
+  await deliverPages(progress, send, save, canSend, progress.confirmedPrefix ?? 0);
   if (expired) {
     // Retire old page bodies before sending any notice, so a lost notice
     // acknowledgement cannot trigger another one for the same command.

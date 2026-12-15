@@ -1314,7 +1314,9 @@ for (const status of [502, 408]) test(`/pending does not replay a monthly page a
   } } }, { accessToken: 'fixture' }, '7');
 
   await assert.rejects(request('/pending ٢٠٢٧-٠١', api, 40), /HTTP 429/u);
-  assert.equal(read().next, 1, 'a clear rejection retains the snapshot');
+  assert.equal(read().confirmedPrefix, 1, 'a clear rejection retains the accepted-page count');
+  assert.equal(read().next, 0, 'retry starts at the first remaining page');
+  assert.deepEqual(read().pages.slice(0, 1), [attempts[1].text]);
   await assert.rejects(request('/pending ٢٠٢٧-٠١', api, 40), new RegExp(`HTTP ${status}`, 'u'));
   assert.equal(attempts[1].text, attempts[2].text, 'a clear rejection only resends the failed page');
   await request('/pending ٢٠٢٧-٠١', api, 40);
@@ -2061,4 +2063,52 @@ test('/pending does not repeat a malformed-report notice if its Telegram receipt
   assert.deepEqual(sent.map(({ replyTo }) => replyTo), [50, 51, 52]);
   assert.match(sent[1].text, /أرسل الأمر نفسه كرسالة جديدة/u);
   assert.match(sent[2].text, /تكليف تجريبي[^\n]+#1/u);
+});
+
+test('/pending saves only the unsent suffix and keeps full receipt counts across reopen', async t => {
+  const { TelegramSendUnconfirmedError } = require('../src/provider-errors');
+  const { filename, request } = fixture(t, db => {
+    db.exec("INSERT INTO trainers(id,name) VALUES('a','أحمد')");
+    const add = db.prepare("INSERT INTO tasks(id,trainer_id,title) VALUES(?,'a',?)");
+    for (const [i, title] of ['accepted-only marker', 'retry-only marker', 'last-page marker'].entries()) {
+      add.run(i + 1, title + ' 📌'.repeat(2100));
+    }
+  });
+  const state = id => {
+    const db = openDb(filename);
+    try {
+      return JSON.parse(db.prepare('SELECT value FROM settings WHERE key=?').get('pending_report:7:' + id).value);
+    } finally { db.close(); }
+  };
+  const sent = [];
+  const rejectSecond = { async send(text) {
+    if (text.includes('retry-only marker')) throw new ProviderRequestError('Telegram sendMessage', 429);
+    sent.push(text);
+  } };
+  await assert.rejects(request('/pending', rejectSecond, 70), /HTTP 429/u);
+  assert.equal(sent.length, 1);
+  assert.match(sent[0], /accepted-only marker/u);
+  const saved = state(70);
+  assert.equal(saved.confirmedPrefix, 1);
+  assert.equal(saved.next, 0);
+  assert.equal(saved.pages.length, 2);
+  assert.match(saved.pages[0], /retry-only marker/u);
+  assert.match(saved.pages[1], /last-page marker/u);
+  assert.doesNotMatch(JSON.stringify(saved), /accepted-only marker/u);
+
+  const loseLast = { async send(text) {
+    sent.push(text);
+    if (text.includes('last-page marker')) throw new TelegramSendUnconfirmedError('synthetic missing page receipt');
+  } };
+  await assert.rejects(request('/pending', loseLast, 70), /synthetic missing page receipt/u);
+  assert.deepEqual(state(70), { unconfirmed: true, confirmed: 2, total: 3 });
+  await request('/pending', loseLast, 70);
+  assert.equal(sent.length, 3);
+  assert.match(sent[1], /retry-only marker/u);
+  assert.match(sent[2], /last-page marker/u);
+
+  const fresh = [];
+  await request('/pending', { async send(text) { fresh.push(text); } }, 71);
+  assert.deepEqual(fresh, sent);
+  assert.deepEqual(state(71), {});
 });
