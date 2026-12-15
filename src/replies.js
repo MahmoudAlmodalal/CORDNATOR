@@ -149,18 +149,19 @@ function hasUntimedRemainder(delivery) {
 // Only the immediately qualified link or file can block this delivery.
 const namedAccessSubject = 'التقرير|العرض|الفيديو';
 const attachedToArtifact = String.raw`(?:(?:رابط|ملف)\s+|(?:الرابط|الملف)\s+الخاص\s+ب)`;
-const namedAttachment = String.raw`${attachedToArtifact}(${namedAccessSubject})`;
 // Exact report titles and video ordinals can bind a failure to the repeated
 // object; they do not prove that a differently worded object is unrelated.
 const ordinalVideo = String.raw`الفيديو\s+(?:الاول|الثاني)`;
-const faultSubject = String.raw`${namedAccessSubject}|${namedReportTitle}|${ordinalVideo}`;
+const distinctAccessSubject = String.raw`${namedAccessSubject}|${ordinalVideo}`;
+const faultSubject = String.raw`${distinctAccessSubject}|${namedReportTitle}`;
 const accessTarget = String.raw`الرابط|الملف|${attachedToArtifact}(?:${faultSubject})`;
 const accessClause = deliveryClause(accessTarget);
 const joinedPassiveAccess = new RegExp(String.raw`^[وف]\s*(?:${accessTarget})${deliverableEnd}`, 'u');
 const accessFailure = new RegExp(String.raw`^(?:الرابط|الملف)(?:\s+(?:الخاص\s+ب(التقرير|الملف|الفيديو)|${sentAttachmentReference}))?\s+${attachmentAccessIssue}$`, 'u');
 const namedAccessFailure = new RegExp(String.raw`^${attachedToArtifact}(${faultSubject})\s+${attachmentAccessIssue}$`, 'u');
 const namedAccessSeparator = String.raw`(?:\s*[.،,؛;!]+\s*${clauseConnector}?|\s+[وف]\s*)`;
-const separateNamedAccessComment = new RegExp(String.raw`^(${namedAccessSubject})${namedAccessSeparator}${namedAttachment}\s+${attachmentAccessIssue}[.!]*$`, 'u');
+const separateNamedAccessComment = new RegExp(String.raw`^(${distinctAccessSubject})${namedAccessSeparator}${attachedToArtifact}(${distinctAccessSubject})\s+${attachmentAccessIssue}[.!]*$`, 'u');
+const accessArtifactKind = name => name.startsWith('الفيديو') ? 'الفيديو' : name;
 function attachmentFailureApplies(comment, subject) {
   const issue = namedAccessFailure.exec(comment) ?? accessFailure.exec(comment);
   return issue == null ? undefined : !issue[1] || subject === issue[1];
@@ -185,9 +186,9 @@ function hasDistinctAccessComment(words) {
   const completion = findReportedDelivery(words);
   if (completion?.index !== 0) return false;
   const comment = separateNamedAccessComment.exec(words.slice(completion[0].length).trim());
-  // Only exempt a final, separate access clause about a different named
-  // artifact. A generic "other link" can still refer to the same delivery.
-  return !!comment && comment[1] !== comment[2];
+  // Different kinds are explicit. Bare or differently numbered videos
+  // alone do not prove which video was delivered or completed.
+  return !!comment && accessArtifactKind(comment[1]) !== accessArtifactKind(comment[2]);
 }
 function reportsDeliveryAccessFailure(text) {
   const words = analysisText(text).replace(/[أإآ]/gu, 'ا');

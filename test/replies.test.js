@@ -1336,7 +1336,6 @@ test('a conjunction without a comma can introduce a fault for a different named 
   for (const text of [
     same, 'رفعت التقرير والرابط الثاني ما بيفتح',
     'رفعت التقرير رابط الفيديو ما بيفتح',
-    'رفعت التقرير ورابط الفيديو الثاني ما بيفتح',
     'رفعت تقرير الحضور ورابط تقرير المتابعة ما بيفتح',
     'رفعت جزء من التقرير ورابط الفيديو ما بيفتح',
     'ما رفعت التقرير ورابط الفيديو ما بيفتح',
@@ -1423,4 +1422,39 @@ test('a repeated video ordinal identifies the same adjacent access fault', t => 
   assert.equal(candidates(db, 'a')[0].status, 'waiting');
   assert.equal(confirmReply(db, 2, 1).outcome, 'followup');
   assert.equal(candidates(db, 'a')[0].status, 'following');
+});
+
+test('an explicitly numbered video fault is separate from an exact report or slide delivery', t => {
+  const { db, incoming } = fixture(t);
+  const { reportsDeliveryAccessFailure } = require('../src/replies');
+  const sample = 'رفعت التقرير، بس رابط الفيديو الثاني ما بيفتح';
+  for (const text of [
+    sample,
+    'رفعت التقرير ورابط الفيديو الثاني ما بيفتح',
+    'رفعت الفيديو الثاني ورابط التقرير لا يعمل',
+    'أرسلت العرض؛ لكن رابط الفيديو الأول ما بيفتح لدى المستلمين',
+    'بعثت الفيديو الأول وملف العرض مش شغال',
+  ]) {
+    assert.equal(classify(text), 'reply', text);
+    assert.equal(replyOutcome(text), 'done', text);
+    assert.equal(reportsDeliveryAccessFailure(text), false, text);
+  }
+  for (const text of [
+    'رفعت الفيديو، بس رابط الفيديو الثاني ما بيفتح',
+    'رفعت الفيديو الثاني، بس رابط الفيديو الأول ما بيفتح',
+    'رفعت الفيديو الثاني، بس رابط الفيديو ما بيفتح',
+    'رفعت الفيديو الثاني، بس رابط الفيديو الثاني ما بيفتح',
+    'رفعت التقرير، بس رابط الفيديو الثاني عشر ما بيفتح',
+    'رفعت التقرير، بس رابط الفيديو الثالث ما بيفتح',
+    'رفعت تقرير الحضور، بس رابط الفيديو الثاني ما بيفتح',
+    'ما رفعت التقرير ورابط الفيديو الثاني ما بيفتح',
+    'رفعت جزء من التقرير ورابط الفيديو الثاني ما بيفتح',
+    'انبعت التقرير بكرا ورابط الفيديو الثاني ما بيفتح',
+    'رفعت التقرير، بس رابط الفيديو الثاني ما بيفتح، والرابط تبع التقرير ما بيفتح',
+  ]) assert.equal(replyOutcome(text), 'followup', text);
+  assert.equal(reportsDeliveryAccessFailure('رفعت الفيديو الثاني، بس رابط الفيديو الثاني ما بيفتح'), true);
+  assert.equal(prepareReply(db, incoming(2, sample)).outcome, 'done');
+  assert.equal(candidates(db, 'a')[0].status, 'waiting');
+  assert.equal(confirmReply(db, 2, 1).outcome, 'done');
+  assert.equal(candidates(db, 'a')[0].status, 'done');
 });
