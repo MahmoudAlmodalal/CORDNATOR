@@ -327,7 +327,8 @@ function buildReport(db, trainers, { month, alias, localId }, asOf, { runtime = 
       const { first, second } = error;
       return `${status}
 
-نفس ملف Google Sheets مربوط بـ id ${first.id} لشهر ${first.month} وid ${second.id} لشهر ${second.month}. اربط كل شهر بملفه الصحيح في دليل المدربين.`;
+نفس ملف Google Sheets مربوط بـ id ${first.id} لشهر ${first.month} وid ${second.id} لشهر ${second.month}. اربط كل شهر بملفه الصحيح في دليل المدربين.
+توقّفت المزامنة المجدولة لكل ملفات Google Sheets حتى تصحيح الربط، حتى إذا اخترت مدرّبًا أو شهرًا آخر في هذا التقرير.`;
     }
     if (error instanceof UnsupportedSubjectRoutingError) {
       return `${status}\n\nيدعم CORDNATOR حاليًا ملفًا واحدًا لكل مدرّب وشهر في Google Sheets، ولا يختار الملف حسب المادة. إذا كانت الملفات منفصلة حسب المادة، اترك الشهر دون ربط لتجنب الكتابة في ملف غير مقصود.`;

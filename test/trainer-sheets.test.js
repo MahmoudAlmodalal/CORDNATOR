@@ -770,6 +770,35 @@ test('duplicate workbook mappings identify both trainer and month pairs without 
   assert.equal(sheetTargets(trainers).length, 2);
 });
 
+test('a scoped status explains that an unrelated duplicate stops the entire scheduled Sheets sync', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'trainer-sheets-duplicate-hold-'));
+  t.after(() => rmSync(dir, { recursive: true }));
+  const trainers = [
+    { id: 'selected', name: 'مدرّب تجريبي', google_sheets: { '2026-01': 'fixture-valid-january' } },
+    { id: 'north', name: 'أحمد', google_sheets: { '2026-03': 'fixture-duplicate-private' } },
+    { id: 'south', name: 'سارة', google_sheets: { '2026-04': 'fixture-duplicate-private' } },
+  ];
+  const replies = [];
+  const noSheetsCall = () => assert.fail('duplicate mappings must stop Sheets before provider access');
+  const options = {
+    filename: join(dir, 'tracker.sqlite'), trainers,
+    config: { chatId: '7', coordinatorId: '7' }, clock: () => Date.parse('2026-02-01T09:00:00Z'),
+    api: { async send(text) { replies.push(text); }, sheets: { read: noSheetsCall, write: noSheetsCall } },
+  };
+  await assert.rejects(run(options), /Duplicate Google Sheets mapping for north.*south/u);
+  const ask = (message_id, text) => run({ ...options, update: { message: {
+    message_id, text, chat: { id: 7, type: 'private' }, from: { id: 7 },
+  } } });
+  await ask(9, '/sync ٢٠٢٦-٠١ id selected');
+  await ask(10, '/sync');
+  for (const report of replies.slice(-2)) {
+    assert.match(report, /توقّفت المزامنة المجدولة لكل ملفات Google Sheets حتى تصحيح الربط/u);
+    assert.match(report, /نفس ملف Google Sheets مربوط.*north.*2026-03.*south.*2026-04/u);
+    assert.doesNotMatch(report, /fixture-|آخر نجاح مؤكّد/u);
+  }
+  assert.equal(replies.slice(-2).length, 2);
+});
+
 test('an invalid archived request link holds only the known affected Sheets month', async t => {
   const db = openDb();
   t.after(() => db.close());
