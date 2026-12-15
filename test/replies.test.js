@@ -723,3 +723,28 @@ test('a same-message correction must explicitly deliver the same requested versi
   confirmReply(db, 2, 1);
   assert.equal(task().status, 'done');
 });
+
+test('Arabic resend reports count only when the second send is complete', t => {
+  const { db, incoming } = fixture(t);
+  const done = ['تمت إعادة إرسال التقرير', 'تم إعادة إرسال النسخة الصحيحة',
+    'أعدت إرسال التقرير', 'وأعدت إرساله', 'وأعدتُ رفع التقرير'];
+  for (const text of done) {
+    assert.equal(classify(text), 'reply', text);
+    assert.equal(replyOutcome(text), 'done', text);
+  }
+  for (const text of ['تمت إعادة إرسال التقرير؟', 'هل تمت إعادة إرسال التقرير',
+    'لم أعد إرسال التقرير', 'ولا أعدت إرسال التقرير', 'ما أعدت إرسال التقرير', 'إذا أعدت إرساله بخبرك',
+    'حسبت إني أعدت إرسال التقرير', 'جاري إعادة إرسال التقرير', 'سأعيد إرسال التقرير',
+    'تمت إعادة إرسال التقرير جزئياً']) {
+    assert.equal(replyOutcome(text), 'followup', text);
+  }
+  for (const text of ['جاري إعادة إرسال التقرير', 'قيد إعادة رفع التقرير', 'لم أعد إرسال التقرير', 'سأعيد إرسال التقرير']) {
+    assert.equal(classify(text), 'reply', text);
+  }
+  assert.equal(classify('يرجى إعادة إرسال التقرير'), 'request');
+  assert.equal(classify('ممكن تعيد إرسال التقرير؟'), 'request');
+  prepareReply(db, incoming(2, 'أعدت إرسال التقرير'));
+  assert.equal(candidates(db, 'a')[0].status, 'waiting');
+  confirmReply(db, 2, 1);
+  assert.equal(candidates(db, 'a')[0].status, 'done');
+});

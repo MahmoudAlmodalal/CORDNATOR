@@ -10,17 +10,19 @@ const politeRequest = /^(?:يرجى|الرجاء|برجاء|نرجو|من فضل
 const questionLead = /^(?:أي|اي|هل|متى|كيف|ماذا|شو|وين|(?:ممكن|فيكي?)\s+(?:[أا]عرف|[أا]ت[أا]كد|[أا]س[أا]ل))(?=\s|[؟?]|$)/u;
 const deliveryObject = String.raw`(?:ها?|هم|هن|لكم?)?`;
 const deliveredVerb = String.raw`(?:[اأإآ]رسلت|بعثت|رفعت|سلمت|[اأإآ]نجزت)${deliveryObject}`;
-const completionPhrase = String.raw`(?:تم (?:ال)?(?:[اأإآ]رسال|تسليم|[اأإآ]نجاز|رفع)|${deliveredVerb})`;
+const repeatDelivery = String.raw`(?:[اأإآ]رسال|تسليم|رفع)${deliveryObject}`;
+const resendPhrase = String.raw`(?:(?:تمت?\s+[اإ]عاد[ةه]|[اأإ]عدت)\s+${repeatDelivery})`;
+const completionPhrase = String.raw`(?:تم (?:ال)?(?:[اأإآ]رسال|تسليم|[اأإآ]نجاز|رفع)|${deliveredVerb}|${resendPhrase})`;
 const completionReport = new RegExp(String.raw`(?:^|[^\p{L}])${completionPhrase}(?=$|[^\p{L}])`, 'u');
 // Only a leading و/ف attached to a complete phrase counts; don't change interior matching.
 const joinedCompletion = new RegExp(String.raw`^[وف]\s*${completionPhrase}(?=$|[^\p{L}\p{M}\p{N}_])`, 'u');
 const findReportedDelivery = normalized => joinedCompletion.exec(normalized) ?? completionReport.exec(normalized);
-const deliveryReplyLead = new RegExp(String.raw`^(?:(?:ما|لم|(?:لسه|لسا|لسى) ما)\s+)?(?:تم|يتم|رفعتش|${deliveredVerb})(?=$|[\s.!،])`, 'u');
+const deliveryReplyLead = new RegExp(String.raw`^(?:(?:ما|لم|(?:لسه|لسا|لسى) ما)\s+)?(?:تم|يتم|رفعتش|${deliveredVerb}|${resendPhrase})(?=$|[\s.!،])`, 'u');
 const startsWithDeliveryReply = normalized => deliveryReplyLead.test(normalized) || joinedCompletion.test(normalized);
 const leadingConjunction = String.raw`(?:[وف]\s*)?`;
 // Only a leading denial decides the reply. «رفعت التقرير ولم أرفع العرض»
 // still affirms the first delivery; «وما رفعت التقرير» does not.
-const negativeDeliveryLead = new RegExp(String.raw`^(?:(?:تمام|حاضر)(?:\s*[،,:]\s*|\s+))?${leadingConjunction}(?:ما\s+${deliveredVerb}|(?:لم|لن)\s+[اأإآ](?:رسل|بع[تث]|رفع|سلم|نجز)${deliveryObject})(?=$|[^\p{L}\p{M}\p{N}_])`, 'u');
+const negativeDeliveryLead = new RegExp(String.raw`^(?:(?:تمام|حاضر)(?:\s*[،,:]\s*|\s+))?${leadingConjunction}(?:(?:ما|لا)\s+(?:${deliveredVerb}|${resendPhrase})|(?:لم|لن)\s+(?:[اأإآ](?:رسل|بع[تث]|رفع|سلم|نجز)${deliveryObject}|[اأإ](?:عد|عيد)\s+${repeatDelivery}))(?=$|[^\p{L}\p{M}\p{N}_])`, 'u');
 const startsWithNegatedDelivery = normalized => negativeDeliveryLead.test(normalized);
 // Skip the subject, auxiliary and emphasis in phrases such as «لو كنت فعلاً قد بعثت».
 // The completion still has to start immediately after this conditional lead.
@@ -28,11 +30,11 @@ const conditionalLead = new RegExp(String.raw`^(?:(?:تمام|حاضر)(?:\s*[،
 const uncertainPhrases = String.raw`يمكن|ممكن|غالبا|على ال[أا]غلب|بظن|[أا]ظن|بعتقد|[أا]عتقد|كنت\s+(?:مفكر|فاكر|معتقد|حاسب)ة?|حسبت|فكرت|ظنيت|ظننت|ليتني|(?:يا\s*)?ريتني`;
 const uncertainLead = new RegExp(String.raw`^(?:(?:تمام|حاضر|معلش|عفوا)(?:\s*[،,:]\s*|\s+))?${leadingConjunction}(?:[أا]نا\s+)?(?:${uncertainPhrases})(?:\s*[:،,]\s*|\s+)(?:(?:[أإا]ن(?:ني|ي|ك|ه|ها)?|[تي]كون)\s+)*(?:قد\s+)?`, 'u');
 
-const plannedDelivery = new RegExp(String.raw`^(?:(?:تمام|حاضر|[إا]ن شاء الله)(?:\s*[،,:]\s*|\s+))?${leadingConjunction}(?:[أا]نا\s+)?(?:(?:رح|راح|سوف)\s+|س)[أا](?:رسل|بع[تث]|رفع|سلم|نجز)(?:ها?|هم|لكم?)?(?=$|[^\p{L}])`, 'u');
+const plannedDelivery = new RegExp(String.raw`^(?:(?:تمام|حاضر|[إا]ن شاء الله)(?:\s*[،,:]\s*|\s+))?${leadingConjunction}(?:[أا]نا\s+)?(?:(?:رح|راح|سوف)\s+|س)(?:[أا](?:رسل|بع[تث]|رفع|سلم|نجز)(?:ها?|هم|لكم?)?|[أا]عيد\s+${repeatDelivery})(?=$|[^\p{L}])`, 'u');
 const startsWithPlannedDelivery = normalized => plannedDelivery.test(normalized.replace(politeRequest, ''));
 const deliveryNoun = String.raw`(?:[اأإآ]رسال|تسليم|رفع)`;
 // A delivery noun can take a definite article or an attached pronoun, not both.
-const inProgressNoun = String.raw`(?:جاري?|قيد)\s+(?:ال${deliveryNoun}|${deliveryNoun}(?:ها?|هما?|هن)?)`;
+const inProgressNoun = String.raw`(?:جاري?|قيد)\s+(?:ال${deliveryNoun}|${deliveryNoun}(?:ها?|هما?|هن)?|[اإ]عاد[ةه]\s+${repeatDelivery})`;
 const inProgressDelivery = new RegExp(String.raw`^(?:(?:تمام|حاضر)(?:\s*[،,:]\s*|\s+))?${leadingConjunction}(?:${inProgressNoun}|(?:[أا]نا\s+)?عم\s+(?:[أا]|ب[أا]?)(?:رسل|بع[تث]|رفع|سلم)(?:ها?|هم|هن|لكم?)?)(?=$|[^\p{L}])`, 'u');
 const startsWithInProgressDelivery = normalized => inProgressDelivery.test(normalized.replace(politeRequest, ''));
 
