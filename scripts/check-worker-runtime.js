@@ -69,6 +69,7 @@ async function check(bundle, tooling) {
   const reportPageOutcomes = new Map();
   let trackingFailure = null;
   let gatewayFile = null;
+  let rejectNextArchive = false;
   let rejectNextCard = false;
   let rejectNextAnswer = false;
   let tapSequence = 0;
@@ -102,6 +103,10 @@ async function check(bundle, tooling) {
             const document = form.get('document');
             assert.equal(Buffer.from(await document.arrayBuffer()).readUInt32LE(0), 0x04034b50);
             downloads.push(document.name);
+            if (document.name === 'أرشيف الرسائل.xlsx' && rejectNextArchive) {
+              rejectNextArchive = false;
+              return Response.json({ ok: false, error_code: 403 }, { status: 403 });
+            }
             if (document.name === gatewayFile) {
               gatewayFile = null;
               return new Response('synthetic gateway interruption', { status: 502 });
@@ -472,6 +477,22 @@ async function check(bundle, tooling) {
       assert.deepEqual(downloads.slice(beforeGateway), [...attempted, archive, tracking]);
     }
     console.log('Local workerd held uncertain archive or tracking delivery after an unstructured gateway response.');
+
+    const beforeRejection = downloads.length;
+    const rejectedExport = { message_id: 617, text: '/export' };
+    assert.match(await status(616), /\(#615\): تأكّد إرسال الملفّين/u);
+    rejectNextArchive = true;
+    await webhook(rejectedExport, null);
+    assert.deepEqual(downloads.slice(beforeRejection), [archive]);
+    await restart();
+    const rejectedReport = await status(618);
+    assert.match(rejectedReport, /\(#617\): رفض Telegram إرسال ملف الأرشيف؛ لم تُجرَ محاولة إرسال ملف المتابعة/u);
+    assert.doesNotMatch(rejectedReport, /#615|تعذّر تأكيد وصول ملف الأرشيف/u);
+    assert.deepEqual(downloads.slice(beforeRejection), [archive], 'status must not resend rejected files');
+    await webhook(rejectedExport, { ok: true, exported: true });
+    assert.deepEqual(downloads.slice(beforeRejection), [archive, archive, tracking]);
+    assert.match(await status(619), /\(#617\): تأكّد إرسال الملفّين/u);
+    console.log('Local workerd preserved the latest archive rejection through restart and allowed a confirmed replay.');
 
     stateDir = mkdtempSync(join(dataDir, 'telegram-outage-probe-'));
     await restart();
