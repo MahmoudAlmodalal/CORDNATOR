@@ -242,8 +242,11 @@ function writePlan(requests, sheet, plans, protectedDeadlines) {
         const result = writeCell(requests, sheet.properties.sheetId, slot.row, column, cell, key, value);
         if (column === 2 && slot.key === key && value != null && result === 'protected' && textOf(cell) !== value) {
           protectedDeadlines.count++;
-          // These are the coordinates from the read, before any row insertions.
-          if (protectedDeadlines.cells.length < 3) protectedDeadlines.cells.push(`C${slot.row + 1}`);
+          // Keep the first three coordinates in sheet order, although
+          // sections are processed from the bottom to plan row insertions.
+          protectedDeadlines.cells.push(`C${slot.row + 1}`);
+          protectedDeadlines.cells.sort((a, b) => Number(a.slice(1)) - Number(b.slice(1)));
+          if (protectedDeadlines.cells.length > 3) protectedDeadlines.cells.pop();
         }
       });
     }

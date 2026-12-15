@@ -2771,3 +2771,45 @@ test('/sync reports a protected plan deadline without exposing either value or w
   await sync();
   assert.deepEqual([reads, writes], [4, 3]);
 });
+
+test('/sync names the first three protected plan cells and counts the rest', async t => {
+  const db = openDb();
+  t.after(() => db.close());
+  const trainer = { id: 'a', name: 'أحمد التجريبي', google_sheets: { '2026-01': 'sample-many-plan-cells' } };
+  loadTrainers(db, [trainer]);
+  const task = db.prepare("INSERT INTO tasks(id,trainer_id,title,due_at) VALUES (?,'a','تكليف خاص تجريبي',?)");
+  const request = db.prepare(`INSERT INTO messages(id,message_key,trainer_id,type,review,task_id,original_text,received_at)
+    VALUES (?,?,'a','request','recorded',?,'أرسل التقرير','2026-01-02T08:00:00Z')`);
+  for (const [id, day] of ['02', '03', '16', '17'].entries()) {
+    task.run(id + 1, `2026-01-${day}T12:00:00Z`);
+    request.run(id + 1, `fixture:${id}`, id + 1);
+  }
+  const now = new Date('2026-01-02T09:00:00Z');
+  const { workbook } = fakeWorkbook(trainer.name, 1, 2026);
+  const rows = workbook.sheets[0].data[0].rowData;
+  let writes = 0;
+  const api = {
+    async read() { return structuredClone(workbook); },
+    async write(_id, changes) { writes++; applyCellChanges(workbook, changes); },
+  };
+  const sync = () => syncTrainerSheets(db, sheetTargets([trainer]), api, now, () => now.getTime());
+  await sync();
+  const deadlines = [5, 6, 17, 18].map(index => rows[index].values[2]);
+  for (const deadline of deadlines) {
+    assert.ok(deadline.note);
+    deadline.userEnteredValue = { stringValue: 'موعد يدوي خاص تجريبي' };
+  }
+  const before = structuredClone(deadlines);
+  db.exec("UPDATE tasks SET due_at=replace(due_at, 'T12:', 'T13:')");
+  await sync();
+  assert.equal(writes, 1);
+  assert.deepEqual([5, 6, 17, 18].map(index => rows[index].values[2]), before);
+  assert.deepEqual(sheetSyncStatus(db, 'sample-many-plan-cells', now.getTime()).protectedPlanDeadlines,
+    { count: 4, cells: ['C6', 'C7', 'C18'] });
+
+  const message = { message_id: 101, text: '/sync 2026-01 id a', chat: { id: 7, type: 'private' } };
+  let report;
+  await sendSyncReport(db, [trainer], message, parseSyncRequest(message), async reply => { report = reply; }, () => now.getTime());
+  assert.match(report, /عند آخر قراءة: 4 \(C6، C7، C18، و1 أخرى\)/u);
+  assert.doesNotMatch(report, /C19|خاص تجريبي|15:00|sample-many-plan-cells/u);
+});

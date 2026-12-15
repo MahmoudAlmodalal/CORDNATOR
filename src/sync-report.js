@@ -288,7 +288,8 @@ function protectedScoreText(protectedScores) {
 function protectedPlanText(observation) {
   if (!observation) return '';
   const { count, cells } = observation;
-  return `؛ مواعيد في الخطة لم تُحدَّث حفاظًا على تعديل يدوي عند آخر قراءة: ${count} (${cells.join('، ')})`;
+  const more = count > cells.length ? `، و${count - cells.length} أخرى` : '';
+  return `؛ مواعيد في الخطة لم تُحدَّث حفاظًا على تعديل يدوي عند آخر قراءة: ${count} (${cells.join('، ')}${more})`;
 }
 
 function buildReport(db, trainers, { month, alias, localId }, asOf, { runtime = 'n8n', oneDriveConfigured = true, chatId }) {
