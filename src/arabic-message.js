@@ -47,7 +47,9 @@ const recipientAccessScope = String.raw`(?:\s+(?:عند|لدى)\s+المستلم
 const accessPermission = String.raw`صلاحية(?:\s+(?:ال)?(?:دخول|وصول))?`;
 const missingAttachmentPermission = String.raw`(?:بده|يحتاج|يتطلب|يطلب|بيطلب|بطلب)\s+(?:${accessPermission}|[اإ]ذن\s+الوصول)`;
 const permissionScreenText = String.raw`(?:طلب\s+(?:وصول|[اإ]ذن\s+الوصول)|الوصول\s+مرفوض|ما\s+عندك\s+${accessPermission})`;
-const attachmentPermissionPrompt = String.raw`(?:بيطلع|بطلع|بيظهر|يظهر)\s+${permissionScreenText}`;
+// Only the complete known screen text can be wrapped in a matching pair.
+const quotedPermissionScreen = String.raw`\s*${permissionScreenText}\s*`;
+const attachmentPermissionPrompt = String.raw`(?:بيطلع|بطلع|بيظهر|يظهر)\s+(?:${permissionScreenText}|"${quotedPermissionScreen}"|«${quotedPermissionScreen}»|“${quotedPermissionScreen}”)`;
 const attachmentAccessIssue = String.raw`(?:${cannotOpenAttachment}|خربان|معطل|تالف|مقفول|منتهي(?:\s+الصلاحية)?|${missingAttachmentPermission}|${attachmentPermissionPrompt})${recipientAccessScope}`;
 const sentAttachmentReference = String.raw`(?:اللي|الذي)\s+(?:بعثته|[اأإ]رسلته|رفعته)`;
 const attachmentReference = String.raw`(?:الرابط|الملف)(?:\s+${sentAttachmentReference})?\s*(?:[,،]\s*|\s+)`;

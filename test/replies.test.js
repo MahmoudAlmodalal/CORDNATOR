@@ -1540,3 +1540,37 @@ test('an explicit access-denied screen remains a follow-up for the same attachme
   assert.equal(candidates(db, 'a')[0].status, 'done');
   assert.equal(dueReminderCount(db, when), 0);
 });
+
+test('matched quotation pairs preserve an exact access screen without widening its meaning', t => {
+  const { db, incoming } = fixture(t);
+  const { reportsDeliveryAccessFailure } = require('../src/replies');
+  const sample = 'رفعت التقرير، بس الرابط بيظهر "الوصول مرفوض"';
+  for (const text of [
+    sample,
+    'الرابط بيظهر «الوصول مرفوض»',
+    'رفعت التقرير، الرابط بيطلع « طلب وصول »',
+    'الملف اللي بعثته يظهر “ما عندك صلاحية الوصول” لدى المستلمين',
+    'بعثت الفيديو الثاني لكن ملف الفيديو الثاني بيظهر “الوصول مرفوض”',
+  ]) {
+    assert.equal(classify(text), 'reply', text);
+    assert.equal(replyOutcome(text), 'followup', text);
+    assert.equal(reportsDeliveryAccessFailure(text), true, text);
+  }
+  for (const text of [
+    'رفعت التقرير، بس رابط الفيديو الثاني بيظهر «الوصول مرفوض»',
+    'رفعت التقرير، الرابط بيظهر «خطأ»',
+    'رفعت التقرير، الرابط بيظهر «طلب تسجيل الدخول»',
+    'رفعت التقرير، الرابط بيظهر «الوصول مرفوض"',
+    'رفعت التقرير، الرابط بيظهر "الوصول مرفوض',
+    'رفعت التقرير، الرابط بيظهر «الوصول مرفوض للملف القديم»',
+    'رفعت التقرير، راجعت العرض، والرابط بيظهر «الوصول مرفوض»',
+  ]) {
+    assert.equal(replyOutcome(text), 'done', text);
+    assert.equal(reportsDeliveryAccessFailure(text), false, text);
+  }
+  assert.equal(classify('الرابط بيظهر «خطأ»'), 'unknown');
+  assert.equal(prepareReply(db, incoming(2, sample)).outcome, 'followup');
+  assert.equal(candidates(db, 'a')[0].status, 'waiting');
+  assert.equal(confirmReply(db, 2, 1).outcome, 'followup');
+  assert.equal(candidates(db, 'a')[0].status, 'following');
+});

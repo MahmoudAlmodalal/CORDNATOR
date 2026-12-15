@@ -2128,9 +2128,10 @@ for (const [priorVersion, accessReport, draftReport] of [
   [12, 'رفعت الفيديو الثاني، بس رابط الفيديو الثاني ما بيفتح', 'رفعت الفيديو الثاني ورابط التقرير لا يعمل'],
   [13, 'رفعت التقرير، بس الرابط بيطلع طلب وصول', 'رفعت التقرير، بس الرابط بيظهر طلب إذن الوصول'],
   [14, 'رفعت التقرير، بس الرابط بيطلع الوصول مرفوض', 'رفعت التقرير، بس الرابط بيظهر الوصول مرفوض'],
+  [15, 'رفعت التقرير، بس الرابط بيظهر "الوصول مرفوض"', 'رفعت التقرير، الرابط بيطلع «طلب وصول»'],
 ]) test(`upgrading a v${priorVersion} tracker corrects only unconfirmed access proposals`, async t => {
   const { filename, request } = fixture(t, db => db.exec(`
-    DELETE FROM settings WHERE key='pending_reply_outcome_v15';
+    DELETE FROM settings WHERE key='pending_reply_outcome_v16';
     INSERT OR IGNORE INTO settings(key,value) VALUES('pending_reply_outcome_v${priorVersion}','1');
     INSERT INTO trainers(id,name) VALUES('a','أحمد');
     INSERT INTO tasks(id,trainer_id,title,status,due_at,last_reply_id)
@@ -2151,7 +2152,8 @@ for (const [priorVersion, accessReport, draftReport] of [
       (10,'sample-v1:10','الرابط بيطلب صلاحية','2026-01-15T09:00:00Z','a','unknown','pending',NULL,NULL,NULL,NULL,13),
       (11,'sample-v1:11','رفعت التقرير، بس رابط الفيديو الثاني ما بيفتح','2026-01-15T09:00:00Z','a','reply','pending','${priorVersion >= 13 ? 'done' : 'followup'}',1,NULL,NULL,14),
       (12,'sample-v1:12','الرابط بيطلع طلب وصول','2026-01-15T09:00:00Z','a','unknown','pending',NULL,NULL,NULL,NULL,15),
-      (13,'sample-v1:13','الرابط بيظهر الوصول مرفوض','2026-01-15T09:00:00Z','a','unknown','pending',NULL,NULL,NULL,NULL,16);
+      (13,'sample-v1:13','الرابط بيظهر الوصول مرفوض','2026-01-15T09:00:00Z','a','unknown','pending',NULL,NULL,NULL,NULL,16),
+      (14,'sample-v1:14','الرابط بيظهر «الوصول مرفوض»','2026-01-15T09:00:00Z','a','unknown','pending',NULL,NULL,NULL,NULL,17);
   `));
   const sent = [];
   const api = {
@@ -2186,8 +2188,9 @@ for (const [priorVersion, accessReport, draftReport] of [
       ['reply', 'pending', 'done', 1, null, 14],
       ['unknown', 'pending', null, null, null, 15],
       ['unknown', 'pending', null, null, null, 16],
+      ['unknown', 'pending', null, null, null, 17],
     ]);
-    assert.equal(db.prepare("SELECT value FROM settings WHERE key='pending_reply_outcome_v15'").get().value, '1');
+    assert.equal(db.prepare("SELECT value FROM settings WHERE key='pending_reply_outcome_v16'").get().value, '1');
     assert.equal(db.prepare("SELECT value FROM settings WHERE key='export_pending'").get(), undefined);
     assert.equal(db.prepare("SELECT status FROM tasks WHERE id=1").get().status, 'waiting');
   } finally { db.close(); }
