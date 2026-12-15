@@ -2462,6 +2462,32 @@ test('/sync for one month skips evaluation history for trainers already linked t
   assert.equal(db.prepare('SELECT COUNT(*) AS count FROM messages').get().count, 5003);
 });
 
+test('Sheets reconciliation reads each workbook progress setting once', async t => {
+  const db = openDb();
+  t.after(() => db.close());
+  const now = new Date('2027-01-02T09:00:00Z');
+  const directory = Array.from({ length: 24 }, (_, index) => ({
+    id: `t${index}`, name: `مدرب ${index}`,
+    google_sheets: { '2027-01': `fixture-january-${index}` },
+  }));
+  loadTrainers(db, directory);
+  const targets = sheetTargets(directory);
+  assert.equal(targets.length, 24);
+  const progressReads = [];
+  const traced = { prepare(sql) {
+    const statement = db.prepare(sql);
+    if (sql !== 'SELECT value FROM settings WHERE key=?') return statement;
+    return { get(key) {
+      if (key.startsWith('google_sheets:')) progressReads.push(key);
+      return statement.get(key);
+    } };
+  } };
+  const noProviderCall = () => assert.fail('An empty workbook must not contact Google Sheets');
+  await syncTrainerSheets(traced, targets, { read: noProviderCall, write: noProviderCall }, now, () => now.getTime());
+  assert.equal(progressReads.length, targets.length);
+  assert.deepEqual(progressReads, targets.map(({ spreadsheetId }) => `google_sheets:${spreadsheetId}`));
+});
+
 test('/sync reuses one targeted SQLite lookup for visible sheet statuses and delays', async t => {
   const db = openDb();
   t.after(() => db.close());

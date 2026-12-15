@@ -74,7 +74,9 @@ function safePlanDeadlines(value) {
   }
 }
 
-/** @returns {{lastSuccess?: string, pendingWrite?: boolean, unreadablePlanObservation?: boolean, issue?: {code: string}, protectedPlanDeadlines?: {count: number, cells: string[], afterConfirmedInsert?: boolean}, protectedScores?: Array<{week: number, cell: string, nonNumeric?: boolean}>}} */
+/** @typedef {{lastSuccess?: string, unreadablePlanObservation?: boolean, issue?: {code: string}, protectedPlanDeadlines?: {count: number, cells: string[], afterConfirmedInsert?: boolean}, protectedScores?: Array<{week: number, cell: string, nonNumeric?: boolean}>}} SavedSheetStatus */
+
+/** @returns {SavedSheetStatus & {pendingWrite?: boolean}} */
 function lookupSheetStatus(get, spreadsheetId, asOf) {
   const saved = readSheetStatus(get.get(statusKey(spreadsheetId))?.value, asOf);
   // A failed re-read can replace the last issue without confirming the write.
@@ -87,6 +89,7 @@ function sheetSyncStatus(db, spreadsheetId, asOf = Date.now()) {
   return lookupSheetStatus(db.prepare('SELECT value FROM settings WHERE key=?'), spreadsheetId, asOf);
 }
 
+/** @returns {SavedSheetStatus} */
 function readSheetStatus(value, asOf) {
   if (value === undefined) return {};
   const unreadable = { issue: { code: 'status_unreadable' } };
@@ -445,7 +448,7 @@ async function syncTrainerSheets(db, targets, api, now, clock = Date.now, { rech
     const clearFileThrottle = (reconciled = false) => {
       if (storedFileThrottle !== undefined && (fileThrottle || reconciled)) remove.run(fileKey, storedFileThrottle);
     };
-    const status = sheetSyncStatus(db, spreadsheetId, asOf);
+    const status = readSheetStatus(get.get(statusKey(spreadsheetId))?.value, asOf);
     const saveStatus = value => save.run(statusKey(spreadsheetId), JSON.stringify(value));
     let observedScores = status.protectedScores;
     let observedPlanDeadlines = status.protectedPlanDeadlines;
