@@ -2139,9 +2139,10 @@ for (const [priorVersion, accessReport, draftReport] of [
   [23, 'عدلت صلاحية رابط الفيديو الثاني وبعدين أعدت إرسال الفيديو الثاني بكرا', 'عدلت صلاحية ملف الفيديو الأول وبعدين أعدت إرسال الفيديو الأول بكرا'],
   [24, 'رفعت التقرير، بس الرابط غير متاح عند المستلمين', 'رفعت التقرير، الرابط غير متاح لدى المستلمين'],
   [25, 'رفعت التقرير، بس الرابط المستلمين ما عندهم صلاحية', 'رفعت التقرير، بس رابط الفيديو الثاني ما عند المستلمين صلاحية'],
+  [26, 'رفعت التقرير، بس الرابط بيظهر “You do not have permission”', 'رفعت التقرير، الرابط بيظهر “You don’t have permission”'],
 ]) test(`upgrading a v${priorVersion} tracker corrects only unconfirmed access proposals`, async t => {
   const { filename, request } = fixture(t, db => db.exec(`
-    DELETE FROM settings WHERE key='pending_reply_outcome_v26';
+    DELETE FROM settings WHERE key='pending_reply_outcome_v27';
     INSERT OR IGNORE INTO settings(key,value) VALUES('pending_reply_outcome_v${priorVersion}','1');
     INSERT INTO trainers(id,name) VALUES('a','أحمد');
     INSERT INTO tasks(id,trainer_id,title,status,due_at,last_reply_id)
@@ -2214,7 +2215,7 @@ for (const [priorVersion, accessReport, draftReport] of [
       ['unknown', 'pending', null, null, null, 22],
       ['reply', 'pending', 'done', 1, null, 23],
     ]);
-    assert.equal(db.prepare("SELECT value FROM settings WHERE key='pending_reply_outcome_v26'").get().value, '1');
+    assert.equal(db.prepare("SELECT value FROM settings WHERE key='pending_reply_outcome_v27'").get().value, '1');
     assert.equal(db.prepare("SELECT value FROM settings WHERE key='export_pending'").get(), undefined);
     assert.equal(db.prepare("SELECT status FROM tasks WHERE id=1").get().status, 'waiting');
   } finally { db.close(); }
