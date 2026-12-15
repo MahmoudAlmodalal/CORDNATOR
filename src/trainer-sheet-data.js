@@ -2,7 +2,7 @@
 
 const { sqlInstant, sqlDeadline } = require('./sql-timestamps');
 const { confirmedLink } = require('./replies');
-const { validCalendarMonth } = require('./dates');
+const { validCalendarMonth, calendarMidnight } = require('./dates');
 
 function messageInstant(alias = '') {
   const prefix = alias ? `${alias}.` : '';
@@ -136,10 +136,28 @@ const planInstant = task => task.due_at ? task.due_instant : task.requested_at;
 
 function unlinkedPlanMonths(db, trainerId, linked, onlyMonth) {
   const missing = new Map();
+  if (onlyMonth && linked.has(onlyMonth)) return missing;
+  const due = sqlDeadline('t.due_at'), requested = messageInstant('m');
+  if (validCalendarMonth(onlyMonth) && onlyMonth >= '1970-01') {
+    const firstDay = onlyMonth + '-01';
+    const next = new Date(firstDay + 'T00:00:00Z');
+    next.setUTCMonth(next.getUTCMonth() + 1);
+    const first = calendarMidnight(firstDay), afterLast = calendarMidnight(next.toISOString().slice(0, 10));
+    if (first !== null && afterLast !== null && first < afterLast) {
+      // An invalid saved deadline must not fall back to the request date.
+      const instant = `CASE WHEN t.due_at IS NULL OR t.due_at='' THEN ${requested} ELSE ${due} END`;
+      const { count } = db.prepare(`SELECT COUNT(*) AS count FROM (
+        SELECT ${instant} AS instant FROM tasks t ${planRequestJoin} WHERE t.trainer_id=?
+      ) WHERE instant >= ? AND instant < ?`).get(trainerId, first, afterLast);
+      if (count) missing.set(onlyMonth, count);
+      return missing;
+    }
+  }
+  // Retain exact local-date matching for unusual or unavailable boundaries.
   // A status check needs only timestamps from valid request links, not titles
   // or replies. Use the same Jerusalem month and fallback as the plan writer.
-  const tasks = db.prepare(`SELECT t.due_at, ${sqlDeadline('t.due_at')} AS due_instant,
-    ${messageInstant('m')} AS requested_at
+  const tasks = db.prepare(`SELECT t.due_at, ${due} AS due_instant,
+    ${requested} AS requested_at
     FROM tasks t ${planRequestJoin} WHERE t.trainer_id=?`).iterate(trainerId);
   for (const task of tasks) {
     const instant = planInstant(task);

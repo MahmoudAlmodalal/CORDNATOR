@@ -14,7 +14,7 @@ const { run } = require('../src/runtime');
 const { dueReminderCount } = require('../src/reminders');
 const { ProviderRequestError } = require('../src/provider-errors');
 const { sheetTargets, syncTrainerSheets, sheetSyncStatus } = require('../src/trainer-sheets');
-const { sheetRecordsByMonth } = require('../src/trainer-sheet-data');
+const { sheetRecordsByMonth, unlinkedPlanMonths } = require('../src/trainer-sheet-data');
 const { parseSyncRequest, sendSyncReport } = require('../src/sync-report');
 const { googleSheetsApi, oneDriveUpload, telegramApi } = require('../nodes/TrainerTracking.node');
 
@@ -2659,4 +2659,44 @@ test('later broken-link reports do not undo an earlier confirmed delivery in the
     assert.equal(plan[3], 'تم التسليم قبل الموعد');
     assert.equal(plan[4], `آخر رد مؤكّد: ${text}`);
   }
+});
+
+test('month-scoped missing plans return a single SQLite count at Jerusalem month boundaries', t => {
+  const db = openDb();
+  t.after(() => db.close());
+  loadTrainers(db, [{ id: 'a', name: 'أحمد' }, { id: 'b', name: 'بلال' }]);
+  const task = db.prepare("INSERT INTO tasks(id,trainer_id,title,due_at) VALUES (?,'a','تكليف تجريبي',?)");
+  const request = db.prepare(`INSERT INTO messages(id,message_key,received_at,original_at,original_text,type,review,trainer_id,task_id)
+    VALUES (?,?,?,?,'نص خاص تجريبي','request','recorded',?,?)`);
+  const put = (id, due, received, original = null, trainer = 'a') => {
+    task.run(id, due);
+    request.run(id, 'sample:' + id, received, original, trainer, id);
+  };
+  const january = '2025-12-31T22:00:00.000Z';
+  for (const [i, args] of [
+    ['2025-12-31T21:59:59.999Z', january],
+    [january, '2025-12-15T12:00:00Z'],
+    ['', january, '2025-12-31T21:59:59.999Z'],
+    [null, january, '2025-12-32T19:00:00Z'],
+    ['2026-01-31T22:00:00.000Z', january],
+    ['2026-01-31T23:59:59.999+02:00', january],
+    ['2026-02-30T00:00:00Z', january],
+    [null, january, null, 'b'],
+    ['2026-02-28T22:00:00.000Z', january],
+    [null, '2026-03-31T20:59:59.999Z'],
+    ['2026-03-31T21:00:00.000Z', january],
+  ].entries()) put(i + 1, ...args);
+  for (let id = 100; id < 5100; id++) put(id, '2028-05-03T12:00:00Z', january);
+
+  let counted = 0;
+  const countOnly = { prepare(sql) {
+    assert.match(sql, /COUNT\(\*\)/iu);
+    const statement = db.prepare(sql);
+    return { get(...params) { counted++; return statement.get(...params); } };
+  } };
+  assert.deepEqual([...unlinkedPlanMonths(countOnly, 'a', new Set(['2025-12']), '2026-01')], [['2026-01', 3]]);
+  assert.deepEqual([...unlinkedPlanMonths(countOnly, 'a', new Set(['2025-12']), '2026-03')], [['2026-03', 2]]);
+  assert.deepEqual([...unlinkedPlanMonths(countOnly, 'a', new Set(['2026-01']), '2026-01')], []);
+  assert.equal(counted, 2, 'a linked month needs no query');
+  assert.equal(db.prepare('SELECT count(*) AS n FROM tasks').get().n, 5011);
 });
