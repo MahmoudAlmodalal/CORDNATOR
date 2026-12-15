@@ -65,11 +65,10 @@ function normalizePermissionScreenPunctuation(words) {
 }
 const attachmentAccessIssue = String.raw`(?:${cannotOpenAttachment}|خربان|معطل|تالف|مقفول|منتهي(?:\s+الصلاحية)?|${missingAttachmentPermission}|${attachmentPermissionPrompt})${recipientAccessScope}`;
 const sentAttachmentReference = String.raw`(?:اللي|الذي)\s+(?:بعثته|[اأإ]رسلته|رفعته)`;
-const namedAttachmentObject = String.raw`(?:رابط|ملف)\s+${namedDeliverySubject}`;
 const ordinalVideo = String.raw`الفيديو\s+(?:ال[اأ]ول|الثاني)`;
-const numberedVideoAttachment = String.raw`(?:رابط|ملف)\s+${ordinalVideo}`;
+const namedAttachmentObject = String.raw`(?:رابط|ملف)\s+(?:${namedDeliverySubject}|${ordinalVideo})`;
 const attachmentReferenceTail = String.raw`(?:\s+${sentAttachmentReference})?\s*(?:[,،]\s*|\s+)`;
-const attachmentReference = String.raw`(?:الرابط|الملف|${namedAttachmentObject}|${numberedVideoAttachment})${attachmentReferenceTail}`;
+const attachmentReference = String.raw`(?:الرابط|الملف|${namedAttachmentObject})${attachmentReferenceTail}`;
 const standaloneAccessReport = new RegExp(String.raw`^${leadingConjunction}${attachmentReference}${attachmentAccessIssue}(?=$|[.!،,؛;؟?])`, 'u');
 const restoredAccess = String.raw`${attachmentReference}(?:(?:صار|[اأ]صبح)\s+(?:يفتح|بيفتح|شغال|متاح)|اشتغل|عاد\s+يعمل)`;
 const standaloneAccessRepair = new RegExp(String.raw`^${leadingConjunction}${restoredAccess}[.!؟?]*$`, 'u');
