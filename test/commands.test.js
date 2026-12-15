@@ -2023,3 +2023,42 @@ test('opening a legacy tracker refreshes only pending proposals for the review f
   await request('/pending مراجعة تسليم', api, 702);
   assert.match(inbox[2], /رسالة #3[^\n]+اقتراح: تسليم/u);
 });
+
+test('/pending does not repeat a malformed-report notice if its Telegram receipt is lost', async t => {
+  const { TelegramSendUnconfirmedError } = require('../src/provider-errors');
+  const { filename, request } = fixture(t, db => {
+    db.exec(`INSERT INTO trainers(id,name) VALUES ('a','أحمد');
+      INSERT INTO tasks(id,trainer_id,title,due_at) VALUES (1,'a','تكليف تجريبي','2026-01-15T11:00:00Z');
+      INSERT INTO settings(key,value) VALUES ('pending_report:7:50','{"private":"fixture-only'),
+        ('pending_report:7:51','{"pages":[],"next":3}');`);
+  });
+  const sent = [];
+  const api = { async send(text, replyTo) {
+    sent.push({ text, replyTo });
+    if (sent.length === 1) throw new TelegramSendUnconfirmedError('synthetic missing notice receipt');
+  }, async card() { assert.fail('a report request must not refresh cards'); },
+  async upload() { assert.fail('a report request must not export'); } };
+  const command = '/pending متأخر id a';
+  await assert.rejects(request(command, api, 50), /synthetic missing notice receipt/u);
+  // Each request reopens its SQLite tracker, so this checks persisted replay behavior.
+  await request(command, api, 50);
+  assert.equal(sent.length, 1);
+  assert.match(sent[0].text, /أرسل الأمر نفسه كرسالة جديدة/u);
+  assert.doesNotMatch(sent[0].text, /fixture-only|تكليف تجريبي/u);
+
+  await assert.rejects(request(command, {
+    async send() { throw new ProviderRequestError('Telegram sendMessage', 429); },
+  }, 51), /HTTP 429/u);
+  const db = openDb(filename);
+  try {
+    const get = db.prepare('SELECT value FROM settings WHERE key=?');
+    assert.deepEqual(JSON.parse(get.get('pending_report:7:50').value), { recoveryNotice: 'unconfirmed' });
+    assert.deepEqual(JSON.parse(get.get('pending_report:7:51').value), { recoveryNotice: 'retry' });
+  } finally { db.close(); }
+  await request(command, api, 51);
+  await request(command, api, 51);
+  await request(command, api, 52);
+  assert.deepEqual(sent.map(({ replyTo }) => replyTo), [50, 51, 52]);
+  assert.match(sent[1].text, /أرسل الأمر نفسه كرسالة جديدة/u);
+  assert.match(sent[2].text, /تكليف تجريبي[^\n]+#1/u);
+});

@@ -577,10 +577,18 @@ async function sendOpenTasks(db, now, message, request, send, clock = () => now.
       ? Object.keys(progress).length : -1;
     // A fresh command gets a new message ID and a live report; replaying this
     // ID cannot repeat a possibly delivered page or silently skip ahead.
-    if (fields === 0 || (fields === 3 && validUnconfirmedPageCount(progress))) return;
+    if (fields === 0 || (fields === 3 && validUnconfirmedPageCount(progress)) ||
+        (fields === 1 && progress.recoveryNotice === 'unconfirmed')) return;
     if (!validPageProgress(progress)) {
-      // Do not guess which old pages were sent or reuse a damaged snapshot.
-      await send('تعذّر استئناف هذا التقرير. أرسل الأمر نفسه كرسالة جديدة لعرض القائمة الحالية.');
+      // Retire the damaged snapshot before sending. Retrying a definite
+      // rejection needs only the cue, never the previous report bodies.
+      save({ recoveryNotice: 'unconfirmed' });
+      try {
+        await send('تعذّر استئناف هذا التقرير. أرسل الأمر نفسه كرسالة جديدة لعرض القائمة الحالية.');
+      } catch (error) {
+        if (!telegramDeliveryUncertain(error)) save({ recoveryNotice: 'retry' });
+        throw error;
+      }
       save(null);
       return;
     }
