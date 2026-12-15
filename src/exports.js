@@ -59,6 +59,7 @@ function issueForSnapshot(raw, pending, file) {
 function exportStatus(db, asOf = Date.now()) {
   const select = db.prepare('SELECT value FROM settings WHERE key=?');
   const pending = select.get('export_pending')?.value;
+  const pendingUnreadable = pending != null && !validExportGeneration(pending);
   const archiveGeneration = select.get(archiveCheckpoint)?.value;
   const confirmedHash = confirmedArchiveHash(select, archiveGeneration, pending);
   // Compare the exported cells locally, without rendering a workbook, advancing
@@ -70,11 +71,13 @@ function exportStatus(db, asOf = Date.now()) {
   const lastSuccess = confirmedAtMillis(savedSuccess, asOf);
   return {
     pending: pending != null,
+    pendingUnreadable,
     archiveUploaded,
     archiveMatchesEarlier,
     lastSuccess,
     lastSuccessUnreadable: savedSuccess != null && lastSuccess == null,
-    issue: issueForSnapshot(select.get(lastExportIssue)?.value, pending, archiveUploaded ? 'tracking' : 'archive'),
+    issue: pendingUnreadable ? null
+      : issueForSnapshot(select.get(lastExportIssue)?.value, pending, archiveUploaded ? 'tracking' : 'archive'),
     retryAt: until > asOf ? until : null,
     retryDelayUnreadable,
   };
@@ -85,6 +88,7 @@ async function exportPending(db, upload, clock = Date.now) {
   const select = db.prepare('SELECT value FROM settings WHERE key=?');
   const pending = select.get('export_pending');
   if (!pending) return;
+  if (!validExportGeneration(pending.value)) throw new Error('Unreadable saved OneDrive upload queue');
   const throttle = readThrottle(select.get(exportThrottle)?.value);
   // The limit applies to the provider, even if newer local data arrives.
   if (throttle?.until > clock()) return;

@@ -308,6 +308,50 @@ for (const reuse of [true, false]) {
   });
 }
 
+test('an invalid local OneDrive queue stops upload and stays distinct from a provider retry', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'trainer-export-invalid-queue-'));
+  const filename = join(dir, 'tracker.sqlite');
+  const db = openDb(filename);
+  t.after(() => { db.close(); rmSync(dir, { recursive: true, force: true }); });
+  const instant = Date.parse('2026-12-14T09:00:00Z');
+  const earlier = new Date(instant - 60_000).toISOString();
+  const set = db.prepare('INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)');
+  const get = key => db.prepare('SELECT value FROM settings WHERE key=?').get(key)?.value;
+  set.run('export_last_success', earlier);
+  const attempts = [], messages = [];
+  const options = { filename, now: new Date(instant), clock: () => instant, trainers: [],
+    config: { chatId: 7, coordinatorId: 7 },
+    api: { async upload(name) { attempts.push(name); }, async send(text) { messages.push(text); } } };
+  const report = message_id => run({ ...options, update: { message: {
+    message_id, text: '/sync', chat: { id: 7, type: 'private' }, from: { id: 7 },
+  } } });
+  for (const invalid of ['fixture private invalid generation', '01', '9223372036854775808']) {
+    set.run('export_pending', invalid);
+    await assert.rejects(run(options), /Unreadable saved OneDrive upload queue/u);
+    assert.equal(get('export_pending'), invalid);
+    assert.equal(get('export_last_success'), earlier);
+  }
+  assert.deepEqual(attempts, []);
+  assert.equal(get('export_last_issue'), undefined, 'no provider attempt was made');
+  await report(801);
+  assert.match(messages.at(-1), /تعذّر قراءة سجلّ انتظار الرفع في OneDrive؛ أُوقف الرفع التلقائي/u);
+  assert.match(messages.at(-1), /آخر رفع مؤكّد للملفّين: 2026-12-14 10:59/u);
+  assert.match(messages.at(-1), /الخدمات التي تعثّرت في هذا الفحص: OneDrive/u);
+  assert.doesNotMatch(messages.at(-1), /fixture private|922337|ملفّا الأرشيف والمتابعة بانتظار الرفع/u);
+
+  const delay = JSON.stringify({ until: instant + 60_000, attempts: 1 });
+  set.run('export_throttle', delay);
+  await report(802);
+  assert.match(messages.at(-1), /مهلة الرفع المحفوظة حتى نحو 2026-12-14 11:01/u);
+  assert.equal(get('export_throttle'), delay);
+  set.run('export_pending', '1');
+  await run(options);
+  assert.deepEqual(attempts, [], 'a valid queue still waits for the provider delay');
+  await run({ ...options, now: new Date(instant + 60_000), clock: () => instant + 60_000 });
+  assert.deepEqual(attempts, [archive, tracking]);
+  assert.equal(get('export_pending'), undefined);
+});
+
 test('OneDrive status fingerprints archive rows without collecting internal message fields', t => {
   const db = openDb();
   t.after(() => db.close());

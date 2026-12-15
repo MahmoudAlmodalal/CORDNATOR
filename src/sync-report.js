@@ -80,7 +80,7 @@ function describeIssue(issue) {
 }
 
 function oneDriveStatusText(db, asOf, configured) {
-  const { pending, archiveUploaded, archiveMatchesEarlier, lastSuccess, lastSuccessUnreadable, issue, retryAt,
+  const { pending, pendingUnreadable, archiveUploaded, archiveMatchesEarlier, lastSuccess, lastSuccessUnreadable, issue, retryAt,
     retryDelayUnreadable } = exportStatus(db, asOf);
   const lines = ['OneDrive (بتوقيت القدس)', lastSuccess != null
     ? `آخر رفع مؤكّد للملفّين: ${formatDeadline(lastSuccess)}`
@@ -89,7 +89,8 @@ function oneDriveStatusText(db, asOf, configured) {
     lines.push('الرفع إلى OneDrive غير مفعّل في نسخة Cloudflare. استخدم /export للحصول على ملفّي Excel.');
     return lines.join('\n');
   }
-  if (pending) {
+  if (pendingUnreadable) lines.push('تعذّر قراءة سجلّ انتظار الرفع في OneDrive؛ أُوقف الرفع التلقائي. راجع سجلّ التشغيل والنسخة الاحتياطية.');
+  else if (pending) {
     if (archiveMatchesEarlier) lines.push('الأرشيف المرفوع مطابق؛ ملف المتابعة بانتظار الرفع.');
     else if (archiveUploaded) lines.push('رُفع الأرشيف؛ ملف المتابعة بانتظار الرفع.');
     else lines.push('ملفّا الأرشيف والمتابعة بانتظار الرفع.');
@@ -106,7 +107,7 @@ function oneDriveStatusText(db, asOf, configured) {
     if (status === 503) detail = 'OneDrive غير متاح مؤقّتًا، وستُعاد المحاولة بعد المهلة';
     lines.push(`${file}: ${detail}${code}.`);
   }
-  if (retryAt) lines.push(`الرفع مؤجّل حتى نحو ${formatDeadline(Math.ceil(retryAt / 60_000) * 60_000)}.`);
+  if (retryAt) lines.push(`${pendingUnreadable ? 'مهلة الرفع المحفوظة حتى نحو' : 'الرفع مؤجّل حتى نحو'} ${formatDeadline(Math.ceil(retryAt / 60_000) * 60_000)}.`);
   if (retryDelayUnreadable) lines.push('تعذّر قراءة مهلة إعادة الرفع المحفوظة في OneDrive؛ لا يمكن تأكيد وقت الاستئناف. راجع سجلّ التشغيل إذا استمر تعذّر الرفع.');
   return lines.join('\n');
 }
