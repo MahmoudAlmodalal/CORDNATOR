@@ -285,11 +285,13 @@ function protectedScoreText(protectedScores) {
   return `؛ ${label} عند آخر فحص: ${cells}${more}`;
 }
 
-function protectedPlanText(observation) {
+function protectedPlanText(observation, pendingWrite) {
   if (!observation) return '';
   const { count, cells } = observation;
   const more = count > cells.length ? `، و${count - cells.length} أخرى` : '';
-  return `؛ مواعيد في الخطة لم تُحدَّث حفاظًا على تعديل يدوي عند آخر قراءة: ${count} (${cells.join('، ')}${more})`;
+  const when = observation.afterConfirmedInsert ? 'بعد إدراج الصفوف المؤكّد' : 'عند آخر قراءة';
+  const uncertain = pendingWrite ? '؛ المواقع من آخر فحص قبل الكتابة غير المؤكّدة' : '';
+  return `؛ مواعيد في الخطة لم تُحدَّث حفاظًا على تعديل يدوي ${when}: ${count} (${cells.join('، ')}${more})${uncertain}`;
 }
 
 function buildReport(db, trainers, { month, alias, localId }, asOf, { runtime = 'n8n', oneDriveConfigured = true, chatId }) {
@@ -375,7 +377,7 @@ function buildReport(db, trainers, { month, alias, localId }, asOf, { runtime = 
       ? `؛ مؤجّل حتى نحو ${formatDeadline(Math.ceil(fileRetryAt / 60_000) * 60_000)}` : '';
     const planNotice = state.unreadablePlanObservation
       ? '؛ تعذّر قراءة سجلّ المواعيد المحمية؛ تحقّق من مواعيد الخطة في بطاقات التكليف'
-      : protectedPlanText(state.protectedPlanDeadlines);
+      : protectedPlanText(state.protectedPlanDeadlines, state.pendingWrite);
     const line = `\n• ${name} · ${fileMonth}: ${pauseWarning}${issue}${pending}${result}${retry}${protectedScoreText(state.protectedScores)}${planNotice}`;
     if (text.length + line.length > 3980) {
       const hint = trainer ? ` أضف الشهر، مثل /sync 2026-01 id ${trainer.id}، لتضييق العرض.`

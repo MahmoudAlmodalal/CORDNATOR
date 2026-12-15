@@ -2877,3 +2877,77 @@ test('/sync distinguishes an unreadable plan observation from an otherwise succe
   assert.deepEqual(reads.slice(2), [affected, affected]);
   assert.deepEqual(writes.slice(2), [affected]);
 });
+
+for (const loseReceipt of [false, true]) test(`/sync positions track confirmed plan row insertions (lost receipt=${loseReceipt})`, async t => {
+  const db = openDb();
+  t.after(() => db.close());
+  const trainer = { id: 'a', name: 'مدرب تجريبي', google_sheets: { '2026-01': 'fake-shifted-plan' } };
+  loadTrainers(db, [trainer]);
+  const insert = (id, day, deadline) => {
+    db.prepare(`INSERT INTO messages(id,message_key,trainer_id,type,review,task_id,original_text,received_at)
+      VALUES (?,?,'a','request','recorded',?,'أرسل التقرير',?)`).run(id, `task:${id}`, id, `2026-01-${day}T08:00:00Z`);
+    db.prepare("INSERT INTO tasks(id,trainer_id,title,due_at) VALUES (?,'a','تقرير تجريبي',?)").run(id, deadline);
+  };
+  insert(1, '10', '2026-01-10T12:00:00Z');
+  const now = new Date('2026-01-02T09:00:00Z');
+  const { workbook } = fakeWorkbook(trainer.name, 1, 2026);
+  const rows = workbook.sheets[0].data[0].rowData;
+  for (const index of [5, 6, 7]) rows[index] = row({}, cell('صف يدوي'));
+  let lose = false;
+  const inserts = [];
+  const api = {
+    async read() { return structuredClone(workbook); },
+    async write(_id, requests) {
+      for (const request of requests) {
+        if (request.insertDimension) {
+          const { startIndex, endIndex, sheetId, dimension } = request.insertDimension.range;
+          assert.equal(sheetId, 0);
+          assert.equal(dimension, 'ROWS');
+          inserts.push(startIndex);
+          rows.splice(startIndex, 0, ...Array.from({ length: endIndex - startIndex }, () => row()));
+        } else if (request.copyPaste) assert.equal(request.copyPaste.pasteType, 'PASTE_FORMAT');
+        else applyCellChanges(workbook, [request]);
+      }
+      if (lose) {
+        lose = false;
+        throw new Error('synthetic response lost after applying writes');
+      }
+    },
+  };
+  const sync = () => syncTrainerSheets(db, sheetTargets([trainer]), api, now, () => now.getTime());
+  await sync();
+  assert.equal(rows[11].values[2].userEnteredValue.stringValue, '2026-01-10 14:00');
+  rows[11].values[2].userEnteredValue = { stringValue: 'تعديل يدوي خاص تجريبي' };
+  const protectedCell = structuredClone(rows[11].values[2]);
+  db.exec("UPDATE tasks SET due_at='2026-01-10T13:00:00Z' WHERE id=1");
+  insert(2, '03', '2026-01-03T15:00:00Z');
+  lose = loseReceipt;
+  if (loseReceipt) await assert.rejects(sync(), /synthetic response lost/u);
+  else await sync();
+  assert.deepEqual(inserts, [7]);
+  assert.deepEqual(rows[12].values[2], protectedCell);
+
+  const read = () => sheetSyncStatus(db, 'fake-shifted-plan', now.getTime());
+  let id = 100;
+  const report = async () => {
+    const message = { message_id: ++id, text: '/sync 2026-01 id a', chat: { id: 7, type: 'private' } };
+    let text;
+    await sendSyncReport(db, [trainer], message, parseSyncRequest(message), async reply => { text = reply; }, () => now.getTime());
+    return text;
+  };
+  if (loseReceipt) {
+    assert.equal(read().pendingWrite, true);
+    assert.deepEqual(read().protectedPlanDeadlines, { count: 1, cells: ['C12'] });
+    const pending = await report();
+    assert.match(pending, /C12[^\n]+المواقع من آخر فحص قبل الكتابة غير المؤكّدة/u);
+    assert.doesNotMatch(pending, /C13/u);
+    await sync();
+    assert.deepEqual(inserts, [7], 'a fresh read confirms the row without another insertion');
+  }
+  assert.deepEqual(read().protectedPlanDeadlines, {
+    count: 1, cells: ['C13'], ...(!loseReceipt ? { afterConfirmedInsert: true } : {}),
+  });
+  const verified = await report();
+  assert.match(verified, /C13/u);
+  assert.doesNotMatch(verified, /C12|خاص تجريبي|المواقع من آخر فحص/u);
+});

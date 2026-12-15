@@ -69,10 +69,12 @@ function safePlanDeadlines(value) {
   if (!Number.isSafeInteger(value?.count) || value.count < 1 || value.count > 9_999_999 || !Array.isArray(value.cells)) return;
   const { count, cells } = value;
   if (cells.length === Math.min(count, 3) && new Set(cells).size === cells.length &&
-      cells.every(cell => typeof cell === 'string' && /^C[1-9]\d{0,6}$/u.test(cell))) return { count, cells };
+      cells.every(cell => typeof cell === 'string' && /^C[1-9]\d{0,6}$/u.test(cell))) {
+    return { count, cells, ...(value.afterConfirmedInsert === true ? { afterConfirmedInsert: true } : {}) };
+  }
 }
 
-/** @returns {{lastSuccess?: string, pendingWrite?: boolean, unreadablePlanObservation?: boolean, issue?: {code: string}, protectedPlanDeadlines?: {count: number, cells: string[]}, protectedScores?: Array<{week: number, cell: string, nonNumeric?: boolean}>}} */
+/** @returns {{lastSuccess?: string, pendingWrite?: boolean, unreadablePlanObservation?: boolean, issue?: {code: string}, protectedPlanDeadlines?: {count: number, cells: string[], afterConfirmedInsert?: boolean}, protectedScores?: Array<{week: number, cell: string, nonNumeric?: boolean}>}} */
 function sheetSyncStatus(db, spreadsheetId, asOf = Date.now()) {
   const get = db.prepare('SELECT value FROM settings WHERE key=?');
   const saved = readSheetStatus(get.get(statusKey(spreadsheetId))?.value, asOf);
@@ -324,6 +326,22 @@ function uniqueTab(sheets, title, week = null) {
   return matches[0];
 }
 
+function movePlanObservationAfterInsert(observation, requests, planSheetId) {
+  if (!observation) return observation;
+  const rows = observation.cells.map(cell => Number(cell.slice(1)) - 1);
+  for (const { insertDimension } of requests) {
+    const range = insertDimension?.range;
+    if (!range || range.sheetId !== planSheetId || range.dimension !== 'ROWS') continue;
+    const { startIndex, endIndex } = range;
+    for (let i = 0; i < rows.length; i++) {
+      if (rows[i] >= startIndex) rows[i] += endIndex - startIndex;
+    }
+  }
+  const cells = rows.map(row => `C${row + 1}`);
+  return cells.some((cell, index) => cell !== observation.cells[index])
+    ? safePlanDeadlines({ count: observation.count, cells, afterConfirmedInsert: true }) : observation;
+}
+
 function workbookChanges(workbook, trainer, month, records) {
   const [year, monthNumber] = month.split('-');
   const requests = [];
@@ -350,7 +368,7 @@ function workbookChanges(workbook, trainer, month, records) {
     }
     writeEvaluations(requests, protectedScores, sheet, week, records);
   }
-  return { requests, protectedScores, protectedPlanDeadlines };
+  return { requests, protectedScores, protectedPlanDeadlines, planSheetId: plan.properties.sheetId };
 }
 
 function sheetTargets(trainers) {
@@ -448,7 +466,7 @@ async function syncTrainerSheets(db, targets, api, now, clock = Date.now, { rech
       operation = 'read';
       const workbook = await api.read(spreadsheetId);
       operation = undefined;
-      const { requests, protectedScores, protectedPlanDeadlines } = workbookChanges(workbook, trainer, month, records);
+      const { requests, protectedScores, protectedPlanDeadlines, planSheetId } = workbookChanges(workbook, trainer, month, records);
       // A successful read establishes which manual scores were kept, even
       // if a later write to other cells fails. A failed read proves nothing.
       observedScores = protectedScores.length ? protectedScores : undefined;
@@ -461,6 +479,8 @@ async function syncTrainerSheets(db, targets, api, now, clock = Date.now, { rech
         operation = 'write';
         await api.write(spreadsheetId, requests);
         operation = undefined;
+        // A lost reply leaves the last-read coordinates intact until re-read.
+        observedPlanDeadlines = movePlanObservationAfterInsert(observedPlanDeadlines, requests, planSheetId);
       }
       transaction(db, () => {
         save.run(key, fingerprint);
