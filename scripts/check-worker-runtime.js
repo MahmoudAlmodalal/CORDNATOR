@@ -65,6 +65,7 @@ async function check(bundle, tooling) {
   let stateDir = dataDir;
   let reminderOutcome = null;
   let recoveryNoticeOutcome = null;
+  const reportPageOutcomes = new Map();
   let trackingFailure = null;
   let rejectNextCard = false;
   let rejectNextAnswer = false;
@@ -134,6 +135,12 @@ async function check(bundle, tooling) {
             return Response.json({ ok: false, error_code: 503 }, { status: 503 });
           }
           sends.push(message);
+          if (reportPageOutcomes.has(message.text)) {
+            const outcome = reportPageOutcomes.get(message.text);
+            reportPageOutcomes.delete(message.text);
+            if (outcome === 'rejected') return Response.json({ ok: false, error_code: 429 }, { status: 429 });
+            if (outcome === 'missing-receipt') return Response.json({ ok: true, result: { chat: { id: 7 } } });
+          }
           if (/^تعذّر استئناف هذا التقرير/u.test(message.text)) {
             const outcome = recoveryNoticeOutcome;
             recoveryNoticeOutcome = null;
@@ -653,6 +660,44 @@ async function check(bundle, tooling) {
       assert.equal(get.get('pending_report:7:1103').value, '{}');
     } finally { recovered.close(); }
     console.log('Local workerd did not replay an uncertain report recovery notice after restart and retried a definite rejection.');
+
+    const legacyPages = ['Synthetic accepted legacy page', 'Synthetic rejected legacy page', 'Synthetic last legacy page'];
+    const legacyKey = 'pending_report:7:1105';
+    const legacy = new DatabaseSync(recoveryStore);
+    try {
+      legacy.prepare('INSERT INTO settings(key,value) VALUES (?,?)')
+        .run(legacyKey, JSON.stringify({ pages: legacyPages, next: 1 }));
+    } finally { legacy.close(); }
+    const readLegacyProgress = () => {
+      const disk = new DatabaseSync(recoveryStore, { readOnly: true });
+      try { return JSON.parse(disk.prepare('SELECT value FROM settings WHERE key=?').get(legacyKey).value); }
+      finally { disk.close(); }
+    };
+    runtime = boot();
+    const legacyCommand = { message_id: 1105, text: '/pending' };
+    const beforeLegacy = sends.length;
+    reportPageOutcomes.set(legacyPages[1], 'rejected');
+    await webhook(legacyCommand, null);
+    assert.deepEqual(sends.slice(beforeLegacy).map(message => message.text), [legacyPages[1]]);
+    await runtime.dispose();
+    runtime = undefined;
+    assert.deepEqual(readLegacyProgress(), { pages: legacyPages.slice(1), next: 0, confirmedPrefix: 1 });
+
+    runtime = boot();
+    reportPageOutcomes.set(legacyPages[2], 'missing-receipt');
+    await webhook(legacyCommand, null);
+    assert.deepEqual(sends.slice(beforeLegacy).map(message => message.text), [legacyPages[1], ...legacyPages.slice(1)]);
+    await runtime.dispose();
+    runtime = undefined;
+    assert.deepEqual(readLegacyProgress(), { unconfirmed: true, confirmed: 2, total: 3 });
+
+    runtime = boot();
+    await webhook(legacyCommand);
+    assert.equal(sends.length, beforeLegacy + 3);
+    await webhook({ message_id: 1106, text: '/pending' });
+    assert.match(sends.at(-1).text, /تقرير الاستعادة التجريبي[^\n]+#1101/u);
+    assert.deepEqual([edits.length, reminderAttempts.length, downloads.length], beforeRecovery);
+    console.log('Local workerd resumed a legacy private report from its unsent suffix and retained absolute receipt counts.');
   } finally {
     try { await runtime?.dispose(); } finally { rmSync(dataDir, { recursive: true, force: true }); }
   }
