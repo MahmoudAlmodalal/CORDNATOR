@@ -194,12 +194,14 @@ function checkExportProgress(db) {
   const pending = setting.get('export_pending')?.value;
   const archive = setting.get('export_archive_uploaded')?.value;
   const snapshot = setting.get('export_archive_snapshot')?.value;
+  if (pending != null && !validExportGeneration(pending)) {
+    throw new BackupCheckError('The saved OneDrive upload queue could not be read. Check another verified backup before resuming uploads.');
+  }
   // A newer pending snapshot can leave an older archive receipt behind.
   // Without a pending snapshot, an orphan receipt could be mistaken for the
   // next export's receipt when its generation starts at 1 again.
-  if ((pending != null && !validExportGeneration(pending))
-      || (archive != null && (!validExportGeneration(archive) || pending == null || BigInt(archive) > BigInt(pending)))) {
-    throw new BackupCheckError('OneDrive upload progress is inconsistent; the saved archive receipt may not match a pending export.');
+  if (archive != null && (!validExportGeneration(archive) || pending == null || BigInt(archive) > BigInt(pending))) {
+    throw new BackupCheckError('The saved OneDrive archive receipt does not match the pending upload. Do not use it to skip uploading the archive.');
   }
   // The fingerprint describes what reached OneDrive, not necessarily the
   // current cells in the backup. Check the receipt, not the current workbook.

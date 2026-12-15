@@ -730,7 +730,7 @@ test('backup validation detects unreadable daily summaries and preserves a resum
   assert.deepEqual(readFileSync(filename), original);
 });
 
-test('backup validation rejects orphaned or impossible OneDrive archive checkpoints', t => {
+test('backup validation distinguishes invalid OneDrive queues from inconsistent archive receipts', t => {
   const dir = mkdtempSync(join(tmpdir(), 'trainer-backup-export-test-'));
   t.after(() => rmSync(dir, { recursive: true }));
   const filename = join(dir, 'private-export.sqlite');
@@ -751,11 +751,18 @@ test('backup validation rejects orphaned or impossible OneDrive archive checkpoi
     assert.doesNotMatch(result.stdout + result.stderr, /private-export|fictional pending|fictional archive|private snapshot|a{64}/u);
     return result;
   };
-  for (const [pending, archive] of [[null, '1'], ['2', '3'], ['fictional pending', null],
-    ['3', 'fictional archive'], ['0', null], ['9999999999999999999', null]]) {
+  for (const [pending, archive] of [['fictional pending', null], ['0', null],
+    ['9999999999999999999', null], ['fictional pending', 'fictional archive']]) {
     const result = check(pending, archive);
     assert.equal(result.status, 1, JSON.stringify([pending, archive]));
-    assert.match(result.stderr, /OneDrive upload progress is inconsistent/u);
+    assert.match(result.stderr, /The saved OneDrive upload queue could not be read/u);
+    assert.doesNotMatch(result.stderr, /saved OneDrive archive receipt/u);
+  }
+  for (const [pending, archive] of [[null, '1'], ['2', '3'], ['3', 'fictional archive']]) {
+    const result = check(pending, archive);
+    assert.equal(result.status, 1, JSON.stringify([pending, archive]));
+    assert.match(result.stderr, /The saved OneDrive archive receipt does not match the pending upload/u);
+    assert.doesNotMatch(result.stderr, /upload queue could not be read/u);
   }
   for (const [pending, archive] of [[null, null], ['3', null], ['3', '3'], ['4', '3']]) {
     const result = check(pending, archive);
