@@ -452,6 +452,53 @@ async function check(bundle, tooling) {
     assert.equal(reminderAttempts.length, beforeOutage[1]);
     assert.deepEqual(downloads.slice(beforeOutage[0]), [archive, tracking]);
     console.log('Local workerd preserved the dated Telegram outage delay and sent no reminders or Excel files during it.');
+
+    stateDir = mkdtempSync(join(dataDir, 'access-card-probe-'));
+    await restart();
+    const accessRequest = { ...datedRequest, message_id: 801,
+      text: 'يرجى إرسال تقرير الرابط التجريبي بتاريخ 2020-01-15 الساعة ١٧:٣٠' };
+    const forwardReply = (message_id, text, offset) => webhook({ ...accessRequest, message_id, text,
+      date: accessRequest.date + offset,
+      forward_origin: { ...accessRequest.forward_origin, date: accessRequest.date + offset } });
+    const confirmationButton = card => {
+      const button = card.reply_markup.inline_keyboard.flat().find(b => b.text === 'تأكيد الربط');
+      assert.ok(button, 'expected a pending reply with a confirmation button');
+      return button.callback_data;
+    };
+    await webhook(accessRequest);
+    await forwardReply(802, 'رفعت تقرير الرابط التجريبي', 60);
+    await press(100 + sends.length, confirmationButton(sends.at(-1)));
+    await forwardReply(803, 'الرابط اللي بعثته خربان', 120);
+    const accessCardId = 100 + sends.length;
+    const preview = /إذا أكّدت الربط، لن يُفتح التكليف من جديد ولن يُشغّل تذكيره/u;
+    const confirmed = /هذا البلاغ لا يعيد فتح التكليف ولا يشغّل التذكير/u;
+    assert.match(sends.at(-1).text, preview);
+    assert.doesNotMatch(sends.at(-1).text, confirmed);
+    await restart();
+    await webhook({ message_id: 804, text: '/review 803' });
+    assert.equal(edits.at(-1).message_id, accessCardId);
+    assert.match(edits.at(-1).text, preview);
+    const beforeConfirmation = edits.length;
+    await press(accessCardId, confirmationButton(edits.at(-1)));
+    const confirmedCard = edits.slice(beforeConfirmation).findLast(edit => edit.message_id === accessCardId);
+    assert.ok(confirmedCard, 'confirmation edits the access card');
+    assert.match(confirmedCard.text, confirmed);
+    assert.match(confirmedCard.text, /أبلغ بالإنجاز/u);
+    assert.doesNotMatch(confirmedCard.text, preview);
+    const accessMenu = confirmedCard.reply_markup.inline_keyboard.flat().find(b => b.text === 'اختيار تكليف آخر');
+    assert.ok(accessMenu);
+    await restart();
+    const beforeReopen = edits.length;
+    await press(accessCardId, accessMenu.callback_data);
+    const reopened = edits.slice(beforeReopen).findLast(edit => edit.message_id === accessCardId);
+    assert.ok(reopened, 'the saved card menu remains available after restart');
+    assert.match(reopened.text, confirmed);
+    await webhook({ message_id: 806, text: '/pending' });
+    assert.match(sends.at(-1).text, /لا توجد تكليفات مفتوحة/u);
+    const afterAccessRestart = [reminderAttempts.length, downloads.length];
+    await tick(200);
+    assert.deepEqual([reminderAttempts.length, downloads.length], afterAccessRestart);
+    console.log('Local workerd retained the access-card preview and confirmed hint after restart without reopening the task.');
   } finally {
     try { await runtime?.dispose(); } finally { rmSync(dataDir, { recursive: true, force: true }); }
   }
