@@ -14,7 +14,7 @@ const { parseTrainerScope, trainersMatchingAlias } = require('./trainers');
 const { awaitingIntake } = require('./archive');
 const { awaitingReview } = require('./replies');
 const { awaitingCorrection } = require('./corrections');
-const { kpiEntry, kpiLabels, unlinkedPlanMonths } = require('./trainer-sheet-data');
+const { explicitKpiMonth, kpiLabels, unlinkedPlanMonths } = require('./trainer-sheet-data');
 
 function parseSyncRequest(message) {
   if (!Number.isSafeInteger(message?.message_id) || message.forward_origin || typeof message.text !== 'string') return null;
@@ -266,7 +266,7 @@ function* unlinkedKpiGroups(db, trainers, targets, month) {
       WHERE trainer_id=? AND type='note' AND review='recorded'`);
     const missing = new Map();
     for (const { original_text: text } of notes.iterate(trainer.id)) {
-      const period = kpiEntry(text)?.month;
+      const period = explicitKpiMonth(text);
       if (!period || (month && month !== period) || linked.has(`${trainer.id}:${period}`)) continue;
       missing.set(period, (missing.get(period) ?? 0) + 1);
     }

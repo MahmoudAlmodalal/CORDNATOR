@@ -49,9 +49,12 @@ const fullCriteria = [
 ];
 fullCriteria.forEach((label, index) => criterionNames.set(sheetText(label), index));
 
-function inspectKpi(text) {
-  const pieces = String(text ?? '').trim().split(/\r?\n/u);
-  const firstLine = pieces.shift();
+function readKpi(text, monthOnly = false) {
+  const input = String(text ?? '').trim();
+  const newline = monthOnly ? input.indexOf('\n') : -1;
+  const pieces = monthOnly ? null : input.split(/\r?\n/u);
+  const firstLine = monthOnly ? (newline < 0 ? input : input.slice(0, input[newline - 1] === '\r' ? newline - 1 : newline))
+    : pieces.shift();
   const title = sheetText(firstLine);
   const score = title.match(/^(?:تقييم|KPI)\s+(.+?)\s*[:=]?\s*([-−]?\d{1,9}(?:[.,٫]\d+)?)\s*[%٪]$/iu);
   // Normalize the label and criterion, but keep the original comment body.
@@ -65,6 +68,7 @@ function inspectKpi(text) {
   // An explicit period must be unambiguous; never fall back to the message date.
   if (explicit && (!selected || !validCalendarMonth(selected[3]) ||
       monthWord.test(selected[1]) || weekPattern.test(selected[1]))) return { invalidKpiPeriod: true };
+  if (monthOnly && !selected) return null;
   const name = selected?.[1] ?? normalized.replace(weekPattern, '').trim().replace(/\s*[:=]$/u, '');
   const criterion = criterionNames.get(name);
   if (criterion == null) return null;
@@ -73,14 +77,20 @@ function inspectKpi(text) {
   if (score) {
     const value = Number(score[2].replace(/[,٫]/u, '.').replace('−', '-'));
     if (value < 0 || value > 100) return { invalidKpiScore: true };
+    if (monthOnly) return { entry };
     const notes = pieces.join('\n').trim();
     return { entry: { ...entry, score: value / 100, ...(notes ? { notes } : {}) } };
   }
+  // The status report counts only valid comments; do not rebuild their text.
+  if (monthOnly) return /\S/u.test(parts[2]) || (newline >= 0 && /\S/u.test(input.slice(newline + 1)))
+    ? { entry } : null;
   const body = [parts[2], ...pieces].join('\n').trim();
   return body ? { entry: { ...entry, [comment[1] === 'خطة' ? 'plan' : 'notes']: body } } : null;
 }
 
+const inspectKpi = text => readKpi(text);
 const kpiEntry = text => inspectKpi(text)?.entry ?? null;
+const explicitKpiMonth = text => readKpi(text, true)?.entry?.month;
 
 function kpiRow(label) {
   const text = sheetText(label);
@@ -245,5 +255,5 @@ function sheetRecordsByMonth(db, trainerId, months, now) {
   return byMonth;
 }
 
-module.exports = { RecordDateError, RecordLinkError, kpiEntry, inspectKpi, kpiLabels, kpiRow, sheetRecordsByMonth,
+module.exports = { RecordDateError, RecordLinkError, kpiEntry, inspectKpi, explicitKpiMonth, kpiLabels, kpiRow, sheetRecordsByMonth,
   sheetText, sheetWeek, unlinkedPlanMonths };

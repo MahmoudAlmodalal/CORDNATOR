@@ -14,9 +14,33 @@ const { run } = require('../src/runtime');
 const { dueReminderCount } = require('../src/reminders');
 const { ProviderRequestError } = require('../src/provider-errors');
 const { sheetTargets, syncTrainerSheets, sheetSyncStatus } = require('../src/trainer-sheets');
-const { sheetRecordsByMonth, unlinkedPlanMonths } = require('../src/trainer-sheet-data');
+const { explicitKpiMonth, kpiEntry, sheetRecordsByMonth, unlinkedPlanMonths } = require('../src/trainer-sheet-data');
 const { parseSyncRequest, sendSyncReport } = require('../src/sync-report');
 const { googleSheetsApi, oneDriveUpload, telegramApi } = require('../nodes/TrainerTracking.node');
+
+test('explicit KPI month inspection preserves eligibility without assembling note bodies', () => {
+  const period = 'جودة الشرح للأسبوع ٤ شهر ٢٠٢٦-١٢';
+  const note = 'سطر تجريبي بلا بيانات شخصية.\r\n'.repeat(80);
+  const cases = [
+    [`  تقييم ${period}: ٨٠٪\r\n${note}`, '2026-12'],
+    ['KPI جَوْدَة الشرح للأسبوع ۴ شهر ２０２６-１２: １００%', '2026-12'],
+    [`\nملاحظة ${period}：\r\n${note}`, '2026-12'],
+    [`خطة ${period}: مراجعة\nتفصيل تجريبي`, '2026-12'],
+    [`ملاحظة ${period}:   \r\n\t `, undefined],
+    [`تقييم ${period}: ١٠١٪`, undefined],
+    [`تقييم ${period}: -١٪`, undefined],
+    ['تقييم جودة الشرح للأسبوع ٤: ٨٠٪', undefined],
+    ['تقييم جودة الشرح للأسبوع ٤ شهر ٢٠٢٦-١٣: ٨٠٪', undefined],
+    ['تقييم جودة الشرح العام للأسبوع ٤ شهر ٢٠٢٦-١٢: ٨٠٪', undefined],
+    ['تقييم جودة الشرح للأسبوع ٤ شهر ٢٠٢٦-١٢ شهر ٢٠٢٧-٠١: ٨٠٪', undefined],
+    [`نص عادي\nتقييم ${period}: ٨٠٪`, undefined],
+  ];
+  for (const [text, expected] of cases) {
+    assert.equal(kpiEntry(text)?.month, expected, text.split('\n')[0]);
+    assert.equal(explicitKpiMonth(text), expected, text.split('\n')[0]);
+  }
+  assert.equal(kpiEntry(`ملاحظة ${period}: أول\r\nثانٍ`).notes, 'أول\nثانٍ');
+});
 
 const criteria = [
   'الالتزام بالخطة ومواعيد تسليم المحاضرات', 'التعديل على ملاحظات الفيديو', 'جودة الشرح',
