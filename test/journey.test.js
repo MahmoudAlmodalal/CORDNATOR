@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const { openDb, loadTrainers } = require('../src/db');
 const { handleUpdate, deliverCard } = require('../src/bot');
 const { dueReminderCount, sendReminders } = require('../src/reminders');
-const { sendOpenTasks } = require('../src/summary');
+const { parsePendingRequest, sendOpenTasks } = require('../src/summary');
 const { sheetRecordsByMonth } = require('../src/trainer-sheet-data');
 
 function fixture(t, now) {
@@ -1371,4 +1371,43 @@ test('a corrected delivery cancels the due reminder only after the coordinator c
   assert.equal(dueReminderCount(db, checkTime), 0);
   await sendReminders(db, checkTime, async () => assert.fail('must not remind for a confirmed delivery'));
   assert.equal(db.prepare('SELECT original_text FROM messages WHERE id=3').get().original_text, corrected);
+});
+
+test('pending lists keep a permission repair open until the corrected resend is confirmed', async t => {
+  const now = new Date('2026-12-15T14:01:00Z');
+  const { db, chat, forward, press } = fixture(t, now);
+  await forward(1, 'ارفع تقرير الحضور يوم ٢٠٢٦-١٢-١٥ الساعة ١٦', 42);
+  await forward(2, 'أرسل ملخص الورشة', 43);
+  const access = 'عدّلت صلاحية الرابط اللي بعثته';
+  const delivery = 'عدّلت صلاحية الرابط، وأعدت إرسال تقرير الحضور';
+  let message_id = 100;
+  const list = async text => {
+    const message = { chat, message_id: ++message_id, text };
+    const pages = [];
+    await sendOpenTasks(db, now, message, parsePendingRequest(message), async page => { pages.push(page); });
+    return pages.join('\n');
+  };
+  await forward(3, access, 42);
+  await press(1002, 'تأكيد الربط');
+  const following = await list('/pending');
+  assert.match(following, /تقرير الحضور[^\n]+قيد المتابعة/u);
+  assert.match(following, /ملخص الورشة/u);
+  assert.doesNotMatch(following, /ردّ مقترح بانتظار التأكيد|عدّلت صلاحية/u);
+
+  await forward(4, delivery, 42);
+  const pending = await list('/pending رد مقترح');
+  assert.match(pending, /تقرير الحضور[^\n]+ردّ مقترح بانتظار التأكيد/u);
+  assert.doesNotMatch(pending, /ملخص الورشة|عدّلت صلاحية|أعدت إرسال/u);
+  const review = await list('/pending مراجعة');
+  assert.match(review, /رسالة #4/u);
+  assert.doesNotMatch(review, /عدّلت صلاحية|أعدت إرسال/u);
+  assert.equal(dueReminderCount(db, now), 1);
+
+  await press(1003, 'تأكيد الربط');
+  const closed = await list('/pending');
+  assert.doesNotMatch(closed, /تقرير الحضور/u);
+  assert.match(closed, /ملخص الورشة/u);
+  assert.match(await list('/pending رد مقترح'), /لا توجد تكليفات مفتوحة لها ردّ مقترح/u);
+  assert.match(await list('/pending مراجعة'), /لا توجد ردود بانتظار تأكيد الربط/u);
+  assert.equal(dueReminderCount(db, now), 0);
 });
