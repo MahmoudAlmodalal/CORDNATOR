@@ -832,3 +832,27 @@ test('explicit passive delivery plans can be linked without closing or reschedul
   assert.equal(replyOutcome('الملف انرفع أمس'), 'done');
   assert.equal(replyOutcome('انبعت التقرير، والعرض رح ينبعت بكرا'), 'done');
 });
+
+test('a leading expression of hope does not confirm delivery', t => {
+  const { db, incoming } = fixture(t);
+  for (const [i, text] of [
+    'إن شاء الله رفعت التقرير', 'انشالله بعثته', 'يا رب رفعت التقرير',
+    'إن شاء الله تم رفع التقرير', 'أتمنى إني رفعت النسخة الصح', 'اتمنى التقرير انبعت',
+    'وإن شاء الله، أعدت إرسال التقرير', 'إن شاء الله رح أرفع التقرير',
+  ].entries()) {
+    assert.equal(classify(text), 'reply', text);
+    assert.equal(replyOutcome(text), 'followup', text);
+    const id = i + 2;
+    prepareReply(db, incoming(id, text));
+    confirmReply(db, id, 1);
+    assert.equal(candidates(db, 'a')[0].status, 'following', text);
+  }
+  for (const text of ['إن شاء الله بالتوفيق', 'يا رب خير', 'أتمنى لكم يومًا طيبًا']) {
+    assert.equal(classify(text), 'unknown', text);
+  }
+  const confirmed = 'رفعت التقرير إن شاء الله يعجبكم';
+  assert.equal(replyOutcome(confirmed), 'done');
+  prepareReply(db, incoming(10, confirmed));
+  confirmReply(db, 10, 1);
+  assert.equal(candidates(db, 'a')[0].status, 'done');
+});
