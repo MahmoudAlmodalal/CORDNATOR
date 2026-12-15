@@ -39,7 +39,8 @@ const leadingConjunction = String.raw`(?:[وف]\s*)?`;
 // still affirms the first delivery; «وما رفعت التقرير» does not.
 const negativeDeliveryLead = new RegExp(String.raw`^(?:(?:تمام|حاضر)(?:\s*[،,:]\s*|\s+))?${leadingConjunction}(?:(?:ما|لا)\s+(?:${deliveredVerb}|${resendPhrase}|${passiveDeliveryVerb})|(?:لم|لن)\s+(?:[اأإآ](?:رسل|بع[تث]|رفع|سلم|نجز)${deliveryObject}|[اأإ](?:عد|عيد)\s+${repeatDelivery}))(?=$|[^\p{L}\p{M}\p{N}_])`, 'u');
 const startsWithNegatedDelivery = normalized => negativeDeliveryLead.test(normalized);
-const attachmentAccessIssue = String.raw`(?:خربان|معطل|تالف|مقفول|منتهي(?:\s+الصلاحية)?|(?:بده|يحتاج|يتطلب)\s+(?:صلاحية(?:\s+(?:دخول|وصول))?|[اإ]ذن\s+الوصول))`;
+const cannotOpenAttachment = String.raw`(?:(?:ما|لا)\s+(?:ب?يفتحش?|ب?يشتغلش?|يعمل)|مش\s+(?:راضي\s+يفتح|شغال)|ب?يفتحش)`;
+const attachmentAccessIssue = String.raw`(?:${cannotOpenAttachment}|خربان|معطل|تالف|مقفول|منتهي(?:\s+الصلاحية)?|(?:بده|يحتاج|يتطلب)\s+(?:صلاحية(?:\s+(?:دخول|وصول))?|[اإ]ذن\s+الوصول))`;
 const attachmentReference = String.raw`(?:الرابط|الملف)(?:\s+(?:اللي|الذي)\s+(?:بعثته|[اأإ]رسلته|رفعته))?\s*(?:[,،]\s*|\s+)`;
 const standaloneAccessReport = new RegExp(String.raw`^${leadingConjunction}${attachmentReference}${attachmentAccessIssue}(?=$|[.!،,؛;؟?])`, 'u');
 const restoredAccess = String.raw`${attachmentReference}(?:(?:صار|[اأ]صبح)\s+(?:يفتح|بيفتح|شغال|متاح)|اشتغل|عاد\s+يعمل)`;

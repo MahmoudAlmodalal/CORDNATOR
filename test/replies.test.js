@@ -1083,3 +1083,23 @@ test('restored attachment access is a follow-up unless a distinct delivery is re
   assert.equal(classify(passwordOnly), 'reply');
   assert.equal(replyOutcome(passwordOnly), 'followup');
 });
+
+test('colloquial reports of a link that will not open are access failures, not deliveries', () => {
+  const { reportsDeliveryAccessFailure } = require('../src/replies');
+  for (const text of [
+    'الرابط اللي بعثته ما بيفتح',
+    'الملف اللي أرسلته مش راضي يفتح',
+    'الرابط اللي رفعته ما بيفتحش',
+    'رفعت التقرير بس الرابط لا يعمل',
+    'رفعت التقرير، بس الرابط بيفتحش',
+  ]) {
+    assert.equal(classify(text), 'reply', text);
+    assert.equal(replyOutcome(text), 'followup', text);
+    assert.equal(reportsDeliveryAccessFailure(text), true, text);
+  }
+  for (const text of ['رفعت التقرير، الرابط الثاني بيفتحش', 'رفعت التقرير والرابط شغال']) {
+    assert.equal(replyOutcome(text), 'done', text);
+    assert.equal(reportsDeliveryAccessFailure(text), false, text);
+  }
+  assert.equal(reportsDeliveryAccessFailure('الرابط اللي بعثته صار يفتح'), false);
+});

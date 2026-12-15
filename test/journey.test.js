@@ -1616,3 +1616,19 @@ test('a restored link leaves a task and reminder open until an explicit resend i
   assert.deepEqual(task(), { status: 'done', due_at: deadline, last_reply_id: 3 });
   assert.equal(dueReminderCount(db, now), 0);
 });
+
+test('a colloquial inaccessible-link report warns before confirmation without reopening a completed task', async t => {
+  const now = new Date('2026-12-15T14:01:00Z');
+  const { db, cards, forward, press } = fixture(t, now);
+  await forward(1, 'ارفع التقرير يوم ٢٠٢٦-١٢-١٥ الساعة ١٦', 42);
+  await forward(2, 'رفعت التقرير', 42);
+  await press(1001, 'تأكيد الربط');
+  const task = () => db.prepare('SELECT status,due_at,last_reminder_for FROM tasks WHERE id=1').get();
+  const before = task();
+  await forward(3, 'الرابط اللي بعثته ما بيفتح', 42);
+  assert.match(cards.get(1002).text, /إذا أكّدت الربط، لن يُفتح التكليف من جديد/u);
+  await press(1002, 'تأكيد الربط');
+  assert.match(cards.get(1002).text, /هذا البلاغ لا يعيد فتح التكليف/u);
+  assert.deepEqual(task(), before);
+  assert.equal(dueReminderCount(db, now), 0);
+});
