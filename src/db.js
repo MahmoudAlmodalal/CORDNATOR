@@ -9,7 +9,7 @@ const markDirtySql = `INSERT INTO settings(key, value) VALUES ('export_pending',
   ON CONFLICT(key) DO UPDATE SET value = CAST(value AS INTEGER) + 1`;
 const lastReplyMigrationKey = 'last_reply_same_trainer_v4';
 // Bump when a classifier release changes the outcome of existing proposals.
-const pendingOutcomeMigrationKey = 'pending_reply_outcome_v18';
+const pendingOutcomeMigrationKey = 'pending_reply_outcome_v19';
 
 function refreshPendingOutcomes(db) {
   const scope = `${awaitingReview('')} AND task_id IS NULL AND outcome IN ('done','followup')`;

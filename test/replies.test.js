@@ -1651,3 +1651,40 @@ test('exact English permission screens are follow-ups when quoted or reported in
   assert.equal(candidates(db, 'a')[0].status, 'done');
   assert.equal(dueReminderCount(db, when), 0);
 });
+
+test('permission repairs to a named link do not complete a future resend', t => {
+  const { db, incoming } = fixture(t);
+  const { dueReminderCount } = require('../src/reminders');
+  const when = new Date('2026-05-10T09:00:00.000Z');
+  db.exec("UPDATE tasks SET due_at='2026-05-10T08:59:00.000Z' WHERE id=1");
+  const future = 'عدلت صلاحية رابط التقرير وبعدين أعدت إرسال التقرير بكرا';
+  const past = 'عدلت صلاحية رابط التقرير، وبعدها أعدت إرسال التقرير';
+  for (const text of [
+    future,
+    'عدّلت صلاحية رابط التقرير وبرسله بكرا',
+    'عدلت صلاحية رابط التقرير',
+    'عدلت صلاحية ملف الفيديو وبعدين رح أبعث الفيديو',
+    'عدلت صلاحية رابط التقرير، وبعدين أرسلت كلمة السر',
+    'عدلت صلاحية رابط الملف، وبعدين رفعت جزء من التقرير',
+    'عدّلت صلاحية رابط التقرير وبعدين أعدت إرسال التقرير إذا طلبت',
+  ]) {
+    assert.equal(classify(text), 'reply', text);
+    assert.equal(replyOutcome(text), 'followup', text);
+  }
+  for (const text of [past, 'فعّلت صلاحية الوصول لملف الفيديو؛ وبعدها أعدت إرسال الفيديو']) {
+    assert.equal(classify(text), 'reply', text);
+    assert.equal(replyOutcome(text), 'done', text);
+  }
+  assert.equal(classify('يرجى تعديل صلاحية رابط التقرير'), 'request');
+  assert.equal(classify('عدلت صلاحية رابط التقرير القديم'), 'unknown');
+  assert.equal(prepareReply(db, incoming(2, future)).outcome, 'followup');
+  assert.equal(candidates(db, 'a')[0].status, 'waiting');
+  confirmReply(db, 2, 1);
+  assert.equal(candidates(db, 'a')[0].status, 'following');
+  assert.equal(dueReminderCount(db, when), 1);
+  assert.equal(prepareReply(db, incoming(3, past)).outcome, 'done');
+  assert.equal(dueReminderCount(db, when), 1);
+  confirmReply(db, 3, 1);
+  assert.equal(candidates(db, 'a')[0].status, 'done');
+  assert.equal(dueReminderCount(db, when), 0);
+});
