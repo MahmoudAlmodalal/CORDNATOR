@@ -21,6 +21,10 @@ class TelegramDocumentTimeoutError extends Error {
   constructor() { super('Telegram sendDocument: timed out'); }
 }
 
+class TelegramDocumentUnconfirmedError extends Error {
+  constructor(detail) { super(`Telegram sendDocument: ${detail}; delivery unconfirmed`); }
+}
+
 const documentTimedOut = (signal, error) => error?.name === 'TimeoutError'
   || (signal.aborted && signal.reason?.name === 'TimeoutError');
 
@@ -139,7 +143,7 @@ function telegramApi(token, chatId) {
         });
       } catch (error) {
         if (documentTimedOut(signal, error)) throw new TelegramDocumentTimeoutError();
-        throw new Error('Telegram sendDocument: connection failed');
+        throw new TelegramDocumentUnconfirmedError('connection failed');
       }
       const data = await res.json().catch(error => {
         // Keep explicit HTTP rejections actionable, even if the body times out.
@@ -147,6 +151,11 @@ function telegramApi(token, chatId) {
         return null;
       });
       const status = telegramErrorStatus(res.status, data?.error_code);
+      const explicitRejection = data?.ok === false && Number.isInteger(data.error_code)
+        && data.error_code >= 400 && data.error_code <= 599;
+      if (res.status === 502 && status === 502 && !explicitRejection) {
+        throw new TelegramDocumentUnconfirmedError('gateway response without confirmation');
+      }
       if (status != null || !res.ok || data?.ok !== true) {
         throw new ProviderRequestError('Telegram sendDocument', status, data?.parameters?.retry_after, res.headers?.get('Retry-After'));
       }
@@ -274,7 +283,7 @@ export class TrainerTrackerDO extends DurableObject {
     const key = `telegram_export:${message.chat.id}:${message.message_id}`;
     const previous = this.db.prepare('SELECT value FROM settings WHERE key=?').get(key)?.value;
     if (previous === '1') return { ok: true, exported: true };
-    if (previous === 'archive-timeout' || previous === 'tracking-timeout') {
+    if (['archive-timeout', 'tracking-timeout', 'archive-unconfirmed', 'tracking-unconfirmed'].includes(previous)) {
       return { ok: true, exported: false, unconfirmed: true };
     }
     // Wait before generating workbooks as well as before sending them. Keep
@@ -288,22 +297,24 @@ export class TrainerTrackerDO extends DurableObject {
       previous === checkpoint ? null : snapshot.workbook(),
       trackingWorkbook(this.db),
     ]);
-    const send = async (name, bytes, timeout) => {
+    const send = async (name, bytes, file) => {
       try { await tgApi.sendDocument(name, bytes); } catch (error) {
         // A timed-out upload may already have reached this chat. Preserve
         // the distinction from a definite rejection without claiming delivery.
         if (error instanceof TelegramDocumentTimeoutError || (error instanceof ProviderRequestError && error.status === 408)) {
-          save.run(key, timeout);
+          save.run(key, `${file}-timeout`);
+        } else if (error instanceof TelegramDocumentUnconfirmedError) {
+          save.run(key, `${file}-unconfirmed`);
         }
         throw error;
       }
     };
     // A Telegram download leaves OneDrive's upload checkpoint untouched.
     if (archive) {
-      await send('أرشيف الرسائل.xlsx', archive, 'archive-timeout');
+      await send('أرشيف الرسائل.xlsx', archive, 'archive');
       save.run(key, checkpoint);
     }
-    await send('متابعة التكليفات.xlsx', tracking, 'tracking-timeout');
+    await send('متابعة التكليفات.xlsx', tracking, 'tracking');
     save.run(key, '1');
     return { ok: true, exported: true };
   }

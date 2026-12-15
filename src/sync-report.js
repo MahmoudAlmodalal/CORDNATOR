@@ -171,10 +171,11 @@ function telegramExcelText(db, chatId) {
   if (!latest) return '';
   const label = `آخر طلب Excel مسجّل في Telegram (#${latest.command_id}): `;
   if (latest.value === '1') return label + 'تأكّد إرسال الملفّين.';
-  if (latest.value === 'archive-timeout' || latest.value === 'tracking-timeout') {
-    const part = latest.value === 'archive-timeout' ? 'تعذّر تأكيد وصول ملف الأرشيف'
+  if (['archive-timeout', 'tracking-timeout', 'archive-unconfirmed', 'tracking-unconfirmed'].includes(latest.value)) {
+    const part = latest.value.startsWith('archive-') ? 'تعذّر تأكيد وصول ملف الأرشيف'
       : 'تأكّد إرسال الأرشيف؛ تعذّر تأكيد وصول ملف المتابعة';
-    return `${label}${part} بعد انتهاء المهلة. راجع المحادثة، وإذا احتجت الملفّين أرسل /export كرسالة جديدة.`;
+    const detail = latest.value.endsWith('-timeout') ? ' بعد انتهاء المهلة' : '';
+    return `${label}${part}${detail}. راجع المحادثة، وإذا احتجت الملفّين أرسل /export كرسالة جديدة.`;
   }
   if (/^archive:[0-9a-f]{64}$/u.test(latest.value)) {
     return label + 'تأكّد إرسال الأرشيف فقط؛ لم يتأكّد إرسال ملف المتابعة.';

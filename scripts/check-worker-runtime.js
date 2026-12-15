@@ -68,6 +68,7 @@ async function check(bundle, tooling) {
   let recoveryNoticeOutcome = null;
   const reportPageOutcomes = new Map();
   let trackingFailure = null;
+  let gatewayFile = null;
   let rejectNextCard = false;
   let rejectNextAnswer = false;
   let tapSequence = 0;
@@ -101,6 +102,10 @@ async function check(bundle, tooling) {
             const document = form.get('document');
             assert.equal(Buffer.from(await document.arrayBuffer()).readUInt32LE(0), 0x04034b50);
             downloads.push(document.name);
+            if (document.name === gatewayFile) {
+              gatewayFile = null;
+              return new Response('synthetic gateway interruption', { status: 502 });
+            }
             const failure = document.name === 'متابعة التكليفات.xlsx' ? trackingFailure : null;
             if (failure) trackingFailure = null;
             if (failure === 'rate-limit') return Response.json({
@@ -448,6 +453,25 @@ async function check(bundle, tooling) {
     await webhook({ ...timedExport, message_id: 603 }, { ok: true, exported: true });
     assert.deepEqual(downloads.slice(beforeTimeout), [archive, tracking, archive, tracking]);
     console.log('Local workerd retained the uncertain Excel delivery after restart and sent files only for a fresh export.');
+
+    for (const [index, workbook] of [archive, tracking].entries()) {
+      const beforeGateway = downloads.length;
+      const command = { message_id: 610 + index * 3, text: '/export' };
+      gatewayFile = workbook;
+      await webhook(command, null);
+      const attempted = index === 0 ? [archive] : [archive, tracking];
+      assert.deepEqual(downloads.slice(beforeGateway), attempted);
+      await restart();
+      await webhook(command, { ok: true, exported: false, unconfirmed: true });
+      const report = await status(command.message_id + 1);
+      assert.match(report, index === 0 ? /تعذّر تأكيد وصول ملف الأرشيف/u
+        : /تأكّد إرسال الأرشيف؛ تعذّر تأكيد وصول ملف المتابعة/u);
+      assert.doesNotMatch(report, /بعد انتهاء المهلة/u);
+      assert.deepEqual(downloads.slice(beforeGateway), attempted, 'an uncertain gateway response must not repeat a send');
+      await webhook({ ...command, message_id: command.message_id + 2 }, { ok: true, exported: true });
+      assert.deepEqual(downloads.slice(beforeGateway), [...attempted, archive, tracking]);
+    }
+    console.log('Local workerd held uncertain archive or tracking delivery after an unstructured gateway response.');
 
     stateDir = mkdtempSync(join(dataDir, 'telegram-outage-probe-'));
     await restart();
