@@ -365,7 +365,7 @@ async function syncTrainerSheets(db, targets, api, now, clock = Date.now, { rech
   const throttle = readThrottle(storedThrottle);
   if (throttle?.until > clock()) return;
   const save = db.prepare('INSERT INTO settings(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value');
-  const remove = db.prepare('DELETE FROM settings WHERE key=?');
+  const remove = db.prepare('DELETE FROM settings WHERE key=? AND value=?');
   const monthsByTrainer = new Map();
   const recordsByTrainer = new Map();
   let limited = false;
@@ -380,7 +380,11 @@ async function syncTrainerSheets(db, targets, api, now, clock = Date.now, { rech
     const fileThrottle = readThrottle(storedFileThrottle);
     const asOf = clock();
     if (fileThrottle?.until > asOf) continue;
-    const clearFileThrottle = () => { if (storedFileThrottle != null) remove.run(fileKey); };
+    // Clear an expired valid pause, but keep a damaged pause visible
+    // until this workbook actually reconciles or a new pause replaces it.
+    const clearFileThrottle = (reconciled = false) => {
+      if (storedFileThrottle !== undefined && (fileThrottle || reconciled)) remove.run(fileKey, storedFileThrottle);
+    };
     const status = sheetSyncStatus(db, spreadsheetId, asOf);
     const saveStatus = value => save.run(statusKey(spreadsheetId), JSON.stringify(value));
     let observedScores = status.protectedScores;
@@ -431,7 +435,7 @@ async function syncTrainerSheets(db, targets, api, now, clock = Date.now, { rech
       transaction(db, () => {
         save.run(key, fingerprint);
         saveStatus({ lastSuccess: new Date(clock()).toISOString(), protectedScores: observedScores });
-        clearFileThrottle();
+        clearFileThrottle(true);
       });
       reconciled = true;
     } catch (error) {
@@ -456,7 +460,7 @@ async function syncTrainerSheets(db, targets, api, now, clock = Date.now, { rech
   }
   // No-op or failed passes do not show that a damaged global delay is stale.
   if (storedThrottle !== undefined && !limited && (throttle || (reconciled && !failures.length))) {
-    db.prepare('DELETE FROM settings WHERE key=? AND value=?').run(throttleKey, storedThrottle);
+    remove.run(throttleKey, storedThrottle);
   }
   if (failures.length) throw new AggregateError(failures, failures.map(error => error.message).join('\n'));
 }
