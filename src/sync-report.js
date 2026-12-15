@@ -1,7 +1,7 @@
 'use strict';
 
 const { formatDeadline, validCalendarMonth } = require('./dates');
-const { sheetTargets, sheetSyncStatus, sheetRetryAt, UnsupportedSubjectRoutingError, DuplicateSheetMappingError } = require('./trainer-sheets');
+const { sheetTargets, sheetSyncStatus, sheetRetryStatus, UnsupportedSubjectRoutingError, DuplicateSheetMappingError } = require('./trainer-sheets');
 const { exportStatus } = require('./exports');
 const { sendCommandReply } = require('./command-reply');
 const { telegramRetryAt, telegramRetryDelayUnreadable } = require('./telegram-delivery');
@@ -339,18 +339,20 @@ function buildReport(db, trainers, { month, alias, localId }, asOf, { runtime = 
   if (!targets.length) return `${notices}\n\nلا توجد ملفات Google Sheets مرتبطة${month ? ` لشهر ${month}` : ''}${trainer ? ` للمدرّب ${trainerName(trainer.name)}` : ''}.`;
   const states = targets.map(target => {
     const state = sheetSyncStatus(db, target.spreadsheetId, asOf);
-    return { ...target, state, hasProblem: Boolean(state.issue || state.pendingWrite) };
+    const delay = sheetRetryStatus(db, asOf, target.spreadsheetId);
+    return { ...target, state, delay, hasProblem: Boolean(state.issue || state.pendingWrite || delay.unreadable) };
   });
   const failures = states.filter(({ hasProblem }) => hasProblem).length;
   const withoutResult = states.filter(({ hasProblem, state }) => !hasProblem && !state.lastSuccess).length;
   states.sort((a, b) => Number(b.hasProblem) - Number(a.hasProblem) ||
     Number(!!b.state.protectedScores?.length) - Number(!!a.state.protectedScores?.length) || b.month.localeCompare(a.month));
   const period = (month ? ` · ${month}` : '') + (trainer ? ` · ${trainerName(trainer.name)}` : '');
-  const retryAt = sheetRetryAt(db, asOf);
+  const { retryAt, unreadable } = sheetRetryStatus(db, asOf);
   let text = `${notices}\n\nآخر حالة مسجّلة لمزامنة Google Sheets (بتوقيت القدس)${period}\nالملفات: ${states.length} · بها مشكلة: ${failures}`;
   if (withoutResult) text += ` · بلا نتيجة مسجّلة: ${withoutResult}`;
+  if (unreadable) text += `\nتعذّر قراءة المهلة العامة المحفوظة لمزامنة Google Sheets؛ وقت الاستئناف غير معروف.`;
   if (retryAt) text += `\nمزامنة Google Sheets مؤجّلة حتى نحو ${formatDeadline(Math.ceil(retryAt / 60_000) * 60_000)}.`;
-  for (const [index, { trainer: targetTrainer, month: fileMonth, state, spreadsheetId, hasProblem }] of states.entries()) {
+  for (const [index, { trainer: targetTrainer, month: fileMonth, state, delay, hasProblem }] of states.entries()) {
     const name = trainerName(targetTrainer.name);
     const success = Date.parse(state.lastSuccess);
     const result = Number.isFinite(success) ? `آخر نجاح مؤكّد: ${formatDeadline(success)}`
@@ -358,10 +360,11 @@ function buildReport(db, trainers, { month, alias, localId }, asOf, { runtime = 
     const issue = state.issue ? `${describeIssue(state.issue)}. ` : '';
     const pending = state.pendingWrite && state.issue?.code !== 'write_unconfirmed'
       ? 'آخر كتابة بلا تأكيد محفوظ؛ سيُعاد التحقّق من الملف قبل تكرارها. ' : '';
-    const fileRetryAt = sheetRetryAt(db, asOf, spreadsheetId);
+    const { retryAt: fileRetryAt } = delay;
+    const pauseWarning = delay.unreadable ? 'تعذّر قراءة مهلة هذا الملف المحفوظة. ' : '';
     const retry = fileRetryAt != null && fileRetryAt > (retryAt ?? 0)
       ? `؛ مؤجّل حتى نحو ${formatDeadline(Math.ceil(fileRetryAt / 60_000) * 60_000)}` : '';
-    const line = `\n• ${name} · ${fileMonth}: ${issue}${pending}${result}${retry}${protectedScoreText(state.protectedScores)}`;
+    const line = `\n• ${name} · ${fileMonth}: ${pauseWarning}${issue}${pending}${result}${retry}${protectedScoreText(state.protectedScores)}`;
     if (text.length + line.length > 3980) {
       const hint = trainer ? ` أضف الشهر، مثل /sync 2026-01 id ${trainer.id}، لتضييق العرض.`
         : ` أضف وسم المدرّب، مثل /sync ${month || '2026-01'} #أحمد.`;

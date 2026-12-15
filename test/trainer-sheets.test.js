@@ -2363,3 +2363,57 @@ test('/sync lists the closest missing plan and KPI months before older backlog a
   assert.doesNotMatch(scoped, /سارة|2031-01|فترات أخرى|خاص تجريبي|٧٦٪/u);
   assert.doesNotMatch(whole, /خاص تجريبي|٧٦٪|2031-01|fixture-august/u);
 });
+
+test('/sync distinguishes unreadable Sheets retry times and respects the selected file scope', async t => {
+  const db = openDb();
+  t.after(() => db.close());
+  const directory = [
+    { id: 'a', name: 'أحمد', google_sheets: { '2026-12': 'fixture-dec-a', '2027-01': 'fixture-jan-a' } },
+    { id: 'b', name: 'سارة', google_sheets: { '2026-12': 'fixture-dec-b' } },
+  ];
+  loadTrainers(db, directory);
+  const now = Date.parse('2026-12-15T12:00:00Z');
+  const snapshot = () => db.prepare("SELECT key,value FROM settings WHERE key GLOB 'google_sheets*throttle*' ORDER BY key").all();
+  const save = db.prepare('INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)');
+  const global = 'google_sheets_throttle';
+  const decA = 'google_sheets_file_throttle:fixture-dec-a';
+  const decB = 'google_sheets_file_throttle:fixture-dec-b';
+  save.run(global, 'private-fixture-retry');
+  save.run(decA, '');
+  save.run(decB, JSON.stringify({ until: now + 180_000, attempts: 1 }));
+  save.run('google_sheets_file_throttle:fixture-jan-a', JSON.stringify({ until: now - 60_000, attempts: 1 }));
+  let message_id = 0;
+  const report = async (text, deployment = {}) => {
+    const before = snapshot();
+    const message = { message_id: ++message_id, text, chat: { id: 7, type: 'private' } };
+    let answer;
+    await sendSyncReport(db, directory, message, parseSyncRequest(message), async reply => { answer = reply; },
+      () => now, deployment);
+    assert.deepEqual(snapshot(), before);
+    assert.doesNotMatch(answer, /fixture-|google_sheets|attempts/u);
+    return answer;
+  };
+  const general = /تعذّر قراءة المهلة العامة المحفوظة لمزامنة Google Sheets/u;
+  const file = /تعذّر قراءة مهلة هذا الملف المحفوظة/u;
+  const december = await report('/sync ٢٠٢٦-١٢');
+  assert.match(december, general);
+  assert.match(december, /بها مشكلة: 1/u);
+  assert.match(december, /أحمد · 2026-12: تعذّر قراءة مهلة هذا الملف المحفوظة/u);
+  assert.match(december, /سارة · 2026-12:.*مؤجّل حتى نحو 2026-12-15 14:03/u);
+  for (const command of ['/sync ٢٠٢٦-١٢ id b', '/sync ٢٠٢٧-٠١ id a']) {
+    const scoped = await report(command);
+    assert.match(scoped, general);
+    assert.doesNotMatch(scoped, file);
+    assert.match(scoped, /بها مشكلة: 0/u);
+  }
+  save.run(global, JSON.stringify({ until: now + 240_000, attempts: 1 }));
+  const paused = await report('/sync ٢٠٢٦-١٢');
+  assert.doesNotMatch(paused, general);
+  assert.match(paused, /مزامنة Google Sheets مؤجّلة حتى نحو 2026-12-15 14:04/u);
+  assert.match(paused, file);
+  assert.doesNotMatch(paused, /14:03/u);
+  const worker = await report('/sync ٢٠٢٦-١٢', { runtime: 'Cloudflare' });
+  assert.match(worker, /غير متاحة في نسخة Cloudflare/u);
+  assert.doesNotMatch(worker, general);
+  assert.doesNotMatch(worker, file);
+});

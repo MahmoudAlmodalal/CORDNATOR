@@ -105,11 +105,11 @@ function sheetSyncBackupWarnings(db, asOf = Date.now()) {
   return { pendingWrites, unreadableStatuses };
 }
 
-function sheetRetryAt(db, asOf, spreadsheetId = null) {
+function sheetRetryStatus(db, asOf, spreadsheetId = null) {
   const key = spreadsheetId == null ? throttleKey : fileThrottleKey(spreadsheetId);
   const value = db.prepare('SELECT value FROM settings WHERE key=?').get(key)?.value;
-  const until = readThrottle(value)?.until;
-  return until > asOf ? until : null;
+  const throttle = readThrottle(value);
+  return { retryAt: throttle?.until > asOf ? throttle.until : null, unreadable: value !== undefined && !throttle };
 }
 
 const notePrefix = 'متابعة المدربين';
@@ -448,4 +448,4 @@ async function syncTrainerSheets(db, targets, api, now, clock = Date.now, { rech
   if (failures.length) throw new AggregateError(failures, failures.map(error => error.message).join('\n'));
 }
 
-module.exports = { sheetTargets, syncTrainerSheets, sheetSyncStatus, sheetSyncBackupWarnings, sheetRetryAt, UnsupportedSubjectRoutingError, DuplicateSheetMappingError };
+module.exports = { sheetTargets, syncTrainerSheets, sheetSyncStatus, sheetSyncBackupWarnings, sheetRetryStatus, UnsupportedSubjectRoutingError, DuplicateSheetMappingError };
