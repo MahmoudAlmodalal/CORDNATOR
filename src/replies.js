@@ -158,8 +158,24 @@ function unfinishedDelivery(delivery) {
 
 // Only the delivery's object or destination can invalidate it here.
 const wrongDeliveryObject = /^(?:(?:على|في|الى)\s+)?(?:ال)?(?:ملف|مجلد|رابط|نسخ[ةه])\s+(?:ال)?(?:غلط|خط[اأ]|خاطئ[ةه]?)(?=\s|$)/u;
-const wrongDeliveryDestination = /^(?:التقرير|الملف|الفيديو|النسخ[ةه])\s+(?:على|في|الى)\s+(?:ال)?(?:ملف|مجلد|رابط)\s+(?:ال)?(?:غلط|خط[اأ]|خاطئ)(?=\s|$)/u;
-const supersededDelivery = /^(?:ال)?نسخ[ةه]\s+(?:ال)?قديم[ةه]\s+بدلا?(?:\s+من)?\s+(?:ال)?نسخ[ةه]\s+(?:النهائي[ةه]|المطلوب[ةه])(?=\s|$)/u;
+const wrongDeliveryDestination = /^(التقرير|الملف|الفيديو|النسخ[ةه])\s+(?:على|في|الى)\s+(?:ال)?(ملف|مجلد|رابط)\s+(?:ال)?(?:غلط|خط[اأ]|خاطئ)(?=\s|$)/u;
+const supersededDelivery = /^(?:ال)?نسخ[ةه]\s+(?:ال)?قديم[ةه]\s+بدلا?(?:\s+من)?\s+((?:ال)?نسخ[ةه]\s+(?:النهائي[ةه]|المطلوب[ةه]))(?=\s|$)/u;
+
+function explicitlyCorrectedDelivery(delivery, detail) {
+  // Require one adjacent, unqualified completion of the named item.
+  const continuation = /^\s*[،,؛;.!]\s*(?:و\s*)?(?:بعدها|بعدين|ثم)\s+([^،,؛;.!]+)[.!]*$/u.exec(delivery.slice(detail.length));
+  if (!continuation) return false;
+  const clause = continuation[1].trim();
+  const completion = completionReport.exec(clause);
+  if (completion?.index !== 0) return false;
+  const corrected = clause.slice(completion[0].length).trim();
+  const version = supersededDelivery.exec(detail);
+  if (version?.[0] === detail) return corrected === version[1];
+  const destination = wrongDeliveryDestination.exec(detail);
+  if (destination?.[0] !== detail) return false;
+  const target = /^(التقرير|الملف|الفيديو|النسخ[ةه])\s+(?:على|في|الى)\s+ال(ملف|مجلد|رابط)\s+الصحيح$/u.exec(corrected);
+  return target?.[1] === destination[1] && target?.[2] === destination[2];
+}
 
 function replyOutcome(text) {
   const words = analysisText(text).replace(/[أإآ]/gu, 'ا');
@@ -175,8 +191,9 @@ function replyOutcome(text) {
   if (/^(?:فقط\s+)?جزءا?\s+من(?:\s|$)/u.test(detail)
       || /(?:^|[^\p{L}])جزئيا(?=$|[^\p{L}])/u.test(detail)
       || /^(?:ال)?نسخ[ةه]\s+غير\s+(?:كامل|مكتمل)[ةه]?(?:\s|$)/u.test(detail)
-      || wrongDeliveryObject.test(detail) || wrongDeliveryDestination.test(detail)
-      || supersededDelivery.test(detail) || unfinishedDelivery(delivery)) return 'followup';
+      || unfinishedDelivery(delivery)) return 'followup';
+  if ((wrongDeliveryObject.test(detail) || wrongDeliveryDestination.test(detail) || supersededDelivery.test(detail))
+      && !explicitlyCorrectedDelivery(delivery, detail)) return 'followup';
   return 'done';
 }
 

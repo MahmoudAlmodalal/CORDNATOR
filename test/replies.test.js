@@ -698,3 +698,28 @@ test('an explicitly wrong delivery is a follow-up, not a completed task', t => {
   confirmReply(db, 7, 1);
   assert.equal(task().status, 'done');
 });
+
+test('a same-message correction must explicitly deliver the same requested version or file', t => {
+  const { db, incoming } = fixture(t);
+  const task = () => candidates(db, 'a')[0];
+  const corrected = [
+    'رفعت النسخة القديمة بدل النسخة النهائية، وبعدها رفعت النسخة النهائية',
+    'رفعت التقرير على المجلد الغلط، وبعدين رفعت التقرير على المجلد الصحيح.',
+    'بعثت النسخة القديمة بدل النسخة المطلوبة؛ ثم تم إرسال النسخة المطلوبة',
+  ];
+  for (const text of corrected) assert.equal(replyOutcome(text), 'done', text);
+  for (const text of [
+    'بعثت التقرير على المجلد الغلط، وبعدها بعثت العرض',
+    'رفعت التقرير في المجلد الغلط، وبعدين رفعت التقرير في الملف الصحيح',
+    'رفعت التقرير على المجلد الغلط، وبعدها رفعت التقرير على المجلد الغلط',
+    'رفعت النسخة القديمة بدل النسخة النهائية، وبعدين رح أرفع النسخة النهائية',
+    'رفعت النسخة القديمة بدل النسخة النهائية، وبعدها إذا رفعت النسخة النهائية بخبرك',
+    'رفعت النسخة القديمة بدل النسخة النهائية، وبعدها رفعت جزء من النسخة النهائية',
+    'رفعت النسخة القديمة بدل النسخة النهائية، وبعدها رفعت النسخة النهائية جزئياً',
+    'رفعت النسخة القديمة بدل النسخة النهائية، وبعدها رفعت النسخة النهائية، بس طلع الملف الغلط',
+  ]) assert.equal(replyOutcome(text), 'followup', text);
+  prepareReply(db, incoming(2, corrected[0]));
+  assert.equal(task().status, 'waiting');
+  confirmReply(db, 2, 1);
+  assert.equal(task().status, 'done');
+});
