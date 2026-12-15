@@ -16,13 +16,18 @@ const completionPhrase = String.raw`(?:تم (?:ال)?(?:[اأإآ]رسال|تس�
 const completionReport = new RegExp(String.raw`(?:^|[^\p{L}])${completionPhrase}(?=$|[^\p{L}])`, 'u');
 // Only a leading و/ف attached to a complete phrase counts; don't change interior matching.
 const joinedCompletion = new RegExp(String.raw`^[وف]\s*${completionPhrase}(?=$|[^\p{L}\p{M}\p{N}_])`, 'u');
-const findReportedDelivery = normalized => joinedCompletion.exec(normalized) ?? completionReport.exec(normalized);
+// Colloquial passive verbs are evidence only at the start of a report.
+const passiveDeliveryVerb = String.raw`[اإ](?:نبعت|تبعت|نرفع|ترفع|نسلم|تسلم)`;
+const passiveDeliveryLead = new RegExp(String.raw`^(?:[وف]\s*)?${passiveDeliveryVerb}(?=$|[^\p{L}\p{M}\p{N}_])`, 'u');
+const findReportedDelivery = normalized =>
+  passiveDeliveryLead.exec(normalized) ?? joinedCompletion.exec(normalized) ?? completionReport.exec(normalized);
 const deliveryReplyLead = new RegExp(String.raw`^(?:(?:ما|لم|(?:لسه|لسا|لسى) ما)\s+)?(?:تم|يتم|رفعتش|${deliveredVerb}|${resendPhrase})(?=$|[\s.!،])`, 'u');
-const startsWithDeliveryReply = normalized => deliveryReplyLead.test(normalized) || joinedCompletion.test(normalized);
+const startsWithDeliveryReply = normalized =>
+  deliveryReplyLead.test(normalized) || joinedCompletion.test(normalized) || passiveDeliveryLead.test(normalized);
 const leadingConjunction = String.raw`(?:[وف]\s*)?`;
 // Only a leading denial decides the reply. «رفعت التقرير ولم أرفع العرض»
 // still affirms the first delivery; «وما رفعت التقرير» does not.
-const negativeDeliveryLead = new RegExp(String.raw`^(?:(?:تمام|حاضر)(?:\s*[،,:]\s*|\s+))?${leadingConjunction}(?:(?:ما|لا)\s+(?:${deliveredVerb}|${resendPhrase})|(?:لم|لن)\s+(?:[اأإآ](?:رسل|بع[تث]|رفع|سلم|نجز)${deliveryObject}|[اأإ](?:عد|عيد)\s+${repeatDelivery}))(?=$|[^\p{L}\p{M}\p{N}_])`, 'u');
+const negativeDeliveryLead = new RegExp(String.raw`^(?:(?:تمام|حاضر)(?:\s*[،,:]\s*|\s+))?${leadingConjunction}(?:(?:ما|لا)\s+(?:${deliveredVerb}|${resendPhrase}|${passiveDeliveryVerb})|(?:لم|لن)\s+(?:[اأإآ](?:رسل|بع[تث]|رفع|سلم|نجز)${deliveryObject}|[اأإ](?:عد|عيد)\s+${repeatDelivery}))(?=$|[^\p{L}\p{M}\p{N}_])`, 'u');
 const startsWithNegatedDelivery = normalized => negativeDeliveryLead.test(normalized);
 // Skip the subject, auxiliary and emphasis in phrases such as «لو كنت فعلاً قد بعثت».
 // The completion still has to start immediately after this conditional lead.
@@ -43,7 +48,9 @@ const startsWithQuestion = normalized => questionLead.test(normalized.replace(po
 
 function completionAfterLead(normalized, pattern) {
   const lead = pattern.exec(normalized.replace(politeRequest, ''));
-  return lead != null && completionReport.exec(lead.input.slice(lead[0].length))?.index === 0;
+  if (lead == null) return false;
+  const rest = lead.input.slice(lead[0].length);
+  return passiveDeliveryLead.test(rest) || completionReport.exec(rest)?.index === 0;
 }
 
 // A condition or uncertainty about a later detail does not undo a prior assertion.

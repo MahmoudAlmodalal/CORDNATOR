@@ -748,3 +748,22 @@ test('Arabic resend reports count only when the second send is complete', t => {
   confirmReply(db, 2, 1);
   assert.equal(candidates(db, 'a')[0].status, 'done');
 });
+
+test('leading colloquial passive delivery reports count without guessing from embedded text', t => {
+  const { db, incoming } = fixture(t);
+  for (const text of ['انبعت التقرير', 'وانرفع الملف', 'اتسلّم التقرير', 'ف اتبعت النسخة الصحيحة']) {
+    assert.equal(classify(text), 'reply', text);
+    assert.equal(replyOutcome(text), 'done', text);
+  }
+  for (const text of [
+    'انبعت التقرير؟', 'هل انرفع الملف', 'إن شاء الله انبعت التقرير', 'انشالله انبعت التقرير',
+    'إذا انبعت التقرير بخبرك', 'لسه ما انبعت التقرير', 'وانرفع الملف جزئياً',
+    'انبعت التقرير للمجلد؟', 'انبعت التقرير في المجلد الغلط',
+    'المدرب حكى عن احتمال انبعت التقرير', 'انبعت٢ التقرير', 'انبعتان مثالان',
+  ]) assert.equal(replyOutcome(text), 'followup', text);
+  assert.equal(classify('وما انبعت التقرير'), 'reply');
+  prepareReply(db, incoming(2, 'اتسلّم التقرير'));
+  assert.equal(candidates(db, 'a')[0].status, 'waiting');
+  confirmReply(db, 2, 1);
+  assert.equal(candidates(db, 'a')[0].status, 'done');
+});
