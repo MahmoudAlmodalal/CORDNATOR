@@ -1731,7 +1731,7 @@ test('invalid status shapes are treated as unreadable without discarding a valid
   assert.deepEqual(sheetSyncStatus(db, 'fixture'), { lastSuccess, protectedScores: [{ week: 1, cell: 'D8' }] });
 });
 
-test('a Google quota error pauses remaining spreadsheets but not OneDrive, then both sheets catch up', async t => {
+async function checkSheetsQuotaIsolation(t, restore) {
   const dir = mkdtempSync(join(tmpdir(), 'trainer-sheets-throttle-'));
   t.after(() => rmSync(dir, { recursive: true }));
   const filename = join(dir, 'tracker.sqlite');
@@ -1745,6 +1745,8 @@ test('a Google quota error pauses remaining spreadsheets but not OneDrive, then 
   let wall = now.getTime();
   let reject = true;
   const workbooks = new Map(trainers.map(trainer => [trainer.google_sheets['2026-01'], fakeWorkbook(trainer.name, 1, 2026).workbook]));
+  const manualCells = [...workbooks.values()].map(book => book.sheets[2].data[0].rowData[7].values[5]);
+  const originalManual = structuredClone(manualCells);
   const reads = [], writes = [], uploads = [], messages = [];
   const options = { filename, trainers, now, clock: () => wall, config: { chatId: 7, coordinatorId: 7 }, api: {
     async send(text) { messages.push(text); },
@@ -1770,8 +1772,18 @@ test('a Google quota error pauses remaining spreadsheets but not OneDrive, then 
   await assert.rejects(run(options), /Google Sheets write: HTTP 429/u);
   assert.deepEqual(reads, [first]);
   assert.deepEqual(writes, [first]);
-  const staged = openDb(filename);
-  try { markDirty(staged); } finally { staged.close(); }
+  let backup;
+  if (restore) {
+    const source = openDb(filename);
+    try { backup = restoreVerifiedSheetsCopy(t, source); } finally { source.close(); }
+    options.filename = backup.restored;
+  }
+  const staged = openDb(options.filename);
+  try {
+    staged.prepare(`INSERT INTO messages(message_key,original_text,received_at,trainer_id,type,review)
+      VALUES('fixture:new', 'رسالة جديدة أثناء الانتظار','2026-01-15T12:00:30Z','b','note','recorded')`).run();
+    markDirty(staged);
+  } finally { staged.close(); }
   wall += 89_999;
   reject = false;
   await run(options);
@@ -1788,10 +1800,20 @@ test('a Google quota error pauses remaining spreadsheets but not OneDrive, then 
   await run(options);
   assert.deepEqual(reads, [first, first, second]);
   assert.deepEqual(writes, [first, first, second]);
+  await run(options);
+  assert.deepEqual(reads, [first, first, second]);
+  assert.deepEqual(uploads, ['أرشيف الرسائل.xlsx', 'متابعة التكليفات.xlsx'], 'the same export is not uploaded again');
+  assert.deepEqual([...workbooks.values()].map(book => book.sheets[2].data[0].rowData[7].values[5]), originalManual);
+  if (backup) assert.deepEqual(readFileSync(backup.backup), backup.backupBytes);
   await sync(2);
   assert.match(messages[1], /بها مشكلة: 0/u);
   assert.doesNotMatch(messages[1], /مؤجّلة|HTTP 429/u);
-});
+}
+
+test('a Google quota error pauses remaining spreadsheets but not OneDrive, then both sheets catch up',
+  t => checkSheetsQuotaIsolation(t, false));
+test('restoring a saved Google Sheets quota pause lets OneDrive continue until both sheets can resume',
+  t => checkSheetsQuotaIsolation(t, true));
 
 test('a rejected Sheets credential does not block confirmed reminders or OneDrive exports', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'trainer-sheets-credential-isolation-'));
