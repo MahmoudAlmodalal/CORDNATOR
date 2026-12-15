@@ -3,7 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { openDb, loadTrainers } = require('../src/db');
 const { handleUpdate, deliverCard } = require('../src/bot');
-const { sendReminders } = require('../src/reminders');
+const { dueReminderCount, sendReminders } = require('../src/reminders');
 const { sendOpenTasks } = require('../src/summary');
 const { sheetRecordsByMonth } = require('../src/trainer-sheet-data');
 
@@ -1342,4 +1342,33 @@ test('replaying a hashtag after a later trainer correction preserves the correct
   await press(1000, 'سامي');
   await update(hashtag);
   assert.match(cards.get(1000).text, /المدرب: سامي/);
+});
+
+test('a corrected delivery cancels the due reminder only after the coordinator confirms its card', async t => {
+  const { db, cards, forward, press } = fixture(t);
+  await forward(1, 'ارفع التقرير يوم ٢٠٢٦-١٢-١٥ الساعة ١٦', 42);
+  const task = () => db.prepare('SELECT status,due_at,last_reply_id,last_reminder_for FROM tasks WHERE id=1').get();
+  const deadline = task().due_at;
+  assert.equal(deadline, '2026-12-15T14:00:00.000Z');
+  const checkTime = new Date(deadline);
+
+  await forward(2, 'رفعت التقرير على المجلد الغلط، وبعدها رفعت العرض', 42);
+  assert.match(cards.get(1001).text, /بانتظار التأكيد/u);
+  await press(1001, 'تأكيد الربط');
+  assert.equal(task().status, 'following');
+  assert.equal(task().last_reply_id, 2);
+  assert.equal(dueReminderCount(db, checkTime), 1);
+
+  const corrected = 'رفعت التقرير على المجلد الغلط، وبعدين رفعت التقرير على المجلد الصحيح';
+  await forward(3, corrected, 42);
+  assert.match(cards.get(1002).text, /بانتظار التأكيد/u);
+  assert.equal(task().status, 'following');
+  assert.equal(task().last_reply_id, 2);
+  assert.equal(dueReminderCount(db, checkTime), 1);
+  await press(1002, 'تأكيد الربط');
+  assert.match(cards.get(1002).text, /أبلغ بالإنجاز/u);
+  assert.deepEqual({ ...task() }, { status: 'done', due_at: deadline, last_reply_id: 3, last_reminder_for: null });
+  assert.equal(dueReminderCount(db, checkTime), 0);
+  await sendReminders(db, checkTime, async () => assert.fail('must not remind for a confirmed delivery'));
+  assert.equal(db.prepare('SELECT original_text FROM messages WHERE id=3').get().original_text, corrected);
 });
