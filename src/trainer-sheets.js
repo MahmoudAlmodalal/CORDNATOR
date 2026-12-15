@@ -75,7 +75,7 @@ function safePlanDeadlines(value) {
   }
 }
 
-/** @typedef {{lastSuccess?: string, unreadablePlanObservation?: boolean, issue?: {code: string}, protectedPlanDeadlines?: {count: number, cells: string[], afterConfirmedInsert?: boolean}, protectedScores?: Array<{week: number, cell: string, nonNumeric?: boolean}>}} SavedSheetStatus */
+/** @typedef {{lastSuccess?: string, unreadablePlanObservation?: boolean, unreadableScoreObservation?: boolean, issue?: {code: string}, protectedPlanDeadlines?: {count: number, cells: string[], afterConfirmedInsert?: boolean}, protectedScores?: Array<{week: number, cell: string, nonNumeric?: boolean}>}} SavedSheetStatus */
 
 /** @returns {SavedSheetStatus & {pendingWrite?: boolean, unreadableProgress?: boolean}} */
 function lookupSheetStatus(get, spreadsheetId, asOf) {
@@ -101,8 +101,11 @@ function readSheetStatus(value, asOf) {
   const { lastSuccess, issue } = saved;
   const validTime = confirmedAtMillis(lastSuccess, asOf) != null;
   const protectedScores = safeProtectedScores(saved.protectedScores);
+  const unreadableScores = saved.protectedScores !== undefined &&
+    (!Array.isArray(saved.protectedScores) || saved.protectedScores.length !== protectedScores.length);
   const protectedPlanDeadlines = safePlanDeadlines(saved.protectedPlanDeadlines);
   const previous = { ...(validTime ? { lastSuccess } : {}), ...(protectedScores.length ? { protectedScores } : {}),
+    ...(unreadableScores || saved.unreadableScoreObservation === true ? { unreadableScoreObservation: true } : {}),
     ...(protectedPlanDeadlines ? { protectedPlanDeadlines } : {}),
     ...(!protectedPlanDeadlines && (saved.protectedPlanDeadlines !== undefined || saved.unreadablePlanObservation === true)
       ? { unreadablePlanObservation: true } : {}) };
@@ -117,6 +120,7 @@ function sheetSyncBackupWarnings(db, asOf = Date.now()) {
   let unreadableProgress = 0;
   let unreadableStatuses = 0;
   let unreadablePlanObservations = 0;
+  let unreadableScoreObservations = 0;
   let unreadableGlobalRetry = false;
   let unreadableFileRetries = 0;
   const rows = db.prepare('SELECT key, value FROM settings WHERE key = ? OR key GLOB ? OR key GLOB ? OR key GLOB ?')
@@ -133,9 +137,11 @@ function sheetSyncBackupWarnings(db, asOf = Date.now()) {
       const status = readSheetStatus(value, asOf);
       if (status.issue?.code === 'status_unreadable') unreadableStatuses++;
       if ('unreadablePlanObservation' in status && status.unreadablePlanObservation) unreadablePlanObservations++;
+      if (status.unreadableScoreObservation) unreadableScoreObservations++;
     }
   }
-  return { pendingWrites, unreadableProgress, unreadableStatuses, unreadablePlanObservations, unreadableGlobalRetry, unreadableFileRetries };
+  return { pendingWrites, unreadableProgress, unreadableStatuses, unreadablePlanObservations, unreadableScoreObservations,
+    unreadableGlobalRetry, unreadableFileRetries };
 }
 
 function lookupSheetRetry(get, asOf, spreadsheetId = null) {
@@ -474,6 +480,7 @@ async function syncTrainerSheets(db, targets, api, now, clock = Date.now, { rech
     const status = readSheetStatus(get.get(statusKey(spreadsheetId))?.value, asOf);
     const saveStatus = value => save.run(statusKey(spreadsheetId), JSON.stringify(value));
     let observedScores = status.protectedScores;
+    let unreadableScoreObservation = status.unreadableScoreObservation;
     let observedPlanDeadlines = status.protectedPlanDeadlines;
     let unreadablePlanObservation = status.unreadablePlanObservation;
     let operation;
@@ -493,7 +500,7 @@ async function syncTrainerSheets(db, targets, api, now, clock = Date.now, { rech
       if (records.error) throw records.error;
       if (!previous && !records.plans.length && !records.evaluations.length) {
         if (status.issue) saveStatus({ lastSuccess: status.lastSuccess, protectedScores: observedScores,
-          protectedPlanDeadlines: observedPlanDeadlines, unreadablePlanObservation });
+          protectedPlanDeadlines: observedPlanDeadlines, unreadablePlanObservation, unreadableScoreObservation });
         clearFileThrottle();
         continue;
       }
@@ -501,7 +508,7 @@ async function syncTrainerSheets(db, targets, api, now, clock = Date.now, { rech
       // A fresh read can confirm a manual repair or rebuild a damaged
       // protection observation. Do not poll healthy files for either.
       const recheckDue = recheckProtectedCells &&
-        (status.protectedScores?.length || status.protectedPlanDeadlines || status.unreadablePlanObservation) &&
+        (status.protectedScores?.length || status.protectedPlanDeadlines || status.unreadablePlanObservation || unreadableScoreObservation) &&
         (!status.lastSuccess || asOf - Date.parse(status.lastSuccess) >= protectedCellRecheckMs);
       if (previous === fingerprint && !status.issue && !recheckDue) {
         clearFileThrottle();
@@ -514,6 +521,7 @@ async function syncTrainerSheets(db, targets, api, now, clock = Date.now, { rech
       // A successful read establishes which manual scores were kept, even
       // if a later write to other cells fails. A failed read proves nothing.
       observedScores = protectedScores.length ? protectedScores : undefined;
+      unreadableScoreObservation = undefined;
       observedPlanDeadlines = safePlanDeadlines(protectedPlanDeadlines);
       unreadablePlanObservation = undefined;
       if (requests.length) {
@@ -538,7 +546,7 @@ async function syncTrainerSheets(db, targets, api, now, clock = Date.now, { rech
       limited = issue.code === 'rate_limit';
       transaction(db, () => {
         saveStatus({ lastSuccess: status.lastSuccess, protectedScores: observedScores,
-          protectedPlanDeadlines: observedPlanDeadlines, unreadablePlanObservation, issue });
+          protectedPlanDeadlines: observedPlanDeadlines, unreadablePlanObservation, unreadableScoreObservation, issue });
         // 503 can be specific to a complex spreadsheet. Back off just that file.
         if ('status' in issue && issue.status === 503) {
           save.run(fileKey, JSON.stringify(nextThrottle(fileThrottle, error.retryAfterSeconds, clock(), error.retryAfterAt)));

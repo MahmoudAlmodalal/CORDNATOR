@@ -1417,8 +1417,53 @@ function restoreVerifiedSheetsCopy(t, db) {
   assert.match(validation.stdout, /passed its local integrity check/u);
   assert.doesNotMatch(validation.stdout + validation.stderr, /synthetic-sheet-backup|fake-sheet-01/u);
   copyFileSync(backup, restored);
-  return { backup, restored, backupBytes };
+  return { backup, restored, backupBytes, validation };
 }
+
+test('damaged KPI protection is visible until the scheduled read rebuilds its observations', async t => {
+  const { db, targets, api, calls, weeks, sync, failNextRead } = fixture(t);
+  const { trainer, spreadsheetId } = targets[0];
+  await sync();
+  const manual = weeks[1].data[0].rowData[7].values[3];
+  manual.userEnteredValue = { numberValue: 0.7 };
+  const savedManual = structuredClone(manual);
+  const statusKey = `google_sheets_status:${spreadsheetId}`;
+  const saved = db.prepare('SELECT value FROM settings WHERE key=?').get(statusKey).value;
+  db.prepare('UPDATE settings SET value=? WHERE key=?').run(JSON.stringify({ ...JSON.parse(saved),
+    protectedScores: [{ week: 2, cell: 'fixture private damaged score' }],
+  }), statusKey);
+  let instant = Date.parse('2025-12-03T10:59:59Z');
+  const scheduled = () => syncTrainerSheets(db, targets, api, new Date(instant), () => instant, { recheckProtectedCells: true });
+  const report = async message_id => {
+    let output;
+    await sendSyncReport(db, [trainer], { message_id, chat: { id: 7 } }, { month: '2025-12' },
+      async text => { output = text; }, () => instant);
+    assert.doesNotMatch(output, /fixture private damaged score|fake-sheet-01|0\.7/u);
+    return output;
+  };
+  const warning = /تعذّر قراءة سجلّ درجات التقييم المحمية/u;
+  const before = await report(601);
+  assert.match(before, warning);
+  assert.match(before, /آخر نجاح مؤكّد: 2025-12-03 12:00/u);
+  assert.doesNotMatch(before, /D8/u);
+  const { backup, backupBytes, validation } = restoreVerifiedSheetsCopy(t, db);
+  assert.match(validation.stderr, /workbooks with unreadable saved protected score observations: 1\./u);
+  assert.doesNotMatch(validation.stdout + validation.stderr, /fixture private damaged score/u);
+  await scheduled();
+  assert.deepEqual([calls.reads, calls.batches.length], [1, 1]);
+
+  instant += 1000;
+  failNextRead();
+  await assert.rejects(scheduled(), /fixture sheet read unavailable/u);
+  assert.match(await report(602), warning);
+  await scheduled();
+  const after = await report(603);
+  assert.doesNotMatch(after, warning);
+  assert.match(after, /أُبقيت درجات يدوية[^\n]+D8 \(الأسبوع 2\)/u);
+  assert.deepEqual(manual, savedManual);
+  assert.deepEqual([calls.reads, calls.batches.length], [3, 1]);
+  assert.deepEqual(readFileSync(backup), backupBytes);
+});
 
 test('restoring a SQLite backup keeps an unconfirmed Sheets write until the workbook is re-read', async t => {
   const { db, sync, calls, weeks, api, targets, loseNextResponse } = fixture(t);
@@ -1868,7 +1913,8 @@ test('invalid status shapes are treated as unreadable without discarding a valid
   assert.deepEqual(sheetSyncStatus(db, 'fixture'), { lastSuccess, issue: { code: 'status_unreadable' } });
   save.run(JSON.stringify({ lastSuccess, protectedScores: [null, { week: 5, cell: 'D8' },
     { week: 1, cell: 'private fixture' }, { week: 1, cell: 'D8', score: 0.8 }, { week: 1, cell: 'D8' }] }));
-  assert.deepEqual(sheetSyncStatus(db, 'fixture'), { lastSuccess, protectedScores: [{ week: 1, cell: 'D8' }] });
+  assert.deepEqual(sheetSyncStatus(db, 'fixture'), { lastSuccess, unreadableScoreObservation: true,
+    protectedScores: [{ week: 1, cell: 'D8' }] });
 });
 
 async function checkSheetsQuotaIsolation(t, restore) {

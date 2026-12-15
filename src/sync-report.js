@@ -360,7 +360,7 @@ function buildReport(db, trainers, { month, alias, localId }, asOf, { runtime = 
   const failures = states.filter(({ hasProblem }) => hasProblem).length;
   const withoutResult = states.filter(({ hasProblem, state }) => !hasProblem && !state.lastSuccess).length;
   const hasProtectionNotice = state => Boolean(state.protectedScores?.length || state.protectedPlanDeadlines ||
-    state.unreadablePlanObservation);
+    state.unreadablePlanObservation || state.unreadableScoreObservation);
   states.sort((a, b) => Number(b.hasProblem) - Number(a.hasProblem) ||
     Number(hasProtectionNotice(b.state)) - Number(hasProtectionNotice(a.state)) || b.month.localeCompare(a.month));
   const period = (month ? ` · ${month}` : '') + (trainer ? ` · ${trainerName(trainer.name)}` : '');
@@ -386,7 +386,9 @@ function buildReport(db, trainers, { month, alias, localId }, asOf, { runtime = 
     const planNotice = state.unreadablePlanObservation
       ? '؛ تعذّر قراءة سجلّ المواعيد المحمية؛ تحقّق من مواعيد الخطة في بطاقات التكليف'
       : protectedPlanText(state.protectedPlanDeadlines, state.pendingWrite);
-    const line = `\n• ${name} · ${fileMonth}: ${pauseWarning}${issue}${pending}${progressWarning}${result}${retry}${protectedScoreText(state.protectedScores)}${planNotice}`;
+    const scoreNotice = protectedScoreText(state.protectedScores) + (state.unreadableScoreObservation
+      ? '؛ تعذّر قراءة سجلّ درجات التقييم المحمية بالكامل؛ راجع الحالة بعد الفحص المجدول' : '');
+    const line = `\n• ${name} · ${fileMonth}: ${pauseWarning}${issue}${pending}${progressWarning}${result}${retry}${scoreNotice}${planNotice}`;
     if (text.length + line.length > 3980) {
       const hint = trainer ? ` أضف الشهر، مثل /sync 2026-01 id ${trainer.id}، لتضييق العرض.`
         : ` أضف وسم المدرّب، مثل /sync ${month || '2026-01'} #أحمد.`;
