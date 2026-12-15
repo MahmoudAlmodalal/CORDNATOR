@@ -1411,3 +1411,35 @@ test('pending lists keep a permission repair open until the corrected resend is 
   assert.match(await list('/pending مراجعة'), /لا توجد ردود بانتظار تأكيد الربط/u);
   assert.equal(dueReminderCount(db, now), 0);
 });
+
+test('a confirmed access problem on a completed task shows a private card hint without reopening it', async t => {
+  const { db, cards, forward, press } = fixture(t);
+  const warning = /هذا البلاغ لا يعيد فتح التكليف ولا يشغّل التذكير/u;
+  await forward(1, 'ارفع تقرير الحضور يوم ٢٠٢٦-١٢-١٥ الساعة ١٦', 42);
+  await forward(2, 'رفعت التقرير', 42);
+  await press(1001, 'تأكيد الربط');
+
+  await forward(3, 'الرابط اللي بعثته خربان', 42);
+  assert.doesNotMatch(cards.get(1002).text, warning);
+  await press(1002, 'تأكيد الربط');
+  assert.match(cards.get(1002).text, warning);
+  assert.match(cards.get(1002).text, /أبلغ بالإنجاز/u);
+  const task = () => ({ ...db.prepare('SELECT status,due_at,last_reminder_for FROM tasks WHERE id=1').get() });
+  const original = { status: 'done', due_at: '2026-12-15T14:00:00.000Z', last_reminder_for: null };
+  assert.deepEqual(task(), original);
+
+  await forward(4, 'متى بدك تراجع التقرير؟', 42);
+  await press(1003, 'تأكيد الربط');
+  assert.doesNotMatch(cards.get(1003).text, warning);
+  await forward(5, 'رفعت التقرير بس الرابط بده صلاحية', 42);
+  await press(1004, 'تأكيد الربط');
+  assert.match(cards.get(1004).text, warning);
+  assert.deepEqual(task(), original);
+  assert.equal(dueReminderCount(db, new Date('2026-12-15T14:01:00Z')), 0);
+
+  await forward(6, 'أرسل ملخص الورشة', 43);
+  await forward(7, 'الملف تالف', 43);
+  await press(1006, 'تأكيد الربط');
+  assert.doesNotMatch(cards.get(1006).text, warning);
+  assert.equal(db.prepare('SELECT status FROM tasks WHERE id=6').get().status, 'following');
+});

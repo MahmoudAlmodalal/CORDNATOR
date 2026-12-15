@@ -4,7 +4,7 @@ const { sqlCalendarInstant, sqlDeadline } = require('./sql-timestamps');
 const { validCalendarDay } = require('./dates');
 const { analysisText, startsWithQuestion, completionReport, findReportedDelivery, startsWithConditionalCompletion,
   startsWithUncertainCompletion, startsWithPlannedDelivery, startsWithInProgressDelivery,
-  startsWithNegatedDelivery, passiveDeliveryHasFutureTiming, attachmentAccessIssue, isAttachmentAccessFollowup, deliveryAfterPermissionUpdate } = require('./arabic-message');
+  startsWithNegatedDelivery, passiveDeliveryHasFutureTiming, attachmentAccessIssue, startsWithAccessFailure, isAttachmentAccessFollowup, deliveryAfterPermissionUpdate } = require('./arabic-message');
 
 function confirmedReplyOrder(alias) {
   const received = sqlCalendarInstant(`${alias}.received_at`);
@@ -156,6 +156,13 @@ function undeliverableAttachment(delivery) {
   return !!issue && (!issue[2] || first === issue[2]);
 }
 
+function reportsDeliveryAccessFailure(text) {
+  const words = analysisText(text).replace(/[أإآ]/gu, 'ا');
+  if (startsWithAccessFailure(words)) return true;
+  const completion = findReportedDelivery(words);
+  return completion != null && undeliverableAttachment(words.slice(completion.index + completion[0].length).trim());
+}
+
 function unfinishedDelivery(delivery) {
   // Require an adjacent subject that refers back to the same item. A
   // standalone draft can be what was requested; a future unrelated file
@@ -278,4 +285,4 @@ function confirmReply(db, messageId, taskId) {
 }
 
 module.exports = { replyOutcome, candidates, suggestTask, requestAfterReply, prepareReply, confirmReply, recompute,
-  confirmedReplyOrder, confirmedLink, awaitingReview, excludedFromReview };
+  confirmedReplyOrder, confirmedLink, awaitingReview, excludedFromReview, reportsDeliveryAccessFailure };

@@ -52,9 +52,10 @@ function deliveryAfterPermissionUpdate(normalized) {
   // Only a complete, adjacent resend of the named file counts here.
   return explicitReplacementDelivery.test(tail) ? 'done' : 'followup';
 }
+const startsWithAccessFailure = normalized => standaloneAccessReport.test(normalized);
 // A report about access (even a repair) is not a new delivery.
 const isAttachmentAccessFollowup = normalized =>
-  standaloneAccessReport.test(normalized) || standalonePermissionUpdate.test(normalized);
+  startsWithAccessFailure(normalized) || standalonePermissionUpdate.test(normalized);
 // Skip the subject, auxiliary and emphasis in phrases such as «لو كنت فعلاً قد بعثت».
 // The completion still has to start immediately after this conditional lead.
 const conditionalLead = new RegExp(String.raw`^(?:(?:تمام|حاضر)(?:\s*[،,:]\s*|\s+))?${leadingConjunction}(?:[اإ]ذا|لو|في حال)\s+(?:(?:[أإا]نا|[أإا]نت|[أإا]حنا)\s+)?(?:(?:كنت|كان|كانت|كنا)\s+)?(?:(?:قد(?:\s+فعلا)?|فعلا(?:\s+قد)?)\s+)?`, 'u');
@@ -92,4 +93,4 @@ const startsWithUncertainCompletion = normalized => completionAfterLead(normaliz
 module.exports = { analysisText, politeRequest, startsWithQuestion, completionReport, findReportedDelivery,
   startsWithConditionalCompletion, startsWithUncertainCompletion, startsWithPlannedDelivery,
   startsWithInProgressDelivery, startsWithDeliveryReply, startsWithNegatedDelivery, passiveDeliveryHasFutureTiming,
-  attachmentAccessIssue, isAttachmentAccessFollowup, deliveryAfterPermissionUpdate };
+  attachmentAccessIssue, startsWithAccessFailure, isAttachmentAccessFollowup, deliveryAfterPermissionUpdate };

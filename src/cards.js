@@ -1,6 +1,6 @@
 'use strict';
 const { trainerChoices, trainerLabel } = require('./trainers');
-const { candidates, requestAfterReply, confirmedLink } = require('./replies');
+const { candidates, requestAfterReply, confirmedLink, reportsDeliveryAccessFailure } = require('./replies');
 const { duePrompt, formatDeadline, formatSavedDeadline, readDueDraft } = require('./dates');
 const { inspectKpi } = require('./trainer-sheet-data');
 const { sqlCalendarInstant, sqlDeadline, instantMillis } = require('./sql-timestamps');
@@ -85,6 +85,10 @@ function renderCard(db, m, view = {}) {
   if (unavailableTrainer) lines.push('المدرب المختار لم يعد نشطًا؛ اختر مدربًا آخر أو ألغِ المسودّة. لم تتغيّر البيانات المؤكّدة.');
   else if (draft) lines.push('راجِع التعديل ثم أكّده لتطبيقه.');
   else if (type === 'reply') lines.push(m.review === 'confirmed' ? 'تم تأكيد الربط' : 'بانتظار التأكيد');
+  if (!draft && m.type === 'reply' && m.review === 'confirmed' && m.outcome === 'followup'
+      && task?.status === 'done' && m.task_id === task.id && reportsDeliveryAccessFailure(m.original_text)) {
+    lines.push('هذا البلاغ لا يعيد فتح التكليف ولا يشغّل التذكير؛ يبقى التسليم السابق مؤكّدًا.');
+  }
   if (type === 'reply' && !task) lines.push('لا يوجد تكليف محدد للربط.');
   const kpi = type === 'unknown' || type === 'note' ? inspectKpi(m.original_text) : null;
   if (kpi?.invalidKpiPeriod) {
