@@ -2813,3 +2813,67 @@ test('/sync names the first three protected plan cells and counts the rest', asy
   assert.match(report, /عند آخر قراءة: 4 \(C6، C7، C18، و1 أخرى\)/u);
   assert.doesNotMatch(report, /C19|خاص تجريبي|15:00|sample-many-plan-cells/u);
 });
+
+test('/sync distinguishes an unreadable plan observation from an otherwise successful workbook', async t => {
+  const db = openDb();
+  t.after(() => db.close());
+  const trainers = [
+    { id: 'a', name: 'أحمد التجريبي', google_sheets: { '2026-01': 'sample-invalid-observation' } },
+    { id: 'b', name: 'سارة التجريبية', google_sheets: { '2026-01': 'sample-healthy-observation' } },
+  ];
+  loadTrainers(db, trainers);
+  db.exec(`INSERT INTO messages(id,message_key,trainer_id,type,review,task_id,original_text,received_at)
+    VALUES(1,'sample:1','a','request','recorded',1,'أرسل التقرير','2026-01-02T08:00:00Z'),
+          (2,'sample:2','b','request','recorded',2,'أرسل العرض','2026-01-02T08:00:00Z');
+    INSERT INTO tasks(id,trainer_id,title,due_at)
+    VALUES(1,'a','تقرير تجريبي','2026-01-02T12:00:00Z'),(2,'b','عرض تجريبي','2026-01-02T12:00:00Z');`);
+  const now = new Date('2026-01-02T09:00:00Z'), targets = sheetTargets(trainers);
+  const books = new Map(targets.map(({ spreadsheetId, trainer }) => [spreadsheetId, fakeWorkbook(trainer.name, 1, 2026).workbook]));
+  const reads = [], writes = [];
+  const affected = targets[0].spreadsheetId;
+  let fail = false;
+  const api = {
+    async read(id) {
+      reads.push(id);
+      if (fail && id === affected) throw new Error('synthetic unavailable');
+      return structuredClone(books.get(id));
+    },
+    async write(id, changes) { writes.push(id); applyCellChanges(books.get(id), changes); },
+  };
+  const sync = () => syncTrainerSheets(db, targets, api, now, () => now.getTime(), { recheckProtectedScores: true });
+  await sync();
+  const key = 'google_sheets_status:' + affected;
+  const status = () => db.prepare('SELECT value FROM settings WHERE key=?').get(key).value;
+  db.prepare('UPDATE settings SET value=? WHERE key=?').run(JSON.stringify({
+    lastSuccess: now.toISOString(), protectedPlanDeadlines: { count: 2, cells: ['C6', 'private fixture note'] },
+  }), key);
+  const corrupt = status();
+  let id = 100;
+  const report = async text => {
+    const message = { message_id: ++id, text, chat: { id: 7, type: 'private' } };
+    let answer;
+    await sendSyncReport(db, trainers, message, parseSyncRequest(message), async reply => { answer = reply; }, () => now.getTime());
+    return answer;
+  };
+  const warning = /تعذّر قراءة سجلّ المواعيد المحمية/u;
+  const all = await report('/sync 2026-01');
+  assert.match(all, /أحمد التجريبي · 2026-01:[^\n]+آخر نجاح مؤكّد[^\n]+تعذّر قراءة سجلّ المواعيد المحمية/u);
+  assert.match(all, /سارة التجريبية · 2026-01:[^\n]+آخر نجاح مؤكّد/u);
+  assert.doesNotMatch(all, /private fixture|sample-invalid|C6/u);
+  assert.doesNotMatch(await report('/sync 2026-01 id b'), warning);
+  assert.doesNotMatch(await report('/sync 2026-02 id a'), warning);
+  await sync();
+  assert.equal(status(), corrupt, 'reports and an unchanged schedule do not rewrite the warning');
+  assert.deepEqual([reads.length, writes.length], [2, 2]);
+  db.exec("UPDATE tasks SET title='عنوان تجريبي محدّث' WHERE id=1");
+  fail = true;
+  await assert.rejects(sync(), /synthetic unavailable/u);
+  assert.match(await report('/sync 2026-01 id a'), warning);
+  assert.doesNotMatch(status(), /private fixture note|C6/u);
+
+  fail = false;
+  await sync();
+  assert.doesNotMatch(await report('/sync 2026-01 id a'), warning);
+  assert.deepEqual(reads.slice(2), [affected, affected]);
+  assert.deepEqual(writes.slice(2), [affected]);
+});

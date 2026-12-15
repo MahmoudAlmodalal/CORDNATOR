@@ -351,9 +351,10 @@ function buildReport(db, trainers, { month, alias, localId }, asOf, { runtime = 
   });
   const failures = states.filter(({ hasProblem }) => hasProblem).length;
   const withoutResult = states.filter(({ hasProblem, state }) => !hasProblem && !state.lastSuccess).length;
+  const hasProtectionNotice = state => Boolean(state.protectedScores?.length || state.protectedPlanDeadlines ||
+    state.unreadablePlanObservation);
   states.sort((a, b) => Number(b.hasProblem) - Number(a.hasProblem) ||
-    Number(Boolean(b.state.protectedScores?.length || b.state.protectedPlanDeadlines)) -
-    Number(Boolean(a.state.protectedScores?.length || a.state.protectedPlanDeadlines)) || b.month.localeCompare(a.month));
+    Number(hasProtectionNotice(b.state)) - Number(hasProtectionNotice(a.state)) || b.month.localeCompare(a.month));
   const period = (month ? ` · ${month}` : '') + (trainer ? ` · ${trainerName(trainer.name)}` : '');
   const { retryAt, unreadable } = sheetRetryStatus(db, asOf);
   let text = `${notices}\n\nآخر حالة مسجّلة لمزامنة Google Sheets (بتوقيت القدس)${period}\nالملفات: ${states.length} · بها مشكلة: ${failures}`;
@@ -372,7 +373,10 @@ function buildReport(db, trainers, { month, alias, localId }, asOf, { runtime = 
     const pauseWarning = delay.unreadable ? 'تعذّر قراءة مهلة هذا الملف المحفوظة. ' : '';
     const retry = fileRetryAt != null && fileRetryAt > (retryAt ?? 0)
       ? `؛ مؤجّل حتى نحو ${formatDeadline(Math.ceil(fileRetryAt / 60_000) * 60_000)}` : '';
-    const line = `\n• ${name} · ${fileMonth}: ${pauseWarning}${issue}${pending}${result}${retry}${protectedScoreText(state.protectedScores)}${protectedPlanText(state.protectedPlanDeadlines)}`;
+    const planNotice = state.unreadablePlanObservation
+      ? '؛ تعذّر قراءة سجلّ المواعيد المحمية؛ تحقّق من مواعيد الخطة في بطاقات التكليف'
+      : protectedPlanText(state.protectedPlanDeadlines);
+    const line = `\n• ${name} · ${fileMonth}: ${pauseWarning}${issue}${pending}${result}${retry}${protectedScoreText(state.protectedScores)}${planNotice}`;
     if (text.length + line.length > 3980) {
       const hint = trainer ? ` أضف الشهر، مثل /sync 2026-01 id ${trainer.id}، لتضييق العرض.`
         : ` أضف وسم المدرّب، مثل /sync ${month || '2026-01'} #أحمد.`;

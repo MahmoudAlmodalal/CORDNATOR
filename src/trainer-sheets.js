@@ -94,7 +94,8 @@ function readSheetStatus(value, asOf) {
   const protectedPlanDeadlines = safePlanDeadlines(saved.protectedPlanDeadlines);
   const previous = { ...(validTime ? { lastSuccess } : {}), ...(protectedScores.length ? { protectedScores } : {}),
     ...(protectedPlanDeadlines ? { protectedPlanDeadlines } : {}),
-    ...(saved.protectedPlanDeadlines !== undefined && !protectedPlanDeadlines ? { unreadablePlanObservation: true } : {}) };
+    ...(!protectedPlanDeadlines && (saved.protectedPlanDeadlines !== undefined || saved.unreadablePlanObservation === true)
+      ? { unreadablePlanObservation: true } : {}) };
   if ((lastSuccess != null && !validTime) || (issue != null && typeof issue.code !== 'string')) {
     return { ...previous, ...unreadable };
   }
@@ -413,6 +414,7 @@ async function syncTrainerSheets(db, targets, api, now, clock = Date.now, { rech
     const saveStatus = value => save.run(statusKey(spreadsheetId), JSON.stringify(value));
     let observedScores = status.protectedScores;
     let observedPlanDeadlines = status.protectedPlanDeadlines;
+    let unreadablePlanObservation = status.unreadablePlanObservation;
     let operation;
     try {
       const key = progressKey(spreadsheetId);
@@ -430,7 +432,7 @@ async function syncTrainerSheets(db, targets, api, now, clock = Date.now, { rech
       if (records.error) throw records.error;
       if (!previous && !records.plans.length && !records.evaluations.length) {
         if (status.issue) saveStatus({ lastSuccess: status.lastSuccess, protectedScores: observedScores,
-          protectedPlanDeadlines: observedPlanDeadlines });
+          protectedPlanDeadlines: observedPlanDeadlines, unreadablePlanObservation });
         clearFileThrottle();
         continue;
       }
@@ -451,6 +453,7 @@ async function syncTrainerSheets(db, targets, api, now, clock = Date.now, { rech
       // if a later write to other cells fails. A failed read proves nothing.
       observedScores = protectedScores.length ? protectedScores : undefined;
       observedPlanDeadlines = safePlanDeadlines(protectedPlanDeadlines);
+      unreadablePlanObservation = undefined;
       if (requests.length) {
         // A response can be lost after Google applies the write. Re-read even
         // if a subsequent Telegram correction returns to the prior snapshot.
@@ -471,7 +474,7 @@ async function syncTrainerSheets(db, targets, api, now, clock = Date.now, { rech
       limited = issue.code === 'rate_limit';
       transaction(db, () => {
         saveStatus({ lastSuccess: status.lastSuccess, protectedScores: observedScores,
-          protectedPlanDeadlines: observedPlanDeadlines, issue });
+          protectedPlanDeadlines: observedPlanDeadlines, unreadablePlanObservation, issue });
         // 503 can be specific to a complex spreadsheet. Back off just that file.
         if ('status' in issue && issue.status === 503) {
           save.run(fileKey, JSON.stringify(nextThrottle(fileThrottle, error.retryAfterSeconds, clock(), error.retryAfterAt)));
