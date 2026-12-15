@@ -266,6 +266,24 @@ test('a standalone formal half-delivery reports progress, not full delivery', ()
   ]) assert.equal(replyOutcome(text), 'done', text);
 });
 
+test('a final courtesy does not turn a half-delivery into a completed report', () => {
+  for (const text of [
+    'أرسلت نصف التقرير، شكرًا!',
+    'رفعت نصف تقرير الحضور. يعطيك العافية',
+    'أرسلت النصف الأول من العرض فقط؛ بارك الله فيك.',
+  ]) {
+    assert.equal(classify(text), 'reply', text);
+    assert.equal(replyOutcome(text), 'followup', text);
+  }
+  for (const text of [
+    'أرسلت التقرير كامل، شكرًا',
+    'رفعت نص التقرير كامل، يعطيك العافية',
+    'رفعت التقرير بعد نصف ساعة، بارك الله فيك',
+    'رفعت نصف التقرير، وباقي التقرير رفعته قبل الاجتماع. شكرًا',
+    'أرسلت نصف التقرير، شكرًا، وبعدها أرسلت التقرير كامل',
+  ]) assert.equal(replyOutcome(text), 'done', text);
+});
+
 test('colloquial and formal half deliveries keep only the same unfinished report open', () => {
   for (const text of [
     'رفعت نص التقرير، والباقي بكرا',
