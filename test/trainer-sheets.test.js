@@ -1350,6 +1350,60 @@ test('/sync shows an interrupted Sheets write beside the older confirmed success
   assert.deepEqual([calls.reads, calls.batches.length], [4, 2], 'recovery reads rather than resending the applied batch');
 });
 
+test('/sync and backup checks flag unreadable Sheets progress until a confirmed recheck', async t => {
+  const { db, targets, sync, calls, failNextRead } = fixture(t);
+  const { trainer, spreadsheetId } = targets[0];
+  const instant = Date.parse('2025-12-03T10:02:00Z');
+  const progressKey = `google_sheets:${spreadsheetId}`;
+  const stored = () => db.prepare('SELECT value FROM settings WHERE key=?').get(progressKey).value;
+  await sync();
+  const fingerprint = stored();
+  const damaged = 'fixture private damaged checkpoint';
+  db.prepare('UPDATE settings SET value=? WHERE key=?').run(damaged, progressKey);
+  const report = async (id, month = '2025-12') => {
+    let output;
+    await sendSyncReport(db, [trainer], { message_id: id, chat: { id: 7 } }, { month },
+      async text => { output = text; }, () => instant);
+    assert.doesNotMatch(output, /fixture private damaged checkpoint|fake-sheet-01|بلا تأكيد محفوظ/u);
+    return output;
+  };
+  const warning = /تعذّر قراءة سجلّ تقدّم المزامنة المحفوظ/u;
+  const first = await report(201);
+  assert.match(first, /الملفات: 1 · بها مشكلة: 1/u);
+  assert.match(first, warning);
+  assert.match(first, /آخر نجاح مؤكّد: 2025-12-03 12:00/u);
+  assert.doesNotMatch(await report(202, '2026-01'), warning);
+  assert.equal(stored(), damaged);
+  assert.deepEqual([calls.reads, calls.batches.length], [1, 1], 'status must remain read-only');
+
+  const dir = mkdtempSync(join(tmpdir(), 'trainer-sheets-progress-'));
+  t.after(() => rmSync(dir, { recursive: true }));
+  const backup = join(dir, 'fixture-progress.sqlite');
+  db.prepare('VACUUM INTO ?').run(backup);
+  const bytes = readFileSync(backup);
+  const validation = spawnSync(process.execPath, [resolve(__dirname, '../scripts/check-backup.js'), backup],
+    { cwd: dir, env: {}, encoding: 'utf8' });
+  assert.equal(validation.status, 0, validation.stderr);
+  assert.match(validation.stderr, /Google Sheets workbooks with unreadable saved sync progress: 1\./u);
+  assert.doesNotMatch(validation.stdout + validation.stderr, /fixture private damaged checkpoint|fake-sheet-01/u);
+
+  failNextRead();
+  await assert.rejects(sync(), /fixture sheet read unavailable/u);
+  const failed = await report(203);
+  assert.match(failed, /تعذّرت المزامنة/u);
+  assert.match(failed, warning);
+  assert.equal(stored(), damaged);
+
+  await sync();
+  await sync();
+  const recovered = await report(204);
+  assert.match(recovered, /الملفات: 1 · بها مشكلة: 0/u);
+  assert.doesNotMatch(recovered, warning);
+  assert.equal(stored(), fingerprint);
+  assert.deepEqual([calls.reads, calls.batches.length], [3, 1], 'recheck does not repeat an already applied write');
+  assert.deepEqual(readFileSync(backup), bytes);
+});
+
 function restoreVerifiedSheetsCopy(t, db) {
   const dir = mkdtempSync(join(tmpdir(), 'trainer-sheets-restore-'));
   t.after(() => rmSync(dir, { recursive: true }));

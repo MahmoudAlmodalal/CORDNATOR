@@ -354,7 +354,8 @@ function buildReport(db, trainers, { month, alias, localId }, asOf, { runtime = 
   const states = targets.map(target => {
     const state = reader.status(target.spreadsheetId);
     const delay = reader.retry(target.spreadsheetId);
-    return { ...target, state, delay, hasProblem: Boolean(state.issue || state.pendingWrite || delay.unreadable) };
+    return { ...target, state, delay,
+      hasProblem: Boolean(state.issue || state.pendingWrite || state.unreadableProgress || delay.unreadable) };
   });
   const failures = states.filter(({ hasProblem }) => hasProblem).length;
   const withoutResult = states.filter(({ hasProblem, state }) => !hasProblem && !state.lastSuccess).length;
@@ -376,6 +377,8 @@ function buildReport(db, trainers, { month, alias, localId }, asOf, { runtime = 
     const issue = state.issue ? `${describeIssue(state.issue)}. ` : '';
     const pending = state.pendingWrite && state.issue?.code !== 'write_unconfirmed'
       ? 'آخر كتابة بلا تأكيد محفوظ؛ سيُعاد التحقّق من الملف قبل تكرارها. ' : '';
+    const progressWarning = state.unreadableProgress
+      ? 'تعذّر قراءة سجلّ تقدّم المزامنة المحفوظ؛ راجع الحالة بعد الفحص المجدول. ' : '';
     const { retryAt: fileRetryAt } = delay;
     const pauseWarning = delay.unreadable ? 'تعذّر قراءة مهلة هذا الملف المحفوظة. ' : '';
     const retry = fileRetryAt != null && fileRetryAt > (retryAt ?? 0)
@@ -383,7 +386,7 @@ function buildReport(db, trainers, { month, alias, localId }, asOf, { runtime = 
     const planNotice = state.unreadablePlanObservation
       ? '؛ تعذّر قراءة سجلّ المواعيد المحمية؛ تحقّق من مواعيد الخطة في بطاقات التكليف'
       : protectedPlanText(state.protectedPlanDeadlines, state.pendingWrite);
-    const line = `\n• ${name} · ${fileMonth}: ${pauseWarning}${issue}${pending}${result}${retry}${protectedScoreText(state.protectedScores)}${planNotice}`;
+    const line = `\n• ${name} · ${fileMonth}: ${pauseWarning}${issue}${pending}${progressWarning}${result}${retry}${protectedScoreText(state.protectedScores)}${planNotice}`;
     if (text.length + line.length > 3980) {
       const hint = trainer ? ` أضف الشهر، مثل /sync 2026-01 id ${trainer.id}، لتضييق العرض.`
         : ` أضف وسم المدرّب، مثل /sync ${month || '2026-01'} #أحمد.`;

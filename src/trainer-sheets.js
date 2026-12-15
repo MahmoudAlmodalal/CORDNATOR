@@ -48,6 +48,7 @@ function syncIssue(error, operation) {
 const progressPrefix = 'google_sheets:';
 const progressKey = spreadsheetId => `${progressPrefix}${spreadsheetId}`;
 const writePending = 'pending';
+const validFingerprint = value => typeof value === 'string' && /^[a-f0-9]{64}$/u.test(value);
 const protectedScoreRecheckMs = 60 * 60_000;
 const statusPrefix = 'google_sheets_status:';
 const statusKey = spreadsheetId => `${statusPrefix}${spreadsheetId}`;
@@ -76,13 +77,14 @@ function safePlanDeadlines(value) {
 
 /** @typedef {{lastSuccess?: string, unreadablePlanObservation?: boolean, issue?: {code: string}, protectedPlanDeadlines?: {count: number, cells: string[], afterConfirmedInsert?: boolean}, protectedScores?: Array<{week: number, cell: string, nonNumeric?: boolean}>}} SavedSheetStatus */
 
-/** @returns {SavedSheetStatus & {pendingWrite?: boolean}} */
+/** @returns {SavedSheetStatus & {pendingWrite?: boolean, unreadableProgress?: boolean}} */
 function lookupSheetStatus(get, spreadsheetId, asOf) {
   const saved = readSheetStatus(get.get(statusKey(spreadsheetId))?.value, asOf);
+  const progress = get.get(progressKey(spreadsheetId))?.value;
   // A failed re-read can replace the last issue without confirming the write.
-  const pending = get.get(progressKey(spreadsheetId))?.value === writePending
-    ? { pendingWrite: true } : {};
-  return { ...saved, ...pending };
+  if (progress === writePending) return { ...saved, pendingWrite: true };
+  if (progress !== undefined && !validFingerprint(progress)) return { ...saved, unreadableProgress: true };
+  return saved;
 }
 
 function sheetSyncStatus(db, spreadsheetId, asOf = Date.now()) {
@@ -112,6 +114,7 @@ function readSheetStatus(value, asOf) {
 
 function sheetSyncBackupWarnings(db, asOf = Date.now()) {
   let pendingWrites = 0;
+  let unreadableProgress = 0;
   let unreadableStatuses = 0;
   let unreadablePlanObservations = 0;
   let unreadableGlobalRetry = false;
@@ -125,13 +128,14 @@ function sheetSyncBackupWarnings(db, asOf = Date.now()) {
       if (!readThrottle(value)) unreadableFileRetries++;
     } else if (key.startsWith(progressPrefix)) {
       if (value === writePending) pendingWrites++;
+      else if (!validFingerprint(value)) unreadableProgress++;
     } else {
       const status = readSheetStatus(value, asOf);
       if (status.issue?.code === 'status_unreadable') unreadableStatuses++;
       if ('unreadablePlanObservation' in status && status.unreadablePlanObservation) unreadablePlanObservations++;
     }
   }
-  return { pendingWrites, unreadableStatuses, unreadablePlanObservations, unreadableGlobalRetry, unreadableFileRetries };
+  return { pendingWrites, unreadableProgress, unreadableStatuses, unreadablePlanObservations, unreadableGlobalRetry, unreadableFileRetries };
 }
 
 function lookupSheetRetry(get, asOf, spreadsheetId = null) {
