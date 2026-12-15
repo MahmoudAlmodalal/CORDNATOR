@@ -671,3 +671,30 @@ test('a wish or mistaken assumption about sending is not a delivery confirmation
   confirmReply(db, 7, 1);
   assert.equal(task().status, 'done');
 });
+
+test('an explicitly wrong delivery is a follow-up, not a completed task', t => {
+  const { db, incoming } = fixture(t);
+  const task = () => candidates(db, 'a')[0];
+  for (const [index, text] of [
+    'للأسف رفعته على الملف الغلط',
+    'أرسلت الملف الخطأ',
+    'بعثت التقرير في المجلد الخطأ',
+    'رفعت نسخة قديمة بدل النسخة النهائية',
+    'تم إرسال النسخة القديمة بدلًا من النسخة المطلوبة',
+  ].entries()) {
+    assert.equal(replyOutcome(text), 'followup', text);
+    const id = index + 2;
+    prepareReply(db, incoming(id, text));
+    confirmReply(db, id, 1);
+    assert.equal(task().status, 'following', text);
+  }
+  for (const text of [
+    'رفعت التقرير، وبعدين راجعت الملف الغلط',
+    'رفعت تقريرًا عن الملف الغلط',
+    'رفعت نسخة قديمة للأرشيف',
+    'بعثت التقرير على المجلد الصحيح',
+  ]) assert.equal(replyOutcome(text), 'done', text);
+  prepareReply(db, incoming(7, 'رفعت النسخة النهائية في المجلد الصحيح'));
+  confirmReply(db, 7, 1);
+  assert.equal(task().status, 'done');
+});

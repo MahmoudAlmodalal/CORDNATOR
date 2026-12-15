@@ -156,6 +156,11 @@ function unfinishedDelivery(delivery) {
     || explicitlyUnsentRemainder(delivery) || hasUntimedRemainder(delivery);
 }
 
+// Only the delivery's object or destination can invalidate it here.
+const wrongDeliveryObject = /^(?:(?:على|في|الى)\s+)?(?:ال)?(?:ملف|مجلد|رابط|نسخ[ةه])\s+(?:ال)?(?:غلط|خط[اأ]|خاطئ[ةه]?)(?=\s|$)/u;
+const wrongDeliveryDestination = /^(?:التقرير|الملف|الفيديو|النسخ[ةه])\s+(?:على|في|الى)\s+(?:ال)?(?:ملف|مجلد|رابط)\s+(?:ال)?(?:غلط|خط[اأ]|خاطئ)(?=\s|$)/u;
+const supersededDelivery = /^(?:ال)?نسخ[ةه]\s+(?:ال)?قديم[ةه]\s+بدلا?(?:\s+من)?\s+(?:ال)?نسخ[ةه]\s+(?:النهائي[ةه]|المطلوب[ةه])(?=\s|$)/u;
+
 function replyOutcome(text) {
   const words = analysisText(text).replace(/[أإآ]/gu, 'ا');
   if (/(?:^|[^\p{L}])(?:ما|لم|لن|مش|مو|لا|لسه|لسا|لسى|لمّا|رفعتش)(?=$|[^\p{L}])/u.test(words)
@@ -170,7 +175,8 @@ function replyOutcome(text) {
   if (/^(?:فقط\s+)?جزءا?\s+من(?:\s|$)/u.test(detail)
       || /(?:^|[^\p{L}])جزئيا(?=$|[^\p{L}])/u.test(detail)
       || /^(?:ال)?نسخ[ةه]\s+غير\s+(?:كامل|مكتمل)[ةه]?(?:\s|$)/u.test(detail)
-      || unfinishedDelivery(delivery)) return 'followup';
+      || wrongDeliveryObject.test(detail) || wrongDeliveryDestination.test(detail)
+      || supersededDelivery.test(detail) || unfinishedDelivery(delivery)) return 'followup';
   return 'done';
 }
 
