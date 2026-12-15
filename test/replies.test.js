@@ -1500,3 +1500,43 @@ test('a visible request-access prompt qualifies only the adjacent file or link',
   assert.equal(candidates(db, 'a')[0].status, 'done');
   assert.equal(dueReminderCount(db, when), 0);
 });
+
+test('an explicit access-denied screen remains a follow-up for the same attachment', t => {
+  const { db, incoming } = fixture(t);
+  const { reportsDeliveryAccessFailure } = require('../src/replies');
+  const { dueReminderCount } = require('../src/reminders');
+  const when = new Date('2026-05-10T09:00:00.000Z');
+  db.exec("UPDATE tasks SET due_at='2026-05-10T08:59:00.000Z' WHERE id=1");
+  const sample = 'رفعت التقرير، بس الرابط بيطلع الوصول مرفوض';
+  for (const text of [
+    sample,
+    'الرابط بيظهر الوصول مرفوض',
+    'الملف اللي بعثته بطلع الوصول مرفوض عند المستلمين',
+    'رفعت التقرير، بس الرابط بيظهر ما عندك صلاحية',
+    'أرسلت التقرير والرابط الخاص بالتقرير يظهر ما عندك صلاحية الوصول',
+  ]) {
+    assert.equal(classify(text), 'reply', text);
+    assert.equal(replyOutcome(text), 'followup', text);
+    assert.equal(reportsDeliveryAccessFailure(text), true, text);
+  }
+  for (const text of [
+    'رفعت التقرير، بس رابط الفيديو الثاني بيظهر الوصول مرفوض',
+    'رفعت التقرير، بس رابط الفيديو الثاني بيظهر ما عندك صلاحية',
+    'رفعت التقرير، الرابط بيظهر خطأ',
+    'رفعت التقرير، الرابط بيطلع صفحة تسجيل الدخول',
+    'رفعت التقرير، الرابط بيظهر الوصول مرفوض للملف القديم',
+  ]) {
+    assert.equal(replyOutcome(text), 'done', text);
+    assert.equal(reportsDeliveryAccessFailure(text), false, text);
+  }
+  assert.equal(classify('الرابط بيظهر خطأ'), 'unknown');
+  assert.equal(prepareReply(db, incoming(2, sample)).outcome, 'followup');
+  assert.equal(candidates(db, 'a')[0].status, 'waiting');
+  confirmReply(db, 2, 1);
+  assert.equal(candidates(db, 'a')[0].status, 'following');
+  assert.equal(dueReminderCount(db, when), 1);
+  prepareReply(db, incoming(3, 'أعدت إرسال التقرير والرابط صار شغال'));
+  confirmReply(db, 3, 1);
+  assert.equal(candidates(db, 'a')[0].status, 'done');
+  assert.equal(dueReminderCount(db, when), 0);
+});

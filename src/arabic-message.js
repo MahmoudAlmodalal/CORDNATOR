@@ -44,8 +44,10 @@ const cannotOpenAttachment = String.raw`(?:(?:ما|لا)\s+(?:ب?يفتحش?|ب?
 // A recipient-side qualifier does not change the fault, but a sender-only
 // observation or a longer ambiguous continuation is not the same evidence.
 const recipientAccessScope = String.raw`(?:\s+(?:عند|لدى)\s+المستلمين)?`;
-const missingAttachmentPermission = String.raw`(?:بده|يحتاج|يتطلب|يطلب|بيطلب|بطلب)\s+(?:صلاحية(?:\s+(?:ال)?(?:دخول|وصول))?|[اإ]ذن\s+الوصول)`;
-const attachmentPermissionPrompt = String.raw`(?:بيطلع|بطلع|بيظهر|يظهر)\s+طلب\s+(?:وصول|[اإ]ذن\s+الوصول)`;
+const accessPermission = String.raw`صلاحية(?:\s+(?:ال)?(?:دخول|وصول))?`;
+const missingAttachmentPermission = String.raw`(?:بده|يحتاج|يتطلب|يطلب|بيطلب|بطلب)\s+(?:${accessPermission}|[اإ]ذن\s+الوصول)`;
+const permissionScreenText = String.raw`(?:طلب\s+(?:وصول|[اإ]ذن\s+الوصول)|الوصول\s+مرفوض|ما\s+عندك\s+${accessPermission})`;
+const attachmentPermissionPrompt = String.raw`(?:بيطلع|بطلع|بيظهر|يظهر)\s+${permissionScreenText}`;
 const attachmentAccessIssue = String.raw`(?:${cannotOpenAttachment}|خربان|معطل|تالف|مقفول|منتهي(?:\s+الصلاحية)?|${missingAttachmentPermission}|${attachmentPermissionPrompt})${recipientAccessScope}`;
 const sentAttachmentReference = String.raw`(?:اللي|الذي)\s+(?:بعثته|[اأإ]رسلته|رفعته)`;
 const attachmentReference = String.raw`(?:الرابط|الملف)(?:\s+${sentAttachmentReference})?\s*(?:[,،]\s*|\s+)`;
