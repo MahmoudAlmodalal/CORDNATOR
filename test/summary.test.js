@@ -311,6 +311,48 @@ test('lists open assignments under their trainer and includes reopened assignmen
   assert.doesNotMatch(inbox[1], /جدول التدريب/);
 });
 
+test('long assignment lists stream raw rows without changing page text or order', async t => {
+  const db = openDb();
+  t.after(() => db.close());
+  db.exec(`INSERT INTO trainers(id,name) VALUES ('a','أحمد'),('b','بلال');
+    WITH RECURSIVE fixture(id) AS (VALUES(1) UNION ALL SELECT id+1 FROM fixture WHERE id<2000)
+    INSERT INTO tasks(id,trainer_id,title,status,due_at)
+    SELECT id, CASE id%2 WHEN 0 THEN 'a' ELSE 'b' END,
+      printf('تكليف اصطناعي %04d بنص تجريبي',id),
+      CASE WHEN id%3=0 THEN 'following' ELSE 'waiting' END,
+      CASE WHEN id%4=0 THEN NULL ELSE '2026-01-15T14:30:00Z' END FROM fixture;`);
+  const counts = { streamed: 0, bulk: 0 };
+  const adapter = streaming => ({ prepare(sql) {
+    const statement = db.prepare(sql);
+    if (!sql.includes('AS review_pending')) return statement;
+    return {
+      all(...args) {
+        const rows = statement.all(...args);
+        if (streaming) counts.bulk += rows.length;
+        return rows;
+      },
+      ...(streaming ? { *iterate(...args) {
+        for (const row of statement.iterate(...args)) { counts.streamed++; yield row; }
+      } } : {}),
+    };
+  } });
+  const now = new Date('2026-01-15T15:00:00Z');
+  async function render(database, message_id) {
+    const pages = [];
+    const message = { message_id, chat: { id: 7, type: 'private' }, text: '/pending' };
+    await sendOpenTasks(database, now, message, parsePendingRequest(message), async page => pages.push(page));
+    return pages;
+  }
+  const fallback = await render(adapter(false), 203);
+  const streamed = await render(adapter(true), 204);
+  assert.ok(streamed.length > 10);
+  assert.deepEqual(streamed, fallback);
+  assert.deepEqual(counts, { streamed: 2000, bulk: 0 });
+  assert.ok(streamed.every(page => page.length <= 4096));
+  assert.match(streamed[0], /أحمد[\s\S]*0002/u);
+  assert.match(streamed.at(-1), /بلال/u);
+});
+
 test('the overdue list retrieves only the matching past deadlines from SQLite', async t => {
   const db = openDb();
   t.after(() => db.close());

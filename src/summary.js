@@ -75,7 +75,7 @@ function summaryPages(db, now, {
   const afterLast = dayRange ? calendarMidnight(shiftDay(dayRange.last, 1)) : null;
   // Fall back to matching local dates below if a midnight has no instant.
   const bounded = first !== null && afterLast !== null && first < afterLast;
-  const rows = db.prepare(`
+  const query = db.prepare(`
     SELECT tasks.id, tasks.trainer_id, trainers.name, tasks.title, tasks.status, tasks.due_at, tasks.due_draft,
       ${dueInstant} AS due_instant,
       request.draft IS NOT NULL AS correction_pending,
@@ -90,8 +90,12 @@ function summaryPages(db, now, {
       ${undated ? `AND ${dueInstant} IS NULL` : ''}
       ${bounded ? `AND ${dueInstant} >= ? AND ${dueInstant} < ?` : ''}
     ORDER BY trainers.name, tasks.trainer_id, due_instant IS NULL, due_instant, tasks.id
-  `).all(...(onlyTrainer == null ? [] : [onlyTrainer]), ...(dueReminders || overdue ? [asOf / 1000] : []),
-    ...(bounded ? [first, afterLast] : []));
+  `);
+  const params = [...(onlyTrainer == null ? [] : [onlyTrainer]), ...(dueReminders || overdue ? [asOf / 1000] : []),
+    ...(bounded ? [first, afterLast] : [])];
+  // Finish the snapshot synchronously before sending, but do not retain a
+  // second copy of the raw rows alongside the rendered pages.
+  const rows = typeof query.iterate === 'function' ? query.iterate(...params) : query.all(...params);
 
   const pages = [];
   let body = firstHeading;
