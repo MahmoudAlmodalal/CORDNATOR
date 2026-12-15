@@ -2553,6 +2553,54 @@ test('/sync filters the Sheets status by trainer without hiding OneDrive or chan
   try { assert.equal(db.prepare('SELECT COUNT(*) AS n FROM trainers').get().n, 0); }
   finally { db.close(); }
 });
+test('a collision between long trainer names leaves /sync within the Telegram limit', async t => {
+  const db = openDb();
+  t.after(() => db.close());
+  const { startDue } = require('../src/dates');
+  const { recordScheduledCheck, recordScheduledResult } = require('../src/schedule-status');
+  const now = Date.parse('2026-01-15T16:30:00Z');
+  const directory = Array.from({ length: 14 }, (_, index) => ({
+    id: `trainer-fixture-0000${index}`, alias: 'مشترك',
+    name: `مدرب ${index} ${'تجريبي 🌟 '.repeat(24)}`,
+  }));
+  loadTrainers(db, directory);
+  const trainer = directory[0].id;
+  const put = db.prepare(`INSERT INTO tasks(id,trainer_id,title,due_at,due_draft,last_reminder_for)
+    VALUES (?,?,'عنوان خاص تجريبي',?,?,?)`);
+  for (let id = 1; id <= 4; id++) put.run(id, trainer, '2026-01-15T10:00:00Z', '{private draft', id === 1 ? 'private receipt' : null);
+  put.run(5, trainer, '2026-02-30T10:00:00Z', null, null);
+  put.run(6, trainer, null, JSON.stringify(startDue(new Date(now).toISOString()).draft), null);
+  db.prepare('INSERT INTO reminder_unconfirmed(task_id,deadline) VALUES(?,?)').run(1, '2026-01-15T10:00:00.000Z');
+  const add = db.prepare(`INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,draft,pending_view,card_creation_unconfirmed)
+    VALUES (?,?, 'نص خاص تجريبي','2026-01-15T10:00:00Z',?,?,'pending',?,?,?)`);
+  add.run(51, 'fixture:intake', null, 'unknown', null, '{}', 1);
+  add.run(52, 'fixture:review', trainer, 'reply', null, null, 0);
+  add.run(53, 'fixture:correction', trainer, 'note', '{}', null, 0);
+  const save = db.prepare('INSERT INTO settings(key,value) VALUES(?,?)');
+  for (const [key,value] of [['daily_summary','{"date":"2026-01-14","unconfirmed":true,"confirmed":1,"total":2}'],
+    ['export_pending','2'],['export_archive_uploaded','2'],['export_archive_snapshot','broken'],
+    ['export_last_success','broken'],['export_throttle','broken'],['scheduled_telegram_throttle','broken']]) save.run(key,value);
+  const began = recordScheduledCheck(db, new Date(now - 700_000), now - 600_000);
+  recordScheduledResult(db, began, false, now - 599_000, new Set(['telegram','onedrive','sheets']));
+  const message = { message_id: 93, text: '/sync ٢٠٢٦-٠١ #مشترك', chat: { id: 7, type: 'private' } };
+  const replies = [];
+  const report = () => sendSyncReport(db, directory, message, parseSyncRequest(message), async text => {
+    assert.ok(text.length <= 4096, `Telegram message contains ${text.length} UTF-16 code units`);
+    replies.push(text);
+  }, () => now);
+  await report();
+  await report();
+  assert.equal(replies.length, 1);
+  const [text] = replies;
+  assert.match(text, /أُوقف الرفع التلقائي/u);
+  assert.match(text, /محاولات تذكير بلا تأكيد وصول/u);
+  assert.match(text, /مسودّات موعد غير قابلة للقراءة: 4/u);
+  assert.match(text, /تأخّر الفحص المجدول/u);
+  assert.match(text, /\/sync 2026-01 id trainer-fixture-00000/u);
+  assert.match(text, /الاسم الكامل لتضييق البحث/u);
+  assert.doesNotMatch(text, /private draft|private receipt|نص خاص تجريبي|[\uD800-\uDFFF]/u);
+});
+
 test('a trainer with several monthly files needs one local read per record type', async t => {
   const db = openDb();
   t.after(() => db.close());

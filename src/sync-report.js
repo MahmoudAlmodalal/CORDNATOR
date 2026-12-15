@@ -342,9 +342,17 @@ function buildReport(db, trainers, { month, alias, localId }, asOf, { runtime = 
     const matches = alias ? trainersMatchingAlias([...directory.values()], alias) : [directory.get(localId)].filter(Boolean);
     if (!matches.length) return `${status}\n\nلم أجد مدرّبًا مطابقًا في الإعدادات. جرّب وسمه أو معرّفه المحلي.`;
     if (matches.length > 1) {
-      const choices = matches.slice(0, 12).map(match => `${trainerName(match.name)}: /sync${month ? ` ${month}` : ''} id ${match.id}`);
-      if (matches.length > choices.length) choices.push('استخدم الاسم الكامل لتضييق البحث.');
-      return `${status}\n\nوجدت أكثر من مدرّب. اختر بالمعرّف المحلي:\n${choices.join('\n')}`;
+      let reply = `${status}\n\nوجدت أكثر من مدرّب. اختر بالمعرّف المحلي:`;
+      const hint = '\nاستخدم الاسم الكامل لتضييق البحث.';
+      let shown = 0;
+      for (const match of matches.slice(0, 12)) {
+        const option = `\n${trainerName(match.name)}: /sync${month ? ` ${month}` : ''} id ${match.id}`;
+        // Keep the service status and complete commands within one message.
+        if (reply.length + option.length + hint.length > 4096) break;
+        reply += option;
+        shown++;
+      }
+      return shown < matches.length ? reply + hint : reply;
     }
     trainer = matches[0];
     targets = targets.filter(target => target.trainer.id === trainer.id);
