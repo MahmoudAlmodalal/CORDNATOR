@@ -251,9 +251,13 @@ function missingMonthsText(groups, currentMonth, heading, action) {
 
 function* unlinkedKpiGroups(db, trainers, targets, month) {
   const linked = new Set(targets.map(target => `${target.trainer.id}:${target.month}`));
-  const notes = db.prepare(`SELECT original_text FROM messages
-    WHERE trainer_id=? AND type='note' AND review='recorded'`);
+  let notes;
   for (const trainer of trainers) {
+    // This report only counts missing links. For a linked requested month,
+    // no note can contribute, even if it explicitly names another month.
+    if (month && linked.has(`${trainer.id}:${month}`)) continue;
+    notes ??= db.prepare(`SELECT original_text FROM messages
+      WHERE trainer_id=? AND type='note' AND review='recorded'`);
     const missing = new Map();
     for (const { original_text: text } of notes.iterate(trainer.id)) {
       const period = kpiEntry(text)?.month;

@@ -2398,6 +2398,70 @@ test('/sync only counts valid plan destinations for trainers using Sheets and ho
   assert.equal(db.prepare('SELECT count(*) AS n FROM tasks').get().n, 5);
 });
 
+test('/sync for one month skips evaluation history for trainers already linked that month', async t => {
+  const db = openDb();
+  t.after(() => db.close());
+  const directory = [
+    { id: 'a', name: 'أحمد', google_sheets: { '2027-01': 'fixture-january-a' } },
+    { id: 'b', name: 'سارة', google_sheets: { '2026-12': 'fixture-december-b' } },
+  ];
+  loadTrainers(db, directory);
+  const put = db.prepare(`INSERT INTO messages(message_key,original_text,received_at,trainer_id,type,review)
+    VALUES (?,?,'2026-12-31T22:10:00Z',?,'note','recorded')`);
+  db.exec('BEGIN');
+  for (let i = 0; i < 5000; i++) {
+    put.run(`old:${i}`, 'تقييم جودة الشرح للأسبوع ٤ شهر ٢٠٢٦-١٢: ٧٠٪\nنص خاص تجريبي', 'a');
+  }
+  put.run('available:1', 'تقييم جودة الشرح للأسبوع ٢ شهر ٢٠٢٧-٠١: ٥٥٪', 'a');
+  put.run('missing:1', 'تقييم جودة الشرح للأسبوع ٢ شهر ٢٠٢٧-٠١: ٦٠٪', 'b');
+  put.run('closed:1', 'تقييم جودة الشرح للأسبوع ٤ شهر ٢٠٢٦-١٢: ٧٥٪', 'b');
+  db.exec('COMMIT');
+
+  let read = [];
+  let prepared = 0;
+  let rowsRead = 0;
+  const traced = { prepare(sql) {
+    const statement = db.prepare(sql);
+    if (!/SELECT original_text FROM messages\s+WHERE trainer_id=\? AND type='note'/u.test(sql)) return statement;
+    prepared++;
+    return { *iterate(trainer) {
+      read.push(trainer);
+      for (const row of statement.iterate(trainer)) {
+        rowsRead++;
+        yield row;
+      }
+    } };
+  } };
+  const report = async (message_id, text) => {
+    read = [];
+    prepared = 0;
+    rowsRead = 0;
+    let answer;
+    const message = { message_id, text, chat: { id: 7, type: 'private' } };
+    await sendSyncReport(traced, directory, message, parseSyncRequest(message), async reply => { answer = reply; },
+      () => Date.parse('2027-01-02T09:00:00Z'));
+    assert.doesNotMatch(answer, /نص خاص تجريبي|٦٠٪|fixture-january-a/u);
+    return answer;
+  };
+  const selected = await report(1, '/sync ٢٠٢٧-٠١');
+  assert.deepEqual(read, ['b']);
+  assert.equal(prepared, 1);
+  assert.equal(rowsRead, 2);
+  assert.match(selected, /سارة · 2027-01: 1/u);
+  assert.doesNotMatch(selected, /أحمد · 2027-01: 1|2026-12: 5000/u);
+  assert.doesNotMatch(await report(2, '/sync ٢٠٢٧-٠١ id a'), /مدخلات تقييم بلا ملف شهر مرتبط/u);
+  assert.deepEqual(read, []);
+  assert.equal(prepared, 0);
+  assert.equal(rowsRead, 0);
+  const all = await report(3, '/sync');
+  assert.deepEqual(read, ['a', 'b']);
+  assert.equal(prepared, 1);
+  assert.equal(rowsRead, 5003);
+  assert.match(all, /أحمد · 2026-12: 5000/u);
+  assert.match(all, /سارة · 2027-01: 1/u);
+  assert.equal(db.prepare('SELECT COUNT(*) AS count FROM messages').get().count, 5003);
+});
+
 test('/sync lists the closest missing plan and KPI months before older backlog across trainers', async t => {
   const db = openDb();
   t.after(() => db.close());
