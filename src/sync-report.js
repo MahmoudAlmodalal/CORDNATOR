@@ -7,7 +7,7 @@ const { sendCommandReply } = require('./command-reply');
 const { telegramRetryAt, telegramRetryDelayUnreadable } = require('./telegram-delivery');
 const { dueReminderCount, unreadableReminderReceiptCount, unconfirmedReminderCount } = require('./reminders');
 const { summaryDeliveryStatus, deadlineDecisionStatus, pendingCardCounts, unconfirmedCardCommand,
-  reminderReceiptCommand, unconfirmedReminderCommand, invalidDeadlineCount, invalidDeadlineCommand } = require('./summary');
+  reminderReceiptCommand, unconfirmedReminderCommand, invalidDeadlineCount, invalidDeadlineCommand, damagedDraftCommand } = require('./summary');
 const { lastScheduledCheck, scheduledExecutionStart, scheduledResult } = require('./schedule-status');
 const { readDirectory } = require('./db');
 const { parseTrainerScope, trainersMatchingAlias } = require('./trainers');
@@ -231,7 +231,7 @@ function coordinatorQueueText(db) {
   if (unreadable) {
     lines.push(`مسودّات موعد غير قابلة للقراءة: ${unreadable} · ${recoveryCards.map(id => `/task ${id}`).join('، ')}`);
     lines.push('افتح البطاقة واختر «إعادة اختيار الموعد». يبقى الموعد المحفوظ كما هو حتى تختار موعدًا بديلًا.');
-    if (unreadable > recoveryCards.length) lines.push('للمزيد من البطاقات التي تحتاج إلى مراجعة، استخدم /pending.');
+    if (unreadable > recoveryCards.length) lines.push(`للمزيد من البطاقات التي تحتاج إلى مراجعة، استخدم ${damagedDraftCommand}.`);
   }
   return lines.join('\n');
 }

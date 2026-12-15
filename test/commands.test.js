@@ -703,7 +703,7 @@ test('/sync points to damaged deadline cards without changing saved deadlines or
   await request('/sync', api, 65);
   assert.equal(cards.length, 0, 'status must not deliver a card automatically');
   assert.match(sent[0], /مسودّات موعد غير قابلة للقراءة: 4 · \/task 41، \/task 42، \/task 43/u);
-  assert.match(sent[0], /للمزيد[^\n]+\/pending/u);
+  assert.match(sent[0], /للمزيد[^\n]+\/pending مسودات موعد تالفة/u);
   assert.match(sent[0], /مسودّات تصحيح معلّقة: 1/u);
   assert.doesNotMatch(sent[0], /مواعيد بانتظار الاختيار|\/task 4[456]|synthetic-private-draft|تجريبي خاص/u);
   await request('/task ٤١', api, 66);
@@ -722,6 +722,42 @@ test('/sync points to damaged deadline cards without changing saved deadlines or
   assert.deepEqual(untouched, before.slice(1));
   assert.equal(restarted.due_at, before[0].due_at);
   assert.equal(restarted.last_reminder_for, before[0].last_reminder_for);
+});
+
+test('the damaged deadline draft list is private, scoped and read-only', async t => {
+  const draft = JSON.stringify(parseDue('اليوم الساعة ١٢ ليلًا', '2026-01-15T12:00:00Z').draft);
+  const { request, filename } = fixture(t, db => {
+    db.exec("INSERT INTO trainers(id,name) VALUES ('a','أحمد'),('b','بلال')");
+    const put = db.prepare(`INSERT INTO tasks(id,trainer_id,title,due_at,due_draft,status)
+      VALUES (?,?,?,'2026-01-15T10:00:00Z',?,?)`);
+    for (const id of [51, 52, 53, 54]) put.run(id, 'a', 'تكليف للمراجعة', '{synthetic private', 'following');
+    put.run(55, 'a', 'اختيار صالح', draft, 'waiting');
+    put.run(56, 'b', 'تكليف مدرّب آخر', '{synthetic other', 'waiting');
+    put.run(57, 'a', 'تكليف مغلق', '{synthetic closed', 'done');
+    put.run(58, 'a', 'تصحيح معلّق', '{synthetic locked', 'waiting');
+    db.exec(`INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,task_id,draft)
+      VALUES (58,'fixture:58','نص تجريبي','2026-01-15T09:00:00Z','a','request','recorded',58,'{}')`);
+  });
+  const snapshot = () => {
+    const db = openDb(filename);
+    try { return db.prepare('SELECT id,due_at,due_draft,status,last_reminder_for FROM tasks ORDER BY id').all(); }
+    finally { db.close(); }
+  };
+  const before = snapshot(), replies = [];
+  const api = { async send(text) { replies.push(text); },
+    async upload() { assert.fail('listing drafts must not trigger OneDrive'); },
+    async card() { assert.fail('listing drafts must not edit cards'); } };
+  const command = '/pending مسودّات موعد تالفة #أحمد';
+  await request(command, api, 68, 7, 'group');
+  await request(command, api, 68, 99);
+  assert.deepEqual(replies, []);
+  await request(command, api, 68);
+  assert.match(replies[0], /مسودّات مواعيد تحتاج إلى مراجعة/u);
+  assert.deepEqual([...replies[0].matchAll(/\/task (\d+)/gu)].map(match => Number(match[1])), [51, 52, 53, 54]);
+  assert.doesNotMatch(replies[0], /synthetic|اختيار صالح|مدرّب آخر|تكليف مغلق|تصحيح معلّق/u);
+  await request('/pending مسودات موعد تالفة', api, 69);
+  assert.match(replies[1], /\/task 56/u);
+  assert.deepEqual(snapshot(), before);
 });
 
 test('a deadline choice becomes actionable again after cancelling a pending card correction', async t => {

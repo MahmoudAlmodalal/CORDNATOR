@@ -21,6 +21,8 @@ const taskSources = `tasks JOIN trainers ON trainers.id=tasks.trainer_id
 const openTask = "tasks.status IN ('waiting', 'following')";
 const invalidDeadlineLabel = 'مواعيد غير صالحة';
 const invalidDeadlineCommand = `/pending ${invalidDeadlineLabel}`;
+const damagedDraftLabel = 'مسودات موعد تالفة';
+const damagedDraftCommand = `/pending ${damagedDraftLabel}`;
 // Legacy blank values, like NULL, mean no saved deadline rather than a corrupt date.
 const invalidSavedDeadline = `tasks.due_at <> '' AND ${sqlDeadline('tasks.due_at')} IS NULL`;
 // A correction preview disables deadline choices until the coordinator resolves it.
@@ -64,6 +66,7 @@ function summaryPages(db, now, {
   const firstHeading = heading + asOfLabel;
   const continuation = `${heading} (متابعة)${asOfLabel}`;
   const deadlineChoices = filter === 'deadline_draft';
+  const damagedDrafts = filter === 'damaged_deadline_draft';
   const invalidDeadlines = filter === 'invalid_deadline';
   const proposedReplies = filter === 'proposed_reply';
   const dueReminders = filter === 'due_reminders';
@@ -84,7 +87,7 @@ function summaryPages(db, now, {
       ${proposedReplies ? '1' : hasProposedReply} AS review_pending
     FROM ${taskSources}
     WHERE ${openTask} ${onlyTrainer == null ? '' : 'AND tasks.trainer_id = ?'}
-      ${deadlineChoices ? `AND ${unlockedDeadlineDraft}` : ''}
+      ${deadlineChoices || damagedDrafts ? `AND ${unlockedDeadlineDraft}` : ''}
       ${invalidDeadlines ? `AND ${invalidSavedDeadline}` : ''}
       ${proposedReplies ? `AND ${hasProposedReply}` : ''}
       ${dueReminders ? `AND ${reminderUnsent} AND ${dueInstant} <= ?` : ''}
@@ -109,7 +112,7 @@ function summaryPages(db, now, {
     const localDay = localDeadline?.slice(0, 10);
     if (dayRange && (!localDay || localDay < dayRange.first || localDay > dayRange.last)) continue;
     const draft = readDueDraft(row.due_draft);
-    if (deadlineChoices && !draft) continue;
+    if ((deadlineChoices && !draft) || (damagedDrafts && draft)) continue;
     let when = dated ? localDeadline + (due < asOf ? ' (متأخر)' : '')
       : row.due_at ? 'موعد غير صالح' : 'بلا موعد';
     // Keep the saved date (and its overdue status) authoritative during edits.
@@ -122,7 +125,7 @@ function summaryPages(db, now, {
     const trainer = `\n\n${preview(row.name, 250)}`;
     const prefix = '\n• ';
     const review = !deadlineChoices && row.review_pending ? ' · ردّ مقترح بانتظار التأكيد' : '';
-    const reference = (deadlineChoices || dueReminders || invalidDeadlines ? '/task ' : '#') + row.id;
+    const reference = (deadlineChoices || damagedDrafts || dueReminders || invalidDeadlines ? '/task ' : '#') + row.id;
     const suffix = ` — ${statuses[row.status]} · ${when}${review} · ${reference}`;
     // Reserve room for the trainer and deadline even when one title fills a page.
     const maxTitle = limit - continuation.length - trainer.length - prefix.length - suffix.length;
@@ -252,6 +255,7 @@ function parseTaskFilter(argument) {
   if (label === 'overdue' || label === 'متاخر') return 'overdue';
   if (label === 'undated' || label === 'بلا موعد') return 'undated';
   if (label === invalidDeadlineLabel) return 'invalid_deadline';
+  if (label === damagedDraftLabel) return 'damaged_deadline_draft';
   if (label === 'today' || label === 'اليوم') return 'today';
   if (['tomorrow', 'بكرا', 'بكرة', 'غدا', 'الغد'].includes(label)) return 'tomorrow';
   if (['7 ايام', '7 days', 'سبعة ايام', 'سبع ايام'].includes(label)) return 'next_week';
@@ -314,6 +318,8 @@ const pendingViews = {
   date: { heading: 'تكليفات التاريخ المحدّد (بتوقيت القدس)', empty: 'لا توجد تكليفات تستحق في هذا التاريخ', prefix: '' },
   month: { heading: 'تكليفات الشهر المحدّد (بتوقيت القدس)', empty: 'لا توجد تكليفات تستحق في هذا الشهر', prefix: '' },
   deadline_draft: { heading: 'مواعيد بانتظار اختيار المنسّق (بتوقيت القدس)', empty: 'لا توجد مواعيد تنتظر اختيارًا', prefix: 'توضيح الموعد ' },
+  damaged_deadline_draft: { heading: 'مسودّات مواعيد تحتاج إلى مراجعة (بتوقيت القدس)',
+    empty: 'لا توجد مسودّات مواعيد غير قابلة للقراءة', prefix: `${damagedDraftLabel} ` },
   due_reminders: { heading: 'تذكيرات مستحقة لم يُؤكّد إرسالها (بتوقيت القدس)', empty: 'لا توجد تذكيرات مستحقة غير مؤكّدة', prefix: 'تذكيرات ' },
   proposed_reply: { heading: 'تكليفات لها ردّ مقترح بانتظار التأكيد', empty: 'لا توجد تكليفات مفتوحة لها ردّ مقترح بانتظار التأكيد', prefix: 'رد مقترح ' },
 };
@@ -533,7 +539,7 @@ function pendingPages(db, now, { filter, alias, localId, after, day, month, revi
   }
   if (filter === 'invalid_month') return ['الشهر غير صالح. اكتب السنة بأربعة أرقام والشهر برقمين مثل /pending 2027-01.'];
   if (filter === 'invalid_date') return ['التاريخ غير صالح. اكتب تاريخًا موجودًا بصيغة السنة-الشهر-اليوم. مثال: /pending 2026-01-15.'];
-  if (filter === 'invalid') return [`استخدم /pending لعرض الكل، أو /pending اليوم، أو /pending بكرا، أو /pending ٧ أيام، أو /pending 2026-01-15، أو /pending 2027-01، أو /pending متأخر، أو /pending بلا موعد، أو ${invalidDeadlineCommand} للمواعيد التي تحتاج إلى تصحيح، أو /pending توضيح الموعد لاختيارات المواعيد، أو /pending رد مقترح للتكليفات التي لها ردّ ينتظر التأكيد، أو /pending مراجعة لقائمة الردود، أو /pending تذكيرات للتذكيرات المستحقة غير المرسلة، أو /pending تأكيد التذكيرات لمراجعة سجلات التذكير غير المقروءة، أو /pending محاولات التذكير للمحاولات التي لم يصل تأكيدها. مثال لتصفية التكليفات: /pending اليوم #أحمد.`];
+  if (filter === 'invalid') return [`استخدم /pending لعرض الكل، أو /pending اليوم، أو /pending بكرا، أو /pending ٧ أيام، أو /pending 2026-01-15، أو /pending 2027-01، أو /pending متأخر، أو /pending بلا موعد، أو ${invalidDeadlineCommand} للمواعيد التي تحتاج إلى تصحيح، أو /pending توضيح الموعد لاختيارات المواعيد، أو ${damagedDraftCommand} لمسودّات المواعيد غير المقروءة، أو /pending رد مقترح للتكليفات التي لها ردّ ينتظر التأكيد، أو /pending مراجعة لقائمة الردود، أو /pending تذكيرات للتذكيرات المستحقة غير المرسلة، أو /pending تأكيد التذكيرات لمراجعة سجلات التذكير غير المقروءة، أو /pending محاولات التذكير للمحاولات التي لم يصل تأكيدها. مثال لتصفية التكليفات: /pending اليوم #أحمد.`];
   const view = pendingViews[filter];
   let trainer;
   if (alias || localId) {
@@ -660,4 +666,4 @@ async function sendOpenTasks(db, now, message, request, send, clock = () => now.
 
 module.exports = { sendSummary, dailySummaryProgress, summaryDeliveryStatus, deadlineDecisionStatus,
   parsePendingRequest, sendOpenTasks, pendingReportBackupWarnings, pendingCardCounts, unconfirmedCardCommand, reminderReceiptCommand, unconfirmedReminderCommand,
-  invalidDeadlineCount, invalidDeadlineCommand };
+  invalidDeadlineCount, invalidDeadlineCommand, damagedDraftCommand };
