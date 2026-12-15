@@ -2117,9 +2117,10 @@ for (const [priorVersion, accessReport, draftReport] of [
   [1, 'الرابط اللي بعثته صار شغال', 'رجّعت صلاحية الرابط اللي بعثته'],
   [2, 'رفعت التقرير، بس الرابط بيفتحش', 'الرابط اللي بعثته بيفتحش'],
   [3, 'رفعت التقرير، رابط التقرير خربان', 'رفعت التقرير، رابط العرض ما بيفتح'],
+  [4, 'رفعت التقرير، الرابط اللي بعثته خربان', 'رفعت التقرير، الملف الذي أرسلته تالف'],
 ]) test(`upgrading a v${priorVersion} tracker corrects only unconfirmed access proposals`, async t => {
   const { filename, request } = fixture(t, db => db.exec(`
-    DELETE FROM settings WHERE key='pending_reply_outcome_v4';
+    DELETE FROM settings WHERE key='pending_reply_outcome_v5';
     INSERT OR IGNORE INTO settings(key,value) VALUES('pending_reply_outcome_v${priorVersion}','1');
     INSERT INTO trainers(id,name) VALUES('a','أحمد');
     INSERT INTO tasks(id,trainer_id,title,status,due_at,last_reply_id)
@@ -2135,7 +2136,7 @@ for (const [priorVersion, accessReport, draftReport] of [
       (5,'sample-v1:5','${draftReport}','2026-01-15T09:00:00Z','a','reply','pending','done',1,NULL,'{}',8),
       (6,'sample-v1:6','الملف اللي أرسلته صار يفتح','2026-01-15T09:00:00Z','a','unknown','pending',NULL,NULL,NULL,NULL,9),
       (7,'sample-v1:7','الرابط اللي بعثته صار شغال','2026-01-15T09:00:00Z','a','reply','excluded',NULL,NULL,NULL,NULL,10),
-      (8,'sample-v1:8','رفعت التقرير، رابط العرض ما بيفتح','2026-01-15T09:00:00Z','a','reply','pending','followup',1,NULL,NULL,11);
+      (8,'sample-v1:8','رفعت التقرير، رابط العرض ما بيفتح','2026-01-15T09:00:00Z','a','reply','pending','${priorVersion >= 4 ? 'done' : 'followup'}',1,NULL,NULL,11);
   `));
   const sent = [];
   const api = {
@@ -2163,7 +2164,7 @@ for (const [priorVersion, accessReport, draftReport] of [
       ['reply', 'excluded', null, null, null, 10],
       ['reply', 'pending', 'done', 1, null, 11],
     ]);
-    assert.equal(db.prepare("SELECT value FROM settings WHERE key='pending_reply_outcome_v4'").get().value, '1');
+    assert.equal(db.prepare("SELECT value FROM settings WHERE key='pending_reply_outcome_v5'").get().value, '1');
     assert.equal(db.prepare("SELECT value FROM settings WHERE key='export_pending'").get(), undefined);
     assert.equal(db.prepare("SELECT status FROM tasks WHERE id=1").get().status, 'waiting');
   } finally { db.close(); }

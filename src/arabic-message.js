@@ -41,7 +41,8 @@ const negativeDeliveryLead = new RegExp(String.raw`^(?:(?:تمام|حاضر)(?:\
 const startsWithNegatedDelivery = normalized => negativeDeliveryLead.test(normalized);
 const cannotOpenAttachment = String.raw`(?:(?:ما|لا)\s+(?:ب?يفتحش?|ب?يشتغلش?|يعمل)|مش\s+(?:راضي\s+يفتح|شغال)|ب?يفتحش)`;
 const attachmentAccessIssue = String.raw`(?:${cannotOpenAttachment}|خربان|معطل|تالف|مقفول|منتهي(?:\s+الصلاحية)?|(?:بده|يحتاج|يتطلب)\s+(?:صلاحية(?:\s+(?:دخول|وصول))?|[اإ]ذن\s+الوصول))`;
-const attachmentReference = String.raw`(?:الرابط|الملف)(?:\s+(?:اللي|الذي)\s+(?:بعثته|[اأإ]رسلته|رفعته))?\s*(?:[,،]\s*|\s+)`;
+const sentAttachmentReference = String.raw`(?:اللي|الذي)\s+(?:بعثته|[اأإ]رسلته|رفعته)`;
+const attachmentReference = String.raw`(?:الرابط|الملف)(?:\s+${sentAttachmentReference})?\s*(?:[,،]\s*|\s+)`;
 const standaloneAccessReport = new RegExp(String.raw`^${leadingConjunction}${attachmentReference}${attachmentAccessIssue}(?=$|[.!،,؛;؟?])`, 'u');
 const restoredAccess = String.raw`${attachmentReference}(?:(?:صار|[اأ]صبح)\s+(?:يفتح|بيفتح|شغال|متاح)|اشتغل|عاد\s+يعمل)`;
 const standaloneAccessRepair = new RegExp(String.raw`^${leadingConjunction}${restoredAccess}[.!؟?]*$`, 'u');
@@ -97,4 +98,4 @@ const startsWithUncertainCompletion = normalized => completionAfterLead(normaliz
 module.exports = { analysisText, politeRequest, startsWithQuestion, completionReport, findReportedDelivery,
   startsWithConditionalCompletion, startsWithUncertainCompletion, startsWithPlannedDelivery,
   startsWithInProgressDelivery, startsWithDeliveryReply, startsWithNegatedDelivery, passiveDeliveryHasFutureTiming,
-  attachmentAccessIssue, startsWithAccessFailure, isAttachmentAccessFollowup, deliveryAfterAccessUpdate };
+  attachmentAccessIssue, sentAttachmentReference, startsWithAccessFailure, isAttachmentAccessFollowup, deliveryAfterAccessUpdate };

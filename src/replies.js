@@ -4,7 +4,8 @@ const { sqlCalendarInstant, sqlDeadline } = require('./sql-timestamps');
 const { validCalendarDay } = require('./dates');
 const { analysisText, startsWithQuestion, completionReport, findReportedDelivery, startsWithConditionalCompletion,
   startsWithUncertainCompletion, startsWithPlannedDelivery, startsWithInProgressDelivery,
-  startsWithNegatedDelivery, passiveDeliveryHasFutureTiming, attachmentAccessIssue, startsWithAccessFailure, isAttachmentAccessFollowup, deliveryAfterAccessUpdate } = require('./arabic-message');
+  startsWithNegatedDelivery, passiveDeliveryHasFutureTiming, attachmentAccessIssue, sentAttachmentReference,
+  startsWithAccessFailure, isAttachmentAccessFollowup, deliveryAfterAccessUpdate } = require('./arabic-message');
 
 function confirmedReplyOrder(alias) {
   const received = sqlCalendarInstant(`${alias}.received_at`);
@@ -150,7 +151,7 @@ const namedAccessSubject = 'التقرير|العرض|الفيديو';
 const attachedToArtifact = String.raw`(?:(?:رابط|ملف)\s+|(?:الرابط|الملف)\s+الخاص\s+ب)`;
 const namedAttachment = String.raw`${attachedToArtifact}(${namedAccessSubject})`;
 const accessClause = deliveryClause(String.raw`الرابط|الملف|${attachedToArtifact}(?:${namedAccessSubject})`);
-const accessFailure = new RegExp(String.raw`^(الرابط|الملف)(?:\s+الخاص\s+ب(التقرير|الملف|الفيديو))?\s+${attachmentAccessIssue}$`, 'u');
+const accessFailure = new RegExp(String.raw`^(?:الرابط|الملف)(?:\s+(?:الخاص\s+ب(التقرير|الملف|الفيديو)|${sentAttachmentReference}))?\s+${attachmentAccessIssue}$`, 'u');
 const namedAccessFailure = new RegExp(String.raw`^${namedAttachment}\s+${attachmentAccessIssue}$`, 'u');
 const separateNamedAccessComment = new RegExp(String.raw`^(${namedAccessSubject})\s*[.،,؛;!]+\s*${clauseConnector}?${namedAttachment}\s+${attachmentAccessIssue}[.!]*$`, 'u');
 function undeliverableAttachment(delivery) {
@@ -161,7 +162,7 @@ function undeliverableAttachment(delivery) {
   const named = namedAccessFailure.exec(comment);
   if (named) return first === named[1];
   const issue = accessFailure.exec(comment);
-  return !!issue && (!issue[2] || first === issue[2]);
+  return !!issue && (!issue[1] || first === issue[1]);
 }
 
 function hasDistinctAccessComment(words) {

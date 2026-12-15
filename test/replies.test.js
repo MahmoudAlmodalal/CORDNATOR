@@ -1141,3 +1141,33 @@ test('an explicitly separate broken link does not negate delivery of the named r
   confirmReply(db, 2, 1);
   assert.equal(candidates(db, 'a')[0].status, 'done');
 });
+
+test('a broken just-sent link qualifies the delivery only in the adjacent access clause', t => {
+  const { db, incoming } = fixture(t);
+  const { reportsDeliveryAccessFailure } = require('../src/replies');
+  for (const text of [
+    'رفعت التقرير، الرابط اللي بعثته خربان',
+    'رفعت التقرير بس الرابط اللي بعثته خربان',
+    'رفعت التقرير، الرابط اللي بعثته ما بيفتح',
+    'أعدت إرسال التقرير ولكن الملف الذي أرسلته مش راضي يفتح!',
+    'تم رفع الفيديو؛ والملف اللي رفعته بده صلاحية',
+    'الرابط اللي بعثته خربان',
+  ]) {
+    assert.equal(classify(text), 'reply', text);
+    assert.equal(replyOutcome(text), 'followup', text);
+    assert.equal(reportsDeliveryAccessFailure(text), true, text);
+  }
+  for (const text of [
+    'رفعت التقرير، الرابط اللي بعثته للعرض خربان',
+    'رفعت التقرير، راجعت العرض، الرابط اللي بعثته خربان',
+    'رفعت التقرير، الرابط اللي بعثته صار شغال',
+  ]) {
+    assert.equal(replyOutcome(text), 'done', text);
+    assert.equal(reportsDeliveryAccessFailure(text), false, text);
+  }
+  const reply = prepareReply(db, incoming(2, 'رفعت التقرير، الرابط اللي بعثته خربان'));
+  assert.equal(reply.outcome, 'followup');
+  assert.equal(candidates(db, 'a')[0].status, 'waiting');
+  confirmReply(db, 2, 1);
+  assert.equal(candidates(db, 'a')[0].status, 'following');
+});
