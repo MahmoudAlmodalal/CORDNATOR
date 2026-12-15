@@ -645,3 +645,29 @@ test('a reply can target another matching task, but never a different trainer', 
   assert.equal(other.review, 'pending');
   assert.equal(confirmReply(db, 4, 1), undefined);
 });
+
+test('a wish or mistaken assumption about sending is not a delivery confirmation', t => {
+  const { db, incoming } = fixture(t);
+  const task = () => candidates(db, 'a')[0];
+  for (const [index, text] of [
+    'يا ريتني رفعت التقرير',
+    'وياريتني بعثته',
+    'ليتني قد أرسلت التقرير',
+    'معلش حسبت إني رفعت التقرير',
+    'عفوًا، ظنيت إني بعثته',
+  ].entries()) {
+    const id = index + 2;
+    assert.equal(classify(text), 'reply', text);
+    assert.equal(replyOutcome(text), 'followup', text);
+    assert.equal(prepareReply(db, incoming(id, text)).candidate_id, 1);
+    confirmReply(db, id, 1);
+    assert.equal(task().status, 'following', text);
+  }
+  assert.equal(replyOutcome('رفعت التقرير، يا ريتني أرسلت العرض كمان'), 'done');
+  const actualDelivery = 'معلش، رفعت التقرير هسا';
+  assert.equal(replyOutcome(actualDelivery), 'done');
+  prepareReply(db, incoming(7, actualDelivery));
+  assert.equal(task().status, 'following');
+  confirmReply(db, 7, 1);
+  assert.equal(task().status, 'done');
+});
