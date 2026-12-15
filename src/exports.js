@@ -18,19 +18,25 @@ const trackingColumns = [
   { header: 'وقت آخر رد مؤكّد (القدس)', key: 'last_reply_at', width: 27 },
 ];
 
-function trackingWorkbook(db) {
-  const tasks = db.prepare(`
+function* trackingRows(db) {
+  const select = db.prepare(`
     SELECT t.id, t.title, tr.name, ${sqlDeadline('t.due_at')} AS due_instant, t.status, reply.original_text AS last_reply,
       COALESCE(${sqlCalendarInstant('reply.original_at')}, ${sqlCalendarInstant('reply.received_at')}) AS reply_instant
     FROM tasks t JOIN trainers tr ON tr.id = t.trainer_id
     LEFT JOIN messages reply ON reply.id = t.last_reply_id AND ${confirmedLink('reply', 't')}
     ORDER BY t.id
-  `).all();
-  const rows = tasks.map(task => ({
-    ...task, due_at: localTimestamp(instantMillis(task.due_instant)), status: statuses[task.status],
-    last_reply_at: localTimestamp(instantMillis(task.reply_instant)),
-  }));
-  return writeWorkbook('متابعة التكليفات', trackingColumns, rows);
+  `);
+  const tasks = typeof select.iterate === 'function' ? select.iterate() : select.all();
+  for (const task of tasks) {
+    yield {
+      ...task, due_at: localTimestamp(instantMillis(task.due_instant)), status: statuses[task.status],
+      last_reply_at: localTimestamp(instantMillis(task.reply_instant)),
+    };
+  }
+}
+
+function trackingWorkbook(db) {
+  return writeWorkbook('متابعة التكليفات', trackingColumns, trackingRows(db));
 }
 
 const archiveCheckpoint = 'export_archive_uploaded';

@@ -14,10 +14,11 @@ function localTimestamp(iso) {
 }
 
 async function writeWorkbook(sheetName, columns, rows) {
+  // Consume SQLite cursors before loading the writer or yielding control.
+  const values = [columns.map(column => ({ value: column.header, fontWeight: 'bold' }))];
+  for (const row of rows) values.push(rowValues(columns, row));
   const { default: writeExcelFile } = await import('write-excel-file/universal');
-  const header = columns.map(column => ({ value: column.header, fontWeight: 'bold' }));
-  const values = rows.map(row => rowValues(columns, row));
-  const blob = await writeExcelFile([header, ...values], {
+  const blob = await writeExcelFile(values, {
     sheet: sheetName,
     rightToLeft: true,
     stickyRowsCount: 1,
@@ -70,7 +71,7 @@ function* archiveRows(db) {
 }
 
 function archiveWorkbook(db) {
-  return writeWorkbook('أرشيف الرسائل', archiveColumns, Array.from(archiveRows(db)));
+  return writeWorkbook('أرشيف الرسائل', archiveColumns, archiveRows(db));
 }
 
 function fingerprintRows(rows) {

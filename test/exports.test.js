@@ -22,6 +22,28 @@ async function rows(file) {
   return workbook.worksheets[0].getSheetValues().filter(Boolean).map(row => row.slice(1));
 }
 
+test('tracking workbook consumes the SQLite cursor before yielding to the caller', async t => {
+  const db = openDb();
+  t.after(() => db.close());
+  loadTrainers(db, [{ id: 'a', name: 'أحمد' }]);
+  db.exec(`INSERT INTO tasks(id,trainer_id,title,due_at) VALUES
+    (1,'a','نسخة قبل التعديل','2026-12-14T08:00:00Z'),(2,'a','تكليف بلا موعد',NULL);`);
+  let read = 0;
+  const dbFor = stream => ({ prepare(sql) {
+    const statement = db.prepare(sql);
+    if (!stream) return { all: () => statement.all() };
+    return { all: () => assert.fail('tracking must not buffer raw SQLite rows'),
+      *iterate() { for (const task of statement.iterate()) { read++; yield task; } } };
+  } });
+  const fallback = await rows(await trackingWorkbook(dbFor(false)));
+  const pending = trackingWorkbook(dbFor(true));
+  assert.equal(read, 2, 'consume all rows synchronously before another edit');
+  db.exec("UPDATE tasks SET title='نسخة بعد التعديل' WHERE id=1");
+  assert.deepEqual(await rows(await pending), fallback);
+  const fresh = await rows(await trackingWorkbook(dbFor(true)));
+  assert.equal(fresh[1][1], 'نسخة بعد التعديل');
+});
+
 test('tracking shows the original time of the same confirmed reply, with a forwarding-time fallback', async t => {
   const db = openDb();
   t.after(() => db.close());
