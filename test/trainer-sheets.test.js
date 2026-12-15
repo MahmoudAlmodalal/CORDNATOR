@@ -2770,6 +2770,26 @@ test('/sync reports a protected plan deadline without exposing either value or w
   now = new Date('2026-01-02T12:05:00Z');
   await sync();
   assert.deepEqual([reads, writes], [4, 3]);
+
+  // A numeric date-like value or formula stays protected. The planner only
+  // compares the entered text and does not infer the display formatting.
+  const serial = (Date.UTC(2026, 0, 2, 15) - Date.UTC(1899, 11, 30)) / 86400000;
+  for (const [index, value] of [
+    { numberValue: serial }, { formulaValue: '=DATE(2026,1,2)+TIME(15,0,0)' },
+    { stringValue: '2026-01-02 15:00' },
+  ].entries()) {
+    plan[5].values[2].userEnteredValue = value;
+    db.prepare('UPDATE tasks SET title=? WHERE id=42').run(`عنوان للمراجعة ${index}`);
+    await sync();
+    const summary = await report(507 + index);
+    if (index < 2) assert.match(summary, warning);
+    else assert.doesNotMatch(summary, warning);
+    assert.doesNotMatch(summary, /DATE\(|15:00|عنوان للمراجعة/u);
+    assert.deepEqual(plan[5].values[2].userEnteredValue, value);
+    assert.equal(plan[5].values[2].note, owned);
+    assert.ok(!lastChanges.some(({ updateCells }) => updateCells?.start.rowIndex === 5 &&
+      updateCells.start.columnIndex === 2));
+  }
 });
 
 test('/sync names the first three protected plan cells and counts the rest', async t => {
