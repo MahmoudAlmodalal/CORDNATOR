@@ -489,7 +489,7 @@ async function check(bundle, tooling) {
     await webhook(accessRequest);
     await forwardReply(802, 'رفعت تقرير الرابط التجريبي', 60);
     await press(100 + sends.length, confirmationButton(sends.at(-1)));
-    await forwardReply(803, 'الرابط اللي بعثته بيظهر: “الوصول مرفوض”', 120);
+    await forwardReply(803, 'الرابط اللي بعثته بيظهر: “Access denied”', 120);
     const accessCardId = 100 + sends.length;
     const preview = /إذا أكّدت الربط، لن يُفتح التكليف من جديد ولن يُشغّل تذكيره/u;
     const confirmed = /هذا البلاغ لا يعيد فتح التكليف ولا يشغّل التذكير/u;
@@ -526,7 +526,7 @@ async function check(bundle, tooling) {
     await webhook({ ...accessRequest, message_id: 901 });
     await forwardReply(902, 'رفعت التقرير', 60);
     await press(100 + sends.length, confirmationButton(sends.at(-1)));
-    await forwardReply(903, 'رفعت التقرير، الرابط بيظهر: «الوصول مرفوض»', 120);
+    await forwardReply(903, 'رفعت التقرير، الرابط بيظهر: “You need access”', 120);
     await forwardReply(904, 'رفعت التقرير، بس رابط الفيديو الثاني ما بيفتح', 180);
     await runtime.dispose();
     runtime = undefined;
@@ -543,7 +543,7 @@ async function check(bundle, tooling) {
       assert.deepEqual(originalReplies.map(row => row.outcome), ['done', 'followup', 'done']);
       seed.exec(`BEGIN;
         DELETE FROM settings WHERE key='${pendingOutcomeMigrationKey}';
-        INSERT OR IGNORE INTO settings(key,value) VALUES('pending_reply_outcome_v16','1');
+        INSERT OR IGNORE INTO settings(key,value) VALUES('pending_reply_outcome_v17','1');
         UPDATE messages SET outcome='done' WHERE id=903 AND review='pending';
         COMMIT;`);
     } finally { seed.close(); }
@@ -556,7 +556,7 @@ async function check(bundle, tooling) {
       assert.equal(result.reply_parameters?.message_id, message_id);
       assert.deepEqual([...result.text.matchAll(/رسالة #(\d+)/gu)].map(match => Number(match[1])), [included]);
       assert.ok(!result.text.includes('رسالة #' + excluded));
-      assert.doesNotMatch(result.text, /الرابط بيظهر: «الوصول مرفوض»|رابط الفيديو الثاني ما بيفتح/u);
+      assert.doesNotMatch(result.text, /You need access|رابط الفيديو الثاني ما بيفتح/u);
     };
     await filter(905, 'متابعة', 903, 904);
     await filter(906, 'تسليم', 904, 903);
@@ -572,7 +572,7 @@ async function check(bundle, tooling) {
     try {
       const marker = upgraded.prepare('SELECT value FROM settings WHERE key=?');
       assert.equal(marker.get(pendingOutcomeMigrationKey).value, '1');
-      assert.equal(marker.get('pending_reply_outcome_v16').value, '1');
+      assert.equal(marker.get('pending_reply_outcome_v17').value, '1');
       assert.deepEqual(savedReplies(upgraded), originalReplies);
       assert.deepEqual(savedTask(upgraded), originalTask);
     } finally { upgraded.close(); }

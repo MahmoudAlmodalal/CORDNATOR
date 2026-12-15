@@ -46,7 +46,10 @@ const cannotOpenAttachment = String.raw`(?:(?:ما|لا)\s+(?:ب?يفتحش?|ب?
 const recipientAccessScope = String.raw`(?:\s+(?:عند|لدى)\s+المستلمين)?`;
 const accessPermission = String.raw`صلاحية(?:\s+(?:ال)?(?:دخول|وصول))?`;
 const missingAttachmentPermission = String.raw`(?:بده|يحتاج|يتطلب|يطلب|بيطلب|بطلب)\s+(?:${accessPermission}|[اإ]ذن\s+الوصول)`;
-const permissionScreenText = String.raw`(?:طلب\s+(?:وصول|[اإ]ذن\s+الوصول)|الوصول\s+مرفوض|ما\s+عندك\s+${accessPermission})`;
+// Fold case for these exact ASCII screen strings, not the surrounding reply.
+const englishPermissionScreens = ['access denied', 'you need access', 'request access']
+  .map(prompt => prompt.replace(/[a-z]/gu, letter => `[${letter}${letter.toUpperCase()}]`)).join('|');
+const permissionScreenText = String.raw`(?:طلب\s+(?:وصول|[اإ]ذن\s+الوصول)|الوصول\s+مرفوض|ما\s+عندك\s+${accessPermission}|${englishPermissionScreens})`;
 // Only the complete known screen text can be wrapped in a matching pair.
 const quotedPermissionScreen = String.raw`\s*${permissionScreenText}\s*`;
 const attachmentPermissionPrompt = String.raw`(?:بيطلع|بطلع|بيظهر|يظهر)(?:\s*:\s*|\s+)(?:${permissionScreenText}|"${quotedPermissionScreen}"|«${quotedPermissionScreen}»|“${quotedPermissionScreen}”)`;

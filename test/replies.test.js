@@ -1606,3 +1606,48 @@ test('a colon can introduce an exact permission screen without changing attachme
   assert.equal(confirmReply(db, 2, 1).outcome, 'followup');
   assert.equal(candidates(db, 'a')[0].status, 'following');
 });
+
+test('exact English permission screens are follow-ups when quoted or reported in Arabic', t => {
+  const { db, incoming } = fixture(t);
+  const { reportsDeliveryAccessFailure } = require('../src/replies');
+  const { dueReminderCount } = require('../src/reminders');
+  const when = new Date('2026-05-10T09:00:00.000Z');
+  db.exec("UPDATE tasks SET due_at='2026-05-10T08:59:00.000Z' WHERE id=1");
+  const sample = 'رفعت التقرير، بس الرابط بيطلع “Access denied”';
+  for (const text of [
+    sample,
+    'الرابط بيطلع “Access denied”',
+    'رفعت التقرير، الرابط بيظهر: “You need access”',
+    'رفعت التقرير، الرابط بيظهر "Request access"',
+    'الملف اللي بعثته بيظهر: «ACCESS DENIED» عند المستلمين',
+    'الفيديو انرفع والملف بيظهر Request Access',
+  ]) {
+    assert.equal(classify(text), 'reply', text);
+    assert.equal(replyOutcome(text), 'followup', text);
+    assert.equal(reportsDeliveryAccessFailure(text), true, text);
+  }
+  for (const text of [
+    'رفعت التقرير، بس رابط الفيديو الثاني بيظهر “Access denied”',
+    'رفعت التقرير، الرابط بيظهر “Sign in”',
+    'رفعت التقرير، الرابط بيظهر “Error”',
+    'رفعت التقرير، الرابط بيظهر “Request access to the old file”',
+    'رفعت التقرير، الرابط بيظهر “You need accessibility”',
+    'رفعت التقرير، الرابط بيظهر “Access denied"',
+    'رفعت التقرير، راجعت الفيديو، والرابط بيظهر “Access denied”',
+  ]) {
+    assert.equal(replyOutcome(text), 'done', text);
+    assert.equal(reportsDeliveryAccessFailure(text), false, text);
+  }
+  assert.equal(classify('Access denied'), 'unknown');
+  assert.equal(classify('الرابط بيظهر “Sign in”'), 'unknown');
+  assert.equal(prepareReply(db, incoming(2, sample)).outcome, 'followup');
+  assert.equal(candidates(db, 'a')[0].status, 'waiting');
+  confirmReply(db, 2, 1);
+  assert.equal(candidates(db, 'a')[0].status, 'following');
+  assert.equal(dueReminderCount(db, when), 1);
+  prepareReply(db, incoming(3, 'أعدت إرسال التقرير والرابط شغال'));
+  assert.equal(dueReminderCount(db, when), 1);
+  confirmReply(db, 3, 1);
+  assert.equal(candidates(db, 'a')[0].status, 'done');
+  assert.equal(dueReminderCount(db, when), 0);
+});
