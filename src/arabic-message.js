@@ -45,7 +45,8 @@ const cannotOpenAttachment = String.raw`(?:(?:ما|لا)\s+(?:ب?يفتحش?|ب?
 // observation or a longer ambiguous continuation is not the same evidence.
 const recipientAccessScope = String.raw`(?:\s+(?:عند|لدى)\s+المستلمين)?`;
 const missingAttachmentPermission = String.raw`(?:بده|يحتاج|يتطلب|يطلب|بيطلب|بطلب)\s+(?:صلاحية(?:\s+(?:ال)?(?:دخول|وصول))?|[اإ]ذن\s+الوصول)`;
-const attachmentAccessIssue = String.raw`(?:${cannotOpenAttachment}|خربان|معطل|تالف|مقفول|منتهي(?:\s+الصلاحية)?|${missingAttachmentPermission})${recipientAccessScope}`;
+const attachmentPermissionPrompt = String.raw`(?:بيطلع|بطلع|بيظهر|يظهر)\s+طلب\s+(?:وصول|[اإ]ذن\s+الوصول)`;
+const attachmentAccessIssue = String.raw`(?:${cannotOpenAttachment}|خربان|معطل|تالف|مقفول|منتهي(?:\s+الصلاحية)?|${missingAttachmentPermission}|${attachmentPermissionPrompt})${recipientAccessScope}`;
 const sentAttachmentReference = String.raw`(?:اللي|الذي)\s+(?:بعثته|[اأإ]رسلته|رفعته)`;
 const attachmentReference = String.raw`(?:الرابط|الملف)(?:\s+${sentAttachmentReference})?\s*(?:[,،]\s*|\s+)`;
 const standaloneAccessReport = new RegExp(String.raw`^${leadingConjunction}${attachmentReference}${attachmentAccessIssue}(?=$|[.!،,؛;؟?])`, 'u');
