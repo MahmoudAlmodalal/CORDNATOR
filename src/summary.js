@@ -54,6 +54,8 @@ function preview(text, max) {
   return line.length <= max ? line : line.slice(0, max - 1).replace(/[\uD800-\uDBFF]$/u, '') + '…';
 }
 
+const evaluationLabel = now => `\nوقت إعداد القائمة: ${formatDeadline(now)} بتوقيت القدس`;
+
 function summaryPages(db, now, {
   heading = 'ملخص التكليفات المفتوحة', empty = 'لا توجد تكليفات مفتوحة.', filter = 'all', onlyTrainer = null, dayRange = null, asOfLabel = '',
 } = {}) {
@@ -220,8 +222,7 @@ async function sendSummary(db, now, send, clock = () => now.getTime()) {
     // A delayed or missed tick can still deliver today's summary once.
     if (!due) return;
     // Save the evaluation time with the rendered pages, not the retry time.
-    const asOfLabel = `\nوقت إعداد القائمة: ${formatDeadline(now)} بتوقيت القدس`;
-    progress = { date, pages: summaryPages(db, now, { asOfLabel }), next: 0 };
+    progress = { date, pages: summaryPages(db, now, { asOfLabel: evaluationLabel(now) }), next: 0 };
     save.run(JSON.stringify(progress));
   }
   // Keep the rendered snapshot and confirmed pages, but another page
@@ -558,6 +559,7 @@ function pendingPages(db, now, { filter, alias, localId, after, day, month, revi
   const heading = span ? `${view.heading} · ${span}` : view.heading;
   return summaryPages(db, now, {
     filter, heading, dayRange, onlyTrainer: trainer?.id, empty: `${view.empty}${scopeText}.`,
+    asOfLabel: filter === 'overdue' || filter === 'due_reminders' ? evaluationLabel(now) : '',
   });
 }
 

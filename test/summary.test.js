@@ -385,3 +385,43 @@ test('the undated list retrieves only tasks without a usable deadline and keeps 
   assert.doesNotMatch(report, /موعد نشط|مدرّب آخر|تكليف منجَز|تكليف مؤرّخ/u);
   assert.deepEqual(db.prepare('SELECT id,due_at,due_draft,status FROM tasks WHERE id<=7 ORDER BY id').all(), before);
 });
+
+for (const filter of ['متأخر', 'تذكيرات']) test(`the ${filter} report labels its original evaluation time on a delayed continuation`, async t => {
+  const db = openDb();
+  t.after(() => db.close());
+  db.exec("INSERT INTO trainers(id,name) VALUES ('a','أحمد')");
+  const insert = db.prepare("INSERT INTO tasks(id,trainer_id,title,due_at) VALUES (?,'a',?,?)");
+  insert.run(1, 'التكليف الأول ' + '📌'.repeat(2150), '2026-01-15T14:57:00Z');
+  insert.run(2, 'التكليف الثاني ' + '📌'.repeat(2150), '2026-01-15T14:58:00Z');
+  insert.run(3, 'تكليف استحق لاحقًا', '2026-01-15T15:01:00Z');
+  const saved = () => db.prepare('SELECT id,due_at,status,last_reminder_for FROM tasks ORDER BY id').all();
+  const before = saved();
+  const oldTime = new Date('2026-01-15T15:00:00Z');
+  const newTime = new Date('2026-01-15T15:05:00Z');
+  const oldLabel = /وقت إعداد القائمة: 2026-01-15 17:00 بتوقيت القدس/u;
+  const newLabel = /وقت إعداد القائمة: 2026-01-15 17:05 بتوقيت القدس/u;
+  const seen = [];
+  let reject = true;
+  const send = async page => {
+    if (reject && page.includes('(متابعة)')) throw new Error('synthetic failed page');
+    seen.push(page);
+  };
+  const request = (message_id, now) => {
+    const message = { message_id, chat: { type: 'private', id: 7 }, text: '/pending ' + filter };
+    return sendOpenTasks(db, now, message, parsePendingRequest(message), send);
+  };
+  await assert.rejects(request(210, oldTime), /synthetic failed page/u);
+  assert.equal(seen.length, 1);
+  assert.match(seen[0].split('\n').slice(0, 2).join('\n'), oldLabel);
+  reject = false;
+  await request(210, newTime);
+  await request(210, newTime);
+  assert.equal(seen.length, 2);
+  assert.match(seen[1], /متابعة/u);
+  assert.match(seen[1].split('\n').slice(0, 2).join('\n'), oldLabel);
+  assert.doesNotMatch(seen.join('\n'), /تكليف استحق لاحقًا/u);
+  await request(211, newTime);
+  assert.ok(seen.slice(2).every(page => newLabel.test(page) && page.length <= 4096));
+  assert.match(seen.slice(2).join('\n'), /تكليف استحق لاحقًا/u);
+  assert.deepEqual(saved(), before);
+});
