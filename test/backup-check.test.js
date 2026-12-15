@@ -896,6 +896,13 @@ test('backup check summarizes saved pending-report receipt problems without expo
       '{"recoveryNotice":"retry"}', '{"pages":["private first","private second"],"next":1,"renderedOn":"2026-01-15"}',
       '{"pages":["legacy private page"],"next":0}', '{"pages":["malformed private page"],"next":1}',
       'private broken JSON', '{"unconfirmed":true,"confirmed":2,"total":2}',
+      JSON.stringify({ pages: ['compact private page'], next: 0, confirmedPrefix: 2, renderedOn: '2026-01-15' }),
+      ...[
+        { next: 0, confirmedPrefix: 0 },
+        { next: 0, confirmedPrefix: -1 },
+        { next: 0, confirmedPrefix: Number.MAX_SAFE_INTEGER },
+        { next: 1, confirmedPrefix: 2 },
+      ].map(progress => JSON.stringify({ pages: ['invalid private page', 'private second'], ...progress })),
     ];
     entries.forEach((value, index) => set.run('pending_report:777777:' + (888800 + index), value));
     set.run('not_pending_report:777777:888900', 'private irrelevant record');
@@ -907,7 +914,7 @@ test('backup check summarizes saved pending-report receipt problems without expo
   assert.match(result.stdout, /passed its local integrity check/u);
   assert.match(result.stderr, /Saved private report records with an unconfirmed page: 2\./u);
   assert.match(result.stderr, /Saved private report recovery notices with unconfirmed delivery: 1\./u);
-  assert.match(result.stderr, /Unreadable saved private report records: 3\./u);
+  assert.match(result.stderr, /Unreadable saved private report records: 7\./u);
   assert.match(result.stderr, /new \/pending command/u);
   assert.doesNotMatch(result.stdout + result.stderr, /private-reports|private (first|second|page|broken|irrelevant)|777777|8888|7 of 11|2026-01-15/u);
   assert.deepEqual(readFileSync(file), before);
