@@ -1806,3 +1806,51 @@ test('terminal punctuation stays inside an exact quoted permission-screen messag
   assert.equal(candidates(db, 'a')[0].status, 'following');
   assert.equal(db.prepare('SELECT original_text FROM messages WHERE id=2').get().original_text, sample);
 });
+
+test('standalone faults and restorations preserve the exact first or second video label', t => {
+  const { db, incoming } = fixture(t);
+  const { reportsDeliveryAccessFailure } = require('../src/replies');
+  const { dueReminderCount } = require('../src/reminders');
+  const when = new Date('2026-05-10T09:00:00.000Z');
+  db.exec("UPDATE tasks SET due_at='2026-05-10T08:59:00.000Z' WHERE id=1");
+  const sample = 'ملف الفيديو الأول اللي رفعته تالف';
+  for (const text of [
+    sample, 'رابط الفيديو الثاني بيظهر: “Access denied.”', 'رابط الفيديو الأول خربان عند المستلمين',
+  ]) {
+    assert.equal(classify(text), 'reply', text);
+    assert.equal(replyOutcome(text), 'followup', text);
+    assert.equal(reportsDeliveryAccessFailure(text), true, text);
+  }
+  for (const text of [
+    'رابط الفيديو الثاني صار شغال',
+    'رابط الفيديو الأول اللي بعثته صار شغال، وبعدين أعدت إرسال الفيديو الأول بكرا',
+    'ملف الفيديو الثاني صار يفتح، وبعدين أرسلت كلمة السر',
+  ]) {
+    assert.equal(classify(text), 'reply', text);
+    assert.equal(replyOutcome(text), 'followup', text);
+    assert.equal(reportsDeliveryAccessFailure(text), false, text);
+  }
+  for (const text of [
+    'رابط الفيديو الثالث خربان', 'رابط الفيديو الثاني عشر تالف', 'رابط الفيديو الثاني بيظهر “Sign in”',
+  ]) {
+    assert.equal(classify(text), 'unknown', text);
+    assert.equal(reportsDeliveryAccessFailure(text), false, text);
+  }
+  assert.equal(classify('يرجى إرسال رابط الفيديو الثاني'), 'request');
+  assert.equal(replyOutcome('رفعت الفيديو، بس رابط الفيديو الثاني ما بيفتح'), 'followup');
+  const past = 'رابط الفيديو الأول صار شغال، وبعدها أعدت إرسال الفيديو الأول';
+  assert.equal(classify(past), 'reply');
+  assert.equal(replyOutcome(past), 'done');
+  assert.equal(prepareReply(db, incoming(2, sample)).outcome, 'followup');
+  assert.equal(candidates(db, 'a')[0].status, 'waiting');
+  confirmReply(db, 2, 1);
+  assert.equal(dueReminderCount(db, when), 1);
+  prepareReply(db, incoming(3, past));
+  assert.equal(dueReminderCount(db, when), 1);
+  confirmReply(db, 3, 1);
+  assert.equal(candidates(db, 'a')[0].status, 'done');
+  prepareReply(db, incoming(4, sample));
+  confirmReply(db, 4, 1);
+  assert.equal(candidates(db, 'a')[0].status, 'done');
+  assert.equal(dueReminderCount(db, when), 0);
+});

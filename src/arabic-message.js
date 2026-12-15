@@ -66,8 +66,10 @@ function normalizePermissionScreenPunctuation(words) {
 const attachmentAccessIssue = String.raw`(?:${cannotOpenAttachment}|خربان|معطل|تالف|مقفول|منتهي(?:\s+الصلاحية)?|${missingAttachmentPermission}|${attachmentPermissionPrompt})${recipientAccessScope}`;
 const sentAttachmentReference = String.raw`(?:اللي|الذي)\s+(?:بعثته|[اأإ]رسلته|رفعته)`;
 const namedAttachmentObject = String.raw`(?:رابط|ملف)\s+${namedDeliverySubject}`;
+const ordinalVideo = String.raw`الفيديو\s+(?:ال[اأ]ول|الثاني)`;
+const numberedVideoAttachment = String.raw`(?:رابط|ملف)\s+${ordinalVideo}`;
 const attachmentReferenceTail = String.raw`(?:\s+${sentAttachmentReference})?\s*(?:[,،]\s*|\s+)`;
-const attachmentReference = String.raw`(?:الرابط|الملف|${namedAttachmentObject})${attachmentReferenceTail}`;
+const attachmentReference = String.raw`(?:الرابط|الملف|${namedAttachmentObject}|${numberedVideoAttachment})${attachmentReferenceTail}`;
 const standaloneAccessReport = new RegExp(String.raw`^${leadingConjunction}${attachmentReference}${attachmentAccessIssue}(?=$|[.!،,؛;؟?])`, 'u');
 const restoredAccess = String.raw`${attachmentReference}(?:(?:صار|[اأ]صبح)\s+(?:يفتح|بيفتح|شغال|متاح)|اشتغل|عاد\s+يعمل)`;
 const standaloneAccessRepair = new RegExp(String.raw`^${leadingConjunction}${restoredAccess}[.!؟?]*$`, 'u');
@@ -76,7 +78,7 @@ const permissionUpdateTarget = String.raw`(?:(?:(?:[اإ]لى\s+)?ال|لل)(?:�
 const permissionUpdateObject = String.raw`صلاحي[ةه](?:\s+(?:الوصول|الدخول))?\s+${permissionUpdateTarget}(?:\s+(?:${sentAttachmentReference}|للمستلمين))?`;
 const standalonePermissionUpdate = new RegExp(String.raw`^${leadingConjunction}${permissionUpdateAction}${permissionUpdateObject}[.!؟?]*$`, 'u');
 const accessThen = new RegExp(String.raw`^${leadingConjunction}(?:${permissionUpdateAction}(?:${permissionUpdateObject}|الصلاحي[ةه])|${restoredAccess})(?:\s*[،,؛;.]\s*${leadingConjunction}|\s+[وف]\s*)(?:(?:ثم|بعدين|بعدها)\s+)?(.+)$`, 'u');
-const explicitReplacementDelivery = new RegExp(String.raw`^${completionPhrase}\s+${namedDeliverySubject}[.!]*$`, 'u');
+const explicitReplacementDelivery = new RegExp(String.raw`^${completionPhrase}\s+(?:${namedDeliverySubject}|${ordinalVideo})[.!]*$`, 'u');
 function deliveryAfterAccessUpdate(normalized) {
   const tail = accessThen.exec(normalized)?.[1].trim();
   if (!tail) return null;
@@ -124,5 +126,5 @@ const startsWithUncertainCompletion = normalized => completionAfterLead(normaliz
 module.exports = { analysisText, politeRequest, startsWithQuestion, completionReport, findReportedDelivery,
   startsWithConditionalCompletion, startsWithUncertainCompletion, startsWithPlannedDelivery,
   startsWithInProgressDelivery, startsWithDeliveryReply, startsWithNegatedDelivery, passiveDeliveryHasFutureTiming,
-  attachmentAccessIssue, sentAttachmentReference, namedReportTitle,
+  attachmentAccessIssue, sentAttachmentReference, namedReportTitle, ordinalVideo,
   startsWithAccessFailure, isAttachmentAccessFollowup, deliveryAfterAccessUpdate, normalizePermissionScreenPunctuation };

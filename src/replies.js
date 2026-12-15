@@ -4,7 +4,7 @@ const { sqlCalendarInstant, sqlDeadline } = require('./sql-timestamps');
 const { validCalendarDay } = require('./dates');
 const { analysisText, startsWithQuestion, completionReport, findReportedDelivery, startsWithConditionalCompletion,
   startsWithUncertainCompletion, startsWithPlannedDelivery, startsWithInProgressDelivery,
-  startsWithNegatedDelivery, passiveDeliveryHasFutureTiming, attachmentAccessIssue, sentAttachmentReference, namedReportTitle,
+  startsWithNegatedDelivery, passiveDeliveryHasFutureTiming, attachmentAccessIssue, sentAttachmentReference, namedReportTitle, ordinalVideo,
   startsWithAccessFailure, isAttachmentAccessFollowup, deliveryAfterAccessUpdate, normalizePermissionScreenPunctuation } = require('./arabic-message');
 
 function confirmedReplyOrder(alias) {
@@ -151,7 +151,6 @@ const namedAccessSubject = 'التقرير|العرض|الفيديو';
 const attachedToArtifact = String.raw`(?:(?:رابط|ملف)\s+|(?:الرابط|الملف)\s+الخاص\s+ب)`;
 // Exact report titles and video ordinals can bind a failure to the repeated
 // object; they do not prove that a differently worded object is unrelated.
-const ordinalVideo = String.raw`الفيديو\s+(?:الاول|الثاني)`;
 const distinctAccessSubject = String.raw`${namedAccessSubject}|${ordinalVideo}`;
 const faultSubject = String.raw`${distinctAccessSubject}|${namedReportTitle}`;
 const accessTarget = String.raw`الرابط|الملف|${attachedToArtifact}(?:${faultSubject})`;

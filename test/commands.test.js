@@ -2135,9 +2135,10 @@ for (const [priorVersion, accessReport, draftReport] of [
   [19, 'رابط التقرير اللي بعثته صار شغال', 'ملف الفيديو اللي رفعته صار يفتح وبعدين أعدت إرسال الفيديو بكرا'],
   [20, 'ملف الفيديو اللي رفعته تالف', 'رابط التقرير اللي بعثته خربان'],
   [21, 'رفعت التقرير، الرابط بيظهر «الوصول مرفوض.»', 'رفعت التقرير، الرابط بيظهر: «طلب وصول!»'],
+  [22, 'ملف الفيديو الأول اللي رفعته تالف', 'رابط الفيديو الأول اللي بعثته صار شغال، وبعدين أعدت إرسال الفيديو الأول بكرا'],
 ]) test(`upgrading a v${priorVersion} tracker corrects only unconfirmed access proposals`, async t => {
   const { filename, request } = fixture(t, db => db.exec(`
-    DELETE FROM settings WHERE key='pending_reply_outcome_v22';
+    DELETE FROM settings WHERE key='pending_reply_outcome_v23';
     INSERT OR IGNORE INTO settings(key,value) VALUES('pending_reply_outcome_v${priorVersion}','1');
     INSERT INTO trainers(id,name) VALUES('a','أحمد');
     INSERT INTO tasks(id,trainer_id,title,status,due_at,last_reply_id)
@@ -2206,7 +2207,7 @@ for (const [priorVersion, accessReport, draftReport] of [
       ['unknown', 'pending', null, null, null, 21],
       ['unknown', 'pending', null, null, null, 22],
     ]);
-    assert.equal(db.prepare("SELECT value FROM settings WHERE key='pending_reply_outcome_v22'").get().value, '1');
+    assert.equal(db.prepare("SELECT value FROM settings WHERE key='pending_reply_outcome_v23'").get().value, '1');
     assert.equal(db.prepare("SELECT value FROM settings WHERE key='export_pending'").get(), undefined);
     assert.equal(db.prepare("SELECT status FROM tasks WHERE id=1").get().status, 'waiting');
   } finally { db.close(); }
