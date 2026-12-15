@@ -64,7 +64,8 @@ function normalizePermissionScreenPunctuation(words) {
   return punctuatedPermissionScreens.reduce((copy, pattern) => copy.replace(pattern, '$1$2$3'), words);
 }
 const attachmentFault = String.raw`(?:${cannotOpenAttachment}|خربان|معطل|تالف|مقفول|منتهي(?:\s+الصلاحية)?|${missingAttachmentPermission}|${attachmentPermissionPrompt})`;
-const attachmentAccessIssue = String.raw`(?:${attachmentFault}(?:${recipientAccessScope})?|غير\s+متاح${recipientAccessScope})`;
+const recipientPermissionDenial = String.raw`(?:ما\s+عند\s+المستلمين|المستلمين\s+ما\s+عندهم)\s+${accessPermission}`;
+const attachmentAccessIssue = String.raw`(?:${attachmentFault}(?:${recipientAccessScope})?|غير\s+متاح${recipientAccessScope}|${recipientPermissionDenial})`;
 const sentAttachmentReference = String.raw`(?:اللي|الذي)\s+(?:بعثته|[اأإ]رسلته|رفعته)`;
 const ordinalVideo = String.raw`الفيديو\s+(?:ال[اأ]ول|الثاني)`;
 const namedAttachmentObject = String.raw`(?:رابط|ملف)\s+(?:${namedDeliverySubject}|${ordinalVideo})`;

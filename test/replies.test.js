@@ -1931,3 +1931,45 @@ test('explicit recipient unavailability prevents a delivery proposal for the sam
   assert.equal(candidates(db, 'a')[0].status, 'done');
   assert.equal(dueReminderCount(db, when), 0);
 });
+
+test('lack of recipient permission warns for the named attachment, not another file', t => {
+  const { db, incoming } = fixture(t);
+  const { reportsDeliveryAccessFailure } = require('../src/replies');
+  const { dueReminderCount } = require('../src/reminders');
+  const when = new Date('2026-05-10T09:00:00.000Z');
+  db.exec("UPDATE tasks SET due_at='2026-05-10T08:59:00.000Z' WHERE id=1");
+  const sample = 'رفعت التقرير، بس الرابط المستلمين ما عندهم صلاحية';
+  for (const text of [
+    sample,
+    'رابط التقرير ما عند المستلمين صلاحية',
+    'رفعت التقرير، بس رابط التقرير ما عند المستلمين صلاحية الوصول',
+    'ملف الفيديو الأول المستلمين ما عندهم صلاحية الدخول',
+  ]) {
+    assert.equal(classify(text), 'reply', text);
+    assert.equal(replyOutcome(text), 'followup', text);
+    assert.equal(reportsDeliveryAccessFailure(text), true, text);
+  }
+  for (const text of [
+    'رفعت التقرير، بس رابط الفيديو الثاني ما عند المستلمين صلاحية',
+    'رفعت التقرير ورابط العرض المستلمين ما عندهم صلاحية',
+    'رفعت التقرير، الرابط المستلمين عندهم صلاحية',
+  ]) {
+    assert.equal(replyOutcome(text), 'done', text);
+    assert.equal(reportsDeliveryAccessFailure(text), false, text);
+  }
+  for (const text of [
+    'رفعت التقرير، الرابط ما عندي صلاحية',
+    'رفعت التقرير، الرابط ما عند المستلمين صلاحية للملف القديم',
+    'رفعت التقرير، الرابط كان ما عند المستلمين صلاحية وهسا شغال',
+  ]) assert.equal(reportsDeliveryAccessFailure(text), false, text);
+  assert.equal(classify('المستلمين ما عندهم صلاحية'), 'unknown');
+  assert.equal(prepareReply(db, incoming(2, sample)).outcome, 'followup');
+  assert.equal(candidates(db, 'a')[0].status, 'waiting');
+  confirmReply(db, 2, 1);
+  assert.equal(dueReminderCount(db, when), 1);
+  prepareReply(db, incoming(3, 'أعدت إرسال التقرير والرابط شغّال عند المستلمين'));
+  assert.equal(dueReminderCount(db, when), 1);
+  confirmReply(db, 3, 1);
+  assert.equal(candidates(db, 'a')[0].status, 'done');
+  assert.equal(dueReminderCount(db, when), 0);
+});
