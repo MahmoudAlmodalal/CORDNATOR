@@ -903,3 +903,28 @@ test('an explicit access failure for the delivered file leaves the task open', t
   confirmReply(db, 8, 1);
   assert.equal(candidates(db, 'a')[0].status, 'done');
 });
+
+test('missing access to the delivered link is a follow-up without treating protection as failure', t => {
+  const { db, incoming } = fixture(t);
+  for (const [i, text] of [
+    'رفعت التقرير بس الرابط بده صلاحية',
+    'رفعت التقرير، بس الرابط مقفول',
+    'تم رفع التقرير؛ لكن الرابط الخاص بالتقرير يتطلب إذن الوصول',
+    'رفعته لكن الملف يحتاج صلاحية وصول',
+  ].entries()) {
+    assert.equal(replyOutcome(text), 'followup', text);
+    prepareReply(db, incoming(i + 2, text));
+    confirmReply(db, i + 2, 1);
+    assert.equal(candidates(db, 'a')[0].status, 'following', text);
+  }
+  for (const text of [
+    'رفعت التقرير، لكن صلاحيات الرابط الثاني ناقصة',
+    'رفعت التقرير، لكن الرابط الخاص بالفيديو بده صلاحية',
+    'رفعت التقرير، الملف محمي بكلمة سر وبعثت كلمة السر',
+    'رفعت التقرير، والرابط متاح للمستلمين',
+  ]) assert.equal(replyOutcome(text), 'done', text);
+  prepareReply(db, incoming(6, 'أعدت إرسال التقرير والرابط متاح للمستلمين'));
+  assert.equal(candidates(db, 'a')[0].status, 'following');
+  confirmReply(db, 6, 1);
+  assert.equal(candidates(db, 'a')[0].status, 'done');
+});

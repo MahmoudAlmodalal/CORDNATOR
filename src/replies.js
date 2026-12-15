@@ -147,7 +147,7 @@ function hasUntimedRemainder(delivery) {
 
 // Only the immediately qualified link or file can block this delivery.
 const accessClause = deliveryClause('الرابط|الملف');
-const accessFailure = /^(الرابط|الملف)(?:\s+الخاص\s+ب(التقرير|الملف|الفيديو))?\s+(?:خربان|معطل|تالف|منتهي(?:\s+الصلاحية)?)$/u;
+const accessFailure = /^(الرابط|الملف)(?:\s+الخاص\s+ب(التقرير|الملف|الفيديو))?\s+(?:خربان|معطل|تالف|مقفول|منتهي(?:\s+الصلاحية)?|(?:بده|يحتاج|يتطلب)\s+(?:صلاحية(?:\s+(?:دخول|وصول))?|اذن\s+الوصول))$/u;
 function undeliverableAttachment(delivery) {
   const [first = '', next = ''] = delivery.split(accessClause, 2).map(clause => clause.trim());
   const contrast = /^(?:و?(?:بس|لكن))\s+/u;
