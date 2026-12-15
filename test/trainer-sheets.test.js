@@ -3002,7 +3002,7 @@ test('/sync reports a protected plan deadline without exposing either value or w
     async read() { reads++; if (failRead) throw new Error('synthetic read failure'); return structuredClone(workbook); },
     async write(_id, requests) { writes++; lastChanges = requests; applyCellChanges(workbook, requests); },
   };
-  const sync = () => syncTrainerSheets(db, sheetTargets([trainer]), api, now, () => now.getTime(), { recheckProtectedScores: true });
+  const sync = () => syncTrainerSheets(db, sheetTargets([trainer]), api, now, () => now.getTime(), { recheckProtectedCells: true });
   await sync();
   assert.equal(plan[5].values[2].userEnteredValue.stringValue, '2026-01-02 14:00');
   const owned = plan[5].values[2].note;
@@ -3026,9 +3026,9 @@ test('/sync reports a protected plan deadline without exposing either value or w
   assert.doesNotMatch(await report(502, '/sync ٢٠٢٦-٠٢ id a'), warning);
   assert.deepEqual([reads, writes], [2, 2]);
 
-  now = new Date('2026-01-02T10:05:00Z');
+  now = new Date('2026-01-02T09:55:00Z');
   await sync();
-  assert.deepEqual([reads, writes], [2, 2], 'the diagnostic alone does not poll the file');
+  assert.deepEqual([reads, writes], [2, 2], 'the diagnostic does not poll the file ahead of its recheck');
   db.exec("UPDATE tasks SET title='تعديل تجريبي آخر' WHERE id=42");
   failRead = true;
   await assert.rejects(sync(), /synthetic read failure/u);
@@ -3073,6 +3073,61 @@ test('/sync reports a protected plan deadline without exposing either value or w
     assert.ok(!lastChanges.some(({ updateCells }) => updateCells?.start.rowIndex === 5 &&
       updateCells.start.columnIndex === 2));
   }
+});
+
+test('scheduled checks re-read only the workbook with a protected plan deadline after an hour', async t => {
+  const db = openDb();
+  t.after(() => db.close());
+  const trainers = [
+    { id: 'a', name: 'مدرب تجريبي', google_sheets: { '2027-01': 'fixture-protected-plan' } },
+    { id: 'b', name: 'مدربة تجريبية', google_sheets: { '2027-01': 'fixture-healthy-plan' } },
+  ];
+  loadTrainers(db, trainers);
+  db.exec(`INSERT INTO messages(id,message_key,trainer_id,type,original_text,received_at,task_id) VALUES
+    (1,'fixture:1','a','request','أرسل التقرير','2027-01-02T08:00:00Z',1),
+    (2,'fixture:2','b','request','أرسلي العرض','2027-01-02T08:00:00Z',2);
+    INSERT INTO tasks(id,trainer_id,title,due_at) VALUES
+    (1,'a','تقرير تجريبي','2027-01-02T16:00:00Z'),(2,'b','عرض تجريبي','2027-01-02T16:00:00Z');`);
+  const targets = sheetTargets(trainers);
+  const affected = targets[0].spreadsheetId;
+  const books = new Map(targets.map(({ trainer, spreadsheetId }) => [spreadsheetId, fakeWorkbook(trainer.name, 1, 2027).workbook]));
+  const reads = [], writes = [];
+  let now = new Date('2027-01-02T09:00:00Z');
+  const api = {
+    async read(id) { reads.push(id); return structuredClone(books.get(id)); },
+    async write(id, requests) { writes.push(id); applyCellChanges(books.get(id), requests); },
+  };
+  const sync = (scheduled = true) => syncTrainerSheets(db, targets, api, now, () => now.getTime(),
+    { recheckProtectedCells: scheduled });
+  const observation = () => sheetSyncStatus(db, affected, now.getTime()).protectedPlanDeadlines;
+  await sync();
+  const deadline = books.get(affected).sheets[0].data[0].rowData[5].values[2];
+  deadline.userEnteredValue = { stringValue: 'fixture manual deadline' };
+  db.exec("UPDATE tasks SET due_at='2027-01-02T17:00:00Z' WHERE id=1");
+  await sync();
+  assert.deepEqual(observation(), { count: 1, cells: ['C6'] });
+
+  now = new Date('2027-01-02T09:59:59Z');
+  await sync();
+  assert.equal(reads.length, 3);
+  now = new Date('2027-01-02T10:00:00Z');
+  await sync(false);
+  assert.equal(reads.length, 3, 'ordinary runs do not poll an unchanged file');
+  await sync();
+  assert.deepEqual(reads.slice(3), [affected]);
+  assert.deepEqual(observation(), { count: 1, cells: ['C6'] });
+  const marker = deadline.note;
+  assert.equal(deadline.userEnteredValue.stringValue, 'fixture manual deadline');
+
+  deadline.userEnteredValue = { stringValue: '2027-01-02 19:00' };
+  now = new Date('2027-01-02T11:00:00Z');
+  await sync();
+  assert.equal(observation(), undefined);
+  assert.equal(deadline.note, marker, 'the repaired cell remains manually owned');
+  now = new Date('2027-01-02T12:00:00Z');
+  await sync();
+  assert.deepEqual(reads.slice(3), [affected, affected]);
+  assert.deepEqual(writes, targets.map(target => target.spreadsheetId));
 });
 
 test('/sync names the first three protected plan cells and counts the rest', async t => {
@@ -3143,7 +3198,7 @@ test('/sync distinguishes an unreadable plan observation from an otherwise succe
     },
     async write(id, changes) { writes.push(id); applyCellChanges(books.get(id), changes); },
   };
-  const sync = () => syncTrainerSheets(db, targets, api, now, () => now.getTime(), { recheckProtectedScores: true });
+  const sync = () => syncTrainerSheets(db, targets, api, now, () => now.getTime(), { recheckProtectedCells: true });
   await sync();
   const key = 'google_sheets_status:' + affected;
   const status = () => db.prepare('SELECT value FROM settings WHERE key=?').get(key).value;

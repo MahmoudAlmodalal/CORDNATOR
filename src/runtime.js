@@ -89,7 +89,7 @@ async function execute({
     await attempt('onedrive', () => exportPending(db, api.upload, clock));
     // Sheets reflects current deadlines, even when n8n replays an old tick.
     await attempt('sheets', () => syncTrainerSheets(db, sheetTargets(trainers), api.sheets, new Date(clock()), clock,
-      { recheckProtectedScores: scheduled }));
+      { recheckProtectedCells: scheduled }));
     if (errors.length) throw errors[0];
     if (started != null) recordScheduledResult(db, started, true, clock());
   } catch (error) {

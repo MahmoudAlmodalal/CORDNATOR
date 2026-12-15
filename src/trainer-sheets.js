@@ -49,7 +49,7 @@ const progressPrefix = 'google_sheets:';
 const progressKey = spreadsheetId => `${progressPrefix}${spreadsheetId}`;
 const writePending = 'pending';
 const validFingerprint = value => typeof value === 'string' && /^[a-f0-9]{64}$/u.test(value);
-const protectedScoreRecheckMs = 60 * 60_000;
+const protectedCellRecheckMs = 60 * 60_000;
 const statusPrefix = 'google_sheets_status:';
 const statusKey = spreadsheetId => `${statusPrefix}${spreadsheetId}`;
 const throttleKey = 'google_sheets_throttle';
@@ -442,7 +442,7 @@ function sheetTargets(trainers) {
   return targets;
 }
 
-async function syncTrainerSheets(db, targets, api, now, clock = Date.now, { recheckProtectedScores = false } = {}) {
+async function syncTrainerSheets(db, targets, api, now, clock = Date.now, { recheckProtectedCells = false } = {}) {
   if (!targets.length) return;
   if (!api) throw Error('Connect Google Sheets OAuth2 on both Trainer Tracking nodes');
   const failures = [];
@@ -499,9 +499,9 @@ async function syncTrainerSheets(db, targets, api, now, clock = Date.now, { rech
       }
       const fingerprint = digest([1, trainer.id, trainer.name, month, records]);
       // A supervisor may resolve a conflict directly in Sheets. Recheck
-      // protected scores on scheduled runs without polling healthy files.
-      const recheckDue = recheckProtectedScores && status.protectedScores?.length &&
-        (!status.lastSuccess || asOf - Date.parse(status.lastSuccess) >= protectedScoreRecheckMs);
+      // protected cells on scheduled runs without polling healthy files.
+      const recheckDue = recheckProtectedCells && (status.protectedScores?.length || status.protectedPlanDeadlines) &&
+        (!status.lastSuccess || asOf - Date.parse(status.lastSuccess) >= protectedCellRecheckMs);
       if (previous === fingerprint && !status.issue && !recheckDue) {
         clearFileThrottle();
         continue;
