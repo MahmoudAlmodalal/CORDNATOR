@@ -12,6 +12,7 @@ const { pendingOutcomeMigrationKey } = require('../src/db');
 const legacyDeadlineIndexes = ['unsent_reminders_calendar', 'reminder_receipts_by_id',
   'reminder_receipts_by_trainer', 'open_tasks_by_deadline'];
 const probeBadDate = '0000-02-29T12:00:00Z';
+const probeBadDraft = '{synthetic-private-due-draft';
 
 function findDisposableTracker(disposableDir, taskIds) {
   // Only inspect the fresh scratch storage for this probe, with workerd stopped.
@@ -44,6 +45,8 @@ function seedLegacyDeadlines(disposableDir) {
       CREATE INDEX reminder_receipts_by_trainer ON tasks(trainer_id,id) WHERE ${unreadable};
       CREATE INDEX open_tasks_by_deadline ON tasks(${due},id) WHERE ${open};
       UPDATE tasks SET due_at='${probeBadDate}' WHERE id=501;
+      UPDATE tasks SET due_draft='${probeBadDraft}' WHERE id IN (501,502);
+      UPDATE messages SET draft='{}' WHERE id=501;
       COMMIT;`);
   } finally { db.close(); }
   return filename;
@@ -425,12 +428,26 @@ async function check(bundle, tooling) {
     await webhook({ message_id: 503, text: '/pending مواعيد غير صالحة' });
     assert.match(sends.at(-1).text, /تقرير الموعد القديم[^\n]+\/task 501/u);
     assert.doesNotMatch(sends.at(-1).text, /0000|تقرير الموعد السليم/u);
-    assert.match(await status(504), /مواعيد محفوظة غير صالحة لكلّ المدرّبين: 1/u);
+    const draftStatus = await status(504);
+    assert.match(draftStatus, /مواعيد محفوظة غير صالحة لكلّ المدرّبين: 1/u);
+    assert.match(draftStatus, /مسودّات موعد غير قابلة للقراءة: 1 · \/task 502/u);
+    const draftList = async message_id => {
+      await webhook({ message_id, text: '/pending مسودات موعد تالفة id a' });
+      const report = sends.at(-1).text;
+      assert.match(report, /مسودّات مواعيد تحتاج إلى مراجعة/u);
+      assert.match(report, /تقرير الموعد السليم[^\n]+\/task 502/u);
+      assert.doesNotMatch(report, /\/task 501|synthetic-private-due-draft/u);
+      return report;
+    };
+    const firstDraftList = await draftList(506);
+    assert.equal(reminderAttempts.length, beforeUpgradeTick, 'reading the draft list must not send a reminder');
     await tick(200);
     assert.equal(reminderAttempts.length, beforeUpgradeTick + 1);
     assert.match(reminderAttempts.at(-1).text, /تقرير الموعد السليم/u);
     await restart();
     assert.match(await status(505), /مواعيد محفوظة غير صالحة لكلّ المدرّبين: 1/u);
+    assert.equal(await draftList(507), firstDraftList);
+    assert.equal(reminderAttempts.length, beforeUpgradeTick + 1, 'restart and listing must not resend the reminder');
     await tick(200);
     assert.equal(reminderAttempts.length, beforeUpgradeTick + 1, 'neither restart nor another tick should repeat a reminder');
     await runtime.dispose();
@@ -438,10 +455,12 @@ async function check(bundle, tooling) {
     const migrated = new DatabaseSync(trackerFile, { readOnly: true });
     try {
       assert.equal(migrated.prepare('SELECT due_at FROM tasks WHERE id=501').get().due_at, probeBadDate);
+      assert.deepEqual(migrated.prepare('SELECT due_draft FROM tasks ORDER BY id').all().map(row => row.due_draft),
+        [probeBadDraft, probeBadDraft]);
       const indexNames = new Set(migrated.prepare("SELECT name FROM sqlite_schema WHERE type='index'").all().map(row => row.name));
       assert.ok(legacyDeadlineIndexes.every(index => !indexNames.has(index) && indexNames.has(`${index}_v2`)));
     } finally { migrated.close(); }
-    console.log('Local workerd upgraded the deadline indexes, retained the invalid record and sent only the valid reminder.');
+    console.log('Local workerd retained the damaged-draft list through restart, excluded a locked card, and sent only the valid reminder.');
 
     stateDir = mkdtempSync(join(dataDir, 'export-timeout-probe-'));
     runtime = boot();
