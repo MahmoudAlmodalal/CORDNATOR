@@ -9,6 +9,7 @@ const { after, before, mock, test } = require('node:test');
 const ExcelJS = require('exceljs');
 const { loadTrainers, markDirty, openDb } = require('../src/db');
 const { archiveSnapshot } = require('../src/archive-export');
+const { exportStatus } = require('../src/exports');
 
 const workerUrl = pathToFileURL(resolve(__dirname, '../cloudflare/worker.js')).href;
 const fixtureModules = new Map([
@@ -121,6 +122,42 @@ test('configured authenticated requests and internal scheduled checks still reac
   await worker.scheduled({ scheduledTime: 12345 }, { TRACKER: env.TRACKER }, { waitUntil(p) { scheduled = p; } });
   await scheduled;
   assert.deepEqual(calls[2], { path: '/tick', body: { scheduledTime: 12345 } });
+});
+
+test('the Worker OneDrive status consumes archive rows through its SQLite cursor', t => {
+  const db = openDb();
+  t.after(() => db.close());
+  db.exec(`INSERT INTO messages(id,message_key,received_at,original_text,pending_view) VALUES
+    (2,'fixture:2','2026-12-13T10:00:00Z','نص تجريبي','fixture private view'),
+    (1,'fixture:1','2026-12-13T12:00:00+03:00','نص سابق',NULL);
+    INSERT INTO settings(key,value) VALUES ('export_pending','2'),('export_archive_uploaded','1');`);
+  const receipt = `1:${archiveSnapshot(db).hash}`;
+  const checkpoint = db.prepare("SELECT value FROM settings WHERE key='export_archive_snapshot'");
+  db.prepare("INSERT INTO settings(key,value) VALUES('export_archive_snapshot',?)").run(receipt);
+  let streamed = 0;
+  const tracker = new Tracker({ storage: { sql: { exec(query, ...args) {
+    const statement = db.prepare(query);
+    if (!query.includes('FROM messages m LEFT JOIN trainers t')) return { toArray: () => statement.all(...args) };
+    return {
+      toArray() { assert.fail('The Durable Object must iterate the archive cursor'); },
+      *[Symbol.iterator]() {
+        for (const row of statement.iterate(...args)) {
+          assert.ok(!Object.hasOwn(row, 'pending_view'));
+          streamed++;
+          yield row;
+        }
+      },
+    };
+  } } } }, ready);
+  const asOf = Date.parse('2026-12-13T12:00:00Z');
+  const status = exportStatus(tracker.db, asOf);
+  assert.equal(status.archiveUploaded, true);
+  assert.equal(status.archiveMatchesEarlier, true);
+  assert.equal(streamed, 2);
+  db.exec("UPDATE messages SET original_text='fixture changed archive content' WHERE id=2");
+  assert.equal(exportStatus(tracker.db, asOf).archiveUploaded, false);
+  assert.equal(streamed, 4);
+  assert.equal(checkpoint.get().value, receipt, 'read-only status never advances the receipt');
 });
 
 test('a Telegram Excel download does not cancel the queued OneDrive upload', async t => {

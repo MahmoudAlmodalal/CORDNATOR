@@ -56,7 +56,7 @@ function* archiveRows(db) {
     ${sqlInstant('m.original_at', { validateDay: true })} AS original_instant
     FROM messages m LEFT JOIN trainers t ON t.id=m.trainer_id
     ORDER BY received_instant IS NULL, received_instant, m.id`);
-  // The Durable Object adapter currently offers all() only.
+  // Keep compatibility with adapters that only implement all().
   const messages = typeof select.iterate === 'function' ? select.iterate() : select.all();
   for (const message of messages) {
     yield {

@@ -47,6 +47,10 @@ function createDoDb(storage) {
         all(...params) {
           return sql.exec(query, ...params).toArray();
         },
+        iterate(...params) {
+          // Callers consume the cursor synchronously, before yielding control.
+          return sql.exec(query, ...params);
+        },
         run(...params) {
           const cursor = sql.exec(query, ...params);
           return { changes: cursor.rowsWritten ?? 0 };
