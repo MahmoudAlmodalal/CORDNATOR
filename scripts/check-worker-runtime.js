@@ -6,6 +6,7 @@ const { tmpdir } = require('node:os');
 const { join, resolve } = require('node:path');
 const { DatabaseSync } = require('node:sqlite');
 const { sqlCalendarInstant } = require('../src/sql-timestamps');
+const { formatDeadline } = require('../src/dates');
 
 const legacyDeadlineIndexes = ['unsent_reminders_calendar', 'reminder_receipts_by_id',
   'reminder_receipts_by_trainer', 'open_tasks_by_deadline'];
@@ -559,6 +560,42 @@ async function check(bundle, tooling) {
       assert.deepEqual(savedTask(upgraded), originalTask);
     } finally { upgraded.close(); }
     console.log('Local workerd migrated pending outcomes across restart without changing saved cards, links or reminders.');
+
+    stateDir = mkdtempSync(join(dataDir, 'overdue-report-probe-'));
+    runtime = boot();
+    await webhook({ ...datedRequest, message_id: 1001,
+      text: 'يرجى إرسال تقرير قديم تجريبي بتاريخ 2020-01-15 الساعة ١٧:٣٠' });
+    const dueCard = 100 + sends.length;
+    await webhook({ ...datedRequest, message_id: 1002,
+      text: 'يرجى إرسال تقرير مستقبلي تجريبي بتاريخ 2099-01-15 الساعة ١٧:٣٠' });
+    await webhook({ ...datedRequest, message_id: 1003, text: 'يرجى إرسال ملخص تجريبي بلا موعد' });
+    const beforeRead = [reminderAttempts.length, downloads.length, edits.length];
+    const report = async (message_id, command) => {
+      const before = Date.now();
+      await webhook({ message_id, text: command + ' id a' });
+      const after = Date.now();
+      const page = sends.at(-1);
+      const label = /وقت إعداد القائمة: ([^\n]+) بتوقيت القدس/u.exec(page.text)?.[1];
+      assert.ok(label && label >= formatDeadline(before) && label <= formatDeadline(after), 'expected a current Jerusalem timestamp');
+      assert.equal(page.reply_parameters?.message_id, message_id);
+      assert.doesNotMatch(page.text, /مستقبلي تجريبي|ملخص تجريبي/u);
+      return page.text;
+    };
+    assert.match(await report(1004, '/pending متأخر'), /تقرير قديم تجريبي[^\n]+#1001/u);
+    assert.match(await report(1005, '/pending تذكيرات'), /تقرير قديم تجريبي[^\n]+\/task 1001/u);
+    assert.deepEqual([reminderAttempts.length, downloads.length, edits.length], beforeRead);
+    await restart();
+    assert.match(await report(1006, '/pending تذكيرات'), /تقرير قديم تجريبي[^\n]+\/task 1001/u);
+    assert.deepEqual([reminderAttempts.length, downloads.length, edits.length], beforeRead);
+    await tick(200);
+    assert.equal(reminderAttempts.length, beforeRead[0] + 1);
+    assert.equal(reminderAttempts.at(-1).reply_parameters?.message_id, dueCard);
+    assert.match(await report(1007, '/pending تذكيرات'), /لا توجد تذكيرات مستحقة غير مؤكّدة/u);
+    assert.match(await report(1008, '/pending متأخر'), /تقرير قديم تجريبي[^\n]+بانتظار الرد[^\n]+#1001/u);
+    await tick(200);
+    assert.equal(reminderAttempts.length, beforeRead[0] + 1);
+    assert.equal(downloads.length, beforeRead[1]);
+    console.log('Local workerd listed evaluated overdue reminders without sending them; only the scheduled tick sent one.');
   } finally {
     try { await runtime?.dispose(); } finally { rmSync(dataDir, { recursive: true, force: true }); }
   }
