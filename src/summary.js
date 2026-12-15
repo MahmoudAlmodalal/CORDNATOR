@@ -563,6 +563,31 @@ function pendingPages(db, now, { filter, alias, localId, after, day, month, revi
   });
 }
 
+function readPendingReport(value) {
+  let progress;
+  try { progress = JSON.parse(value); } catch { return { kind: 'unreadable' }; }
+  const fields = progress && typeof progress === 'object' && !Array.isArray(progress)
+    ? Object.keys(progress).length : -1;
+  if (fields === 0) return { kind: 'complete' };
+  if (fields === 3 && validUnconfirmedPageCount(progress)) return { kind: 'unconfirmed_page' };
+  if (fields === 1 && progress.recoveryNotice === 'unconfirmed') return { kind: 'unconfirmed_notice' };
+  if (fields === 1 && progress.recoveryNotice === 'retry') return { kind: 'retry_notice' };
+  if (validPageProgress(progress)) return { kind: 'pages', progress };
+  return { kind: 'unreadable' };
+}
+
+function pendingReportBackupWarnings(db) {
+  const counts = { unconfirmedPages: 0, unconfirmedNotices: 0, unreadable: 0 };
+  for (const { value } of db.prepare("SELECT value FROM settings WHERE key GLOB 'pending_report:*'").iterate()) {
+    switch (readPendingReport(value).kind) {
+      case 'unconfirmed_page': counts.unconfirmedPages++; break;
+      case 'unconfirmed_notice': counts.unconfirmedNotices++; break;
+      case 'unreadable': counts.unreadable++; break;
+    }
+  }
+  return counts;
+}
+
 async function sendOpenTasks(db, now, message, request, send, clock = () => now.getTime()) {
   const key = `pending_report:${message.chat.id}:${message.message_id}`;
   const relative = relativeDayFilters.has(request.filter);
@@ -572,14 +597,11 @@ async function sendOpenTasks(db, now, message, request, send, clock = () => now.
     .run(key, JSON.stringify(state?.pages && renderedOn ? { ...state, renderedOn } : (state ?? {})));
   let progress;
   if (saved) {
-    try { progress = JSON.parse(saved.value); } catch { /* Handle as unreadable below. */ }
-    const fields = progress && typeof progress === 'object' && !Array.isArray(progress)
-      ? Object.keys(progress).length : -1;
+    const state = readPendingReport(saved.value);
     // A fresh command gets a new message ID and a live report; replaying this
     // ID cannot repeat a possibly delivered page or silently skip ahead.
-    if (fields === 0 || (fields === 3 && validUnconfirmedPageCount(progress)) ||
-        (fields === 1 && progress.recoveryNotice === 'unconfirmed')) return;
-    if (!validPageProgress(progress)) {
+    if (state.kind === 'complete' || state.kind === 'unconfirmed_page' || state.kind === 'unconfirmed_notice') return;
+    if (!('progress' in state)) {
       // Retire the damaged snapshot before sending. Retrying a definite
       // rejection needs only the cue, never the previous report bodies.
       save({ recoveryNotice: 'unconfirmed' });
@@ -592,6 +614,7 @@ async function sendOpenTasks(db, now, message, request, send, clock = () => now.
       save(null);
       return;
     }
+    progress = state.progress;
     // Old snapshots did not record their render date. The original message
     // timestamp does not tell us when its relative dates were evaluated.
     if (relative && validCalendarDay(progress.renderedOn)) renderedOn = progress.renderedOn;
@@ -616,5 +639,5 @@ async function sendOpenTasks(db, now, message, request, send, clock = () => now.
 }
 
 module.exports = { sendSummary, dailySummaryProgress, summaryDeliveryStatus, deadlineDecisionStatus,
-  parsePendingRequest, sendOpenTasks, pendingCardCounts, unconfirmedCardCommand, reminderReceiptCommand, unconfirmedReminderCommand,
+  parsePendingRequest, sendOpenTasks, pendingReportBackupWarnings, pendingCardCounts, unconfirmedCardCommand, reminderReceiptCommand, unconfirmedReminderCommand,
   invalidDeadlineCount, invalidDeadlineCommand };

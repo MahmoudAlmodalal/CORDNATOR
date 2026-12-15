@@ -13,7 +13,7 @@ const { sqlDeadline } = require('../src/sql-timestamps');
 const { telegramRetryDelayUnreadable } = require('../src/telegram-delivery');
 const { unconfirmedReminderCountSql } = require('../src/reminder-query');
 const { dailySummaryProgress, pendingCardCounts, unconfirmedCardCommand, unconfirmedReminderCommand,
-  invalidDeadlineCount, invalidDeadlineCommand } = require('../src/summary');
+  invalidDeadlineCount, invalidDeadlineCommand, pendingReportBackupWarnings } = require('../src/summary');
 const { validExportGeneration, readArchiveSnapshotReceipt, pendingExportRetryDelay } = require('../src/export-receipts');
 const { sheetSyncBackupWarnings } = require('../src/trainer-sheets');
 
@@ -314,6 +314,13 @@ function checkBackup(args) {
       if (summary?.unconfirmed) {
         console.warn(`Unconfirmed daily summary delivery: ${summary.confirmed} of ${summary.total} pages confirmed.`);
         console.warn("The next page may already have arrived, so that day's summary will not replay automatically. After restoring, use /pending to see current assignments.");
+      }
+      const { unconfirmedPages, unconfirmedNotices, unreadable } = pendingReportBackupWarnings(db);
+      if (unconfirmedPages) console.warn(`Saved private report records with an unconfirmed page: ${unconfirmedPages}.`);
+      if (unconfirmedNotices) console.warn(`Saved private report recovery notices with unconfirmed delivery: ${unconfirmedNotices}.`);
+      if (unreadable) console.warn(`Unreadable saved private report records: ${unreadable}.`);
+      if (unconfirmedPages || unconfirmedNotices || unreadable) {
+        console.warn('After restoring, send a new /pending command if you need the current list.');
       }
       const invalidDeadlines = invalidDeadlineCount(db);
       if (invalidDeadlines) {

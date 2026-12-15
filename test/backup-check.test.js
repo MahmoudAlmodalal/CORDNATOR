@@ -882,3 +882,34 @@ test('backup check counts unreadable protected plan observations without exposin
   assert.deepEqual(readFileSync(file), before);
   assert.deepEqual(readdirSync(dir), files);
 });
+
+test('backup check summarizes saved pending-report receipt problems without exposing pages or command IDs', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'trainer-backup-pending-report-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = join(dir, 'private-reports.sqlite');
+  const db = openDb(file);
+  try {
+    const set = db.prepare('INSERT INTO settings(key,value) VALUES (?,?)');
+    const entries = [
+      '{}', '{"unconfirmed":true,"confirmed":7,"total":11}',
+      '{"unconfirmed":true,"confirmed":0,"total":4}', '{"recoveryNotice":"unconfirmed"}',
+      '{"recoveryNotice":"retry"}', '{"pages":["private first","private second"],"next":1,"renderedOn":"2026-01-15"}',
+      '{"pages":["legacy private page"],"next":0}', '{"pages":["malformed private page"],"next":1}',
+      'private broken JSON', '{"unconfirmed":true,"confirmed":2,"total":2}',
+    ];
+    entries.forEach((value, index) => set.run('pending_report:777777:' + (888800 + index), value));
+    set.run('not_pending_report:777777:888900', 'private irrelevant record');
+  } finally { db.close(); }
+  const before = readFileSync(file), files = readdirSync(dir);
+  const result = spawnSync(process.execPath, [resolve(__dirname, '../scripts/check-backup.js'), file],
+    { cwd: dir, env: {}, encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /passed its local integrity check/u);
+  assert.match(result.stderr, /Saved private report records with an unconfirmed page: 2\./u);
+  assert.match(result.stderr, /Saved private report recovery notices with unconfirmed delivery: 1\./u);
+  assert.match(result.stderr, /Unreadable saved private report records: 3\./u);
+  assert.match(result.stderr, /new \/pending command/u);
+  assert.doesNotMatch(result.stdout + result.stderr, /private-reports|private (first|second|page|broken|irrelevant)|777777|8888|7 of 11|2026-01-15/u);
+  assert.deepEqual(readFileSync(file), before);
+  assert.deepEqual(readdirSync(dir), files);
+});
