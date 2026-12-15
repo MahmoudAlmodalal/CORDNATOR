@@ -2702,8 +2702,10 @@ test('month-scoped missing plans return a single SQLite count at Jerusalem month
 });
 
 test('/sync reports a protected plan deadline without exposing either value or writing the sheet', async t => {
-  const db = openDb();
-  t.after(() => db.close());
+  const dir = mkdtempSync(join(tmpdir(), 'trainer-protected-plan-'));
+  const filename = join(dir, 'tracker.sqlite');
+  let db = openDb(filename);
+  t.after(() => { db?.close(); rmSync(dir, { recursive: true, force: true }); });
   const trainer = { id: 'a', name: 'أحمد التجريبي', google_sheets: { '2026-01': 'fake-protected-plan' } };
   loadTrainers(db, [trainer]);
   db.exec(`INSERT INTO messages(id,message_key,trainer_id,type,review,task_id,original_text,received_at)
@@ -2712,9 +2714,10 @@ test('/sync reports a protected plan deadline without exposing either value or w
   const { workbook } = fakeWorkbook(trainer.name, 1, 2026);
   const plan = workbook.sheets[0].data[0].rowData;
   let reads = 0, writes = 0, failRead = false, now = new Date('2026-01-02T09:00:00Z');
+  let lastChanges;
   const api = {
     async read() { reads++; if (failRead) throw new Error('synthetic read failure'); return structuredClone(workbook); },
-    async write(_id, requests) { writes++; applyCellChanges(workbook, requests); },
+    async write(_id, requests) { writes++; lastChanges = requests; applyCellChanges(workbook, requests); },
   };
   const sync = () => syncTrainerSheets(db, sheetTargets([trainer]), api, now, () => now.getTime(), { recheckProtectedScores: true });
   await sync();
@@ -2748,4 +2751,23 @@ test('/sync reports a protected plan deadline without exposing either value or w
   await assert.rejects(sync(), /synthetic read failure/u);
   assert.match(await report(503), warning, 'a failed read cannot clear the previous observation');
   assert.deepEqual([reads, writes], [3, 2]);
+
+  db.close();
+  db = undefined;
+  db = openDb(filename);
+  assert.match(await report(504), warning, 'the saved observation remains visible after restart');
+  plan[5].values[2].userEnteredValue = { stringValue: '2026-01-02 15:00' };
+  assert.match(await report(505), warning, 'the report reflects the last read rather than re-reading Sheets');
+  failRead = false;
+  await sync();
+  assert.deepEqual([reads, writes], [4, 3]);
+  assert.equal(plan[5].values[1].userEnteredValue.stringValue, 'تعديل تجريبي آخر');
+  assert.equal(plan[5].values[2].userEnteredValue.stringValue, '2026-01-02 15:00');
+  assert.equal(plan[5].values[2].note, owned, 'matching the deadline must not reclaim ownership');
+  assert.ok(!lastChanges.some(({ updateCells }) => updateCells?.start.rowIndex === 5 &&
+    updateCells.start.columnIndex === 2));
+  assert.doesNotMatch(await report(506), warning);
+  now = new Date('2026-01-02T12:05:00Z');
+  await sync();
+  assert.deepEqual([reads, writes], [4, 3]);
 });
