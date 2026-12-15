@@ -325,9 +325,13 @@ function checkBackup(args) {
       if (telegramRetryDelayUnreadable(db)) {
         console.warn('The saved Telegram retry delay could not be read. Verify the waiting period before resuming automatic Telegram delivery.');
       }
-      const { pendingWrites, unreadableStatuses, unreadableGlobalRetry, unreadableFileRetries } = sheetSyncBackupWarnings(db);
+      const { pendingWrites, unreadableStatuses, unreadablePlanObservations, unreadableGlobalRetry, unreadableFileRetries } = sheetSyncBackupWarnings(db);
       if (pendingWrites) console.warn(`Google Sheets workbooks with unconfirmed writes: ${pendingWrites}.`);
       if (unreadableStatuses) console.warn(`Google Sheets workbooks with unreadable saved sync status: ${unreadableStatuses}.`);
+      if (unreadablePlanObservations) {
+        console.warn(`Google Sheets workbooks with unreadable saved protected plan observations: ${unreadablePlanObservations}.`);
+        console.warn('After restoring, verify those plan deadlines against their task cards before relying on saved protection notices.');
+      }
       if (pendingWrites || unreadableStatuses) {
         console.warn('After restoring, let scheduled sync recheck linked workbooks and review /sync before relying on their status.');
       }

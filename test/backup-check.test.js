@@ -854,3 +854,31 @@ test('backup check separates malformed global and per-workbook Sheets retry dela
   assert.equal(blockedFiles.match(countWarning)?.[1], '2');
   assert.match(blockedFiles, /Verify the waiting period before resuming scheduled Google Sheets sync/u);
 });
+
+test('backup check counts unreadable protected plan observations without exposing saved cells', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'trainer-backup-plan-observation-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = join(dir, 'private-plan-backup.sqlite');
+  const db = openDb(file);
+  try {
+    const set = db.prepare('INSERT INTO settings(key,value) VALUES (?,?)');
+    for (const [name, observation] of [
+      ['old', undefined],
+      ['valid', { count: 4, cells: ['C6', 'C7', 'C18'] }],
+      ['count', { count: 0, cells: ['C7'] }],
+      ['mixed', { count: 2, cells: ['C6', 'private saved cell'] }],
+      ['duplicate', { count: 2, cells: ['C6', 'C6'] }],
+    ]) set.run('google_sheets_status:fixture-' + name,
+      JSON.stringify({ lastSuccess: '2026-01-02T09:00:00.000Z', protectedPlanDeadlines: observation }));
+  } finally { db.close(); }
+  const before = readFileSync(file), files = readdirSync(dir);
+  const result = spawnSync(process.execPath, [resolve(__dirname, '../scripts/check-backup.js'), file],
+    { cwd: dir, env: {}, encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /passed its local integrity check/u);
+  assert.match(result.stderr, /Google Sheets workbooks with unreadable saved protected plan observations: 3\./u);
+  assert.doesNotMatch(result.stderr, /unreadable saved sync status/u);
+  assert.doesNotMatch(result.stdout + result.stderr, /private|fixture-|C6|C7|C18|2026-01-02/u);
+  assert.deepEqual(readFileSync(file), before);
+  assert.deepEqual(readdirSync(dir), files);
+});

@@ -67,11 +67,12 @@ function safeProtectedScores(value) {
 
 function safePlanDeadlines(value) {
   if (!Number.isSafeInteger(value?.count) || value.count < 1 || value.count > 9_999_999 || !Array.isArray(value.cells)) return;
-  const cells = [...new Set(value.cells.slice(0, 3).filter(cell => typeof cell === 'string' && /^C[1-9]\d{0,6}$/u.test(cell)))];
-  if (cells.length && cells.length <= value.count) return { count: value.count, cells };
+  const { count, cells } = value;
+  if (cells.length === Math.min(count, 3) && new Set(cells).size === cells.length &&
+      cells.every(cell => typeof cell === 'string' && /^C[1-9]\d{0,6}$/u.test(cell))) return { count, cells };
 }
 
-/** @returns {{lastSuccess?: string, pendingWrite?: boolean, issue?: {code: string}, protectedPlanDeadlines?: {count: number, cells: string[]}, protectedScores?: Array<{week: number, cell: string, nonNumeric?: boolean}>}} */
+/** @returns {{lastSuccess?: string, pendingWrite?: boolean, unreadablePlanObservation?: boolean, issue?: {code: string}, protectedPlanDeadlines?: {count: number, cells: string[]}, protectedScores?: Array<{week: number, cell: string, nonNumeric?: boolean}>}} */
 function sheetSyncStatus(db, spreadsheetId, asOf = Date.now()) {
   const get = db.prepare('SELECT value FROM settings WHERE key=?');
   const saved = readSheetStatus(get.get(statusKey(spreadsheetId))?.value, asOf);
@@ -92,7 +93,8 @@ function readSheetStatus(value, asOf) {
   const protectedScores = safeProtectedScores(saved.protectedScores);
   const protectedPlanDeadlines = safePlanDeadlines(saved.protectedPlanDeadlines);
   const previous = { ...(validTime ? { lastSuccess } : {}), ...(protectedScores.length ? { protectedScores } : {}),
-    ...(protectedPlanDeadlines ? { protectedPlanDeadlines } : {}) };
+    ...(protectedPlanDeadlines ? { protectedPlanDeadlines } : {}),
+    ...(saved.protectedPlanDeadlines !== undefined && !protectedPlanDeadlines ? { unreadablePlanObservation: true } : {}) };
   if ((lastSuccess != null && !validTime) || (issue != null && typeof issue.code !== 'string')) {
     return { ...previous, ...unreadable };
   }
@@ -102,6 +104,7 @@ function readSheetStatus(value, asOf) {
 function sheetSyncBackupWarnings(db, asOf = Date.now()) {
   let pendingWrites = 0;
   let unreadableStatuses = 0;
+  let unreadablePlanObservations = 0;
   let unreadableGlobalRetry = false;
   let unreadableFileRetries = 0;
   const rows = db.prepare('SELECT key, value FROM settings WHERE key = ? OR key GLOB ? OR key GLOB ? OR key GLOB ?')
@@ -113,11 +116,13 @@ function sheetSyncBackupWarnings(db, asOf = Date.now()) {
       if (!readThrottle(value)) unreadableFileRetries++;
     } else if (key.startsWith(progressPrefix)) {
       if (value === writePending) pendingWrites++;
-    } else if (readSheetStatus(value, asOf).issue?.code === 'status_unreadable') {
-      unreadableStatuses++;
+    } else {
+      const status = readSheetStatus(value, asOf);
+      if (status.issue?.code === 'status_unreadable') unreadableStatuses++;
+      if ('unreadablePlanObservation' in status && status.unreadablePlanObservation) unreadablePlanObservations++;
     }
   }
-  return { pendingWrites, unreadableStatuses, unreadableGlobalRetry, unreadableFileRetries };
+  return { pendingWrites, unreadableStatuses, unreadablePlanObservations, unreadableGlobalRetry, unreadableFileRetries };
 }
 
 function sheetRetryStatus(db, asOf, spreadsheetId = null) {
