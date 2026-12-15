@@ -2700,3 +2700,52 @@ test('month-scoped missing plans return a single SQLite count at Jerusalem month
   assert.equal(counted, 2, 'a linked month needs no query');
   assert.equal(db.prepare('SELECT count(*) AS n FROM tasks').get().n, 5011);
 });
+
+test('/sync reports a protected plan deadline without exposing either value or writing the sheet', async t => {
+  const db = openDb();
+  t.after(() => db.close());
+  const trainer = { id: 'a', name: 'أحمد التجريبي', google_sheets: { '2026-01': 'fake-protected-plan' } };
+  loadTrainers(db, [trainer]);
+  db.exec(`INSERT INTO messages(id,message_key,trainer_id,type,review,task_id,original_text,received_at)
+    VALUES(42,'sample:42','a','request','recorded',42,'أرسل التقرير التجريبي','2026-01-02T08:00:00Z');
+    INSERT INTO tasks(id,trainer_id,title,due_at) VALUES (42,'a','تقرير تجريبي','2026-01-02T12:00:00Z');`);
+  const { workbook } = fakeWorkbook(trainer.name, 1, 2026);
+  const plan = workbook.sheets[0].data[0].rowData;
+  let reads = 0, writes = 0, failRead = false, now = new Date('2026-01-02T09:00:00Z');
+  const api = {
+    async read() { reads++; if (failRead) throw new Error('synthetic read failure'); return structuredClone(workbook); },
+    async write(_id, requests) { writes++; applyCellChanges(workbook, requests); },
+  };
+  const sync = () => syncTrainerSheets(db, sheetTargets([trainer]), api, now, () => now.getTime(), { recheckProtectedScores: true });
+  await sync();
+  assert.equal(plan[5].values[2].userEnteredValue.stringValue, '2026-01-02 14:00');
+  const owned = plan[5].values[2].note;
+  plan[5].values[2].userEnteredValue = { stringValue: '2026-01-02 16:00' };
+  db.exec("UPDATE tasks SET due_at='2026-01-02T13:00:00Z',title='عنوان تجريبي جديد' WHERE id=42");
+  await sync();
+  assert.equal(plan[5].values[2].userEnteredValue.stringValue, '2026-01-02 16:00');
+  assert.equal(plan[5].values[2].note, owned);
+  assert.equal(plan[5].values[1].userEnteredValue.stringValue, 'عنوان تجريبي جديد');
+  assert.deepEqual([reads, writes], [2, 2]);
+  const report = async (id, text = '/sync ٢٠٢٦-٠١ id a') => {
+    const message = { message_id: id, text, chat: { id: 7, type: 'private' } };
+    let answer;
+    await sendSyncReport(db, [trainer], message, parseSyncRequest(message), async reply => { answer = reply; }, () => now.getTime());
+    return answer;
+  };
+  const warning = /مواعيد في الخطة لم تُحدَّث حفاظًا على تعديل يدوي عند آخر قراءة: 1 \(C6\)/u;
+  const result = await report(501);
+  assert.match(result, warning);
+  assert.doesNotMatch(result, /14:00|15:00|16:00|عنوان تجريبي جديد|fake-protected-plan/u);
+  assert.doesNotMatch(await report(502, '/sync ٢٠٢٦-٠٢ id a'), warning);
+  assert.deepEqual([reads, writes], [2, 2]);
+
+  now = new Date('2026-01-02T10:05:00Z');
+  await sync();
+  assert.deepEqual([reads, writes], [2, 2], 'the diagnostic alone does not poll the file');
+  db.exec("UPDATE tasks SET title='تعديل تجريبي آخر' WHERE id=42");
+  failRead = true;
+  await assert.rejects(sync(), /synthetic read failure/u);
+  assert.match(await report(503), warning, 'a failed read cannot clear the previous observation');
+  assert.deepEqual([reads, writes], [3, 2]);
+});

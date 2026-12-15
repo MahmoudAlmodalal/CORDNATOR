@@ -65,7 +65,13 @@ function safeProtectedScores(value) {
   return [...cells.values()];
 }
 
-/** @returns {{lastSuccess?: string, pendingWrite?: boolean, issue?: {code: string}, protectedScores?: Array<{week: number, cell: string, nonNumeric?: boolean}>}} */
+function safePlanDeadlines(value) {
+  if (!Number.isSafeInteger(value?.count) || value.count < 1 || value.count > 9_999_999 || !Array.isArray(value.cells)) return;
+  const cells = [...new Set(value.cells.slice(0, 3).filter(cell => typeof cell === 'string' && /^C[1-9]\d{0,6}$/u.test(cell)))];
+  if (cells.length && cells.length <= value.count) return { count: value.count, cells };
+}
+
+/** @returns {{lastSuccess?: string, pendingWrite?: boolean, issue?: {code: string}, protectedPlanDeadlines?: {count: number, cells: string[]}, protectedScores?: Array<{week: number, cell: string, nonNumeric?: boolean}>}} */
 function sheetSyncStatus(db, spreadsheetId, asOf = Date.now()) {
   const get = db.prepare('SELECT value FROM settings WHERE key=?');
   const saved = readSheetStatus(get.get(statusKey(spreadsheetId))?.value, asOf);
@@ -84,7 +90,9 @@ function readSheetStatus(value, asOf) {
   const { lastSuccess, issue } = saved;
   const validTime = confirmedAtMillis(lastSuccess, asOf) != null;
   const protectedScores = safeProtectedScores(saved.protectedScores);
-  const previous = { ...(validTime ? { lastSuccess } : {}), ...(protectedScores.length ? { protectedScores } : {}) };
+  const protectedPlanDeadlines = safePlanDeadlines(saved.protectedPlanDeadlines);
+  const previous = { ...(validTime ? { lastSuccess } : {}), ...(protectedScores.length ? { protectedScores } : {}),
+    ...(protectedPlanDeadlines ? { protectedPlanDeadlines } : {}) };
   if ((lastSuccess != null && !validTime) || (issue != null && typeof issue.code !== 'string')) {
     return { ...previous, ...unreadable };
   }
@@ -188,7 +196,7 @@ function extraPlanRows(requests, insertions, sheet, index, plans, seed) {
   });
 }
 
-function writePlan(requests, sheet, plans) {
+function writePlan(requests, sheet, plans, protectedDeadlines) {
   const rows = rowsOf(sheet);
   const sections = planSections(rows);
   if (sections.map(section => section.week).join(',') !== '1,2,3,4') {
@@ -229,8 +237,15 @@ function writePlan(requests, sheet, plans) {
       const slot = available.find(slot => slot.key === key) ?? available.find(slot => slot.empty);
       if (!slot) { extra.push(plan); continue; }
       slot.used = true;
-      plan.values.forEach((value, column) => writeCell(requests, sheet.properties.sheetId, slot.row,
-        column, slot.cells[column], key, value));
+      plan.values.forEach((value, column) => {
+        const cell = slot.cells[column];
+        const result = writeCell(requests, sheet.properties.sheetId, slot.row, column, cell, key, value);
+        if (column === 2 && slot.key === key && value != null && result === 'protected' && textOf(cell) !== value) {
+          protectedDeadlines.count++;
+          // These are the coordinates from the read, before any row insertions.
+          if (protectedDeadlines.cells.length < 3) protectedDeadlines.cells.push(`C${slot.row + 1}`);
+        }
+      });
     }
     for (const slot of slots) {
       if (!slot.key || desired.has(slot.key)) continue;
@@ -304,6 +319,7 @@ function workbookChanges(workbook, trainer, month, records) {
   const [year, monthNumber] = month.split('-');
   const requests = [];
   const protectedScores = [];
+  const protectedPlanDeadlines = { count: 0, cells: [] };
   const sheets = workbook.sheets ?? [];
   const plan = uniqueTab(sheets, `خطة المهام - شهر ${Number(monthNumber)}`);
   if (!plan) {
@@ -312,7 +328,7 @@ function workbookChanges(workbook, trainer, month, records) {
   if (sheetText(textOf(cellsOf(rowsOf(plan), 1)[1])) !== sheetText(trainer.name)) {
     throw new TemplateError(`Trainer ${trainer.id}: trainer name in B2 does not match ${month}`, 'plan_trainer_name');
   }
-  writePlan(requests, plan, records.plans);
+  writePlan(requests, plan, records.plans, protectedPlanDeadlines);
   for (let week = 1; week <= 4; week += 1) {
     const sheet = uniqueTab(sheets, `الاسبوع ${week}`, week);
     if (!sheet) {
@@ -325,7 +341,7 @@ function workbookChanges(workbook, trainer, month, records) {
     }
     writeEvaluations(requests, protectedScores, sheet, week, records);
   }
-  return { requests, protectedScores };
+  return { requests, protectedScores, protectedPlanDeadlines };
 }
 
 function sheetTargets(trainers) {
@@ -388,6 +404,7 @@ async function syncTrainerSheets(db, targets, api, now, clock = Date.now, { rech
     const status = sheetSyncStatus(db, spreadsheetId, asOf);
     const saveStatus = value => save.run(statusKey(spreadsheetId), JSON.stringify(value));
     let observedScores = status.protectedScores;
+    let observedPlanDeadlines = status.protectedPlanDeadlines;
     let operation;
     try {
       const key = progressKey(spreadsheetId);
@@ -404,7 +421,8 @@ async function syncTrainerSheets(db, targets, api, now, clock = Date.now, { rech
       const records = snapshot.months.get(month);
       if (records.error) throw records.error;
       if (!previous && !records.plans.length && !records.evaluations.length) {
-        if (status.issue) saveStatus({ lastSuccess: status.lastSuccess, protectedScores: status.protectedScores });
+        if (status.issue) saveStatus({ lastSuccess: status.lastSuccess, protectedScores: observedScores,
+          protectedPlanDeadlines: observedPlanDeadlines });
         clearFileThrottle();
         continue;
       }
@@ -420,10 +438,11 @@ async function syncTrainerSheets(db, targets, api, now, clock = Date.now, { rech
       operation = 'read';
       const workbook = await api.read(spreadsheetId);
       operation = undefined;
-      const { requests, protectedScores } = workbookChanges(workbook, trainer, month, records);
+      const { requests, protectedScores, protectedPlanDeadlines } = workbookChanges(workbook, trainer, month, records);
       // A successful read establishes which manual scores were kept, even
       // if a later write to other cells fails. A failed read proves nothing.
       observedScores = protectedScores.length ? protectedScores : undefined;
+      observedPlanDeadlines = safePlanDeadlines(protectedPlanDeadlines);
       if (requests.length) {
         // A response can be lost after Google applies the write. Re-read even
         // if a subsequent Telegram correction returns to the prior snapshot.
@@ -434,7 +453,8 @@ async function syncTrainerSheets(db, targets, api, now, clock = Date.now, { rech
       }
       transaction(db, () => {
         save.run(key, fingerprint);
-        saveStatus({ lastSuccess: new Date(clock()).toISOString(), protectedScores: observedScores });
+        saveStatus({ lastSuccess: new Date(clock()).toISOString(), protectedScores: observedScores,
+          protectedPlanDeadlines: observedPlanDeadlines });
         clearFileThrottle(true);
       });
       reconciled = true;
@@ -442,7 +462,8 @@ async function syncTrainerSheets(db, targets, api, now, clock = Date.now, { rech
       const issue = syncIssue(error, operation);
       limited = issue.code === 'rate_limit';
       transaction(db, () => {
-        saveStatus({ lastSuccess: status.lastSuccess, protectedScores: observedScores, issue });
+        saveStatus({ lastSuccess: status.lastSuccess, protectedScores: observedScores,
+          protectedPlanDeadlines: observedPlanDeadlines, issue });
         // 503 can be specific to a complex spreadsheet. Back off just that file.
         if ('status' in issue && issue.status === 503) {
           save.run(fileKey, JSON.stringify(nextThrottle(fileThrottle, error.retryAfterSeconds, clock(), error.retryAfterAt)));

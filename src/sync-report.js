@@ -285,6 +285,12 @@ function protectedScoreText(protectedScores) {
   return `؛ ${label} عند آخر فحص: ${cells}${more}`;
 }
 
+function protectedPlanText(observation) {
+  if (!observation) return '';
+  const { count, cells } = observation;
+  return `؛ مواعيد في الخطة لم تُحدَّث حفاظًا على تعديل يدوي عند آخر قراءة: ${count} (${cells.join('، ')})`;
+}
+
 function buildReport(db, trainers, { month, alias, localId }, asOf, { runtime = 'n8n', oneDriveConfigured = true, chatId }) {
   if (month === null && runtime !== 'Cloudflare') return 'اكتب الشهر بصيغة السنة-الشهر مثل /sync 2026-01، أو اختر مدرّبًا مثل /sync #أحمد. استخدم /sync لعرض الكل.';
   const status = [oneDriveStatusText(db, asOf, oneDriveConfigured), telegramStatusText(db, asOf),
@@ -345,7 +351,8 @@ function buildReport(db, trainers, { month, alias, localId }, asOf, { runtime = 
   const failures = states.filter(({ hasProblem }) => hasProblem).length;
   const withoutResult = states.filter(({ hasProblem, state }) => !hasProblem && !state.lastSuccess).length;
   states.sort((a, b) => Number(b.hasProblem) - Number(a.hasProblem) ||
-    Number(!!b.state.protectedScores?.length) - Number(!!a.state.protectedScores?.length) || b.month.localeCompare(a.month));
+    Number(Boolean(b.state.protectedScores?.length || b.state.protectedPlanDeadlines)) -
+    Number(Boolean(a.state.protectedScores?.length || a.state.protectedPlanDeadlines)) || b.month.localeCompare(a.month));
   const period = (month ? ` · ${month}` : '') + (trainer ? ` · ${trainerName(trainer.name)}` : '');
   const { retryAt, unreadable } = sheetRetryStatus(db, asOf);
   let text = `${notices}\n\nآخر حالة مسجّلة لمزامنة Google Sheets (بتوقيت القدس)${period}\nالملفات: ${states.length} · بها مشكلة: ${failures}`;
@@ -364,7 +371,7 @@ function buildReport(db, trainers, { month, alias, localId }, asOf, { runtime = 
     const pauseWarning = delay.unreadable ? 'تعذّر قراءة مهلة هذا الملف المحفوظة. ' : '';
     const retry = fileRetryAt != null && fileRetryAt > (retryAt ?? 0)
       ? `؛ مؤجّل حتى نحو ${formatDeadline(Math.ceil(fileRetryAt / 60_000) * 60_000)}` : '';
-    const line = `\n• ${name} · ${fileMonth}: ${pauseWarning}${issue}${pending}${result}${retry}${protectedScoreText(state.protectedScores)}`;
+    const line = `\n• ${name} · ${fileMonth}: ${pauseWarning}${issue}${pending}${result}${retry}${protectedScoreText(state.protectedScores)}${protectedPlanText(state.protectedPlanDeadlines)}`;
     if (text.length + line.length > 3980) {
       const hint = trainer ? ` أضف الشهر، مثل /sync 2026-01 id ${trainer.id}، لتضييق العرض.`
         : ` أضف وسم المدرّب، مثل /sync ${month || '2026-01'} #أحمد.`;
