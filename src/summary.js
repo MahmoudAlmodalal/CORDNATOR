@@ -63,6 +63,8 @@ function summaryPages(db, now, {
   const invalidDeadlines = filter === 'invalid_deadline';
   const proposedReplies = filter === 'proposed_reply';
   const dueReminders = filter === 'due_reminders';
+  const overdue = filter === 'overdue';
+  const asOf = now.getTime();
   const hasProposedReply = `EXISTS (SELECT 1 FROM messages m WHERE ${awaitingReview()}
     AND m.candidate_id=tasks.id AND m.trainer_id=tasks.trainer_id)`;
   const { due: dueInstant, unsent: reminderUnsent } = reminderQueue('tasks');
@@ -81,19 +83,18 @@ function summaryPages(db, now, {
       ${invalidDeadlines ? `AND ${invalidSavedDeadline}` : ''}
       ${proposedReplies ? `AND ${hasProposedReply}` : ''}
       ${dueReminders ? `AND ${reminderUnsent} AND ${dueInstant} <= ?` : ''}
+      ${overdue ? `AND ${dueInstant} < ?` : ''}
       ${bounded ? `AND ${dueInstant} >= ? AND ${dueInstant} < ?` : ''}
     ORDER BY trainers.name, tasks.trainer_id, due_instant IS NULL, due_instant, tasks.id
-  `).all(...(onlyTrainer == null ? [] : [onlyTrainer]), ...(dueReminders ? [now.getTime() / 1000] : []),
+  `).all(...(onlyTrainer == null ? [] : [onlyTrainer]), ...(dueReminders || overdue ? [asOf / 1000] : []),
     ...(bounded ? [first, afterLast] : []));
 
   const pages = [];
   let body = firstHeading;
   let trainerId;
-  const asOf = now.getTime();
   for (const row of rows) {
     const dated = row.due_instant != null;
     const due = dated ? Math.round(row.due_instant * 1000) : NaN;
-    if (filter === 'overdue' && !(dated && due < asOf)) continue;
     if (filter === 'undated' && dated) continue;
     const localDeadline = dated ? formatSavedDeadline(due) : null;
     const localDay = localDeadline?.slice(0, 10);

@@ -310,3 +310,37 @@ test('lists open assignments under their trainer and includes reopened assignmen
   assert.match(inbox[1], /طلب مغلق/);
   assert.doesNotMatch(inbox[1], /جدول التدريب/);
 });
+
+test('the overdue list retrieves only the matching past deadlines from SQLite', async t => {
+  const db = openDb();
+  t.after(() => db.close());
+  db.exec(`INSERT INTO trainers(id,name) VALUES ('a','أحمد'),('b','سارة');
+    INSERT INTO tasks(id,trainer_id,title,due_at,status) VALUES
+    (1,'a','موعد فات للتو','2026-01-15T16:59:59.999+02:00','waiting'),
+    (2,'a','موعد الآن','2026-01-15T15:00:00Z','waiting'),
+    (3,'a','موعد تالف','2026-02-30T10:00:00Z','waiting'),
+    (4,'a','مهمة بلا وقت',NULL,'waiting'),
+    (5,'b','تكليف مدرّب آخر','2026-01-15T14:59:59Z','following'),
+    (6,'a','تكليف منجَز','2026-01-15T14:59:59Z','done');
+    WITH RECURSIVE fixtures(id) AS (VALUES(100) UNION ALL SELECT id+1 FROM fixtures WHERE id<5099)
+    INSERT INTO tasks(id,trainer_id,title,due_at)
+    SELECT id,'a','تكليف مستقبلي','2026-01-17T10:00:00Z' FROM fixtures;`);
+  const now = new Date('2026-01-15T15:00:00.000Z');
+  const rowsRead = [];
+  const counted = { prepare(sql) {
+    const statement = db.prepare(sql);
+    if (!sql.includes('AS review_pending')) return statement;
+    return { all(...args) {
+      const rows = statement.all(...args);
+      rowsRead.push({ count: rows.length, sample: rows.slice(0, 3).map(row => row.id) });
+      return rows;
+    } };
+  } };
+  const pages = [];
+  const message = { chat: { type: 'private', id: 7 }, message_id: 201, text: '/pending متأخر id a' };
+  await sendOpenTasks(counted, now, message, parsePendingRequest(message), async page => { pages.push(page); });
+  assert.deepEqual(rowsRead, [{ count: 1, sample: [1] }]);
+  assert.match(pages.join('\n'), /موعد فات للتو/u);
+  assert.doesNotMatch(pages.join('\n'), /موعد الآن|تالف|بلا وقت|مدرّب آخر|منجَز|مستقبلي/u);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM tasks').get().n, 5006);
+});
