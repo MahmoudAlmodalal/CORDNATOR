@@ -498,9 +498,10 @@ async function syncTrainerSheets(db, targets, api, now, clock = Date.now, { rech
         continue;
       }
       const fingerprint = digest([1, trainer.id, trainer.name, month, records]);
-      // A supervisor may resolve a conflict directly in Sheets. Recheck
-      // protected cells on scheduled runs without polling healthy files.
-      const recheckDue = recheckProtectedCells && (status.protectedScores?.length || status.protectedPlanDeadlines) &&
+      // A fresh read can confirm a manual repair or rebuild a damaged
+      // protection observation. Do not poll healthy files for either.
+      const recheckDue = recheckProtectedCells &&
+        (status.protectedScores?.length || status.protectedPlanDeadlines || status.unreadablePlanObservation) &&
         (!status.lastSuccess || asOf - Date.parse(status.lastSuccess) >= protectedCellRecheckMs);
       if (previous === fingerprint && !status.issue && !recheckDue) {
         clearFileThrottle();

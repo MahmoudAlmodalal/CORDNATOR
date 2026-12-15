@@ -3172,7 +3172,7 @@ test('/sync names the first three protected plan cells and counts the rest', asy
   assert.doesNotMatch(report, /C19|خاص تجريبي|15:00|sample-many-plan-cells/u);
 });
 
-test('/sync distinguishes an unreadable plan observation from an otherwise successful workbook', async t => {
+test('/sync keeps unreadable plan observations until a successful scheduled recheck', async t => {
   const db = openDb();
   t.after(() => db.close());
   const trainers = [
@@ -3185,7 +3185,8 @@ test('/sync distinguishes an unreadable plan observation from an otherwise succe
           (2,'sample:2','b','request','recorded',2,'أرسل العرض','2026-01-02T08:00:00Z');
     INSERT INTO tasks(id,trainer_id,title,due_at)
     VALUES(1,'a','تقرير تجريبي','2026-01-02T12:00:00Z'),(2,'b','عرض تجريبي','2026-01-02T12:00:00Z');`);
-  const now = new Date('2026-01-02T09:00:00Z'), targets = sheetTargets(trainers);
+  let now = new Date('2026-01-02T09:00:00Z');
+  const targets = sheetTargets(trainers);
   const books = new Map(targets.map(({ spreadsheetId, trainer }) => [spreadsheetId, fakeWorkbook(trainer.name, 1, 2026).workbook]));
   const reads = [], writes = [];
   const affected = targets[0].spreadsheetId;
@@ -3193,7 +3194,7 @@ test('/sync distinguishes an unreadable plan observation from an otherwise succe
   const api = {
     async read(id) {
       reads.push(id);
-      if (fail && id === affected) throw new Error('synthetic unavailable');
+      if (fail && id === affected) throw new ProviderRequestError('Synthetic Sheets read', 503, 60);
       return structuredClone(books.get(id));
     },
     async write(id, changes) { writes.push(id); applyCellChanges(books.get(id), changes); },
@@ -3220,20 +3221,28 @@ test('/sync distinguishes an unreadable plan observation from an otherwise succe
   assert.doesNotMatch(all, /private fixture|sample-invalid|C6/u);
   assert.doesNotMatch(await report('/sync 2026-01 id b'), warning);
   assert.doesNotMatch(await report('/sync 2026-02 id a'), warning);
+  now = new Date('2026-01-02T09:59:59Z');
   await sync();
-  assert.equal(status(), corrupt, 'reports and an unchanged schedule do not rewrite the warning');
+  assert.equal(status(), corrupt, 'status and early checks leave the unreadable observation alone');
   assert.deepEqual([reads.length, writes.length], [2, 2]);
-  db.exec("UPDATE tasks SET title='عنوان تجريبي محدّث' WHERE id=1");
+  now = new Date('2026-01-02T10:00:00Z');
   fail = true;
-  await assert.rejects(sync(), /synthetic unavailable/u);
+  await assert.rejects(sync(), /HTTP 503/u);
   assert.match(await report('/sync 2026-01 id a'), warning);
   assert.doesNotMatch(status(), /private fixture note|C6/u);
 
   fail = false;
+  now = new Date('2026-01-02T10:00:59Z');
+  await sync();
+  assert.deepEqual(reads.slice(2), [affected]);
+  assert.match(await report('/sync 2026-01 id a'), warning);
+  now = new Date('2026-01-02T10:01:00Z');
+  await sync();
+  now = new Date('2026-01-02T11:02:00Z');
   await sync();
   assert.doesNotMatch(await report('/sync 2026-01 id a'), warning);
   assert.deepEqual(reads.slice(2), [affected, affected]);
-  assert.deepEqual(writes.slice(2), [affected]);
+  assert.equal(writes.length, 2, 'reconstruct the observation without repeating the original writes');
 });
 
 for (const loseReceipt of [false, true]) test(`/sync positions track confirmed plan row insertions (lost receipt=${loseReceipt})`, async t => {
