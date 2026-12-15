@@ -1317,22 +1317,26 @@ test('restoring a SQLite backup keeps an unconfirmed Sheets write until the work
   assert.deepEqual(readFileSync(backup), backupBytes, 'validation and recovery do not modify the backup');
 });
 
-test('a restored Sheets workbook waits for its retry before reconciling an applied but unconfirmed write', async t => {
+async function checkRestoredSheetsRetry(t, applied) {
   const { db, calls, api, targets, weeks } = fixture(t);
   const { trainer, spreadsheetId } = targets[0];
   const now = new Date('2025-12-03T10:05:00Z');
   let wall = now.getTime();
   const retryAt = wall + 120_000;
+  const cells = weeks[1].data[0].rowData[7].values;
+  const oldScore = structuredClone(cells[3]);
+  const manual = structuredClone(cells[5]);
   const interruptedApi = {
     read: api.read,
     async write(id, requests) {
-      await api.write(id, requests);
+      if (applied) await api.write(id, requests);
       throw new ProviderRequestError('Google Sheets write', 503, new Date(retryAt).toUTCString());
     },
   };
   await assert.rejects(syncTrainerSheets(db, targets, interruptedApi, now, () => wall), /HTTP 503/u);
   assert.equal(sheetSyncStatus(db, spreadsheetId).pendingWrite, true);
-  assert.deepEqual(weeks[1].data[0].rowData[7].values[3].userEnteredValue, { numberValue: 0.8 });
+  if (applied) assert.deepEqual(cells[3].userEnteredValue, { numberValue: 0.8 });
+  else assert.deepEqual(cells[3], oldScore);
   const { backup, restored, backupBytes } = restoreVerifiedSheetsCopy(t, db);
 
   const messages = [];
@@ -1348,7 +1352,7 @@ test('a restored Sheets workbook waits for its retry before reconciling an appli
   await run(options);
   await report(71);
   assert.match(messages[0], /بلا تأكيد محفوظ[^\n]+مؤجّل حتى نحو 2025-12-03 12:07/u);
-  assert.deepEqual([calls.reads, calls.batches.length], [1, 1], 'restart and status make no Sheets calls during the saved pause');
+  assert.deepEqual([calls.reads, calls.batches.length], [1, Number(applied)], 'restart and status make no Sheets calls during the saved pause');
 
   wall = retryAt;
   await run(options);
@@ -1356,10 +1360,18 @@ test('a restored Sheets workbook waits for its retry before reconciling an appli
   await report(72);
   assert.match(messages[1], /آخر نجاح مؤكّد: 2025-12-03 12:07/u);
   assert.doesNotMatch(messages[1], /بلا تأكيد محفوظ|مؤجّل/u);
-  assert.deepEqual([calls.reads, calls.batches.length], [2, 1], 'recovery checks the workbook without replaying the applied write');
+  assert.deepEqual([calls.reads, calls.batches.length], [2, 1],
+    applied ? 'recovery does not replay the applied write' : 'recovery applies the missing write exactly once');
+  assert.deepEqual(cells[3].userEnteredValue, { numberValue: 0.8 });
+  assert.deepEqual(cells[5], manual, 'reconciliation preserves the manual cell');
   assert.equal(sheetSyncStatus(db, spreadsheetId).pendingWrite, true, 'the original database remains unchanged');
   assert.deepEqual(readFileSync(backup), backupBytes, 'recovery leaves the verified backup untouched');
-});
+}
+
+test('a restored Sheets workbook waits for its retry before reconciling an applied but unconfirmed write',
+  t => checkRestoredSheetsRetry(t, true));
+test('a restored Sheets workbook applies a previously rejected write once after its saved retry',
+  t => checkRestoredSheetsRetry(t, false));
 
 test('a restored Sheets backup keeps the weekly template error and syncs once after repair', async t => {
   const { db, sync, calls, weeks, api, targets } = fixture(t);
