@@ -283,10 +283,11 @@ function parsePendingRequest(message) {
   if (reminderReceipts) return { filter: 'reminder_receipts', after: readCursorNumber(reminderReceipts[1]), ...scoped };
   const reminderAttempts = filterLabel(filterText).match(/^(?:محاولات التذكير|reminder attempts)(?: (?:بعد|after) (.+))?$/u);
   if (reminderAttempts) return { filter: 'reminder_attempts', after: readCursorNumber(reminderAttempts[1]), ...scoped };
-  const review = filterLabel(filterText).match(/^(مراجعة|review|خارج المراجعة|excluded)(?: (?:بعد|after) (.+))?$/u);
+  const review = filterLabel(filterText).match(/^(مراجعة|review|خارج المراجعة|excluded)(?: (تسليم|متابعة))?(?: (?:بعد|after) (.+))?$/u);
   if (review) {
-    return { filter: ['خارج المراجعة', 'excluded'].includes(review[1]) ? 'excluded' : 'review',
-      after: readCursorNumber(review[2]), ...scoped };
+    const excluded = ['خارج المراجعة', 'excluded'].includes(review[1]);
+    if (excluded && review[2]) return { filter: 'invalid' };
+    return { filter: excluded ? 'excluded' : 'review', reviewKind: review[2], after: readCursorNumber(review[3]), ...scoped };
   }
   const filter = parseTaskFilter(filterText);
   if (filter && split === -1) return { filter };
@@ -313,8 +314,8 @@ const replyViews = {
   excluded: { name: 'خارج المراجعة', label: 'خارج المراجعة', predicate: excludedFromReview },
 };
 
-function reviewCommand(view, after, trainerId) {
-  return `/pending ${view.name}${after === undefined ? '' : ` بعد ${after}`}${trainerId == null ? '' : ` id ${trainerId}`}`;
+function reviewCommand(view, after, trainerId, kind) {
+  return `/pending ${view.name}${kind ? ` ${kind}` : ''}${after === undefined ? '' : ` بعد ${after}`}${trainerId == null ? '' : ` id ${trainerId}`}`;
 }
 
 function receivedCursor(db, received, after) {
@@ -326,17 +327,19 @@ function receivedCursor(db, received, after) {
     : { sql: `AND (${received} IS NULL OR (${received}, m.id) > (?, ?))`, params: [anchor.received, after] };
 }
 
-function reviewReport(db, view, after, trainer) {
+function reviewReport(db, view, after, trainer, kind) {
   const received = sqlInstant('m.received_at', { validateDay: true });
-  const restart = reviewCommand(view, undefined, trainer?.id);
+  const restart = reviewCommand(view, undefined, trainer?.id, kind);
   const cursor = receivedCursor(db, received, after);
   if (!cursor) return `رقم المتابعة غير متاح. ابدأ من جديد بالأمر ${restart}.`;
-  const scope = trainer ? 'AND m.trainer_id=?' : '';
-  const scopeParams = trainer ? [trainer.id] : [];
+  const outcomeFilter = kind === 'تسليم' ? 'done' : kind === 'متابعة' ? 'followup' : null;
+  const scope = [trainer ? 'AND m.trainer_id=?' : '', outcomeFilter ? 'AND m.outcome=?' : ''].join(' ');
+  const scopeParams = [...(trainer ? [trainer.id] : []), ...(outcomeFilter ? [outcomeFilter] : [])];
+  const label = kind ? `${view.label} · اقتراح: ${kind}` : view.label;
   const predicate = view.predicate();
   const { total } = db.prepare(`SELECT COUNT(*) AS total FROM messages m WHERE ${predicate} ${scope}`).get(...scopeParams);
-  const heading = `الردود ${view.label}: ${total}${trainer ? ` · ${preview(trainer.name, 100)}` : ''}`;
-  if (!total) return `لا توجد ردود ${view.label}${trainer ? ` لهذا المدرّب: ${preview(trainer.name, 100)}` : ''}.`;
+  const heading = `الردود ${label}: ${total}${trainer ? ` · ${preview(trainer.name, 100)}` : ''}`;
+  if (!total) return `لا توجد ردود ${label}${trainer ? ` لهذا المدرّب: ${preview(trainer.name, 100)}` : ''}.`;
   const maxRows = 20;
   const nextRows = db.prepare(`
     SELECT m.id, m.card_id, tr.name, t.id AS candidate, m.outcome,
@@ -363,7 +366,7 @@ function reviewReport(db, view, after, trainer) {
     lines.push(`• رسالة #${row.id} · ${trainer} · ${time} · ${candidate}${proposal}${card}`);
   }
   lines.push(`أوقات التحويل بتوقيت القدس. لفتح بطاقة، أرسل /review ${rows[0].id} مع رقم الرد المطلوب.`);
-  if (nextRows.length > maxRows) lines.push(`لبقية الردود: ${reviewCommand(view, rows.at(-1).id, trainer?.id)}`);
+  if (nextRows.length > maxRows) lines.push(`لبقية الردود: ${reviewCommand(view, rows.at(-1).id, trainer?.id, kind)}`);
   return lines.join('\n');
 }
 
@@ -505,7 +508,7 @@ function reminderReviewReport(db, view, after, trainer) {
   return lines.join('\n');
 }
 
-function pendingPages(db, now, { filter, alias, localId, after, day, month }) {
+function pendingPages(db, now, { filter, alias, localId, after, day, month, reviewKind }) {
   if (filter === 'intake') return [unresolvedMessageReport(db, after, false)];
   if (filter === 'card_queue' || filter === 'unconfirmed_card_queue') {
     return [pendingCardReport(db, now, after, filter === 'unconfirmed_card_queue')];
@@ -514,7 +517,7 @@ function pendingPages(db, now, { filter, alias, localId, after, day, month }) {
   const reminderView = reminderReviewViews[filter];
   const replyView = replyViews[filter];
   const queueCommand = correction ? (cursor, id) => unresolvedCommand(true, cursor, id)
-    : replyView ? (cursor, id) => reviewCommand(replyView, cursor, id)
+    : replyView ? (cursor, id) => reviewCommand(replyView, cursor, id, reviewKind)
     : reminderView ? (cursor, id) => reminderReviewCommand(reminderView, cursor, id) : null;
   if (queueCommand && after !== undefined && (!Number.isSafeInteger(after) || after <= 0)) {
     return [`رقم المتابعة غير صالح. ابدأ من جديد بالأمر ${queueCommand(undefined, localId)}.`];
@@ -545,7 +548,7 @@ function pendingPages(db, now, { filter, alias, localId, after, day, month }) {
     trainer = matches[0];
   }
   if (correction) return [unresolvedMessageReport(db, after, true, trainer)];
-  if (replyView) return [reviewReport(db, replyView, after, trainer)];
+  if (replyView) return [reviewReport(db, replyView, after, trainer, reviewKind)];
   if (reminderView) return [reminderReviewReport(db, reminderView, after, trainer)];
   const scopeText = trainer ? ` لهذا المدرب: ${preview(trainer.name, 100)}` : '';
   const dayRange = reportDayRange(now, { filter, day, month });

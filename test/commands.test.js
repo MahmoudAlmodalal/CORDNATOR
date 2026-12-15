@@ -1935,3 +1935,46 @@ test('the correction queue filters by saved trainer and keeps that scope during 
   assert.deepEqual(ids(reports[3]), [22]);
   assert.ok(reports.every(report => !/نص خاص|trainer_id/u.test(report)));
 });
+
+test('private review filters preserve the proposed outcome and trainer across pages', async t => {
+  const { request, filename } = fixture(t, db => {
+    db.exec("INSERT INTO trainers(id,name,alias) VALUES ('a','أحمد حسن','أحمد'),('b','أحمد علي','أحمد');");
+    const insert = db.prepare(`INSERT INTO messages(id,message_key,original_text,received_at,type,review,trainer_id,outcome)
+      VALUES(?,?,'private fixture reply','2026-01-15T10:00:00Z','reply',?,?,?)`);
+    for (let id = 1; id <= 42; id++) insert.run(id, `fixture:${id}`, 'pending', 'a', id % 2 ? 'done' : 'followup');
+    insert.run(43, 'fixture:43', 'pending', 'a', 'private-invalid');
+    insert.run(44, 'fixture:44', 'pending', 'b', 'done');
+    insert.run(45, 'fixture:45', 'excluded', 'a', 'done');
+  });
+  const sent = [];
+  const api = { async send(text) { sent.push(text); }, async card() { assert.fail('read-only list'); },
+    async upload() { assert.fail('read-only list'); } };
+  const ids = text => [...text.matchAll(/رسالة #(\d+)/gu)].map(m => Number(m[1]));
+  await request('/pending مراجعة تسليم id a', api, 90, 99);
+  await request('/pending مراجعة تسليم id a', api, 90, 7, 'group');
+  assert.equal(sent.length, 0);
+  await request('/pending مراجعة تسليم #أحمد', api, 91);
+  assert.match(sent[0], /\/pending مراجعة تسليم id a/u);
+  assert.match(sent[0], /\/pending مراجعة تسليم id b/u);
+  await request('/pending مراجعة تسليم id a', api, 92);
+  assert.match(sent[1], /21/u);
+  assert.deepEqual(ids(sent[1]), Array.from({ length: 20 }, (_, i) => i * 2 + 1));
+  assert.match(sent[1], /\/pending مراجعة تسليم بعد 39 id a/u);
+  await request('/pending مراجعة تسليم بعد ٣٩ id a', api, 93);
+  assert.deepEqual(ids(sent[2]), [41]);
+  await request('/pending مراجعة متابعة بعد ٣٨ id a', api, 94);
+  assert.deepEqual(ids(sent[3]), [40, 42]);
+  assert.match(sent[3], /اقتراح: متابعة/u);
+  await request('/pending مراجعة تسليم بعد ٩٩ id a', api, 95);
+  assert.match(sent[4], /ابدأ من جديد بالأمر \/pending مراجعة تسليم id a/u);
+  await request('/pending مراجعة بعد ٤٢ id a', api, 96);
+  assert.deepEqual(ids(sent[5]), [43]);
+  await request('/pending خارج المراجعة id a', api, 97);
+  assert.deepEqual(ids(sent[6]), [45]);
+  assert.doesNotMatch(sent[6], /اقتراح:/u);
+  assert.ok(sent.every(text => !/private/u.test(text)));
+  const db = openDb(filename);
+  try {
+    assert.equal(db.prepare("SELECT count(*) AS n FROM messages WHERE review='pending' AND task_id IS NULL").get().n, 44);
+  } finally { db.close(); }
+});
