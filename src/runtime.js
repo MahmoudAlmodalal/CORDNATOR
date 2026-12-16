@@ -10,6 +10,8 @@ const { parseSyncRequest, sendSyncReport } = require('./sync-report');
 const { isHelpRequest, sendHelp } = require('./help');
 const { parsePlanWeekCommand } = require('./plan-week-input');
 const { sendPlanWeekReply } = require('./plan-week-command');
+const { parseKpiHoldCommand } = require('./kpi-hold-input');
+const { sendKpiHoldReply } = require('./kpi-hold-command');
 const { telegramDelivery } = require('./telegram-delivery');
 const { recordScheduledCheck, recordScheduledResult } = require('./schedule-status');
 
@@ -51,6 +53,11 @@ async function execute({
     const planWeekRequest = parsePlanWeekCommand(message);
     if (planWeekRequest) {
       await sendPlanWeekReply(db, trainers, message, planWeekRequest, reply);
+      return;
+    }
+    const kpiHoldRequest = parseKpiHoldCommand(message);
+    if (kpiHoldRequest) {
+      await sendKpiHoldReply(db, trainers, message, kpiHoldRequest, reply);
       return;
     }
     const pendingRequest = parsePendingRequest(message);

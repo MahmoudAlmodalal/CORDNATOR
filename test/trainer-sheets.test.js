@@ -4423,3 +4423,104 @@ test('linking the missing KPI month recovers saved evaluations after a failed fi
   assert.doesNotMatch(restored, /مدخلات تقييم بلا ملف شهر مرتبط|تعذّرت قراءة الملف/u);
   assert.deepEqual(archived(), originalRecords);
 });
+
+test('a private coordinator can preview, confirm and undo a hold for one invalid KPI timestamp', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'cordnator-kpi-hold-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const filename = join(dir, 'tracker.sqlite');
+  const trainer = { id: 'a', name: 'مدرب تجريبي', google_sheets: { '2026-12': 'fixture-kpi-month' } };
+  const db = openDb(filename);
+  t.after(() => db.close());
+  loadTrainers(db, [trainer]);
+  const put = db.prepare(`INSERT INTO messages(id,message_key,original_text,original_at,received_at,trainer_id,type,review)
+    VALUES(?,?,?,?,'2026-02-30T10:00:00Z','a','note','recorded')`);
+  put.run(41, 'fixture-old', 'تقييم جودة الشرح للأسبوع ٤ شهر ٢٠٢٦-١٢: ٨٠٪', 'bad date');
+  put.run(42, 'fixture-corrected', 'تقييم جودة الشرح للأسبوع ٤ شهر ٢٠٢٦-١٢: ٨٢٪', '2027-01-01T10:00:00Z');
+  const now = new Date('2027-01-01T11:00:00Z');
+  const messages = [], events = [];
+  const api = {
+    async send(text) { messages.push(text); },
+    async card() { events.push('card'); assert.fail('hold must not refresh cards'); },
+    async upload() { events.push('upload'); assert.fail('hold must not start an export'); },
+    sheets: {
+      async read() { events.push('read'); assert.fail('hold must not start a workbook read'); },
+      async write() { events.push('write'); assert.fail('hold must not start a workbook write'); },
+    },
+  };
+  const command = (message_id, text, options = {}) => run({
+    filename, api, trainers: options.trainers ?? [trainer], now, clock: () => now.getTime(),
+    config: { chatId: 7, coordinatorId: 7 },
+    update: { message: { message_id, text, from: { id: options.actor ?? 7 },
+      chat: { id: 7, type: options.type ?? 'private' }, ...options.extra } },
+  });
+  const receipt = () => db.prepare('SELECT value FROM settings WHERE key=?').get(kpiHoldKey(41))?.value;
+  const archive = () => db.prepare('SELECT * FROM messages ORDER BY id').all();
+  const original = archive();
+  await command(10, '/kpihold 41 hold', { actor: 8 });
+  await command(11, '/kpihold 41 hold', { type: 'group' });
+  assert.deepEqual(messages, []);
+  assert.deepEqual(events, []);
+
+  await command(12, '/kpihold 42 hold');
+  assert.match(messages.at(-1), /لا توجد بهذا الرقم/u);
+  await command(13, '/kpihold ٤١ hold');
+  const hold = messages.at(-1).match(/\/kpihold 41 hold [a-f0-9]{16}/u)?.[0];
+  assert.ok(hold);
+  assert.match(messages.at(-1), /التقييم #41 · مدرب تجريبي · 2026-12/u);
+  assert.equal(receipt(), undefined);
+  assert.deepEqual(archive(), original);
+  assert.ok(messages.every(text => !/٨٠٪|٨٢٪|fixture-kpi-month|bad date/u.test(text)));
+
+  const remapped = { ...trainer, google_sheets: { '2026-12': 'fixture-remap' } };
+  await command(14, hold, { trainers: [remapped] });
+  assert.match(messages.at(-1), /لم يُحفظ التغيير/u);
+  assert.equal(receipt(), undefined);
+  await command(15, hold);
+  assert.match(messages.at(-1), /استُثني التقييم #41/u);
+  const saved = receipt();
+  assert.equal(JSON.parse(saved).held, true);
+  const sent = messages.length;
+  await command(15, hold);
+  assert.equal(messages.length, sent);
+  assert.equal(receipt(), saved);
+  assert.deepEqual(events, []);
+  assert.deepEqual(archive(), original);
+
+  const { workbook, weeks } = fakeWorkbook(trainer.name, 12, 2026);
+  const writes = [];
+  const sync = () => syncTrainerSheets(db, sheetTargets([trainer]), {
+    async read() { return structuredClone(workbook); },
+    async write(id, requests) { writes.push(id); applyCellChanges(workbook, requests); },
+  }, now, () => now.getTime());
+  await sync();
+  assert.deepEqual(writes, ['fixture-kpi-month']);
+  assert.deepEqual(weeks[3].data[0].rowData[7].values[3].userEnteredValue, { numberValue: 0.82 });
+
+  await command(16, '/kpihold 41 clear');
+  const undo = messages.at(-1).match(/\/kpihold 41 clear [a-f0-9]{16}/u)?.[0];
+  assert.ok(undo);
+  assert.equal(receipt(), saved);
+  await command(17, undo);
+  assert.match(messages.at(-1), /أُلغي استثناء التقييم #41/u);
+  const cleared = receipt();
+  assert.equal(JSON.parse(cleared).held, false);
+  await command(18, hold);
+  assert.match(messages.at(-1), /لم يُحفظ التغيير/u);
+  assert.equal(receipt(), cleared);
+  await assert.rejects(sync(), /Invalid date in recorded KPI note/u);
+  assert.deepEqual(writes, ['fixture-kpi-month'], 'undo does not overwrite the confirmed workbook');
+  assert.deepEqual(events, []);
+  assert.deepEqual(archive(), original);
+});
+
+test('hold commands reject forwarded text, unsafe IDs and unsupported actions', () => {
+  const { parseKpiHoldCommand } = require('../src/kpi-hold-input');
+  assert.deepEqual(parseKpiHoldCommand({ message_id: 1, text: '/kpihold #٤١ hold' }),
+    { noteId: 41, action: 'hold', token: undefined });
+  for (const text of ['/kpihold -1 hold', '/kpihold 9007199254740992 hold', '/kpihold 41 delete',
+    '/kpihold 41 clear ffff', '/kpihold 41 hold 1234567890abcdef extra']) {
+    assert.deepEqual(parseKpiHoldCommand({ message_id: 1, text }), { noteId: null }, text);
+  }
+  assert.equal(parseKpiHoldCommand({ message_id: 1, text: '/kpihold 41 hold', forward_origin: {} }), null);
+  assert.equal(parseKpiHoldCommand({ message_id: 1, text: '/kpihold 41 hold', forward_date: 1 }), null);
+});
