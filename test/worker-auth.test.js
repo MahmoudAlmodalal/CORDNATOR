@@ -956,6 +956,44 @@ test('Worker keeps date-filtered pending, help, and Cloudflare-specific sync pri
   assert.equal(setting.get('export_pending').value, pending);
 });
 
+test('Worker redirects the private n8n plan-week command without retrying queued work', async t => {
+  const { db, call, tracker } = workerTracker(t);
+  db.exec(`INSERT INTO messages(id,message_key,type,review,original_text,received_at,pending_view)
+    VALUES (11,'fixture:11','note','recorded','synthetic private card','2026-12-13T08:00:00Z','{}');
+    INSERT INTO settings(key,value) VALUES ('export_pending','1');`);
+  const sends = [];
+  fixtureFetch = async (address, options) => {
+    const url = new URL(address);
+    assert.equal(url.hostname, 'api.telegram.org');
+    assert.ok(url.pathname.endsWith('/sendMessage'));
+    const body = JSON.parse(options.body);
+    assert.doesNotMatch(body.text, /synthetic private card/u);
+    assert.equal(body.reply_markup, undefined);
+    sends.push(body);
+    return Response.json({ ok: true, result: { message_id: 101 + sends.length, chat: { id: 1 } } });
+  };
+  const command = (message_id, extra = {}) => call('/update', { message: {
+    message_id, text: '/planweek ٤٢ ٣', from: { id: 1 }, chat: { id: 1, type: 'private' }, ...extra,
+  } });
+  assert.deepEqual(await (await command(1, { from: { id: 2 } })).json(), { ok: true, ignored: true });
+  assert.deepEqual(await (await command(1, { chat: { id: 1, type: 'group' } })).json(), { ok: true, ignored: true });
+  assert.equal(sends.length, 0);
+  await command(1);
+  await command(1);
+  tracker.env.TRAINERS_JSON = '{synthetic-invalid';
+  await command(2, { text: '/planweek' });
+  assert.deepEqual(sends.map(body => body.reply_parameters?.message_id), [1, 2]);
+  assert.ok(sends.every(body => /اختيار أسبوع الخطة متاح في n8n فقط/u.test(body.text)));
+  assert.equal(db.prepare("SELECT value FROM settings WHERE key='export_pending'").get().value, '1');
+  assert.equal(db.prepare('SELECT pending_view FROM messages WHERE id=11').get().pending_view, '{}');
+  assert.equal(db.prepare("SELECT count(*) AS n FROM settings WHERE key GLOB 'sheets_plan_week:*'").get().n, 0);
+
+  tracker.env.TRAINERS_JSON = '[]';
+  db.exec("DELETE FROM messages WHERE id=11; DELETE FROM settings WHERE key='export_pending';");
+  await command(3, { forward_origin: { type: 'hidden_user' } });
+  assert.equal(sends.length, 2, 'a forwarded command lookalike does not get the notice');
+});
+
 for (const [env, configured] of [
   [{}, false],
   [{ MS_CLIENT_ID: 'fixture', MS_CLIENT_SECRET: 'fixture', MS_REFRESH_TOKEN: ' ' }, false],

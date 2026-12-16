@@ -8,7 +8,8 @@ const { exportPending } = require('./exports');
 const { sheetTargets, syncTrainerSheets } = require('./trainer-sheets');
 const { parseSyncRequest, sendSyncReport } = require('./sync-report');
 const { isHelpRequest, sendHelp } = require('./help');
-const { parsePlanWeekCommand, sendPlanWeekReply } = require('./plan-week-command');
+const { parsePlanWeekCommand } = require('./plan-week-input');
+const { sendPlanWeekReply } = require('./plan-week-command');
 const { telegramDelivery } = require('./telegram-delivery');
 const { recordScheduledCheck, recordScheduledResult } = require('./schedule-status');
 
