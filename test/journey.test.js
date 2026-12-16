@@ -307,6 +307,40 @@ test('a coordinator can select a retired trainer for an existing reply but not a
   assert.equal(db.prepare('SELECT count(*) AS n FROM tasks').get().n, 1);
 });
 
+test('a former trainer tag can select an open task but an old choice cannot act after it closes', async t => {
+  const { db, forward, press, update, chat, cards } = fixture(t);
+  await forward(1, 'ارفع تقرير الحضور يوم ٢٠٢٦-١٢-١٥ الساعة ١٦', 42);
+  loadTrainers(db, [{ id: 'b', name: 'سامي', telegram_id: 43 }]);
+  await forward(2, 'أرسلت نصف التقرير', 42);
+  await forward(3, 'رفعت تقرير الحضور كامل', 42);
+  const reply = id => ({ ...db.prepare('SELECT trainer_id,candidate_id,task_id,review FROM messages WHERE id=?').get(id) });
+  const task = () => ({ ...db.prepare('SELECT status,due_at,last_reply_id FROM tasks WHERE id=1').get() });
+  const initial = task();
+  const former = cards.get(1001).reply_markup.inline_keyboard.flat().find(b => b.text.includes('أحمد'));
+  assert.match(former?.text ?? '', /سابق/u);
+  await update({ message: { chat, from: { id: 11 }, message_id: 4, text: '#أحمد', reply_to_message: { message_id: 1002 } } });
+  assert.deepEqual(reply(3), { trainer_id: 'a', candidate_id: 1, task_id: null, review: 'pending' });
+  assert.deepEqual(task(), initial);
+  await press(1002, 'تأكيد الربط');
+  const resolved = task();
+  assert.deepEqual(resolved, { ...initial, status: 'done', last_reply_id: 3 });
+  await update({ callback_query: { id: 'former-no-longer-eligible', from: { id: 11 }, data: former.callback_data,
+    message: { message_id: 1001, chat } } });
+  assert.deepEqual(reply(2), { trainer_id: null, candidate_id: null, task_id: null, review: 'pending' });
+  assert.deepEqual(task(), resolved);
+  assert.doesNotMatch(cards.get(1001).reply_markup.inline_keyboard.flat().map(b => b.text).join(' '), /أحمد/u);
+});
+
+test('a reused Telegram ID identifies only its current trainer and cannot link to the former task by itself', async t => {
+  const { db, forward } = fixture(t);
+  await forward(1, 'ارفع تقرير الحضور يوم ٢٠٢٦-١٢-١٥ الساعة ١٦', 42);
+  loadTrainers(db, [{ id: 'b', name: 'سامي', telegram_id: 42 }]);
+  await forward(2, 'رفعت تقرير الحضور', 42);
+  const reply = db.prepare('SELECT trainer_id,candidate_id,task_id,review FROM messages WHERE id=2').get();
+  assert.deepEqual({ ...reply }, { trainer_id: 'b', candidate_id: null, task_id: null, review: 'pending' });
+  assert.equal(db.prepare('SELECT status FROM tasks WHERE id=1').get().status, 'waiting');
+});
+
 test('a correction targeting a retired trainer stays saved until a new trainer is confirmed', async t => {
   const { db, cards, forward, press, update, chat, api } = fixture(t);
   await forward(1, 'يرجى إرسال تقرير الحضور بكرا الساعة ١٧:٠٠', 42);
