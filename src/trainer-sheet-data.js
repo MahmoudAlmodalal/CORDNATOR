@@ -98,7 +98,7 @@ const fullCriteria = [
 ];
 fullCriteria.forEach((label, index) => criterionNames.set(sheetText(label), index));
 
-function readKpi(text, monthOnly = false, targetMonths = null) {
+function readKpi(text, eligibilityOnly = false, targetMonths = null, includeImplicit = false) {
   const input = String(text ?? '').trim();
   const newline = input.indexOf('\n');
   const firstLine = newline < 0 ? input : input.slice(0, input[newline - 1] === '\r' ? newline - 1 : newline);
@@ -115,7 +115,7 @@ function readKpi(text, monthOnly = false, targetMonths = null) {
   // An explicit period must be unambiguous; never fall back to the message date.
   if (explicit && (!selected || !validCalendarMonth(selected[3]) ||
       monthWord.test(selected[1]) || weekPattern.test(selected[1]))) return { invalidKpiPeriod: true };
-  if (monthOnly && !selected) return null;
+  if (eligibilityOnly && !selected && !includeImplicit) return null;
   // An explicit month never falls back to the saved timestamp. Out-of-scope
   // notes cannot contribute to these workbooks, even with an unreadable date.
   if (selected && targetMonths && !targetMonths.has(selected[3])) return null;
@@ -127,12 +127,12 @@ function readKpi(text, monthOnly = false, targetMonths = null) {
   if (score) {
     const value = Number(score[2].replace(/[,٫]/u, '.').replace('−', '-'));
     if (value < 0 || value > 100) return { invalidKpiScore: true };
-    if (monthOnly) return { entry };
+    if (eligibilityOnly) return { entry };
     const notes = newline < 0 ? '' : input.slice(newline + 1).replace(/\r\n/gu, '\n').trim();
     return { entry: { ...entry, score: value / 100, ...(notes ? { notes } : {}) } };
   }
   // The status report counts only valid comments; do not rebuild their text.
-  if (monthOnly) return /\S/u.test(parts[2]) || (newline >= 0 && /\S/u.test(input.slice(newline + 1)))
+  if (eligibilityOnly) return /\S/u.test(parts[2]) || (newline >= 0 && /\S/u.test(input.slice(newline + 1)))
     ? { entry } : null;
   const body = (newline < 0 ? parts[2]
     : parts[2] + '\n' + input.slice(newline + 1).replace(/\r\n/gu, '\n')).trim();
@@ -158,6 +158,33 @@ function localDate(seconds) {
 function period(seconds, week) {
   const day = localDay.format(localDate(seconds));
   return { month: day.slice(0, 7), week: week || Math.min(4, Math.ceil(Number(day.slice(-2)) / 7)) };
+}
+
+function* unlinkedKpiGroups(db, trainers, targets, month) {
+  const linkedMonths = new Map();
+  for (const { trainer, month } of targets) {
+    if (!linkedMonths.has(trainer.id)) linkedMonths.set(trainer.id, new Set());
+    linkedMonths.get(trainer.id).add(month);
+  }
+  let notes;
+  for (const trainer of trainers) {
+    const linked = linkedMonths.get(trainer.id);
+    if (month && linked?.has(month)) continue;
+    // Without any mapping, keep explicit-month notices but do not infer
+    // that the trainer's ordinary evaluations are intended for Sheets.
+    const includeImplicit = Boolean(linked?.size);
+    notes ??= db.prepare(`SELECT original_text, CASE WHEN ? THEN ${messageInstant()} END AS sent_instant
+      FROM messages WHERE trainer_id=? AND type='note' AND review='recorded'`);
+    const missing = new Map();
+    for (const { original_text: text, sent_instant: sent } of notes.iterate(Number(includeImplicit), trainer.id)) {
+      const evaluation = readKpi(text, true, null, includeImplicit)?.entry;
+      if (!evaluation) continue;
+      const destination = evaluation.month ?? (sent == null ? null : period(sent, 0).month);
+      if (!destination || (month && month !== destination) || linked?.has(destination)) continue;
+      missing.set(destination, (missing.get(destination) ?? 0) + 1);
+    }
+    for (const [month, count] of missing) yield { trainer, month, count };
+  }
 }
 
 class RecordDateError extends Error {
@@ -351,4 +378,4 @@ function sheetRecordsByMonth(db, trainerId, months, now, targetsByMonth = new Ma
 }
 
 module.exports = { RecordDateError, RecordLinkError, PlanWeekConflictError, kpiEntry, inspectKpi, explicitKpiMonth, kpiLabels, kpiRow, sheetRecordsByMonth,
-  sheetText, sheetWeek, unlinkedPlanMonths, planWeekConflictContext };
+  sheetText, sheetWeek, unlinkedPlanMonths, unlinkedKpiGroups, planWeekConflictContext };

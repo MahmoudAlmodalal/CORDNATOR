@@ -3371,11 +3371,11 @@ test('/sync for one month skips evaluation history for trainers already linked t
   let rowsRead = 0;
   const traced = { prepare(sql) {
     const statement = db.prepare(sql);
-    if (!/SELECT original_text FROM messages\s+WHERE trainer_id=\? AND type='note'/u.test(sql)) return statement;
+    if (!/SELECT original_text, CASE WHEN \? THEN [\s\S]+ AS sent_instant\s+FROM messages WHERE trainer_id=\? AND type='note'/u.test(sql)) return statement;
     prepared++;
-    return { *iterate(trainer) {
+    return { *iterate(includeImplicit, trainer) {
       read.push(trainer);
-      for (const row of statement.iterate(trainer)) {
+      for (const row of statement.iterate(includeImplicit, trainer)) {
         rowsRead++;
         yield row;
       }
@@ -4248,4 +4248,44 @@ test('sync reports a deadline retained in the old month without exposing its val
   assert.deepEqual(reads.slice(before), ['fixture-old-plan']);
   assert.equal(writes.length, beforeWrites);
   assert.doesNotMatch(await report(902), /مواعيد قديمة بقيت للمراجعة/u);
+});
+
+test('/sync counts implicit KPI months using the same Jerusalem timestamp as reconciliation', async t => {
+  const db = openDb();
+  t.after(() => db.close());
+  const trainer = { id: 'a', name: 'أحمد التجريبي', google_sheets: { '2026-12': 'fixture-linked-december' } };
+  const offline = { id: 'b', name: 'سارة التجريبية' };
+  loadTrainers(db, [trainer, offline]);
+  const insert = db.prepare(`INSERT INTO messages
+    (message_key,original_text,original_at,received_at,trainer_id,type,review)
+    VALUES (?,?,?,?,?,'note',?)`);
+  const december = '2026-12-31T21:59:59.000Z';
+  const january = '2026-12-31T22:00:00.000Z';
+  const badDate = '2026-02-30T12:00:00.000Z';
+  const score = 'تقييم جودة الشرح للأسبوع ٢: ٧٧٪.\nملاحظة تجريبية خاصة';
+  insert.run('kpi:jan', score, january, january, 'a', 'recorded');
+  insert.run('kpi:dec', score, december, january, 'a', 'recorded');
+  insert.run('kpi:fallback', score, badDate, january, 'a', 'recorded');
+  insert.run('kpi:invalid-time', score, badDate, badDate, 'a', 'recorded');
+  insert.run('kpi:pending', score, january, january, 'a', 'pending');
+  insert.run('kpi:offline', score, january, january, 'b', 'recorded');
+  insert.run('kpi:invalid-month', 'تقييم جودة الشرح للأسبوع ٢، شهر ٢٠٢٦-١٣: ٨٨٪.', january, january, 'a', 'recorded');
+  const now = new Date('2026-12-31T22:10:00.000Z');
+  const report = async (message_id, text, trainers = [trainer, offline]) => {
+    const message = { message_id, text, chat: { id: 7, type: 'private' } };
+    let output;
+    await sendSyncReport(db, trainers, message, parseSyncRequest(message), async value => { output = value; },
+      () => now.getTime());
+    assert.doesNotMatch(output, /ملاحظة تجريبية خاصة|٧٧٪|٨٨٪|fixture-linked/u);
+    return output;
+  };
+
+  const januaryReport = await report(301, '/sync ٢٠٢٧-٠١ id a');
+  assert.match(januaryReport, /مدخلات تقييم بلا ملف شهر مرتبط[^\n]*\n• أحمد التجريبي · 2027-01: 2/u);
+  assert.doesNotMatch(await report(302, '/sync ٢٠٢٦-١٢'), /مدخلات تقييم بلا ملف شهر مرتبط/u);
+  assert.doesNotMatch(await report(303, '/sync id b'), /مدخلات تقييم بلا ملف شهر مرتبط/u);
+  assert.doesNotMatch(await report(304, '/sync ٢٠٢٧-٠١', [{ ...trainer,
+    google_sheets: { ...trainer.google_sheets, '2027-01': 'fixture-linked-january' } }, offline]),
+  /مدخلات تقييم بلا ملف شهر مرتبط/u);
+  assert.equal(db.prepare('SELECT count(*) AS count FROM messages').get().count, 7);
 });

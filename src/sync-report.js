@@ -16,7 +16,7 @@ const { parseTrainerScope, trainersMatchingAlias } = require('./trainers');
 const { awaitingIntake } = require('./archive');
 const { awaitingReview } = require('./replies');
 const { awaitingCorrection } = require('./corrections');
-const { explicitKpiMonth, kpiLabels, unlinkedPlanMonths } = require('./trainer-sheet-data');
+const { kpiLabels, unlinkedKpiGroups, unlinkedPlanMonths } = require('./trainer-sheet-data');
 
 function parseSyncRequest(message) {
   if (!Number.isSafeInteger(message?.message_id) || message.forward_origin || typeof message.text !== 'string') return null;
@@ -278,25 +278,6 @@ function missingMonthsText(groups, currentMonth, heading, action, scopedTrainer 
     `• ${showTrainer ? trainerName(trainer.name) + ' · ' : ''}${month}: ${count}`);
   if (omitted) lines.push(`و${omitted} فترات أخرى؛ ضيّق العرض بذكر الشهر أو المدرّب.`);
   return [heading, ...lines, action].join('\n');
-}
-
-function* unlinkedKpiGroups(db, trainers, targets, month) {
-  const linked = new Set(targets.map(target => `${target.trainer.id}:${target.month}`));
-  let notes;
-  for (const trainer of trainers) {
-    // This report only counts missing links. For a linked requested month,
-    // no note can contribute, even if it explicitly names another month.
-    if (month && linked.has(`${trainer.id}:${month}`)) continue;
-    notes ??= db.prepare(`SELECT original_text FROM messages
-      WHERE trainer_id=? AND type='note' AND review='recorded'`);
-    const missing = new Map();
-    for (const { original_text: text } of notes.iterate(trainer.id)) {
-      const period = explicitKpiMonth(text);
-      if (!period || (month && month !== period) || linked.has(`${trainer.id}:${period}`)) continue;
-      missing.set(period, (missing.get(period) ?? 0) + 1);
-    }
-    for (const [period, count] of missing) yield { trainer, month: period, count };
-  }
 }
 
 function* unlinkedPlanGroups(db, targets, month) {
