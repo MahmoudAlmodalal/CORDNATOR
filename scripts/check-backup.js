@@ -353,12 +353,11 @@ function checkBackup(args) {
       if (unreadableStatuses) console.warn(`Google Sheets workbooks with unreadable saved sync status: ${unreadableStatuses}.`);
       if (unreadablePlanObservations) {
         console.warn(`Google Sheets workbooks with unreadable saved protected plan observations: ${unreadablePlanObservations}.`);
-        console.warn('After restoring, verify those plan deadlines against their task cards before relying on saved protection notices.');
       }
       if (unreadableScoreObservations) {
         console.warn(`Google Sheets workbooks with unreadable saved protected score observations: ${unreadableScoreObservations}.`);
       }
-      if (pendingWrites || unreadableProgress || unreadableStatuses || unreadableScoreObservations) {
+      if (pendingWrites || unreadableProgress || unreadableStatuses || unreadablePlanObservations || unreadableScoreObservations) {
         console.warn('After restoring, let scheduled sync recheck linked workbooks and review /sync before relying on their status.');
       }
       if (unreadableGlobalRetry) console.warn('The saved global Google Sheets retry delay could not be read.');
