@@ -2,7 +2,7 @@
 const { trainerChoices, trainerIdentity, formerTrainerReplySelection } = require('./trainers');
 const { candidates, requestAfterReply, confirmedLink, replyOutcome, reportsDeliveryAccessFailure } = require('./replies');
 const { duePrompt, formatDeadline, formatSavedDeadline, readDueDraft } = require('./dates');
-const { inspectKpi, inspectKpiGroup, groupedKpiAcknowledged } = require('./trainer-sheet-data');
+const { inspectKpi, inspectKpiGroup, hasNumberedKpiHeading, groupedKpiAcknowledged } = require('./trainer-sheet-data');
 const { sqlCalendarInstant, sqlDeadline, instantMillis } = require('./sql-timestamps');
 const { readCorrectionDraft, correctionTrainerUnavailable } = require('./corrections');
 
@@ -127,6 +127,8 @@ function renderCard(db, m, view = {}) {
         rows.push([button('تم فصل التقييمات', 'groupAcknowledge')]);
       }
     }
+  } else if (kpiCard && hasNumberedKpiHeading(m.original_text)) {
+    lines.push('حُفظ النص في الأرشيف ولم تُسجّل الدرجة. حوّل التقييم نفسه من دون رقم البند في بداية السطر.');
   } else if (kpi?.invalidKpiPeriod) {
     lines.push('لم تُحدّد فترة التقييم: اكتب أسبوعًا واحدًا وشهرًا واحدًا، مثل «للأسبوع ٤ شهر ٢٠٢٦-١٢»، ثم حوّل الرسالة المصحّحة.');
   } else if (kpi?.invalidKpiScore) {

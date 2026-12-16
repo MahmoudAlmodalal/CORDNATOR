@@ -188,6 +188,12 @@ function recognizedScoreDeclaration(line) {
 // Leave existing recorded notes and their sync behavior unchanged.
 const withoutKpiListMarker = line => line.replace(/^[0-9٠-٩۰-۹]{1,3}[.)][^\S\r\n]+/u, '');
 
+function hasNumberedKpiHeading(text) {
+  const [first] = String(text ?? '').trim().split(/\r?\n/u, 1);
+  const declaration = withoutKpiListMarker(first);
+  return declaration !== first && kpiEntry(declaration)?.score != null;
+}
+
 function* groupedKpiScoreLines(text) {
   const lines = String(text ?? '').trim().split(/\r?\n/u);
   if (lines.length < 2) return;
@@ -575,5 +581,5 @@ function sheetRecordsByMonth(db, trainerId, months, now, targetsByMonth = new Ma
   return byMonth;
 }
 
-module.exports = { RecordDateError, RecordLinkError, PlanWeekConflictError, kpiEntry, inspectKpi, explicitKpiMonth, inspectKpiGroup, hasMultipleKpiScores, groupedKpiCandidate, groupedKpiIds, groupedKpiAcknowledged, setGroupedKpiAcknowledged, invalidateGroupedKpiAcknowledgement, invalidGroupedKpiAcknowledgementCount, kpiLabels, kpiRow, sheetRecordsByMonth,
+module.exports = { RecordDateError, RecordLinkError, PlanWeekConflictError, kpiEntry, inspectKpi, explicitKpiMonth, inspectKpiGroup, hasMultipleKpiScores, hasNumberedKpiHeading, groupedKpiCandidate, groupedKpiIds, groupedKpiAcknowledged, setGroupedKpiAcknowledged, invalidateGroupedKpiAcknowledgement, invalidGroupedKpiAcknowledgementCount, kpiLabels, kpiRow, sheetRecordsByMonth,
   sheetText, sheetWeek, unlinkedPlanMonths, unlinkedKpiGroups, planWeekConflictContext, kpiHoldContext };
