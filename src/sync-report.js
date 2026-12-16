@@ -70,7 +70,9 @@ function describeIssue(issue) {
         : issue.decisionProblem === 'stale' ? 'لا يطابق الربط الحالي' : '';
       return problem
         ? `اختيار الأسبوع المحفوظ للتكليف ${task} ${problem}؛ لم يُحدَّث الملف. راجع البطاقة عبر /task ${issue.taskId} ثم اختر الأسبوع عبر /planweek`
-        : `تعارض في أسبوع خطة التكليف ${task}؛ لم يُحدَّث الملف. راجع البطاقة عبر /task ${issue.taskId}`;
+        : issue.unsupportedWeek === true
+          ? `أسبوع خطة التكليف ${task} خارج نطاق القالب (1–4)؛ لم يُحدَّث الملف. راجع /task ${issue.taskId} واختر الأسبوع عبر /planweek`
+          : `تعارض في أسبوع خطة التكليف ${task}؛ لم يُحدَّث الملف. راجع البطاقة عبر /task ${issue.taskId}`;
     }
     case 'record_date': return Number.isSafeInteger(issue.taskId) && issue.taskId > 0
       ? `تاريخ غير صالح للتكليف #${issue.taskId}؛ راجع البطاقة عبر /task ${issue.taskId}`

@@ -1076,9 +1076,22 @@ test('competing explicit plan weeks hold only the affected workbook without chan
   assert.match(reports[0], /\/task 1/u);
   assert.doesNotMatch(reports[0], /طلب تجريبي خاص|العنوان الخاص|fake-january-week/u);
   assert.deepEqual(reads, [janId, janId, febId], 'status does not contact Sheets');
+
+  for (const text of ['طلب تجريبي خاص للأسبوع ٥.', 'طلب تجريبي خاص (للأسبوع الخامس).']) {
+    setText.run(text);
+    await assert.rejects(sync(), /Conflicting plan weeks for task #1/u, text);
+    assert.deepEqual(books.get(janId), janBefore);
+    assert.deepEqual(writes, [janId, janId, febId]);
+    await sendSyncReport(db, [trainer], { message_id: 30 + reports.length, chat: { id: 7 } }, { month: '2026-01' },
+      async value => { reports.push(value); }, () => now.getTime());
+    assert.match(reports.at(-1), /أسبوع خطة التكليف #1 خارج نطاق القالب[^\n]+\/planweek/u);
+    assert.doesNotMatch(reports.at(-1), /طلب تجريبي خاص|العنوان الخاص|fake-january-week/u);
+  }
+  assert.deepEqual(reads, [janId, janId, febId]);
 });
 
-test('a coordinator can confirm or clear a plan week for the same task, month and workbook', async t => {
+for (const outside of [false, true]) test(
+  `a coordinator can confirm or clear a plan week for the same task, month and workbook (out of range=${outside})`, async t => {
   const dir = mkdtempSync(join(tmpdir(), 'cordnator-plan-week-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const filename = join(dir, 'tracker.sqlite');
@@ -1088,9 +1101,10 @@ test('a coordinator can confirm or clear a plan week for the same task, month an
   const seed = openDb(filename);
   try {
     loadTrainers(seed, [trainer]);
-    seed.exec(`INSERT INTO messages(id,message_key,trainer_id,type,review,task_id,original_text,received_at,revision) VALUES
-      (1,'fixture:1','a','request','recorded',1,'طلب خاص من الأسبوع ٢ إلى الأسبوع ٣.','2026-01-15T08:00:00Z',8);
-      INSERT INTO tasks(id,trainer_id,title,due_at,last_reminder_for) VALUES
+    seed.prepare(`INSERT INTO messages(id,message_key,trainer_id,type,review,task_id,original_text,received_at,revision) VALUES
+      (1,'fixture:1','a','request','recorded',1,?,'2026-01-15T08:00:00Z',8)`)
+      .run(outside ? 'طلب خاص للأسبوع الخامس.' : 'طلب خاص من الأسبوع ٢ إلى الأسبوع ٣.');
+    seed.exec(`INSERT INTO tasks(id,trainer_id,title,due_at,last_reminder_for) VALUES
       (1,'a','عنوان خاص','2026-01-15T15:00:00Z','2026-01-15T15:00:00Z');`);
   } finally { seed.close(); }
   const inbox = [];
@@ -1170,7 +1184,9 @@ test('a coordinator can confirm or clear a plan week for the same task, month an
     overwrite.run(JSON.stringify({ ...row, week: null }));
     await assert.rejects(sync([trainer]), /Conflicting plan weeks/u);
     const cleared = await report(trainer);
-    assert.match(cleared, /تعارض في أسبوع خطة التكليف #1/u);
+    assert.match(cleared, outside
+      ? /أسبوع خطة التكليف #1 خارج نطاق القالب/u
+      : /تعارض في أسبوع خطة التكليف #1/u);
     assert.doesNotMatch(cleared, /غير قابل للقراءة|لا يطابق الربط الحالي/u);
     assert.deepEqual(reads, []);
     assert.deepEqual(writes, []);
@@ -1230,7 +1246,7 @@ test('short plan week alternatives are not confused with quantities or clock tim
   for (const text of ['للأسبوع ٢ أو الثاني', 'للأسبوع ٢ أو ٣ صفحات', 'للأسبوع ٢ أو ٣,٥ صفحات',
     'للأسبوع ٢ أو ٣:٠٠', 'للأسبوع ٢ بناء على خطة الأسبوع ١',
     'للأسبوع ٢ بناء على مواد من الأسبوع ١ إلى الأسبوع ٣.',
-    'للأسبوع ٢ (بالرجوع للأسبوع ٣).', 'للأسبوع ٢، بالرجوع إلى «ملفات الأسبوع ٣».',
+    'للأسبوع ٢ (بالرجوع للأسبوع ٣).', 'للأسبوع ٢ بالرجوع إلى ملفات الأسبوع الخامس.', 'للأسبوع ٢، بالرجوع إلى «ملفات الأسبوع ٣».',
     'من الأسبوع ٢ إلى الأسبوع الثاني.', 'من الأسبوع ٢ إلى ٢',
     'من الأسبوع ٢ إلى ٣ صفحات', 'من الأسبوع ٢ إلى ٣:٠٠']) {
     const result = plan(text);

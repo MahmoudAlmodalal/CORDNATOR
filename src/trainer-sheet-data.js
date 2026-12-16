@@ -25,7 +25,8 @@ function sheetText(value) {
 }
 
 const weekWords = ['الاول', 'الثاني', 'الثالث', 'الرابع'];
-const weekPhrase = String.raw`(?:ل?لاسبوع|الاسبوع)\s+(الاول|الثاني|الثالث|الرابع|[1-4])`;
+const weekLabel = String.raw`(?:ل?لاسبوع|الاسبوع)\s+`;
+const weekPhrase = weekLabel + String.raw`(الاول|الثاني|الثالث|الرابع|[1-4])`;
 const weekReference = String.raw`(?:^|\s)` + weekPhrase;
 const weekPattern = new RegExp(weekReference + String.raw`(?=$|[\s،:])`, 'u');
 const monthWord = /(?:^|\s)شهر(?=$|[\s،:])/u;
@@ -38,7 +39,7 @@ function sheetWeek(text) {
 
 // Plan text is often punctuated prose. A separator followed immediately by
 // another digit is not a week boundary (e.g. a decimal or a clock).
-const planWeekMentions = new RegExp(String.raw`(?:^|[\s(«"“])` + weekPhrase +
+const planWeekMentions = new RegExp(String.raw`(?:^|[\s(«"“])` + weekLabel + String.raw`(الاول|الثاني|الثالث|الرابع|الخامس|[0-9]{1,2})` +
   String.raw`(?=$|[\s)»"”]|[،,:؛;.!؟?](?!\d))`, 'gu');
 // A shortened alternative must end its clause: a page count, decimal, or
 // clock following the explicit week is not itself a second week.
@@ -51,6 +52,7 @@ function planWeek(text) {
   let week = 0, previous = null;
   for (const match of normalized.matchAll(planWeekMentions)) {
     const current = weekNumber(match[1]);
+    if (!week && (current < 1 || current > 4)) return 'unsupported';
     const between = previous ? normalized.slice(previous.end, match.index).replace(/[()«»"“”]/gu, '') : '';
     if (previous && previous.week !== current && (
       /^[\s،,]*او\s*$/u.test(between) || (previous.rangeStart && /^\s+ال[ىي]\s*$/u.test(between))
@@ -167,9 +169,10 @@ class RecordLinkError extends Error {
 }
 
 class PlanWeekConflictError extends Error {
-  constructor(taskId, decisionProblem) {
+  constructor(taskId, decisionProblem, unsupportedWeek) {
     super(`Conflicting plan weeks for task #${taskId}`);
-    this.issue = { code: 'plan_week_conflict', taskId, ...(decisionProblem ? { decisionProblem } : {}) };
+    this.issue = { code: 'plan_week_conflict', taskId, ...(decisionProblem ? { decisionProblem } : {}),
+      ...(unsupportedWeek ? { unsupportedWeek: true } : {}) };
   }
 }
 
@@ -203,7 +206,9 @@ function planWeekConflictContext(db, targets, taskId) {
   const task = db.prepare(`SELECT t.id, t.trainer_id, t.due_at, m.message_key AS request_key, m.original_text,
     m.revision, m.draft, ${sqlDeadline('t.due_at')} AS due_instant, ${messageInstant('m')} AS requested_at
     FROM tasks t ${planRequestJoin} WHERE t.id=?`).get(taskId);
-  if (!task || task.draft != null || planWeek(task.original_text) !== null) return null;
+  if (!task || task.draft != null) return null;
+  const parsedWeek = planWeek(task.original_text);
+  if (parsedWeek !== null && parsedWeek !== 'unsupported') return null;
   const date = planInstant(task);
   if (date == null) return null;
   const { month } = period(date, 0);
@@ -273,7 +278,8 @@ function sheetRecordsByMonth(db, trainerId, months, now, targetsByMonth = new Ma
     const destination = period(date, 0);
     const records = byMonth.get(destination.month);
     if (!records) continue;
-    let requestedWeek = planWeek(task.original_text), decisionProblem;
+    const parsedWeek = planWeek(task.original_text);
+    let requestedWeek = parsedWeek === 'unsupported' ? null : parsedWeek, decisionProblem;
     if (requestedWeek === null) {
       const target = targetsByMonth.get(destination.month);
       if (target) {
@@ -286,7 +292,7 @@ function sheetRecordsByMonth(db, trainerId, months, now, targetsByMonth = new Ma
     if (requestedWeek === null) {
       // Holding this workbook preserves any prior plan row; omitting the
       // task would instead make the writer clear its previous cells.
-      records.error ??= new PlanWeekConflictError(task.id, decisionProblem);
+      records.error ??= new PlanWeekConflictError(task.id, decisionProblem, parsedWeek === 'unsupported');
       continue;
     }
     const week = requestedWeek || destination.week;
