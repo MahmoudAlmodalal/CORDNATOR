@@ -661,7 +661,8 @@ test('confirmed partial deliveries leave the task open and its reminder active',
     'رفعت نص تقرير الحضور ولسه باقي صفحتين من تقرير الحضور',
     'رفعت نصف تقرير الحضور وباقي جزء من تقرير الحضور',
     'رفعت نصف تقرير الحضور ولسه باقي صفحتين',
-    'رفعت نصف تقرير الحضور وباقي منه جزء'];
+    'رفعت نصف تقرير الحضور وباقي منه جزء',
+    'رفعت تقرير الحضور كامل إلا صفحة وحدة'];
   for (const [index, text] of partial.entries()) {
     const id = index + 2;
     await forward(id, text, 42);

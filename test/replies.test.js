@@ -247,6 +247,25 @@ test('a repeated deliverable name ties the unfinished remainder or final version
   }
 });
 
+test('a report or file explicitly missing pages is a follow-up', () => {
+  for (const text of [
+    'رفعت كل التقرير عدا الصفحة الأخيرة',
+    'رفعت التقرير إلا صفحتين',
+    'رفعت التقرير كامل إلا صفحة وحدة',
+    'تم رفع تقرير الحضور باستثناء صفحة رقم ٣.',
+    'الملف انبعت إلا ٣ صفحات',
+    'أرسلت الملف إلا صفحة واحدة، شكرًا!',
+  ]) assert.equal(replyOutcome(text), 'followup', text);
+
+  for (const text of [
+    'رفعت كل التقرير',
+    'رفعت التقرير، عدا موضوع العرض',
+    'أرسلت التقرير إلا صفحتين، وبعدها رفعت التقرير كامل',
+    'رفعت التقرير وفيه صفحتين بس',
+    'أرسلت النسخة النهائية من التقرير',
+  ]) assert.equal(replyOutcome(text), 'done', text);
+});
+
 test('a standalone formal half-delivery reports progress, not full delivery', () => {
   for (const text of [
     'رفعت نصف التقرير.',
