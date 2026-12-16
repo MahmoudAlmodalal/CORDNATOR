@@ -893,6 +893,7 @@ test('backup check counts unreadable protected plan observations without exposin
       ['stale-valid', undefined, { count: 4, cells: ['C42', 'C43', 'C128'], afterConfirmedInsert: true }],
       ['stale-mixed', { count: 1, cells: ['C6'] }, { count: 1, cells: ['private stale note'] }],
       ['both-unreadable', { count: 0, cells: [] }, { count: 1, cells: ['D666'] }],
+      ['stale-invalid-insert', undefined, { count: 1, cells: ['C99'], afterConfirmedInsert: 'private saved receipt' }],
     ]) set.run('google_sheets_status:fixture-' + name,
       JSON.stringify({ lastSuccess: '2026-01-02T09:00:00.000Z', protectedPlanDeadlines, stalePlanDeadlines }));
   } finally { db.close(); }
@@ -901,10 +902,10 @@ test('backup check counts unreadable protected plan observations without exposin
     { cwd: dir, env: {}, encoding: 'utf8' });
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /passed its local integrity check/u);
-  assert.match(result.stderr, /Google Sheets workbooks with unreadable saved protected plan observations: 5\./u);
+  assert.match(result.stderr, /Google Sheets workbooks with unreadable saved protected plan observations: 6\./u);
   assert.equal((result.stderr.match(/let scheduled sync recheck linked workbooks and review \/sync/gu) ?? []).length, 1);
   assert.doesNotMatch(result.stderr, /unreadable saved sync status|verify those plan deadlines against their task cards/u);
-  assert.doesNotMatch(result.stdout + result.stderr, /private|fixture-|C6|C7|C18|C42|C43|C128|D666|2026-01-02/u);
+  assert.doesNotMatch(result.stdout + result.stderr, /private|fixture-|C6|C7|C18|C42|C43|C128|C99|D666|2026-01-02/u);
   assert.deepEqual(readFileSync(file), before);
   assert.deepEqual(readdirSync(dir), files);
 });

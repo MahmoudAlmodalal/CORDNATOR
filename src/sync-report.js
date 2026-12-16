@@ -432,9 +432,8 @@ function buildReport(db, trainers, { month, alias, localId }, asOf, { runtime = 
     const pauseWarning = delay.unreadable ? 'تعذّر قراءة مهلة هذا الملف المحفوظة. ' : '';
     const retry = fileRetryAt != null && fileRetryAt > (retryAt ?? 0)
       ? `؛ مؤجّل حتى نحو ${formatDeadline(Math.ceil(fileRetryAt / 60_000) * 60_000)}` : '';
-    const planNotice = state.unreadablePlanObservation
-      ? '؛ تعذّر قراءة سجلّ المواعيد المحمية؛ تحقّق من مواعيد الخطة في بطاقات التكليف'
-      : protectedPlanText(state.protectedPlanDeadlines, state.pendingWrite);
+    const planNotice = protectedPlanText(state.protectedPlanDeadlines, state.pendingWrite) + (state.unreadablePlanObservation
+      ? '؛ تعذّر قراءة سجلّ المواعيد المحمية بالكامل؛ راجع الحالة بعد الفحص المجدول' : '');
     const stalePlanNotice = protectedPlanText(state.stalePlanDeadlines, state.pendingWrite,
       'مواعيد قديمة بقيت للمراجعة بسبب ملاحظة ربط غير واضحة');
     const scoreNotice = protectedScoreText(state.protectedScores) + (state.unreadableScoreObservation

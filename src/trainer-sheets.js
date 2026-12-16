@@ -73,10 +73,11 @@ function safeProtectedScores(value) {
 
 function safePlanDeadlines(value) {
   if (!Number.isSafeInteger(value?.count) || value.count < 1 || value.count > 9_999_999 || !Array.isArray(value.cells)) return;
-  const { count, cells } = value;
+  const { count, cells, afterConfirmedInsert } = value;
+  if (afterConfirmedInsert !== undefined && afterConfirmedInsert !== true) return;
   if (cells.length === Math.min(count, 3) && new Set(cells).size === cells.length &&
       cells.every(cell => typeof cell === 'string' && /^C[1-9]\d{0,6}$/u.test(cell))) {
-    return { count, cells, ...(value.afterConfirmedInsert === true ? { afterConfirmedInsert: true } : {}) };
+    return { count, cells, ...(afterConfirmedInsert === true ? { afterConfirmedInsert: true } : {}) };
   }
 }
 

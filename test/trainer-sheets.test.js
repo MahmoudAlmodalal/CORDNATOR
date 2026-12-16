@@ -3885,7 +3885,8 @@ test('/sync names the first three protected plan cells and counts the rest', asy
   assert.doesNotMatch(report, /C19|خاص تجريبي|15:00|sample-many-plan-cells/u);
 });
 
-test('/sync keeps unreadable plan observations until a successful scheduled recheck', async t => {
+for (const damagedStale of [false, true]) test(
+  `/sync keeps unreadable plan observations until a successful scheduled recheck (old deadline=${damagedStale})`, async t => {
   const db = openDb();
   t.after(() => db.close());
   const trainers = [
@@ -3916,8 +3917,12 @@ test('/sync keeps unreadable plan observations until a successful scheduled rech
   await sync();
   const key = 'google_sheets_status:' + affected;
   const status = () => db.prepare('SELECT value FROM settings WHERE key=?').get(key).value;
+  const damaged = { count: 1, cells: ['C6'], afterConfirmedInsert: 'private fixture receipt' };
+  const valid = { count: 1, cells: ['C77'], afterConfirmedInsert: true };
   db.prepare('UPDATE settings SET value=? WHERE key=?').run(JSON.stringify({
-    lastSuccess: now.toISOString(), protectedPlanDeadlines: { count: 2, cells: ['C6', 'private fixture note'] },
+    lastSuccess: now.toISOString(),
+    protectedPlanDeadlines: damagedStale ? valid : damaged,
+    stalePlanDeadlines: damagedStale ? damaged : valid,
   }), key);
   const corrupt = status();
   let id = 100;
@@ -3932,6 +3937,8 @@ test('/sync keeps unreadable plan observations until a successful scheduled rech
   assert.match(all, /أحمد التجريبي · 2026-01:[^\n]+آخر نجاح مؤكّد[^\n]+تعذّر قراءة سجلّ المواعيد المحمية/u);
   assert.match(all, /سارة التجريبية · 2026-01:[^\n]+آخر نجاح مؤكّد/u);
   assert.doesNotMatch(all, /private fixture|sample-invalid|C6/u);
+  assert.match(all, /بعد إدراج الصفوف المؤكّد: 1 \(C77\)/u);
+  assert.ok(all.includes(damagedStale ? 'مواعيد في الخطة لم تُحدَّث' : 'مواعيد قديمة بقيت للمراجعة'));
   assert.doesNotMatch(await report('/sync 2026-01 id b'), warning);
   assert.doesNotMatch(await report('/sync 2026-02 id a'), warning);
   now = new Date('2026-01-02T09:59:59Z');
@@ -3942,7 +3949,8 @@ test('/sync keeps unreadable plan observations until a successful scheduled rech
   fail = true;
   await assert.rejects(sync(), /HTTP 503/u);
   assert.match(await report('/sync 2026-01 id a'), warning);
-  assert.doesNotMatch(status(), /private fixture note|C6/u);
+  assert.doesNotMatch(status(), /private fixture|C6/u);
+  assert.match(await report('/sync 2026-01 id a'), /C77/u);
 
   fail = false;
   now = new Date('2026-01-02T10:00:59Z');
@@ -3953,7 +3961,7 @@ test('/sync keeps unreadable plan observations until a successful scheduled rech
   await sync();
   now = new Date('2026-01-02T11:02:00Z');
   await sync();
-  assert.doesNotMatch(await report('/sync 2026-01 id a'), warning);
+  assert.doesNotMatch(await report('/sync 2026-01 id a'), /تعذّر قراءة سجلّ المواعيد المحمية|C77/u);
   assert.deepEqual(reads.slice(2), [affected, affected]);
   assert.equal(writes.length, 2, 'reconstruct the observation without repeating the original writes');
 });
