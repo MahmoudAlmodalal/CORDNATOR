@@ -854,7 +854,8 @@ test('a KPI report written in January can name December without touching the Jan
   assert.deepEqual(row(january, 4, 7)[3], {});
 });
 
-test('a forwarded KPI with a comma before its month is recorded in the named workbook', async t => {
+for (const hidden of [false, true]) test(
+  `a forwarded KPI uses the named workbook after trainer selection (hidden sender=${hidden})`, async t => {
   const db = openDb();
   t.after(() => db.close());
   const trainer = { id: 'a', name: 'مدرب تجريبي', telegram_id: 42,
@@ -864,22 +865,45 @@ test('a forwarded KPI with a comma before its month is recorded in the named wor
   const date = now.getTime() / 1000;
   const chat = { id: 7, type: 'private' }, from = { id: 7 };
   const text = 'تقييم جودة التلاخيص للأسبوع الرابع، شهر ٢٠٢٦-١٢: ٨٥٪.';
+  const origin = hidden ? { type: 'hidden_user', sender_user_name: trainer.name, date }
+    : { type: 'user', sender_user: { id: 42 }, date };
   let card;
-  await handleUpdate(db, { message: { message_id: 1, chat, from, date, text,
-    forward_origin: { type: 'user', sender_user: { id: 42 }, date } } },
-  { chatId: 7, coordinatorId: 7 }, { async card(_id, value) { card = value; return 101; } }, now);
-  assert.match(card.text, /فترة التقييم المحدّدة: 2026-12 · الأسبوع 4/u);
-  assert.deepEqual({ ...db.prepare('SELECT type, review, trainer_id, original_text FROM messages').get() },
-    { type: 'note', review: 'recorded', trainer_id: 'a', original_text: text });
-  assert.equal(db.prepare('SELECT COUNT(*) AS count FROM tasks').get().count, 0);
-
-  const { workbook, weeks } = fakeWorkbook(trainer.name, 12, 2026);
-  const writes = [];
-  await syncTrainerSheets(db, sheetTargets([trainer]), {
-    async read(id) { assert.equal(id, 'fixture-december'); return structuredClone(workbook); },
+  const bot = { async card(_id, value) { card = value; return 101; }, async answer() {} };
+  const deliver = update => handleUpdate(db, update, { chatId: 7, coordinatorId: 7 }, bot, now);
+  const archive = () => ({ ...db.prepare('SELECT type, review, trainer_id, original_text FROM messages').get() });
+  const { workbook, weeks, manual, formula } = fakeWorkbook(trainer.name, 12, 2026);
+  const reads = [], writes = [];
+  const sync = () => syncTrainerSheets(db, sheetTargets([trainer]), {
+    async read(id) { reads.push(id); assert.equal(id, 'fixture-december'); return structuredClone(workbook); },
     async write(id, requests) { writes.push(id); applyCellChanges(workbook, requests); },
   }, now, () => now.getTime());
-  assert.deepEqual(writes, ['fixture-december']);
+
+  await deliver({ message: { message_id: 1, chat, from, date, text, forward_origin: origin } });
+  assert.match(card.text, /فترة التقييم المحدّدة: 2026-12 · الأسبوع 4/u);
+  if (hidden) {
+    const pending = { type: 'note', review: 'pending', trainer_id: null, original_text: text };
+    assert.deepEqual(archive(), pending, 'a hidden sender display name does not identify a trainer');
+    const choice = card.reply_markup.inline_keyboard.flat().find(button => button.text.includes('(a)'));
+    assert.ok(choice, 'the coordinator can choose the trainer on the card');
+    const press = (id, from, chat) => deliver({ callback_query: {
+      id, from, data: choice.callback_data, message: { chat, message_id: 101 },
+    } });
+    await press('wrong-sender', { id: 8 }, chat);
+    await press('group', from, { id: 7, type: 'group' });
+    assert.deepEqual(archive(), pending);
+    await sync();
+    assert.deepEqual([reads, writes], [[], []], 'unassigned scores do not start workbook reads or writes');
+    await press('confirmed', from, chat);
+    assert.match(card.text, /فترة التقييم المحدّدة: 2026-12 · الأسبوع 4/u);
+  }
+  assert.deepEqual(archive(), { type: 'note', review: 'recorded', trainer_id: 'a', original_text: text });
+  assert.equal(db.prepare('SELECT COUNT(*) AS count FROM tasks').get().count, 0);
+  await sync();
+  await sync();
+  assert.deepEqual([reads, writes], [['fixture-december'], ['fixture-december']]);
+  const quality = weeks[3].data[0].rowData[7].values;
+  assert.deepEqual(quality[4], formula);
+  assert.deepEqual(quality[5], manual);
   assert.deepEqual(weeks[3].data[0].rowData[8].values[3].userEnteredValue, { numberValue: 0.85 });
 });
 
