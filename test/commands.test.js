@@ -2523,3 +2523,41 @@ test('the private grouped KPI list shows only saved unsynced bundles and can reo
   assert.match(cards[0].view.text, /حوّل كل تقييم في رسالة منفصلة/u);
   assert.deepEqual(state(), before);
 });
+
+test('/sync points to grouped KPI archives only for the relevant scope without showing their contents', async t => {
+  const combined = 'تقييم جودة الشرح للأسبوع ٤ شهر ٢٠٢٦-١٢: ٨٠٪\nتقييم جودة التلاخيص للأسبوع الأول شهر ٢٠٢٧-٠١: ٩٠٪';
+  const trainers = [{ id: 'a', name: 'أحمد', alias: 'أحمد' }, { id: 'b', name: 'سارة', alias: 'سارة' }];
+  const { options, filename } = fixture(t, db => {
+    db.exec("INSERT INTO trainers(id,name,alias) VALUES ('a','أحمد','أحمد'),('b','سارة','سارة')");
+    const insert = db.prepare(`INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,draft)
+      VALUES (?,?,?,'2026-01-15T11:30:00Z',?,'note',?,?)`);
+    insert.run(10, 'archive:held', combined, 'a', 'pending', null);
+    insert.run(20, 'archive:recorded', combined, 'b', 'recorded', null);
+    insert.run(21, 'archive:editing', combined, 'b', 'pending', '{}');
+    insert.run(22, 'archive:single', combined.split('\n')[0] + '\nملاحظة تجريبية', 'b', 'pending', null);
+  });
+  const snapshot = () => {
+    const db = openDb(filename);
+    try { return db.prepare('SELECT * FROM messages ORDER BY id').all(); }
+    finally { db.close(); }
+  };
+  const before = snapshot(), replies = [];
+  const api = { async send(text) { replies.push(text); },
+    async card() { assert.fail('/sync must not open cards'); },
+    async upload() { assert.fail('/sync must not upload'); } };
+  const request = (text, message_id, sender = 7, type = 'private') => run({ ...options, trainers, api,
+    update: { message: { message_id, text, from: { id: sender }, chat: { id: 7, type } } } });
+  await request('/sync', 91, 99);
+  await request('/sync', 91, 7, 'group');
+  assert.equal(replies.length, 0);
+  await request('/sync', 91);
+  await request('/sync #أحمد', 92);
+  await request('/sync #سارة', 93);
+  await request('/sync ٢٠٢٦-١٢ #أحمد', 94);
+  assert.match(replies[0], /رسائل تقييم مجمّعة لم تُزامَن كرسالة واحدة · \/pending تقييمات مجمعة/u);
+  assert.match(replies[1], /\/pending تقييمات مجمعة id a/u);
+  assert.doesNotMatch(replies[2], /\/pending تقييمات مجمعة/u);
+  assert.doesNotMatch(replies[3], /\/pending تقييمات مجمعة/u);
+  for (const reply of replies) assert.doesNotMatch(reply, /جودة الشرح|جودة التلاخيص|٨٠٪|٩٠٪|ملاحظة تجريبية|\/kpigroup/u);
+  assert.deepEqual(snapshot(), before);
+});

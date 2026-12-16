@@ -8,7 +8,7 @@ const { inconsistentCardCount } = require('./card-delivery-status');
 const { sendCommandReply } = require('./command-reply');
 const { telegramRetryAt, telegramRetryDelayUnreadable } = require('./telegram-delivery');
 const { dueReminderCount, unreadableReminderReceiptCount, unconfirmedReminderCount } = require('./reminders');
-const { summaryDeliveryStatus, deadlineDecisionStatus, pendingCardCounts, unconfirmedCardCommand,
+const { summaryDeliveryStatus, deadlineDecisionStatus, pendingCardCounts, unconfirmedCardCommand, groupedKpiCommand,
   reminderReceiptCommand, unconfirmedReminderCommand, invalidDeadlineCount, invalidDeadlineCommand, damagedDraftCommand } = require('./summary');
 const { lastScheduledCheck, scheduledExecutionStart, scheduledResult } = require('./schedule-status');
 const { readDirectory } = require('./db');
@@ -16,7 +16,7 @@ const { parseTrainerScope, trainersMatchingAlias } = require('./trainers');
 const { awaitingIntake } = require('./archive');
 const { awaitingReview } = require('./replies');
 const { awaitingCorrection } = require('./corrections');
-const { kpiLabels, unlinkedKpiGroups, unlinkedPlanMonths, kpiHoldContext } = require('./trainer-sheet-data');
+const { kpiLabels, unlinkedKpiGroups, unlinkedPlanMonths, kpiHoldContext, groupedKpiIds } = require('./trainer-sheet-data');
 const { kpiHoldKey, parseKpiHold, activeKpiHoldReceipts } = require('./kpi-hold-receipt');
 
 function parseSyncRequest(message) {
@@ -345,11 +345,19 @@ function protectedPlanText(observation, pendingWrite,
   return `؛ ${label} ${when}: ${count} (${cells.join('، ')}${more})${uncertain}`;
 }
 
+function groupedKpiStatusText(db, trainerId) {
+  for (const _id of groupedKpiIds(db, 0, trainerId)) {
+    return `رسائل تقييم مجمّعة لم تُزامَن كرسالة واحدة · ${groupedKpiCommand(undefined, trainerId)}`;
+  }
+  return '';
+}
+
 function buildReport(db, trainers, { month, alias, localId }, asOf, { runtime = 'n8n', oneDriveConfigured = true, chatId }) {
   if (month === null && runtime !== 'Cloudflare') return 'اكتب الشهر بصيغة السنة-الشهر مثل /sync 2026-01، أو اختر مدرّبًا مثل /sync #أحمد. استخدم /sync لعرض الكل.';
   const status = [oneDriveStatusText(db, asOf, oneDriveConfigured), telegramStatusText(db, asOf),
     runtime === 'Cloudflare' ? telegramExcelText(db, chatId) : '',
-    coordinatorQueueText(db), scheduleStatusText(db, asOf, runtime)]
+    coordinatorQueueText(db), !month && month !== null && !alias && !localId ? groupedKpiStatusText(db) : '',
+    scheduleStatusText(db, asOf, runtime)]
     .filter(Boolean).join('\n\n');
   if (runtime === 'Cloudflare') {
     let directoryIssue = '';
@@ -398,6 +406,7 @@ function buildReport(db, trainers, { month, alias, localId }, asOf, { runtime = 
   }
   const currentMonth = formatDeadline(asOf).slice(0, 7);
   const notices = [status,
+    !month && trainer ? groupedKpiStatusText(db, trainer.id) : '',
     missingMonthsText(unlinkedPlanGroups(db, targets, month), currentMonth, 'تكليفات محفوظة بلا ملف خطة للشهر',
       'التكليفات محفوظة محليًا. اربط ملف الشهر لتظهر في الخطة عند المزامنة التالية.', Boolean(trainer)),
     missingMonthsText(unlinkedKpiGroups(db, trainer ? [trainer] : directory.values(), targets, month), currentMonth,

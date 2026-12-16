@@ -7,7 +7,7 @@ const { reminderQueue, unreadableReminderReceiptCountSql, unreadableReminderRece
   unconfirmedReminderCountSql, unconfirmedReminderPageSql } = require('./reminder-query');
 const { awaitingReview, excludedFromReview } = require('./replies');
 const { awaitingIntake } = require('./archive');
-const { groupedKpiCandidate, hasMultipleKpiScores } = require('./trainer-sheet-data');
+const { groupedKpiIds } = require('./trainer-sheet-data');
 const { awaitingCorrection, readCorrectionDraft } = require('./corrections');
 const { telegramRetryAt } = require('./telegram-delivery');
 const { telegramDeliveryUncertain } = require('./provider-errors');
@@ -552,12 +552,9 @@ function groupedKpiCommand(after, trainerId) {
 }
 
 function groupedKpiReport(db, after, trainer) {
-  const query = db.prepare(`SELECT m.id,m.original_text FROM messages m WHERE ${groupedKpiCandidate()}
-    AND m.id>? ${trainer ? 'AND m.trainer_id=?' : ''} ORDER BY m.id`);
   const rows = [];
-  // Stream eligible archives and keep only one page of IDs, never the original text.
-  for (const { id, original_text } of query.iterate(after ?? 0, ...(trainer ? [trainer.id] : []))) {
-    if (hasMultipleKpiScores(original_text)) rows.push(id);
+  for (const id of groupedKpiIds(db, after ?? 0, trainer?.id)) {
+    rows.push(id);
     if (rows.length > 20) break;
   }
   if (!rows.length) return after == null ? 'لا توجد تقييمات مجمّعة لم تُزامَن كرسالة واحدة.'
@@ -712,5 +709,5 @@ async function sendOpenTasks(db, now, message, request, send, clock = () => now.
 }
 
 module.exports = { sendSummary, dailySummaryProgress, summaryDeliveryStatus, deadlineDecisionStatus,
-  parsePendingRequest, sendOpenTasks, pendingReportBackupWarnings, pendingCardCounts, unconfirmedCardCommand, reminderReceiptCommand, unconfirmedReminderCommand,
+  parsePendingRequest, sendOpenTasks, groupedKpiCommand, pendingReportBackupWarnings, pendingCardCounts, unconfirmedCardCommand, reminderReceiptCommand, unconfirmedReminderCommand,
   invalidDeadlineCount, invalidDeadlineCommand, damagedDraftCommand };

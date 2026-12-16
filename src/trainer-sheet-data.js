@@ -187,6 +187,15 @@ function hasMultipleKpiScores(text) {
 const groupedKpiCandidate = (prefix = 'm.') => `${prefix}type='note' AND ${prefix}review='pending'
   AND ${prefix}draft IS NULL AND ${prefix}task_id IS NULL AND instr(${prefix}original_text,char(10))>0`;
 
+function* groupedKpiIds(db, after = 0, trainerId = null) {
+  const query = db.prepare(`SELECT m.id,m.original_text FROM messages m WHERE ${groupedKpiCandidate()}
+    AND m.id>? ${trainerId == null ? '' : 'AND m.trainer_id=?'} ORDER BY m.id`);
+  // Read only pending candidates; callers can stop once they have enough IDs.
+  for (const { id, original_text } of query.iterate(after, ...(trainerId == null ? [] : [trainerId]))) {
+    if (hasMultipleKpiScores(original_text)) yield id;
+  }
+}
+
 function kpiHoldBinding(message, month) {
   return createHash('sha256').update(JSON.stringify([
     message.id, message.message_key, message.trainer_id, message.original_text,
@@ -454,5 +463,5 @@ function sheetRecordsByMonth(db, trainerId, months, now, targetsByMonth = new Ma
   return byMonth;
 }
 
-module.exports = { RecordDateError, RecordLinkError, PlanWeekConflictError, kpiEntry, inspectKpi, explicitKpiMonth, hasMultipleKpiScores, groupedKpiCandidate, kpiLabels, kpiRow, sheetRecordsByMonth,
+module.exports = { RecordDateError, RecordLinkError, PlanWeekConflictError, kpiEntry, inspectKpi, explicitKpiMonth, hasMultipleKpiScores, groupedKpiCandidate, groupedKpiIds, kpiLabels, kpiRow, sheetRecordsByMonth,
   sheetText, sheetWeek, unlinkedPlanMonths, unlinkedKpiGroups, planWeekConflictContext, kpiHoldContext };
