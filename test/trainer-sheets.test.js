@@ -1077,7 +1077,13 @@ test('competing explicit plan weeks hold only the affected workbook without chan
   assert.doesNotMatch(reports[0], /طلب تجريبي خاص|العنوان الخاص|fake-january-week/u);
   assert.deepEqual(reads, [janId, janId, febId], 'status does not contact Sheets');
 
-  for (const text of ['طلب تجريبي خاص للأسبوع ٥.', 'طلب تجريبي خاص (للأسبوع الخامس).']) {
+  for (const text of [
+    'طلب تجريبي خاص للأسبوع ٥.', 'طلب تجريبي خاص (للأسبوع الخامس).',
+    'طلب تجريبي خاص للأسبوع الثالث أو الخامس.', 'طلب تجريبي خاص (للأسبوع ٣ أو ٥).',
+    'طلب تجريبي خاص من الأسبوع الثالث إلى ٥.',
+    'طلب تجريبي خاص للأسبوع ٣ أو الأسبوع الخامس.',
+    'طلب تجريبي خاص من الأسبوع الثالث إلى الأسبوع الخامس.',
+  ]) {
     setText.run(text);
     await assert.rejects(sync(), /Conflicting plan weeks for task #1/u, text);
     assert.deepEqual(books.get(janId), janBefore);
@@ -1103,7 +1109,7 @@ for (const outside of [false, true]) test(
     loadTrainers(seed, [trainer]);
     seed.prepare(`INSERT INTO messages(id,message_key,trainer_id,type,review,task_id,original_text,received_at,revision) VALUES
       (1,'fixture:1','a','request','recorded',1,?,'2026-01-15T08:00:00Z',8)`)
-      .run(outside ? 'طلب خاص للأسبوع الخامس.' : 'طلب خاص من الأسبوع ٢ إلى الأسبوع ٣.');
+      .run(outside ? 'طلب خاص للأسبوع الثالث أو الخامس.' : 'طلب خاص من الأسبوع ٢ إلى الأسبوع ٣.');
     seed.exec(`INSERT INTO tasks(id,trainer_id,title,due_at,last_reminder_for) VALUES
       (1,'a','عنوان خاص','2026-01-15T15:00:00Z','2026-01-15T15:00:00Z');`);
   } finally { seed.close(); }
@@ -1248,6 +1254,8 @@ test('short plan week alternatives are not confused with quantities or clock tim
     'للأسبوع ٢ بناء على مواد من الأسبوع ١ إلى الأسبوع ٣.',
     'للأسبوع ٢ (بالرجوع للأسبوع ٣).', 'للأسبوع ٢ بالرجوع إلى ملفات الأسبوع الخامس.', 'للأسبوع ٢، بالرجوع إلى «ملفات الأسبوع ٣».',
     'من الأسبوع ٢ إلى الأسبوع الثاني.', 'من الأسبوع ٢ إلى ٢',
+    'للأسبوع ٢ أو ٥ صفحات', 'للأسبوع ٢ أو ٥.٢ صفحات', 'للأسبوع ٢ أو ٥:٠٠',
+    'من الأسبوع ٢ إلى ٥ صفحات', 'من الأسبوع ٢ إلى ٥.٢ صفحات', 'من الأسبوع ٢ إلى ٥:٠٠',
     'من الأسبوع ٢ إلى ٣ صفحات', 'من الأسبوع ٢ إلى ٣:٠٠']) {
     const result = plan(text);
     assert.equal(result.error, undefined, text);
