@@ -18,6 +18,7 @@ const { dailySummaryProgress, pendingCardCounts, unconfirmedCardCommand, unconfi
 const { validExportGeneration, readArchiveSnapshotReceipt, pendingExportRetryDelay } = require('../src/export-receipts');
 const { sheetSyncBackupWarnings } = require('../src/trainer-sheets');
 const { unreadablePlanWeekDecisionCount } = require('../src/plan-week-receipt');
+const { unreadableKpiHoldCount } = require('../src/kpi-hold-receipt');
 
 class BackupCheckError extends Error {}
 
@@ -359,6 +360,11 @@ function checkBackup(args) {
       }
       if (pendingWrites || unreadableProgress || unreadableStatuses || unreadablePlanObservations || unreadableScoreObservations) {
         console.warn('After restoring, let scheduled sync recheck linked workbooks and review /sync before relying on their status.');
+      }
+      const unreadableKpiHolds = unreadableKpiHoldCount(db);
+      if (unreadableKpiHolds) {
+        console.warn(`Unreadable saved Google Sheets KPI holds: ${unreadableKpiHolds}.`);
+        console.warn('Malformed holds are not applied. Review /sync after restoring.');
       }
       if (unreadableGlobalRetry) console.warn('The saved global Google Sheets retry delay could not be read.');
       if (unreadableFileRetries) console.warn(`Saved Google Sheets workbook retry delays that could not be read: ${unreadableFileRetries}.`);

@@ -6,6 +6,7 @@ const { sqlInstant, sqlDeadline } = require('./sql-timestamps');
 const { confirmedLink } = require('./replies');
 const { validCalendarMonth, calendarMidnight } = require('./dates');
 const { planWeekDecisionKey, inspectPlanWeekDecision } = require('./plan-week-receipt');
+const { kpiHoldKey, parseKpiHold } = require('./kpi-hold-receipt');
 
 function messageInstant(alias = '') {
   const prefix = alias ? `${alias}.` : '';
@@ -142,6 +143,25 @@ function readKpi(text, eligibilityOnly = false, targetMonths = null, includeImpl
 const inspectKpi = text => readKpi(text);
 const kpiEntry = text => inspectKpi(text)?.entry ?? null;
 const explicitKpiMonth = text => readKpi(text, true)?.entry?.month;
+
+function kpiHoldBinding(message, month) {
+  return createHash('sha256').update(JSON.stringify([
+    message.id, message.message_key, message.trainer_id, message.original_text,
+    message.original_at, message.received_at, month,
+  ])).digest('hex');
+}
+
+function kpiHoldContext(db, id) {
+  if (!Number.isSafeInteger(id) || id <= 0) return null;
+  const message = db.prepare(`SELECT id,message_key,trainer_id,original_text,original_at,received_at,revision,
+    ${messageInstant()} AS sent_instant
+    FROM messages WHERE id=? AND type='note' AND review='recorded' AND trainer_id IS NOT NULL AND draft IS NULL`).get(id);
+  if (!message || message.sent_instant != null) return null;
+  const month = explicitKpiMonth(message.original_text);
+  if (!month) return null;
+  return { month, trainerId: message.trainer_id, revision: message.revision, binding: kpiHoldBinding(message, month) };
+}
+
 
 function kpiRow(label) {
   const text = sheetText(label);
@@ -351,10 +371,12 @@ function sheetRecordsByMonth(db, trainerId, months, now, targetsByMonth = new Ma
     records.plans.push({ id: task.id, week, criterion,
       values: [type, task.title, due, taskStatus(task, now, details?.completed_instant), notes] });
   }
-  const messages = db.prepare(`SELECT id, original_text, COALESCE(original_at,received_at) AS sent_at,
+  const messages = db.prepare(`SELECT id, message_key, trainer_id, original_text, original_at, received_at, draft,
+    COALESCE(original_at,received_at) AS sent_at,
     ${messageInstant()} AS sent_instant
     FROM messages WHERE type='note' AND review='recorded' AND trainer_id=? ORDER BY sent_at,id`).iterate(trainerId);
   const evaluations = [];
+  let readHold;
   for (const message of messages) {
     const entry = readKpi(message.original_text, false, byMonth)?.entry;
     if (!entry) continue;
@@ -363,6 +385,11 @@ function sheetRecordsByMonth(db, trainerId, months, now, targetsByMonth = new Ma
       // but an unreadable timestamp cannot affect the other workbooks.
       if (!entry.month) throw new RecordDateError(null, message.id);
       const records = byMonth.get(entry.month);
+      if (records && message.draft == null) {
+        readHold ??= db.prepare('SELECT value FROM settings WHERE key=?');
+        const hold = parseKpiHold(readHold.get(kpiHoldKey(message.id))?.value);
+        if (hold?.held && hold.binding === kpiHoldBinding(message, entry.month)) continue;
+      }
       if (records) records.error ??= new RecordDateError(null, message.id);
       continue;
     }
@@ -378,4 +405,4 @@ function sheetRecordsByMonth(db, trainerId, months, now, targetsByMonth = new Ma
 }
 
 module.exports = { RecordDateError, RecordLinkError, PlanWeekConflictError, kpiEntry, inspectKpi, explicitKpiMonth, kpiLabels, kpiRow, sheetRecordsByMonth,
-  sheetText, sheetWeek, unlinkedPlanMonths, unlinkedKpiGroups, planWeekConflictContext };
+  sheetText, sheetWeek, unlinkedPlanMonths, unlinkedKpiGroups, planWeekConflictContext, kpiHoldContext };

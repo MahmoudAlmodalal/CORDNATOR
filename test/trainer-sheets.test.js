@@ -14,7 +14,8 @@ const { run } = require('../src/runtime');
 const { dueReminderCount } = require('../src/reminders');
 const { ProviderRequestError } = require('../src/provider-errors');
 const { sheetTargets, syncTrainerSheets, sheetSyncStatus } = require('../src/trainer-sheets');
-const { explicitKpiMonth, kpiEntry, sheetRecordsByMonth, unlinkedPlanMonths } = require('../src/trainer-sheet-data');
+const { explicitKpiMonth, kpiEntry, sheetRecordsByMonth, unlinkedPlanMonths, kpiHoldContext } = require('../src/trainer-sheet-data');
+const { kpiHoldKey } = require('../src/kpi-hold-receipt');
 const { parseSyncRequest, sendSyncReport } = require('../src/sync-report');
 const { googleSheetsApi, oneDriveUpload, telegramApi } = require('../nodes/TrainerTracking.node');
 
@@ -1534,12 +1535,45 @@ test('an unreadable KPI timestamp blocks only its explicitly named workbook', as
   assert.match(replies.at(-1), /في ملاحظة تقييم #41/u);
   assert.doesNotMatch(replies.at(-1), /#42|٨٢٪|synthetic-corrected-copy/u);
 
+  const context = kpiHoldContext(db, 41);
+  assert.deepEqual({ month: context.month, trainer: context.trainerId }, { month: '2026-12', trainer: 'a' });
+  assert.equal(kpiHoldContext(db, 42), null, 'a usable evaluation is not eligible for a hold');
+  const receipt = { binding: context.binding, held: true, version: '1'.repeat(16) };
+  const saveHold = candidate => db.prepare('INSERT OR REPLACE INTO settings(key,value) VALUES (?,?)')
+    .run(kpiHoldKey(41), JSON.stringify(candidate));
+  for (const bad of [
+    { ...receipt, binding: 'a'.repeat(64) },
+    { ...receipt, version: 'private invalid receipt' },
+    { ...receipt, held: 'true' },
+  ]) {
+    saveHold(bad);
+    await assert.rejects(sync(), /Invalid date in recorded KPI note/u);
+    assert.deepEqual(writes, ['fake-january']);
+  }
+  const { backup, backupBytes, validation } = restoreVerifiedSheetsCopy(t, db);
+  assert.match(validation.stderr, /Unreadable saved Google Sheets KPI holds: 1\./u);
+  assert.doesNotMatch(validation.stderr, /sheets_kpi_hold|private invalid receipt|synthetic-source/u);
+
+  saveHold(receipt);
+  await sync();
+  assert.deepEqual(writes, ['fake-january', 'fake-december']);
+  assert.deepEqual(score(december, 4).userEnteredValue, { numberValue: 0.82 });
+  assert.deepEqual(db.prepare('SELECT original_text,original_at,received_at FROM messages WHERE id=41').get(), original);
+  saveHold({ ...receipt, held: false, version: '2'.repeat(16) });
+  await assert.rejects(sync(), /Invalid date in recorded KPI note/u, 'undo resumes the original guard without erasing the score');
+  assert.deepEqual(writes, ['fake-january', 'fake-december']);
+  assert.deepEqual(readFileSync(backup), backupBytes);
+
   // Simulate a verified repair of the fixture record, not a bot command.
+  saveHold(receipt); // Even a previously valid hold cannot suppress a now readable evaluation.
   db.prepare("UPDATE messages SET received_at='2027-01-01T10:12:00Z' WHERE id=41").run();
   await sync();
   assert.deepEqual(writes, ['fake-january', 'fake-december']);
   assert.deepEqual(score(december, 4).userEnteredValue, { numberValue: 0.82 });
   assert.equal(sheetSyncStatus(db, 'fake-december', now.getTime()).issue, undefined);
+  assert.equal(kpiHoldContext(db, 41), null);
+  assert.ok(sheetRecordsByMonth(db, 'a', ['2026-12'], now).get('2026-12').evaluations
+    .some(entry => entry.score === 0.8), 'the original note is usable again even with the old hold receipt');
 });
 
 test('a different explicit KPI score reports the protected cell while ordinary writes continue', async t => {
