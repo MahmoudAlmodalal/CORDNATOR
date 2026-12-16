@@ -1,5 +1,5 @@
 'use strict';
-const { trainerChoices, trainerLabel, formerTrainerReplySelection } = require('./trainers');
+const { trainerChoices, trainerIdentity, formerTrainerReplySelection } = require('./trainers');
 const { candidates, requestAfterReply, confirmedLink, replyOutcome, reportsDeliveryAccessFailure } = require('./replies');
 const { duePrompt, formatDeadline, formatSavedDeadline, readDueDraft } = require('./dates');
 const { inspectKpi } = require('./trainer-sheet-data');
@@ -47,8 +47,10 @@ function renderCard(db, m, view = {}) {
   const deadline = instantMillis(task?.due_instant);
   const pages = m.original_text.match(/[\s\S]{1,1500}/gu) || [''];
   const textPage = Math.min(Math.max(view.textPage || 0, 0), pages.length - 1);
+  const person = trainerIdentity(db, trainer);
+  const trainerBadge = type === 'reply' && person?.active === 0 ? ' · سابق' : '';
   const lines = [`رسالة #${m.id} · ${types[type]}`, pages[textPage],
-    'المدرب: ' + displayName(trainerLabel(db, trainer), 160)];
+    'المدرب: ' + displayName(person?.name ?? 'غير محدد', 160 - trainerBadge.length) + trainerBadge];
   const rows = [];
   const button = (label, action, value = '') => ({
     text: label, callback_data: [m.id, m.revision, action, value].join(':'),

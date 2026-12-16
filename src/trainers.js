@@ -58,8 +58,13 @@ function trainerChoices(db, alias, {
   return trainersMatchingAlias(rows, alias);
 }
 
-function trainerLabel(db, id) {
-  return db.prepare('SELECT name FROM trainers WHERE id = ?').get(id ?? null)?.name ?? 'غير محدد';
+function trainerIdentity(db, id) {
+  return id == null ? null : db.prepare('SELECT name, active FROM trainers WHERE id=?').get(id);
 }
 
-module.exports = { identify, trainerChoices, formerTrainerReplySelection, canSelectTrainer, trainerLabel, parseTrainerScope, trainersMatchingAlias };
+function trainerLabel(db, id) {
+  return trainerIdentity(db, id)?.name ?? 'غير محدد';
+}
+
+module.exports = { identify, trainerChoices, formerTrainerReplySelection, canSelectTrainer, trainerIdentity, trainerLabel,
+  parseTrainerScope, trainersMatchingAlias };

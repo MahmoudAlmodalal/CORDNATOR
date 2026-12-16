@@ -291,6 +291,7 @@ test('a coordinator can select a retired trainer for an existing reply but not a
   await press(1001, 'أحمد');
   assert.deepEqual(row(), { type: 'reply', trainer_id: 'a', candidate_id: 1, task_id: null, review: 'pending' });
   assert.equal(db.prepare('SELECT status FROM tasks WHERE id=1').get().status, 'waiting');
+  assert.match(cards.get(1001).text, /^المدرب: أحمد · سابق$/mu);
   const type = cards.get(1001).reply_markup.inline_keyboard.flat().find(b => b.text.includes('تعديل النوع'));
   assert.ok(type);
   await press(1001, 'تعديل النوع');
@@ -301,6 +302,7 @@ test('a coordinator can select a retired trainer for an existing reply but not a
   assert.equal(db.prepare('SELECT count(*) AS n FROM tasks').get().n, 1);
   await press(1001, 'تأكيد الربط');
   assert.equal(row().task_id, 1);
+  assert.match(cards.get(1001).text, /^المدرب: أحمد · سابق$/mu);
   assert.equal(db.prepare('SELECT status FROM tasks WHERE id=1').get().status, 'done');
   await forward(3, 'ارفع تقرير جديد', 42);
   assert.doesNotMatch(cards.get(1002).reply_markup.inline_keyboard.flat().map(b => b.text).join(' '), /أحمد/u);
@@ -332,12 +334,13 @@ test('a former trainer tag can select an open task but an old choice cannot act 
 });
 
 test('a reused Telegram ID identifies only its current trainer and cannot link to the former task by itself', async t => {
-  const { db, forward } = fixture(t);
+  const { db, forward, cards } = fixture(t);
   await forward(1, 'ارفع تقرير الحضور يوم ٢٠٢٦-١٢-١٥ الساعة ١٦', 42);
   loadTrainers(db, [{ id: 'b', name: 'سامي', telegram_id: 42 }]);
   await forward(2, 'رفعت تقرير الحضور', 42);
   const reply = db.prepare('SELECT trainer_id,candidate_id,task_id,review FROM messages WHERE id=2').get();
   assert.deepEqual({ ...reply }, { trainer_id: 'b', candidate_id: null, task_id: null, review: 'pending' });
+  assert.match(cards.get(1001).text, /^المدرب: سامي$/mu);
   assert.equal(db.prepare('SELECT status FROM tasks WHERE id=1').get().status, 'waiting');
 });
 
