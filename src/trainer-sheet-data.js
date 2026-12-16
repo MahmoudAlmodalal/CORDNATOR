@@ -32,7 +32,7 @@ const weekReference = String.raw`(?:^|\s)` + weekPhrase;
 const weekPattern = new RegExp(weekReference + String.raw`(?=$|[\s،:])`, 'u');
 const monthWord = /(?:^|[\s،,])شهر(?=$|[\s،,:])/u;
 // NFKC folds a nonbreaking hyphen to U+2010. Also accept the en dash copied from reports.
-const exactKpiPeriod = /^(.+?)\s+(?:ل?لاسبوع|الاسبوع)\s+(الاول|الثاني|الثالث|الرابع|[1-4])(?:\s*[,،]\s*|\s+)شهر\s+(\d{4})[-\u2010\u2013](\d{2})$/u;
+const exactKpiPeriod = /^(.+?)\s+(?:ل?لاسبوع|الاسبوع)\s+(الاول|الثاني|الثالث|الرابع|[1-4])(?:\s*[,،]\s*|\s+)شهر(?:\s*:\s*|\s+)(\d{4})[-\u2010\u2013](\d{2})$/u;
 const weekNumber = value => Number(value) || weekWords.indexOf(value) + 1;
 
 function sheetWeek(text) {
@@ -113,8 +113,19 @@ function readKpi(text, eligibilityOnly = false, targetMonths = null, includeImpl
   const title = sheetText(firstLine);
   const score = title.match(trailingPercentScore) ?? title.match(leadingPercentScore);
   // Normalize the label and criterion, but keep the original comment body.
-  const parts = firstLine.match(/^([^:：]+)[:：](.*)$/u);
-  const comment = parts && sheetText(parts[1]).match(/^(خطة|ملاحظة)\s+(.+)$/u);
+  const commentLabel = /^(خطة|ملاحظة)\s+(.+)$/u;
+  let parts = firstLine.match(/^([^:：]+)[:：](.*)$/u);
+  let comment = parts && sheetText(parts[1]).match(commentLabel);
+  // The first colon may belong to “شهر:”. Advance only past a complete
+  // explicit period, so colons in ordinary note text are never stripped.
+  if (comment && /(?:^|[\s،,])شهر$/u.test(comment[2])) {
+    const longer = firstLine.match(/^([^:：]+[:：][^:：]+)[:：](.*)$/u);
+    const labeled = longer && sheetText(longer[1]).match(commentLabel);
+    if (labeled && exactKpiPeriod.test(labeled[2])) {
+      parts = longer;
+      comment = labeled;
+    }
+  }
   const reference = score?.[1] ?? comment?.[2];
   if (!reference) return null;
   const normalized = sheetText(reference);

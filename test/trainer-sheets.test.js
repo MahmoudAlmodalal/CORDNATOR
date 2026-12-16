@@ -85,6 +85,29 @@ test('a copied dash in a named KPI month preserves canonical routing', () => {
   }
 });
 
+test('a colon after the month label does not change KPI routing or split note text', () => {
+  const note = 'سبب:  تأخّر  الشرح\r\nمثال: ١٢';
+  for (const period of ['للأسبوع ٤، شهر: ٢٠٢٦-١٢', 'للأسبوع الرابع شهر：٢٠٢٦–١٢']) {
+    const quality = 'جودة الشرح ' + period;
+    assert.deepEqual(kpiEntry(`تقييم ${quality}: ٪٧٥`),
+      { criterion: 2, week: 4, month: '2026-12', score: 0.75 });
+    assert.deepEqual(kpiEntry(`ملاحظة ${quality}: ${note}`),
+      { criterion: 2, week: 4, month: '2026-12', notes: note.replace('\r\n', '\n') });
+    assert.deepEqual(kpiEntry(`خطة ${quality}：مراجعة:  أضف مثالًا`),
+      { criterion: 2, week: 4, month: '2026-12', plan: 'مراجعة:  أضف مثالًا' });
+    assert.equal(explicitKpiMonth(`ملاحظة ${quality}:   `), undefined);
+  }
+  for (const month of ['شهر: ٢٠٢٦-١٣', 'شهر: ٢٠٢٦-١٢ شهر: ٢٠٢٧-٠١', 'شهر:: ٢٠٢٦-١٢', 'شهر: ٢٠٢٦-١٢-٣١']) {
+    for (const prefix of ['تقييم', 'ملاحظة']) {
+      const text = `${prefix} جودة الشرح للأسبوع ٤ ${month}: ٨٠٪`;
+      assert.equal(kpiEntry(text), null, text);
+      assert.equal(explicitKpiMonth(text), undefined, text);
+    }
+  }
+  assert.deepEqual(kpiEntry('ملاحظة جودة الشرح للأسبوع ٤: المقارنة مع شهر: ٢٠٢٦-١٢'),
+    { criterion: 2, week: 4, notes: 'المقارنة مع شهر: ٢٠٢٦-١٢' });
+});
+
 const criteria = [
   'الالتزام بالخطة ومواعيد تسليم المحاضرات', 'التعديل على ملاحظات الفيديو', 'جودة الشرح',
   'جودة التلاخيص', 'خطة الأسبوع من خطة النشر', 'متابعة الأفكار الإبداعية',
@@ -846,12 +869,12 @@ test('a KPI report written in January can name December without touching the Jan
   const insert = db.prepare(`INSERT INTO messages(message_key,original_text,original_at,received_at,trainer_id,type,review)
     VALUES(?,?,?,?,'a','note','recorded')`);
   const archive = (text, authored = received) => insert.run(`kpi:${++counter}`, text, authored, received);
-  const text = 'تقييم جودة الشرح للأسبوع ٤، شهر ٢٠٢٦–١٢: ٨٠٫٥٪.';
+  const text = 'تقييم جودة الشرح للأسبوع ٤، شهر: ٢٠٢٦–١٢: ٨٠٫٥٪.';
   assert.equal(classify(text), 'note');
   assert.equal(explicitKpiMonth(text), '2026-12');
   archive(text);
   archive('تقييم جودة التلاخيص للأسبوع 4,شهر 2026‑12: 60٪۔\nتفصيل تجريبي للتقييم');
-  const plan = 'خُطّة جودة التلاخيص للأسبوع ٣، شهر ٢٠٢٦-١٢： أضِف  مثالًا إلى الملخّص';
+  const plan = 'خُطّة جودة التلاخيص للأسبوع ٣، شهر：٢٠٢٦-١٢： أضِف  مثالًا إلى الملخّص';
   assert.equal(classify(plan), 'note');
   archive(plan);
   for (const bad of [
