@@ -1,6 +1,6 @@
 'use strict';
 const { archive, authorized, awaitingIntake, usableMessageId } = require('./archive');
-const { trainerChoices, identify } = require('./trainers');
+const { trainerChoices, identify, formerTrainerReplySelection, canSelectTrainer } = require('./trainers');
 const { classify, ensureTask } = require('./assignments');
 const { parseDue, clarifyDue, startDue, enterDueDate, enterDueTime, changeDueDay, readDueDraft } = require('./dates');
 const { renderCard } = require('./cards');
@@ -109,9 +109,13 @@ function act(db, m, action, value, now) {
   if (['trainers', 'tasks', 'types'].includes(action)) return { menu: action, page: Number(value) || 0 };
   switch (action) {
     case 'person':
-      if (db.prepare('SELECT 1 FROM trainers WHERE id=? AND active=1').get(value)) change(db, m, 'trainer_id', value);
+      if (canSelectTrainer(db, m, value)) change(db, m, 'trainer_id', value);
       break;
     case 'type':
+      if (value === 'request' && m.type !== 'request' && m.trainer_id != null
+          && !canSelectTrainer(db, m, m.trainer_id)) {
+        return { notice: 'لا يمكن إنشاء تكليف جديد لمدرّب سابق. اختر مدرّبًا نشطًا أولًا.' };
+      }
       if (['request', 'reply', 'note'].includes(value)) change(db, m, 'type', value);
       break;
     case 'target':
@@ -302,7 +306,7 @@ function route(db, update, config, now) {
       saveDueEdit(db, m.id, task.due_instant, due);
       return queueCard(db, m.id);
     }
-    const matches = trainerChoices(db, message.text);
+    const matches = trainerChoices(db, message.text, { includeInactiveWithOpenTasks: formerTrainerReplySelection(m) });
     if (matches.length !== 1) return queueCard(db, m.id, { menu: 'trainers', alias: message.text });
     change(db, m, 'trainer_id', matches[0].id);
     return queueCard(db, m.id);

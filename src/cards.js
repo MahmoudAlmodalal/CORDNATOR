@@ -1,5 +1,5 @@
 'use strict';
-const { trainerChoices, trainerLabel } = require('./trainers');
+const { trainerChoices, trainerLabel, formerTrainerReplySelection } = require('./trainers');
 const { candidates, requestAfterReply, confirmedLink, replyOutcome, reportsDeliveryAccessFailure } = require('./replies');
 const { duePrompt, formatDeadline, formatSavedDeadline, readDueDraft } = require('./dates');
 const { inspectKpi } = require('./trainer-sheet-data');
@@ -121,10 +121,12 @@ function renderCard(db, m, view = {}) {
   const menu = view.menu || (!trainer ? 'trainers' : type === 'unknown' ? 'types' : '');
   if (menu === 'trainers' || menu === 'tasks') {
     const people = menu === 'trainers';
-    const choices = people ? trainerChoices(db, view.alias) : candidates(db, trainer).filter(t => t.id !== m.id);
+    const choices = people ? trainerChoices(db, view.alias, { includeInactiveWithOpenTasks: formerTrainerReplySelection(m) })
+      : candidates(db, trainer).filter(t => t.id !== m.id);
     const page = Math.max(0, Math.min(view.page || 0, Math.ceil(choices.length / 8) - 1));
     for (const item of choices.slice(page * 8, page * 8 + 8)) {
-      rows.push([button(people ? `${displayName(item.name, 45)} (${item.id})` : taskOptionLabel(item),
+      const former = people && item.active === 0;
+      rows.push([button(people ? `${displayName(item.name, former ? 24 : 45)} (${item.id})${former ? ' · سابق' : ''}` : taskOptionLabel(item),
         people ? 'person' : 'target', item.id)]);
     }
     if (!choices.length) lines.push(people ? 'لم يُعثر على مدرب مطابق.' : 'لا توجد تكليفات لهذا المدرب.');

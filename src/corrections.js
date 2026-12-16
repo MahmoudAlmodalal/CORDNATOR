@@ -55,7 +55,8 @@ function stageCorrection(db, messageId, changes) {
 }
 
 function correctionTrainerUnavailable(db, message, draft) {
-  return draft.trainer_id !== message.trainer_id && draft.trainer_id != null &&
+  const createsRequest = draft.type === 'request' && message.type !== 'request';
+  return (draft.trainer_id !== message.trainer_id || createsRequest) && draft.trainer_id != null &&
     !db.prepare('SELECT 1 FROM trainers WHERE id=? AND active=1').get(draft.trainer_id);
 }
 

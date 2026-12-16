@@ -279,6 +279,34 @@ for (const [kind, damaged] of [
   assert.deepEqual(savedReply(), originalReply);
 });
 
+test('a coordinator can select a retired trainer for an existing reply but not a new task', async t => {
+  const { db, forward, press, cards, update, chat } = fixture(t);
+  await forward(1, 'ارفع تقرير الحضور يوم ٢٠٢٦-١٢-١٥ الساعة ١٦', 42);
+  loadTrainers(db, [{ id: 'b', name: 'سامي', telegram_id: 43 }]);
+  assert.equal(db.prepare("SELECT active FROM trainers WHERE id='a'").get().active, 0);
+  await forward(2, 'رفعت تقرير الحضور', 42);
+  const row = () => ({ ...db.prepare('SELECT type,trainer_id,candidate_id,task_id,review FROM messages WHERE id=2').get() });
+  assert.deepEqual(row(), { type: 'reply', trainer_id: null, candidate_id: null, task_id: null, review: 'pending' });
+  assert.match(cards.get(1001).reply_markup.inline_keyboard.flat().map(b => b.text).join(' '), /أحمد.*سابق/u);
+  await press(1001, 'أحمد');
+  assert.deepEqual(row(), { type: 'reply', trainer_id: 'a', candidate_id: 1, task_id: null, review: 'pending' });
+  assert.equal(db.prepare('SELECT status FROM tasks WHERE id=1').get().status, 'waiting');
+  const type = cards.get(1001).reply_markup.inline_keyboard.flat().find(b => b.text.includes('تعديل النوع'));
+  assert.ok(type);
+  await press(1001, 'تعديل النوع');
+  const request = cards.get(1001).reply_markup.inline_keyboard.flat().find(b => b.callback_data.endsWith(':type:request'));
+  if (request) await update({ callback_query: { id: 'retired-request', from: { id: 11 }, data: request.callback_data,
+    message: { message_id: 1001, chat } } });
+  assert.equal(row().type, 'reply');
+  assert.equal(db.prepare('SELECT count(*) AS n FROM tasks').get().n, 1);
+  await press(1001, 'تأكيد الربط');
+  assert.equal(row().task_id, 1);
+  assert.equal(db.prepare('SELECT status FROM tasks WHERE id=1').get().status, 'done');
+  await forward(3, 'ارفع تقرير جديد', 42);
+  assert.doesNotMatch(cards.get(1002).reply_markup.inline_keyboard.flat().map(b => b.text).join(' '), /أحمد/u);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM tasks').get().n, 1);
+});
+
 test('a correction targeting a retired trainer stays saved until a new trainer is confirmed', async t => {
   const { db, cards, forward, press, update, chat, api } = fixture(t);
   await forward(1, 'يرجى إرسال تقرير الحضور بكرا الساعة ١٧:٠٠', 42);

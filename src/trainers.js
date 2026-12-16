@@ -27,12 +27,24 @@ function trainersMatchingAlias(rows, alias) {
   return rows.filter(row => key === aliasKey(row.alias) || key === aliasKey(row.name));
 }
 
+// Keep former trainers selectable only for an attributable, unlinked reply.
+function formerTrainerReplySelection(message) {
+  return message.type === 'reply' && message.review === 'pending' && message.trainer_id == null
+    && message.task_id == null && message.candidate_id == null && message.draft == null;
+}
+
+const openHistory = `EXISTS (SELECT 1 FROM tasks
+  WHERE trainer_id=trainers.id AND status IN ('waiting','following'))`;
+
+function canSelectTrainer(db, message, id) {
+  return Boolean(db.prepare(`SELECT 1 FROM trainers WHERE id=?
+    AND (active=1 OR (? AND ${openHistory}))`).get(id, Number(formerTrainerReplySelection(message))));
+}
+
 function trainerChoices(db, alias, {
   includeInactiveWithOpenTasks = false, includeInactiveWithReplyState = null, includeInactiveWithCorrection = false,
 } = {}) {
-  const openHistory = includeInactiveWithOpenTasks ? `OR EXISTS (
-    SELECT 1 FROM tasks WHERE trainer_id= trainers.id AND status IN ('waiting','following')
-  )` : '';
+  const openScope = includeInactiveWithOpenTasks ? `OR ${openHistory}` : '';
   const replyFilter = includeInactiveWithReplyState === 'review' ? awaitingReview()
     : includeInactiveWithReplyState === 'excluded' ? excludedFromReview() : null;
   const replyHistory = replyFilter ? `OR EXISTS (
@@ -42,7 +54,7 @@ function trainerChoices(db, alias, {
     SELECT 1 FROM messages m WHERE m.trainer_id=trainers.id AND ${awaitingCorrection()}
   )` : '';
   const rows = db.prepare(`SELECT id, name, alias, telegram_id, active FROM trainers
-    WHERE active=1 ${openHistory} ${replyHistory} ${correctionHistory} ORDER BY name, id`).all();
+    WHERE active=1 ${openScope} ${replyHistory} ${correctionHistory} ORDER BY name, id`).all();
   return trainersMatchingAlias(rows, alias);
 }
 
@@ -50,4 +62,4 @@ function trainerLabel(db, id) {
   return db.prepare('SELECT name FROM trainers WHERE id = ?').get(id ?? null)?.name ?? 'غير محدد';
 }
 
-module.exports = { identify, trainerChoices, trainerLabel, parseTrainerScope, trainersMatchingAlias };
+module.exports = { identify, trainerChoices, formerTrainerReplySelection, canSelectTrainer, trainerLabel, parseTrainerScope, trainersMatchingAlias };
