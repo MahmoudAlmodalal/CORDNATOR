@@ -281,6 +281,31 @@ function coordinatorQueueText(db) {
 const trainerName = name => name.replace(/\s+/gu, ' ').trim().slice(0, 160).replace(/[\uD800-\uDBFF]$/u, '');
 const monthIndex = month => Number(month.slice(0, 4)) * 12 + Number(month.slice(5, 7));
 
+function scopedPlanConflictText(db, target, issue) {
+  const history = 'آخر فحص أوقف تحديث الملف بسبب تعارض في أسبوع الخطة';
+  const pending = 'لم يتأكّد تحديث الملف في فحص جديد';
+  const current = planPlacementPreview(db, [target], issue.taskId);
+  if (!current) return `${history}؛ لا يوجد الآن رابط طلب مطابق للتكليف. ${pending}`;
+  if (current.trainerId !== target.trainer.id || ('mapped' in current && !current.mapped)) {
+    return `${history}؛ التكليف لم يعد ضمن نطاق الملف. ${pending}`;
+  }
+  if (!('mapped' in current)) {
+    return `${history}؛ تاريخ التكليف الحالي غير صالح لتحديد شهر الخطة. ${pending}`;
+  }
+  if (current.week !== null) {
+    const currentWeek = current.source === 'saved' ? `اختيار الأسبوع ${current.week} محفوظ محليًا`
+      : current.source === 'explicit' ? `الأسبوع الحالي محدّد محليًا من الطلب: ${current.week}`
+        : `الأسبوع الحالي محسوب محليًا من التاريخ: ${current.week}`;
+    return `${history}؛ ${currentWeek}. ${pending}`;
+  }
+  const why = current.problem === 'unreadable' ? 'اختيار الأسبوع المحفوظ غير قابل للقراءة'
+    : current.problem === 'stale' ? 'اختيار الأسبوع المحفوظ لا يطابق الربط الحالي'
+      : current.problem === 'unsupported' ? 'الأسبوع خارج نطاق القالب' : 'أسابيع الطلب متعارضة';
+  const action = current.hasDraft ? '؛ راجع مسودّة التصحيح قبل اختيار الأسبوع'
+    : `؛ للاختيار استخدم /planweek ${issue.taskId} مع رقم الأسبوع`;
+  return `${history}؛ ${why} للتكليف #${issue.taskId}؛ معاينة الخطة: /planpreview ${issue.taskId}${action}`;
+}
+
 function missingMonthsText(groups, currentMonth, heading, action, scopedTrainer = false, rowAction) {
   const top = [];
   let omitted = 0;
@@ -518,16 +543,9 @@ function buildReport(db, trainers, { month, alias, localId }, asOf, { runtime = 
         holdHint = `؛ البطاقة: /kpicard ${noteId}؛ ${warning ? warning + '؛ ' : ''}${hold}`;
       }
     }
-    let planHint = '';
-    if (month && trainer && state.issue?.code === 'plan_week_conflict') {
-      // A previously blocked workbook can point at a task that was moved,
-      // resolved, or unlinked since the last check. Don't advertise it then.
-      const info = planPlacementPreview(db, [target], state.issue.taskId);
-      if (info && 'mapped' in info && info.mapped && info.week === null) {
-        planHint = `؛ معاينة الخطة: /planpreview ${state.issue.taskId}`;
-      }
-    }
-    const issue = state.issue ? `${describeIssue(state.issue)}${holdHint}${planHint}. ` : '';
+    const issue = !state.issue ? '' : month && trainer && state.issue.code === 'plan_week_conflict'
+      ? `${scopedPlanConflictText(db, target, state.issue)}. `
+      : `${describeIssue(state.issue)}${holdHint}. `;
     let pending = '';
     if (state.pendingWrite && state.issue?.code !== 'write_unconfirmed') {
       pending = state.issue?.code === 'mapping_changed'
