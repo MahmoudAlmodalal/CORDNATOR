@@ -187,10 +187,8 @@ function owner(cell) {
   const note = cell?.note ?? '';
   const [prefix, key, checksum] = note.split('|');
   if (prefix !== notePrefix || !/^(?:plan|kpi):\d+$/u.test(key)) return null;
-  // A separate line appended to a valid plan marker belongs to the supervisor, not the bot.
-  const annotation = key.startsWith('plan:')
-    ? /^([a-f0-9]{64})(\r?\n)([\s\S]*)$/u.exec(note.slice(prefix.length + key.length + 2))
-    : null;
+  // Separate lines appended to a valid automation marker belong to the supervisor.
+  const annotation = /^([a-f0-9]{64})(\r?\n)([\s\S]*)$/u.exec(note.slice(prefix.length + key.length + 2));
   return annotation
     ? { key, checksum: annotation[1], separator: annotation[2], annotation: annotation[3] }
     : { key, checksum };

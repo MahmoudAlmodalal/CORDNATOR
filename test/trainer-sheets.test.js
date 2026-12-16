@@ -686,6 +686,50 @@ test('the Arabic KPI message fills only the correct score, preserving formula an
   assert.deepEqual(weeks[0].data[0].rowData[7].values[3], {});
 });
 
+test('KPI reconciliation preserves manual note lines and edited scores', async t => {
+  const { db, sync, weeks, formula, manual } = fixture(t);
+  const status = () => sheetSyncStatus(db, 'fake-sheet-01').protectedScores;
+  const add = (key, week, score) => db.prepare(`INSERT INTO messages
+    (message_key, original_text, received_at, trainer_id, type, review)
+    VALUES (?,?,'2025-12-03T10:00:00Z','trainer','note','recorded')`)
+    .run(key, `تقييم جودة الشرح للأسبوع ${week}: ${score}٪`);
+  const set = (key, week, score) => db.prepare('UPDATE messages SET original_text=? WHERE message_key=?')
+    .run(`تقييم جودة الشرح للأسبوع ${week}: ${score}٪`, key);
+  add('fixture:kpi:manual', 3, 60);
+  await sync();
+
+  const values = weeks[1].data[0].rowData[7].values;
+  const managed = values[3];
+  const edited = weeks[2].data[0].rowData[7].values[3];
+  const managedNote = 'ملاحظة تجريبية | للمتابعة\nالسطر الثاني';
+  const editedNote = 'توضيح الدرجة اليدوية';
+  managed.note += '\n' + managedNote;
+  edited.note += '\r\n' + editedNote;
+  edited.userEnteredValue = { numberValue: 0.55 };
+  const manualCell = structuredClone(edited);
+  set('test:1', 2, 90);
+  set('fixture:kpi:manual', 3, 75);
+  await sync();
+  assert.deepEqual(managed.userEnteredValue, { numberValue: 0.9 });
+  assert.match(managed.note, /^متابعة المدربين\|kpi:\d+\|[a-f0-9]{64}\n/u);
+  assert.equal(managed.note.slice(managed.note.indexOf('\n') + 1), managedNote);
+  assert.deepEqual(edited, manualCell);
+  assert.deepEqual(status(), [{ week: 3, cell: 'D8' }]);
+
+  db.prepare('DELETE FROM messages WHERE message_key IN (?,?)').run('test:1', 'fixture:kpi:manual');
+  await sync();
+  assert.deepEqual(managed, { note: managedNote });
+  assert.deepEqual(edited, { userEnteredValue: { numberValue: 0.55 }, note: editedNote });
+  assert.equal(status(), undefined);
+
+  add('fixture:kpi:new', 2, 85);
+  await sync();
+  assert.deepEqual(managed, { note: managedNote }, 'standalone manual notes protect their cell');
+  assert.deepEqual(status(), [{ week: 2, cell: 'D8', nonNumeric: true }]);
+  assert.deepEqual(values[4], formula);
+  assert.deepEqual(values[5], manual);
+});
+
 test('a KPI report written in January can name December without touching the January workbook', async t => {
   const db = openDb();
   t.after(() => db.close());
