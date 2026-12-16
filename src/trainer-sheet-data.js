@@ -190,16 +190,31 @@ function* groupedKpiScoreLines(text) {
   const lines = String(text ?? '').trim().split(/\r?\n/u);
   if (lines.length < 2 || !readKpi(text, true, null, true)?.entry) return;
   if (recognizedScoreDeclaration(lines[0])) yield lines[0];
-  let fence = null;
+  let fence = null, possibleQuote = null;
   for (const line of lines.slice(1)) {
-    const match = line.trim().match(/^(`{3,}|~{3,})(.*)$/u);
+    const trimmed = line.trim();
+    const match = trimmed.match(/^(`{3,}|~{3,})(.*)$/u);
     if (match) {
+      if (possibleQuote) yield* possibleQuote;
+      possibleQuote = null;
       if (fence === null) fence = match[1];
       else if (match[1][0] === fence[0] && match[1].length >= fence.length && !match[2]) fence = null;
       continue;
     }
-    if (fence === null && recognizedScoreDeclaration(line)) yield line;
+    if (fence !== null) continue;
+    // Only paired, standalone guillemets delimit a quoted example. Buffer
+    // declarations until closing; a lone opening quote cannot suppress a score.
+    if (trimmed === '«') {
+      if (possibleQuote) yield* possibleQuote;
+      possibleQuote = [];
+    } else if (trimmed === '»') {
+      possibleQuote = null;
+    } else if (recognizedScoreDeclaration(line)) {
+      if (possibleQuote) possibleQuote.push(line);
+      else yield line;
+    }
   }
+  if (possibleQuote) yield* possibleQuote;
 }
 
 function hasMultipleKpiScores(text) {

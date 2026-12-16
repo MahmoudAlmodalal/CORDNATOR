@@ -4746,6 +4746,19 @@ test('two standalone KPI scores are detected after a note or plan heading, not i
   }
 });
 
+test('a balanced standalone Arabic quote can contain an example without hiding an unquoted score', () => {
+  const a = 'تقييم جودة الشرح للأسبوع ٤ شهر ٢٠٢٦-١٢: ٨٠٪';
+  const b = 'تقييم جودة التلاخيص للأسبوع ١ شهر ٢٠٢٧-٠١: ٩٠٪';
+  const example = ['للتوضيح فقط:', ' « ', b, ' » '].join('\n');
+  assert.equal(hasMultipleKpiScores(a + '\n' + example), false);
+  assert.equal(kpiEntry(a + '\n' + example).notes, example.trim());
+  assert.equal(hasMultipleKpiScores([a, example, b].join('\n')), true);
+  assert.equal(hasMultipleKpiScores([a, '«', b].join('\n')), true, 'unclosed quotes do not swallow a new score');
+  assert.equal(hasMultipleKpiScores([a, '»', b].join('\n')), true, 'a closing quote alone does not swallow a score');
+  assert.equal(hasMultipleKpiScores([a, '```', '«', '```', b, '»'].join('\n')), true,
+    'a quote opened only inside a fence does not swallow a later score');
+});
+
 test('an invalid but recognizable second KPI declaration cannot silently become a note', () => {
   const first = 'تقييم جودة الشرح للأسبوع ٤ شهر ٢٠٢٦-١٢: ٨٠٪';
   for (const tail of [
@@ -4835,7 +4848,7 @@ test('new grouped evaluations stay archived and cannot partially sync as one KPI
   await sync();
   assert.deepEqual([reads, writes], [[], []]);
 
-  const note = 'ملاحظة عادية\n> ' + scoreB + '\n```text\n' + scoreB + '\n```';
+  const note = 'ملاحظة عادية\n> ' + scoreB + '\n```text\n' + scoreB + '\n```\n«\n' + scoreB + '\n»';
   await forward(5, scoreA + '\n' + note);
   await forward(6, scoreB);
   assert.equal(saved(5).review, 'recorded');
