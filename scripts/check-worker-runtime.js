@@ -799,6 +799,13 @@ async function check(bundle, tooling) {
     assert.equal(sends.at(-1).reply_parameters?.message_id, 1108);
     assert.deepEqual([edits.length, reminderAttempts.length, downloads.length], beforeRecovery);
 
+    const missingPlan = { message_id: 1109, text: '/planmissing ٢٠٢٦-١٢ id a' };
+    await webhook(missingPlan);
+    await webhook(missingPlan);
+    assert.equal(sends.length, beforeHold + 3);
+    assert.match(sends.at(-1).text, /عرض التكليفات بلا ملف خطة في Google Sheets متاح في n8n فقط/u);
+    assert.deepEqual([edits.length, reminderAttempts.length, downloads.length], beforeRecovery);
+
     stateDir = mkdtempSync(join(dataDir, 'grouped-kpi-probe-'));
     await restart();
     const groupedText = [

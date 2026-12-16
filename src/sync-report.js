@@ -17,6 +17,7 @@ const { awaitingIntake } = require('./archive');
 const { awaitingReview } = require('./replies');
 const { awaitingCorrection } = require('./corrections');
 const { kpiLabels, unlinkedKpiGroups, unlinkedPlanMonths, kpiHoldContext, groupedKpiIds } = require('./trainer-sheet-data');
+const { planMissingCommand } = require('./plan-missing-report');
 const { kpiHoldRecordStatus, kpiHoldRecordWarning, activeKpiHoldReceipts } = require('./kpi-hold-receipt');
 
 function parseSyncRequest(message) {
@@ -280,7 +281,7 @@ function coordinatorQueueText(db) {
 const trainerName = name => name.replace(/\s+/gu, ' ').trim().slice(0, 160).replace(/[\uD800-\uDBFF]$/u, '');
 const monthIndex = month => Number(month.slice(0, 4)) * 12 + Number(month.slice(5, 7));
 
-function missingMonthsText(groups, currentMonth, heading, action, scopedTrainer = false) {
+function missingMonthsText(groups, currentMonth, heading, action, scopedTrainer = false, rowAction) {
   const top = [];
   let omitted = 0;
   const current = monthIndex(currentMonth);
@@ -297,7 +298,7 @@ function missingMonthsText(groups, currentMonth, heading, action, scopedTrainer 
   // repeating a long name across several months of the same trainer.
   const showTrainer = !scopedTrainer || top.length === 1;
   const lines = top.map(({ trainer, month, count }) =>
-    `• ${showTrainer ? trainerName(trainer.name) + ' · ' : ''}${month}: ${count}`);
+    `• ${showTrainer ? trainerName(trainer.name) + ' · ' : ''}${month}: ${count}${rowAction ? ' · ' + rowAction(month, trainer.id) : ''}`);
   if (omitted) lines.push(`و${omitted} فترات أخرى؛ ضيّق العرض بذكر الشهر أو المدرّب.`);
   return [heading, ...lines, action].join('\n');
 }
@@ -471,7 +472,7 @@ function buildReport(db, trainers, { month, alias, localId }, asOf, { runtime = 
   const notices = [status,
     !month && trainer ? groupedKpiStatusText(db, trainer.id) : '',
     missingMonthsText(unlinkedPlanGroups(db, targets, month), currentMonth, 'تكليفات محفوظة بلا ملف خطة للشهر',
-      'التكليفات محفوظة محليًا. اربط ملف الشهر لتظهر في الخطة عند المزامنة التالية.', Boolean(trainer)),
+      'التكليفات محفوظة محليًا. اربط ملف الشهر لتظهر في الخطة عند المزامنة التالية.', Boolean(trainer), month && trainer ? planMissingCommand : null),
     missingMonthsText(unlinkedKpiGroups(db, trainer ? [trainer] : directory.values(), targets, month), currentMonth,
       'مدخلات تقييم بلا ملف شهر مرتبط', 'اربط ملف الشهر في دليل المدرّبين لتشمله المزامنة التالية.', Boolean(trainer)),
     activeKpiHoldsText(db, trainer ? [trainer] : directory.values(), targets, month, trainer?.id),

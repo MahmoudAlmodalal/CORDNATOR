@@ -2802,3 +2802,63 @@ test('/kpiholds privately pages through matching confirmed exclusions without ru
   }
   assert.deepEqual(snapshot(), before);
 });
+
+test('/planmissing privately lists exact missing plan rows including closed and undated tasks', async t => {
+  const start = '2025-12-31T22:00:00Z', old = '2025-12-31T21:59:59Z';
+  const { request, options, filename } = fixture(t, db => {
+    db.exec("INSERT INTO trainers(id,name,alias) VALUES ('a','أحمد','أحمد'),('b','سارة','سارة'),('c','أحمد آخر','أحمد')");
+    const task = db.prepare("INSERT INTO tasks(id,trainer_id,title,due_at,status) VALUES (?,?,'عنوان تجريبي خاص',?,?)");
+    const archive = db.prepare(`INSERT INTO messages(id,message_key,received_at,original_text,type,review,trainer_id,task_id)
+      VALUES (?, ?, ?, 'النص الاصلي التجريبي', 'request', 'recorded', ?, ?)`);
+    const add = (id, due, sent = old, trainer = 'a', status = 'waiting', link = id) => {
+      task.run(id, trainer, due, status);
+      archive.run(id, 'private-source-' + id, sent, trainer, link);
+    };
+    add(41, start, old, 'a', 'done');
+    add(42, null, start);
+    add(43, old, start);
+    add(44, '2026-02-30T22:00:00Z', start);
+    add(45, '2026-01-31T22:00:00Z');
+    add(46, null, start, 'a', 'waiting', null);
+    add(47, start, old, 'a', 'waiting', 41);
+    add(48, start, old, 'b');
+    for (let id = 49; id <= 59; id++) add(id, start);
+  });
+  options.trainers = [
+    { id: 'a', name: 'أحمد', alias: 'أحمد', google_sheets: { '2025-12': 'private-workbook' } },
+    { id: 'b', name: 'سارة', alias: 'سارة' }, { id: 'c', name: 'أحمد آخر', alias: 'أحمد' },
+  ];
+  const sent = [];
+  const api = { async send(text, replyTo) { sent.push({ text, replyTo }); },
+    async card() { assert.fail('list must not send a card'); },
+    async upload() { assert.fail('list must not upload'); },
+    get sheets() { assert.fail('list must not run sync'); } };
+  const first = '/planmissing ٢٠٢٦-٠١ id a';
+  await request(first, api, 170, 99);
+  await request(first, api, 170, 7, 'group');
+  assert.deepEqual(sent, []);
+  await request(first, api, 170);
+  await request(first, api, 170);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].replyTo, 170);
+  assert.match(sent[0].text, /\/task 41\b/u); // A completed task moved to January.
+  assert.match(sent[0].text, /\/task 42\b/u); // A task without a deadline, filed by its receipt date.
+  assert.match(sent[0].text, /#46[^\n]+الأرشيف/u); // Accepted legacy link; no non-working command.
+  assert.doesNotMatch(sent[0].text, /\/task 4[3-8]\b/u);
+  const next = sent[0].text.match(/\/planmissing 2026-01 id a بعد 55/u)?.[0];
+  assert.ok(next);
+  await request(next, api, 171);
+  assert.deepEqual([...sent.at(-1).text.matchAll(/\/task (\d+)/gu)].map(x => Number(x[1])), [56, 57, 58, 59]);
+  await request('/planmissing ٢٠٢٦-٠١ #أحمد', api, 172);
+  assert.match(sent.at(-1).text, /أكثر من مدرّب/u);
+  await request('/planmissing 2025-12 id a', api, 173);
+  assert.match(sent.at(-1).text, /لهذا الشهر ملف خطة مرتبط/u);
+  await request('/planmissing 2026-01 id b', api, 174);
+  assert.match(sent.at(-1).text, /ليس لهذا المدرّب أي ملف خطة مرتبط/u);
+  await request('/sync 2026-01 id a', api, 175);
+  assert.match(sent.at(-1).text, /2026-01: 14 · \/planmissing 2026-01 id a/u);
+  for (const { text } of sent) assert.doesNotMatch(text, /عنوان تجريبي خاص|النص الاصلي|private-source|private-workbook/u);
+  const db = openDb(filename);
+  try { assert.equal(db.prepare('SELECT status FROM tasks WHERE id=41').get().status, 'done'); }
+  finally { db.close(); }
+});

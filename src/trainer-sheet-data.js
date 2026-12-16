@@ -491,30 +491,51 @@ function planWeekConflictContext(db, targets, taskId) {
   return target ? { month, trainerName: target.trainer.name, revision: task.revision, binding: planWeekBinding(task, target) } : null;
 }
 
+const planDue = sqlDeadline('t.due_at'), planRequested = messageInstant('m');
+const planMonthInstant = `CASE WHEN t.due_at IS NULL OR t.due_at='' THEN ${planRequested} ELSE ${planDue} END`;
+
+function planMonthBounds(month) {
+  if (!validCalendarMonth(month) || month < '1970-01') return null;
+  const firstDay = month + '-01';
+  const next = new Date(firstDay + 'T00:00:00Z');
+  next.setUTCMonth(next.getUTCMonth() + 1);
+  const first = calendarMidnight(firstDay), end = calendarMidnight(next.toISOString().slice(0, 10));
+  return first !== null && end !== null && first < end ? [first, end] : null;
+}
+
+function unlinkedPlanTasks(db, trainerId, linked, month, after, limit) {
+  if (!validCalendarMonth(month) || !linked.size || linked.has(month)) return [];
+  // A malformed saved deadline must not fall back to the request date.
+  const match = `SELECT t.id,m.task_id IS t.id AS can_open,${planMonthInstant} AS instant
+    FROM tasks t ${planRequestJoin} WHERE t.trainer_id=? AND t.id>?`;
+  const bounds = planMonthBounds(month);
+  if (bounds) return db.prepare(`SELECT id,can_open FROM (${match})
+    WHERE instant>=? AND instant<? ORDER BY id LIMIT ?`).all(trainerId, after, ...bounds, limit);
+  const rows = [];
+  for (const { id, can_open, instant } of db.prepare(match + ' ORDER BY t.id').iterate(trainerId, after)) {
+    if (instant == null || period(instant, 0).month !== month) continue;
+    rows.push({ id, can_open });
+    if (rows.length >= limit) break;
+  }
+  return rows;
+}
+
 function unlinkedPlanMonths(db, trainerId, linked, onlyMonth) {
   const missing = new Map();
   if (onlyMonth && linked.has(onlyMonth)) return missing;
-  const due = sqlDeadline('t.due_at'), requested = messageInstant('m');
-  if (validCalendarMonth(onlyMonth) && onlyMonth >= '1970-01') {
-    const firstDay = onlyMonth + '-01';
-    const next = new Date(firstDay + 'T00:00:00Z');
-    next.setUTCMonth(next.getUTCMonth() + 1);
-    const first = calendarMidnight(firstDay), afterLast = calendarMidnight(next.toISOString().slice(0, 10));
-    if (first !== null && afterLast !== null && first < afterLast) {
-      // An invalid saved deadline must not fall back to the request date.
-      const instant = `CASE WHEN t.due_at IS NULL OR t.due_at='' THEN ${requested} ELSE ${due} END`;
-      const { count } = db.prepare(`SELECT COUNT(*) AS count FROM (
-        SELECT ${instant} AS instant FROM tasks t ${planRequestJoin} WHERE t.trainer_id=?
-      ) WHERE instant >= ? AND instant < ?`).get(trainerId, first, afterLast);
-      if (count) missing.set(onlyMonth, count);
-      return missing;
-    }
+  const bounds = planMonthBounds(onlyMonth);
+  if (bounds) {
+    const { count } = db.prepare(`SELECT COUNT(*) AS count FROM (
+      SELECT ${planMonthInstant} AS instant FROM tasks t ${planRequestJoin} WHERE t.trainer_id=?
+    ) WHERE instant >= ? AND instant < ?`).get(trainerId, ...bounds);
+    if (count) missing.set(onlyMonth, count);
+    return missing;
   }
   // Retain exact local-date matching for unusual or unavailable boundaries.
   // A status check needs only timestamps from valid request links, not titles
   // or replies. Use the same Jerusalem month and fallback as the plan writer.
-  const tasks = db.prepare(`SELECT t.due_at, ${due} AS due_instant,
-    ${requested} AS requested_at
+  const tasks = db.prepare(`SELECT t.due_at, ${planDue} AS due_instant,
+    ${planRequested} AS requested_at
     FROM tasks t ${planRequestJoin} WHERE t.trainer_id=?`).iterate(trainerId);
   for (const task of tasks) {
     const instant = planInstant(task);
@@ -627,4 +648,4 @@ function sheetRecordsByMonth(db, trainerId, months, now, targetsByMonth = new Ma
 }
 
 module.exports = { RecordDateError, RecordLinkError, PlanWeekConflictError, kpiEntry, inspectKpi, explicitKpiMonth, inspectKpiGroup, hasMultipleKpiScores, hasNumberedKpiHeading, groupedKpiCandidate, groupedKpiIds, groupedKpiAcknowledged, setGroupedKpiAcknowledged, invalidateGroupedKpiAcknowledgement, invalidGroupedKpiAcknowledgementCount, staleKpiHoldCounts, kpiLabels, kpiRow, explicitKpiArchiveDateStatus, implicitKpiPeriod, sheetRecordsByMonth,
-  sheetText, sheetWeek, unlinkedPlanMonths, unlinkedKpiGroups, planWeekConflictContext, kpiHoldContext };
+  sheetText, sheetWeek, unlinkedPlanMonths, unlinkedPlanTasks, unlinkedKpiGroups, planWeekConflictContext, kpiHoldContext };
