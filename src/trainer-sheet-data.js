@@ -222,12 +222,42 @@ function inspectKpiGroup(text) {
 const groupedKpiCandidate = (prefix = 'm.') => `${prefix}type='note' AND ${prefix}review='pending'
   AND ${prefix}draft IS NULL AND ${prefix}task_id IS NULL AND instr(${prefix}original_text,char(10))>0`;
 
+const groupedKpiAckPrefix = 'grouped_kpi_ack:';
+const groupedKpiAckKey = id => groupedKpiAckPrefix + id;
+
+function groupedKpiAckValue(message) {
+  // Dismiss only this archive identity and trainer, not a revised note.
+  return 'v1:' + createHash('sha256').update(JSON.stringify([
+    message.id, message.message_key, message.trainer_id, message.original_text,
+  ])).digest('hex');
+}
+
+function groupedKpiAcknowledged(db, message) {
+  return db.prepare('SELECT value FROM settings WHERE key=?').get(groupedKpiAckKey(message.id))?.value
+    === groupedKpiAckValue(message);
+}
+
+function setGroupedKpiAcknowledged(db, message, acknowledged) {
+  if (message.type !== 'note' || message.review !== 'pending' || message.draft != null
+      || message.task_id != null || !hasMultipleKpiScores(message.original_text)) return false;
+  const key = groupedKpiAckKey(message.id);
+  if (acknowledged) {
+    db.prepare('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value')
+      .run(key, groupedKpiAckValue(message));
+  } else {
+    db.prepare('DELETE FROM settings WHERE key=? AND value=?').run(key, groupedKpiAckValue(message));
+  }
+  return true;
+}
+
 function* groupedKpiIds(db, after = 0, trainerId = null) {
-  const query = db.prepare(`SELECT m.id,m.original_text FROM messages m WHERE ${groupedKpiCandidate()}
+  const query = db.prepare(`SELECT m.id,m.message_key,m.trainer_id,m.original_text,ack.value AS acknowledgement
+    FROM messages m LEFT JOIN settings ack ON ack.key=? || m.id WHERE ${groupedKpiCandidate()}
     AND m.id>? ${trainerId == null ? '' : 'AND m.trainer_id=?'} ORDER BY m.id`);
   // Read only pending candidates; callers can stop once they have enough IDs.
-  for (const { id, original_text } of query.iterate(after, ...(trainerId == null ? [] : [trainerId]))) {
-    if (hasMultipleKpiScores(original_text)) yield id;
+  for (const row of query.iterate(groupedKpiAckPrefix, after, ...(trainerId == null ? [] : [trainerId]))) {
+    if (row.acknowledgement && row.acknowledgement === groupedKpiAckValue(row)) continue;
+    if (hasMultipleKpiScores(row.original_text)) yield row.id;
   }
 }
 
@@ -498,5 +528,5 @@ function sheetRecordsByMonth(db, trainerId, months, now, targetsByMonth = new Ma
   return byMonth;
 }
 
-module.exports = { RecordDateError, RecordLinkError, PlanWeekConflictError, kpiEntry, inspectKpi, explicitKpiMonth, inspectKpiGroup, hasMultipleKpiScores, groupedKpiCandidate, groupedKpiIds, kpiLabels, kpiRow, sheetRecordsByMonth,
+module.exports = { RecordDateError, RecordLinkError, PlanWeekConflictError, kpiEntry, inspectKpi, explicitKpiMonth, inspectKpiGroup, hasMultipleKpiScores, groupedKpiCandidate, groupedKpiIds, groupedKpiAcknowledged, setGroupedKpiAcknowledged, kpiLabels, kpiRow, sheetRecordsByMonth,
   sheetText, sheetWeek, unlinkedPlanMonths, unlinkedKpiGroups, planWeekConflictContext, kpiHoldContext };

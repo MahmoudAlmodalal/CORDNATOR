@@ -2,7 +2,7 @@
 const { trainerChoices, trainerIdentity, formerTrainerReplySelection } = require('./trainers');
 const { candidates, requestAfterReply, confirmedLink, replyOutcome, reportsDeliveryAccessFailure } = require('./replies');
 const { duePrompt, formatDeadline, formatSavedDeadline, readDueDraft } = require('./dates');
-const { inspectKpi, inspectKpiGroup } = require('./trainer-sheet-data');
+const { inspectKpi, inspectKpiGroup, groupedKpiAcknowledged } = require('./trainer-sheet-data');
 const { sqlCalendarInstant, sqlDeadline, instantMillis } = require('./sql-timestamps');
 const { readCorrectionDraft, correctionTrainerUnavailable } = require('./corrections');
 
@@ -117,6 +117,15 @@ function renderCard(db, m, view = {}) {
     lines.push('حُفظ النص في الأرشيف، ولم تُسجّل أي درجة للمزامنة. حوّل كل تقييم في رسالة منفصلة.');
     if (grouped.invalidPeriod) lines.push('صحّح فترة أحد التقييمات: اكتب أسبوعًا واحدًا وشهرًا صالحًا.');
     if (grouped.invalidScore) lines.push('صحّح النسبة في أحد التقييمات: اكتب نسبة بين ٠٪ و١٠٠٪.');
+    if (!draft && m.type === 'note' && m.review === 'pending' && m.task_id == null) {
+      if (groupedKpiAcknowledged(db, m)) {
+        lines.push('أُخرجت من القائمة دون مزامنة الرسالة الأصلية.');
+        rows.push([button('إرجاع إلى قائمة التقييمات المجمّعة', 'groupRestore')]);
+      } else {
+        lines.push('بعد فصل التقييمات، يمكنك إخراج الرسالة من القائمة دون حذفها.');
+        rows.push([button('تم فصل التقييمات', 'groupAcknowledge')]);
+      }
+    }
   } else if (kpi?.invalidKpiPeriod) {
     lines.push('لم تُحدّد فترة التقييم: اكتب أسبوعًا واحدًا وشهرًا واحدًا، مثل «للأسبوع ٤ شهر ٢٠٢٦-١٢»، ثم حوّل الرسالة المصحّحة.');
   } else if (kpi?.invalidKpiScore) {

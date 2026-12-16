@@ -1,7 +1,7 @@
 import { DurableObject } from 'cloudflare:workers';
 import defaultTrainers from '../config/trainers.example.json';
 import { initSchema, loadTrainers, TrainerDirectoryError } from '../src/db.js';
-import { handleUpdate, deliverCard, cardLookupInput, passiveCardUpdate, acknowledgeDirectoryHeldUpdate } from '../src/bot.js';
+import { handleUpdate, deliverCard, cardLookupInput, isGroupedKpiCardAction, passiveCardUpdate, acknowledgeDirectoryHeldUpdate } from '../src/bot.js';
 import { authorized, usableMessageId } from '../src/archive.js';
 import { sendSummary, parsePendingRequest, sendOpenTasks } from '../src/summary.js';
 import { sendReminders, remindDuringDirectoryFailure } from '../src/reminders.js';
@@ -397,7 +397,7 @@ export class TrainerTrackerDO extends DurableObject {
         await sendOpenTasks(this.db, now, message, pending, reply, clock);
         return { ok: true };
       }
-      if (cardLookupInput(message)) {
+      if (cardLookupInput(message) || isGroupedKpiCardAction(update)) {
         await handleUpdate(this.db, update, config, telegram, now);
         return { ok: true };
       }

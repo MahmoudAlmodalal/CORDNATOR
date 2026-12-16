@@ -2,7 +2,7 @@
 const { archive, authorized, awaitingIntake, usableMessageId } = require('./archive');
 const { trainerChoices, identify, formerTrainerReplySelection, canSelectTrainer } = require('./trainers');
 const { classify, ensureTask, noteReview } = require('./assignments');
-const { groupedKpiCandidate, hasMultipleKpiScores } = require('./trainer-sheet-data');
+const { groupedKpiCandidate, hasMultipleKpiScores, setGroupedKpiAcknowledged } = require('./trainer-sheet-data');
 const { parseDue, clarifyDue, startDue, enterDueDate, enterDueTime, changeDueDay, readDueDraft } = require('./dates');
 const { renderCard } = require('./cards');
 const { confirmReply, prepareReply, replyOutcome, awaitingReview, excludedFromReview } = require('./replies');
@@ -253,10 +253,19 @@ async function showCard(db, api, message, { kind, id }) {
   }
 }
 
+function isGroupedKpiCardAction(update) {
+  return /^\d+:\d+:(?:groupAcknowledge|groupRestore):$/u.test(update?.callback_query?.data ?? '');
+}
+
 function routeCallback(db, query, now) {
   const card = db.prepare('SELECT * FROM messages WHERE card_id=?').get(query.message.message_id);
   const [id, rev, action, value] = String(query.data).split(':');
   if (card && String(card.id) === id && String(card.revision) === rev) {
+    if (action === 'groupAcknowledge' || action === 'groupRestore') {
+      if (!isGroupedKpiCardAction({ callback_query: query }) ||
+          !setGroupedKpiAcknowledged(db, card, action === 'groupAcknowledge')) return { notice: useLatestCard };
+      return { id: queueCard(db, card.id, readCardView(card.card_view)), passive: true };
+    }
     return { id: queueCard(db, card.id, act(db, card, action, value, now)) };
   }
   // Keep the existing binding check: the following lookup is only for a
@@ -414,7 +423,7 @@ async function handleUpdate(db, update, config, api, now = new Date()) {
     return true;
   }
   const query = update.callback_query;
-  const { id, notice } = transaction(db, () => query
+  const { id, notice, passive } = transaction(db, () => query
     ? routeCallback(db, query, now) : { id: route(db, update, config, now) });
   if (id === passiveCardUpdate) return passiveCardUpdate;
   if (id === notifyStaleDeadline) {
@@ -436,7 +445,7 @@ async function handleUpdate(db, update, config, api, now = new Date()) {
   const errors = results.flatMap(result => result.status === 'rejected' ? [result.reason] : []);
   if (errors.length === 1) throw errors[0];
   if (errors.length) throw new AggregateError(errors, 'Telegram acknowledgement and card delivery failed');
-  return notice ? passiveCardUpdate : true;
+  return notice || passive ? passiveCardUpdate : true;
 }
 
-module.exports = { handleUpdate, deliverCard, cardLookupInput, passiveCardUpdate, acknowledgeDirectoryHeldUpdate };
+module.exports = { handleUpdate, deliverCard, cardLookupInput, isGroupedKpiCardAction, passiveCardUpdate, acknowledgeDirectoryHeldUpdate };

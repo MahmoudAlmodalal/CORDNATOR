@@ -1,6 +1,6 @@
 'use strict';
 const { openDb, loadTrainers, TrainerDirectoryError } = require('./db');
-const { handleUpdate, deliverCard, cardLookupInput, passiveCardUpdate, acknowledgeDirectoryHeldUpdate } = require('./bot');
+const { handleUpdate, deliverCard, cardLookupInput, isGroupedKpiCardAction, passiveCardUpdate, acknowledgeDirectoryHeldUpdate } = require('./bot');
 const { authorized } = require('./archive');
 const { sendSummary, parsePendingRequest, sendOpenTasks } = require('./summary');
 const { sendReminders, remindDuringDirectoryFailure } = require('./reminders');
@@ -65,7 +65,7 @@ async function execute({
       await sendOpenTasks(db, now, message, pendingRequest, reply, deliveryClock);
       return;
     }
-    if (cardLookupInput(message)) {
+    if (cardLookupInput(message) || isGroupedKpiCardAction(update)) {
       // Opening one card should not run retries for unrelated cards or exports.
       await handleUpdate(db, update, config, telegram, now);
       return;

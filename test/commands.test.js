@@ -2561,3 +2561,48 @@ test('/sync points to grouped KPI archives only for the relevant scope without s
   for (const reply of replies) assert.doesNotMatch(reply, /جودة الشرح|جودة التلاخيص|٨٠٪|٩٠٪|ملاحظة تجريبية|\/kpigroup/u);
   assert.deepEqual(snapshot(), before);
 });
+
+test('coordinator can dismiss and restore one archived KPI group without syncing or changing the original', async t => {
+  const text = 'تقييم جودة الشرح للأسبوع ٤ شهر ٢٠٢٦-١٢: ٨٠٪\nتقييم جودة التلاخيص للأسبوع ١ شهر ٢٠٢٧-٠١: ٩٠٪';
+  const { request, options, filename } = fixture(t, db => {
+    db.exec("INSERT INTO trainers(id,name,alias) VALUES ('a','أحمد','أحمد')");
+    db.prepare(`INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,card_id,revision)
+      VALUES (44,'group:44',?,'2026-01-15T11:30:00Z','a','note','pending',1044,1)`).run(text);
+    db.exec("INSERT INTO settings(key,value) VALUES ('export_pending','1')");
+  });
+  const archived = () => {
+    const db = openDb(filename);
+    try { return db.prepare('SELECT original_text,type,review,trainer_id FROM messages WHERE id=44').get(); }
+    finally { db.close(); }
+  };
+  const before = archived(), inbox = [], cards = [];
+  const api = { async send(text) { inbox.push(text); }, async answer() {},
+    async card(id, card) { assert.equal(id, 1044); cards.push(card); return id; },
+    async upload() { assert.fail('dismissing a list entry must not upload'); },
+    sheets: { async read() { assert.fail('no Sheets reads'); }, async write() { assert.fail('no Sheets writes'); } } };
+  const tap = (id, data, sender = 7, type = 'private') => run({ ...options, api,
+    update: { callback_query: { id, data, from: { id: sender },
+      message: { message_id: 1044, chat: { id: 7, type } } } } });
+  const button = label => cards.at(-1)?.reply_markup?.inline_keyboard.flat().find(item => item.text === label)?.callback_data;
+  await request('/kpigroup 44', api, 80);
+  const dismiss = button('تم فصل التقييمات');
+  assert.ok(dismiss);
+  await tap('other-sender', dismiss, 99);
+  await tap('from-group', dismiss, 7, 'group');
+  await request('/pending تقييمات مجمعة', api, 81);
+  assert.match(inbox.at(-1), /\/kpigroup 44/u);
+  await tap('approved', dismiss);
+  assert.match(cards.at(-1).text, /أُخرجت من القائمة دون مزامنة الرسالة الأصلية/u);
+  await request('/pending تقييمات مجمعة', api, 82);
+  assert.doesNotMatch(inbox.at(-1), /\/kpigroup 44/u);
+  await request('/sync', api, 83);
+  assert.doesNotMatch(inbox.at(-1), /\/pending تقييمات مجمعة/u);
+  await request('/kpigroup 44', api, 84);
+  const restore = button('إرجاع إلى قائمة التقييمات المجمّعة');
+  assert.ok(restore);
+  await tap('restore', restore);
+  await tap('stale-dismiss', dismiss);
+  await request('/pending تقييمات مجمعة', api, 85);
+  assert.match(inbox.at(-1), /\/kpigroup 44/u);
+  assert.deepEqual(archived(), before);
+});
