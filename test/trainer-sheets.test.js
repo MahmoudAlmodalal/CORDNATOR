@@ -1049,6 +1049,8 @@ test('competing explicit plan weeks hold only the affected workbook without chan
   for (const text of [
     'طلب تجريبي خاص للأسبوع ٢ أو الأسبوع ٣.',
     'طلب تجريبي خاص للأسبوع ٢ أو الأسبوع ٣، مع الملخص',
+    'طلب تجريبي خاص من الأسبوع ٢ إلى الأسبوع ٣.',
+    'طلب تجريبي خاص من الأسبوع الثاني إلى الثالث.',
     'طلب تجريبي خاص للأسبوع ٢ أو الأسبوع ٣',
     'طلب تجريبي خاص للأسبوع ٢ أو ٣',
     'طلب تجريبي خاص للأسبوع الثاني أو الثالث.',
@@ -1080,7 +1082,7 @@ test('a coordinator can confirm or clear a plan week for the same task, month an
   try {
     loadTrainers(seed, [trainer]);
     seed.exec(`INSERT INTO messages(id,message_key,trainer_id,type,review,task_id,original_text,received_at,revision) VALUES
-      (1,'fixture:1','a','request','recorded',1,'طلب خاص للأسبوع ٢ أو ٣','2026-01-15T08:00:00Z',8);
+      (1,'fixture:1','a','request','recorded',1,'طلب خاص من الأسبوع ٢ إلى الأسبوع ٣.','2026-01-15T08:00:00Z',8);
       INSERT INTO tasks(id,trainer_id,title,due_at,last_reminder_for) VALUES
       (1,'a','عنوان خاص','2026-01-15T15:00:00Z','2026-01-15T15:00:00Z');`);
   } finally { seed.close(); }
@@ -1219,7 +1221,10 @@ test('short plan week alternatives are not confused with quantities or clock tim
     assert.equal(result.plans[0].week, 4, plain);
   }
   for (const text of ['للأسبوع ٢ أو الثاني', 'للأسبوع ٢ أو ٣ صفحات', 'للأسبوع ٢ أو ٣,٥ صفحات',
-    'للأسبوع ٢ أو ٣:٠٠', 'للأسبوع ٢ بناء على خطة الأسبوع ١']) {
+    'للأسبوع ٢ أو ٣:٠٠', 'للأسبوع ٢ بناء على خطة الأسبوع ١',
+    'للأسبوع ٢ بناء على مواد من الأسبوع ١ إلى الأسبوع ٣.',
+    'من الأسبوع ٢ إلى الأسبوع الثاني.', 'من الأسبوع ٢ إلى ٢',
+    'من الأسبوع ٢ إلى ٣ صفحات', 'من الأسبوع ٢ إلى ٣:٠٠']) {
     const result = plan(text);
     assert.equal(result.error, undefined, text);
     assert.equal(result.plans[0].week, 2, text);

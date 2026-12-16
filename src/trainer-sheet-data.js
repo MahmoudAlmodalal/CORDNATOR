@@ -40,21 +40,32 @@ function sheetWeek(text) {
 const planWeekMentions = new RegExp(weekReference + String.raw`(?=$|\s|[،,:؛;.!؟?](?!\d))`, 'gu');
 // A shortened alternative must end its clause: a page count, decimal, or
 // clock following the explicit week is not itself a second week.
-const shortWeekAlternative = new RegExp(String.raw`[\s،,]*او\s+(${weekWords.join('|')}|[1-4])(?=\s*(?:$|[،,؛;.!؟?](?!\s*\d)))`, 'uy');
+const shortWeekEnd = String.raw`(${weekWords.join('|')}|[1-4])(?=\s*(?:$|[،,؛;.!؟?](?!\s*\d)))`;
+const shortWeekAlternative = new RegExp(String.raw`[\s،,]*او\s+` + shortWeekEnd, 'uy');
+const shortWeekRange = new RegExp(String.raw`\s+ال[ىي]\s+` + shortWeekEnd, 'uy');
 
 function planWeek(text) {
   const normalized = sheetText(text);
   let week = 0, previous = null;
   for (const match of normalized.matchAll(planWeekMentions)) {
     const current = weekNumber(match[1]);
-    if (previous && previous.week !== current
-        && /^[\s،,]*او\s*$/u.test(normalized.slice(previous.end, match.index))) return null;
+    const between = previous ? normalized.slice(previous.end, match.index) : '';
+    if (previous && previous.week !== current && (
+      /^[\s،,]*او\s*$/u.test(between) || (previous.rangeStart && /^\s+ال[ىي]\s*$/u.test(between))
+    )) return null;
     const end = match.index + match[0].length;
     shortWeekAlternative.lastIndex = end;
     const alternative = shortWeekAlternative.exec(normalized);
     if (alternative && weekNumber(alternative[1]) !== current) return null;
+    // A range after an already named plan week may just describe reference material.
+    const rangeStart = !week && /(?:^|\s)من$/u.test(normalized.slice(0, match.index).trimEnd());
+    if (rangeStart) {
+      shortWeekRange.lastIndex = end;
+      const rangeEnd = shortWeekRange.exec(normalized);
+      if (rangeEnd && weekNumber(rangeEnd[1]) !== current) return null;
+    }
     week ||= current;
-    previous = { week: current, end };
+    previous = { week: current, end, rangeStart };
   }
   return week;
 }
