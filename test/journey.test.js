@@ -1818,3 +1818,27 @@ test('a colloquial inaccessible-link report warns before confirmation without re
   assert.deepEqual(task(), before);
   assert.equal(dueReminderCount(db, now), 0);
 });
+
+test('a last-day-of-month assignment waits for the coordinator to enter the hour before reminding', async t => {
+  const now = new Date('2028-02-28T21:30:00Z');
+  const { db, cards, forward, update, chat } = fixture(t, now);
+  await forward(1, 'أرسل تقرير الحضور آخر يوم من هذا الشهر', 42, now.getTime() / 1000);
+  const saved = () => db.prepare('SELECT due_at,due_draft FROM tasks WHERE id=1').get();
+  assert.equal(saved().due_at, null);
+  assert.equal(JSON.parse(saved().due_draft).day, '2028-02-29');
+  const sent = [];
+  const tick = iso => sendReminders(db, new Date(iso), async (text, replyTo) => sent.push({ text, replyTo }));
+  await tick('2028-02-29T06:00:00Z');
+  assert.deepEqual(sent, []);
+
+  await update({ message: { chat, from: { id: 11 }, message_id: 2, text: '١٨:٣٠',
+    reply_to_message: { message_id: 1000 } } });
+  assert.equal(saved().due_at, '2028-02-29T16:30:00.000Z');
+  assert.match(cards.get(1000).text, /2028-02-29 18:30/u);
+  await tick('2028-02-29T16:29:59Z');
+  assert.deepEqual(sent, []);
+  await tick('2028-02-29T16:30:00Z');
+  await tick('2028-02-29T16:31:00Z');
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].replyTo, 1000);
+});

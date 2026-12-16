@@ -713,3 +713,34 @@ test('a coordinator can set a later deadline and enter its exact time', () => {
   const hour = duePrompt(afternoon.draft).options.find(o => o.label === '17:00');
   assert.equal(clarifyDue(afternoon.draft, hour.value).dueAt, '2025-01-07T15:00:00.000Z');
 });
+
+test('the last day of this month uses the message’s Jerusalem calendar month and asks for a missing time', () => {
+  const message = 'أرسل التقرير آخر يوم من هذا الشهر الساعة ١٨:٠٠';
+  for (const [anchor, dueAt] of [
+    ['2026-12-29T08:00:00Z', '2026-12-31T16:00:00.000Z'],
+    ['2026-12-31T22:30:00Z', '2027-01-31T16:00:00.000Z'],
+    ['2028-02-15T08:00:00Z', '2028-02-29T16:00:00.000Z'],
+    ['2027-02-15T08:00:00Z', '2027-02-28T16:00:00.000Z'],
+  ]) assert.equal(parseDue(message, anchor).dueAt, dueAt, anchor);
+
+  const anchor = '2026-12-29T08:00:00Z';
+  const missingClock = parseDue('أرسل التقرير آخر يوم من هذا الشهر', anchor);
+  assert.equal(missingClock.dueAt, null);
+  assert.equal(missingClock.draft?.day, '2026-12-31');
+  assert.equal(missingClock.draft?.hour, null);
+  assert.equal(enterDueTime(missingClock.draft, '١٨:٣٠').dueAt, '2026-12-31T16:30:00.000Z');
+
+  const competing = parseDue('أرسل التقرير ٢٠٢٦-١٢-٣٠ أو آخر يوم من هذا الشهر الساعة ١٨:٠٠', anchor);
+  assert.equal(competing.dueAt, null);
+  assert.deepEqual(competing.draft?.calendarChoices, ['2026-12-30', '2026-12-31']);
+  assert.equal(parseDue('أرسل التقرير ٢٠٢٦-١٢-٣٠، آخر يوم من هذا الشهر الساعة ١٨:٠٠', anchor).dueAt, null);
+
+  for (const text of [
+    'أرسل التقرير آخر يوم عمل من هذا الشهر الساعة ١٨:٠٠',
+    'أرسل التقرير قبل آخر يوم من هذا الشهر الساعة ١٨:٠٠',
+    'أرسل التقرير قبل نهاية الشهر الساعة ١٨:٠٠',
+  ]) assert.equal(parseDue(text, anchor).dueAt, null, text);
+
+  const separate = parseDue('الاجتماع آخر يوم من هذا الشهر الساعة ١٨:٠٠؛ موعد التسليم بكرا الساعة ١٧:٠٠', anchor);
+  assert.equal(separate.dueAt, '2026-12-30T15:00:00.000Z');
+});

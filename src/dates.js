@@ -106,6 +106,9 @@ const tomorrowWords = 'بكرا|بكرة|غدا?';
 const afterTomorrow = dayPhrase(String.raw`بعد\s+(?:${tomorrowWords})`);
 const tomorrow = dayPhrase(tomorrowWords);
 const today = dayPhrase('اليوم');
+const currentMonthLastDay = String.raw`اخر\s+يوم\s+من\s+هذا\s+الشهر`;
+const lastDayOfThisMonth = dayPhrase(currentMonthLastDay);
+const beforeLastDayOfThisMonth = dayPhrase(String.raw`قبل\s+(?:(?:حلول|بداي[ةه])\s+)?${currentMonthLastDay}`);
 const weekdayNames = ['الاحد', 'الاثنين', 'الثلاثاء', 'الاربعاء', 'الخميس', 'الجمعة', 'السبت'];
 const weekdays = weekdayNames.map(day => dayPhrase(day, 'gu'));
 const beforeDate = dayPhrase(String.raw`قبل\s+(?:(?:حلول|بداي[ةه])\s+)?(?:(?:يوم|تاريخ)\s+)?(?:${tomorrowWords}|اليوم|${weekdayNames.join('|')}|\d{4}-\d{1,2}-\d{1,2}|\d{1,2}/\d{1,2}/\d{4})`);
@@ -166,6 +169,16 @@ function needsOffsetAnchor(text) {
 }
 
 function calendarCandidates(text, anchor) {
+  const candidates = ordinaryCalendarCandidates(text, anchor);
+  if (!lastDayOfThisMonth.test(text)) return candidates;
+  // A cutoff or another event's date is not a delivery date.
+  if (beforeLastDayOfThisMonth.test(text) || otherEventMention.test(text)) return [...candidates, null];
+  const last = new Date(anchor + 'T00:00:00Z');
+  last.setUTCMonth(last.getUTCMonth() + 1, 0);
+  return [...candidates, last.toISOString().slice(0, 10)];
+}
+
+function ordinaryCalendarCandidates(text, anchor) {
   const explicit = [
     ...[...text.matchAll(/\b(\d{4})-(\d{1,2})-(\d{1,2})\b/gu)].map(([, year, month, day]) => [year, month, day]),
     ...[...text.matchAll(/\b(\d{1,2})\/(\d{1,2})\/(\d{4})\b/gu)].map(([, day, month, year]) => [year, month, day]),
@@ -389,7 +402,7 @@ function parseDue(text, anchorIso) {
   if (reference && (!clockMatch || findClock(wording.slice(reference.index + reference[0].length)))) {
     return finish({ ...dateDraft, hour: null, minute: 0, period: null });
   }
-  if (!clockMatch && (labeledDelivery || boundaryWithoutClock.test(deadlineText))) {
+  if (!clockMatch && (labeledDelivery || boundaryWithoutClock.test(deadlineText) || lastDayOfThisMonth.test(deadlineText))) {
     // Another event's time cannot fill an unspecified delivery hour. A
     // workday or noon cutoff likewise is not the end of the calendar day.
     return finish({ ...dateDraft, hour: null, minute: 0, period: null });
