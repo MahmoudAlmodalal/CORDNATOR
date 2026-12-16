@@ -4797,10 +4797,14 @@ test('new grouped evaluations stay archived and cannot partially sync as one KPI
     async write(id, requests) { writes.push(id); applyCellChanges(books.get(id), requests); },
   }, now, () => now.getTime());
   const warning = /حوّل كل تقييم في رسالة منفصلة/u;
+  const invalidPeriod = /صحّح فترة أحد التقييمات/u;
+  const invalidScore = /صحّح النسبة في أحد التقييمات/u;
   await forward(1, combined);
   await forward(2, conflicting, { type: 'hidden_user', sender_user_name: trainer.name, date });
   assert.deepEqual({ ...saved(1) }, { original_text: combined, type: 'note', review: 'pending', trainer_id: 'a' });
   assert.match(cards.get(100).text, warning);
+  assert.doesNotMatch(cards.get(100).text, invalidPeriod);
+  assert.doesNotMatch(cards.get(100).text, invalidScore);
   assert.doesNotMatch(cards.get(100).text, /فترة التقييم المحدّدة/u);
   assert.match(cards.get(101).text, warning);
   const select = cards.get(101).reply_markup.inline_keyboard.flat().find(button => button.text.includes('(a)'));
@@ -4819,8 +4823,15 @@ test('new grouped evaluations stay archived and cannot partially sync as one KPI
     const archived = scoreA + '\n' + invalid;
     await forward(messageId, archived);
     assert.deepEqual({ ...saved(messageId) }, { original_text: archived, type: 'note', review: 'pending', trainer_id: 'a' });
-    assert.match(cards.get(104 + messageId - 7).text, warning);
+    const cardText = cards.get(104 + messageId - 7).text;
+    assert.match(cardText, warning);
+    assert.match(cardText, messageId === 7 ? invalidPeriod : invalidScore);
+    assert.doesNotMatch(cardText, messageId === 7 ? invalidScore : invalidPeriod);
   }
+  const both = [scoreA, scoreB, scoreB.replace('٢٠٢٧-٠١', '٢٠٢٧-١٣'), scoreB.replace('٩٠٪', '١٠١٪')].join('\n');
+  await forward(9, both);
+  assert.match(cards.get(106).text, invalidPeriod);
+  assert.match(cards.get(106).text, invalidScore);
   await sync();
   assert.deepEqual([reads, writes], [[], []]);
 

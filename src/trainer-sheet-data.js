@@ -186,12 +186,10 @@ function recognizedScoreDeclaration(line) {
 
 // Intake cannot send two independent ratings to one cell or treat one as prose.
 // Leave existing recorded notes and their sync behavior unchanged.
-function hasMultipleKpiScores(text) {
+function* groupedKpiScoreLines(text) {
   const lines = String(text ?? '').trim().split(/\r?\n/u);
-  if (lines.length < 2) return false;
-  const header = readKpi(text, true, null, true)?.entry;
-  if (!header) return false;
-  let scores = recognizedScoreDeclaration(lines[0]) ? 1 : 0;
+  if (lines.length < 2 || !readKpi(text, true, null, true)?.entry) return;
+  if (recognizedScoreDeclaration(lines[0])) yield lines[0];
   let fence = null;
   for (const line of lines.slice(1)) {
     const match = line.trim().match(/^(`{3,}|~{3,})(.*)$/u);
@@ -200,9 +198,25 @@ function hasMultipleKpiScores(text) {
       else if (match[1][0] === fence[0] && match[1].length >= fence.length && !match[2]) fence = null;
       continue;
     }
-    if (fence === null && recognizedScoreDeclaration(line) && ++scores >= 2) return true;
+    if (fence === null && recognizedScoreDeclaration(line)) yield line;
   }
+}
+
+function hasMultipleKpiScores(text) {
+  let scores = 0;
+  for (const _line of groupedKpiScoreLines(text)) if (++scores >= 2) return true;
   return false;
+}
+
+function inspectKpiGroup(text) {
+  let scores = 0, invalidPeriod = false, invalidScore = false;
+  for (const line of groupedKpiScoreLines(text)) {
+    scores++;
+    const result = readKpi(line, true, null, true);
+    invalidPeriod ||= result?.invalidKpiPeriod === true;
+    invalidScore ||= result?.invalidKpiScore === true;
+  }
+  return scores >= 2 ? { invalidPeriod, invalidScore } : null;
 }
 
 const groupedKpiCandidate = (prefix = 'm.') => `${prefix}type='note' AND ${prefix}review='pending'
@@ -484,5 +498,5 @@ function sheetRecordsByMonth(db, trainerId, months, now, targetsByMonth = new Ma
   return byMonth;
 }
 
-module.exports = { RecordDateError, RecordLinkError, PlanWeekConflictError, kpiEntry, inspectKpi, explicitKpiMonth, hasMultipleKpiScores, groupedKpiCandidate, groupedKpiIds, kpiLabels, kpiRow, sheetRecordsByMonth,
+module.exports = { RecordDateError, RecordLinkError, PlanWeekConflictError, kpiEntry, inspectKpi, explicitKpiMonth, inspectKpiGroup, hasMultipleKpiScores, groupedKpiCandidate, groupedKpiIds, kpiLabels, kpiRow, sheetRecordsByMonth,
   sheetText, sheetWeek, unlinkedPlanMonths, unlinkedKpiGroups, planWeekConflictContext, kpiHoldContext };
