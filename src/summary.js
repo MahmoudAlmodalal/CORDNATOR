@@ -342,6 +342,11 @@ function receivedCursor(db, received, after) {
     : { sql: `AND (${received} IS NULL OR (${received}, m.id) > (?, ?))`, params: [anchor.received, after] };
 }
 
+function reviewTrainerLabel(name, active, max) {
+  const badge = active === 0 ? ' · سابق' : '';
+  return preview(name ?? 'مدرّب غير محدد', max - badge.length) + badge;
+}
+
 function reviewReport(db, view, after, trainer, kind) {
   const received = sqlInstant('m.received_at', { validateDay: true });
   const restart = reviewCommand(view, undefined, trainer?.id, kind);
@@ -353,11 +358,12 @@ function reviewReport(db, view, after, trainer, kind) {
   const label = kind ? `${view.label} · اقتراح: ${kind}` : view.label;
   const predicate = view.predicate();
   const { total } = db.prepare(`SELECT COUNT(*) AS total FROM messages m WHERE ${predicate} ${scope}`).get(...scopeParams);
-  const heading = `الردود ${label}: ${total}${trainer ? ` · ${preview(trainer.name, 100)}` : ''}`;
-  if (!total) return `لا توجد ردود ${label}${trainer ? ` لهذا المدرّب: ${preview(trainer.name, 100)}` : ''}.`;
+  const trainerName = trainer ? reviewTrainerLabel(trainer.name, trainer.active, 100) : '';
+  const heading = `الردود ${label}: ${total}${trainerName ? ` · ${trainerName}` : ''}`;
+  if (!total) return `لا توجد ردود ${label}${trainerName ? ` لهذا المدرّب: ${trainerName}` : ''}.`;
   const maxRows = 20;
   const nextRows = db.prepare(`
-    SELECT m.id, m.card_id, tr.name, t.id AS candidate, m.outcome,
+    SELECT m.id, m.card_id, tr.name, tr.active, t.id AS candidate, m.outcome,
       ${received} AS received
     FROM messages m
     LEFT JOIN trainers tr ON tr.id=m.trainer_id
@@ -370,7 +376,7 @@ function reviewReport(db, view, after, trainer, kind) {
   const lines = [heading];
   if (after === undefined && nextRows.length > maxRows) lines.push(`عرض أقدم ${maxRows} ردًّا.`);
   for (const row of rows) {
-    const trainer = preview(row.name ?? 'مدرّب غير محدد', 60);
+    const trainerName = reviewTrainerLabel(row.name, row.active, 60);
     const time = row.received == null ? 'وقت التحويل غير متاح' : formatDeadline(instantMillis(row.received));
     const candidate = view === replyViews.excluded ? 'محفوظ دون ربط' : row.candidate == null
       ? 'يحتاج اختيار تكليف' : `التكليف المقترح #${row.candidate}`;
@@ -378,7 +384,7 @@ function reviewReport(db, view, after, trainer, kind) {
       : row.outcome === 'followup' ? 'متابعة' : '');
     const proposal = outcome ? ` · اقتراح: ${outcome}` : '';
     const card = row.card_id > 0 ? '' : ' · لم تُرسل البطاقة بعد';
-    lines.push(`• رسالة #${row.id} · ${trainer} · ${time} · ${candidate}${proposal}${card}`);
+    lines.push(`• رسالة #${row.id} · ${trainerName} · ${time} · ${candidate}${proposal}${card}`);
   }
   lines.push(`أوقات التحويل بتوقيت القدس. لفتح بطاقة، أرسل /review ${rows[0].id} مع رقم الرد المطلوب.`);
   if (nextRows.length > maxRows) lines.push(`لبقية الردود: ${reviewCommand(view, rows.at(-1).id, trainer?.id, kind)}`);
@@ -547,7 +553,7 @@ function pendingPages(db, now, { filter, alias, localId, after, day, month, revi
       includeInactiveWithOpenTasks: !queueCommand || Boolean(reminderView), includeInactiveWithReplyState: replyView ? filter : null,
       includeInactiveWithCorrection: correction,
     })
-      : db.prepare('SELECT id,name FROM trainers WHERE id=?').all(localId);
+      : db.prepare('SELECT id,name,active FROM trainers WHERE id=?').all(localId);
     if (!matches.length) return ['لم أجد مدربًا مطابقًا. جرّب وسم المدرب أو معرّفه المحلي.'];
     if (matches.length > 1) {
       const choices = matches.slice(0, 12).map(option => {

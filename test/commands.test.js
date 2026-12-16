@@ -1064,17 +1064,22 @@ test('/pending مراجعة filters and paginates by trainer, including inactive
   assert.match(inbox[0], /أحمد علي \(غير نشط\): \/pending مراجعة id b/u);
   assert.doesNotMatch(inbox[0], /أحمد زيد|رسالة #/u);
   await request('/pending review #أحمد_علي', api, 102);
-  assert.match(inbox[1], /تأكيد الربط: 22[^\n]+أحمد علي/u);
+  assert.match(inbox[1], /^الردود بانتظار تأكيد الربط: 22 · أحمد علي · سابق$/mu);
+  assert.match(inbox[1], /^• رسالة #4 · أحمد علي · سابق · /mu);
   assert.deepEqual(ids(1), Array.from({ length: 20 }, (_, i) => i + 4));
   assert.match(inbox[1], /\/pending مراجعة بعد 23 id b/u);
   await request('/pending مراجعة بعد ٢٣ #أحمد', api, 103);
   assert.match(inbox[2], /\/pending مراجعة بعد 23 id b/u);
   await request('/pending مراجعة بعد 23 id b', api, 104);
   assert.deepEqual(ids(3), [24, 25]);
+  assert.match(inbox[3], /^الردود بانتظار تأكيد الربط: 22 · أحمد علي · سابق$/mu);
   await request('/pending مراجعة #سارة', api, 105);
   assert.match(inbox[4], /لا توجد ردود بانتظار تأكيد الربط لهذا المدرّب: سارة/u);
   await request('/pending مراجعة بعد 99 id b', api, 106);
   assert.match(inbox[5], /ابدأ من جديد بالأمر \/pending مراجعة id b/u);
+  await request('/pending مراجعة', api, 107);
+  assert.match(inbox[6], /^• رسالة #1 · أحمد حسن · 2026-/mu);
+  assert.match(inbox[6], /^• رسالة #3 · مدرّب غير محدد · 2026-/mu);
   assert.ok(inbox.every(text => !text.includes('synthetic') && text.length <= 4096));
 });
 
@@ -1100,7 +1105,8 @@ test('/pending خارج المراجعة finds archived unlinked replies without
   await request('/pending خارج المراجعة #أحمد', api, 110);
   assert.equal(inbox.length, 1);
   assert.equal(inbox[0][1], 110);
-  assert.match(inbox[0][0], /الردود خارج المراجعة: 22[^\n]+أحمد/u);
+  assert.match(inbox[0][0], /^الردود خارج المراجعة: 22 · أحمد · سابق$/mu);
+  assert.match(inbox[0][0], /^• رسالة #4 · أحمد · سابق · /mu);
   assert.deepEqual(ids(0), Array.from({ length: 20 }, (_, i) => i + 4));
   assert.match(inbox[0][0], /\/pending خارج المراجعة بعد 23 id a/u);
   assert.match(inbox[0][0], /\/review 4/u);
@@ -1112,6 +1118,25 @@ test('/pending خارج المراجعة finds archived unlinked replies without
     assert.equal(db.prepare("SELECT COUNT(*) AS count FROM messages WHERE review='excluded'").get().count, 23);
     assert.equal(db.prepare("SELECT COUNT(*) AS count FROM messages WHERE pending_view IS NOT NULL").get().count, 0);
   } finally { db.close(); }
+});
+
+test('a full private review page keeps long former-trainer labels inside the name budget', async t => {
+  const name = 'مدرّب ' + '👩'.repeat(100);
+  const { request } = fixture(t, db => {
+    db.prepare("INSERT INTO trainers(id,name,active) VALUES ('a',?,0)").run(name);
+    const insert = db.prepare(`INSERT INTO messages(id,message_key,trainer_id,received_at,original_text,type,review,outcome)
+      VALUES (?,?,'a','2026-01-15T08:00:00Z','private body','reply','pending','followup')`);
+    for (let id = 1; id <= 21; id++) insert.run(id, `fixture:${id}`);
+  });
+  const inbox = [];
+  await request('/pending مراجعة id a', { async send(text) { inbox.push(text); } });
+  assert.equal(inbox.length, 1);
+  const rows = [...inbox[0].matchAll(/^• رسالة #\d+ · (.+? · سابق) · 2026-/gmu)];
+  assert.equal(rows.length, 20);
+  assert.ok(rows.every(([, label]) => label.length <= 60 && !/[\uD800-\uDFFF]/u.test(label)));
+  assert.match(inbox[0], /\/pending مراجعة بعد 20 id a/u);
+  assert.doesNotMatch(inbox[0], /private body/u);
+  assert.ok(inbox[0].length <= 4096);
 });
 
 test('/pending sorts by actual times and distinguishes invalid dates from missing ones', async t => {
