@@ -2,7 +2,7 @@
 const { archive, authorized, awaitingIntake, usableMessageId } = require('./archive');
 const { trainerChoices, identify, formerTrainerReplySelection, canSelectTrainer } = require('./trainers');
 const { classify, ensureTask, noteReview } = require('./assignments');
-const { groupedKpiCandidate, hasMultipleKpiScores, setGroupedKpiAcknowledged } = require('./trainer-sheet-data');
+const { groupedKpiCandidate, hasMultipleKpiScores, setGroupedKpiAcknowledged, invalidateGroupedKpiAcknowledgement } = require('./trainer-sheet-data');
 const { parseDue, clarifyDue, startDue, enterDueDate, enterDueTime, changeDueDay, readDueDraft } = require('./dates');
 const { renderCard } = require('./cards');
 const { confirmReply, prepareReply, replyOutcome, awaitingReview, excludedFromReview } = require('./replies');
@@ -88,6 +88,7 @@ function change(db, m, field, value) {
   }
   const column = field === 'type' ? 'type' : 'trainer_id';
   if (m[column] === value) return;
+  if (m.type === 'note') invalidateGroupedKpiAcknowledgement(db, m.id);
   db.prepare(`UPDATE messages SET ${column}=? WHERE id=?`).run(value, m.id);
   resolve(db, byId(db, m.id), m.type === 'note' && m.review === 'recorded');
   markDirty(db);

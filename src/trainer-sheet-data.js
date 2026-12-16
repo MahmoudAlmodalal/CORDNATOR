@@ -237,6 +237,10 @@ function groupedKpiAcknowledged(db, message) {
     === groupedKpiAckValue(message);
 }
 
+function invalidateGroupedKpiAcknowledgement(db, messageId) {
+  db.prepare('DELETE FROM settings WHERE key=?').run(groupedKpiAckKey(messageId));
+}
+
 function setGroupedKpiAcknowledged(db, message, acknowledged) {
   if (message.type !== 'note' || message.review !== 'pending' || message.draft != null
       || message.task_id != null || !hasMultipleKpiScores(message.original_text)) return false;
@@ -528,5 +532,5 @@ function sheetRecordsByMonth(db, trainerId, months, now, targetsByMonth = new Ma
   return byMonth;
 }
 
-module.exports = { RecordDateError, RecordLinkError, PlanWeekConflictError, kpiEntry, inspectKpi, explicitKpiMonth, inspectKpiGroup, hasMultipleKpiScores, groupedKpiCandidate, groupedKpiIds, groupedKpiAcknowledged, setGroupedKpiAcknowledged, kpiLabels, kpiRow, sheetRecordsByMonth,
+module.exports = { RecordDateError, RecordLinkError, PlanWeekConflictError, kpiEntry, inspectKpi, explicitKpiMonth, inspectKpiGroup, hasMultipleKpiScores, groupedKpiCandidate, groupedKpiIds, groupedKpiAcknowledged, setGroupedKpiAcknowledged, invalidateGroupedKpiAcknowledgement, kpiLabels, kpiRow, sheetRecordsByMonth,
   sheetText, sheetWeek, unlinkedPlanMonths, unlinkedKpiGroups, planWeekConflictContext, kpiHoldContext };

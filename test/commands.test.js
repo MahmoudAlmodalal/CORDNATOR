@@ -2606,3 +2606,52 @@ test('coordinator can dismiss and restore one archived KPI group without syncing
   assert.match(inbox.at(-1), /\/kpigroup 44/u);
   assert.deepEqual(archived(), before);
 });
+
+for (const staged of [false, true]) test(`a real trainer change expires a KPI dismissal even after switching back (draft=${staged})`, async t => {
+  const { handleUpdate } = require('../src/bot');
+  const { stageCorrection } = require('../src/corrections');
+  const text = 'تقييم جودة الشرح للأسبوع ٤ شهر ٢٠٢٦-١٢: ٨٠٪\nتقييم جودة التلاخيص للأسبوع ١ شهر ٢٠٢٧-٠١: ٩٠٪';
+  const { request, filename } = fixture(t, db => {
+    db.exec("INSERT INTO trainers(id,name,alias) VALUES ('a','أحمد','أحمد'),('b','سارة','سارة')");
+    db.prepare(`INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,card_id,revision)
+      VALUES (44,'group:44',?,'2026-01-15T11:30:00Z','a','note','pending',1044,1)`).run(text);
+  });
+  const config = { chatId: 7, coordinatorId: 7 };
+  const date = new Date('2026-01-15T12:00:00Z'), chat = { id: 7, type: 'private' }, from = { id: 7 };
+  const read = fn => {
+    const db = openDb(filename);
+    try { return fn(db); } finally { db.close(); }
+  };
+  const inbox = [], cards = [];
+  const api = { async send(text) { inbox.push(text); }, async answer() {},
+    async card(id, view) { assert.equal(id, 1044); cards.push(view); return id; } };
+  const act = async update => {
+    const db = openDb(filename);
+    try { await handleUpdate(db, update, config, api, date); } finally { db.close(); }
+  };
+  const button = label => cards.at(-1).reply_markup.inline_keyboard.flat().find(item => item.text === label).callback_data;
+  const click = (id, data) => act({ callback_query: { id, data, from, message: { chat, message_id: 1044 } } });
+  await request('/kpigroup 44', api, 80);
+  await click('dismiss', button('تم فصل التقييمات'));
+  await request('/pending تقييمات مجمعة id a', api, 81);
+  assert.doesNotMatch(inbox.at(-1), /\/kpigroup 44/u);
+  const transfer = async (id, trainer, alias) => {
+    if (staged) {
+      read(db => stageCorrection(db, 44, { trainer_id: trainer }));
+      await request('/correction 44', api, 90 + id);
+      await click('apply-' + id, button('تأكيد التعديل'));
+    } else {
+      await act({ message: { chat, from, message_id: 90 + id, text: '#' + alias,
+        reply_to_message: { message_id: 1044 } } });
+    }
+  };
+  await transfer(1, 'b', 'سارة');
+  await request('/pending تقييمات مجمعة id b', api, 82);
+  assert.match(inbox.at(-1), /\/kpigroup 44/u);
+  await transfer(2, 'a', 'أحمد');
+  await request('/pending تقييمات مجمعة id a', api, 83);
+  assert.match(inbox.at(-1), /\/kpigroup 44/u, 'returning to the former trainer must not revive the old dismissal');
+  assert.equal(read(db => db.prepare("SELECT value FROM settings WHERE key='grouped_kpi_ack:44'").get()), undefined);
+  assert.deepEqual({ ...read(db => db.prepare('SELECT original_text, trainer_id, type, review FROM messages WHERE id=44').get()) },
+    { original_text: text, trainer_id: 'a', type: 'note', review: 'pending' });
+});

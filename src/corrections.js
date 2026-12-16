@@ -2,6 +2,7 @@
 
 const { candidates, suggestTask, confirmReply, prepareReply, recompute } = require('./replies');
 const { ensureTask, noteReview } = require('./assignments');
+const { invalidateGroupedKpiAcknowledgement } = require('./trainer-sheet-data');
 const { sqlCalendarInstant } = require('./sql-timestamps');
 
 function getMessage(db, id) {
@@ -87,6 +88,9 @@ function commitCorrection(db, messageId) {
     } else {
       db.prepare('DELETE FROM tasks WHERE id = ?').run(messageId);
     }
+  }
+  if (message.type === 'note' && (draft.type !== message.type || draft.trainer_id !== message.trainer_id)) {
+    invalidateGroupedKpiAcknowledgement(db, messageId);
   }
   db.prepare('UPDATE messages SET trainer_id = ?, type = ?, candidate_id = ?, draft = NULL WHERE id = ?')
     .run(draft.trainer_id, draft.type, draft.task_id, messageId);
