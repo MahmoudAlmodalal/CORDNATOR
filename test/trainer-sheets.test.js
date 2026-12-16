@@ -4778,6 +4778,21 @@ test('an invalid but recognizable second KPI declaration cannot silently become 
   ]) assert.equal(hasMultipleKpiScores(first + '\n' + tail), false, tail);
 });
 
+test('a numbered score declaration can count as a second KPI without reinterpreting prose', () => {
+  const first = 'تقييم جودة الشرح للأسبوع ٤ شهر ٢٠٢٦-١٢: ٨٠٪';
+  const score = 'تقييم جودة التلاخيص للأسبوع ٤ شهر ٢٠٢٦-١٢: ٩٠٪';
+  for (const marker of ['2. ', '٢. ', '۲) ']) {
+    const numbered = marker + score;
+    assert.equal(hasMultipleKpiScores(first + '\n' + numbered), true, numbered);
+    assert.equal(kpiEntry(first + '\n' + numbered).notes, numbered, 'historical parsing stays unchanged');
+    assert.equal(hasMultipleKpiScores([first, '«', numbered, '»'].join('\n')), false);
+    assert.equal(hasMultipleKpiScores(first + '\n> ' + numbered), false);
+  }
+  for (const prefix of ['٢. مثال: ', '٢/٣ ', '٩٠٪ ', '٢.']) {
+    assert.equal(hasMultipleKpiScores(first + '\n' + prefix + score), false, prefix);
+  }
+});
+
 test('new grouped evaluations stay archived and cannot partially sync as one KPI', async t => {
   const db = openDb();
   t.after(() => db.close());
@@ -4841,8 +4856,9 @@ test('new grouped evaluations stay archived and cannot partially sync as one KPI
     assert.match(cardText, messageId === 7 ? invalidPeriod : invalidScore);
     assert.doesNotMatch(cardText, messageId === 7 ? invalidScore : invalidPeriod);
   }
-  const both = [scoreA, scoreB, scoreB.replace('٢٠٢٧-٠١', '٢٠٢٧-١٣'), scoreB.replace('٩٠٪', '١٠١٪')].join('\n');
+  const both = [scoreA, '٢. ' + scoreB, '٣) ' + scoreB.replace('٢٠٢٧-٠١', '٢٠٢٧-١٣'), '٤. ' + scoreB.replace('٩٠٪', '١٠١٪')].join('\n');
   await forward(9, both);
+  assert.deepEqual({ ...saved(9) }, { original_text: both, type: 'note', review: 'pending', trainer_id: 'a' });
   assert.match(cards.get(106).text, invalidPeriod);
   assert.match(cards.get(106).text, invalidScore);
   await sync();

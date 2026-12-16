@@ -209,9 +209,13 @@ function* groupedKpiScoreLines(text) {
       possibleQuote = [];
     } else if (trimmed === '»') {
       possibleQuote = null;
-    } else if (recognizedScoreDeclaration(line)) {
-      if (possibleQuote) possibleQuote.push(line);
-      else yield line;
+    } else {
+      // Numbering on a later heading does not turn a second rating into prose.
+      // Strip only an ordered-list marker for detection, never in the archive.
+      const declaration = trimmed.replace(/^[0-9٠-٩۰-۹]{1,3}[.)][^\S\r\n]+/u, '');
+      if (!recognizedScoreDeclaration(declaration)) continue;
+      if (possibleQuote) possibleQuote.push(declaration);
+      else yield declaration;
     }
   }
   if (possibleQuote) yield* possibleQuote;
