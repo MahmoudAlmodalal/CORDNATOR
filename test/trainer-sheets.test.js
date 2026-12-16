@@ -3446,7 +3446,7 @@ test('/sync for one month skips evaluation history for trainers already linked t
   let rowsRead = 0;
   const traced = { prepare(sql) {
     const statement = db.prepare(sql);
-    if (!/SELECT original_text, CASE WHEN \? THEN [\s\S]+ AS sent_instant\s+FROM messages WHERE trainer_id=\? AND type='note'/u.test(sql)) return statement;
+    if (!/SELECT id, original_text, CASE WHEN \? THEN [\s\S]+ AS sent_instant\s+FROM messages WHERE trainer_id=\? AND type='note'/u.test(sql)) return statement;
     prepared++;
     return { *iterate(includeImplicit, trainer) {
       read.push(trainer);
@@ -4564,6 +4564,7 @@ test('/sync lists only scoped active KPI holds and caps undo previews', async t 
     [73, 'b', '2027-01', 'active'], [74, 'b', '2027-01', 'active'], [75, 'b', '2027-01', 'active'],
     [76, 'a', '2026-12', 'clear'], [77, 'a', '2026-12', 'stale'],
     [78, 'b', '2027-01', 'invalid'], [79, 'a', '2026-11', 'active'],
+    [80, 'a', '2026-11', 'stale'], [81, 'a', '2026-11', 'active'],
   ]) {
     insert.run(id, 'fixture-private-' + id, `تقييم جودة الشرح للأسبوع ٢ شهر ${month}: ٧٦٪\nملاحظة تجريبية خاصة`, trainer);
     const context = kpiHoldContext(db, id);
@@ -4574,6 +4575,7 @@ test('/sync lists only scoped active KPI holds and caps undo previews', async t 
       version: 'a'.repeat(16),
     }));
   }
+  db.prepare("UPDATE messages SET received_at='2026-11-30T10:00:00Z' WHERE id=81").run();
   const saved = () => db.prepare("SELECT key,value FROM settings WHERE key NOT GLOB 'sync_report:*' ORDER BY key").all();
   const before = saved();
   let id = 100;
@@ -4582,7 +4584,7 @@ test('/sync lists only scoped active KPI holds and caps undo previews', async t 
     let output;
     await sendSyncReport(db, trainers, message, parseSyncRequest(message), async reply => { output = reply; },
       () => Date.parse('2027-01-02T09:00:00Z'));
-    assert.doesNotMatch(output, /fixture-private|private malformed hold|ملاحظة تجريبية خاصة|٧٦٪|bad date|\/kpihold (?:76|77|78|79) clear/u);
+    assert.doesNotMatch(output, /fixture-private|private malformed hold|ملاحظة تجريبية خاصة|٧٦٪|bad date|\/kpihold (?:76|77|78|79|80|81) clear/u);
     return output;
   };
 
@@ -4594,6 +4596,8 @@ test('/sync lists only scoped active KPI holds and caps undo previews', async t 
   assert.match(scoped, /استثناءات تقييم فعّالة: 2/u);
   assert.match(scoped, /\/kpihold 71 clear/u);
   assert.doesNotMatch(scoped, /سارة|\/kpihold (?:73|74|75) clear/u);
-  assert.doesNotMatch(await report('/sync ٢٠٢٦-١١ id a'), /استثناءات تقييم فعّالة| clear/u);
+  const detached = await report('/sync ٢٠٢٦-١١ id a');
+  assert.match(detached, /مدخلات تقييم بلا ملف شهر مرتبط[^\n]*\n• أحمد التجريبي · 2026-11: 2/u);
+  assert.doesNotMatch(detached, /استثناءات تقييم فعّالة| clear/u);
   assert.deepEqual(saved(), before);
 });

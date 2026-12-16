@@ -6,7 +6,7 @@ const { sqlInstant, sqlDeadline } = require('./sql-timestamps');
 const { confirmedLink } = require('./replies');
 const { validCalendarMonth, calendarMidnight } = require('./dates');
 const { planWeekDecisionKey, inspectPlanWeekDecision } = require('./plan-week-receipt');
-const { kpiHoldKey, parseKpiHold } = require('./kpi-hold-receipt');
+const { kpiHoldKey, parseKpiHold, activeKpiHoldReceipts } = require('./kpi-hold-receipt');
 
 function messageInstant(alias = '') {
   const prefix = alias ? `${alias}.` : '';
@@ -186,21 +186,28 @@ function* unlinkedKpiGroups(db, trainers, targets, month) {
     if (!linkedMonths.has(trainer.id)) linkedMonths.set(trainer.id, new Set());
     linkedMonths.get(trainer.id).add(month);
   }
-  let notes;
+  let notes, holds;
   for (const trainer of trainers) {
     const linked = linkedMonths.get(trainer.id);
     if (month && linked?.has(month)) continue;
     // Without any mapping, keep explicit-month notices but do not infer
     // that the trainer's ordinary evaluations are intended for Sheets.
     const includeImplicit = Boolean(linked?.size);
-    notes ??= db.prepare(`SELECT original_text, CASE WHEN ? THEN ${messageInstant()} END AS sent_instant
+    notes ??= db.prepare(`SELECT id, original_text, CASE WHEN ? THEN ${messageInstant()} END AS sent_instant
       FROM messages WHERE trainer_id=? AND type='note' AND review='recorded'`);
     const missing = new Map();
-    for (const { original_text: text, sent_instant: sent } of notes.iterate(Number(includeImplicit), trainer.id)) {
+    for (const { id, original_text: text, sent_instant: sent } of notes.iterate(Number(includeImplicit), trainer.id)) {
       const evaluation = readKpi(text, true, null, includeImplicit)?.entry;
       if (!evaluation) continue;
       const destination = evaluation.month ?? (sent == null ? null : period(sent, 0).month);
       if (!destination || (month && month !== destination) || linked?.has(destination)) continue;
+      if (evaluation.month && sent == null) {
+        // A hold belongs to the archived note, not the workbook mapping.
+        // Still verify its date if there is no mapping and the query skipped it.
+        holds ??= new Map(Array.from(activeKpiHoldReceipts(db), item => [item.id, item.binding]));
+        const binding = holds.get(id);
+        if (binding && kpiHoldContext(db, id)?.binding === binding) continue;
+      }
       missing.set(destination, (missing.get(destination) ?? 0) + 1);
     }
     for (const [month, count] of missing) yield { trainer, month, count };
