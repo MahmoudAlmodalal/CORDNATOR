@@ -31,6 +31,19 @@ function sheetWeek(text) {
   return weekNumber(sheetText(text).match(weekPattern)?.[1]);
 }
 
+function planWeek(text) {
+  const normalized = sheetText(text);
+  let week = 0, previous = null;
+  for (const match of normalized.matchAll(new RegExp(weekPattern.source, 'gu'))) {
+    const current = weekNumber(match[1]);
+    if (previous && previous.week !== current
+        && /^[\s،,]*او\s*$/u.test(normalized.slice(previous.end, match.index))) return null;
+    week ||= current;
+    previous = { week: current, end: match.index + match[0].length };
+  }
+  return week;
+}
+
 const kpiLabels = [
   'الالتزام بالخطة ومواعيد تسليم المحاضرات', 'التعديل على ملاحظات الفيديو', 'جودة الشرح',
   'جودة التلاخيص', 'خطة الأسبوع من خطة النشر', 'متابعة الأفكار الإبداعية',
@@ -125,6 +138,13 @@ class RecordLinkError extends Error {
   }
 }
 
+class PlanWeekConflictError extends Error {
+  constructor(taskId) {
+    super(`Conflicting plan weeks for task #${taskId}`);
+    this.issue = { code: 'plan_week_conflict', taskId };
+  }
+}
+
 function taskType(title) {
   if (/كويز|اختبار تفاعلي/u.test(title)) return 'كويز تفاعلي';
   if (/ملخص|تلخيص/u.test(title)) return 'ملخصات';
@@ -182,7 +202,7 @@ function unlinkedPlanMonths(db, trainerId, linked, onlyMonth) {
 }
 
 function sheetRecordsByMonth(db, trainerId, months, now) {
-  /** @type {Map<string, { plans: object[], evaluations: object[], error?: RecordDateError | RecordLinkError }> } */
+  /** @type {Map<string, { plans: object[], evaluations: object[], error?: RecordDateError | RecordLinkError | PlanWeekConflictError }> } */
   const byMonth = new Map(months.map(month => [month, { plans: [], evaluations: [] }]));
   const tasks = db.prepare(`
     SELECT t.id, t.title, t.due_at, t.status, t.last_reply_id, m.id AS request_id, m.original_text,
@@ -208,7 +228,14 @@ function sheetRecordsByMonth(db, trainerId, months, now) {
     const destination = period(date, 0);
     const records = byMonth.get(destination.month);
     if (!records) continue;
-    const week = sheetWeek(task.original_text) || destination.week;
+    const requestedWeek = planWeek(task.original_text);
+    if (requestedWeek === null) {
+      // Holding this workbook preserves any prior plan row; omitting the
+      // task would instead make the writer clear its previous cells.
+      records.error ??= new PlanWeekConflictError(task.id);
+      continue;
+    }
+    const week = requestedWeek || destination.week;
     const type = taskType(sheetText(task.title));
     const due = task.due_instant == null ? null
       : `${localDay.format(localDate(task.due_instant))} ${localTime.format(localDate(task.due_instant))}`;
@@ -257,5 +284,5 @@ function sheetRecordsByMonth(db, trainerId, months, now) {
   return byMonth;
 }
 
-module.exports = { RecordDateError, RecordLinkError, kpiEntry, inspectKpi, explicitKpiMonth, kpiLabels, kpiRow, sheetRecordsByMonth,
+module.exports = { RecordDateError, RecordLinkError, PlanWeekConflictError, kpiEntry, inspectKpi, explicitKpiMonth, kpiLabels, kpiRow, sheetRecordsByMonth,
   sheetText, sheetWeek, unlinkedPlanMonths };

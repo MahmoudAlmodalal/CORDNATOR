@@ -909,6 +909,52 @@ test('an invalid archived request link holds only the known affected Sheets mont
   assert.equal(sheetSyncStatus(db, 'fake-january-a', now.getTime()).issue, undefined);
 });
 
+test('competing explicit plan weeks hold only the affected workbook without changing its existing row', async t => {
+  const db = openDb();
+  t.after(() => db.close());
+  const janId = 'fake-january-week', febId = 'fake-february-week';
+  const trainer = { id: 'a', name: 'أحمد', google_sheets: { '2026-01': janId, '2026-02': febId } };
+  loadTrainers(db, [trainer]);
+  db.exec(`INSERT INTO messages(id,message_key,trainer_id,type,review,task_id,original_text,received_at) VALUES
+      (1,'fixture:1','a','request','recorded',1,'طلب تجريبي خاص للأسبوع ٢ أو الأسبوع الثاني','2026-01-15T08:00:00Z');
+    INSERT INTO tasks(id,trainer_id,title,due_at) VALUES
+      (1,'a','تقرير العنوان الخاص','2026-01-15T15:00:00Z');`);
+  const books = new Map([
+    [janId, fakeWorkbook(trainer.name, 1, 2026).workbook],
+    [febId, fakeWorkbook(trainer.name, 2, 2026).workbook],
+  ]);
+  const reads = [], writes = [];
+  const api = {
+    async read(id) { reads.push(id); return structuredClone(books.get(id)); },
+    async write(id, requests) { writes.push(id); applyCellChanges(books.get(id), requests); },
+  };
+  const now = new Date('2026-01-15T12:00:00Z');
+  const sync = () => syncTrainerSheets(db, sheetTargets([trainer]), api, now, () => now.getTime());
+  assert.equal(sheetRecordsByMonth(db, 'a', ['2026-01'], now).get('2026-01').plans[0].week, 2);
+  await sync();
+  assert.deepEqual(writes, [janId], 'the same repeated week is valid');
+  const janBefore = structuredClone(books.get(janId));
+
+  db.exec(`UPDATE messages SET original_text='طلب تجريبي خاص للأسبوع ٢ أو الأسبوع ٣' WHERE id=1;
+    INSERT INTO messages(id,message_key,trainer_id,type,review,task_id,original_text,received_at) VALUES
+      (2,'fixture:2','a','request','recorded',2,'أرسل خطة الشهر للأسبوع ٢، بناء على عمل الأسبوع ١','2026-01-17T08:00:00Z');
+    INSERT INTO tasks(id,trainer_id,title,due_at) VALUES
+      (2,'a','جدول الشهر القادم','2026-02-10T13:00:00Z');`);
+  assert.equal(sheetRecordsByMonth(db, 'a', ['2026-02'], now).get('2026-02').plans[0].week, 2);
+  await assert.rejects(sync(), /Conflicting plan weeks for task #1/u);
+  assert.deepEqual(books.get(janId), janBefore);
+  assert.deepEqual(reads, [janId, febId]);
+  assert.deepEqual(writes, [janId, febId]);
+  assert.equal(sheetSyncStatus(db, janId, now.getTime()).issue?.code, 'plan_week_conflict');
+  const reports = [];
+  await sendSyncReport(db, [trainer], { message_id: 30, chat: { id: 7 } }, { month: '2026-01' },
+    async text => { reports.push(text); }, () => now.getTime());
+  assert.match(reports[0], /تعارض في أسبوع خطة التكليف #1/u);
+  assert.match(reports[0], /\/task 1/u);
+  assert.doesNotMatch(reports[0], /طلب تجريبي خاص|العنوان الخاص|fake-january-week/u);
+  assert.deepEqual(reads, [janId, febId], 'status does not contact Sheets');
+});
+
 test('near-match KPI row labels are not treated as the official criteria', async t => {
   const db = openDb();
   t.after(() => db.close());
