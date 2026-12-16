@@ -360,14 +360,27 @@ async function check(bundle, tooling) {
       assert.equal(downloads.length, downloadsBeforeHold + bothFiles.length);
       return seconds;
     };
+    const reportHeldExport = async message_id => {
+      await webhook({ message_id, text: '/sync' });
+      const reply = sends.at(-1);
+      assert.equal(reply.reply_parameters?.message_id, message_id);
+      const line = reply.text.split('\n').find(text => text.includes('آخر طلب Excel'));
+      assert.match(line, /\(#30\): تأكّد إرسال الأرشيف فقط[^\n]+طلبات Excel مؤجّلة حتى نحو \d{4}-\d\d-\d\d \d\d:\d\d بتوقيت القدس/u);
+      assert.match(line, /إذا أعاد Telegram تسليم الطلب نفسه[^\n]+ما دام الأرشيف لم يتغيّر/u);
+      assert.doesNotMatch(line, /تأكّد إرسال الملفّين|[a-f0-9]{64}/u);
+      assert.deepEqual(downloads.slice(downloadsBeforeHold), bothFiles, '/sync must not retry either file');
+      return line;
+    };
     const beforeRestart = await checkDeferred(heldExport);
+    const originalHeldReport = await reportHeldExport(36);
     await restart();
+    assert.equal(await reportHeldExport(37), originalHeldReport, 'the saved Excel retry time must survive a restart');
     assert.ok(await checkDeferred(heldExport) <= beforeRestart, 'a restart must not extend the saved delay');
     await checkDeferred({ message_id: 31, text: 'إكسل' });
     await webhook(exportRequest, { ok: true, exported: true });
     assert.equal(downloads.length, downloadsBeforeHold + bothFiles.length,
       'the already delivered export stays complete and no workbook is sent during the delay');
-    console.log('Local workerd restart preserved the Telegram delay and did not send another Excel file.');
+    console.log('Local workerd /sync reported the same Excel retry time after restart without sending another file.');
     console.log('Local workerd restart kept the original task and card and resumed only its undelivered Excel file.');
     console.log('The proposed-reply task filter showed only the matching open task without exposing reply text.');
     console.log('Unassigned forwarded requests stayed discoverable through intake and their card could be reopened.');
