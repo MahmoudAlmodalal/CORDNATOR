@@ -1405,6 +1405,13 @@ for (const outside of [false, true]) test(
   const row = JSON.parse(decision());
   assert.equal(row.week, 3);
   assert.match(row.binding, /^[a-f0-9]{64}$/u);
+  await command(136, '/planpreview 1');
+  assert.match(inbox.at(-1), /خطة التكليف #1 · 2026-01 · الأسبوع 3/u);
+  assert.match(inbox.at(-1), /اختيار محفوظ للربط الحالي/u);
+  await command(137, '/planpreview 1', { trainers: [changed] });
+  assert.match(inbox.at(-1), /لم يُحدَّد الأسبوع: اختيار الأسبوع المحفوظ لا يطابق الربط الحالي/u);
+  assert.doesNotMatch(inbox.at(-1), /الأسبوع 3/u);
+  assert.deepEqual(JSON.parse(decision()), row, 'preview does not change the saved selection');
   const sent = inbox.length;
   await command(32, confirm);
   assert.equal(inbox.length, sent);

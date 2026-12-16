@@ -806,6 +806,13 @@ async function check(bundle, tooling) {
     assert.match(sends.at(-1).text, /عرض التكليفات بلا ملف خطة في Google Sheets متاح في n8n فقط/u);
     assert.deepEqual([edits.length, reminderAttempts.length, downloads.length], beforeRecovery);
 
+    const planPreview = { message_id: 1110, text: '/planpreview ١١٠١' };
+    await webhook(planPreview);
+    await webhook(planPreview);
+    assert.equal(sends.length, beforeHold + 4);
+    assert.match(sends.at(-1).text, /معاينة خطة Google Sheets متاحة في n8n فقط/u);
+    assert.deepEqual([edits.length, reminderAttempts.length, downloads.length], beforeRecovery);
+
     stateDir = mkdtempSync(join(dataDir, 'grouped-kpi-probe-'));
     await restart();
     const groupedText = [

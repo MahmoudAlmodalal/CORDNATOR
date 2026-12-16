@@ -476,6 +476,32 @@ const planWeekBinding = (task, target) => createHash('sha256').update(JSON.strin
   task.id, task.request_key, task.original_text, target.trainer.id, target.trainer.name, target.month, target.spreadsheetId,
 ])).digest('hex');
 
+function resolvedPlanWeek(task, destination, target, readDecision) {
+  const parsed = planWeek(task.original_text);
+  if (parsed !== null && parsed !== 'unsupported') return {
+    week: parsed || destination.week, source: parsed ? 'explicit' : 'calendar',
+  };
+  const decision = target ? inspectPlanWeekDecision(readDecision(task.id), planWeekBinding(task, target)) : null;
+  if (decision?.week != null) return { week: decision.week, source: 'saved' };
+  return { week: null, problem: decision?.problem ?? (parsed === 'unsupported' ? 'unsupported' : 'conflict'),
+    decisionProblem: decision?.problem, unsupported: parsed === 'unsupported' };
+}
+
+function planPlacementPreview(db, targets, taskId) {
+  if (!Number.isSafeInteger(taskId) || taskId <= 0) return null;
+  const task = db.prepare(`SELECT t.id,t.trainer_id,t.due_at,m.original_text,m.message_key AS request_key,
+    ${planMonthInstant} AS instant,${planDateSource} AS date_source
+    FROM tasks t ${planRequestJoin} WHERE t.id=?`).get(taskId);
+  if (!task) return null;
+  if (task.instant == null) return { problem: task.due_at ? 'deadline' : 'request_date' };
+  const destination = period(task.instant, 0);
+  const target = targets.find(entry => entry.trainer.id === task.trainer_id && entry.month === destination.month);
+  const local = resolvedPlanWeek(task, destination, target,
+    id => db.prepare('SELECT value FROM settings WHERE key=?').get(planWeekDecisionKey(id))?.value);
+  return { ...local, month: destination.month, day: localDay.format(localDate(task.instant)),
+    dateSource: task.date_source, mapped: Boolean(target) };
+}
+
 function planWeekConflictContext(db, targets, taskId) {
   if (!Number.isSafeInteger(taskId) || taskId <= 0) return null;
   const task = db.prepare(`SELECT t.id, t.trainer_id, t.due_at, m.message_key AS request_key, m.original_text,
@@ -493,6 +519,9 @@ function planWeekConflictContext(db, targets, taskId) {
 
 const planDue = sqlDeadline('t.due_at'), planRequested = messageInstant('m');
 const planMonthInstant = `CASE WHEN t.due_at IS NULL OR t.due_at='' THEN ${planRequested} ELSE ${planDue} END`;
+const planOriginal = sqlInstant('m.original_at', { validateDay: true });
+const planDateSource = `CASE WHEN t.due_at IS NOT NULL AND t.due_at<>'' THEN 'deadline'
+  WHEN ${planOriginal} IS NOT NULL THEN 'original' ELSE 'receipt' END`;
 
 function planMonthBounds(month) {
   if (!validCalendarMonth(month) || month < '1970-01') return null;
@@ -579,24 +608,16 @@ function sheetRecordsByMonth(db, trainerId, months, now, targetsByMonth = new Ma
     const destination = period(date, 0);
     const records = byMonth.get(destination.month);
     if (!records) continue;
-    const parsedWeek = planWeek(task.original_text);
-    let requestedWeek = parsedWeek === 'unsupported' ? null : parsedWeek, decisionProblem;
-    if (requestedWeek === null) {
-      const target = targetsByMonth.get(destination.month);
-      if (target) {
-        readDecision ??= db.prepare('SELECT value FROM settings WHERE key=?');
-        const decision = inspectPlanWeekDecision(readDecision.get(planWeekDecisionKey(task.id))?.value, planWeekBinding(task, target));
-        requestedWeek = decision.week;
-        decisionProblem = decision.problem;
-      }
-    }
-    if (requestedWeek === null) {
+    const { week, decisionProblem, unsupported } = resolvedPlanWeek(task, destination, targetsByMonth.get(destination.month), id => {
+      readDecision ??= db.prepare('SELECT value FROM settings WHERE key=?');
+      return readDecision.get(planWeekDecisionKey(id))?.value;
+    });
+    if (week === null) {
       // Holding this workbook preserves any prior plan row; omitting the
       // task would instead make the writer clear its previous cells.
-      records.error ??= new PlanWeekConflictError(task.id, decisionProblem, parsedWeek === 'unsupported');
+      records.error ??= new PlanWeekConflictError(task.id, decisionProblem, unsupported);
       continue;
     }
-    const week = requestedWeek || destination.week;
     const type = taskType(sheetText(task.title));
     const due = task.due_instant == null ? null
       : `${localDay.format(localDate(task.due_instant))} ${localTime.format(localDate(task.due_instant))}`;
@@ -653,4 +674,4 @@ function sheetRecordsByMonth(db, trainerId, months, now, targetsByMonth = new Ma
 }
 
 module.exports = { RecordDateError, RecordLinkError, PlanWeekConflictError, kpiEntry, inspectKpi, explicitKpiMonth, inspectKpiGroup, hasMultipleKpiScores, hasNumberedKpiHeading, groupedKpiCandidate, groupedKpiIds, groupedKpiAcknowledged, setGroupedKpiAcknowledged, invalidateGroupedKpiAcknowledgement, invalidGroupedKpiAcknowledgementCount, staleKpiHoldCounts, kpiLabels, kpiRow, explicitKpiArchiveDateStatus, implicitKpiPeriod, sheetRecordsByMonth,
-  sheetText, sheetWeek, unlinkedPlanMonths, unlinkedPlanTasks, unlinkedKpiGroups, planWeekConflictContext, kpiHoldContext };
+  sheetText, sheetWeek, unlinkedPlanMonths, unlinkedPlanTasks, unlinkedKpiGroups, planPlacementPreview, planWeekConflictContext, kpiHoldContext };

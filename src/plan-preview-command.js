@@ -1,0 +1,51 @@
+'use strict';
+
+const { readDirectory } = require('./db');
+const { sendCommandReply } = require('./command-reply');
+const { sheetTargets } = require('./trainer-sheets');
+const { planPlacementPreview } = require('./trainer-sheet-data');
+
+function parsePlanPreviewRequest(message) {
+  if (!Number.isSafeInteger(message?.message_id) || message.forward_origin || message.forward_date ||
+      typeof message.text !== 'string') return null;
+  const text = message.text.trim();
+  if (!/^\/planpreview(?=\s|$)/u.test(text)) return null;
+  const normalized = text.replace(/[٠-٩۰-۹]/gu, digit => String(digit.charCodeAt(0) & 15));
+  const id = Number(normalized.match(/^\/planpreview\s+#?([1-9]\d*)$/u)?.[1]);
+  return { taskId: Number.isSafeInteger(id) ? id : null };
+}
+
+function buildPreview(db, trainers, taskId) {
+  if (taskId == null) return 'استخدم /planpreview 42 مع رقم التكليف لمعاينة شهر وأسبوع الخطة.';
+  let targets;
+  try { readDirectory(trainers); targets = sheetTargets(trainers); }
+  catch { return 'تعذّر التحقّق من ربط ملفات الخطة. راجع /sync.'; }
+  const info = planPlacementPreview(db, targets, taskId);
+  if (!info) return 'لم أجد تكليفًا محفوظًا برابط طلب مطابق لهذا الرقم.';
+  if (!('month' in info)) return (info.problem === 'deadline'
+    ? 'الموعد المحفوظ غير صالح؛ لا يمكن تحديد شهر الخطة من تاريخ الطلب بدلًا منه.'
+    : 'تاريخ الطلب ووقت التحويل غير صالحين؛ لا يمكن تحديد شهر الخطة.') + ` راجع /task ${taskId}.`;
+  const dates = { deadline: 'الموعد المحفوظ', original: 'تاريخ الطلب', receipt: 'وقت التحويل' };
+  const sources = { explicit: 'الأسبوع مذكور في الطلب', calendar: 'الأسبوع محسوب من التاريخ', saved: 'اختيار محفوظ للربط الحالي' };
+  const problems = { conflict: 'تعارض في أسابيع الطلب', unsupported: 'الأسبوع المطلوب خارج نطاق القالب',
+    unreadable: 'اختيار الأسبوع المحفوظ غير قابل للقراءة', stale: 'اختيار الأسبوع المحفوظ لا يطابق الربط الحالي' };
+  const basis = `بحسب ${dates[info.dateSource]}: ${info.day} (بتوقيت القدس).`;
+  const lines = [info.week == null ? `معاينة خطة التكليف #${taskId} · ${info.month}`
+    : `معاينة خطة التكليف #${taskId} · ${info.month} · الأسبوع ${info.week}`, basis];
+  if (info.week == null) {
+    lines.push(`لم يُحدَّد الأسبوع: ${problems[info.problem]}.`);
+    if (info.mapped) lines.push(`راجع /sync. لاختيار أسبوع، أضف رقمه بعد /planweek ${taskId}.`);
+  } else lines.push(sources[info.source] + '.');
+  if (!info.mapped) lines.push('لا يوجد ملف خطة مرتبط لهذا المدرّب والشهر.');
+  lines.push('هذه معاينة من السجل المحلي، وليست تأكيدًا للكتابة في Google Sheets.');
+  return lines.join('\n');
+}
+
+function sendPlanPreviewReply(db, trainers, message, request, send, runtime = 'n8n') {
+  const key = `plan_preview_report:${message.chat.id}:${message.message_id}`;
+  return sendCommandReply(db, key, send, () => runtime === 'Cloudflare'
+    ? 'معاينة خطة Google Sheets متاحة في n8n فقط.'
+    : buildPreview(db, trainers, request.taskId));
+}
+
+module.exports = { parsePlanPreviewRequest, sendPlanPreviewReply };

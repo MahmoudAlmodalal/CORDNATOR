@@ -2864,3 +2864,67 @@ test('/planmissing privately lists exact missing plan rows including closed and 
   try { assert.equal(db.prepare('SELECT status FROM tasks WHERE id=41').get().status, 'done'); }
   finally { db.close(); }
 });
+
+test('/planpreview explains the expected local month and week without reading a workbook', async t => {
+  const { request, options, filename } = fixture(t, db => {
+    db.exec("INSERT INTO trainers(id,name,alias) VALUES ('a','أحمد','أحمد')");
+    const insert = db.prepare(`INSERT INTO messages(id,message_key,original_at,received_at,original_text,type,review,trainer_id,task_id)
+      VALUES (?, ?, ?, ?, ?, ?, 'recorded', 'a', ?)`);
+    const task = db.prepare("INSERT INTO tasks(id,trainer_id,title,due_at) VALUES (?,'a','عنوان تجريبي خاص',?)");
+    const add = (id, due, text, original, sent, type = 'request', link = id) => {
+      insert.run(id, 'private-source-' + id, original, sent, text, type, link);
+      task.run(id, due);
+    };
+    const dec = '2025-12-31T21:59:59Z', jan = '2025-12-31T22:00:00Z';
+    add(41, jan, 'طلب تجريبي خاص', dec, dec);
+    add(42, null, 'طلب تجريبي خاص للأسبوع ٤', jan, '2026-01-15T05:00:00Z');
+    add(43, null, 'طلب تجريبي خاص', 'bad source', '2026-02-08T07:00:00Z');
+    add(44, '2026-02-30T10:00:00Z', 'طلب تجريبي خاص', jan, jan);
+    add(45, null, 'طلب تجريبي خاص', jan, jan, 'note');
+    add(46, null, 'طلب تجريبي خاص', jan, jan, 'request', 41);
+    add(47, jan, 'طلب تجريبي خاص من الأسبوع ٢ إلى الأسبوع ٤', dec, dec);
+  });
+  options.trainers = [{ id: 'a', name: 'أحمد', google_sheets: { '2026-01': 'private-workbook' } }];
+  const snapshot = () => {
+    const db = openDb(filename);
+    try { return [db.prepare('SELECT * FROM tasks ORDER BY id').all(), db.prepare('SELECT * FROM messages ORDER BY id').all(),
+      db.prepare("SELECT * FROM settings WHERE key NOT GLOB 'plan_preview_report:*' ORDER BY key").all()]; }
+    finally { db.close(); }
+  };
+  const before = snapshot(), sent = [];
+  const api = { async send(text, replyTo) { sent.push({ text, replyTo }); },
+    async card() { assert.fail('preview must not modify cards'); },
+    async upload() { assert.fail('preview must not upload'); },
+    get sheets() { assert.fail('preview must not read or write a workbook'); } };
+  await request('/planpreview ٤١', api, 170, 99);
+  await request('/planpreview ٤١', api, 170, 7, 'group');
+  assert.deepEqual(sent, []);
+  await request('/planpreview ٤١', api, 170);
+  await request('/planpreview ٤١', api, 170);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].replyTo, 170);
+  assert.match(sent[0].text, /#41[^\n]*2026-01[^\n]*الأسبوع 1/u);
+  assert.match(sent[0].text, /بحسب الموعد المحفوظ: 2026-01-01/u);
+  assert.match(sent[0].text, /ليست تأكيدًا للكتابة/u);
+  await request('/planpreview 42', api, 171);
+  assert.match(sent.at(-1).text, /2026-01[^\n]*الأسبوع 4/u);
+  assert.match(sent.at(-1).text, /بحسب تاريخ الطلب: 2026-01-01/u);
+  assert.match(sent.at(-1).text, /الأسبوع مذكور في الطلب/u);
+  await request('/planpreview 43', api, 172);
+  assert.match(sent.at(-1).text, /2026-02[^\n]*الأسبوع 2/u);
+  assert.match(sent.at(-1).text, /بحسب وقت التحويل: 2026-02-08/u);
+  assert.match(sent.at(-1).text, /لا يوجد ملف خطة مرتبط/u);
+  await request('/planpreview 44', api, 173);
+  assert.match(sent.at(-1).text, /الموعد المحفوظ غير صالح/u);
+  assert.doesNotMatch(sent.at(-1).text, /الأسبوع|2026-01/u);
+  for (const [index, id] of [45, 46, 99].entries()) {
+    await request('/planpreview ' + id, api, 174 + index);
+    assert.match(sent.at(-1).text, /لم أجد تكليفًا محفوظًا برابط طلب مطابق/u);
+  }
+  await request('/planpreview 47', api, 177);
+  assert.match(sent.at(-1).text, /لم يُحدَّد الأسبوع[^\n]*تعارض/u);
+  assert.match(sent.at(-1).text, /\/planweek 47/u);
+  assert.doesNotMatch(sent.at(-1).text, /الأسبوع [1-4]/u);
+  for (const { text } of sent) assert.doesNotMatch(text, /طلب تجريبي|عنوان تجريبي|private-|bad source|2026-02-30/u);
+  assert.deepEqual(snapshot(), before);
+});
