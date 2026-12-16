@@ -120,6 +120,7 @@ async function check(bundle, tooling) {
               ok: false, error_code: 429, parameters: { retry_after: 300 },
             }, { status: 429 });
             if (failure === 'timeout') return Response.json({ ok: false, error_code: 408 }, { status: 408 });
+            if (failure === 'rejected') return Response.json({ ok: false, error_code: 403 }, { status: 403 });
             if (failure === 'outage') return Response.json({ ok: false, error_code: 503 }, {
               status: 503, headers: { 'Retry-After': new Date(Date.now() + 240_000).toUTCString() },
             });
@@ -512,6 +513,21 @@ async function check(bundle, tooling) {
     assert.deepEqual(downloads.slice(beforeRejection), [archive, archive, tracking]);
     assert.match(await status(619), /\(#617\): تأكّد إرسال الملفّين/u);
     console.log('Local workerd preserved the latest archive rejection through restart and allowed a confirmed replay.');
+
+    const beforeTrackingRejection = downloads.length;
+    const rejectedTracking = { message_id: 621, text: '/export' };
+    trackingFailure = 'rejected';
+    await webhook(rejectedTracking, null);
+    assert.deepEqual(downloads.slice(beforeTrackingRejection), [archive, tracking]);
+    await restart();
+    const rejectedTrackingReport = await status(622);
+    assert.match(rejectedTrackingReport, /\(#621\): تأكّد إرسال الأرشيف؛ رفض Telegram إرسال ملف المتابعة/u);
+    assert.doesNotMatch(rejectedTrackingReport, /[a-f0-9]{64}|تأكّد إرسال الملفّين/u);
+    assert.deepEqual(downloads.slice(beforeTrackingRejection), [archive, tracking], 'status must not resend either file');
+    await webhook(rejectedTracking, { ok: true, exported: true });
+    assert.deepEqual(downloads.slice(beforeTrackingRejection), [archive, tracking, tracking]);
+    assert.match(await status(623), /\(#621\): تأكّد إرسال الملفّين/u);
+    console.log('Local workerd kept the confirmed archive through restart and retried only the rejected tracking workbook.');
 
     stateDir = mkdtempSync(join(dataDir, 'telegram-outage-probe-'));
     await restart();
