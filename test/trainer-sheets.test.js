@@ -3930,7 +3930,8 @@ test('/sync keeps unreadable plan observations until a successful scheduled rech
   assert.equal(writes.length, 2, 'reconstruct the observation without repeating the original writes');
 });
 
-for (const loseReceipt of [false, true]) test(`/sync positions track confirmed plan row insertions (lost receipt=${loseReceipt})`, async t => {
+for (const stale of [false, true]) for (const loseReceipt of [false, true]) test(
+  `/sync positions track confirmed plan row insertions (old deadline=${stale}, lost receipt=${loseReceipt})`, async t => {
   const db = openDb();
   t.after(() => db.close());
   const trainer = { id: 'a', name: 'مدرب تجريبي', google_sheets: { '2026-01': 'fake-shifted-plan' } };
@@ -3969,9 +3970,11 @@ for (const loseReceipt of [false, true]) test(`/sync positions track confirmed p
   const sync = () => syncTrainerSheets(db, sheetTargets([trainer]), api, now, () => now.getTime());
   await sync();
   assert.equal(rows[11].values[2].userEnteredValue.stringValue, '2026-01-10 14:00');
-  rows[11].values[2].userEnteredValue = { stringValue: 'تعديل يدوي خاص تجريبي' };
+  if (stale) rows[11].values[2].note += '|تعديل يدوي خاص تجريبي';
+  else rows[11].values[2].userEnteredValue = { stringValue: 'تعديل يدوي خاص تجريبي' };
   const protectedCell = structuredClone(rows[11].values[2]);
-  db.exec("UPDATE tasks SET due_at='2026-01-10T13:00:00Z' WHERE id=1");
+  db.prepare('UPDATE tasks SET due_at=? WHERE id=1')
+    .run(stale ? '2026-02-10T13:00:00Z' : '2026-01-10T13:00:00Z');
   insert(2, '03', '2026-01-03T15:00:00Z');
   lose = loseReceipt;
   if (loseReceipt) await assert.rejects(sync(), /synthetic response lost/u);
@@ -3980,6 +3983,8 @@ for (const loseReceipt of [false, true]) test(`/sync positions track confirmed p
   assert.deepEqual(rows[12].values[2], protectedCell);
 
   const read = () => sheetSyncStatus(db, 'fake-shifted-plan', now.getTime());
+  const observation = () => read()[stale ? 'stalePlanDeadlines' : 'protectedPlanDeadlines'];
+  const label = stale ? 'مواعيد قديمة بقيت للمراجعة' : 'مواعيد في الخطة لم تُحدَّث';
   let id = 100;
   const report = async () => {
     const message = { message_id: ++id, text: '/sync 2026-01 id a', chat: { id: 7, type: 'private' } };
@@ -3989,19 +3994,21 @@ for (const loseReceipt of [false, true]) test(`/sync positions track confirmed p
   };
   if (loseReceipt) {
     assert.equal(read().pendingWrite, true);
-    assert.deepEqual(read().protectedPlanDeadlines, { count: 1, cells: ['C12'] });
+    assert.deepEqual(observation(), { count: 1, cells: ['C12'] });
     const pending = await report();
+    assert.ok(pending.includes(label));
     assert.match(pending, /C12[^\n]+المواقع من آخر فحص قبل الكتابة غير المؤكّدة/u);
     assert.doesNotMatch(pending, /C13/u);
     await sync();
     assert.deepEqual(inserts, [7], 'a fresh read confirms the row without another insertion');
   }
-  assert.deepEqual(read().protectedPlanDeadlines, {
+  assert.deepEqual(observation(), {
     count: 1, cells: ['C13'], ...(!loseReceipt ? { afterConfirmedInsert: true } : {}),
   });
   const verified = await report();
+  assert.ok(verified.includes(label));
   assert.match(verified, /C13/u);
-  assert.doesNotMatch(verified, /C12|خاص تجريبي|المواقع من آخر فحص/u);
+  assert.doesNotMatch(verified, /C12|خاص تجريبي|2026-01-10|fake-shifted-plan|المواقع من آخر فحص/u);
 });
 
 test('plan reconciliation preserves manual note lines when updating and moving a managed task', async t => {
