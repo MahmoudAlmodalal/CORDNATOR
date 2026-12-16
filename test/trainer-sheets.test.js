@@ -164,6 +164,28 @@ test('an explicit KPI month may precede one week without changing routing or not
   }
 });
 
+test('a colon after an explicit KPI week label does not change its month or note body', () => {
+  const heading = 'جودة الشرح للأسبوع: ٢ من شهر: ٢٠٢٦-١٢';
+  const reversed = 'جودة الشرح شهر：٢٠٢٦–١٢، الأسبوع：الثاني';
+  for (const label of [heading, reversed]) {
+    const score = `تقييم ${label}: ٨٠٪`;
+    const notes = 'مثال:  نص تجريبي\r\nثانٍ: مهم';
+    assert.deepEqual(kpiEntry(score), { criterion: 2, week: 2, month: '2026-12', score: 0.8 });
+    assert.equal(explicitKpiMonth(score), '2026-12');
+    assert.deepEqual(kpiEntry(`ملاحظة ${label}：${notes}`), { criterion: 2, week: 2, month: '2026-12', notes: notes.replace('\r\n', '\n') });
+    assert.equal(explicitKpiMonth(`ملاحظة ${label}:   `), undefined);
+  }
+  for (const bad of [
+    'للأسبوع: ٢:٣٠ شهر: ٢٠٢٦-١٢', 'للأسبوع: ٢٫٥ شهر ٢٠٢٦-١٢',
+    'للأسبوع: ٢ أو الأسبوع: ٣ شهر ٢٠٢٦-١٢', 'للأسبوع: ٥ شهر: ٢٠٢٦-١٢',
+    'للأسبوع: ٢ شهر: ٢٠٢٦-١٣', 'للأسبوع: ٢ شهر: ٢٠٢٦-١٢ أو شهر: ٢٠٢٧-٠١',
+  ]) {
+    assert.equal(kpiEntry(`تقييم جودة الشرح ${bad}: ٨٠٪`), null, bad);
+    assert.equal(kpiEntry(`ملاحظة جودة الشرح ${bad}: مثال`), null, bad);
+  }
+  assert.equal(kpiEntry('ملاحظة جودة الشرح للأسبوع ٢: المثال يذكر أسبوعًا: ٤').notes, 'المثال يذكر أسبوعًا: ٤');
+});
+
 const criteria = [
   'الالتزام بالخطة ومواعيد تسليم المحاضرات', 'التعديل على ملاحظات الفيديو', 'جودة الشرح',
   'جودة التلاخيص', 'خطة الأسبوع من خطة النشر', 'متابعة الأفكار الإبداعية',
@@ -930,7 +952,7 @@ test('a KPI report written in January can name December without touching the Jan
   assert.equal(explicitKpiMonth(text), '2026-12');
   archive(text);
   archive('تقييم جودة التلاخيص للأسبوع 4,شهر 2026‑12: 60٪۔\nتفصيل تجريبي للتقييم');
-  const plan = 'خُطّة جودة التلاخيص شهر：٢٠٢٦-١٢، للأسبوع ٣： أضِف  مثالًا إلى الملخّص';
+  const plan = 'خُطّة جودة التلاخيص شهر：٢٠٢٦-١٢، للأسبوع：٣： أضِف  مثالًا إلى الملخّص';
   assert.equal(classify(plan), 'note');
   archive(plan);
   for (const bad of [
@@ -986,7 +1008,7 @@ for (const hidden of [false, true]) test(
   const now = new Date('2026-12-31T22:10:00Z'); // January in Jerusalem.
   const date = now.getTime() / 1000;
   const chat = { id: 7, type: 'private' }, from = { id: 7 };
-  const text = hidden ? 'تقييم جودة التلاخيص شهر ٢٠٢٦-١٢، للأسبوع الرابع: ٪\u061c٨٥.'
+  const text = hidden ? 'تقييم جودة التلاخيص شهر ٢٠٢٦-١٢، للأسبوع: الرابع: ٪\u061c٨٥.'
     : 'تقييم جودة التلاخيص للأسبوع الرابع، شهر ٢٠٢٦-١٢: ٨٥٪.';
   const origin = hidden ? { type: 'hidden_user', sender_user_name: trainer.name, date }
     : { type: 'user', sender_user: { id: 42 }, date };

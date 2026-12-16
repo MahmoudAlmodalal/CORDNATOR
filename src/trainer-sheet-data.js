@@ -33,7 +33,7 @@ const weekReference = String.raw`(?:^|\s)` + weekPhrase;
 const weekPattern = new RegExp(weekReference + String.raw`(?=$|[\s،:])`, 'u');
 const monthWord = /(?:^|[\s،,])شهر(?=$|[\s،,:])/u;
 // NFKC folds a nonbreaking hyphen to U+2010. Also accept the en dash copied from reports.
-const kpiWeek = weekLabel + String.raw`(?<week>${weekWords.join('|')}|[1-4])`;
+const kpiWeek = weekLabelWord + String.raw`(?:\s*:\s*|\s+)(?<week>${weekWords.join('|')}|[1-4])`;
 const kpiMonth = String.raw`شهر(?:\s*:\s*|\s+)(?<year>\d{4})[-\u2010\u2013](?<month>\d{2})`;
 const periodSeparator = String.raw`(?:\s*[,،]\s*|\s+)`;
 const weekThenMonth = new RegExp(String.raw`^(?<name>.+?)\s+${kpiWeek}${periodSeparator}(?:من\s+)?${kpiMonth}$`, 'u');
@@ -118,27 +118,34 @@ const leadingPercentScore = new RegExp(String.raw`^(?:تقييم|KPI)\s+(.+?[^\s
 
 const kpiScoreMatch = title => trailingPercentScore.exec(title) ?? leadingPercentScore.exec(title);
 
+const commentLabel = /^(خطة|ملاحظة)\s+(.+)$/u;
+const unfinishedCommentLabel = new RegExp(String.raw`(?:^|[\s،,])(?:شهر|${weekLabelWord})$`, 'u');
+
+function splitKpiComment(line) {
+  let first = null, separators = 0;
+  // The week and month labels can each contain one colon. Only advance
+  // past one when a subsequent boundary completes an explicit period.
+  for (const delimiter of line.matchAll(/[:：]/gu)) {
+    if (++separators > 3) break;
+    const label = sheetText(line.slice(0, delimiter.index)).match(commentLabel);
+    if (!label) break;
+    const result = { kind: label[1], reference: label[2], body: line.slice(delimiter.index + 1) };
+    first ??= result;
+    if (exactKpiPeriod(result.reference)) return result;
+    if (!unfinishedCommentLabel.test(result.reference)) break;
+  }
+  return first;
+}
+
 function readKpi(text, eligibilityOnly = false, targetMonths = null, includeImplicit = false) {
   const input = String(text ?? '').trim();
   const newline = input.indexOf('\n');
   const firstLine = newline < 0 ? input : input.slice(0, input[newline - 1] === '\r' ? newline - 1 : newline);
   const title = sheetText(firstLine);
   const score = kpiScoreMatch(title);
-  // Normalize the label and criterion, but keep the original comment body.
-  const commentLabel = /^(خطة|ملاحظة)\s+(.+)$/u;
-  let parts = firstLine.match(/^([^:：]+)[:：](.*)$/u);
-  let comment = parts && sheetText(parts[1]).match(commentLabel);
-  // The first colon may belong to “شهر:”. Advance only past a complete
-  // explicit period, so colons in ordinary note text are never stripped.
-  if (comment && /(?:^|[\s،,])شهر$/u.test(comment[2])) {
-    const longer = firstLine.match(/^([^:：]+[:：][^:：]+)[:：](.*)$/u);
-    const labeled = longer && sheetText(longer[1]).match(commentLabel);
-    if (labeled && exactKpiPeriod(labeled[2])) {
-      parts = longer;
-      comment = labeled;
-    }
-  }
-  const reference = score?.[1] ?? comment?.[2];
+  // Only the heading is normalized; preserve the original comment body.
+  const comment = score ? null : splitKpiComment(firstLine);
+  const reference = score?.[1] ?? comment?.reference;
   if (!reference) return null;
   const normalized = sheetText(reference);
   const explicit = monthWord.test(normalized);
@@ -164,11 +171,11 @@ function readKpi(text, eligibilityOnly = false, targetMonths = null, includeImpl
     return { entry: { ...entry, score: value / 100, ...(notes ? { notes } : {}) } };
   }
   // The status report counts only valid comments; do not rebuild their text.
-  if (eligibilityOnly) return /\S/u.test(parts[2]) || (newline >= 0 && /\S/u.test(input.slice(newline + 1)))
+  if (eligibilityOnly) return /\S/u.test(comment.body) || (newline >= 0 && /\S/u.test(input.slice(newline + 1)))
     ? { entry } : null;
-  const body = (newline < 0 ? parts[2]
-    : parts[2] + '\n' + input.slice(newline + 1).replace(/\r\n/gu, '\n')).trim();
-  return body ? { entry: { ...entry, [comment[1] === 'خطة' ? 'plan' : 'notes']: body } } : null;
+  const body = (newline < 0 ? comment.body
+    : comment.body + '\n' + input.slice(newline + 1).replace(/\r\n/gu, '\n')).trim();
+  return body ? { entry: { ...entry, [comment.kind === 'خطة' ? 'plan' : 'notes']: body } } : null;
 }
 
 const inspectKpi = text => readKpi(text);
