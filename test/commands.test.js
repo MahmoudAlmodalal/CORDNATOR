@@ -2115,6 +2115,54 @@ test('private review filters preserve the proposed outcome and trainer across pa
   } finally { db.close(); }
 });
 
+test('upgrading v27 moves old incomplete reports to follow-up without revising confirmed records', async t => {
+  const { request, filename } = fixture(t, db => db.exec(`
+    DELETE FROM settings WHERE key='${pendingOutcomeMigrationKey}';
+    INSERT OR IGNORE INTO settings(key,value) VALUES('pending_reply_outcome_v27','1'),('export_pending','9');
+    INSERT INTO trainers(id,name) VALUES('a','أحمد');
+    INSERT INTO tasks(id,trainer_id,title,status,due_at,last_reply_id,last_reminder_for)
+      VALUES(1,'a','تقرير تجريبي','done','2026-01-15T10:00:00Z',5,'2026-01-15T10:00:00Z');
+    INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,outcome,candidate_id,task_id,draft,card_id,revision)
+      VALUES
+      (2,'sample-v27:2','رفعت التقرير إلا صفحتين','2026-01-15T08:00:00Z','a','reply','pending','done',1,NULL,NULL,102,5),
+      (3,'sample-v27:3','رفعت التقرير، بس ناقص صفحتين','2026-01-15T09:00:00Z','a','reply','pending','done',1,NULL,NULL,103,6),
+      (4,'sample-v27:4','سلّمت التقرير كامل','2026-01-15T09:10:00Z','a','reply','pending','done',1,NULL,NULL,104,7),
+      (5,'sample-v27:5','رفعت التقرير إلا صفحتين','2026-01-15T09:20:00Z','a','reply','confirmed','done',NULL,1,NULL,105,8),
+      (6,'sample-v27:6','رفعت التقرير، بس ناقص صفحتين','2026-01-15T09:30:00Z','a','reply','pending','done',1,NULL,'{}',106,9),
+      (7,'sample-v27:7','رفعت التقرير، بس ناقص صفحتين','2026-01-15T09:40:00Z','a','reply','excluded',NULL,NULL,NULL,NULL,107,10);
+  `));
+  const inbox = [];
+  const api = {
+    async send(text) { inbox.push(text); },
+    async card() { assert.fail('review list must not send a card'); },
+    async upload() { assert.fail('review list must not export'); },
+  };
+  const ids = index => [...inbox[index].matchAll(/رسالة #(\d+)/gu)].map(match => Number(match[1]));
+  await request('/pending مراجعة تسليم', api, 711);
+  await request('/pending مراجعة متابعة', api, 712);
+  assert.deepEqual(ids(0), [4]);
+  assert.deepEqual(ids(1), [2, 3]);
+  assert.ok(inbox.every(text => !/ناقص صفحتين|إلا صفحتين|التقرير كامل/u.test(text)));
+  const db = openDb(filename);
+  try {
+    const rows = db.prepare('SELECT outcome, candidate_id, task_id, draft, card_id, revision, pending_view FROM messages ORDER BY id').all();
+    assert.deepEqual(rows.map(row => Object.values(row)), [
+      ['followup', 1, null, null, 102, 5, null], ['followup', 1, null, null, 103, 6, null],
+      ['done', 1, null, null, 104, 7, null], ['done', null, 1, null, 105, 8, null],
+      ['done', 1, null, '{}', 106, 9, null], [null, null, null, null, 107, 10, null],
+    ]);
+    assert.deepEqual(Object.values(db.prepare('SELECT status,due_at,last_reply_id,last_reminder_for FROM tasks WHERE id=1').get()),
+      ['done', '2026-01-15T10:00:00Z', 5, '2026-01-15T10:00:00Z']);
+    const marker = db.prepare('SELECT value FROM settings WHERE key=?');
+    assert.equal(marker.get('export_pending').value, '9');
+    assert.equal(marker.get('pending_reply_outcome_v27').value, '1');
+    assert.equal(marker.get(pendingOutcomeMigrationKey).value, '1');
+    db.exec("CREATE TRIGGER block_outcome_rewrites BEFORE UPDATE OF outcome ON messages BEGIN SELECT RAISE(ABORT,'already migrated'); END;");
+  } finally { db.close(); }
+  await request('/pending مراجعة متابعة', api, 713);
+  assert.deepEqual(ids(2), [2, 3]);
+});
+
 test('opening a legacy tracker refreshes only pending proposals for the review filters', async t => {
   const key = pendingOutcomeMigrationKey;
   const { filename, request } = fixture(t, db => db.exec(`
@@ -2276,7 +2324,7 @@ for (const [priorVersion, accessReport, draftReport] of [
   [26, 'رفعت التقرير، بس الرابط بيظهر “You do not have permission”', 'رفعت التقرير، الرابط بيظهر “You don’t have permission”'],
 ]) test(`upgrading a v${priorVersion} tracker corrects only unconfirmed access proposals`, async t => {
   const { filename, request } = fixture(t, db => db.exec(`
-    DELETE FROM settings WHERE key='pending_reply_outcome_v27';
+    DELETE FROM settings WHERE key='${pendingOutcomeMigrationKey}';
     INSERT OR IGNORE INTO settings(key,value) VALUES('pending_reply_outcome_v${priorVersion}','1');
     INSERT INTO trainers(id,name) VALUES('a','أحمد');
     INSERT INTO tasks(id,trainer_id,title,status,due_at,last_reply_id)
@@ -2349,7 +2397,7 @@ for (const [priorVersion, accessReport, draftReport] of [
       ['unknown', 'pending', null, null, null, 22],
       ['reply', 'pending', 'done', 1, null, 23],
     ]);
-    assert.equal(db.prepare("SELECT value FROM settings WHERE key='pending_reply_outcome_v27'").get().value, '1');
+    assert.equal(db.prepare('SELECT value FROM settings WHERE key=?').get(pendingOutcomeMigrationKey).value, '1');
     assert.equal(db.prepare("SELECT value FROM settings WHERE key='export_pending'").get(), undefined);
     assert.equal(db.prepare("SELECT status FROM tasks WHERE id=1").get().status, 'waiting');
   } finally { db.close(); }
