@@ -1233,13 +1233,31 @@ test('an invalid archived request link holds only the known affected Sheets mont
   assert.deepEqual(reads, ['fake-february-a', 'fake-january-b']);
   assert.deepEqual(writes, ['fake-february-a', 'fake-january-b']);
   const reports = [];
-  await sendSyncReport(db, [trainer, other], { message_id: 7, chat: { id: 7 } }, { month: '2026-01' },
-    async text => { reports.push(text); }, () => now.getTime());
+  const report = async message_id => {
+    await sendSyncReport(db, [trainer, other], { message_id, chat: { id: 7 } }, { month: '2026-01' },
+      async text => { reports.push(text); }, () => now.getTime());
+    return reports.at(-1);
+  };
+  await report(7);
   assert.match(reports[0], /أحمد.+رابط رسالة التكليف #1 غير صالح/u);
+  assert.match(reports[0], /\/pending روابط الطلبات id a/u);
   assert.doesNotMatch(reports[0], /طلب خاص|تقرير تجريبي|fake-january/u);
+  const deadline = db.prepare('UPDATE tasks SET due_at=? WHERE id=1');
+  deadline.run('2026-02-10T13:00:00Z');
+  const moved = await report(8);
+  assert.match(moved, /آخر فحص[^\n]+لم يعد التكليف ضمن نطاق الملف/u);
+  assert.doesNotMatch(moved, /روابط الطلبات|\/task 1|2026-02-10/u);
+  deadline.run('2026-01-15T15:00:00Z');
 
   db.exec(`INSERT INTO messages(id,message_key,trainer_id,type,review,task_id,original_text,received_at) VALUES
     (1,'fixture:restored','a','request','recorded',1,'أرسل التقرير','2026-01-15T08:00:00Z')`);
+  // A legacy NULL back-reference is acceptable to the plan writer but is
+  // not a verified card link. Don't send it back to the repair list.
+  db.exec('UPDATE messages SET task_id=NULL WHERE id=1');
+  const restored = await report(9);
+  assert.match(restored, /آخر فحص[^\n]+رابط الطلب مطابق الآن[^\n]+لم يتأكّد تحديث الملف/u);
+  assert.doesNotMatch(restored, /روابط الطلبات|\/task 1/u);
+  assert.deepEqual(writes, ['fake-february-a', 'fake-january-b']);
   await sync();
   assert.deepEqual(writes, ['fake-february-a', 'fake-january-b', 'fake-january-a']);
   assert.equal(sheetSyncStatus(db, 'fake-january-a', now.getTime()).issue, undefined);

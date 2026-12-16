@@ -1,5 +1,6 @@
 'use strict';
 
+const { sqlDeadline, instantMillis } = require('./sql-timestamps');
 const { formatDeadline, validCalendarMonth } = require('./dates');
 const { sheetTargets, sheetDiagnosticsReader, UnsupportedSubjectRoutingError, DuplicateSheetMappingError } = require('./trainer-sheets');
 const { exportStatus } = require('./exports');
@@ -9,7 +10,7 @@ const { sendCommandReply } = require('./command-reply');
 const { telegramRetryAt, telegramRetryDelayUnreadable } = require('./telegram-delivery');
 const { dueReminderCount, unreadableReminderReceiptCount, unconfirmedReminderCount } = require('./reminders');
 const { summaryDeliveryStatus, deadlineDecisionStatus, pendingCardCounts, unconfirmedCardCommand, groupedKpiCommand,
-  reminderReceiptCommand, unconfirmedReminderCommand, invalidDeadlineCount, invalidDeadlineCommand, damagedDraftCommand } = require('./summary');
+  reminderReceiptCommand, unconfirmedReminderCommand, invalidDeadlineCount, invalidDeadlineCommand, damagedDraftCommand, brokenRequestLinksCommand } = require('./summary');
 const { lastScheduledCheck, scheduledExecutionStart, scheduledResult } = require('./schedule-status');
 const { readDirectory } = require('./db');
 const { parseTrainerScope, trainersMatchingAlias } = require('./trainers');
@@ -281,6 +282,24 @@ function coordinatorQueueText(db) {
 
 const trainerName = name => name.replace(/\s+/gu, ' ').trim().slice(0, 160).replace(/[\uD800-\uDBFF]$/u, '');
 const monthIndex = month => Number(month.slice(0, 4)) * 12 + Number(month.slice(5, 7));
+
+function archivedRequestIssueText(db, target, issue) {
+  const taskId = issue.taskId;
+  if (!Number.isSafeInteger(taskId) || taskId <= 0) return describeIssue(issue);
+  const row = db.prepare(`SELECT t.status, ${sqlDeadline('t.due_at')} AS due_instant, m.id IS NOT NULL AS linked
+    FROM tasks t LEFT JOIN messages m ON m.id=t.id AND m.type='request' AND m.trainer_id=t.trainer_id
+      AND (m.task_id=t.id OR m.task_id IS NULL)
+    WHERE t.id=? AND t.trainer_id=?`).get(taskId, target.trainer.id);
+  const prior = 'آخر فحص وجد رابط طلب غير صالح';
+  if (!row || (row.due_instant != null && formatDeadline(instantMillis(row.due_instant)).slice(0, 7) !== target.month)) {
+    return `${prior}؛ لم يعد التكليف ضمن نطاق الملف، ولم يتأكّد تحديث الملف`;
+  }
+  if (row.linked) return `${prior}؛ رابط الطلب مطابق الآن في الأرشيف، لكن لم يتأكّد تحديث الملف`;
+  const detail = describeIssue(issue);
+  return row.status === 'waiting' || row.status === 'following'
+    ? `${detail}؛ قائمة المراجعة: ${brokenRequestLinksCommand(undefined, target.trainer.id)}`
+    : detail;
+}
 
 function scopedPlanConflictText(db, target, issue) {
   const history = 'آخر فحص أوقف تحديث الملف بسبب تعارض في أسبوع الخطة';
@@ -558,6 +577,7 @@ function buildReport(db, trainers, { month, alias, localId }, asOf, { runtime = 
     }
     const issue = !state.issue ? '' : month && trainer && state.issue.code === 'plan_week_conflict'
       ? `${scopedPlanConflictText(db, target, state.issue)}. `
+      : state.issue.code === 'record_link' ? `${archivedRequestIssueText(db, target, state.issue)}. `
       : `${describeIssue(state.issue, taskDateHint)}${holdHint}. `;
     let pending = '';
     if (state.pendingWrite && state.issue?.code !== 'write_unconfirmed') {
