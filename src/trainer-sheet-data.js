@@ -351,6 +351,13 @@ function kpiHoldContext(db, id) {
 }
 
 
+function explicitKpiArchiveDateStatus(db, id) {
+  const context = kpiHoldContext(db, id);
+  if (!context) return null;
+  const saved = parseKpiHold(db.prepare('SELECT value FROM settings WHERE key=?').get(kpiHoldKey(id))?.value);
+  return saved?.held && saved.binding === context.binding ? 'held' : 'invalid';
+}
+
 function kpiRow(label) {
   const text = sheetText(label);
   const criterion = criterionNames.get(text);
@@ -609,5 +616,5 @@ function sheetRecordsByMonth(db, trainerId, months, now, targetsByMonth = new Ma
   return byMonth;
 }
 
-module.exports = { RecordDateError, RecordLinkError, PlanWeekConflictError, kpiEntry, inspectKpi, explicitKpiMonth, inspectKpiGroup, hasMultipleKpiScores, hasNumberedKpiHeading, groupedKpiCandidate, groupedKpiIds, groupedKpiAcknowledged, setGroupedKpiAcknowledged, invalidateGroupedKpiAcknowledgement, invalidGroupedKpiAcknowledgementCount, kpiLabels, kpiRow, implicitKpiPeriod, sheetRecordsByMonth,
+module.exports = { RecordDateError, RecordLinkError, PlanWeekConflictError, kpiEntry, inspectKpi, explicitKpiMonth, inspectKpiGroup, hasMultipleKpiScores, hasNumberedKpiHeading, groupedKpiCandidate, groupedKpiIds, groupedKpiAcknowledged, setGroupedKpiAcknowledged, invalidateGroupedKpiAcknowledgement, invalidGroupedKpiAcknowledgementCount, kpiLabels, kpiRow, explicitKpiArchiveDateStatus, implicitKpiPeriod, sheetRecordsByMonth,
   sheetText, sheetWeek, unlinkedPlanMonths, unlinkedKpiGroups, planWeekConflictContext, kpiHoldContext };

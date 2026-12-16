@@ -4625,6 +4625,7 @@ test('linking the missing KPI month recovers saved evaluations after a failed fi
 });
 
 test('a private coordinator can preview, confirm and undo a hold for one invalid KPI timestamp', async t => {
+  const { renderCard } = require('../src/cards');
   const dir = mkdtempSync(join(tmpdir(), 'cordnator-kpi-hold-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const filename = join(dir, 'tracker.sqlite');
@@ -4656,6 +4657,13 @@ test('a private coordinator can preview, confirm and undo a hold for one invalid
   const receipt = () => db.prepare('SELECT value FROM settings WHERE key=?').get(kpiHoldKey(41))?.value;
   const archive = () => db.prepare('SELECT * FROM messages ORDER BY id').all();
   const original = archive();
+  const card = id => renderCard(db, db.prepare('SELECT * FROM messages WHERE id=?').get(id)).text;
+  const issue = /تعذّر ترتيب هذا التقييم لأن تاريخه المحفوظ غير صالح/u;
+  const heldCard = /استُثني هذا التقييم من Google Sheets دون تعديل الرسالة الأصلية/u;
+  assert.match(card(41), /فترة التقييم المحدّدة: 2026-12 · الأسبوع 4/u);
+  assert.match(card(41), issue);
+  assert.match(card(41), /إعادة التحويل لا تصلح تاريخ الرسالة الأصلية/u);
+  assert.doesNotMatch(card(42), issue);
   await command(10, '/kpihold 41 hold', { actor: 8 });
   await command(11, '/kpihold 41 hold', { type: 'group' });
   assert.deepEqual(messages, []);
@@ -4679,6 +4687,9 @@ test('a private coordinator can preview, confirm and undo a hold for one invalid
   assert.match(messages.at(-1), /استُثني التقييم #41/u);
   const saved = receipt();
   assert.equal(JSON.parse(saved).held, true);
+  assert.match(card(41), heldCard);
+  assert.doesNotMatch(card(41), issue);
+  assert.doesNotMatch(card(41), /fixture-kpi-month|bad date|[a-f0-9]{64}/u);
   const sent = messages.length;
   await command(15, hold);
   assert.equal(messages.length, sent);
@@ -4701,6 +4712,7 @@ test('a private coordinator can preview, confirm and undo a hold for one invalid
   await command(24, '/sync 2027-01 id a');
   assert.doesNotMatch(messages.at(-1), /استثناءات تقييم فعّالة|\/kpihold 41 clear/u);
 
+  assert.match(card(41), heldCard);
   const detached = { ...trainer, google_sheets: {} };
   await command(26, '/kpihold 41 hold', { trainers: [detached] });
   assert.match(messages.at(-1), /لا يوجد ملف مرتبط/u);

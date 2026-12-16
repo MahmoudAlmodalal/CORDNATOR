@@ -2,7 +2,7 @@
 const { trainerChoices, trainerIdentity, formerTrainerReplySelection } = require('./trainers');
 const { candidates, requestAfterReply, confirmedLink, replyOutcome, reportsDeliveryAccessFailure } = require('./replies');
 const { duePrompt, formatDeadline, formatSavedDeadline, readDueDraft } = require('./dates');
-const { inspectKpi, inspectKpiGroup, hasNumberedKpiHeading, groupedKpiAcknowledged, implicitKpiPeriod } = require('./trainer-sheet-data');
+const { inspectKpi, inspectKpiGroup, hasNumberedKpiHeading, groupedKpiAcknowledged, explicitKpiArchiveDateStatus, implicitKpiPeriod } = require('./trainer-sheet-data');
 const { sqlCalendarInstant, sqlDeadline, instantMillis } = require('./sql-timestamps');
 const { readCorrectionDraft, correctionTrainerUnavailable } = require('./corrections');
 
@@ -135,6 +135,14 @@ function renderCard(db, m, view = {}) {
     lines.push('لم تُسجّل الدرجة: اكتب نسبة بين ٠٪ و١٠٠٪، ثم حوّل الرسالة المصحّحة.');
   } else if (kpi?.entry?.month) {
     lines.push(`فترة التقييم المحدّدة: ${kpi.entry.month} · الأسبوع ${kpi.entry.week}`);
+    if (alreadyRecordedNote && !draft) {
+      const dateStatus = explicitKpiArchiveDateStatus(db, m.id);
+      if (dateStatus === 'held') {
+        lines.push('استُثني هذا التقييم من Google Sheets دون تعديل الرسالة الأصلية. راجع /sync لمراجعة الاستثناء.');
+      } else if (dateStatus === 'invalid') {
+        lines.push('تعذّر ترتيب هذا التقييم لأن تاريخه المحفوظ غير صالح. راجع /sync. إعادة التحويل لا تصلح تاريخ الرسالة الأصلية.');
+      }
+    }
   } else if (kpi?.entry) {
     const suggested = implicitKpiPeriod(db, m.id, kpi.entry.week);
     if (suggested) {
