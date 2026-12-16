@@ -1863,3 +1863,21 @@ test('a first-day-next-month task uses the December source date even when forwar
   assert.equal(sent.length, 1);
   assert.equal(sent[0].replyTo, 1000);
 });
+
+test('a date with a spelled Gregorian month saves and reminds on the stated Jerusalem day', async t => {
+  const now = new Date('2026-12-29T08:00:00Z');
+  const { db, cards, forward } = fixture(t, now);
+  await forward(1, 'أرسل تقرير الحضور يوم ١ كانون الثاني ٢٠٢٧ الساعة ١٧:٠٠', 42, now.getTime() / 1000);
+  const task = db.prepare('SELECT due_at,due_draft FROM tasks WHERE id=1').get();
+  assert.equal(task.due_at, '2027-01-01T15:00:00.000Z');
+  assert.equal(task.due_draft, null);
+  assert.match(cards.get(1000).text, /2027-01-01 17:00/u);
+  const sent = [];
+  const tick = iso => sendReminders(db, new Date(iso), async (text, replyTo) => sent.push({ text, replyTo }));
+  await tick('2027-01-01T14:59:59Z');
+  assert.deepEqual(sent, []);
+  await tick('2027-01-01T15:00:00Z');
+  await tick('2027-01-01T15:01:00Z');
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].replyTo, 1000);
+});

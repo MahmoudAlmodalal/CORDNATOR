@@ -114,6 +114,15 @@ const monthBoundaryDay = dayPhrase(String.raw`${currentMonthLastDay}|${nextMonth
 const beforeMonthBoundaryDay = dayPhrase(String.raw`قبل\s+(?:(?:حلول|بداي[ةه])\s+)?(?:${currentMonthLastDay}|${nextMonthFirstDay})`);
 const weekdayNames = ['الاحد', 'الاثنين', 'الثلاثاء', 'الاربعاء', 'الخميس', 'الجمعة', 'السبت'];
 const weekdays = weekdayNames.map(day => dayPhrase(day, 'gu'));
+const gregorianMonths = new Map([
+  'يناير|كانون الثاني', 'فبراير|شباط', 'مارس|اذار', 'ابريل|نيسان',
+  'مايو|ايار', 'يونيو|حزيران', 'يوليو|تموز', 'اغسطس|اب',
+  'سبتمبر|ايلول', 'اكتوبر|تشرين الاول', 'نوفمبر|تشرين الثاني', 'ديسمبر|كانون الاول',
+].flatMap((names, index) => names.split('|').map(name => [name, String(index + 1)])));
+const namedMonth = [...gregorianMonths.keys()].map(name => name.replace(' ', '\\s+')).join('|');
+const namedDate = String.raw`(\d{1,2})\s+(${namedMonth})\s+(\d{4})`;
+const explicitNamedDate = dayPhrase(namedDate, 'gu');
+const beforeNamedDate = dayPhrase(String.raw`قبل\s+(?:(?:حلول|بداي[ةه])\s+)?(?:(?:يوم|تاريخ)\s+)?${namedDate}`);
 const beforeDate = dayPhrase(String.raw`قبل\s+(?:(?:حلول|بداي[ةه])\s+)?(?:(?:يوم|تاريخ)\s+)?(?:${tomorrowWords}|اليوم|${weekdayNames.join('|')}|\d{4}-\d{1,2}-\d{1,2}|\d{1,2}/\d{1,2}/\d{4})`);
 const nextWeekday = /^\s+(?:(?:اللي|الي)\s+)?(?:الجاي|جاي|القادم|المقبل)(?![\p{L}\p{M}\p{N}_])/u;
 const pastWeekday = /^\s+(?:(?:اللي|الي)\s+)?(?:الماضي|السابق|فات)(?![\p{L}\p{M}\p{N}_])/u;
@@ -191,8 +200,18 @@ function ordinaryCalendarCandidates(text, anchor) {
   const explicit = [
     ...[...text.matchAll(/\b(\d{4})-(\d{1,2})-(\d{1,2})\b/gu)].map(([, year, month, day]) => [year, month, day]),
     ...[...text.matchAll(/\b(\d{1,2})\/(\d{1,2})\/(\d{4})\b/gu)].map(([, day, month, year]) => [year, month, day]),
+    ...[...text.matchAll(explicitNamedDate)].map(match => {
+      const [, day, month, year] = match;
+      const suffix = text.slice(match.index + match[0].length);
+      if (beforeNamedDate.test(text) || otherEventMention.test(text) || /^\s+(?:ه|هجري)(?![\p{L}\p{M}\p{N}_])/u.test(suffix)) {
+        return null;
+      }
+      return [year, gregorianMonths.get(month.replace(/\s+/gu, ' ')), day];
+    }),
   ];
-  if (explicit.length) return explicit.map(([year, month, day]) => {
+  if (explicit.length) return explicit.map(candidate => {
+    if (!candidate) return null;
+    const [year, month, day] = candidate;
     const value = year + '-' + month.padStart(2, '0') + '-' + day.padStart(2, '0');
     return validCalendarDay(value) ? value : null;
   });
@@ -403,7 +422,7 @@ function parseDue(text, anchorIso) {
     // fields instead of applying the configured zone to the written date.
     return finish({ page: anchor, day: null, hour: null, minute: 0, period: null, zoneReview: true });
   }
-  if (!clockMatch && !ambiguousDay && beforeDate.test(deadlineText)) {
+  if (!clockMatch && !ambiguousDay && (beforeDate.test(deadlineText) || beforeNamedDate.test(deadlineText))) {
     // A date introduced by "before" is a cutoff, not the day of delivery.
     // Choose both fields instead of setting the deadline at 23:59 on that date.
     return startDue(anchorIso);

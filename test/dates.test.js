@@ -774,3 +774,28 @@ test('the first day of next month follows Jerusalem’s month without assuming a
   assert.equal(parseDue('الاجتماع أول يوم من الشهر القادم الساعة ١٨:٠٠؛ موعد التسليم بكرا الساعة ١٧:٠٠', anchor)
     .dueAt, '2026-12-30T15:00:00.000Z');
 });
+
+test('Arabic Gregorian month names resolve only with a valid explicit day and year', () => {
+  const anchor = '2026-12-29T08:00:00Z';
+  for (const [wording, expected] of [
+    ['أرسل التقرير ٣١ ديسمبر ٢٠٢٦ الساعة ١٨:٠٠', '2026-12-31T16:00:00.000Z'],
+    ['أرسل التقرير يوم ١ يناير ٢٠٢٧ الساعة ١٨:٠٠', '2027-01-01T16:00:00.000Z'],
+    ['أرسل التقرير ٢٩ شباط ٢٠٢٨ الساعة ١٨:٠٠', '2028-02-29T16:00:00.000Z'],
+    ['أرسل التقرير في ١ كانون الثاني ٢٠٢٧ الساعة ١٨:٠٠', '2027-01-01T16:00:00.000Z'],
+  ]) assert.equal(parseDue(wording, anchor).dueAt, expected, wording);
+
+  for (const text of [
+    'أرسل التقرير يوم ٣١ ديسمبر الساعة ١٨:٠٠',
+    'أرسل التقرير يوم ٣١ شباط ٢٠٢٧ الساعة ١٨:٠٠',
+    'أرسل التقرير ٢٩ فبراير ٢٠٢٧ الساعة ١٨:٠٠',
+    'أرسل التقرير ٢ رمضان ١٤٤٨ الساعة ١٨:٠٠',
+    'أرسل التقرير قبل ٣١ ديسمبر ٢٠٢٦ الساعة ١٨:٠٠',
+    'أرسل التقرير بعد الاجتماع يوم ٣١ ديسمبر ٢٠٢٦ الساعة ١٨:٠٠',
+  ]) assert.equal(parseDue(text, anchor).dueAt, null, text);
+
+  const choices = parseDue('أرسل التقرير ٣١ ديسمبر ٢٠٢٦ أو ٢٠٢٧-٠١-٠١ الساعة ١٨:٠٠', anchor);
+  assert.equal(choices.dueAt, null);
+  assert.deepEqual(choices.draft?.calendarChoices, ['2026-12-31', '2027-01-01']);
+  const distinct = parseDue('الاجتماع ٣١ ديسمبر ٢٠٢٦ الساعة ١٨:٠٠؛ موعد التسليم ١ يناير ٢٠٢٧ الساعة ١٧:٠٠', anchor);
+  assert.equal(distinct.dueAt, '2027-01-01T15:00:00.000Z');
+});
