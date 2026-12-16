@@ -803,10 +803,11 @@ test('a KPI report written in January can name December without touching the Jan
   const insert = db.prepare(`INSERT INTO messages(message_key,original_text,original_at,received_at,trainer_id,type,review)
     VALUES(?,?,?,?,'a','note','recorded')`);
   const archive = (text, authored = received) => insert.run(`kpi:${++counter}`, text, authored, received);
-  const text = 'تقييم جودة الشرح للأسبوع ٤ شهر ٢٠٢٦-١٢: ٨٠٪';
+  const text = 'تقييم جودة الشرح للأسبوع ٤ شهر ٢٠٢٦-١٢: ٨٠٫٥٪.';
   assert.equal(classify(text), 'note');
+  assert.equal(explicitKpiMonth(text), '2026-12');
   archive(text);
-  archive('تقييم جودة التلاخيص للأسبوع 4 شهر 2026-12: 60٪');
+  archive('تقييم جودة التلاخيص للأسبوع 4 شهر 2026-12: 60٪۔\nتفصيل تجريبي للتقييم');
   const plan = 'خُطّة جودة التلاخيص للأسبوع ٣ شهر ٢٠٢٦-١٢： أضِف  مثالًا إلى الملخّص';
   assert.equal(classify(plan), 'note');
   archive(plan);
@@ -815,8 +816,15 @@ test('a KPI report written in January can name December without touching the Jan
     'تقييم جودة الشرح للأسبوع ٤ شهر ٢٠٢٦-١٢ شهر ٢٠٢٧-٠١: ٢٠٪',
     'تقييم جودة الشرح شهر ٢٠٢٦-١٢: ٣٠٪',
     'تقييم جودة الشرح للأسبوع ٤ للأسبوع ١ شهر ٢٠٢٦-١٢: ٤٠٪',
+    'تقييم جودة الشرح للأسبوع ٤ شهر ٢٠٢٦-١٣: ٤٥٪.',
+    'تقييم جودة الشرح للأسبوع ٤ شهر ٢٠٢٦-١٢: ٩٠٪؟',
+    'تقييم جودة الشرح للأسبوع ٤ شهر ٢٠٢٦-١٢: ٩٥٪. أو ١٠٠٪.',
+    'تقييم جودة الشرح للأسبوع ٤ شهر ٢٠٢٦-١٢: ١٠١٪.',
+    'تقييم جودة الشرح للأسبوع ٤ شهر ٢٠٢٦-١٢: -٨٠٪.',
+    'تقييم جودة الشرح للأسبوع ٤ شهر ٢٠٢٦-١٢: ٨٥٪. مسودة',
   ]) {
-    assert.equal(classify(bad), 'unknown');
+    assert.notEqual(classify(bad), 'note', bad);
+    assert.equal(explicitKpiMonth(bad), undefined, bad);
     archive(bad); // Even a manual reclassification must not send it to a workbook.
   }
   const untouchedJanuary = structuredClone(january.workbook);
@@ -827,8 +835,9 @@ test('a KPI report written in January can name December without touching the Jan
   assert.deepEqual(writes, ['fake-december']);
   assert.deepEqual(january.workbook, untouchedJanuary);
   const row = (book, week, index) => book.weeks[week - 1].data[0].rowData[index].values;
-  assert.deepEqual(row(december, 4, 7)[3].userEnteredValue, { numberValue: 0.8 });
+  assert.deepEqual(row(december, 4, 7)[3].userEnteredValue, { numberValue: 0.805 });
   assert.deepEqual(row(december, 4, 8)[3].userEnteredValue, { numberValue: 0.6 });
+  assert.deepEqual(row(december, 4, 8)[5].userEnteredValue, { stringValue: 'تفصيل تجريبي للتقييم' });
   assert.deepEqual(row(december, 3, 8)[2].userEnteredValue, { stringValue: 'أضِف  مثالًا إلى الملخّص' });
   assert.deepEqual(row(december, 4, 7)[4], december.formula);
   assert.deepEqual(row(december, 4, 7)[5], december.manual);

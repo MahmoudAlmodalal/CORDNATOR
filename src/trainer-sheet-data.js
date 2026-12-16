@@ -103,7 +103,7 @@ function readKpi(text, monthOnly = false, targetMonths = null) {
   const newline = input.indexOf('\n');
   const firstLine = newline < 0 ? input : input.slice(0, input[newline - 1] === '\r' ? newline - 1 : newline);
   const title = sheetText(firstLine);
-  const score = title.match(/^(?:تقييم|KPI)\s+(.+?)\s*[:=]?\s*([-−]?\d{1,9}(?:[.,٫]\d+)?)\s*[%٪]$/iu);
+  const score = title.match(/^(?:تقييم|KPI)\s+(.+?)\s*[:=]?\s*([-−]?\d{1,9}(?:[.,٫]\d+)?)\s*[%٪](?:\s*[.۔])?$/iu);
   // Normalize the label and criterion, but keep the original comment body.
   const parts = firstLine.match(/^([^:：]+)[:：](.*)$/u);
   const comment = parts && sheetText(parts[1]).match(/^(خطة|ملاحظة)\s+(.+)$/u);
