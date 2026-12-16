@@ -125,7 +125,9 @@ function namedDatePattern(space) {
 }
 const namedDate = namedDatePattern(String.raw`\s+`);
 const inlineSpace = String.raw`[^\S\r\n\u2028\u2029]+`;
-const typedCalendarReply = new RegExp(String.raw`^(?<date>\d{4}-\d{1,2}-\d{1,2}|\d{1,2}/\d{1,2}/\d{4}|${namedDatePattern(inlineSpace)})(?:${inlineSpace}(?<hour>[01]?\d|2[0-3]):(?<minute>[0-5]\d))?$`, 'u');
+const numericDate = String.raw`\d{4}-\d{1,2}-\d{1,2}|\d{1,2}/\d{1,2}/\d{4}`;
+const typedCalendarReply = new RegExp(String.raw`^(?<date>${numericDate}|${namedDatePattern(inlineSpace)})(?:${inlineSpace}(?<hour>[01]?\d|2[0-3]):(?<minute>[0-5]\d))?$`, 'u');
+const weekdayWithDate = dayPhrase(String.raw`(${weekdayNames.join('|')})${inlineSpace}(?:الموافق${inlineSpace})?(${numericDate}|${namedDatePattern(inlineSpace)})`, 'gu');
 const explicitNamedDate = dayPhrase(namedDate, 'gu');
 const beforeNamedDate = dayPhrase(String.raw`قبل\s+(?:(?:حلول|بداي[ةه])\s+)?(?:(?:يوم|تاريخ)\s+)?${namedDate}`);
 const beforeDate = dayPhrase(String.raw`قبل\s+(?:(?:حلول|بداي[ةه])\s+)?(?:(?:يوم|تاريخ)\s+)?(?:${tomorrowWords}|اليوم|${weekdayNames.join('|')}|\d{4}-\d{1,2}-\d{1,2}|\d{1,2}/\d{1,2}/\d{4})`);
@@ -385,6 +387,16 @@ function separateDeliveryClause(normalized) {
   return separateWorkStart.test(other) || timedMeeting ? delivery[0] : null;
 }
 
+function hasWeekdayDateConflict(text, anchor) {
+  // Only compare a weekday directly attached to a complete civil date.
+  // UTC here computes the weekday of that local calendar day, not its deadline instant.
+  for (const [, weekday, writtenDate] of text.matchAll(weekdayWithDate)) {
+    const [day] = calendarCandidates(writtenDate, anchor);
+    if (day && new Date(day + 'T00:00:00Z').getUTCDay() !== weekdayNames.indexOf(weekday)) return true;
+  }
+  return false;
+}
+
 function parseDue(text, anchorIso) {
   const anchorTime = Date.parse(anchorIso);
   if (!Number.isFinite(anchorTime)) return { dueAt: null, draft: null };
@@ -427,6 +439,7 @@ function parseDue(text, anchorIso) {
     // fields instead of applying the configured zone to the written date.
     return finish({ page: anchor, day: null, hour: null, minute: 0, period: null, zoneReview: true });
   }
+  if (hasWeekdayDateConflict(deadlineText, anchor)) return startDue(anchorIso);
   if (!clockMatch && !ambiguousDay && (beforeDate.test(deadlineText) || beforeNamedDate.test(deadlineText))) {
     // A date introduced by "before" is a cutoff, not the day of delivery.
     // Choose both fields instead of setting the deadline at 23:59 on that date.

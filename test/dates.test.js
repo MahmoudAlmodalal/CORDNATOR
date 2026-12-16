@@ -816,3 +816,25 @@ test('a standalone card reply accepts Arabic Gregorian dates without guessing th
     '١ كانون\nالثاني ٢٠٢٧ ١٧:٠٠', '١ يناير ٢٠٢٧ ١٧:٠٠ أو ١٨:٠٠', '١ يناير ٢٠٢٧ ١٧:٠٠+02:00',
   ]) assert.equal(enterDueDate(draft, input), null, input);
 });
+
+test('a written weekday must agree with its adjacent Gregorian deadline', () => {
+  const anchor = '2026-12-29T08:00:00Z';
+  for (const input of [
+    'أرسل التقرير يوم الثلاثاء ١ كانون الثاني ٢٠٢٧ الساعة ١٧:٠٠',
+    'أرسل التقرير يوم الثلاثاء ١ كانون الثاني ٢٠٢٧',
+    'أرسل التقرير يوم الثلاثاء الموافق ٢٠٢٧-٠١-٠١ الساعة ١٧:٠٠',
+    'أرسل التقرير يوم الثلاثاء الموافق ١/١/٢٠٢٧ الساعة ١٧:٠٠',
+    'أرسل التقرير الثلاثاء ١ يناير ٢٠٢٧ أو ٢ يناير ٢٠٢٧ الساعة ١٧:٠٠',
+  ]) {
+    const result = parseDue(input, anchor);
+    assert.equal(result.dueAt, null, input);
+    assert.deepEqual(result.draft, startDue(anchor).draft, input);
+  }
+  for (const input of [
+    'أرسل التقرير يوم الجمعة ١ كانون الثاني ٢٠٢٧ الساعة ١٧:٠٠',
+    'أرسل التقرير يوم الجمعة الموافق ٢٠٢٧-٠١-٠١ الساعة ١٧:٠٠',
+    'أرسل التقرير يوم الجمعة الموافق ١/١/٢٠٢٧ الساعة ١٧:٠٠',
+    'الاجتماع يوم الثلاثاء ١ كانون الثاني ٢٠٢٧ الساعة ١٨:٠٠؛ موعد التسليم ١ يناير ٢٠٢٧ الساعة ١٧:٠٠',
+    'أرسل تقرير الثلاثاء عن الحضور في ١ كانون الثاني ٢٠٢٧ الساعة ١٧:٠٠',
+  ]) assert.equal(parseDue(input, anchor).dueAt, '2027-01-01T15:00:00.000Z', input);
+});
