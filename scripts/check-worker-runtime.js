@@ -824,6 +824,7 @@ async function check(bundle, tooling) {
     await restart();
     const groupedText = [
       'تقييم جودة الشرح للأسبوع ٤ شهر ٢٠٢٦-١٢: ٨٠٪',
+      String.fromCharCode(96).repeat(3), // A copied fence with no closing marker.
       'تقييم جودة التلاخيص للأسبوع ١ شهر ٢٠٢٧-١٣: ٩٠٪',
       'تقييم جودة الشرح للأسبوع ٤ شهر ٢٠٢٦-١٢: ١٠١٪',
     ].join('\n');
@@ -904,7 +905,7 @@ async function check(bundle, tooling) {
       assert.deepEqual(rows, [{ id: 1201, original_text: groupedText, review: 'pending', card_id: groupedCardId }]);
       assert.equal(groupedStore.prepare('SELECT value FROM settings WHERE key=?').get('grouped_kpi_ack:1201'), undefined);
     } finally { groupedStore.close(); }
-    console.log('Local workerd reopened and restored a dismissed KPI group after restart without changing its archive or exporting.');
+    console.log('Local workerd held a KPI group with a dangling fence and reopened it after restart without changing its archive or exporting.');
 
     stateDir = mkdtempSync(join(dataDir, 'recorded-kpi-card-probe-'));
     runtime = boot();
