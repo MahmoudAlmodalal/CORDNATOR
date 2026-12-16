@@ -6,7 +6,7 @@ const { sqlInstant, sqlDeadline } = require('./sql-timestamps');
 const { confirmedLink } = require('./replies');
 const { validCalendarMonth, calendarMidnight } = require('./dates');
 const { planWeekDecisionKey, inspectPlanWeekDecision } = require('./plan-week-receipt');
-const { kpiHoldKey, parseKpiHold, activeKpiHoldReceipts } = require('./kpi-hold-receipt');
+const { kpiHoldKey, parseKpiHold, kpiHoldRecordStatus, activeKpiHoldReceipts } = require('./kpi-hold-receipt');
 
 function messageInstant(alias = '') {
   const prefix = alias ? `${alias}.` : '';
@@ -354,8 +354,8 @@ function kpiHoldContext(db, id) {
 function explicitKpiArchiveDateStatus(db, id) {
   const context = kpiHoldContext(db, id);
   if (!context) return null;
-  const saved = parseKpiHold(db.prepare('SELECT value FROM settings WHERE key=?').get(kpiHoldKey(id))?.value);
-  return saved?.held && saved.binding === context.binding ? 'held' : 'invalid';
+  const status = kpiHoldRecordStatus(db, id, context.binding);
+  return status === 'none' ? 'invalid' : status;
 }
 
 function kpiRow(label) {

@@ -17,7 +17,7 @@ const { awaitingIntake } = require('./archive');
 const { awaitingReview } = require('./replies');
 const { awaitingCorrection } = require('./corrections');
 const { kpiLabels, unlinkedKpiGroups, unlinkedPlanMonths, kpiHoldContext, groupedKpiIds } = require('./trainer-sheet-data');
-const { kpiHoldKey, parseKpiHold, activeKpiHoldReceipts } = require('./kpi-hold-receipt');
+const { kpiHoldRecordStatus, kpiHoldRecordWarning, activeKpiHoldReceipts } = require('./kpi-hold-receipt');
 
 function parseSyncRequest(message) {
   if (!Number.isSafeInteger(message?.message_id) || message.forward_origin || typeof message.text !== 'string') return null;
@@ -508,11 +508,12 @@ function buildReport(db, trainers, { month, alias, localId }, asOf, { runtime = 
       const { noteId } = state.issue;
       const context = kpiHoldContext(db, noteId);
       if (context?.trainerId === targetTrainer.id && context.month === fileMonth) {
-        const saved = parseKpiHold(db.prepare('SELECT value FROM settings WHERE key=?').get(kpiHoldKey(noteId))?.value);
-        const hold = saved?.held && saved.binding === context.binding
+        const holdStatus = kpiHoldRecordStatus(db, noteId, context.binding);
+        const warning = kpiHoldRecordWarning(holdStatus);
+        const hold = holdStatus === 'held'
           ? 'الاستثناء محفوظ وسيُراجع عند الفحص المجدول'
           : `للمعاينة: /kpihold ${noteId} hold`;
-        holdHint = `؛ البطاقة: /kpicard ${noteId}؛ ${hold}`;
+        holdHint = `؛ البطاقة: /kpicard ${noteId}؛ ${warning ? warning + '؛ ' : ''}${hold}`;
       }
     }
     const issue = state.issue ? `${describeIssue(state.issue)}${holdHint}. ` : '';

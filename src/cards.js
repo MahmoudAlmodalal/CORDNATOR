@@ -2,6 +2,7 @@
 const { trainerChoices, trainerIdentity, formerTrainerReplySelection } = require('./trainers');
 const { candidates, requestAfterReply, confirmedLink, replyOutcome, reportsDeliveryAccessFailure } = require('./replies');
 const { duePrompt, formatDeadline, formatSavedDeadline, readDueDraft } = require('./dates');
+const { kpiHoldRecordWarning } = require('./kpi-hold-receipt');
 const { inspectKpi, inspectKpiGroup, hasNumberedKpiHeading, groupedKpiAcknowledged, explicitKpiArchiveDateStatus, implicitKpiPeriod } = require('./trainer-sheet-data');
 const { sqlCalendarInstant, sqlDeadline, instantMillis } = require('./sql-timestamps');
 const { readCorrectionDraft, correctionTrainerUnavailable } = require('./corrections');
@@ -139,8 +140,10 @@ function renderCard(db, m, view = {}) {
       const dateStatus = explicitKpiArchiveDateStatus(db, m.id);
       if (dateStatus === 'held') {
         lines.push('استُثني هذا التقييم من Google Sheets دون تعديل الرسالة الأصلية. راجع /sync لمراجعة الاستثناء.');
-      } else if (dateStatus === 'invalid') {
+      } else if (dateStatus) {
         lines.push('تعذّر ترتيب هذا التقييم لأن تاريخه المحفوظ غير صالح. راجع /sync. إعادة التحويل لا تصلح تاريخ الرسالة الأصلية.');
+        const holdWarning = kpiHoldRecordWarning(dateStatus);
+        if (holdWarning) lines.push(holdWarning + '.');
       }
     }
   } else if (kpi?.entry) {

@@ -14,6 +14,21 @@ function parseKpiHold(raw) {
   } catch { return null; }
 }
 
+function kpiHoldRecordStatus(db, id, binding) {
+  const row = db.prepare('SELECT value FROM settings WHERE key=?').get(kpiHoldKey(id));
+  if (!row) return 'none';
+  const saved = parseKpiHold(row.value);
+  if (!saved) return 'unreadable';
+  if (!saved.held) return 'none';
+  return saved.binding === binding ? 'held' : 'stale';
+}
+
+function kpiHoldRecordWarning(status) {
+  if (status === 'unreadable') return 'سجلّ الاستثناء المحفوظ غير قابل للقراءة ولم يُطبّق';
+  if (status === 'stale') return 'الاستثناء المحفوظ لا يطابق ملاحظة التقييم الحالية ولم يُطبّق';
+  return '';
+}
+
 function unreadableKpiHoldCount(db) {
   let count = 0;
   for (const { key, value } of db.prepare('SELECT key, value FROM settings WHERE key GLOB ?').iterate(prefix + '*')) {
@@ -33,4 +48,4 @@ function* activeKpiHoldReceipts(db) {
   }
 }
 
-module.exports = { kpiHoldKey, parseKpiHold, unreadableKpiHoldCount, activeKpiHoldReceipts };
+module.exports = { kpiHoldKey, parseKpiHold, kpiHoldRecordStatus, kpiHoldRecordWarning, unreadableKpiHoldCount, activeKpiHoldReceipts };

@@ -1738,13 +1738,29 @@ test('an unreadable KPI timestamp blocks only its explicitly named workbook', as
   const receipt = { binding: context.binding, held: true, version: '1'.repeat(16) };
   const saveHold = candidate => db.prepare('INSERT OR REPLACE INTO settings(key,value) VALUES (?,?)')
     .run(kpiHoldKey(41), JSON.stringify(candidate));
-  for (const bad of [
-    { ...receipt, binding: 'a'.repeat(64) },
-    { ...receipt, version: 'private invalid receipt' },
-    { ...receipt, held: 'true' },
-  ]) {
+  const { renderCard } = require('../src/cards');
+  const noteCard = () => renderCard(db, db.prepare('SELECT * FROM messages WHERE id=41').get()).text;
+  const invalidReceipt = /سجلّ الاستثناء المحفوظ غير قابل للقراءة ولم يُطبّق/u;
+  const staleReceipt = /الاستثناء المحفوظ لا يطابق ملاحظة التقييم الحالية ولم يُطبّق/u;
+  const heldNotice = /استُثني هذا التقييم من Google Sheets/u;
+  const readReceipt = () => db.prepare('SELECT value FROM settings WHERE key=?').get(kpiHoldKey(41))?.value;
+  assert.doesNotMatch(noteCard(), /سجلّ الاستثناء المحفوظ|الاستثناء المحفوظ لا يطابق/u);
+  for (const [i, [bad, reason]] of [
+    [{ ...receipt, binding: 'a'.repeat(64) }, staleReceipt],
+    [{ ...receipt, version: 'private invalid receipt' }, invalidReceipt],
+    [{ ...receipt, held: 'true' }, invalidReceipt],
+  ].entries()) {
     saveHold(bad);
+    const saved = readReceipt();
     await assert.rejects(sync(), /Invalid date in recorded KPI note/u);
+    await report(30 + i);
+    const line = replies.at(-1);
+    assert.match(line, reason);
+    assert.match(line, /\/kpihold 41 hold/u);
+    assert.match(noteCard(), reason);
+    assert.doesNotMatch(noteCard(), heldNotice);
+    for (const text of [line, noteCard()]) assert.doesNotMatch(text, /private invalid receipt|fake-december|[a-f0-9]{16}/u);
+    assert.equal(readReceipt(), saved, 'viewing does not replace or clear a bad receipt');
     assert.deepEqual(writes, ['fake-january']);
   }
   const { backup, backupBytes, validation } = restoreVerifiedSheetsCopy(t, db);
@@ -1753,6 +1769,9 @@ test('an unreadable KPI timestamp blocks only its explicitly named workbook', as
 
   saveHold(receipt);
   await report(17);
+  assert.match(noteCard(), heldNotice);
+  assert.doesNotMatch(replies.at(-1), invalidReceipt);
+  assert.doesNotMatch(replies.at(-1), staleReceipt);
   assert.match(replies.at(-1), /البطاقة: \/kpicard 41؛ الاستثناء محفوظ وسيُراجع عند الفحص المجدول/u);
   assert.doesNotMatch(replies.at(-1), /\/kpihold 41 hold/u);
   await sync();
@@ -1762,6 +1781,11 @@ test('an unreadable KPI timestamp blocks only its explicitly named workbook', as
   saveHold({ ...receipt, held: false, version: '2'.repeat(16) });
   await assert.rejects(sync(), /Invalid date in recorded KPI note/u, 'undo resumes the original guard without erasing the score');
   assert.deepEqual(writes, ['fake-january', 'fake-december']);
+  await report(33);
+  assert.doesNotMatch(replies.at(-1), invalidReceipt);
+  assert.doesNotMatch(replies.at(-1), staleReceipt);
+  assert.doesNotMatch(noteCard(), invalidReceipt);
+  assert.doesNotMatch(noteCard(), staleReceipt);
   assert.deepEqual(readFileSync(backup), backupBytes);
 
   // Simulate a verified repair of the fixture record, not a bot command.
@@ -1772,6 +1796,8 @@ test('an unreadable KPI timestamp blocks only its explicitly named workbook', as
   assert.deepEqual(score(december, 4).userEnteredValue, { numberValue: 0.82 });
   assert.equal(sheetSyncStatus(db, 'fake-december', now.getTime()).issue, undefined);
   assert.equal(kpiHoldContext(db, 41), null);
+  assert.doesNotMatch(noteCard(), heldNotice);
+  assert.doesNotMatch(noteCard(), /تاريخه المحفوظ غير صالح/u);
   assert.ok(sheetRecordsByMonth(db, 'a', ['2026-12'], now).get('2026-12').evaluations
     .some(entry => entry.score === 0.8), 'the original note is usable again even with the old hold receipt');
 });
@@ -4740,6 +4766,23 @@ test('a private coordinator can preview, confirm and undo a hold for one invalid
   await command(25, '/sync 2026-12 id a');
   assert.doesNotMatch(messages.at(-1), /استثناءات تقييم فعّالة|\/kpihold 41 clear/u);
   assert.match(messages.at(-1), /للمعاينة: \/kpihold 41 hold/u);
+  assert.deepEqual(events, []);
+  assert.deepEqual(archive(), original);
+
+  const damaged = '{fixture private malformed receipt';
+  db.prepare('UPDATE settings SET value=? WHERE key=?').run(damaged, kpiHoldKey(41));
+  await command(51, '/kpihold 41 hold');
+  const replace = messages.at(-1).match(/\/kpihold 41 hold [a-f0-9]{16}/u)?.[0];
+  assert.ok(replace);
+  assert.doesNotMatch(messages.at(-1), /fixture private malformed receipt/u);
+  assert.equal(receipt(), damaged, 'preview leaves the malformed receipt unchanged');
+  await command(52, hold); // A token issued against the original empty receipt.
+  assert.match(messages.at(-1), /لم يُحفظ التغيير/u);
+  assert.equal(receipt(), damaged);
+  await command(53, replace);
+  assert.match(messages.at(-1), /استُثني التقييم #41/u);
+  assert.equal(JSON.parse(receipt()).held, true);
+  assert.match(card(41), heldCard);
   assert.deepEqual(events, []);
   assert.deepEqual(archive(), original);
 });
