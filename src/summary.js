@@ -476,9 +476,10 @@ function unresolvedMessageReport(db, after, correction, trainer) {
 const unconfirmedCardCommand = '/pending بطاقات بلا تأكيد';
 const unconfirmedCardSql = 'card_id IS NULL AND card_creation_unconfirmed=1';
 
-function pendingCardCounts(db) {
-  return db.prepare(`SELECT count(*) AS total, count(*) FILTER (WHERE ${unconfirmedCardSql}) AS unconfirmed
-    FROM messages WHERE pending_view IS NOT NULL`).get();
+function pendingCardCounts(db, includeBlocked = false) {
+  const blocked = includeBlocked ? `, count(*) FILTER (WHERE ${brokenRequestCardLink()}) AS blocked` : '';
+  return db.prepare(`SELECT count(*) AS total, count(*) FILTER (WHERE ${unconfirmedCardSql}) AS unconfirmed${blocked}
+    FROM messages m WHERE m.pending_view IS NOT NULL`).get();
 }
 
 function pendingCardReport(db, now, after, onlyUnconfirmed = false) {

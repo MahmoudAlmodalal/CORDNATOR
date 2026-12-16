@@ -610,6 +610,41 @@ test('a broken request card stays pending without blocking valid card recovery o
   assert.deepEqual(snapshot(), before);
 });
 
+test('/sync separates blocked request-card links from the delivery queue without changing receipts', async t => {
+  const { request, filename } = fixture(t, db => db.exec(`
+    INSERT INTO trainers(id,name) VALUES ('a','أحمد'),('b','باسل');
+    INSERT INTO tasks(id,trainer_id,title) VALUES (1,'b','عنوان لا يظهر');
+    INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,task_id,pending_view,card_creation_unconfirmed)
+      VALUES (1,'fixture:1','طلب خاص','2026-01-15T10:00:00Z','a','request','recorded',1,'{}',1),
+             (2,'fixture:2','ملاحظة خاصة','2026-01-15T10:00:00Z','a','note','recorded',NULL,'{}',0),
+             (3,'fixture:3','طلب بلا تكليف','2026-01-15T10:00:00Z','a','request','recorded',3,'{}',0),
+             (4,'fixture:4','طلب قديم','2026-01-15T10:00:00Z','a','request','recorded',4,NULL,0);`));
+  const read = () => {
+    const db = openDb(filename);
+    try { return db.prepare('SELECT id,task_id,pending_view,card_creation_unconfirmed FROM messages ORDER BY id').all(); }
+    finally { db.close(); }
+  };
+  const before = read(), reports = [];
+  const api = { async send(text) { reports.push(text); },
+    async card() { assert.fail('status cannot retry cards'); },
+    async upload() { assert.fail('status cannot export'); } };
+  await request('/sync', api, 51, 17);
+  assert.deepEqual(reports, []);
+  await request('/sync', api, 52);
+  assert.match(reports[0], /بطاقات بانتظار الإرسال: 1 ·/u);
+  assert.match(reports[0], /بطاقات موقوفة بسبب رابط طلب غير صالح: 2[^\n]+\/pending بطاقات/u);
+  assert.match(reports[0], /بطاقات جديدة بلا تأكيد وصول: 1/u);
+  assert.doesNotMatch(reports[0], /عنوان لا يظهر|طلب خاص|ملاحظة خاصة/u);
+  assert.deepEqual(read(), before);
+  const db = openDb(filename);
+  try { db.prepare('UPDATE messages SET pending_view=NULL WHERE id=2').run(); }
+  finally { db.close(); }
+  await request('/sync', api, 53);
+  assert.match(reports.at(-1), /بطاقات بانتظار الإرسال: 0 ·/u);
+  assert.match(reports.at(-1), /بطاقات موقوفة بسبب رابط طلب غير صالح: 2/u);
+  assert.doesNotMatch(reports.at(-1), /لعرض البطاقات بانتظار الإرسال أو التحديث/u);
+});
+
 test('manual card recovery respects Telegram’s retry window and leaves the card pending', async t => {
   const { options, filename } = fixture(t, db => db.exec(`
     INSERT INTO trainers(id,name) VALUES ('a','أحمد');
