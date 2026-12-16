@@ -1480,7 +1480,7 @@ test('an unreadable KPI timestamp blocks only its explicitly named workbook', as
   const books = new Map([['fake-december', december.workbook], ['fake-january', january.workbook]]);
   const put = db.prepare(`INSERT INTO messages(id,message_key,original_text,original_at,received_at,trainer_id,type,review)
     VALUES(?,?,?,'2026-02-30T10:00:00Z',?,'a','note','recorded')`);
-  put.run(1, 'date:1', 'تقييم جودة الشرح للأسبوع ٤ شهر ٢٠٢٦-١٢: ٨٠٪', '2026-13-01T10:00:00Z');
+  put.run(41, 'synthetic-source-98765', 'تقييم جودة الشرح للأسبوع ٤ شهر ٢٠٢٦-١٢: ٨٠٪', '2026-13-01T10:00:00Z');
   put.run(2, 'date:2', 'تقييم جودة الشرح للأسبوع ١: ٦٠٪', '2027-01-01T10:00:00Z');
   put.run(3, 'date:3', 'تقييم جودة الشرح للأسبوع ٢ شهر ٢٠٢٦-١١: ٥٠٪', 'unavailable');
   put.run(4, 'date:4', 'تقييم جودة التلاخيص للأسبوع ٤ شهر ٢٠٢٦-١٢: ٥٥٪', '2027-01-01T10:00:00Z');
@@ -1498,18 +1498,33 @@ test('an unreadable KPI timestamp blocks only its explicitly named workbook', as
   });
   assert.deepEqual(reads, ['fake-january']);
   assert.deepEqual(writes, ['fake-january']);
-  assert.equal(sheetSyncStatus(db, 'fake-december', now.getTime()).issue?.code, 'record_date');
+  assert.deepEqual(sheetSyncStatus(db, 'fake-december', now.getTime()).issue,
+    { code: 'record_date', taskId: null, noteId: 41 });
   assert.equal(sheetSyncStatus(db, 'fake-january', now.getTime()).issue, undefined);
   const replies = [];
-  await sendSyncReport(db, [trainer], { message_id: 8, chat: { id: 7 } }, { month: '2026-12' },
+  const report = message_id => sendSyncReport(db, [trainer], { message_id, chat: { id: 7 } }, { month: '2026-12' },
     async text => { replies.push(text); }, () => now.getTime());
-  assert.match(replies[0], /2026-12: تاريخ غير صالح في ملاحظة تقييم/u);
-  assert.doesNotMatch(replies[0], /2026-13|2026-02-30|٨٠٪|جودة الشرح/u);
+  await report(8);
+  assert.match(replies[0], /2026-12: تاريخ غير صالح في ملاحظة تقييم #41[^\n]+رقم الرسالة في البوت/u);
+  assert.doesNotMatch(replies[0], /2026-13|2026-02-30|٨٠٪|جودة الشرح|synthetic-source|98765|fake-december/u);
+  const key = 'google_sheets_status:fake-december';
+  const originalStatus = db.prepare('SELECT value FROM settings WHERE key=?').get(key).value;
+  const restoreStatus = db.prepare('UPDATE settings SET value=? WHERE key=?');
+  for (const [index, noteId] of [undefined, 'synthetic private #55', -1, 1.5].entries()) {
+    const old = JSON.parse(originalStatus);
+    old.issue.noteId = noteId;
+    restoreStatus.run(JSON.stringify(old), key);
+    await report(9 + index);
+    assert.match(replies.at(-1), /تاريخ غير صالح في ملاحظة تقييم؛ راجع أرشيف المدرب/u);
+    assert.doesNotMatch(replies.at(-1), /#41|#55|synthetic private|#-1|#1\.5/u);
+  }
+  restoreStatus.run(originalStatus, key);
+  assert.deepEqual(reads, ['fake-january'], 'diagnostics do not read either workbook');
   const score = (book, week) => book.weeks[week - 1].data[0].rowData[7].values[3];
   assert.deepEqual(score(january, 1).userEnteredValue, { numberValue: 0.6 });
   assert.deepEqual(score(december, 4), {});
 
-  db.prepare("UPDATE messages SET received_at='2027-01-01T10:12:00Z' WHERE id=1").run();
+  db.prepare("UPDATE messages SET received_at='2027-01-01T10:12:00Z' WHERE id=41").run();
   await sync();
   assert.deepEqual(writes, ['fake-january', 'fake-december']);
   assert.deepEqual(score(december, 4).userEnteredValue, { numberValue: 0.8 });

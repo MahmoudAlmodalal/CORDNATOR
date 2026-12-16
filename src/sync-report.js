@@ -76,7 +76,9 @@ function describeIssue(issue) {
     }
     case 'record_date': return Number.isSafeInteger(issue.taskId) && issue.taskId > 0
       ? `تاريخ غير صالح للتكليف #${issue.taskId}؛ راجع البطاقة عبر /task ${issue.taskId}`
-      : 'تاريخ غير صالح في ملاحظة تقييم؛ راجع أرشيف المدرب';
+      : Number.isSafeInteger(issue.noteId) && issue.noteId > 0
+        ? `تاريخ غير صالح في ملاحظة تقييم #${issue.noteId}؛ راجع عمود «رقم الرسالة في البوت» في أرشيف المدرب`
+        : 'تاريخ غير صالح في ملاحظة تقييم؛ راجع أرشيف المدرب';
     case 'mapping_changed': return 'تغيّر ربط الملف؛ لم يُؤكّد نجاح المزامنة للربط الحالي';
     case 'status_unreadable': return 'حالة المزامنة المحفوظة غير قابلة للقراءة؛ سيُعاد التحقق في الجدولة';
     case 'access':
