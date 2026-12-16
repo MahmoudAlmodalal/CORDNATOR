@@ -2434,9 +2434,10 @@ for (const [priorVersion, accessReport, draftReport] of [
   } finally { db.close(); }
 });
 
-test('the private deadline choice list marks a weekday conflict without changing the saved reminder', async t => {
+test('the private deadline choice list shows clarification reasons without changing saved reminders', async t => {
   const anchor = '2026-01-15T12:00:00Z';
   const conflict = parseDue('أرسل التقرير الثلاثاء (١ كانون الثاني ٢٠٢٧) الساعة ١٧:٠٠', anchor).draft;
+  const incomplete = parseDue('أرسل التقرير الجمعة (١/١) الساعة ١٧:٠٠', anchor).draft;
   const ordinary = parseDue('بكرا الساعة ٥', anchor).draft;
   const { request, filename } = fixture(t, db => {
     db.exec("INSERT INTO trainers(id,name,alias) VALUES ('a','أحمد','أحمد'),('b','سارة','سارة')");
@@ -2444,8 +2445,10 @@ test('the private deadline choice list marks a weekday conflict without changing
     const old = '2026-01-15T14:30:00Z';
     insert.run(1, 'a', 'تقرير الحضور', old, JSON.stringify(conflict), old);
     insert.run(2, 'a', 'تقرير الأداء', null, JSON.stringify(ordinary), null);
-    insert.run(3, 'b', 'تكليف مدرب آخر', null, JSON.stringify(conflict), null);
+    insert.run(3, 'b', 'تكليف مدرب آخر', null, JSON.stringify(incomplete), null);
     insert.run(4, 'a', 'تكليف بمسودة تالفة', null, JSON.stringify({ ...conflict, weekdayReview: 'true' }), null);
+    insert.run(5, 'a', 'تقرير المراجعة', old, JSON.stringify(incomplete), old);
+    insert.run(6, 'a', 'تكليف آخر بمسودة تالفة', null, JSON.stringify({ ...incomplete, yearReview: 'true' }), null);
   });
   const snapshot = () => {
     const db = openDb(filename);
@@ -2464,9 +2467,10 @@ test('the private deadline choice list marks a weekday conflict without changing
   assert.equal(inbox.length, 1);
   assert.match(inbox[0], /تقرير الحضور[^\n]+2026-01-15 16:30[^\n]+اسم اليوم لا يطابق التاريخ · \/task 1/u);
   assert.match(inbox[0], /تقرير الأداء[^\n]+موعد بانتظار التحديد · \/task 2/u);
-  assert.doesNotMatch(inbox[0], /\/task [34]|weekdayReview|كانون الثاني|2027-01-01|الثلاثاء/u);
+  assert.match(inbox[0], /تقرير المراجعة[^\n]+2026-01-15 16:30[^\n]+السنة غير واضحة · \/task 5/u);
+  assert.doesNotMatch(inbox[0], /\/task [346]|weekdayReview|yearReview|كانون الثاني|2027-01-01|الثلاثاء|١\/١/u);
   assert.ok(inbox[0].length <= 4096);
   await request('/pending #أحمد', api, 76);
-  assert.doesNotMatch(inbox[1], /اسم اليوم لا يطابق التاريخ/u);
+  assert.doesNotMatch(inbox[1], /اسم اليوم لا يطابق التاريخ|السنة غير واضحة/u);
   assert.deepEqual(snapshot(), before);
 });

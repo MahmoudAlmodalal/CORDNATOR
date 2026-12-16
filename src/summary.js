@@ -121,6 +121,7 @@ function summaryPages(db, now, {
       else if (row.due_at) when += ' · تعديل الموعد بانتظار الاختيار';
       else when = 'موعد بانتظار التحديد';
       if (deadlineChoices && draft?.weekdayReview) when += ' · اسم اليوم لا يطابق التاريخ';
+      else if (deadlineChoices && draft?.yearReview) when += ' · السنة غير واضحة';
       if (row.correction_pending) when += ' · راجع تصحيح البطاقة أولًا';
     }
     const trainer = `\n\n${preview(row.name, 250)}`;
