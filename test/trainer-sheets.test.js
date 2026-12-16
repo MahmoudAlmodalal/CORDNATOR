@@ -1446,6 +1446,22 @@ for (const outside of [false, true]) test(
   assert.match(inbox.at(-1), /لم يُحدَّد الأسبوع: اختيار الأسبوع المحفوظ لا يطابق الربط الحالي/u);
   assert.doesNotMatch(inbox.at(-1), /الأسبوع 3/u);
   assert.deepEqual(JSON.parse(decision()), row, 'preview does not change the saved selection');
+
+  const draft = JSON.stringify({ type: 'note', trainer_id: 'a', task_id: null, fixture: 'private draft' });
+  inspect(db => db.prepare('UPDATE messages SET draft=? WHERE id=1').run(draft));
+  await command(138, '/planpreview 1', { trainers: [changed] });
+  assert.match(inbox.at(-1), /معاينة من البيانات المحفوظة[^\n]+مسودّة تصحيح[^\n]+\/pending تصحيح/u);
+  assert.doesNotMatch(inbox.at(-1), /\/planweek|private draft/u);
+  assert.deepEqual(JSON.parse(decision()), row);
+  assert.equal(inspect(db => db.prepare('SELECT draft FROM messages WHERE id=1').get().draft), draft);
+  assert.deepEqual(saved(), before);
+  await command(139, '/planpreview 1');
+  assert.match(inbox.at(-1), /2026-01 · الأسبوع 3/u);
+  assert.match(inbox.at(-1), /معاينة من البيانات المحفوظة[^\n]+مسودّة تصحيح/u);
+  inspect(db => db.prepare('UPDATE messages SET draft=NULL WHERE id=1').run());
+  await command(140, '/planpreview 1', { trainers: [changed] });
+  assert.match(inbox.at(-1), /\/planweek 1/u);
+  assert.doesNotMatch(inbox.at(-1), /مسودّة تصحيح/u);
   const sent = inbox.length;
   await command(32, confirm);
   assert.equal(inbox.length, sent);

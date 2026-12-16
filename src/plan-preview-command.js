@@ -35,8 +35,11 @@ function buildPreview(db, trainers, taskId) {
     : `معاينة خطة التكليف #${taskId} · ${info.month} · الأسبوع ${info.week}`, basis];
   if (info.week == null) {
     lines.push(`لم يُحدَّد الأسبوع: ${problems[info.problem]}.`);
-    if (info.mapped) lines.push(`راجع /sync. لاختيار أسبوع، أضف رقمه بعد /planweek ${taskId}.`);
+    if (info.mapped && !info.hasDraft) lines.push(`راجع /sync. لاختيار أسبوع، أضف رقمه بعد /planweek ${taskId}.`);
   } else lines.push(sources[info.source] + '.');
+  if (info.hasDraft) {
+    lines.push('المعاينة من البيانات المحفوظة فقط. راجع مسودّة تصحيح الطلب في /pending تصحيح قبل اختيار أسبوع.');
+  }
   if (!info.mapped) {
     const otherMonthMapped = targets.some(target => target.trainer.id === info.trainerId);
     const next = otherMonthMapped
