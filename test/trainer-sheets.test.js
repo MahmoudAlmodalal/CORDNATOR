@@ -144,6 +144,26 @@ test('a KPI can name one week of an explicit month using natural Arabic wording'
   }
 });
 
+test('an explicit KPI month may precede one week without changing routing or note delimiters', () => {
+  for (const period of ['شهر ٢٠٢٦-١٢، للأسبوع الرابع', 'شهر：٢٠٢٦–١٢ للأسبوع ٤']) {
+    const title = `جودة الشرح ${period}`;
+    const text = `تقييم ${title}: ٨٠٪`;
+    assert.deepEqual(kpiEntry(text), { criterion: 2, week: 4, month: '2026-12', score: 0.8 });
+    assert.equal(explicitKpiMonth(text), '2026-12');
+    assert.deepEqual(kpiEntry(`ملاحظة ${title}: مثال:  دون تعديل`),
+      { criterion: 2, week: 4, month: '2026-12', notes: 'مثال:  دون تعديل' });
+  }
+  for (const period of [
+    'شهر ٢٠٢٦-١٣ للأسبوع الرابع', 'شهر ٢٠٢٦-١٢ أو شهر ٢٠٢٧-٠١ للأسبوع الرابع',
+    'شهر ٢٠٢٦-١٢ للأسبوع الثالث أو الرابع', 'شهر ٢٠٢٦-١٢ للأسبوع الثاني للأسبوع الرابع',
+    'للأسبوع الثالث شهر ٢٠٢٦-١٢ للأسبوع الرابع', 'شهر ٢٠٢٦-١٢ للأسبوع الخامس',
+  ]) {
+    const text = `تقييم جودة الشرح ${period}: ٨٠٪`;
+    assert.equal(kpiEntry(text), null, text);
+    assert.equal(explicitKpiMonth(text), undefined, text);
+  }
+});
+
 const criteria = [
   'الالتزام بالخطة ومواعيد تسليم المحاضرات', 'التعديل على ملاحظات الفيديو', 'جودة الشرح',
   'جودة التلاخيص', 'خطة الأسبوع من خطة النشر', 'متابعة الأفكار الإبداعية',
@@ -910,7 +930,7 @@ test('a KPI report written in January can name December without touching the Jan
   assert.equal(explicitKpiMonth(text), '2026-12');
   archive(text);
   archive('تقييم جودة التلاخيص للأسبوع 4,شهر 2026‑12: 60٪۔\nتفصيل تجريبي للتقييم');
-  const plan = 'خُطّة جودة التلاخيص للأسبوع ٣ من شهر：٢٠٢٦-١٢： أضِف  مثالًا إلى الملخّص';
+  const plan = 'خُطّة جودة التلاخيص شهر：٢٠٢٦-١٢، للأسبوع ٣： أضِف  مثالًا إلى الملخّص';
   assert.equal(classify(plan), 'note');
   archive(plan);
   for (const bad of [
@@ -966,7 +986,7 @@ for (const hidden of [false, true]) test(
   const now = new Date('2026-12-31T22:10:00Z'); // January in Jerusalem.
   const date = now.getTime() / 1000;
   const chat = { id: 7, type: 'private' }, from = { id: 7 };
-  const text = hidden ? 'تقييم جودة التلاخيص للأسبوع الرابع من شهر ٢٠٢٦-١٢: ٪\u061c٨٥.'
+  const text = hidden ? 'تقييم جودة التلاخيص شهر ٢٠٢٦-١٢، للأسبوع الرابع: ٪\u061c٨٥.'
     : 'تقييم جودة التلاخيص للأسبوع الرابع، شهر ٢٠٢٦-١٢: ٨٥٪.';
   const origin = hidden ? { type: 'hidden_user', sender_user_name: trainer.name, date }
     : { type: 'user', sender_user: { id: 42 }, date };

@@ -32,7 +32,12 @@ const weekReference = String.raw`(?:^|\s)` + weekPhrase;
 const weekPattern = new RegExp(weekReference + String.raw`(?=$|[\s،:])`, 'u');
 const monthWord = /(?:^|[\s،,])شهر(?=$|[\s،,:])/u;
 // NFKC folds a nonbreaking hyphen to U+2010. Also accept the en dash copied from reports.
-const exactKpiPeriod = /^(.+?)\s+(?:ل?لاسبوع|الاسبوع)\s+(الاول|الثاني|الثالث|الرابع|[1-4])(?:\s*[,،]\s*|\s+)(?:من\s+)?شهر(?:\s*:\s*|\s+)(\d{4})[-\u2010\u2013](\d{2})$/u;
+const kpiWeek = weekLabel + String.raw`(?<week>${weekWords.join('|')}|[1-4])`;
+const kpiMonth = String.raw`شهر(?:\s*:\s*|\s+)(?<year>\d{4})[-\u2010\u2013](?<month>\d{2})`;
+const periodSeparator = String.raw`(?:\s*[,،]\s*|\s+)`;
+const weekThenMonth = new RegExp(String.raw`^(?<name>.+?)\s+${kpiWeek}${periodSeparator}(?:من\s+)?${kpiMonth}$`, 'u');
+const monthThenWeek = new RegExp(String.raw`^(?<name>.+?)\s+${kpiMonth}${periodSeparator}${kpiWeek}$`, 'u');
+const exactKpiPeriod = value => (weekThenMonth.exec(value) ?? monthThenWeek.exec(value))?.groups;
 const weekNumber = value => Number(value) || weekWords.indexOf(value) + 1;
 
 function sheetWeek(text) {
@@ -124,7 +129,7 @@ function readKpi(text, eligibilityOnly = false, targetMonths = null, includeImpl
   if (comment && /(?:^|[\s،,])شهر$/u.test(comment[2])) {
     const longer = firstLine.match(/^([^:：]+[:：][^:：]+)[:：](.*)$/u);
     const labeled = longer && sheetText(longer[1]).match(commentLabel);
-    if (labeled && exactKpiPeriod.test(labeled[2])) {
+    if (labeled && exactKpiPeriod(labeled[2])) {
       parts = longer;
       comment = labeled;
     }
@@ -133,19 +138,19 @@ function readKpi(text, eligibilityOnly = false, targetMonths = null, includeImpl
   if (!reference) return null;
   const normalized = sheetText(reference);
   const explicit = monthWord.test(normalized);
-  const selected = explicit ? normalized.replace(/\s*[:=]$/u, '').match(exactKpiPeriod) : null;
-  const month = selected ? selected[3] + '-' + selected[4] : null;
+  const selected = explicit ? exactKpiPeriod(normalized.replace(/\s*[:=]$/u, '')) : null;
+  const month = selected ? selected.year + '-' + selected.month : null;
   // An explicit period must be unambiguous; never fall back to the message date.
   if (explicit && (!selected || !validCalendarMonth(month) ||
-      monthWord.test(selected[1]) || weekPattern.test(selected[1]))) return { invalidKpiPeriod: true };
+      monthWord.test(selected.name) || weekPattern.test(selected.name))) return { invalidKpiPeriod: true };
   if (eligibilityOnly && !selected && !includeImplicit) return null;
   // An explicit month never falls back to the saved timestamp. Out-of-scope
   // notes cannot contribute to these workbooks, even with an unreadable date.
   if (selected && targetMonths && !targetMonths.has(month)) return null;
-  const name = selected?.[1] ?? normalized.replace(weekPattern, '').trim().replace(/\s*[:=]$/u, '');
+  const name = selected?.name ?? normalized.replace(weekPattern, '').trim().replace(/\s*[:=]$/u, '');
   const criterion = criterionNames.get(name);
   if (criterion == null) return null;
-  const entry = selected ? { criterion, week: weekNumber(selected[2]), month }
+  const entry = selected ? { criterion, week: weekNumber(selected.week), month }
     : { criterion, week: sheetWeek(reference) };
   if (score) {
     const value = Number(score[2].replace(/[,٫]/u, '.').replace('−', '-'));
