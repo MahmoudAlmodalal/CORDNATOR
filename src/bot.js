@@ -217,6 +217,7 @@ async function showCard(db, api, message, { kind, id }) {
       notice: review ? 'استخدم الأمر مع رقم الردّ، مثل /review 42.'
         : intake || correction || queued || grouped || evaluation ? `استخدم الأمر مع رقم الرسالة، مثل /${kind} 42.` : 'استخدم الأمر مع رقم التكليف، مثل /task 42.',
     };
+    const isTask = kind === 'task';
     const row = db.prepare(review ? `SELECT m.id, m.card_id FROM messages m WHERE m.id=?
       AND ((${awaitingReview()}) OR (${excludedFromReview()}))`
       : intake ? `SELECT m.id, m.card_id FROM messages m WHERE m.id=? AND ${awaitingIntake()}`
@@ -226,8 +227,11 @@ async function showCard(db, api, message, { kind, id }) {
         AND trainer_id IS NOT NULL AND draft IS NULL`
       : queued ? 'SELECT id, card_id FROM messages WHERE id=? AND pending_view IS NOT NULL'
       : `SELECT m.id, m.card_id
-      FROM tasks t JOIN messages m ON m.id=t.id AND m.type='request' AND m.task_id=t.id
+      FROM tasks t JOIN messages m ON m.id=t.id AND m.type='request' AND m.task_id=t.id AND m.trainer_id=t.trainer_id
       WHERE t.id=?`).get(id);
+    if (!row && isTask && db.prepare('SELECT 1 FROM tasks WHERE id=?').get(id)) {
+      return { notice: 'تعذّر فتح البطاقة: رابط الطلب المحفوظ للتكليف غير صالح. راجع الأرشيف.' };
+    }
     if (!row || (grouped && !hasMultipleKpiScores(row.original_text)) || (evaluation && !kpiEntry(row.original_text))) return { notice: review ? 'لم أجد ردًّا بهذا الرقم بانتظار المراجعة.'
       : intake ? 'لم أجد رسالة بهذا الرقم بانتظار الفرز.'
       : correction ? 'لم أجد مسودّة تصحيح لهذا الرقم.'

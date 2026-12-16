@@ -3085,3 +3085,45 @@ test('/pending تقييمات قديمة privately pages recorded fence-hidden s
   for (const text of sent) assert.doesNotMatch(text, /جودة الشرح|٨٠٪|٩٠٪|٢٠٢٦-١٢|fixture:/u);
   assert.deepEqual(archive(), before);
 });
+
+test('/task opens only an archive request that belongs to the saved trainer', async t => {
+  const { request, filename } = fixture(t, db => db.exec(`
+    INSERT INTO trainers(id,name,alias) VALUES ('a','أحمد','أحمد'),('b','سارة','سارة');
+    INSERT INTO tasks(id,trainer_id,title,due_at,last_reminder_for) VALUES
+      (61,'a','تكليف تجريبي','2026-01-15T15:00:00Z','2026-01-15T15:00:00Z'),
+      (62,'a','تكليف تجريبي آخر','2026-01-15T15:00:00Z','2026-01-15T15:00:00Z'),
+      (63,'a','تكليف بلا رابط','2026-01-15T15:00:00Z','2026-01-15T15:00:00Z');
+    INSERT INTO messages(id,message_key,original_text,received_at,type,trainer_id,task_id,card_id,revision)
+      VALUES (61,'fixture:61','طلب مطابق تجريبي','2026-01-15T12:00:00Z','request','a',61,161,3),
+             (62,'fixture:62','طلب تجريبي لمدرّب آخر','2026-01-15T12:00:00Z','request','b',62,162,5);
+    INSERT INTO settings(key,value) VALUES ('export_pending','1');
+  `));
+  const snapshot = () => {
+    const db = openDb(filename);
+    try { return [db.prepare('SELECT * FROM tasks ORDER BY id').all(),
+      db.prepare('SELECT trainer_id,task_id,revision,card_id,pending_view FROM messages ORDER BY id').all(),
+      db.prepare("SELECT * FROM settings WHERE key='export_pending'").get()]; }
+    finally { db.close(); }
+  };
+  const before = snapshot(), cards = [], sent = [];
+  const api = { async send(text, replyTo) { sent.push({ text, replyTo }); },
+    async card(id, value) { cards.push({ id, value }); return id; },
+    async upload() { assert.fail('task lookup must not upload'); },
+    get sheets() { assert.fail('task lookup must not sync'); } };
+  await request('/task 62', api, 291, 99);
+  await request('/task 62', api, 291, 7, 'group');
+  assert.deepEqual([cards, sent], [[], []]);
+  await request('/task ٦١', api, 292);
+  await request('/task 62', api, 293);
+  await request('/task 62', api, 293);
+  await request('/task 63', api, 294);
+  await request('/task 99', api, 295);
+  assert.deepEqual(cards.map(card => card.id), [161]);
+  assert.match(cards[0].value.text, /طلب مطابق تجريبي/u);
+  assert.equal(sent[0].replyTo, 161);
+  assert.equal(sent.length, 4);
+  for (const pos of [1, 2]) assert.match(sent[pos].text, /تعذّر فتح البطاقة: رابط الطلب المحفوظ للتكليف غير صالح/u);
+  assert.match(sent[3].text, /لم أجد تكليفًا بهذا الرقم/u);
+  assert.ok(sent.every(({text}) => !/طلب تجريبي لمدرّب آخر|2026-01-15/u.test(text)));
+  assert.deepEqual(snapshot(), before);
+});
