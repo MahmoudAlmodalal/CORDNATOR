@@ -373,6 +373,10 @@ const clockWithOffset = /(?<![\d:])\d{1,2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?[^\S\r\
 // Only treat a slash as a separator between explicit clocks, never inside
 // a numeric date or alongside ordinary fractions in an assignment.
 const exactClock = String.raw`(?:[01]?\d|2[0-3]):[0-5]\d`;
+// An adjacent d/m can be a fraction. Without parentheses, require a deadline clock or the end of the text.
+const shortNumericDate = String.raw`(?:0?[1-9]|[12]\d|3[01])/(?:0?[1-9]|1[0-2])`;
+const shortDateTail = String.raw`(?=${inlineSpace}(?:(?:عند${inlineSpace})?الساع[ةه](?![\p{L}\p{M}\p{N}_])|${exactClock}(?![\p{L}\p{M}\p{N}_:]))|[\s،,.;؛!?؟]*$)`;
+const weekdayWithShortDate = dayPhrase(String.raw`(?:${weekdayAlternation})(?:${weekdayDateSeparator}${shortNumericDate}${shortDateTail}|${wrappedDatePattern(shortNumericDate)})`);
 const clockSlash = String.raw`(?<=(?<![\d:])${exactClock})[^\S\r\n]*/[^\S\r\n]*(?=(?:الساع[ةه][^\S\r\n]*)?${exactClock}(?![\p{L}\p{M}\p{N}_:]))`;
 const alternativeDays = /(?<![\p{L}\p{M}\p{N}_])او(?![\p{L}\p{M}\p{N}_])/u;
 const inlineClockChoices = new RegExp(String.raw`(?<![\p{L}\p{M}\p{N}_])(?:قصدي|اقصد)(?![\p{L}\p{M}\p{N}_])|${clockSlash}`, 'u');
@@ -457,7 +461,7 @@ function parseDue(text, anchorIso) {
     return finish({ page: anchor, day: null, hour: null, minute: 0, period: null, weekdayReview: true });
   }
   // Don't pick the next Friday when the message also specifies a day and month without a year.
-  if (weekdayWithYearlessDate.test(deadlineText)) return startDue(anchorIso);
+  if (weekdayWithYearlessDate.test(deadlineText) || weekdayWithShortDate.test(deadlineText)) return startDue(anchorIso);
   if (!clockMatch && !ambiguousDay && (beforeDate.test(deadlineText) || beforeNamedDate.test(deadlineText))) {
     // A date introduced by "before" is a cutoff, not the day of delivery.
     // Choose both fields instead of setting the deadline at 23:59 on that date.

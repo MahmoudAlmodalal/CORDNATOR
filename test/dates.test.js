@@ -903,3 +903,21 @@ test('an adjacent Gregorian date without a year does not fall back to the next n
     ['الاجتماع الجمعة (١ كانون الثاني) الساعة ١٦:٠٠؛ موعد التسليم ١٥ كانون الثاني ٢٠٢٧ الساعة ١٧:٠٠', '2027-01-15T15:00:00.000Z'],
   ]) assert.equal(parseDue(input, anchor).dueAt, expected, input);
 });
+
+test('a short numeric date beside a weekday asks for a year without treating a ratio as a date', () => {
+  const anchor = '2027-01-03T08:00:00Z';
+  for (const input of [
+    'التسليم الجمعة ١/١ الساعة ١٧:٠٠',
+    'التسليم الجمعة (١/١) الساعة ١٧:٠٠',
+    'التسليم الجمعة ( ٠١/٠١ ) عند الساعة ١٧',
+    'التسليم الجمعة الموافق ١/١ ١٧:٠٠',
+    'أرسل التقرير الجمعة ١/١.',
+  ]) assert.deepEqual(parseDue(input, anchor), startDue(anchor), input);
+  for (const [input, expected] of [
+    ['أرسل الجمعة ٣/٤ الملف الساعة ١٧:٠٠', '2027-01-08T15:00:00.000Z'],
+    ['أرسل الجمعة ٣/٤ صفحات التقرير الساعة ١٧:٠٠', '2027-01-08T15:00:00.000Z'],
+    ['التسليم الجمعة ١/١/٢٠٢٧ الساعة ١٧:٠٠', '2027-01-01T15:00:00.000Z'],
+    ['التسليم الجمعة (١/١/٢٠٢٧) الساعة ١٧:٠٠', '2027-01-01T15:00:00.000Z'],
+    ['الاجتماع الجمعة (١/١) الساعة ١٦:٠٠؛ موعد التسليم ١٥/١/٢٠٢٧ الساعة ١٧:٠٠', '2027-01-15T15:00:00.000Z'],
+  ]) assert.equal(parseDue(input, anchor).dueAt, expected, input);
+});
