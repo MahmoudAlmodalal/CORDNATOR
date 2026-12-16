@@ -41,8 +41,13 @@ function unconfirmedReminderCountSql(scoped = false) {
   return `SELECT count(*) AS total ${unconfirmedReminderSource(scoped)}`;
 }
 
+// A receipt can outlive its exact archived request link. Keep it visible,
+// but only offer a task card when the matching request still exists.
+const hasTaskCard = `EXISTS (SELECT 1 FROM messages m WHERE m.id=t.id
+  AND m.type='request' AND m.task_id=t.id AND m.trainer_id=t.trainer_id)`;
+
 function unconfirmedReminderPageSql(scoped = false) {
-  return `SELECT t.id, r.name, ${due} AS due_instant ${unconfirmedReminderSource(scoped)}
+  return `SELECT t.id, r.name, ${due} AS due_instant, ${hasTaskCard} AS has_task_card ${unconfirmedReminderSource(scoped)}
     AND u.task_id>? ORDER BY u.task_id LIMIT ?`;
 }
 const reminderReceiptIndex = 'reminder_receipts_by_id_v2';
@@ -61,7 +66,7 @@ function unreadableReminderReceiptCountSql(scoped = false) {
 }
 
 function unreadableReminderReceiptPageSql(scoped = false) {
-  return `SELECT t.id, r.name, ${due} AS due_instant ${unreadableReceiptSource(scoped)}
+  return `SELECT t.id, r.name, ${due} AS due_instant, ${hasTaskCard} AS has_task_card ${unreadableReceiptSource(scoped)}
     AND t.id>? ORDER BY t.id LIMIT ?`;
 }
 

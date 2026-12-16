@@ -164,7 +164,7 @@ test('/pending محاولات التذكير matches the private sync count and 
   assert.ok(reports[0].length <= 4096);
   await request(command + ' بعد ٢٠ id a', api, 101);
   await request(command + ' بعد 20', api, 102);
-  const ids = text => [...text.matchAll(/\/task (\d+) ·/gu)].map(match => Number(match[1]));
+  const ids = text => [...text.matchAll(/#(\d+) · رابط الطلب غير صالح/gu)].map(match => Number(match[1]));
   assert.deepEqual(ids(reports[1]), [21, 22]);
   assert.deepEqual(ids(reports[2]), [21, 22, 23]);
   await request('/sync', api, 103);
@@ -188,6 +188,10 @@ test('private reminder review distinguishes the repeated hour without revealing 
       (9,'a','hidden task two','2025-10-26T01:30:00+02:00','hidden receipt 2'),
       (10,'a','hidden normal task','2025-10-27T01:30:00+02:00','hidden receipt 3'),
       (11,'b','hidden other trainer','2025-10-26T01:30:00+02:00','hidden receipt 4');
+    INSERT INTO messages(id,message_key,original_text,received_at,type,trainer_id,task_id) VALUES
+      (3,'fixture:3','hidden archived text','2025-10-25T12:00:00Z','request','a',3),
+      (9,'fixture:9','hidden archived text','2025-10-25T12:00:00Z','request','a',9),
+      (10,'fixture:10','hidden archived text','2025-10-25T12:00:00Z','request','a',10);
     INSERT INTO reminder_unconfirmed(task_id,deadline) VALUES
       (3,'2025-10-25T22:30:00Z'),(9,'2025-10-25T23:30:00Z'),
       (10,'2025-10-26T23:30:00Z'),(11,'2025-10-25T23:30:00Z');
@@ -273,6 +277,9 @@ test('/pending تأكيد التذكيرات shows a private paged list without 
     insert.run(25, 'a', 'rescheduled fixture', 'waiting', '2026-01-15T10:00:00Z', '2026-01-14T10:00:00Z');
     insert.run(26, 'a', 'bad deadline fixture', 'waiting', '2026-02-30T10:00:00Z', 'hidden receipt');
     insert.run(27, 'a', 'untouched fixture', 'waiting', '2026-01-15T10:00:00Z', null);
+    const link = db.prepare(`INSERT INTO messages(id,message_key,original_text,received_at,type,trainer_id,task_id)
+      VALUES (?,?,'hidden archived text','2026-01-14T09:00:00Z','request',?,?)`);
+    for (let id = 1; id <= 23; id++) if (id !== 21) link.run(id, 'fixture:' + id, id === 22 || id === 23 ? 'b' : 'a', id);
   });
   const replies = [];
   const api = { async send(text, id) { replies.push({ text, id }); },
@@ -293,10 +300,12 @@ test('/pending تأكيد التذكيرات shows a private paged list without 
   assert.doesNotMatch(replies[0].text, /hidden|سمير|\/task 2[1-7]\b/u);
   assert.ok(replies[0].text.length <= 4096);
   await request(command + ' بعد ٢٠ id a', api, 92);
-  assert.deepEqual([...replies[1].text.matchAll(/\/task (\d+) ·/gu)].map(match => Number(match[1])), [21, 22]);
+  assert.deepEqual([...replies[1].text.matchAll(/\/task (\d+) ·/gu)].map(match => Number(match[1])), []);
+  assert.match(replies[1].text, /#21 · رابط الطلب غير صالح/u);
+  assert.match(replies[1].text, /#22 · رابط الطلب غير صالح/u);
   await request(command + ' بعد 20', api, 93);
   assert.match(replies[2].text, /مراجعة تأكيد التذكير: 23/u);
-  assert.deepEqual([...replies[2].text.matchAll(/\/task (\d+) ·/gu)].map(match => Number(match[1])), [21, 22, 23]);
+  assert.deepEqual([...replies[2].text.matchAll(/\/task (\d+) ·/gu)].map(match => Number(match[1])), [23]);
   assert.doesNotMatch(replies[2].text, /hidden|2026-02-30/u);
   const db = openDb(filename);
   try { assert.equal(db.prepare('SELECT last_reminder_for FROM tasks WHERE id=1').get().last_reminder_for, 'hidden receipt'); }
