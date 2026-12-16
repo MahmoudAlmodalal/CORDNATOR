@@ -634,7 +634,7 @@ test('backup validation separately warns about current unconfirmed reminders and
   assert.doesNotMatch(check(), /reminder attempts|reminders with unconfirmed delivery/u);
 });
 
-test('backup validation warns only for pending unbound cards with uncertain delivery', t => {
+test('backup validation distinguishes uncertain card delivery from inconsistent saved card state', t => {
   const dir = mkdtempSync(join(tmpdir(), 'trainer-backup-card-warning-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const filename = join(dir, 'private-card-warning.sqlite');
@@ -644,7 +644,9 @@ test('backup validation warns only for pending unbound cards with uncertain deli
       (101,'private:101','نص خاص تجريبي','2026-01-15T10:00:00Z','note','recorded',NULL,'{}',1),
       (102,'private:102','نص خاص تجريبي','2026-01-15T10:00:00Z','note','recorded',NULL,'{}',0),
       (103,'private:103','نص خاص تجريبي','2026-01-15T10:00:00Z','note','recorded',201,'{}',1),
-      (104,'private:104','نص خاص تجريبي','2026-01-15T10:00:00Z','note','recorded',NULL,NULL,1);`);
+      (104,'private:104','نص خاص تجريبي','2026-01-15T10:00:00Z','note','recorded',NULL,NULL,1),
+      (105,'private:105','نص خاص تجريبي','2026-01-15T10:00:00Z','note','recorded',NULL,'{}',2),
+      (106,'private:106','نص خاص تجريبي','2026-01-15T10:00:00Z','note','recorded',NULL,'{}','private-invalid');`);
   } finally { db.close(); }
   const check = () => {
     const original = readFileSync(filename), entries = readdirSync(dir);
@@ -652,12 +654,14 @@ test('backup validation warns only for pending unbound cards with uncertain deli
       { cwd: dir, env: {}, encoding: 'utf8' });
     assert.equal(result.status, 0, result.stderr);
     assert.match(result.stdout, /passed its local integrity check/u);
-    assert.doesNotMatch(result.stdout + result.stderr, /private-card-warning|private:|نص خاص|2026-01-15|\b10[1-4]\b|\b201\b/u);
+    assert.doesNotMatch(result.stdout + result.stderr, /private-card-warning|private:|نص خاص|2026-01-15|\b10[1-6]\b|\b201\b/u);
     assert.deepEqual(readFileSync(filename), original);
     assert.deepEqual(readdirSync(dir), entries);
     return result.stderr;
   };
   const advisory = check();
+  assert.match(advisory, /Inconsistent saved Telegram card delivery states: 4\./u);
+  assert.match(advisory, /do not resume automatic card delivery until these records are verified/u);
   assert.match(advisory, /New Telegram cards with unconfirmed delivery: 1\./u);
   assert.match(advisory, /review the coordinator's Telegram chat before resuming automatic delivery/u);
   assert.match(advisory, /\/pending بطاقات بلا تأكيد/u);
@@ -665,7 +669,8 @@ test('backup validation warns only for pending unbound cards with uncertain deli
   const legacy = new DatabaseSync(filename);
   try { legacy.exec('ALTER TABLE messages DROP COLUMN card_creation_unconfirmed'); }
   finally { legacy.close(); }
-  assert.doesNotMatch(check(), /unconfirmed delivery/u, 'older backups do not claim uncertainty they did not track');
+  assert.doesNotMatch(check(), /unconfirmed delivery|Inconsistent saved Telegram card delivery states/u,
+    'older backups do not claim uncertainty they did not track');
 });
 
 test('backup validation detects unreadable daily summaries and preserves a resumable one', async t => {
