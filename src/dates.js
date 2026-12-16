@@ -317,21 +317,23 @@ const alternativeDays = /(?<![\p{L}\p{M}\p{N}_])او(?![\p{L}\p{M}\p{N}_])/u;
 const inlineClockChoices = new RegExp(String.raw`(?<![\p{L}\p{M}\p{N}_])(?:قصدي|اقصد)(?![\p{L}\p{M}\p{N}_])|${clockSlash}`, 'u');
 const meetingWords = '(?:ال)?(?:اجتماع|لقاء)';
 const separateMeeting = new RegExp(String.raw`(?:^|:\s*)(?:(?:عندي|عندنا|لدينا|عنا|فيه)\s+)?${meetingWords}(?![\p{L}\p{M}\p{N}_])`, 'u');
+const workStartWords = String.raw`(?:بدء|بداي[ةه])\s+العمل`;
+const separateWorkStart = new RegExp(String.raw`(?:^|:\s*)(?:موعد\s+)?${workStartWords}(?![\p{L}\p{M}\p{N}_])`, 'u');
 const deliveryLabel = /^[وف]?(?:موعد\s+)?(?:ال)?تسليم(?![\p{L}\p{M}\p{N}_])/u;
-const meetingMention = dayPhrase(meetingWords);
+const otherEventMention = dayPhrase(String.raw`(?:${meetingWords}|${workStartWords})`);
 const relativeMeeting = dayPhrase(String.raw`(?:بعد|عقب)\s+${meetingWords}`);
 const clauseBreak = /[،,؛;\r\n]+/u;
 
 function separateDeliveryClause(normalized) {
-  // Only separate a recognizable timed meeting from an independently
+  // Only separate a recognizable timed meeting or work start from an independently
   // labeled delivery clause. Do not strip references inside a deadline or
   // discard a third clause that might correct the delivery time.
   const clauses = normalized.split(clauseBreak).map(clause => clause.trim()).filter(Boolean);
   if (clauses.length !== 2) return null;
   const delivery = clauses.filter(clause => deliveryLabel.test(clause));
-  if (delivery.length !== 1 || meetingMention.test(delivery[0])) return null;
-  const meeting = clauses.find(clause => clause !== delivery[0]);
-  return (separateMeeting.test(meeting) || relativeMeeting.test(meeting)) && findClock(meeting)
+  if (delivery.length !== 1 || otherEventMention.test(delivery[0])) return null;
+  const other = clauses.find(clause => clause !== delivery[0]);
+  return (separateMeeting.test(other) || relativeMeeting.test(other) || separateWorkStart.test(other)) && findClock(other)
     ? delivery[0] : null;
 }
 
@@ -385,7 +387,7 @@ function parseDue(text, anchorIso) {
     return finish({ ...dateDraft, hour: null, minute: 0, period: null });
   }
   if (!clockMatch && (labeledDelivery || boundaryWithoutClock.test(deadlineText))) {
-    // A meeting's time cannot fill an unspecified delivery hour. A
+    // Another event's time cannot fill an unspecified delivery hour. A
     // workday or noon cutoff likewise is not the end of the calendar day.
     return finish({ ...dateDraft, hour: null, minute: 0, period: null });
   }

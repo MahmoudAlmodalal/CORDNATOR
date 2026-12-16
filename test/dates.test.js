@@ -388,6 +388,28 @@ test('a separately labeled delivery date and clock do not inherit the meeting ti
   assert.equal(otherZone.draft.zoneReview, true);
 });
 
+test('an explicit delivery clause does not inherit a separately labeled work start', () => {
+  const anchor = '2026-12-14T10:00:00Z';
+  for (const [text, deadline] of [
+    ['بدء العمل بكرا الساعة ٩ صباحًا، التسليم بكرا الساعة ١٦', '2026-12-15T14:00:00.000Z'],
+    ['موعد بدء العمل بكرا الساعة ٠٩:٠٠، موعد التسليم بكرا الساعة ١٦:٠٠', '2026-12-15T14:00:00.000Z'],
+    ['التسليم بكرا الساعة ١٦؛ بداية العمل اليوم الساعة ٩ صباحًا', '2026-12-15T14:00:00.000Z'],
+    ['يرجى إرسال التقرير: بداية العمل بكرا الساعة ١٠، التسليم بعد بكرا الساعة ١٧', '2026-12-16T15:00:00.000Z'],
+  ]) assert.deepEqual(parseDue(text, anchor), { dueAt: deadline, draft: null }, text);
+
+  const dayOnly = parseDue('بدء العمل بكرا الساعة ٩ صباحًا، التسليم بكرا', anchor);
+  assert.equal(dayOnly.dueAt, null);
+  assert.equal(dayOnly.draft.day, '2026-12-15');
+  assert.equal(dayOnly.draft.hour, null);
+  const hourOnly = parseDue('بدء العمل بكرا الساعة ٩ صباحًا، التسليم الساعة ١٦', anchor);
+  assert.equal(hourOnly.dueAt, null);
+  assert.equal(hourOnly.draft.day, null);
+  assert.equal(hourOnly.draft.hour, 16);
+  const corrected = parseDue('التسليم بكرا الساعة ١٦؛ بدء العمل الساعة ٩؛ قصدي الساعة ١٧', anchor);
+  assert.equal(corrected.dueAt, null);
+  assert.equal(corrected.draft.hour, null);
+});
+
 test('a date or clock belonging to a referenced meeting does not become a deadline', () => {
   const anchor = '2026-12-14T13:00:00Z';
   for (const input of [

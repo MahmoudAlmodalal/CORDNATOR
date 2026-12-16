@@ -776,6 +776,24 @@ test('reminders use the labeled delivery clock, not a separate meeting clock', a
   assert.equal(alerts[0][1], 1000);
 });
 
+test('the reminder fires at the labeled delivery time, not the separately labeled work start', async t => {
+  const now = new Date('2026-12-14T10:00:00Z');
+  const { db, cards, forward } = fixture(t, now);
+  await forward(1, 'يرجى إرسال التقرير: بدء العمل بكرا الساعة ٩ صباحًا، موعد التسليم بكرا الساعة ١٦', 42, now.getTime() / 1000);
+  assert.equal(db.prepare('SELECT due_at FROM tasks WHERE id=1').get().due_at, '2026-12-15T14:00:00.000Z');
+  assert.match(cards.get(1000).text, /الموعد: 2026-12-15 16:00/u);
+  const sent = [];
+  const remind = instant => sendReminders(db, new Date(instant), async (text, card) => sent.push({ text, card }));
+  await remind('2026-12-15T07:00:00Z');
+  await remind('2026-12-15T13:59:00Z');
+  assert.equal(sent.length, 0);
+  await remind('2026-12-15T14:00:00Z');
+  await remind('2026-12-15T14:01:00Z');
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].card, 1000);
+  assert.match(sent[0].text, /الموعد: 2026-12-15 16:00 بتوقيت القدس/u);
+});
+
 test('a time attached to a referenced meeting cannot trigger a reminder', async t => {
   const { db, forward, update, chat } = fixture(t);
   await forward(1, 'يرجى إرسال التقرير بكرا بعد الاجتماع الساعة ١٥', 42);
