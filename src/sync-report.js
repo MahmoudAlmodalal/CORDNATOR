@@ -311,11 +311,17 @@ function* unlinkedPlanGroups(db, targets, month) {
 
 function protectedScoreText(protectedScores) {
   if (!protectedScores?.length) return '';
-  const cells = protectedScores.slice(0, 3).map(({ week, cell }) => `${cell} (الأسبوع ${week})`).join('، ');
-  const more = protectedScores.length > 3 ? `، و${protectedScores.length - 3} أخرى` : '';
-  const label = protectedScores.some(cell => cell.nonNumeric)
+  const describe = (items, label) => {
+    if (!items.length) return '';
+    const cells = items.slice(0, 3).map(({ week, cell }) => `${cell} (الأسبوع ${week})`).join('، ');
+    const more = items.length > 3 ? `، و${items.length - 3} أخرى` : '';
+    return `؛ ${label} عند آخر فحص: ${cells}${more}`;
+  };
+  const current = protectedScores.filter(cell => !cell.staleMalformed);
+  const label = current.some(cell => cell.nonNumeric)
     ? 'أُبقيت خانات تقييم محمية' : 'أُبقيت درجات يدوية';
-  return `؛ ${label} عند آخر فحص: ${cells}${more}`;
+  return describe(current, label) + describe(protectedScores.filter(cell => cell.staleMalformed),
+    'درجات قديمة بقيت للمراجعة بسبب ملاحظة ربط غير واضحة');
 }
 
 function protectedPlanText(observation, pendingWrite) {

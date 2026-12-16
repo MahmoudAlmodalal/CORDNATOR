@@ -731,7 +731,7 @@ test('KPI reconciliation preserves manual note lines and edited scores', async t
 });
 
 test('an unrecognized suffix on a KPI marker prevents cleanup of that cell only', async t => {
-  const { db, sync, weeks } = fixture(t);
+  const { db, sync, weeks, targets, api, calls } = fixture(t);
   const add = (key, week) => db.prepare(`INSERT INTO messages
     (message_key, original_text, received_at, trainer_id, type, review)
     VALUES (?,?,'2025-12-03T10:00:00Z','trainer','note','recorded')`)
@@ -755,6 +755,30 @@ test('an unrecognized suffix on a KPI marker prevents cleanup of that cell only'
   await sync();
   assert.deepEqual([2, 3].map(score), originals);
   assert.deepEqual(score(4), {}, 'cleanup still removes a value with a valid, unchanged marker');
+  assert.deepEqual(sheetSyncStatus(db, 'fake-sheet-01').protectedScores, [2, 3]
+    .map(week => ({ week, cell: 'D8', staleMalformed: true })));
+  const report = async message_id => {
+    let reply;
+    await sendSyncReport(db, targets.map(target => target.trainer), { message_id, chat: { id: 7, type: 'private' } },
+      { month: '' }, async text => { reply = text; }, () => Date.parse('2025-12-03T11:00:00Z'));
+    return reply;
+  };
+  const beforeReport = calls.reads;
+  const reply = await report(301);
+  assert.match(reply, /درجات قديمة بقيت للمراجعة بسبب ملاحظة ربط غير واضحة[^\n]+D8 \(الأسبوع 2\)[^\n]+D8 \(الأسبوع 3\)/u);
+  assert.doesNotMatch(reply, /ملاحظة تجريبية|نص تجريبي|fake-sheet-01|0\.8|0\.6|أُبقيت درجات يدوية/u);
+  assert.equal(calls.reads, beforeReport, '/sync does not read the workbook');
+
+  score(2).note = 'توضيح يدوي فقط'; // Supervisor removes the malformed bot line.
+  delete score(3).userEnteredValue;
+  const now = new Date('2025-12-03T11:00:00Z');
+  const check = () => syncTrainerSheets(db, targets, api, now, () => now.getTime(), { recheckProtectedCells: true });
+  const beforeRecheck = calls.batches.length;
+  await check();
+  assert.equal(calls.reads, beforeReport + 1);
+  assert.equal(calls.batches.length, beforeRecheck, 'repair is observed without rewriting either standalone cell');
+  assert.equal(sheetSyncStatus(db, 'fake-sheet-01').protectedScores, undefined);
+  assert.doesNotMatch(await report(302), /درجات قديمة بقيت للمراجعة/u);
 });
 
 test('a KPI report written in January can name December without touching the January workbook', async t => {

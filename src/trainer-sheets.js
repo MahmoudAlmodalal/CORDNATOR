@@ -61,7 +61,8 @@ function safeProtectedScores(value) {
   if (Array.isArray(value)) for (const entry of value.slice(0, 36)) {
     if ([1, 2, 3, 4].includes(entry?.week) && typeof entry.cell === 'string' && /^D[1-9]\d{0,6}$/u.test(entry.cell)) {
       cells.set(`${entry.week}:${entry.cell}`, { week: entry.week, cell: entry.cell,
-        ...(entry.nonNumeric === true ? { nonNumeric: true } : {}) });
+        ...(entry.nonNumeric === true ? { nonNumeric: true } : {}),
+        ...(entry.staleMalformed === true ? { staleMalformed: true } : {}) });
     }
   }
   return [...cells.values()];
@@ -76,7 +77,7 @@ function safePlanDeadlines(value) {
   }
 }
 
-/** @typedef {{lastSuccess?: string, legacyMapping?: boolean, unreadablePlanObservation?: boolean, unreadableScoreObservation?: boolean, issue?: {code: string}, protectedPlanDeadlines?: {count: number, cells: string[], afterConfirmedInsert?: boolean}, protectedScores?: Array<{week: number, cell: string, nonNumeric?: boolean}>}} SavedSheetStatus */
+/** @typedef {{lastSuccess?: string, legacyMapping?: boolean, unreadablePlanObservation?: boolean, unreadableScoreObservation?: boolean, issue?: {code: string}, protectedPlanDeadlines?: {count: number, cells: string[], afterConfirmedInsert?: boolean}, protectedScores?: Array<{week: number, cell: string, nonNumeric?: boolean, staleMalformed?: boolean}>}} SavedSheetStatus */
 
 /** @returns {SavedSheetStatus & {pendingWrite?: boolean, unreadableProgress?: boolean}} */
 function lookupSheetStatus(get, spreadsheetId, asOf, mapping) {
@@ -374,6 +375,11 @@ function writeEvaluations(requests, protectedScores, sheet, week, evaluations, p
     if (result === 'protected' && score != null && existing !== score) {
       protectedScores.push({ week, cell: `D${index + 1}`,
         ...(Number.isFinite(existing) ? {} : { nonNumeric: true }) });
+    } else if (result === 'protected' && score == null && cells[3]?.userEnteredValue != null) {
+      const marker = owner(cells[3]);
+      if (marker?.key === key && marker.checksum == null) {
+        protectedScores.push({ week, cell: `D${index + 1}`, staleMalformed: true });
+      }
     }
     writeCell(requests, sheet.properties.sheetId, index, 5, cells[5], key, evaluation?.notes || null);
   }
