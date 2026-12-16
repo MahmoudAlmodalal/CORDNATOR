@@ -1120,6 +1120,45 @@ test('/pending خارج المراجعة finds archived unlinked replies without
   } finally { db.close(); }
 });
 
+test('private reply lists distinguish unconfirmed card delivery from unsent cards', async t => {
+  const { request, filename } = fixture(t, db => {
+    const row = db.prepare(`INSERT INTO messages(id,message_key,received_at,original_text,type,review,card_id,card_creation_unconfirmed,pending_view)
+      VALUES (?,?,'2026-01-15T09:00:00Z','private reply','reply',?,?,?,'{}')`);
+    for (const [group, review] of ['pending', 'excluded'].entries()) {
+      for (const [i, [card, uncertain]] of [[null, 0], [null, 1], [400 + group, 0]].entries()) {
+        const id = 3 * group + i + 1;
+        row.run(id, `fixture:${id}`, review, card, uncertain);
+      }
+    }
+  });
+  const readCards = () => {
+    const db = openDb(filename);
+    try {
+      return db.prepare('SELECT card_id,card_creation_unconfirmed,pending_view,review FROM messages ORDER BY id').all();
+    } finally { db.close(); }
+  };
+  const before = readCards();
+  const inbox = [];
+  const api = {
+    async send(text) { inbox.push(text); },
+    async card() { assert.fail('listing replies must not deliver cards'); },
+    async upload() { assert.fail('listing replies must not upload'); },
+  };
+  await request('/pending مراجعة', api, 130);
+  await request('/pending خارج المراجعة', api, 131);
+  for (const [i, text] of inbox.entries()) {
+    const rows = text.split('\n').filter(line => line.startsWith('•'));
+    assert.equal(rows.length, 3);
+    assert.match(rows[0], /لم تُرسل البطاقة بعد$/u);
+    assert.match(rows[1], /لم يتأكّد وصول البطاقة$/u);
+    assert.doesNotMatch(rows[2], /لم تُرسل|لم يتأكّد/u);
+    assert.match(text, new RegExp('/review ' + (3 * i + 1) + ' ', 'u'));
+    assert.doesNotMatch(text, /private reply/u);
+  }
+  assert.equal(inbox.length, 2);
+  assert.deepEqual(readCards(), before);
+});
+
 test('a full private review page keeps long former-trainer labels inside the name budget', async t => {
   const name = 'مدرّب ' + '👩'.repeat(100);
   const { request } = fixture(t, db => {

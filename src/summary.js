@@ -342,6 +342,11 @@ function receivedCursor(db, received, after) {
     : { sql: `AND (${received} IS NULL OR (${received}, m.id) > (?, ?))`, params: [anchor.received, after] };
 }
 
+function missingCardHint({ card_id, card_creation_unconfirmed }) {
+  return card_id > 0 ? '' : card_creation_unconfirmed === 1
+    ? ' · لم يتأكّد وصول البطاقة' : ' · لم تُرسل البطاقة بعد';
+}
+
 function reviewTrainerLabel(name, active, max) {
   const badge = active === 0 ? ' · سابق' : '';
   return preview(name ?? 'مدرّب غير محدد', max - badge.length) + badge;
@@ -363,7 +368,7 @@ function reviewReport(db, view, after, trainer, kind) {
   if (!total) return `لا توجد ردود ${label}${trainerName ? ` لهذا المدرّب: ${trainerName}` : ''}.`;
   const maxRows = 20;
   const nextRows = db.prepare(`
-    SELECT m.id, m.card_id, tr.name, tr.active, t.id AS candidate, m.outcome,
+    SELECT m.id, m.card_id, m.card_creation_unconfirmed, tr.name, tr.active, t.id AS candidate, m.outcome,
       ${received} AS received
     FROM messages m
     LEFT JOIN trainers tr ON tr.id=m.trainer_id
@@ -380,7 +385,7 @@ function reviewReport(db, view, after, trainer, kind) {
     const outcome = view === replyViews.review && (row.outcome === 'done' ? 'تسليم'
       : row.outcome === 'followup' ? 'متابعة' : '');
     const proposal = outcome ? ` · اقتراح: ${outcome}` : '';
-    const card = row.card_id > 0 ? '' : ' · لم تُرسل البطاقة بعد';
+    const card = missingCardHint(row);
     return `• رسالة #${row.id} · ${trainerName} · ${time} · ${candidate}${proposal}${card}`;
   });
   const open = `أوقات التحويل بتوقيت القدس. لفتح بطاقة، أرسل /review ${nextRows[0].id} مع رقم الرد المطلوب.`;
@@ -449,8 +454,7 @@ function unresolvedMessageReport(db, after, correction, trainer) {
     const time = row.received == null ? 'وقت التحويل غير متاح' : formatDeadline(instantMillis(row.received));
     const needs = correction ? readCorrectionDraft(row.draft, row.id) ? 'تصحيح بانتظار المراجعة' : 'مسودّة غير قابلة للقراءة؛ ألغِها من البطاقة'
       : row.type === 'unknown' ? row.trainer_id == null ? 'تحديد النوع والمدرب' : 'تحديد النوع' : 'تحديد المدرب';
-    const missing = row.card_id > 0 ? '' : row.card_creation_unconfirmed === 1
-      ? ' · لم يتأكّد وصول البطاقة' : ' · لم تُرسل البطاقة بعد';
+    const missing = missingCardHint(row);
     lines.push(`• رسالة #${row.id} · ${time} · ${needs}${missing}`);
   }
   lines.push(`أوقات التحويل بتوقيت القدس. لفتح بطاقة، أرسل /${correction ? 'correction' : 'intake'} ${rows[0].id} مع رقم الرسالة المطلوبة.`);
