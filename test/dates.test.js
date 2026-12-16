@@ -799,3 +799,20 @@ test('Arabic Gregorian month names resolve only with a valid explicit day and ye
   const distinct = parseDue('الاجتماع ٣١ ديسمبر ٢٠٢٦ الساعة ١٨:٠٠؛ موعد التسليم ١ يناير ٢٠٢٧ الساعة ١٧:٠٠', anchor);
   assert.equal(distinct.dueAt, '2027-01-01T15:00:00.000Z');
 });
+
+test('a standalone card reply accepts Arabic Gregorian dates without guessing the year or hour', () => {
+  const draft = startDue('2026-12-29T08:00:00Z').draft;
+  const dateOnly = enterDueDate(draft, '١ كانون الثاني ٢٠٢٧');
+  assert.equal(dateOnly.dueAt, null);
+  assert.equal(dateOnly.draft.day, '2027-01-01');
+  assert.equal(enterDueDate(draft, '١ كانون الثاني ٢٠٢٧ ١٧ : ٠٠').dueAt, '2027-01-01T15:00:00.000Z');
+  assert.equal(enterDueDate(dateOnly.draft, '٢ كانون الثاني ٢٠٢٧'), null);
+  const overlap = enterDueDate(draft, '٢٦ تشرين الأول ٢٠٢٥ ٠١:٣٠');
+  assert.equal(overlap.dueAt, null);
+  assert.equal(overlap.draft.alternatives.length, 2);
+  for (const input of [
+    '٣١ شباط ٢٠٢٧ ١٧:٠٠', '١ كانون الثاني ١٧:٠٠', '١ محرم ١٤٤٩ ١٧:٠٠',
+    '١ يناير ٢٠٢٧ هجري ١٧:٠٠', '١ يناير ٠٠٠٠ ١٧:٠٠', 'اجتماع ١ يناير ٢٠٢٧',
+    '١ كانون\nالثاني ٢٠٢٧ ١٧:٠٠', '١ يناير ٢٠٢٧ ١٧:٠٠ أو ١٨:٠٠', '١ يناير ٢٠٢٧ ١٧:٠٠+02:00',
+  ]) assert.equal(enterDueDate(draft, input), null, input);
+});

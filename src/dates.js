@@ -119,8 +119,13 @@ const gregorianMonths = new Map([
   'مايو|ايار', 'يونيو|حزيران', 'يوليو|تموز', 'اغسطس|اب',
   'سبتمبر|ايلول', 'اكتوبر|تشرين الاول', 'نوفمبر|تشرين الثاني', 'ديسمبر|كانون الاول',
 ].flatMap((names, index) => names.split('|').map(name => [name, String(index + 1)])));
-const namedMonth = [...gregorianMonths.keys()].map(name => name.replace(' ', '\\s+')).join('|');
-const namedDate = String.raw`(\d{1,2})\s+(${namedMonth})\s+(\d{4})`;
+function namedDatePattern(space) {
+  const namedMonth = [...gregorianMonths.keys()].map(name => name.replace(' ', space)).join('|');
+  return String.raw`(\d{1,2})${space}(${namedMonth})${space}(\d{4})`;
+}
+const namedDate = namedDatePattern(String.raw`\s+`);
+const inlineSpace = String.raw`[^\S\r\n\u2028\u2029]+`;
+const typedCalendarReply = new RegExp(String.raw`^(?<date>\d{4}-\d{1,2}-\d{1,2}|\d{1,2}/\d{1,2}/\d{4}|${namedDatePattern(inlineSpace)})(?:${inlineSpace}(?<hour>[01]?\d|2[0-3]):(?<minute>[0-5]\d))?$`, 'u');
 const explicitNamedDate = dayPhrase(namedDate, 'gu');
 const beforeNamedDate = dayPhrase(String.raw`قبل\s+(?:(?:حلول|بداي[ةه])\s+)?(?:(?:يوم|تاريخ)\s+)?${namedDate}`);
 const beforeDate = dayPhrase(String.raw`قبل\s+(?:(?:حلول|بداي[ةه])\s+)?(?:(?:يوم|تاريخ)\s+)?(?:${tomorrowWords}|اليوم|${weekdayNames.join('|')}|\d{4}-\d{1,2}-\d{1,2}|\d{1,2}/\d{1,2}/\d{4})`);
@@ -289,9 +294,9 @@ function enterDueDate(draft, text) {
   if (!draft || draft.alternatives || typeof text !== 'string') return null;
   const normalized = normalize(text.trim());
   // Accept a standalone date, optionally followed by an exact local clock.
-  const choice = normalized.match(/^(\d{4}-\d{1,2}-\d{1,2}|\d{1,2}\/\d{1,2}\/\d{4})(?:[^\S\r\n]+([01]?\d|2[0-3]):([0-5]\d))?$/u);
-  if (!choice) return null;
-  const [, date, hour, minute] = choice;
+  const choice = normalized.match(typedCalendarReply);
+  if (!choice?.groups) return null;
+  const { date, hour, minute } = choice.groups;
   // A chosen day needs an explicit replacement clock as well as a new date.
   if (draft.day && hour == null) return null;
   const [day] = calendarCandidates(date, draft.page);
@@ -472,7 +477,7 @@ function duePrompt(draft) {
     return { text: 'تتغير الساعة في هذا اليوم. اختر التوقيت المقصود', options };
   }
   if (!draft.day) {
-    const typedDate = 'أو ردّ على البطاقة بتاريخ مثل 2027-02-03، ويمكنك إضافة الوقت: 2027-02-03 17:30.';
+    const typedDate = 'أو ردّ على البطاقة بتاريخ مثل 2027-02-03، ويمكنك إضافة الوقت: 2027-02-03 17:30 أو ٣ شباط ٢٠٢٧ ١٧:٣٠.';
     if (draft.calendarChoices) {
       const options = draft.calendarChoices.map(day => ({ label: day, value: day }));
       options.push({ label: 'اختيار تاريخ آخر من التقويم', value: 'calendar' });
@@ -499,7 +504,7 @@ function duePrompt(draft) {
       ],
     };
   }
-  const typedReplacement = ' لتغيير اليوم، اكتب التاريخ والوقت معًا مثل 2027-02-03 17:30.';
+  const typedReplacement = ' لتغيير اليوم، اكتب التاريخ والوقت معًا مثل 2027-02-03 17:30 أو ٣ شباط ٢٠٢٧ ١٧:٣٠.';
   if (draft.hour === null && draft.period) {
     const options = Array.from({ length: 12 }, (_, i) => {
       const hour = draft.period === 'pm' ? i + 12 : i;
