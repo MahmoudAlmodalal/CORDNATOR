@@ -13,6 +13,28 @@ const { awaitingReview, excludedFromReview } = require('../src/replies');
 const { awaitingCorrection } = require('../src/corrections');
 const { parsePendingRequest, sendOpenTasks } = require('../src/summary');
 
+test('card delivery corruption count uses a sparse index after an older tracker is upgraded', t => {
+  const { inconsistentCardCountSql } = require('../src/card-delivery-status');
+  const dir = mkdtempSync(join(tmpdir(), 'cordnator-card-state-index-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = join(dir, 'tracker.sqlite');
+  const old = openDb(file);
+  try {
+    old.exec(`DROP INDEX inconsistent_card_delivery_by_id;
+      ALTER TABLE messages DROP COLUMN card_creation_unconfirmed;
+      WITH RECURSIVE entries(id) AS (SELECT 1 UNION ALL SELECT id+1 FROM entries WHERE id<2000)
+      INSERT INTO messages(id,message_key,original_text,received_at)
+      SELECT id,'fixture:'||id,'synthetic','2026-01-15T10:00:00Z' FROM entries;`);
+  } finally { old.close(); }
+  const db = openDb(file);
+  t.after(() => db.close());
+  assert.equal(db.prepare(inconsistentCardCountSql).get().total, 0);
+  db.exec('UPDATE messages SET card_creation_unconfirmed=1 WHERE id=1999;');
+  assert.equal(db.prepare(inconsistentCardCountSql).get().total, 1);
+  const plan = db.prepare('EXPLAIN QUERY PLAN ' + inconsistentCardCountSql).all().map(row => row.detail).join(' ');
+  assert.match(plan, /INDEX inconsistent_card_delivery_by_id/u);
+});
+
 test('the deadline schema upgrade suppresses stored year-zero reminders and keeps valid ones', async t => {
   const { sendReminders } = require('../src/reminders');
   const { invalidDeadlineCount } = require('../src/summary');

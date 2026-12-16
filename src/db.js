@@ -5,6 +5,7 @@ const { sqlDeadline, sqlCalendarInstant } = require('./sql-timestamps');
 const { awaitingIntake } = require('./archive');
 const { awaitingCorrection } = require('./corrections');
 const { maxExportGeneration } = require('./export-receipts');
+const { inconsistentCardDelivery } = require('./card-delivery-status');
 
 // A cast alone turns damaged text into a plausible counter. Require an
 // exact positive integer round trip and never wrap an exhausted generation.
@@ -152,6 +153,10 @@ function initSchema(db) {
     for (const [table, name, definition] of additiveColumns) {
       if (!hasColumn.get(table, name)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${definition}`);
     }
+    // Legacy trackers gain the marker column above. Keep the diagnostic
+    // sparse even when the saved archive contains a large message history.
+    db.exec(`CREATE INDEX IF NOT EXISTS inconsistent_card_delivery_by_id
+      ON messages(id) WHERE ${inconsistentCardDelivery}`);
     if (!db.prepare('SELECT 1 FROM settings WHERE key=?').get(lastReplyMigrationKey)) {
       const updated = db.prepare(`
         WITH latest AS (

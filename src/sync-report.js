@@ -4,6 +4,7 @@ const { formatDeadline, validCalendarMonth } = require('./dates');
 const { sheetTargets, sheetDiagnosticsReader, UnsupportedSubjectRoutingError, DuplicateSheetMappingError } = require('./trainer-sheets');
 const { exportStatus } = require('./exports');
 const { readTelegramArchiveReceipt } = require('./export-receipts');
+const { inconsistentCardCount } = require('./card-delivery-status');
 const { sendCommandReply } = require('./command-reply');
 const { telegramRetryAt, telegramRetryDelayUnreadable } = require('./telegram-delivery');
 const { dueReminderCount, unreadableReminderReceiptCount, unconfirmedReminderCount } = require('./reminders');
@@ -118,19 +119,22 @@ function oneDriveStatusText(db, asOf, configured) {
 
 function telegramStatusText(db, asOf) {
   const { total: cards, unconfirmed: unconfirmedCards } = pendingCardCounts(db);
+  const inconsistentCards = inconsistentCardCount(db);
   const reminders = dueReminderCount(db, new Date(asOf));
   const unreadableReminders = unreadableReminderReceiptCount(db);
   const unconfirmedReminders = unconfirmedReminderCount(db);
   const retryAt = telegramRetryAt(db, asOf);
   const unreadableRetry = telegramRetryDelayUnreadable(db);
   const summary = summaryDeliveryStatus(db, asOf);
-  if (!cards && !reminders && !unreadableReminders && !unconfirmedReminders && !retryAt && !unreadableRetry && !summary) return '';
+  if (!cards && !inconsistentCards && !reminders && !unreadableReminders && !unconfirmedReminders && !retryAt && !unreadableRetry && !summary) return '';
   const uncertain = unreadableReminders || unconfirmedReminders;
   const reminderLabel = uncertain ? 'تذكيرات مستحقة غير مؤكّدة الإرسال' : 'تذكيرات مستحقة لم تُرسل';
   const lines = ['Telegram (بتوقيت القدس)', `بطاقات بانتظار الإرسال: ${cards} · ${reminderLabel}: ${reminders}`];
   if (cards) lines.push('لعرض البطاقات بانتظار الإرسال أو التحديث: /pending بطاقات');
   if (unconfirmedCards) lines.push(
     `بطاقات جديدة بلا تأكيد وصول: ${unconfirmedCards}. لعرضها: ${unconfirmedCardCommand}`);
+  if (inconsistentCards) lines.push(
+    `سجلّات إرسال بطاقات غير متّسقة: ${inconsistentCards}. راجع المحادثة الخاصة والنسخة الاحتياطية قبل إعادة إرسال البطاقات.`);
   if (unreadableReminders) lines.push(
     `تعذّر قراءة تأكيد تذكير محفوظ: ${unreadableReminders}. قد يتكرّر تذكير سبق وصوله؛ راجع المحادثة قبل إعادة الإرسال يدويًا.`,
     `لعرض التكليفات المعنيّة: ${reminderReceiptCommand}`);

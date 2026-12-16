@@ -12,6 +12,7 @@ const { confirmedLink, confirmedReplyOrder } = require('../src/replies');
 const { sqlDeadline } = require('../src/sql-timestamps');
 const { telegramRetryDelayUnreadable } = require('../src/telegram-delivery');
 const { unconfirmedReminderCountSql } = require('../src/reminder-query');
+const { inconsistentCardCount } = require('../src/card-delivery-status');
 const { dailySummaryProgress, pendingCardCounts, unconfirmedCardCommand, unconfirmedReminderCommand,
   invalidDeadlineCount, invalidDeadlineCommand, damagedDraftCommand, pendingReportBackupWarnings } = require('../src/summary');
 const { validExportGeneration, readArchiveSnapshotReceipt, pendingExportRetryDelay } = require('../src/export-receipts');
@@ -173,12 +174,7 @@ function warnAboutCardAttempts(db) {
   // The backup may predate tracking these attempts. Inspect it without
   // running the migration, and never infer uncertainty from an empty ID.
   if (!db.prepare("SELECT 1 FROM pragma_table_info('messages') WHERE name='card_creation_unconfirmed'").get()) return;
-  // An in-flight creation must have a queued view and no bound card. An
-  // invalid flag also prevents the runtime from recording a fresh attempt.
-  const { total: inconsistent } = db.prepare(`SELECT count(*) AS total FROM messages
-    WHERE typeof(card_creation_unconfirmed) <> 'integer'
-      OR card_creation_unconfirmed NOT IN (0,1)
-      OR (card_creation_unconfirmed=1 AND (card_id IS NOT NULL OR pending_view IS NULL))`).get();
+  const inconsistent = inconsistentCardCount(db);
   if (inconsistent) {
     console.warn(`Inconsistent saved Telegram card delivery states: ${inconsistent}.`);
     console.warn("Check the coordinator's Telegram chat or use another verified backup; do not resume automatic card delivery until these records are verified.");

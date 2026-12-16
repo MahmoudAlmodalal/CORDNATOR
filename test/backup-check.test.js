@@ -193,6 +193,7 @@ test('backup validation rejects missing runtime fields and primary keys but acce
   const supported = buildAndCheck('private-legacy.sqlite', `
     ALTER TABLE trainers DROP COLUMN active;
     ALTER TABLE messages DROP COLUMN card_view;
+    DROP INDEX inconsistent_card_delivery_by_id;
     ALTER TABLE messages DROP COLUMN card_creation_unconfirmed;
     ALTER TABLE tasks DROP COLUMN due_cleared;`);
   assert.equal(supported.status, 0, supported.stderr);
@@ -667,7 +668,7 @@ test('backup validation distinguishes uncertain card delivery from inconsistent 
   assert.match(advisory, /\/pending بطاقات بلا تأكيد/u);
 
   const legacy = new DatabaseSync(filename);
-  try { legacy.exec('ALTER TABLE messages DROP COLUMN card_creation_unconfirmed'); }
+  try { legacy.exec('DROP INDEX inconsistent_card_delivery_by_id; ALTER TABLE messages DROP COLUMN card_creation_unconfirmed'); }
   finally { legacy.close(); }
   assert.doesNotMatch(check(), /unconfirmed delivery|Inconsistent saved Telegram card delivery states/u,
     'older backups do not claim uncertainty they did not track');

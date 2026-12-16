@@ -444,6 +444,37 @@ test('the private card queue distinguishes an unclear initial delivery from a re
   } finally { db.close(); }
 });
 
+test('/sync separates inconsistent card records from real delivery uncertainty', async t => {
+  const { request, filename } = fixture(t, db => db.exec(`
+    INSERT INTO messages(id,message_key,original_text,received_at,type,review,card_id,pending_view,card_creation_unconfirmed) VALUES
+      (301,'fixture:301','private synthetic body','2026-01-15T10:00:00Z','note','recorded',NULL,'{}',1),
+      (302,'fixture:302','private synthetic body','2026-01-15T10:00:00Z','note','recorded',NULL,NULL,1),
+      (303,'fixture:303','private synthetic body','2026-01-15T10:00:00Z','note','recorded',NULL,'{}',2),
+      (304,'fixture:304','private synthetic body','2026-01-15T10:00:00Z','note','recorded',901,'{}',1),
+      (305,'fixture:305','private synthetic body','2026-01-15T10:00:00Z','note','recorded',902,'{}',0),
+      (306,'fixture:306','private synthetic body','2026-01-15T10:00:00Z','note','recorded',NULL,'{}',0);
+  `));
+  const read = () => {
+    const db = openDb(filename);
+    try {
+      return db.prepare('SELECT id,card_id,pending_view,card_creation_unconfirmed FROM messages ORDER BY id').all();
+    } finally { db.close(); }
+  };
+  const before = read(), inbox = [];
+  await request('/sync', {
+    async send(text) { inbox.push(text); },
+    async card() { assert.fail('status must not deliver a card'); },
+    async upload() { assert.fail('status must not export'); },
+  }, 69);
+  assert.equal(inbox.length, 1);
+  assert.match(inbox[0], /سجلّات إرسال بطاقات غير متّسقة: 3/u);
+  assert.match(inbox[0], /بطاقات جديدة بلا تأكيد وصول: 1/u);
+  assert.match(inbox[0], /راجع المحادثة الخاصة والنسخة الاحتياطية/u);
+  assert.doesNotMatch(inbox[0], /private synthetic body|fixture:|\b30[1-6]\b|\b90[12]\b/u);
+  assert.ok(inbox[0].length <= 4096);
+  assert.deepEqual(read(), before);
+});
+
 test('/pending lists unconfirmed new cards separately and preserves the filter on later pages', async t => {
   const { request, filename } = fixture(t, db => db.exec(`
     WITH RECURSIVE entries(id) AS (SELECT 1 UNION ALL SELECT id+1 FROM entries WHERE id<46)
