@@ -36,4 +36,12 @@ function unreadablePlanWeekDecisionCount(db) {
   return count;
 }
 
-module.exports = { planWeekDecisionKey, inspectPlanWeekDecision, readPlanWeekDecision, unreadablePlanWeekDecisionCount };
+function* activePlanWeekChoiceIds(db) {
+  for (const { key, value } of db.prepare('SELECT key,value FROM settings WHERE key GLOB ?').iterate(prefix + '*')) {
+    const suffix = key.slice(prefix.length);
+    const id = Number(suffix);
+    if (/^[1-9]\d*$/u.test(suffix) && Number.isSafeInteger(id) && parsePlanWeekDecision(value)?.week != null) yield id;
+  }
+}
+
+module.exports = { planWeekDecisionKey, inspectPlanWeekDecision, readPlanWeekDecision, unreadablePlanWeekDecisionCount, activePlanWeekChoiceIds };

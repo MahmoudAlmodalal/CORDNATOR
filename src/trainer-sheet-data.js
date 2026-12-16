@@ -5,7 +5,7 @@ const { createHash } = require('node:crypto');
 const { sqlInstant, sqlDeadline } = require('./sql-timestamps');
 const { confirmedLink } = require('./replies');
 const { validCalendarMonth, calendarMidnight } = require('./dates');
-const { planWeekDecisionKey, inspectPlanWeekDecision } = require('./plan-week-receipt');
+const { planWeekDecisionKey, inspectPlanWeekDecision, activePlanWeekChoiceIds } = require('./plan-week-receipt');
 const { kpiHoldKey, parseKpiHold, kpiHoldRecordStatus, activeKpiHoldReceipts } = require('./kpi-hold-receipt');
 
 function messageInstant(alias = '') {
@@ -523,6 +523,21 @@ const planOriginal = sqlInstant('m.original_at', { validateDay: true });
 const planDateSource = `CASE WHEN t.due_at IS NOT NULL AND t.due_at<>'' THEN 'deadline'
   WHEN ${planOriginal} IS NOT NULL THEN 'original' ELSE 'receipt' END`;
 
+function ineligiblePlanWeekChoiceCount(db) {
+  const read = db.prepare(`SELECT m.original_text,${planMonthInstant} AS instant
+    FROM tasks t ${planRequestJoin} WHERE t.id=?`);
+  let count = 0;
+  for (const id of activePlanWeekChoiceIds(db)) {
+    const task = read.get(id);
+    // The writer uses the confirmed request even during a correction draft.
+    // A backup cannot verify bindings against external workbook configuration.
+    if (task?.instant == null) { count++; continue; }
+    const parsed = planWeek(task.original_text);
+    if (parsed !== null && parsed !== 'unsupported') count++;
+  }
+  return count;
+}
+
 function planMonthBounds(month) {
   if (!validCalendarMonth(month) || month < '1970-01') return null;
   const firstDay = month + '-01';
@@ -699,4 +714,4 @@ function sheetRecordsByMonth(db, trainerId, months, now, targetsByMonth = new Ma
 }
 
 module.exports = { RecordDateError, RecordLinkError, PlanWeekConflictError, kpiEntry, inspectKpi, explicitKpiMonth, inspectKpiGroup, hasMultipleKpiScores, hasNumberedKpiHeading, groupedKpiCandidate, groupedKpiIds, groupedKpiAcknowledged, setGroupedKpiAcknowledged, invalidateGroupedKpiAcknowledgement, invalidGroupedKpiAcknowledgementCount, staleKpiHoldCounts, kpiLabels, kpiRow, explicitKpiArchiveDateStatus, implicitKpiPeriod, sheetRecordsByMonth,
-  sheetText, sheetWeek, unlinkedPlanMonths, unlinkedPlanTasks, unresolvedPlanWeeks, unlinkedKpiGroups, planPlacementPreview, planWeekConflictContext, kpiHoldContext };
+  sheetText, sheetWeek, unlinkedPlanMonths, unlinkedPlanTasks, unresolvedPlanWeeks, unlinkedKpiGroups, planPlacementPreview, ineligiblePlanWeekChoiceCount, planWeekConflictContext, kpiHoldContext };

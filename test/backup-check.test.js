@@ -969,14 +969,30 @@ test('backup check counts malformed plan-week decisions without printing saved c
     for (const [id, value] of rows) set.run('sheets_plan_week:v1:' + id, JSON.stringify(value));
     set.run('sheets_plan_week:v1:771007', 'private invalid JSON');
     set.run('unrelated:771008', 'private unrelated record');
+    db.exec("INSERT INTO trainers(id,name) VALUES ('a','synthetic private trainer')");
+    const task = db.prepare("INSERT INTO tasks(id,trainer_id,title,due_at) VALUES (?,'a','private title',?)");
+    const request = db.prepare(`INSERT INTO messages(id,message_key,trainer_id,type,review,task_id,original_text,received_at,draft)
+      VALUES (?,?,'a','request','recorded',?,?,'2026-01-15T12:00:00Z',?)`);
+    const conflict = 'private fixture من الأسبوع ٢ إلى الأسبوع ٣';
+    for (const [id, due, text, draft] of [
+      [771009, null, conflict, JSON.stringify({ type: 'note', trainer_id: 'a', task_id: null })],
+      [771010, null, 'الأسبوع الثالث', null],
+      [771011, '2026-02-30T12:00:00Z', conflict, null],
+    ]) {
+      task.run(id, due);
+      request.run(id, 'fixture:'+id, id, text, draft);
+      set.run('sheets_plan_week:v1:'+id, JSON.stringify(valid));
+    }
   } finally { db.close(); }
   const original = readFileSync(file), files = readdirSync(dir);
   const result = spawnSync(process.execPath, [resolve(__dirname, '../scripts/check-backup.js'), file],
     { cwd: dir, env: {}, encoding: 'utf8' });
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stderr, /Unreadable saved Google Sheets plan-week decisions: 7\./u);
+  assert.match(result.stderr, /Saved active Google Sheets plan-week choices without an eligible archived assignment: 3\./u);
+  assert.match(result.stderr, /Workbook bindings were not checked/u);
   assert.match(result.stderr, /confirm a replacement with \/planweek/u);
-  assert.doesNotMatch(result.stdout + result.stderr, /private[- ]|77100|9007199254740993|d{64}|e{16}/u);
+  assert.doesNotMatch(result.stdout + result.stderr, /private[- ]|7710|9007199254740993|d{64}|e{16}/u);
   assert.deepEqual(readFileSync(file), original);
   assert.deepEqual(readdirSync(dir), files);
 });

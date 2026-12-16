@@ -19,7 +19,7 @@ const { validExportGeneration, readArchiveSnapshotReceipt, pendingExportRetryDel
 const { sheetSyncBackupWarnings } = require('../src/trainer-sheets');
 const { unreadablePlanWeekDecisionCount } = require('../src/plan-week-receipt');
 const { unreadableKpiHoldCount } = require('../src/kpi-hold-receipt');
-const { invalidGroupedKpiAcknowledgementCount, staleKpiHoldCounts } = require('../src/trainer-sheet-data');
+const { invalidGroupedKpiAcknowledgementCount, staleKpiHoldCounts, ineligiblePlanWeekChoiceCount } = require('../src/trainer-sheet-data');
 
 class BackupCheckError extends Error {}
 
@@ -391,6 +391,11 @@ function checkBackup(args) {
       if (unreadableWeekDecisions) {
         console.warn(`Unreadable saved Google Sheets plan-week decisions: ${unreadableWeekDecisions}.`);
         console.warn('Malformed choices are not used. Review /sync after restoring and confirm a replacement with /planweek if needed.');
+      }
+      const ineligibleWeekChoices = ineligiblePlanWeekChoiceCount(db);
+      if (ineligibleWeekChoices) {
+        console.warn(`Saved active Google Sheets plan-week choices without an eligible archived assignment: ${ineligibleWeekChoices}.`);
+        console.warn('These choices are not applied to the current archived records. Workbook bindings were not checked.');
       }
       console.log('Tracking database passed its local integrity check.');
     } finally {
