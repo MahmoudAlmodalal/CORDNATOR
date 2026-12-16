@@ -266,6 +266,24 @@ test('a report or file explicitly missing pages is a follow-up', () => {
   ]) assert.equal(replyOutcome(text), 'done', text);
 });
 
+test('direct missing-page reports apply only to the delivered document', () => {
+  for (const text of [
+    'رفعت التقرير، بس ناقص صفحتين',
+    'رفعت التقرير، لكنه ناقص صفحة',
+    'تم رفع التقرير ولكن ينقصه صفحتان',
+    'رفعت التقرير ناقص صفحة واحدة',
+    'تقرير الحضور انرفع، لكنه ناقص ٣ صفحات',
+    'بعثت الملف، بس ناقص صفحة رقم ٥، شكرًا!',
+  ]) assert.equal(replyOutcome(text), 'followup', text);
+  for (const text of [
+    'رفعت التقرير، بس العرض ناقص صفحتين',
+    'رفعت التقرير، بعدها راجعت الملف وهو ناقص صفحتين',
+    'رفعت التقرير، بس ناقص ٠ صفحات',
+    'رفعت التقرير ناقص صفحة، وبعدها رفعته كامل',
+    'رفعت التقرير، بس ناقص توقيع العرض',
+  ]) assert.equal(replyOutcome(text), 'done', text);
+});
+
 test('a standalone formal half-delivery reports progress, not full delivery', () => {
   for (const text of [
     'رفعت نصف التقرير.',

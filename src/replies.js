@@ -49,19 +49,23 @@ const halfOf = /^نصف?\s+(?=\S)/u;
 // to match exactly and cannot swallow a later delivery clause.
 const deliveryCourtesy = String.raw`(?:(?:\s*[.،,؛;!]+\s*|\s+)(?:شكرا|يعطيك\s+العافي[ةه]|بارك\s+الله\s+فيك))?`;
 const formalHalfDelivery = new RegExp(String.raw`^(?:فقط\s+)?(?:نصف\s+|النصف\s+الاول\s+من\s+)(?:التقرير|${namedReportTitle}|العرض|الملف|الفيديو|${ordinalVideo}|المحاضر[ةه]|الملخص|التلاخيص|ملف\s+التلاخيص)(?:\s+فقط)?${deliveryCourtesy}\s*[.،,؛;!]*$`, 'u');
-// A literal page exception limits a claimed delivery of that report.
+// A directly attached page exception or shortage limits this delivery.
 const pagedDocument = String.raw`(?:التقرير|${namedReportTitle}|الملف)`;
 const pageNumber = String.raw`[0-9٠-٩۰-۹]+`;
-const exceptedPages = String.raw`(?:(?:ال)?صفح[ةه](?:\s+(?:واحد[ةه]|وحد[ةه]|(?:ال)?(?:اولى|اخير[ةه])|(?:رقم\s+)?${pageNumber}))?|صفحت(?:ين|ان)|${pageNumber}\s+(?:صفح[ةه]|صفحات))`;
-const pageException = String.raw`(?:كامل(?:ا|[ةه])?\s+)?(?:الا|عدا|باستثناء)\s+${exceptedPages}${deliveryCourtesy}\s*[.،,؛;!]*$`;
-const documentPageException = new RegExp(String.raw`^(?:كل\s+)?${pagedDocument}\s+${pageException}`, 'u');
+const positivePageCount = String.raw`(?=[0٠۰]*[1-9١-٩۱-۹])${pageNumber}`;
+const missingPages = String.raw`(?:(?:ال)?صفح[ةه](?:\s+(?:واحد[ةه]|وحد[ةه]|(?:ال)?(?:اولى|اخير[ةه])|(?:رقم\s+)?${pageNumber}))?|صفحت(?:ين|ان)|${positivePageCount}\s+(?:صفح[ةه]|صفحات))`;
+const pageException = String.raw`(?:كامل(?:ا|[ةه])?\s+)?(?:الا|عدا|باستثناء)`;
+const pageShortage = String.raw`(?:(?:بس|و?لكن(?:ه)?)\s+)?(?:ناقص|ينقصه)`;
+const incompletePageTail = String.raw`(?:${pageException}|${pageShortage})\s+${missingPages}${deliveryCourtesy}\s*[.،,؛;!]*$`;
+const immediatePageClause = String.raw`(?:\s+|\s*[،,؛;]\s*)`;
+const documentMissingPages = new RegExp(String.raw`^(?:كل\s+)?${pagedDocument}${immediatePageClause}${incompletePageTail}`, 'u');
 const frontedDocument = new RegExp(String.raw`^${pagedDocument}$`, 'u');
-const frontedPageException = new RegExp(String.raw`^${pageException}`, 'u');
+const frontedMissingPages = new RegExp(String.raw`^(?:[،,؛;]\s*)?${incompletePageTail}`, 'u');
 
-function hasPageException(delivery, leadingSubject) {
+function reportsMissingPages(delivery, leadingSubject) {
   // Keep the whole reply anchored so a later full delivery isn't swallowed.
-  return documentPageException.test(delivery) ||
-    (leadingSubject != null && frontedDocument.test(leadingSubject) && frontedPageException.test(delivery));
+  return documentMissingPages.test(delivery) ||
+    (leadingSubject != null && frontedDocument.test(leadingSubject) && frontedMissingPages.test(delivery));
 }
 
 const draftVersion = /^(?:(?:ال)?مسود[ةه]|(?:ال)?نسخ[ةه]\s+(?:ال)?اولي[ةه])(?:\s|$)/u;
@@ -268,7 +272,7 @@ function replyOutcome(text) {
   // Check the delivery clause, not a later comment about another file.
   const delivery = words.slice(completion.index + completion[0].length).trim();
   const detail = delivery.split(/[.،,؛;!]/u, 1)[0].trim();
-  if (formalHalfDelivery.test(delivery) || hasPageException(delivery, completion.groups?.leadingSubject)
+  if (formalHalfDelivery.test(delivery) || reportsMissingPages(delivery, completion.groups?.leadingSubject)
       || /^(?:فقط\s+)?جزءا?\s+(?:من|منها?)(?:\s|$)/u.test(detail)
       || /(?:^|[^\p{L}])جزئيا(?=$|[^\p{L}])/u.test(detail)
       || /^(?:ال)?نسخ[ةه]\s+غير\s+(?:كامل|مكتمل)[ةه]?(?:\s|$)/u.test(detail)
