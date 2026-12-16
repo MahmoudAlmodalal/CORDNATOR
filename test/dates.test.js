@@ -744,3 +744,33 @@ test('the last day of this month uses the message’s Jerusalem calendar month a
   const separate = parseDue('الاجتماع آخر يوم من هذا الشهر الساعة ١٨:٠٠؛ موعد التسليم بكرا الساعة ١٧:٠٠', anchor);
   assert.equal(separate.dueAt, '2026-12-30T15:00:00.000Z');
 });
+
+test('the first day of next month follows Jerusalem’s month without assuming an hour', () => {
+  const message = 'أرسل التقرير أول يوم من الشهر القادم الساعة ١٨:٠٠';
+  const anchor = '2026-12-29T08:00:00Z';
+  assert.equal(parseDue(message, anchor).dueAt, '2027-01-01T16:00:00.000Z');
+  assert.equal(parseDue(message, '2026-12-31T22:30:00Z').dueAt, '2027-02-01T16:00:00.000Z');
+  assert.equal(parseDue(message, '2028-01-31T08:00:00Z').dueAt, '2028-02-01T16:00:00.000Z');
+  assert.equal(parseDue(message, '9999-12-15T08:00:00Z').dueAt, null);
+
+  const missing = parseDue('أرسل التقرير أول يوم من الشهر المقبل', anchor);
+  assert.equal(missing.dueAt, null);
+  assert.equal(missing.draft?.day, '2027-01-01');
+  assert.equal(missing.draft?.hour, null);
+  assert.equal(enterDueTime(missing.draft, '١٧:٣٠').dueAt, '2027-01-01T15:30:00.000Z');
+
+  const alternatives = parseDue('أرسل التقرير آخر يوم من هذا الشهر أو أول يوم من الشهر القادم الساعة ١٨:٠٠', anchor);
+  assert.equal(alternatives.dueAt, null);
+  assert.deepEqual(alternatives.draft?.calendarChoices, ['2026-12-31', '2027-01-01']);
+  const sameClause = parseDue('أرسل التقرير آخر يوم من هذا الشهر، أول يوم من الشهر القادم الساعة ١٨:٠٠', anchor);
+  assert.equal(sameClause.dueAt, null);
+  assert.deepEqual(sameClause.draft?.calendarChoices, ['2026-12-31', '2027-01-01']);
+
+  for (const text of [
+    'أرسل التقرير أول يوم عمل من الشهر القادم الساعة ١٨:٠٠',
+    'أرسل التقرير قبل أول يوم من الشهر القادم الساعة ١٨:٠٠',
+    'أرسل التقرير بعد الاجتماع أول يوم من الشهر القادم الساعة ١٨:٠٠',
+  ]) assert.equal(parseDue(text, anchor).dueAt, null, text);
+  assert.equal(parseDue('الاجتماع أول يوم من الشهر القادم الساعة ١٨:٠٠؛ موعد التسليم بكرا الساعة ١٧:٠٠', anchor)
+    .dueAt, '2026-12-30T15:00:00.000Z');
+});

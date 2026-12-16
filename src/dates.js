@@ -108,7 +108,10 @@ const tomorrow = dayPhrase(tomorrowWords);
 const today = dayPhrase('اليوم');
 const currentMonthLastDay = String.raw`اخر\s+يوم\s+من\s+هذا\s+الشهر`;
 const lastDayOfThisMonth = dayPhrase(currentMonthLastDay);
-const beforeLastDayOfThisMonth = dayPhrase(String.raw`قبل\s+(?:(?:حلول|بداي[ةه])\s+)?${currentMonthLastDay}`);
+const nextMonthFirstDay = String.raw`اول\s+يوم\s+من\s+الشهر\s+(?:القادم|المقبل)`;
+const firstDayOfNextMonth = dayPhrase(nextMonthFirstDay);
+const monthBoundaryDay = dayPhrase(String.raw`${currentMonthLastDay}|${nextMonthFirstDay}`);
+const beforeMonthBoundaryDay = dayPhrase(String.raw`قبل\s+(?:(?:حلول|بداي[ةه])\s+)?(?:${currentMonthLastDay}|${nextMonthFirstDay})`);
 const weekdayNames = ['الاحد', 'الاثنين', 'الثلاثاء', 'الاربعاء', 'الخميس', 'الجمعة', 'السبت'];
 const weekdays = weekdayNames.map(day => dayPhrase(day, 'gu'));
 const beforeDate = dayPhrase(String.raw`قبل\s+(?:(?:حلول|بداي[ةه])\s+)?(?:(?:يوم|تاريخ)\s+)?(?:${tomorrowWords}|اليوم|${weekdayNames.join('|')}|\d{4}-\d{1,2}-\d{1,2}|\d{1,2}/\d{1,2}/\d{4})`);
@@ -170,12 +173,18 @@ function needsOffsetAnchor(text) {
 
 function calendarCandidates(text, anchor) {
   const candidates = ordinaryCalendarCandidates(text, anchor);
-  if (!lastDayOfThisMonth.test(text)) return candidates;
+  const last = lastDayOfThisMonth.test(text), first = firstDayOfNextMonth.test(text);
+  if (!last && !first) return candidates;
   // A cutoff or another event's date is not a delivery date.
-  if (beforeLastDayOfThisMonth.test(text) || otherEventMention.test(text)) return [...candidates, null];
-  const last = new Date(anchor + 'T00:00:00Z');
-  last.setUTCMonth(last.getUTCMonth() + 1, 0);
-  return [...candidates, last.toISOString().slice(0, 10)];
+  if (beforeMonthBoundaryDay.test(text) || otherEventMention.test(text)) return [...candidates, null];
+  for (const day of [last ? 0 : null, first ? 1 : null]) {
+    if (day == null) continue;
+    const date = new Date(anchor + 'T00:00:00Z');
+    date.setUTCMonth(date.getUTCMonth() + 1, day);
+    const resolved = date.toISOString().slice(0, 10);
+    candidates.push(validCalendarDay(resolved) ? resolved : null);
+  }
+  return candidates;
 }
 
 function ordinaryCalendarCandidates(text, anchor) {
@@ -402,7 +411,7 @@ function parseDue(text, anchorIso) {
   if (reference && (!clockMatch || findClock(wording.slice(reference.index + reference[0].length)))) {
     return finish({ ...dateDraft, hour: null, minute: 0, period: null });
   }
-  if (!clockMatch && (labeledDelivery || boundaryWithoutClock.test(deadlineText) || lastDayOfThisMonth.test(deadlineText))) {
+  if (!clockMatch && (labeledDelivery || boundaryWithoutClock.test(deadlineText) || monthBoundaryDay.test(deadlineText))) {
     // Another event's time cannot fill an unspecified delivery hour. A
     // workday or noon cutoff likewise is not the end of the calendar day.
     return finish({ ...dateDraft, hour: null, minute: 0, period: null });
