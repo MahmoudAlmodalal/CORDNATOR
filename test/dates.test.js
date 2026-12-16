@@ -430,6 +430,27 @@ test('a work start date without a clock does not fill the deadline', () => {
   assert.equal(corrected.draft.hour, null);
 });
 
+test('delivery after work starts does not inherit the referenced clock or date', () => {
+  const anchor = '2026-12-14T10:00:00Z';
+  for (const text of [
+    'بدء العمل بكرا الساعة ٩ صباحًا، التسليم بعد بدء العمل',
+    'التسليم بعد بدء العمل بكرا الساعة ٩ صباحًا',
+    'التسليم عقب بداية العمل بكرا الساعة ٩ صباحًا',
+    'التسليم بكرا الساعة ١٦ أو بعد بدء العمل',
+  ]) {
+    const result = parseDue(text, anchor);
+    assert.equal(result.dueAt, null, text);
+    assert.equal(result.draft.day, null, text);
+    assert.equal(result.draft.hour, null, text);
+  }
+  const friday = parseDue('التسليم يوم الجمعة بعد بدء العمل الساعة ٩ صباحًا', anchor);
+  assert.equal(friday.dueAt, null);
+  assert.equal(friday.draft.day, '2026-12-18');
+  assert.equal(friday.draft.hour, null);
+  assert.deepEqual(parseDue('التسليم بكرا الساعة ١٦ بعد بدء العمل', anchor),
+    { dueAt: '2026-12-15T14:00:00.000Z', draft: null });
+});
+
 test('a date or clock belonging to a referenced meeting does not become a deadline', () => {
   const anchor = '2026-12-14T13:00:00Z';
   for (const input of [

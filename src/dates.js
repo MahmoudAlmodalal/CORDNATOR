@@ -322,6 +322,7 @@ const separateWorkStart = new RegExp(String.raw`(?:^|:\s*)(?:موعد\s+)?${work
 const deliveryLabel = /^[وف]?(?:موعد\s+)?(?:ال)?تسليم(?![\p{L}\p{M}\p{N}_])/u;
 const otherEventMention = dayPhrase(String.raw`(?:${meetingWords}|${workStartWords})`);
 const relativeMeeting = dayPhrase(String.raw`(?:بعد|عقب)\s+${meetingWords}`);
+const relativeWorkStart = dayPhrase(String.raw`(?:بعد|عقب)\s+${workStartWords}`);
 const clauseBreak = /[،,؛;\r\n]+/u;
 
 function separateDeliveryClause(normalized) {
@@ -344,21 +345,22 @@ function parseDue(text, anchorIso) {
   const normalized = normalize(text);
   const labeledDelivery = separateDeliveryClause(normalized);
   const wording = labeledDelivery ?? normalized;
-  const reference = relativeMeeting.exec(wording);
-  // Dates following "after the meeting" may belong to the meeting. Keep
-  // only an independent date from the same clause before the reference.
+  const reference = [relativeMeeting.exec(wording), relativeWorkStart.exec(wording)]
+    .filter(Boolean).sort((a, b) => a.index - b.index)[0];
+  // A clock or date after a relative event can belong to that event. Keep
+  // only independent delivery details in the same clause before it.
   const deadlineText = reference ? wording.slice(0, reference.index).split(clauseBreak).at(-1)?.trim() ?? '' : wording;
   const clauses = deadlineText.split(alternativeDays);
   // A date or time attached to a duration's reference may be the start of
   // the duration, not the deadline (e.g. "two days after a dated meeting").
   const missingAnchor = clauses.map((clause, i) => {
-    // A trailing "or" before the meeting reference introduces a separate
+    // A trailing "or" before the event reference introduces a separate
     // alternative with no known date, not an exact time for the first option.
     if (reference && i > 0 && i === clauses.length - 1 && !clause.trim()) return true;
     if (needsOffsetAnchor(clause)) return true;
     const offset = reference && calendarOffset.exec(clause);
-    // "Two days after the meeting" might count from the meeting rather
-    // than the forwarded message. Require an explicit "from now/today".
+    // A duration next to an event might count from that event, rather than
+    // from the forwarded message. Require an explicit "from now/today".
     return !!offset && !/^\s+من\s+(?:الان|اليوم)(?![\p{L}\p{M}\p{N}_])/u
       .test(clause.slice(offset.index + offset[0].length));
   });

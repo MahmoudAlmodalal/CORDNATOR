@@ -813,6 +813,25 @@ test('a work start date is not used when the delivery has only an hour', async t
   assert.equal(sent.length, 1);
 });
 
+test('after work starts requires a delivery clock before sending the reminder', async t => {
+  const now = new Date('2026-12-14T10:00:00Z');
+  const { db, cards, forward, update, chat } = fixture(t, now);
+  await forward(1, 'يرجى إرسال التقرير يوم الجمعة بعد بدء العمل الساعة ٩ صباحًا', 42, now.getTime() / 1000);
+  const task = () => db.prepare('SELECT due_at,due_draft FROM tasks WHERE id=1').get();
+  assert.equal(task().due_at, null);
+  assert.equal(JSON.parse(task().due_draft).day, '2026-12-18');
+  assert.match(cards.get(1000).text, /الساعة|الوقت/u);
+  const sent = [];
+  const remind = instant => sendReminders(db, new Date(instant), async message => sent.push(message));
+  await remind('2026-12-18T07:00:00Z');
+  assert.equal(sent.length, 0);
+  await update({ message: { chat, from: { id: 11 }, message_id: 2, date: now.getTime() / 1000 + 60,
+    text: '١٦:٠٠', reply_to_message: { message_id: 1000 } } });
+  assert.equal(task().due_at, '2026-12-18T14:00:00.000Z');
+  await remind('2026-12-18T14:00:00Z');
+  assert.equal(sent.length, 1);
+});
+
 test('a time attached to a referenced meeting cannot trigger a reminder', async t => {
   const { db, forward, update, chat } = fixture(t);
   await forward(1, 'يرجى إرسال التقرير بكرا بعد الاجتماع الساعة ١٥', 42);
