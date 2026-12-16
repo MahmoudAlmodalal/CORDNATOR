@@ -4289,3 +4289,77 @@ test('/sync counts implicit KPI months using the same Jerusalem timestamp as rec
   /مدخلات تقييم بلا ملف شهر مرتبط/u);
   assert.equal(db.prepare('SELECT count(*) AS count FROM messages').get().count, 7);
 });
+
+test('linking the missing KPI month recovers saved evaluations after a failed first read', async t => {
+  const db = openDb();
+  t.after(() => db.close());
+  const oldId = 'fixture-old-december', newId = 'fixture-new-january';
+  const trainer = { id: 'a', name: 'مدرّب تجريبي', google_sheets: { '2026-12': oldId } };
+  loadTrainers(db, [trainer]);
+  const insert = db.prepare(`INSERT INTO messages(message_key,original_text,original_at,received_at,trainer_id,type,review)
+    VALUES (?,?,?,'2026-12-31T22:10:00Z','a','note','recorded')`);
+  insert.run('synthetic:old', 'تقييم جودة الشرح للأسبوع ٤: ٧٦٪', '2026-12-31T21:59:59Z');
+  insert.run('synthetic:new', 'تقييم جودة الشرح للأسبوع ١: ٨١٪\nتفصيل تجريبي خاص', '2026-12-31T22:00:00Z');
+  insert.run('synthetic:fallback', 'تقييم جودة التلاخيص للأسبوع ٢: ٨٥٪', '2026-02-30T10:00:00Z');
+  const archived = () => db.prepare('SELECT message_key,original_text,original_at,received_at,review FROM messages ORDER BY id').all();
+  const originalRecords = archived();
+  const oldBook = fakeWorkbook(trainer.name, 12, 2026), newBook = fakeWorkbook(trainer.name, 1, 2027);
+  const books = new Map([[oldId, oldBook], [newId, newBook]]);
+  const workbookCell = (book, week, row) => book.weeks[week - 1].data[0].rowData[row].values;
+  const manualScore = { ...cell(0.91), note: 'إدخال يدوي تجريبي' };
+  workbookCell(newBook, 1, 8)[3] = structuredClone(manualScore);
+  let now = new Date('2026-12-31T22:11:00Z');
+  let failNew = true;
+  const reads = [], writes = [];
+  const sync = () => syncTrainerSheets(db, sheetTargets([trainer]), {
+    async read(id) {
+      reads.push(id);
+      if (id === newId && failNew) throw new ProviderRequestError('Synthetic workbook rejection', 403);
+      return structuredClone(books.get(id).workbook);
+    },
+    async write(id, requests) { writes.push(id); applyCellChanges(books.get(id).workbook, requests); },
+  }, now, () => now.getTime());
+  const report = async (message_id, month) => {
+    const message = { message_id, text: '/sync ' + month, chat: { id: 7, type: 'private' } };
+    let output;
+    await sendSyncReport(db, [trainer], message, parseSyncRequest(message), async reply => { output = reply; },
+      () => now.getTime());
+    assert.doesNotMatch(output, /تفصيل تجريبي خاص|إدخال يدوي تجريبي|fixture-old|fixture-new|٨١٪|٨٥٪/u);
+    return output;
+  };
+
+  assert.match(await report(810, '2027-01'), /مدخلات تقييم بلا ملف شهر مرتبط[^\n]*\n• مدرّب تجريبي · 2027-01: 2/u);
+  await sync();
+  assert.deepEqual([reads, writes], [[oldId], [oldId]]);
+  assert.deepEqual(workbookCell(oldBook, 4, 7)[3].userEnteredValue, { numberValue: 0.76 });
+  const oldSnapshot = structuredClone(oldBook.workbook);
+  const emptyJanuary = structuredClone(newBook.workbook);
+
+  trainer.google_sheets['2027-01'] = newId;
+  assert.match(await report(811, '2027-01'), /بلا نتيجة مسجّلة: 1/u);
+  await assert.rejects(sync(), /403/u);
+  assert.deepEqual(reads, [oldId, newId]);
+  assert.deepEqual(writes, [oldId]);
+  assert.deepEqual(newBook.workbook, emptyJanuary);
+  const failed = await report(812, '2027-01');
+  assert.match(failed, /تعذّرت قراءة الملف[^\n]+لا يوجد نجاح مؤكّد بعد/u);
+  assert.doesNotMatch(failed, /مدخلات تقييم بلا ملف شهر مرتبط|آخر نجاح مؤكّد/u);
+  assert.deepEqual(archived(), originalRecords);
+
+  failNew = false;
+  now = new Date('2026-12-31T22:12:00Z');
+  await sync();
+  await sync();
+  assert.deepEqual(reads, [oldId, newId, newId]);
+  assert.deepEqual(writes, [oldId, newId]);
+  assert.deepEqual(oldBook.workbook, oldSnapshot);
+  assert.deepEqual(workbookCell(newBook, 1, 7)[3].userEnteredValue, { numberValue: 0.81 });
+  assert.deepEqual(workbookCell(newBook, 2, 8)[3].userEnteredValue, { numberValue: 0.85 });
+  assert.deepEqual(workbookCell(newBook, 1, 7)[4], newBook.formula);
+  assert.deepEqual(workbookCell(newBook, 1, 7)[5], newBook.manual);
+  assert.deepEqual(workbookCell(newBook, 1, 8)[3], manualScore);
+  const restored = await report(813, '2027-01');
+  assert.match(restored, /آخر نجاح مؤكّد: 2027-01-01 00:12/u);
+  assert.doesNotMatch(restored, /مدخلات تقييم بلا ملف شهر مرتبط|تعذّرت قراءة الملف/u);
+  assert.deepEqual(archived(), originalRecords);
+});
