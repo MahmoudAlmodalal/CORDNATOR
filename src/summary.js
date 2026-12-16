@@ -7,7 +7,7 @@ const { reminderQueue, unreadableReminderReceiptCountSql, unreadableReminderRece
   unconfirmedReminderCountSql, unconfirmedReminderPageSql } = require('./reminder-query');
 const { awaitingReview, excludedFromReview } = require('./replies');
 const { awaitingIntake } = require('./archive');
-const { groupedKpiIds } = require('./trainer-sheet-data');
+const { groupedKpiIds, legacyFenceKpiIds } = require('./trainer-sheet-data');
 const { awaitingCorrection, readCorrectionDraft } = require('./corrections');
 const { telegramRetryAt } = require('./telegram-delivery');
 const { telegramDeliveryUncertain } = require('./provider-errors');
@@ -287,6 +287,8 @@ function parsePendingRequest(message) {
   if (split !== -1 && !scoped) return { filter: 'invalid' };
   const groupedKpi = filterLabel(filterText).match(/^(?:تقييمات مجمعة|grouped kpi)(?: (?:بعد|after) (.+))?$/u);
   if (groupedKpi) return { filter: 'grouped_kpi', after: readCursorNumber(groupedKpi[1]), ...scoped };
+  const legacy = filterLabel(filterText).match(/^(?:تقييمات قديمة|legacy kpi)(?: (?:بعد|after) (.+))?$/u);
+  if (legacy) return message.forward_date ? null : { filter: 'legacy_kpi', after: readCursorNumber(legacy[1]), ...scoped };
   const correction = filterLabel(filterText).match(/^(?:تصحيح|correction)(?: (?:بعد|after) (.+))?$/u);
   if (correction) return { filter: 'correction', after: readCursorNumber(correction[1]), ...scoped };
   const day = westernDigits(filterText.trim());
@@ -565,6 +567,24 @@ function groupedKpiReport(db, after, trainer) {
   return lines.join('\n');
 }
 
+function legacyKpiCommand(after, trainerId) {
+  return '/pending تقييمات قديمة' + (after == null ? '' : ` بعد ${after}`) + (trainerId == null ? '' : ` id ${trainerId}`);
+}
+
+function legacyKpiReport(db, after, trainer) {
+  if (!trainer) return 'حدّد المدرّب لعرض بطاقات التقييم القديمة، مثل /pending تقييمات قديمة #أحمد.';
+  const rows = [];
+  for (const id of legacyFenceKpiIds(db, trainer.id, after ?? 0)) {
+    rows.push(id);
+    if (rows.length === 21) break;
+  }
+  if (!rows.length) return 'لا توجد بطاقات تقييم قديمة أخرى بحاجة إلى مراجعة علامة الكود.';
+  const lines = ['بطاقات تقييم قديمة مع علامة كود غير مغلقة:', ...rows.slice(0,20).map(id => `• /kpicard ${id}`),
+    'هذه القائمة للمراجعة فقط؛ لم يتغيّر السجل أو تبدأ المزامنة.'];
+  if (rows.length > 20) lines.push(`للمتابعة: ${legacyKpiCommand(rows[19], trainer.id)}`);
+  return lines.join('\n');
+}
+
 function pendingPages(db, now, { filter, alias, localId, after, day, month, reviewKind }) {
   if (filter === 'intake') return [unresolvedMessageReport(db, after, false)];
   if (filter === 'card_queue' || filter === 'unconfirmed_card_queue') {
@@ -573,7 +593,8 @@ function pendingPages(db, now, { filter, alias, localId, after, day, month, revi
   const correction = filter === 'correction';
   const reminderView = reminderReviewViews[filter];
   const replyView = replyViews[filter];
-  const queueCommand = filter === 'grouped_kpi' ? groupedKpiCommand
+  const queueCommand = filter === 'legacy_kpi' ? legacyKpiCommand
+    : filter === 'grouped_kpi' ? groupedKpiCommand
     : correction ? (cursor, id) => unresolvedCommand(true, cursor, id)
     : replyView ? (cursor, id) => reviewCommand(replyView, cursor, id, reviewKind)
     : reminderView ? (cursor, id) => reminderReviewCommand(reminderView, cursor, id) : null;
@@ -605,6 +626,7 @@ function pendingPages(db, now, { filter, alias, localId, after, day, month, revi
     }
     trainer = matches[0];
   }
+  if (filter === 'legacy_kpi') return [legacyKpiReport(db, after, trainer)];
   if (filter === 'grouped_kpi') return [groupedKpiReport(db, after, trainer)];
   if (correction) return [unresolvedMessageReport(db, after, true, trainer)];
   if (replyView) return [reviewReport(db, replyView, after, trainer, reviewKind)];

@@ -274,6 +274,16 @@ function hasLegacyFenceHiddenKpi(text) {
   return true;
 }
 
+function* legacyFenceKpiIds(db, trainerId, after) {
+  if (!trainerId) return;
+  const rows = db.prepare(`SELECT id,original_text FROM messages
+    WHERE trainer_id=? AND id>? AND type='note' AND review='recorded' AND draft IS NULL AND instr(original_text,char(10))>0
+    AND (instr(original_text, char(96,96,96))>0 OR instr(original_text, '~~~')>0) ORDER BY id`).iterate(trainerId, after);
+  for (const row of rows) {
+    if (kpiEntry(row.original_text) && hasLegacyFenceHiddenKpi(row.original_text)) yield row.id;
+  }
+}
+
 function inspectKpiGroup(text) {
   let scores = 0, invalidPeriod = false, invalidScore = false;
   for (const line of groupedKpiScoreLines(text)) {
@@ -730,5 +740,5 @@ function sheetRecordsByMonth(db, trainerId, months, now, targetsByMonth = new Ma
   return byMonth;
 }
 
-module.exports = { RecordDateError, RecordLinkError, PlanWeekConflictError, kpiEntry, inspectKpi, explicitKpiMonth, inspectKpiGroup, hasMultipleKpiScores, hasLegacyFenceHiddenKpi, hasNumberedKpiHeading, groupedKpiCandidate, groupedKpiIds, groupedKpiAcknowledged, setGroupedKpiAcknowledged, invalidateGroupedKpiAcknowledgement, invalidGroupedKpiAcknowledgementCount, staleKpiHoldCounts, kpiLabels, kpiRow, explicitKpiArchiveDateStatus, implicitKpiPeriod, sheetRecordsByMonth,
+module.exports = { RecordDateError, RecordLinkError, PlanWeekConflictError, kpiEntry, inspectKpi, explicitKpiMonth, inspectKpiGroup, hasMultipleKpiScores, hasLegacyFenceHiddenKpi, legacyFenceKpiIds, hasNumberedKpiHeading, groupedKpiCandidate, groupedKpiIds, groupedKpiAcknowledged, setGroupedKpiAcknowledged, invalidateGroupedKpiAcknowledgement, invalidGroupedKpiAcknowledgementCount, staleKpiHoldCounts, kpiLabels, kpiRow, explicitKpiArchiveDateStatus, implicitKpiPeriod, sheetRecordsByMonth,
   sheetText, sheetWeek, unlinkedPlanMonths, unlinkedPlanTasks, unresolvedPlanWeeks, unlinkedKpiGroups, planPlacementPreview, ineligiblePlanWeekChoiceCount, planWeekConflictContext, kpiHoldContext };

@@ -3016,3 +3016,51 @@ test('/planconflicts privately pages current unresolved weeks for a linked train
   }
   assert.deepEqual(snapshot(), before);
 });
+
+test('/pending تقييمات قديمة privately pages recorded fence-hidden scores without changing them', async t => {
+  const first = 'تقييم جودة الشرح للأسبوع ٤ شهر ٢٠٢٦-١٢: ٨٠٪';
+  const second = 'تقييم جودة التلاخيص للأسبوع ١ شهر ٢٠٢٧-٠١: ٩٠٪';
+  const fence = String.fromCharCode(96).repeat(3);
+  const broken = [first, fence, second].join('\n');
+  const { request, filename } = fixture(t, db => {
+    db.exec("INSERT INTO trainers(id,name,alias) VALUES ('a','أحمد','أحمد'),('b','سارة','سارة')");
+    const insert = db.prepare(`INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,draft)
+      VALUES (?, ?, ?, '2027-01-01T12:00:00Z', ?, 'note', ?, ?)`);
+    const add = (id, text = broken, review = 'recorded', trainer = 'a', draft = null) =>
+      insert.run(id, 'fixture:' + id, text, trainer, review, draft);
+    add(1, [first, fence, second, fence].join('\n'));
+    add(2, broken, 'pending');
+    add(3, broken, 'recorded', 'b');
+    add(4, broken, 'recorded', 'a', '{}');
+    add(5, [first, second].join('\n'));
+    for (let id = 11; id <= 32; id++) add(id);
+  });
+  const archive = () => {
+    const db = openDb(filename);
+    try { return db.prepare('SELECT * FROM messages ORDER BY id').all(); } finally { db.close(); }
+  };
+  const before = archive(), sent = [];
+  const api = { async send(text) { sent.push(text); },
+    async upload() { assert.fail('list must not export'); },
+    async card() { assert.fail('list must only show card IDs'); },
+    get sheets() { assert.fail('list must not start sync'); } };
+  const command = '/pending تقييمات قديمة';
+  await request(command + ' #أحمد', api, 171, 99);
+  await request(command + ' #أحمد', api, 171, 7, 'group');
+  assert.equal(sent.length, 0);
+  await request(command, api, 171);
+  assert.match(sent[0], /حدّد المدرّب/u);
+  await request(command + ' #أحمد', api, 172);
+  await request(command + ' #أحمد', api, 172);
+  assert.equal(sent.length, 2);
+  const ids = text => [...text.matchAll(/\/kpicard (\d+)/gu)].map(x => Number(x[1]));
+  assert.deepEqual(ids(sent[1]), Array.from({length: 20}, (_, i) => i + 11));
+  const next = sent[1].match(/\/pending تقييمات قديمة بعد 30 id a/u)?.[0];
+  assert.ok(next);
+  await request(next, api, 173);
+  assert.deepEqual(ids(sent[2]), [31,32]);
+  await request(command + ' id b', api, 174);
+  assert.deepEqual(ids(sent[3]), [3]);
+  for (const text of sent) assert.doesNotMatch(text, /جودة الشرح|٨٠٪|٩٠٪|٢٠٢٦-١٢|fixture:/u);
+  assert.deepEqual(archive(), before);
+});
