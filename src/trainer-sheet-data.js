@@ -220,18 +220,27 @@ function* groupedKpiScoreLines(text) {
   // makes it actionable. The regular sync parser never strips numbering.
   if (!readKpi(text, true, null, true)?.entry && (first === lines[0] || kpiEntry(first)?.score == null)) return;
   if (recognizedScoreDeclaration(first)) yield first;
-  let fence = null, possibleQuote = null;
-  for (const line of lines.slice(1)) {
-    const trimmed = line.trim();
-    const match = trimmed.match(/^(`{3,}|~{3,})(.*)$/u);
+  let possibleQuote = null, seekFence = true;
+  const marker = /^(`{3,}|~{3,})(.*)$/u;
+  for (let i = 1; i < lines.length; i++) {
+    const trimmed = lines[i].trim();
+    const match = marker.exec(trimmed);
     if (match) {
       if (possibleQuote) yield* possibleQuote;
       possibleQuote = null;
-      if (fence === null) fence = match[1];
-      else if (match[1][0] === fence[0] && match[1].length >= fence.length && !match[2]) fence = null;
+      if (!seekFence) continue;
+      const open = match[1];
+      let end = i + 1;
+      for (; end < lines.length; end++) {
+        const close = marker.exec(lines[end].trim());
+        if (close && !close[2] && close[1][0] === open[0] && close[1].length >= open.length) break;
+      }
+      if (end < lines.length) i = end;
+      // A dangling opener is not an example. Review the tail as ordinary
+      // text, ignoring fence markers; don't repeatedly search that suffix.
+      else seekFence = false;
       continue;
     }
-    if (fence !== null) continue;
     // Only paired, standalone guillemets delimit a quoted example. Buffer
     // declarations until closing; a lone opening quote cannot suppress a score.
     if (trimmed === '«') {

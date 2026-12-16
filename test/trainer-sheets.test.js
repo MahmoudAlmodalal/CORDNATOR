@@ -4925,6 +4925,21 @@ test('a balanced standalone Arabic quote can contain an example without hiding a
     'a quote opened only inside a fence does not swallow a later score');
 });
 
+test('only a closed Markdown fence can hide a second archived KPI', () => {
+  const first = 'تقييم جودة الشرح للأسبوع ٤ شهر ٢٠٢٦-١٢: ٨٠٪';
+  const second = 'تقييم جودة التلاخيص للأسبوع ١ شهر ٢٠٢٧-٠١: ٩٠٪';
+  const grouped = (...lines) => hasMultipleKpiScores([first, ...lines].join('\r\n'));
+  const ticks = String.fromCharCode(96);
+  assert.equal(grouped(ticks.repeat(3), second), true);
+  assert.equal(grouped('~~~~text', second, '~~~'), true, 'a shorter fence cannot close the example');
+  assert.equal(grouped('~~~', second, ticks.repeat(3)), true, 'a different marker cannot close the example');
+  assert.equal(grouped('~~~', second, '~~~ text'), true, 'a closing line cannot have a suffix');
+  assert.equal(grouped('~~~~text', second, '~~~~~'), false);
+  assert.equal(grouped('~~~', '«', '~~~', second), true);
+  assert.equal(grouped('~~~', '«', second, '»'), false, 'balanced Arabic quote still marks an example');
+  assert.equal(grouped('~~~', '«', second), true, 'an unmatched quote inside a dangling fence does not hide a score');
+});
+
 test('an invalid but recognizable second KPI declaration cannot silently become a note', () => {
   const first = 'تقييم جودة الشرح للأسبوع ٤ شهر ٢٠٢٦-١٢: ٨٠٪';
   for (const tail of [
@@ -5046,6 +5061,10 @@ test('new grouped evaluations stay archived and cannot partially sync as one KPI
   assert.deepEqual({ ...saved(10) }, { original_text: numbered, type: 'note', review: 'pending', trainer_id: 'a' });
   assert.match(cards.get(107).text, warning);
   assert.doesNotMatch(cards.get(107).text, /فترة التقييم المحدّدة/u);
+  const danglingFence = [scoreA, String.fromCharCode(96).repeat(3), scoreB].join('\n');
+  await forward(11, danglingFence);
+  assert.deepEqual({ ...saved(11) }, { original_text: danglingFence, type: 'note', review: 'pending', trainer_id: 'a' });
+  assert.match(cards.get(108).text, warning);
   await sync();
   assert.deepEqual([reads, writes], [[], []]);
 
