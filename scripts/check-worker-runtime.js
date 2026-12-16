@@ -1003,6 +1003,35 @@ async function check(bundle, tooling) {
       assert.equal(delivered.card_id, queuedCards[1].card_id);
       assert.deepEqual(cardTasks(cardCheck), unchangedTasks);
     } finally { cardCheck.close(); }
+    // Model a corrected archive snapshot, not a production repair command.
+    const repairedArchive = new DatabaseSync(cardFilename);
+    try {
+      assert.equal(repairedArchive.prepare('UPDATE messages SET task_id=id WHERE id=1401 AND task_id=1402').run().changes, 1);
+    } finally { repairedArchive.close(); }
+    runtime = boot();
+    await webhook({ message_id: 1408, text: '/sync' });
+    assert.match(sends.at(-1).text, /بطاقات بانتظار الإرسال: 1 ·/u);
+    assert.doesNotMatch(sends.at(-1).text, /بطاقات موقوفة بسبب رابط طلب غير صالح/u);
+    await webhook({ message_id: 1409, text: '/pending بطاقات موقوفة' });
+    assert.match(sends.at(-1).text, /لا توجد بطاقات موقوفة/u);
+    const beforeRepairCards = sends.filter(message => message.reply_markup).length;
+    const beforeRepairReminders = reminderAttempts.length;
+    await tick(200);
+    await restart();
+    await tick(200);
+    assert.deepEqual(edits.slice(beforeCardEdits).map(edit => edit.message_id),
+      [queuedCards[1].card_id, queuedCards[0].card_id]);
+    assert.equal(sends.filter(message => message.reply_markup).length, beforeRepairCards);
+    assert.equal(reminderAttempts.length, beforeRepairReminders);
+    assert.equal(downloads.length, beforeCardDownloads);
+    await runtime.dispose();
+    runtime = undefined;
+    const repairedCheck = new DatabaseSync(cardFilename, { readOnly: true });
+    try {
+      assert.deepEqual(cardRows(repairedCheck).map(row => ({ ...row })), queuedCards.map(row => ({ ...row, task_id: row.id, pending_view: null })));
+      assert.deepEqual(cardTasks(repairedCheck), unchangedTasks);
+    } finally { repairedCheck.close(); }
+    console.log('Local workerd resumed a corrected queued card once without replacing it or changing its task.');
     console.log('Local workerd retained a blocked request card after restart and delivered only the valid queued card.');
   } finally {
     try { await runtime?.dispose(); } finally { rmSync(dataDir, { recursive: true, force: true }); }
