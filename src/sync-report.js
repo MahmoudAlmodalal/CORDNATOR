@@ -302,10 +302,10 @@ function activeKpiHoldsText(db, trainers, targets, month) {
   if (!count) return '';
   const lines = top.map(({ id, trainer, month, detached }) => {
     const name = trainerName(trainer.name).slice(0, 70).replace(/[\uD800-\uDBFF]$/u, '');
-    return `• ${name} · ${month}${detached ? ' · الملف غير مرتبط' : ''} · /kpihold ${id} clear`;
+    return `• ${name} · ${month}${detached ? ' · الملف غير مرتبط' : ''} · /kpicard ${id} · /kpihold ${id} clear`;
   });
   if (count > top.length) lines.push(`و${count - top.length} أخرى؛ ضيّق العرض بذكر الشهر أو المدرّب.`);
-  return [`استثناءات تقييم فعّالة: ${count} (أوامر معاينة الإلغاء)`, ...lines].join('\n');
+  return [`استثناءات تقييم فعّالة: ${count} (فتح البطاقة ومعاينة الإلغاء)`, ...lines].join('\n');
 }
 
 function* unlinkedPlanGroups(db, targets, month) {

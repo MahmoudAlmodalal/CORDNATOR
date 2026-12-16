@@ -876,6 +876,41 @@ async function check(bundle, tooling) {
       assert.equal(groupedStore.prepare('SELECT value FROM settings WHERE key=?').get('grouped_kpi_ack:1201'), undefined);
     } finally { groupedStore.close(); }
     console.log('Local workerd reopened and restored a dismissed KPI group after restart without changing its archive or exporting.');
+
+    stateDir = mkdtempSync(join(dataDir, 'recorded-kpi-card-probe-'));
+    runtime = boot();
+    const score = 'تقييم جودة الشرح للأسبوع ٤ شهر ٢٠٢٦-١٢: ٨٠٪';
+    await webhook({ ...forward, message_id: 1301, text: score });
+    await runtime.dispose();
+    runtime = undefined;
+    const scoreFilename = findDisposableTracker(stateDir, []);
+    const readScore = () => {
+      const db = new DatabaseSync(scoreFilename, { readOnly: true });
+      try {
+        return db.prepare(`SELECT id,original_text,trainer_id,review,revision,card_id FROM messages WHERE id=1301`).get();
+      } finally { db.close(); }
+    };
+    const recorded = readScore();
+    assert.equal(recorded?.review, 'recorded');
+    assert.equal(recorded.original_text, score);
+    const command = { message_id: 1302, text: '/kpicard ١٣٠١' };
+    const beforeScoreCard = [sends.length, edits.length, downloads.length, reminderAttempts.length];
+    runtime = boot();
+    await update(coordinatorMessage({ ...command, from: { id: 8 } }), { ok: true, ignored: true });
+    await update(coordinatorMessage({ ...command, chat: { id: 7, type: 'group' } }), { ok: true, ignored: true });
+    assert.deepEqual([sends.length, edits.length, downloads.length, reminderAttempts.length], beforeScoreCard);
+    await webhook(command);
+    await webhook(command);
+    assert.deepEqual([sends.length, edits.length, downloads.length, reminderAttempts.length],
+      [beforeScoreCard[0] + 1, beforeScoreCard[1] + 1, ...beforeScoreCard.slice(2)]);
+    assert.equal(edits.at(-1).message_id, recorded.card_id);
+    assert.match(edits.at(-1).text, /فترة التقييم المحدّدة: 2026-12 · الأسبوع 4/u);
+    assert.match(sends.at(-1).text, /بطاقة التقييم #1301/u);
+    assert.equal(sends.at(-1).reply_parameters?.message_id, recorded.card_id);
+    await runtime.dispose();
+    runtime = undefined;
+    assert.deepEqual(readScore(), recorded);
+    console.log('Local workerd reopened a private, recorded KPI card after restart without changing the saved evaluation or exporting.');
   } finally {
     try { await runtime?.dispose(); } finally { rmSync(dataDir, { recursive: true, force: true }); }
   }

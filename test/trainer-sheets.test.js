@@ -4707,10 +4707,10 @@ test('a private coordinator can preview, confirm and undo a hold for one invalid
   assert.deepEqual(writes, ['fixture-kpi-month']);
   assert.deepEqual(weeks[3].data[0].rowData[7].values[3].userEnteredValue, { numberValue: 0.82 });
   await command(23, '/sync 2026-12 id a');
-  assert.match(messages.at(-1), /استثناءات تقييم فعّالة[^\n]*\n[^\n]+\/kpihold 41 clear/u);
+  assert.match(messages.at(-1), /استثناءات تقييم فعّالة[^\n]*\n[^\n]+\/kpicard 41 · \/kpihold 41 clear/u);
   assert.doesNotMatch(messages.at(-1), /٨٠٪|٨٢٪|fixture-kpi-month/u);
   await command(24, '/sync 2027-01 id a');
-  assert.doesNotMatch(messages.at(-1), /استثناءات تقييم فعّالة|\/kpihold 41 clear/u);
+  assert.doesNotMatch(messages.at(-1), /استثناءات تقييم فعّالة|\/kpicard 41|\/kpihold 41 clear/u);
 
   assert.match(card(41), heldCard);
   const detached = { ...trainer, google_sheets: {} };
@@ -4792,21 +4792,22 @@ test('/sync lists only scoped active KPI holds and caps undo previews', async t 
     let output;
     await sendSyncReport(db, trainers, message, parseSyncRequest(message), async reply => { output = reply; },
       () => Date.parse('2027-01-02T09:00:00Z'));
-    assert.doesNotMatch(output, /fixture-private|private malformed hold|ملاحظة تجريبية خاصة|٧٦٪|bad date|\/kpihold (?:76|77|78|80|81) clear/u);
+    assert.doesNotMatch(output, /fixture-private|private malformed hold|ملاحظة تجريبية خاصة|٧٦٪|bad date|\/(?:kpicard|kpihold) (?:76|77|78|80|81)\b/u);
     return output;
   };
 
   const all = await report('/sync');
   assert.match(all, /استثناءات تقييم فعّالة: 6/u);
   assert.deepEqual([...all.matchAll(/\/kpihold (\d+) clear/gu)].map(match => Number(match[1])), [79, 75, 74, 73]);
+  assert.deepEqual([...all.matchAll(/\/kpicard (\d+)/gu)].map(match => Number(match[1])), [79, 75, 74, 73]);
   assert.match(all, /و2 أخرى؛ ضيّق العرض/u);
   const scoped = await report('/sync ٢٠٢٦-١٢ id a');
   assert.match(scoped, /استثناءات تقييم فعّالة: 2/u);
-  assert.match(scoped, /\/kpihold 71 clear/u);
-  assert.doesNotMatch(scoped, /سارة|\/kpihold (?:73|74|75) clear/u);
+  assert.match(scoped, /\/kpicard 71 · \/kpihold 71 clear/u);
+  assert.doesNotMatch(scoped, /سارة|\/(?:kpicard|kpihold) (?:73|74|75)\b/u);
   const detached = await report('/sync ٢٠٢٦-١١ id a');
   assert.match(detached, /مدخلات تقييم بلا ملف شهر مرتبط[^\n]*\n• أحمد التجريبي · 2026-11: 2/u);
-  assert.match(detached, /استثناءات تقييم فعّالة: 1[^\n]*\n[^\n]+الملف غير مرتبط[^\n]+\/kpihold 79 clear/u);
+  assert.match(detached, /استثناءات تقييم فعّالة: 1[^\n]*\n[^\n]+الملف غير مرتبط[^\n]+\/kpicard 79 · \/kpihold 79 clear/u);
   assert.deepEqual(saved(), before);
 });
 
