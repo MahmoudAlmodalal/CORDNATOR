@@ -74,10 +74,12 @@ function buildConflicts(db, targets, trainer, month, after) {
   const name = trainer.name.replace(/\s+/gu, ' ').trim().slice(0, 100).replace(/[\uD800-\uDBFF]$/u, '');
   const labels = { conflict: 'أسابيع متعارضة في الطلب', unsupported: 'الأسبوع خارج نطاق القالب',
     unreadable: 'اختيار الأسبوع المحفوظ غير قابل للقراءة', stale: 'اختيار الأسبوع المحفوظ لا يطابق الربط الحالي' };
-  const lines = rows.length ? [`تعارضات أسابيع الخطة · ${name} · ${month} (بتوقيت القدس)`,
-    ...rows.slice(0, 10).map(({ id, problem, hasDraft }) => `• ${labels[problem]} · /planpreview ${id}` +
+  const page = rows.slice(0, 10);
+  const lines = page.length ? [`تعارضات أسابيع الخطة · ${name} · ${month} (بتوقيت القدس)`,
+    ...page.map(({ id, problem, hasDraft }) => `• ${labels[problem]} · /planpreview ${id}` +
       (hasDraft ? ' · راجع مسودّة التصحيح قبل اختيار الأسبوع' : ` · للاختيار: /planweek ${id} مع رقم الأسبوع`))]
     : ['لا توجد تعارضات أسابيع أخرى ضمن هذا العرض.'];
+  if (page.some(row => row.hasDraft)) lines.push(`مسودّات هذا المدرّب: /pending تصحيح id ${trainer.id}`);
   if (rows.length > 10) lines.push('التالي: ' + planConflictsCommand(month, trainer.id, rows[9].id));
   lines.push('هذه قائمة محلية لتعارضات الأسابيع فقط؛ راجع /sync لحالة الملف وأي مشكلة أخرى.');
   return lines.join('\n');

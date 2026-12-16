@@ -5295,6 +5295,26 @@ test('confirming each plan week shows remaining conflicts without touching the w
     async read(id) { reads.push(id); return structuredClone(book); },
     async write(id, changes) { writes.push(id); applyCellChanges(book, changes); },
   }, now, clock);
+  const draft = JSON.stringify({ type: 'note', trainer_id: 'a', task_id: null, fixture: 'private correction' });
+  const setDraft = db.prepare('UPDATE messages SET draft=? WHERE id=62');
+  setDraft.run(draft);
+  await cmd(791, '/planconflicts 2026-01 id a');
+  const draftReport = replies.at(-1);
+  assert.match(draftReport, /\/planpreview 61[^\n]+\/planweek 61/u);
+  assert.match(draftReport, /\/planpreview 62[^\n]+مسودّة التصحيح/u);
+  const correction = draftReport.match(/\/pending تصحيح id a/u)?.[0];
+  assert.ok(correction);
+  assert.doesNotMatch(draftReport, /\/planweek 62|private correction|عنوان خاص/u);
+  await cmd(792, correction);
+  assert.match(replies.at(-1), /\/correction 62/u);
+  assert.doesNotMatch(replies.at(-1), /\/correction 61|private correction|عنوان خاص/u);
+  assert.equal(db.prepare('SELECT draft FROM messages WHERE id=62').get().draft, draft);
+  assert.deepEqual(tasks(), original);
+  assert.deepEqual([reads,writes], [[],[]]);
+  setDraft.run(null);
+  await cmd(793, '/planconflicts 2026-01 id a');
+  assert.match(replies.at(-1), /\/planweek 62/u);
+  assert.doesNotMatch(replies.at(-1), /\/pending تصحيح/u);
   await cmd(801, '/planweek 61 2');
   assert.doesNotMatch(replies.at(-1), /\/planconflicts/u);
   const first = replies.at(-1).match(/\/planweek 61 2 [a-f0-9]{16}/u)?.[0];
