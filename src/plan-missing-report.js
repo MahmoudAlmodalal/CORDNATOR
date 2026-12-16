@@ -49,8 +49,9 @@ function buildReport(db, trainers, { month, alias, localId, after }) {
   const lines = [`تكليفات محفوظة بلا ملف خطة · ${name} · ${month} (بتوقيت القدس)`,
     ...rows.slice(0, 10).map(({ id, can_open, day, source }) => {
       const reason = `${sourceLabels[source]}: ${day}`;
-      return can_open ? `• /task ${id} · ${reason}`
+      const row = can_open ? `• /task ${id} · ${reason}`
         : `• #${id} · ${reason} · ربط قديم؛ راجع رقم الرسالة في الأرشيف`;
+      return `${row} · /planpreview ${id}`;
     })];
   if (rows.length > 10) lines.push('التالي: ' + planMissingCommand(month, trainer.id, rows[9].id));
   return lines.join('\n');

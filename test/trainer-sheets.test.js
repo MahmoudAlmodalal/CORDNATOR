@@ -1440,11 +1440,26 @@ for (const outside of [false, true]) test(
     };
     await assert.rejects(sync([changed]), /Conflicting plan weeks/u);
     assert.match(await report(changed), /اختيار الأسبوع المحفوظ للتكليف #1 لا يطابق الربط الحالي[^\n]+\/planweek/u);
+    const reportScoped = async mapping => {
+      const message = { message_id: reportId++, chat: { id: 7 } };
+      let value;
+      await sendSyncReport(db, [mapping], message, { month: '2026-01', localId: 'a' },
+        async reply => { value = reply; }, clock);
+      assert.ok(value.length <= 4096);
+      assert.doesNotMatch(value, /synthetic-jan-workbook|synthetic-other-workbook|طلب خاص|عنوان خاص|[a-f0-9]{64}/u);
+      return value;
+    };
+    assert.match(await reportScoped(changed), /لا يطابق الربط الحالي[^\n]+\/planpreview 1\b/u);
+    const moveForPreview = db.prepare('UPDATE tasks SET due_at=? WHERE id=1');
+    moveForPreview.run('2026-02-13T15:00:00Z');
+    assert.doesNotMatch(await reportScoped(changed), /\/planpreview/u, 'a stale month cannot supply a preview shortcut');
+    moveForPreview.run(before.task.due_at);
     assert.deepEqual(reads, []);
     const overwrite = db.prepare("UPDATE settings SET value=? WHERE key='sheets_plan_week:v1:1'");
     overwrite.run(JSON.stringify({ binding: row.binding, week: row.week }));
     await assert.rejects(sync([trainer]), /Conflicting plan weeks/u, 'a damaged matching choice must not unlock a workbook');
     assert.match(await report(trainer), /اختيار الأسبوع المحفوظ للتكليف #1 غير قابل للقراءة[^\n]+\/planweek/u);
+    assert.match(await reportScoped(trainer), /غير قابل للقراءة[^\n]+\/planpreview 1\b/u);
     overwrite.run(JSON.stringify({ ...row, week: null }));
     await assert.rejects(sync([trainer]), /Conflicting plan weeks/u);
     const cleared = await report(trainer);
@@ -1455,6 +1470,7 @@ for (const outside of [false, true]) test(
     assert.deepEqual(reads, []);
     assert.deepEqual(writes, []);
     overwrite.run(JSON.stringify(row));
+    assert.doesNotMatch(await reportScoped(trainer), /\/planpreview/u, 'a restored choice has already resolved the conflict locally');
     await sync([trainer]);
     assert.deepEqual(writes, ['synthetic-jan-workbook']);
     assert.equal(plan[manualIndex].values[5].note, 'manual note');

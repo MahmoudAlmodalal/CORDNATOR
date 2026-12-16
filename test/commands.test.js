@@ -2842,10 +2842,15 @@ test('/planmissing privately lists exact missing plan rows including closed and 
   await request(first, api, 170);
   assert.equal(sent.length, 1);
   assert.equal(sent[0].replyTo, 170);
-  assert.match(sent[0].text, /\/task 41 · الموعد المحفوظ: 2026-01-01/u); // A completed task moved to January.
+  assert.match(sent[0].text, /\/task 41 · الموعد المحفوظ: 2026-01-01 · \/planpreview 41/u); // A completed task moved to January.
   assert.match(sent[0].text, /\/task 42 · تاريخ الطلب: 2026-01-01/u); // Original date wins over the later receipt.
-  assert.match(sent[0].text, /#46 · وقت التحويل: 2026-01-03[^\n]+الأرشيف/u); // Accepted legacy link; no non-working command.
-  assert.doesNotMatch(sent[0].text, /\/task 4[3-8]\b/u);
+  assert.match(sent[0].text, /#46 · وقت التحويل: 2026-01-03[^\n]+الأرشيف · \/planpreview 46/u); // Accepted legacy link; no non-working command.
+  assert.doesNotMatch(sent[0].text, /\/task 4[3-8]\b|\/planpreview 4[34578]\b/u);
+  await request('/planpreview 46', api, 186);
+  assert.match(sent.at(-1).text, /#46[^\n]*2026-01[^\n]*الأسبوع 1/u);
+  assert.match(sent.at(-1).text, /بحسب وقت التحويل: 2026-01-03/u);
+  await request('/planpreview 47', api, 187);
+  assert.match(sent.at(-1).text, /لم أجد تكليفًا محفوظًا برابط طلب مطابق/u);
   const next = sent[0].text.match(/\/planmissing 2026-01 id a بعد 55/u)?.[0];
   assert.ok(next);
   await request(next, api, 171);

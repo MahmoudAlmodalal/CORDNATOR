@@ -16,7 +16,7 @@ const { parseTrainerScope, trainersMatchingAlias } = require('./trainers');
 const { awaitingIntake } = require('./archive');
 const { awaitingReview } = require('./replies');
 const { awaitingCorrection } = require('./corrections');
-const { kpiLabels, unlinkedKpiGroups, unlinkedPlanMonths, kpiHoldContext, groupedKpiIds } = require('./trainer-sheet-data');
+const { kpiLabels, unlinkedKpiGroups, unlinkedPlanMonths, planPlacementPreview, kpiHoldContext, groupedKpiIds } = require('./trainer-sheet-data');
 const { planMissingCommand } = require('./plan-missing-report');
 const { kpiHoldRecordStatus, kpiHoldRecordWarning, activeKpiHoldReceipts } = require('./kpi-hold-receipt');
 
@@ -499,7 +499,8 @@ function buildReport(db, trainers, { month, alias, localId }, asOf, { runtime = 
   if (withoutResult) text += ` · بلا نتيجة مسجّلة: ${withoutResult}`;
   if (unreadable) text += `\nتعذّر قراءة المهلة العامة المحفوظة لمزامنة Google Sheets؛ وقت الاستئناف غير معروف.`;
   if (retryAt) text += `\nمزامنة Google Sheets مؤجّلة حتى نحو ${formatDeadline(Math.ceil(retryAt / 60_000) * 60_000)}.`;
-  for (const [index, { trainer: targetTrainer, month: fileMonth, state, delay, hasProblem }] of states.entries()) {
+  for (const [index, target] of states.entries()) {
+    const { trainer: targetTrainer, month: fileMonth, state, delay, hasProblem } = target;
     const name = trainerName(targetTrainer.name);
     const success = Date.parse(state.lastSuccess);
     const result = Number.isFinite(success) ? `آخر نجاح مؤكّد: ${formatDeadline(success)}`
@@ -517,7 +518,16 @@ function buildReport(db, trainers, { month, alias, localId }, asOf, { runtime = 
         holdHint = `؛ البطاقة: /kpicard ${noteId}؛ ${warning ? warning + '؛ ' : ''}${hold}`;
       }
     }
-    const issue = state.issue ? `${describeIssue(state.issue)}${holdHint}. ` : '';
+    let planHint = '';
+    if (month && trainer && state.issue?.code === 'plan_week_conflict') {
+      // A previously blocked workbook can point at a task that was moved,
+      // resolved, or unlinked since the last check. Don't advertise it then.
+      const info = planPlacementPreview(db, [target], state.issue.taskId);
+      if (info && 'mapped' in info && info.mapped && info.week === null) {
+        planHint = `؛ معاينة الخطة: /planpreview ${state.issue.taskId}`;
+      }
+    }
+    const issue = state.issue ? `${describeIssue(state.issue)}${holdHint}${planHint}. ` : '';
     let pending = '';
     if (state.pendingWrite && state.issue?.code !== 'write_unconfirmed') {
       pending = state.issue?.code === 'mapping_changed'
