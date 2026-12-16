@@ -790,6 +790,56 @@ async function check(bundle, tooling) {
     assert.match(sends.at(-1).text, /استثناء تقييم من Google Sheets متاح في n8n فقط/u);
     assert.deepEqual([edits.length, reminderAttempts.length, downloads.length], beforeRecovery);
     console.log('Local workerd declined the n8n-only hold command without applying or repeating it.');
+
+    stateDir = mkdtempSync(join(dataDir, 'grouped-kpi-probe-'));
+    await restart();
+    const groupedText = [
+      'تقييم جودة الشرح للأسبوع ٤ شهر ٢٠٢٦-١٢: ٨٠٪',
+      'تقييم جودة التلاخيص للأسبوع ١ شهر ٢٠٢٧-١٣: ٩٠٪',
+      'تقييم جودة الشرح للأسبوع ٤ شهر ٢٠٢٦-١٢: ١٠١٪',
+    ].join('\n');
+    const groupedForward = { ...forward, message_id: 1201, text: groupedText };
+    const noSideEffects = [downloads.length, reminderAttempts.length];
+    await webhook(groupedForward);
+    const groupedCardId = 100 + sends.length;
+    assert.match(sends.at(-1).text, /رسالة #1201[\s\S]+حوّل كل تقييم في رسالة منفصلة/u);
+    assert.match(sends.at(-1).text, /صحّح فترة أحد التقييمات/u);
+    assert.match(sends.at(-1).text, /صحّح النسبة في أحد التقييمات/u);
+
+    await restart();
+    const reportCommand = { message_id: 1202, text: '/pending تقييمات مجمعة #أحمد' };
+    const groupedLookup = { message_id: 1203, text: '/kpigroup ١٢٠١' };
+    const beforeGroupedSends = sends.length, beforeGroupedEdits = edits.length;
+    await update(coordinatorMessage({ ...reportCommand, from: { id: 8 } }), { ok: true, ignored: true });
+    await update(coordinatorMessage({ ...groupedLookup, chat: { id: 7, type: 'group' } }), { ok: true, ignored: true });
+    assert.deepEqual([sends.length, edits.length], [beforeGroupedSends, beforeGroupedEdits]);
+
+    await webhook(groupedForward); // The original forward may be replayed after restart.
+    assert.deepEqual([sends.length, edits.length], [beforeGroupedSends, beforeGroupedEdits]);
+    await webhook(reportCommand);
+    assert.equal(sends.length, beforeGroupedSends + 1);
+    assert.match(sends.at(-1).text, /\/kpigroup 1201/u);
+    assert.doesNotMatch(sends.at(-1).text, /جودة الشرح|جودة التلاخيص|٨٠٪|٢٠٢٦-١٢/u);
+    assert.equal(sends.at(-1).reply_parameters?.message_id, 1202);
+    await webhook(groupedLookup);
+    assert.equal(edits.length, beforeGroupedEdits + 1);
+    assert.equal(edits.at(-1).message_id, groupedCardId);
+    assert.match(edits.at(-1).text, /حوّل كل تقييم في رسالة منفصلة/u);
+    assert.match(edits.at(-1).text, /صحّح فترة أحد التقييمات/u);
+    assert.match(edits.at(-1).text, /صحّح النسبة في أحد التقييمات/u);
+    await webhook({ message_id: 1204, text: '/sync' });
+    assert.match(sends.at(-1).text, /\/pending تقييمات مجمعة/u);
+    assert.match(sends.at(-1).text, /مزامنة Google Sheets غير متاحة في نسخة Cloudflare/u);
+    assert.deepEqual([downloads.length, reminderAttempts.length], noSideEffects);
+    await runtime.dispose();
+    runtime = undefined;
+    const groupedStore = new DatabaseSync(findDisposableTracker(stateDir, []), { readOnly: true });
+    try {
+      const rows = groupedStore.prepare('SELECT id,original_text,review,card_id FROM messages ORDER BY id').all()
+        .map(row => ({ ...row }));
+      assert.deepEqual(rows, [{ id: 1201, original_text: groupedText, review: 'pending', card_id: groupedCardId }]);
+    } finally { groupedStore.close(); }
+    console.log('Local workerd retained the archived KPI group and reopened its card after restart without exporting or exposing scores in the list.');
   } finally {
     try { await runtime?.dispose(); } finally { rmSync(dataDir, { recursive: true, force: true }); }
   }
