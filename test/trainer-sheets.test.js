@@ -68,6 +68,23 @@ test('an explicitly separated Arabic percent sign may precede one valid KPI scor
   }
 });
 
+test('a copied dash in a named KPI month preserves canonical routing', () => {
+  const header = 'جودة الشرح للأسبوع ٤، شهر ';
+  for (const separator of ['-', '‐', '‑', '–']) {
+    const period = header + '٢٠٢٦' + separator + '١٢';
+    const note = 'مقارنة ٢٠٢٦–١١ مع ٢٠٢٦‑١٢';
+    const score = `تقييم ${period}: ٪٨٧٫٥\n${note}`;
+    assert.deepEqual(kpiEntry(score), { criterion: 2, week: 4, month: '2026-12', score: 0.875, notes: note });
+    assert.equal(explicitKpiMonth(score), '2026-12');
+    assert.deepEqual(kpiEntry(`ملاحظة ${period}: ${note}`), { criterion: 2, week: 4, month: '2026-12', notes: note });
+  }
+  for (const month of ['٢٠٢٦–١٣', '٠٠٠٠–١٢', '٢٠٢٦–٠٠', '٢٠٢٦–١٢–٣١', '٢٠٢٦–١٢ شهر ٢٠٢٧-٠١', '٢٠٢٦/١٢']) {
+    const text = 'تقييم ' + header + month + ': ٩٥٪';
+    assert.equal(kpiEntry(text), null, text);
+    assert.equal(explicitKpiMonth(text), undefined, text);
+  }
+});
+
 const criteria = [
   'الالتزام بالخطة ومواعيد تسليم المحاضرات', 'التعديل على ملاحظات الفيديو', 'جودة الشرح',
   'جودة التلاخيص', 'خطة الأسبوع من خطة النشر', 'متابعة الأفكار الإبداعية',
@@ -829,11 +846,11 @@ test('a KPI report written in January can name December without touching the Jan
   const insert = db.prepare(`INSERT INTO messages(message_key,original_text,original_at,received_at,trainer_id,type,review)
     VALUES(?,?,?,?,'a','note','recorded')`);
   const archive = (text, authored = received) => insert.run(`kpi:${++counter}`, text, authored, received);
-  const text = 'تقييم جودة الشرح للأسبوع ٤، شهر ٢٠٢٦-١٢: ٨٠٫٥٪.';
+  const text = 'تقييم جودة الشرح للأسبوع ٤، شهر ٢٠٢٦–١٢: ٨٠٫٥٪.';
   assert.equal(classify(text), 'note');
   assert.equal(explicitKpiMonth(text), '2026-12');
   archive(text);
-  archive('تقييم جودة التلاخيص للأسبوع 4,شهر 2026-12: 60٪۔\nتفصيل تجريبي للتقييم');
+  archive('تقييم جودة التلاخيص للأسبوع 4,شهر 2026‑12: 60٪۔\nتفصيل تجريبي للتقييم');
   const plan = 'خُطّة جودة التلاخيص للأسبوع ٣، شهر ٢٠٢٦-١٢： أضِف  مثالًا إلى الملخّص';
   assert.equal(classify(plan), 'note');
   archive(plan);

@@ -31,7 +31,8 @@ const weekPhrase = weekLabel + String.raw`(الاول|الثاني|الثالث|
 const weekReference = String.raw`(?:^|\s)` + weekPhrase;
 const weekPattern = new RegExp(weekReference + String.raw`(?=$|[\s،:])`, 'u');
 const monthWord = /(?:^|[\s،,])شهر(?=$|[\s،,:])/u;
-const exactKpiPeriod = /^(.+?)\s+(?:ل?لاسبوع|الاسبوع)\s+(الاول|الثاني|الثالث|الرابع|[1-4])(?:\s*[,،]\s*|\s+)شهر\s+(\d{4}-\d{2})$/u;
+// NFKC folds a nonbreaking hyphen to U+2010. Also accept the en dash copied from reports.
+const exactKpiPeriod = /^(.+?)\s+(?:ل?لاسبوع|الاسبوع)\s+(الاول|الثاني|الثالث|الرابع|[1-4])(?:\s*[,،]\s*|\s+)شهر\s+(\d{4})[-\u2010\u2013](\d{2})$/u;
 const weekNumber = value => Number(value) || weekWords.indexOf(value) + 1;
 
 function sheetWeek(text) {
@@ -119,17 +120,18 @@ function readKpi(text, eligibilityOnly = false, targetMonths = null, includeImpl
   const normalized = sheetText(reference);
   const explicit = monthWord.test(normalized);
   const selected = explicit ? normalized.replace(/\s*[:=]$/u, '').match(exactKpiPeriod) : null;
+  const month = selected ? selected[3] + '-' + selected[4] : null;
   // An explicit period must be unambiguous; never fall back to the message date.
-  if (explicit && (!selected || !validCalendarMonth(selected[3]) ||
+  if (explicit && (!selected || !validCalendarMonth(month) ||
       monthWord.test(selected[1]) || weekPattern.test(selected[1]))) return { invalidKpiPeriod: true };
   if (eligibilityOnly && !selected && !includeImplicit) return null;
   // An explicit month never falls back to the saved timestamp. Out-of-scope
   // notes cannot contribute to these workbooks, even with an unreadable date.
-  if (selected && targetMonths && !targetMonths.has(selected[3])) return null;
+  if (selected && targetMonths && !targetMonths.has(month)) return null;
   const name = selected?.[1] ?? normalized.replace(weekPattern, '').trim().replace(/\s*[:=]$/u, '');
   const criterion = criterionNames.get(name);
   if (criterion == null) return null;
-  const entry = selected ? { criterion, week: weekNumber(selected[2]), month: selected[3] }
+  const entry = selected ? { criterion, week: weekNumber(selected[2]), month }
     : { criterion, week: sheetWeek(reference) };
   if (score) {
     const value = Number(score[2].replace(/[,٫]/u, '.').replace('−', '-'));
