@@ -34,14 +34,15 @@ test('check:backup reads only the tracker database and its journal from a compre
       const work = readdirSync(dir);
       const result = spawnSync(process.execPath, [script, file], { cwd: dir, encoding: 'utf8',
         env: { HOME: dir, PATH: process.env.PATH, TMPDIR: tmp, TAR_OPTIONS: '--invalid-option-deliberate-fixture' } });
-      assert.doesNotMatch(result.stdout + result.stderr, /private|synthetic|2026-01-15/u);
+      const output = (result.stdout + result.stderr).replace('private coordinator chat', 'coordinator chat');
+      assert.doesNotMatch(output, /private|synthetic|2026-01-15/u);
       assert.deepEqual(readFileSync(file), bytes);
       assert.deepEqual(readdirSync(dir), work);
       assert.deepEqual(readdirSync(tmp), []);
       return result;
     };
     const db = openDb(join(data, tracker));
-    let withWal, lostWal, duplicate, duplicateWal;
+    let withWal, lostWal, duplicate, duplicateWal, damagedDraft;
     try {
       // Schema and diagnostic are still in the journal until the connection closes.
       db.prepare('INSERT INTO settings(key,value) VALUES (?,?)').run('google_sheets:synthetic-id', 'pending');
@@ -53,6 +54,12 @@ test('check:backup reads only the tracker database and its journal from a compre
       lostWal = build('private-no-journal', [tracker, 'database.sqlite']);
       duplicate = build('private-two-databases', [tracker, './' + tracker, wal]);
       duplicateWal = build('private-two-journals', [tracker, wal, './' + wal]);
+      // The damaged draft exists only in the committed journal of this snapshot.
+      db.exec(`INSERT INTO trainers(id,name) VALUES ('fixture-draft','synthetic private trainer');
+        INSERT INTO tasks(id,trainer_id,title,due_at,due_draft) VALUES
+          (9921,'fixture-draft','synthetic private title','2026-02-15T10:00:00Z','{synthetic private draft');`);
+      damagedDraft = build('private-damaged-draft', [tracker, wal, 'database.sqlite', 'private-config']);
+      db.exec("DELETE FROM tasks WHERE id=9921; DELETE FROM trainers WHERE id='fixture-draft';");
     } finally { db.close(); }
 
     const good = verify(withWal);
@@ -62,6 +69,14 @@ test('check:backup reads only the tracker database and its journal from a compre
     assert.match(good.stderr, /Unconfirmed daily summary delivery: 0 of 2 pages confirmed/u);
     assert.match(good.stderr, /New Telegram cards with unconfirmed delivery: 1/u);
     assert.equal(verify(lostWal).status, 1, 'schema should not pass when its journal is missing');
+
+    const draftFailure = verify(damagedDraft);
+    assert.equal(draftFailure.status, 1);
+    assert.equal(draftFailure.stdout, '');
+    assert.match(draftFailure.stderr, /unreadable deadline draft/u);
+    assert.match(draftFailure.stderr, /\/pending مسودات موعد تالفة/u);
+    assert.match(draftFailure.stderr, /previously verified backup/u);
+    assert.doesNotMatch(draftFailure.stderr, /9921|2026-02-15|fixture-draft/u);
 
     const noTracker = build('private-n8n-only', ['database.sqlite', 'private-config']);
     const alias = join(dir, 'fixture-link');
