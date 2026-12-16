@@ -25,7 +25,8 @@ function sheetText(value) {
 }
 
 const weekWords = ['الاول', 'الثاني', 'الثالث', 'الرابع'];
-const weekPattern = /(?:^|\s)(?:ل?لاسبوع|الاسبوع)\s+(الاول|الثاني|الثالث|الرابع|[1-4])(?=$|[\s،:])/u;
+const weekReference = String.raw`(?:^|\s)(?:ل?لاسبوع|الاسبوع)\s+(الاول|الثاني|الثالث|الرابع|[1-4])`;
+const weekPattern = new RegExp(weekReference + String.raw`(?=$|[\s،:])`, 'u');
 const monthWord = /(?:^|\s)شهر(?=$|[\s،:])/u;
 const exactKpiPeriod = /^(.+?)\s+(?:ل?لاسبوع|الاسبوع)\s+(الاول|الثاني|الثالث|الرابع|[1-4])\s+شهر\s+(\d{4}-\d{2})$/u;
 const weekNumber = value => Number(value) || weekWords.indexOf(value) + 1;
@@ -34,7 +35,9 @@ function sheetWeek(text) {
   return weekNumber(sheetText(text).match(weekPattern)?.[1]);
 }
 
-const planWeekMentions = new RegExp(weekPattern.source, 'gu');
+// Plan text is often punctuated prose. A separator followed immediately by
+// another digit is not a week boundary (e.g. a decimal or a clock).
+const planWeekMentions = new RegExp(weekReference + String.raw`(?=$|\s|[،,:؛;.!؟?](?!\d))`, 'gu');
 // A shortened alternative must end its clause: a page count, decimal, or
 // clock following the explicit week is not itself a second week.
 const shortWeekAlternative = new RegExp(String.raw`[\s،,]*او\s+(${weekWords.join('|')}|[1-4])(?=\s*(?:$|[،,؛;.!؟?](?!\s*\d)))`, 'uy');
