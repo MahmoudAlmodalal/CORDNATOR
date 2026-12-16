@@ -730,6 +730,33 @@ test('KPI reconciliation preserves manual note lines and edited scores', async t
   assert.deepEqual(values[5], manual);
 });
 
+test('an unrecognized suffix on a KPI marker prevents cleanup of that cell only', async t => {
+  const { db, sync, weeks } = fixture(t);
+  const add = (key, week) => db.prepare(`INSERT INTO messages
+    (message_key, original_text, received_at, trainer_id, type, review)
+    VALUES (?,?,'2025-12-03T10:00:00Z','trainer','note','recorded')`)
+    .run(key, `تقييم جودة الشرح للأسبوع ${week}: ٦٠٪`);
+  add('fixture:kpi:pipe', 3);
+  add('fixture:kpi:clean', 4);
+  await sync();
+  const score = week => weeks[week - 1].data[0].rowData[7].values[3];
+  score(2).note += ' ملاحظة تجريبية في السطر نفسه';
+  score(3).note += '|نص تجريبي بعد الفاصل';
+  const originals = [2, 3].map(week => structuredClone(score(week)));
+
+  db.prepare('UPDATE messages SET original_text=? WHERE message_key=?')
+    .run('تقييم جودة الشرح للأسبوع 3: ٧٠٪', 'fixture:kpi:pipe');
+  await sync();
+  assert.deepEqual(score(3), originals[1]);
+  assert.deepEqual(sheetSyncStatus(db, 'fake-sheet-01').protectedScores, [{ week: 3, cell: 'D8' }]);
+
+  db.prepare('DELETE FROM messages WHERE message_key IN (?,?,?)')
+    .run('test:1', 'fixture:kpi:pipe', 'fixture:kpi:clean');
+  await sync();
+  assert.deepEqual([2, 3].map(score), originals);
+  assert.deepEqual(score(4), {}, 'cleanup still removes a value with a valid, unchanged marker');
+});
+
 test('a KPI report written in January can name December without touching the January workbook', async t => {
   const db = openDb();
   t.after(() => db.close());
@@ -3976,7 +4003,9 @@ test('plan reconciliation preserves manual note lines when updating and moving a
   await sync();
   const original = planRows('fixture-plan-january').find(row => row.values[2]?.note?.includes('|plan:1|'));
   assert.ok(original);
-  const [, title, deadline] = original.values;
+  const [, title, deadline, status] = original.values;
+  status.note += '|توضيح تجريبي في سطر الربط';
+  const protectedStatus = structuredClone(status);
   const annotation = 'ملاحظة تجريبية | للسجل\nالسطر الثاني';
   const manualValue = { formulaValue: '=1+1' };
   const manualTitleNote = 'ملاحظة على الخلية المعدّلة';
@@ -3995,6 +4024,7 @@ test('plan reconciliation preserves manual note lines when updating and moving a
   await sync();
   assert.deepEqual(deadline, { note: annotation }, 'only the bot-managed value and marker are cleared');
   assert.deepEqual(title, { userEnteredValue: manualValue, note: manualTitleNote });
+  assert.deepEqual(status, protectedStatus, 'ambiguous status marker is not changed');
   const moved = planRows('fixture-plan-february').find(row => row.values[2]?.note?.includes('|plan:1|'));
   assert.equal(moved?.values[2].userEnteredValue.stringValue, '2027-02-03 18:00');
   assert.doesNotMatch(moved.values[2].note, /ملاحظة/u, 'the annotation belongs to its original cell');

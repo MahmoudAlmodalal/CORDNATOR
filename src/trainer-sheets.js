@@ -185,18 +185,18 @@ const occupied = cell => cell?.userEnteredValue != null || !!cell?.note;
 
 function owner(cell) {
   const note = cell?.note ?? '';
-  const [prefix, key, checksum] = note.split('|');
+  const [prefix, key] = note.split('|', 2);
   if (prefix !== notePrefix || !/^(?:plan|kpi):\d+$/u.test(key)) return null;
-  // Separate lines appended to a valid automation marker belong to the supervisor.
-  const annotation = /^([a-f0-9]{64})(\r?\n)([\s\S]*)$/u.exec(note.slice(prefix.length + key.length + 2));
-  return annotation
-    ? { key, checksum: annotation[1], separator: annotation[2], annotation: annotation[3] }
-    : { key, checksum };
+  // Keep an identifiable row link, but never write or erase a malformed note.
+  // Separate lines after a valid checksum belong to the supervisor.
+  const parsed = /^([a-f0-9]{64})(?:(\r?\n)([\s\S]*))?$/u.exec(note.slice(prefix.length + key.length + 2));
+  return { key, checksum: parsed?.[1], separator: parsed?.[2], annotation: parsed?.[3] };
 }
 
 function writeCell(requests, sheetId, rowIndex, columnIndex, cell, key, value) {
   const marker = owner(cell);
   if (marker?.key !== key && occupied(cell)) return 'protected';
+  if (marker && marker.checksum == null) return 'protected';
   const manuallyChanged = marker && marker.checksum !== digest(cell.userEnteredValue ?? null);
   if (value != null && manuallyChanged) return 'protected';
   const next = value == null ? null : scalar(value);
