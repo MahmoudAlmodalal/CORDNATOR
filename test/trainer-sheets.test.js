@@ -108,6 +108,19 @@ test('a colon after the month label does not change KPI routing or split note te
     { criterion: 2, week: 4, notes: 'المقارنة مع شهر: ٢٠٢٦-١٢' });
 });
 
+test('copied direction marks around KPI percentages do not change the score or note text', () => {
+  const label = 'تقييم جودة الشرح للأسبوع ٤ شهر: ٢٠٢٦-١٢';
+  const note = 'مثال: \u200f٨٠٪';
+  for (const written of ['٨٠\u200f٪', '٪\u061c٨٠', '\u200e٨٠٪\u200f.', '\u200f٪\u200e ٨٠\u061c', '٨٠%\u061c']) {
+    const text = `${label}: ${written}\n${note}`;
+    assert.deepEqual(kpiEntry(text), { criterion: 2, week: 4, month: '2026-12', score: 0.8, notes: note }, JSON.stringify(text));
+    assert.equal(explicitKpiMonth(text), '2026-12');
+  }
+  for (const written of ['٨\u200f٠٪', '٨٠\u202e٪', '٪\u2067٨٠', '٪\u061c٨٠٪', '٨٠\u200f٪ أو ٩٠٪', '٪\u061c١٠١', '٪\u061c-١', '٨٠\u200f٪؟']) {
+    assert.equal(kpiEntry(`${label}: ${written}`), null, JSON.stringify(written));
+  }
+});
+
 const criteria = [
   'الالتزام بالخطة ومواعيد تسليم المحاضرات', 'التعديل على ملاحظات الفيديو', 'جودة الشرح',
   'جودة التلاخيص', 'خطة الأسبوع من خطة النشر', 'متابعة الأفكار الإبداعية',
@@ -930,7 +943,7 @@ for (const hidden of [false, true]) test(
   const now = new Date('2026-12-31T22:10:00Z'); // January in Jerusalem.
   const date = now.getTime() / 1000;
   const chat = { id: 7, type: 'private' }, from = { id: 7 };
-  const text = hidden ? 'تقييم جودة التلاخيص للأسبوع الرابع، شهر ٢٠٢٦-١٢: ٪٨٥.'
+  const text = hidden ? 'تقييم جودة التلاخيص للأسبوع الرابع، شهر ٢٠٢٦-١٢: ٪\u061c٨٥.'
     : 'تقييم جودة التلاخيص للأسبوع الرابع، شهر ٢٠٢٦-١٢: ٨٥٪.';
   const origin = hidden ? { type: 'hidden_user', sender_user_name: trainer.name, date }
     : { type: 'user', sender_user: { id: 42 }, date };

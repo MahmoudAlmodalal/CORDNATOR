@@ -101,10 +101,13 @@ const fullCriteria = [
 fullCriteria.forEach((label, index) => criterionNames.set(sheetText(label), index));
 
 const kpiAmount = String.raw`([-−]?\d{1,9}(?:[.,٫]\d+)?)`;
-const kpiScoreEnd = String.raw`(?:\s*[.۔])?$`;
-const trailingPercentScore = new RegExp(String.raw`^(?:تقييم|KPI)\s+(.+?)\s*[:=]?\s*${kpiAmount}\s*[%٪]${kpiScoreEnd}`, 'iu');
+// Accept only the directional marks that may accompany a copied score,
+// not format controls inside a number, the criterion, or the month.
+const kpiScoreSpacing = String.raw`[\s\u061c\u200e\u200f]*`;
+const kpiScoreEnd = String.raw`${kpiScoreSpacing}(?:[.۔]${kpiScoreSpacing})?$`;
+const trailingPercentScore = new RegExp(String.raw`^(?:تقييم|KPI)\s+(.+?)\s*[:=]?${kpiScoreSpacing}${kpiAmount}${kpiScoreSpacing}[%٪]${kpiScoreEnd}`, 'iu');
 // Some RTL editors put the Arabic percent sign first. Require an explicit score delimiter.
-const leadingPercentScore = new RegExp(String.raw`^(?:تقييم|KPI)\s+(.+?[^\s:=])\s*[:=]\s*٪\s*${kpiAmount}${kpiScoreEnd}`, 'iu');
+const leadingPercentScore = new RegExp(String.raw`^(?:تقييم|KPI)\s+(.+?[^\s:=])\s*[:=]${kpiScoreSpacing}٪${kpiScoreSpacing}${kpiAmount}${kpiScoreEnd}`, 'iu');
 
 function readKpi(text, eligibilityOnly = false, targetMonths = null, includeImplicit = false) {
   const input = String(text ?? '').trim();
