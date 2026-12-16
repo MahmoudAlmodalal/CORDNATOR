@@ -371,11 +371,8 @@ function reviewReport(db, view, after, trainer, kind) {
     WHERE ${predicate} ${scope} ${cursor.sql}
     ORDER BY received IS NULL, received, m.id LIMIT ?
   `).all(...scopeParams, ...cursor.params, maxRows + 1);
-  const rows = nextRows.slice(0, maxRows);
-  if (!rows.length) return `لا توجد ردود أخرى بعد هذا الرقم. للعودة إلى البداية، أرسل ${restart}.\n${heading}`;
-  const lines = [heading];
-  if (after === undefined && nextRows.length > maxRows) lines.push(`عرض أقدم ${maxRows} ردًّا.`);
-  for (const row of rows) {
+  if (!nextRows.length) return `لا توجد ردود أخرى بعد هذا الرقم. للعودة إلى البداية، أرسل ${restart}.\n${heading}`;
+  const rows = nextRows.slice(0, maxRows).map(row => {
     const trainerName = reviewTrainerLabel(row.name, row.active, 60);
     const time = row.received == null ? 'وقت التحويل غير متاح' : formatDeadline(instantMillis(row.received));
     const candidate = view === replyViews.excluded ? 'محفوظ دون ربط' : row.candidate == null
@@ -384,11 +381,23 @@ function reviewReport(db, view, after, trainer, kind) {
       : row.outcome === 'followup' ? 'متابعة' : '');
     const proposal = outcome ? ` · اقتراح: ${outcome}` : '';
     const card = row.card_id > 0 ? '' : ' · لم تُرسل البطاقة بعد';
-    lines.push(`• رسالة #${row.id} · ${trainerName} · ${time} · ${candidate}${proposal}${card}`);
-  }
-  lines.push(`أوقات التحويل بتوقيت القدس. لفتح بطاقة، أرسل /review ${rows[0].id} مع رقم الرد المطلوب.`);
-  if (nextRows.length > maxRows) lines.push(`لبقية الردود: ${reviewCommand(view, rows.at(-1).id, trainer?.id, kind)}`);
-  return lines.join('\n');
+    return `• رسالة #${row.id} · ${trainerName} · ${time} · ${candidate}${proposal}${card}`;
+  });
+  const open = `أوقات التحويل بتوقيت القدس. لفتح بطاقة، أرسل /review ${nextRows[0].id} مع رقم الرد المطلوب.`;
+  const render = count => {
+    const hasMore = nextRows.length > count;
+    const lines = [heading];
+    if (after === undefined && hasMore) lines.push(`عرض أقدم ${count} ردًّا.`);
+    lines.push(...rows.slice(0, count), open);
+    if (hasMore) lines.push(`لبقية الردود: ${reviewCommand(view, nextRows[count - 1].id, trainer?.id, kind)}`);
+    return lines.join('\n');
+  };
+  // Reserve room for navigation by measuring the whole message. The cursor
+  // must point at the last visible reply, not the last row SQLite returned.
+  let count = rows.length;
+  let page = render(count);
+  while (page.length > limit && count > 1) page = render(--count);
+  return page;
 }
 
 const relativeDayFilters = new Set(['today', 'tomorrow', 'next_week']);

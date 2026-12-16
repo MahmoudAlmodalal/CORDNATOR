@@ -1139,6 +1139,40 @@ test('a full private review page keeps long former-trainer labels inside the nam
   assert.ok(inbox[0].length <= 4096);
 });
 
+test('private review continuation includes every reply when 20 rows would exceed the Telegram limit', async t => {
+  const trainer = 'a'.repeat(24), base = Number.MAX_SAFE_INTEGER - 100;
+  const expected = Array.from({ length: 41 }, (_, i) => base + 50 + i);
+  const { request } = fixture(t, db => {
+    db.prepare("INSERT INTO trainers(id,name,active) VALUES (?,?,1)").run(trainer, 'س'.repeat(120));
+    const task = db.prepare("INSERT INTO tasks(id,trainer_id,title) VALUES(?,?,'private task')");
+    const reply = db.prepare(`INSERT INTO messages(id,message_key,trainer_id,received_at,original_text,type,review,candidate_id,outcome)
+      VALUES (?,?,?,'invalid','private reply','reply','pending',?,'followup')`);
+    for (const [i, id] of expected.entries()) {
+      task.run(base + i, trainer);
+      reply.run(id, `fixture:${i}`, trainer, base + i);
+    }
+  });
+  const received = [];
+  let command = '/pending مراجعة متابعة id ' + trainer;
+  for (let i = 0; command && i < 5; i++) {
+    const inbox = [];
+    await request(command, { async send(text) { inbox.push(text); } }, 120 + i);
+    assert.equal(inbox.length, 1);
+    const text = inbox[0];
+    assert.ok(text.length <= 4096, `page ${i + 1} has ${text.length} UTF-16 units`);
+    assert.doesNotMatch(text, /private task|private reply/u);
+    const ids = [...text.matchAll(/^• رسالة #(\d+) · /gmu)].map(match => Number(match[1]));
+    assert.ok(ids.length > 0 && ids.length <= 20);
+    if (!i) assert.match(text, new RegExp('عرض أقدم ' + ids.length + ' ردًّا', 'u'));
+    assert.match(text, new RegExp('/review ' + ids[0] + ' ', 'u'));
+    received.push(...ids);
+    command = text.match(/^لبقية الردود: (.+)$/mu)?.[1];
+    if (command) assert.equal(command, `/pending مراجعة متابعة بعد ${ids.at(-1)} id ${trainer}`);
+  }
+  assert.equal(command, undefined);
+  assert.deepEqual(received, expected);
+});
+
 test('/pending sorts by actual times and distinguishes invalid dates from missing ones', async t => {
   const { request } = fixture(t, db => db.exec(`INSERT INTO trainers(id,name) VALUES ('a','أحمد');
     INSERT INTO tasks(id,trainer_id,title,due_at) VALUES
