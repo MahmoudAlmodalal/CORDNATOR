@@ -4746,6 +4746,25 @@ test('two standalone KPI scores are detected after a note or plan heading, not i
   }
 });
 
+test('an invalid but recognizable second KPI declaration cannot silently become a note', () => {
+  const first = 'تقييم جودة الشرح للأسبوع ٤ شهر ٢٠٢٦-١٢: ٨٠٪';
+  for (const tail of [
+    'تقييم جودة التلاخيص للأسبوع ٤ شهر ٢٠٢٦-١٣: ٩٠٪',
+    'تقييم جودة التلاخيص شهر ٢٠٢٦-١٢ للأسبوع الرابع: ٪١٠١',
+    'تقييم جودة التلاخيص للأسبوع ٤: ٪-١',
+  ]) {
+    assert.equal(kpiEntry(tail), null, tail);
+    assert.equal(hasMultipleKpiScores(first + '\n' + tail), true, tail);
+    assert.equal(hasMultipleKpiScores(first + '\n> ' + tail), false, tail);
+  }
+  for (const tail of [
+    'تقييم ملاحظات عامة للأسبوع ٤ شهر ٢٠٢٦-١٣: ٩٠٪',
+    'مثال: تقييم جودة التلاخيص للأسبوع ٤ شهر ٢٠٢٦-١٣: ٩٠٪',
+    'تقييم جودة التلاخيص للأسبوع ٤ شهر ٢٠٢٦-١٣: ٩٠٪؟',
+    'ملاحظة جودة التلاخيص للأسبوع ٤ شهر ٢٠٢٦-١٣: ٩٠٪',
+  ]) assert.equal(hasMultipleKpiScores(first + '\n' + tail), false, tail);
+});
+
 test('new grouped evaluations stay archived and cannot partially sync as one KPI', async t => {
   const db = openDb();
   t.after(() => db.close());
@@ -4796,6 +4815,12 @@ test('new grouped evaluations stay archived and cannot partially sync as one KPI
   assert.deepEqual({ ...saved(4) }, { original_text: planWithScores, type: 'note', review: 'pending', trainer_id: 'a' });
   assert.match(cards.get(102).text, warning);
   assert.match(cards.get(103).text, warning);
+  for (const [messageId, invalid] of [[7, scoreB.replace('٢٠٢٧-٠١', '٢٠٢٧-١٣')], [8, scoreB.replace('٩٠٪', '١٠١٪')]]) {
+    const archived = scoreA + '\n' + invalid;
+    await forward(messageId, archived);
+    assert.deepEqual({ ...saved(messageId) }, { original_text: archived, type: 'note', review: 'pending', trainer_id: 'a' });
+    assert.match(cards.get(104 + messageId - 7).text, warning);
+  }
   await sync();
   assert.deepEqual([reads, writes], [[], []]);
 

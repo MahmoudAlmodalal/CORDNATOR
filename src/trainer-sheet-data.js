@@ -114,12 +114,14 @@ const trailingPercentScore = new RegExp(String.raw`^(?:تقييم|KPI)\s+(.+?)\s
 // Some RTL editors put the Arabic percent sign first. Require an explicit score delimiter.
 const leadingPercentScore = new RegExp(String.raw`^(?:تقييم|KPI)\s+(.+?[^\s:=])\s*[:=]${kpiScoreSpacing}٪${kpiScoreSpacing}${kpiAmount}${kpiScoreEnd}`, 'iu');
 
+const kpiScoreMatch = title => trailingPercentScore.exec(title) ?? leadingPercentScore.exec(title);
+
 function readKpi(text, eligibilityOnly = false, targetMonths = null, includeImplicit = false) {
   const input = String(text ?? '').trim();
   const newline = input.indexOf('\n');
   const firstLine = newline < 0 ? input : input.slice(0, input[newline - 1] === '\r' ? newline - 1 : newline);
   const title = sheetText(firstLine);
-  const score = title.match(trailingPercentScore) ?? title.match(leadingPercentScore);
+  const score = kpiScoreMatch(title);
   // Normalize the label and criterion, but keep the original comment body.
   const commentLabel = /^(خطة|ملاحظة)\s+(.+)$/u;
   let parts = firstLine.match(/^([^:：]+)[:：](.*)$/u);
@@ -171,6 +173,17 @@ const inspectKpi = text => readKpi(text);
 const kpiEntry = text => inspectKpi(text)?.entry ?? null;
 const explicitKpiMonth = text => readKpi(text, true)?.entry?.month;
 
+function recognizedScoreDeclaration(line) {
+  const score = kpiScoreMatch(sheetText(line));
+  if (!score) return false;
+  const reference = sheetText(score[1]).replace(/\s*[:=]$/u, '');
+  // This is only an intake guard, not permission to write. An exact
+  // criterion with an impossible month or score is still a declaration.
+  const name = monthWord.test(reference) ? exactKpiPeriod(reference)?.name
+    : reference.replace(weekPattern, '').trim();
+  return criterionNames.has(name);
+}
+
 // Intake cannot send two independent ratings to one cell or treat one as prose.
 // Leave existing recorded notes and their sync behavior unchanged.
 function hasMultipleKpiScores(text) {
@@ -178,7 +191,7 @@ function hasMultipleKpiScores(text) {
   if (lines.length < 2) return false;
   const header = readKpi(text, true, null, true)?.entry;
   if (!header) return false;
-  let scores = kpiEntry(lines[0])?.score != null ? 1 : 0;
+  let scores = recognizedScoreDeclaration(lines[0]) ? 1 : 0;
   let fence = null;
   for (const line of lines.slice(1)) {
     const match = line.trim().match(/^(`{3,}|~{3,})(.*)$/u);
@@ -187,7 +200,7 @@ function hasMultipleKpiScores(text) {
       else if (match[1][0] === fence[0] && match[1].length >= fence.length && !match[2]) fence = null;
       continue;
     }
-    if (fence === null && kpiEntry(line)?.score != null && ++scores >= 2) return true;
+    if (fence === null && recognizedScoreDeclaration(line) && ++scores >= 2) return true;
   }
   return false;
 }
