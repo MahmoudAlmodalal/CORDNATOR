@@ -99,12 +99,18 @@ const fullCriteria = [
 ];
 fullCriteria.forEach((label, index) => criterionNames.set(sheetText(label), index));
 
+const kpiAmount = String.raw`([-−]?\d{1,9}(?:[.,٫]\d+)?)`;
+const kpiScoreEnd = String.raw`(?:\s*[.۔])?$`;
+const trailingPercentScore = new RegExp(String.raw`^(?:تقييم|KPI)\s+(.+?)\s*[:=]?\s*${kpiAmount}\s*[%٪]${kpiScoreEnd}`, 'iu');
+// Some RTL editors put the Arabic percent sign first. Require an explicit score delimiter.
+const leadingPercentScore = new RegExp(String.raw`^(?:تقييم|KPI)\s+(.+?[^\s:=])\s*[:=]\s*٪\s*${kpiAmount}${kpiScoreEnd}`, 'iu');
+
 function readKpi(text, eligibilityOnly = false, targetMonths = null, includeImplicit = false) {
   const input = String(text ?? '').trim();
   const newline = input.indexOf('\n');
   const firstLine = newline < 0 ? input : input.slice(0, input[newline - 1] === '\r' ? newline - 1 : newline);
   const title = sheetText(firstLine);
-  const score = title.match(/^(?:تقييم|KPI)\s+(.+?)\s*[:=]?\s*([-−]?\d{1,9}(?:[.,٫]\d+)?)\s*[%٪](?:\s*[.۔])?$/iu);
+  const score = title.match(trailingPercentScore) ?? title.match(leadingPercentScore);
   // Normalize the label and criterion, but keep the original comment body.
   const parts = firstLine.match(/^([^:：]+)[:：](.*)$/u);
   const comment = parts && sheetText(parts[1]).match(/^(خطة|ملاحظة)\s+(.+)$/u);

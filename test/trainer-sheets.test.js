@@ -43,6 +43,31 @@ test('explicit KPI month inspection preserves eligibility without assembling not
   assert.equal(kpiEntry(`ملاحظة ${period}: أول\r\nثانٍ`).notes, 'أول\nثانٍ');
 });
 
+test('an explicitly separated Arabic percent sign may precede one valid KPI score', () => {
+  const period = 'جودة الشرح للأسبوع ٤ شهر ٢٠٢٦-١٢';
+  for (const [suffix, score] of [[': ٪٨٠', 0.8], ['＝ ٪ ٨٠٫٥.', 0.805], [': ٪٠', 0]]) {
+    const text = 'تقييم ' + period + suffix + '\r\nملاحظة تجريبية';
+    assert.equal(classify(text), 'note', text);
+    assert.deepEqual(kpiEntry(text), { criterion: 2, week: 4, month: '2026-12', score, notes: 'ملاحظة تجريبية' });
+    assert.equal(explicitKpiMonth(text), '2026-12');
+  }
+  for (const text of [
+    'تقييم ' + period + ' ٪٨٠',
+    'تقييم ' + period + ':: ٪٨٠',
+    'تقييم ' + period + ': ٪-١',
+    'تقييم ' + period + ': ٪١٠١',
+    'تقييم ' + period + ': ٪٨٠٪',
+    'تقييم ' + period + ': ٪٨٠ أو ٪٩٠',
+    'تقييم ' + period + ': ٪٨٠؟',
+    'تقييم جودة الشرح العام للأسبوع ٤ شهر ٢٠٢٦-١٢: ٪٨٠',
+    'تقييم جودة الشرح للأسبوع ٤ شهر ٢٠٢٦-١٣: ٪٨٠',
+    'تقييم جودة الشرح للأسبوع ٤ شهر ٢٠٢٦-١٢ شهر ٢٠٢٧-٠١: ٪٨٠',
+  ]) {
+    assert.equal(kpiEntry(text), null, text);
+    assert.equal(explicitKpiMonth(text), undefined, text);
+  }
+});
+
 const criteria = [
   'الالتزام بالخطة ومواعيد تسليم المحاضرات', 'التعديل على ملاحظات الفيديو', 'جودة الشرح',
   'جودة التلاخيص', 'خطة الأسبوع من خطة النشر', 'متابعة الأفكار الإبداعية',
@@ -865,7 +890,8 @@ for (const hidden of [false, true]) test(
   const now = new Date('2026-12-31T22:10:00Z'); // January in Jerusalem.
   const date = now.getTime() / 1000;
   const chat = { id: 7, type: 'private' }, from = { id: 7 };
-  const text = 'تقييم جودة التلاخيص للأسبوع الرابع، شهر ٢٠٢٦-١٢: ٨٥٪.';
+  const text = hidden ? 'تقييم جودة التلاخيص للأسبوع الرابع، شهر ٢٠٢٦-١٢: ٪٨٥.'
+    : 'تقييم جودة التلاخيص للأسبوع الرابع، شهر ٢٠٢٦-١٢: ٨٥٪.';
   const origin = hidden ? { type: 'hidden_user', sender_user_name: trainer.name, date }
     : { type: 'user', sender_user: { id: 42 }, date };
   let card;
