@@ -410,6 +410,26 @@ test('an explicit delivery clause does not inherit a separately labeled work sta
   assert.equal(corrected.draft.hour, null);
 });
 
+test('a work start date without a clock does not fill the deadline', () => {
+  const anchor = '2026-12-14T10:00:00Z';
+  const hourOnly = parseDue('بدء العمل اليوم، التسليم الساعة ١٦', anchor);
+  assert.equal(hourOnly.dueAt, null);
+  assert.equal(hourOnly.draft.day, null);
+  assert.equal(hourOnly.draft.hour, 16);
+
+  for (const text of ['بداية العمل الخميس، التسليم الجمعة', 'التسليم الجمعة؛ بداية العمل الخميس']) {
+    const dayOnly = parseDue(text, anchor);
+    assert.equal(dayOnly.dueAt, null, text);
+    assert.equal(dayOnly.draft.day, '2026-12-18', text);
+    assert.equal(dayOnly.draft.hour, null, text);
+  }
+  assert.deepEqual(parseDue('موعد بدء العمل بكرا، موعد التسليم يوم الخميس الساعة ١٧', anchor),
+    { dueAt: '2026-12-17T15:00:00.000Z', draft: null });
+  const corrected = parseDue('التسليم الخميس الساعة ١٦؛ بداية العمل بكرا؛ قصدي الساعة ١٧', anchor);
+  assert.equal(corrected.dueAt, null);
+  assert.equal(corrected.draft.hour, null);
+});
+
 test('a date or clock belonging to a referenced meeting does not become a deadline', () => {
   const anchor = '2026-12-14T13:00:00Z';
   for (const input of [

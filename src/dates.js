@@ -325,16 +325,16 @@ const relativeMeeting = dayPhrase(String.raw`(?:بعد|عقب)\s+${meetingWords}
 const clauseBreak = /[،,؛;\r\n]+/u;
 
 function separateDeliveryClause(normalized) {
-  // Only separate a recognizable timed meeting or work start from an independently
-  // labeled delivery clause. Do not strip references inside a deadline or
-  // discard a third clause that might correct the delivery time.
+  // Keep a timed meeting or an explicitly labeled work start separate
+  // from delivery. A start date may have no clock. Do not strip references
+  // inside a deadline or discard a third clause that might correct it.
   const clauses = normalized.split(clauseBreak).map(clause => clause.trim()).filter(Boolean);
   if (clauses.length !== 2) return null;
   const delivery = clauses.filter(clause => deliveryLabel.test(clause));
   if (delivery.length !== 1 || otherEventMention.test(delivery[0])) return null;
   const other = clauses.find(clause => clause !== delivery[0]);
-  return (separateMeeting.test(other) || relativeMeeting.test(other) || separateWorkStart.test(other)) && findClock(other)
-    ? delivery[0] : null;
+  const timedMeeting = (separateMeeting.test(other) || relativeMeeting.test(other)) && findClock(other);
+  return separateWorkStart.test(other) || timedMeeting ? delivery[0] : null;
 }
 
 function parseDue(text, anchorIso) {
