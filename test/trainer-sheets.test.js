@@ -941,10 +941,18 @@ test('competing explicit plan weeks hold only the affected workbook without chan
     INSERT INTO tasks(id,trainer_id,title,due_at) VALUES
       (2,'a','جدول الشهر القادم','2026-02-10T13:00:00Z');`);
   assert.equal(sheetRecordsByMonth(db, 'a', ['2026-02'], now).get('2026-02').plans[0].week, 2);
-  await assert.rejects(sync(), /Conflicting plan weeks for task #1/u);
-  assert.deepEqual(books.get(janId), janBefore);
-  assert.deepEqual(reads, [janId, febId]);
-  assert.deepEqual(writes, [janId, febId]);
+  const setText = db.prepare('UPDATE messages SET original_text=? WHERE id=1');
+  for (const text of [
+    'طلب تجريبي خاص للأسبوع ٢ أو الأسبوع ٣',
+    'طلب تجريبي خاص للأسبوع ٢ أو ٣',
+    'طلب تجريبي خاص للأسبوع الثاني أو الثالث.',
+  ]) {
+    setText.run(text);
+    await assert.rejects(sync(), /Conflicting plan weeks for task #1/u);
+    assert.deepEqual(books.get(janId), janBefore);
+    assert.deepEqual(reads, [janId, febId]);
+    assert.deepEqual(writes, [janId, febId]);
+  }
   assert.equal(sheetSyncStatus(db, janId, now.getTime()).issue?.code, 'plan_week_conflict');
   const reports = [];
   await sendSyncReport(db, [trainer], { message_id: 30, chat: { id: 7 } }, { month: '2026-01' },
@@ -953,6 +961,31 @@ test('competing explicit plan weeks hold only the affected workbook without chan
   assert.match(reports[0], /\/task 1/u);
   assert.doesNotMatch(reports[0], /طلب تجريبي خاص|العنوان الخاص|fake-january-week/u);
   assert.deepEqual(reads, [janId, febId], 'status does not contact Sheets');
+});
+
+test('short plan week alternatives are not confused with quantities or clock times', t => {
+  const db = openDb();
+  t.after(() => db.close());
+  loadTrainers(db, [{ id: 'a', name: 'أحمد' }]);
+  db.exec(`INSERT INTO messages(id,message_key,trainer_id,type,review,task_id,original_text,received_at)
+    VALUES(1,'fixture:1','a','request','recorded',1,'أرسل التقرير','2026-01-15T08:00:00Z');
+    INSERT INTO tasks(id,trainer_id,title,due_at) VALUES(1,'a','تقرير','2026-01-15T15:00:00Z');`);
+  const setText = db.prepare('UPDATE messages SET original_text=? WHERE id=1');
+  const plan = text => {
+    setText.run(text);
+    return sheetRecordsByMonth(db, 'a', ['2026-01'], new Date('2026-01-15T12:00:00Z')).get('2026-01');
+  };
+  for (const text of ['الأسبوع ٢ أو ٣.', 'للأسبوع الثاني أو الثالث؛ للتقرير', 'للأسبوع ٢، أو ٣']) {
+    const result = plan(text);
+    assert.equal(result.error?.issue.code, 'plan_week_conflict', text);
+    assert.deepEqual(result.plans, [], text);
+  }
+  for (const text of ['للأسبوع ٢ أو الثاني', 'للأسبوع ٢ أو ٣ صفحات', 'للأسبوع ٢ أو ٣,٥ صفحات',
+    'للأسبوع ٢ أو ٣:٠٠', 'للأسبوع ٢ بناء على خطة الأسبوع ١']) {
+    const result = plan(text);
+    assert.equal(result.error, undefined, text);
+    assert.equal(result.plans[0].week, 2, text);
+  }
 });
 
 test('near-match KPI row labels are not treated as the official criteria', async t => {

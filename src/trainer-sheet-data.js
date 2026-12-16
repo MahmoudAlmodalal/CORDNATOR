@@ -31,15 +31,24 @@ function sheetWeek(text) {
   return weekNumber(sheetText(text).match(weekPattern)?.[1]);
 }
 
+const planWeekMentions = new RegExp(weekPattern.source, 'gu');
+// A shortened alternative must end its clause: a page count, decimal, or
+// clock following the explicit week is not itself a second week.
+const shortWeekAlternative = new RegExp(String.raw`[\s،,]*او\s+(${weekWords.join('|')}|[1-4])(?=\s*(?:$|[،,؛;.!؟?](?!\s*\d)))`, 'uy');
+
 function planWeek(text) {
   const normalized = sheetText(text);
   let week = 0, previous = null;
-  for (const match of normalized.matchAll(new RegExp(weekPattern.source, 'gu'))) {
+  for (const match of normalized.matchAll(planWeekMentions)) {
     const current = weekNumber(match[1]);
     if (previous && previous.week !== current
         && /^[\s،,]*او\s*$/u.test(normalized.slice(previous.end, match.index))) return null;
+    const end = match.index + match[0].length;
+    shortWeekAlternative.lastIndex = end;
+    const alternative = shortWeekAlternative.exec(normalized);
+    if (alternative && weekNumber(alternative[1]) !== current) return null;
     week ||= current;
-    previous = { week: current, end: match.index + match[0].length };
+    previous = { week: current, end };
   }
   return week;
 }
