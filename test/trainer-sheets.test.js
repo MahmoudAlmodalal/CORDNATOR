@@ -2553,7 +2553,7 @@ test('/sync filters the Sheets status by trainer without hiding OneDrive or chan
   try { assert.equal(db.prepare('SELECT COUNT(*) AS n FROM trainers').get().n, 0); }
   finally { db.close(); }
 });
-test('a collision between long trainer names leaves /sync within the Telegram limit', async t => {
+function stackedSyncFixture(t) {
   const db = openDb();
   t.after(() => db.close());
   const { startDue } = require('../src/dates');
@@ -2582,6 +2582,11 @@ test('a collision between long trainer names leaves /sync within the Telegram li
     ['export_last_success','broken'],['export_throttle','broken'],['scheduled_telegram_throttle','broken']]) save.run(key,value);
   const began = recordScheduledCheck(db, new Date(now - 700_000), now - 600_000);
   recordScheduledResult(db, began, false, now - 599_000, new Set(['telegram','onedrive','sheets']));
+  return { db, directory, now };
+}
+
+test('a collision between long trainer names leaves /sync within the Telegram limit', async t => {
+  const { db, directory, now } = stackedSyncFixture(t);
   const message = { message_id: 93, text: '/sync ٢٠٢٦-٠١ #مشترك', chat: { id: 7, type: 'private' } };
   const replies = [];
   const report = () => sendSyncReport(db, directory, message, parseSyncRequest(message), async text => {
@@ -2599,6 +2604,42 @@ test('a collision between long trainer names leaves /sync within the Telegram li
   assert.match(text, /\/sync 2026-01 id trainer-fixture-00000/u);
   assert.match(text, /الاسم الكامل لتضييق البحث/u);
   assert.doesNotMatch(text, /private draft|private receipt|نص خاص تجريبي|[\uD800-\uDFFF]/u);
+});
+
+test('monthly workbook gaps and service warnings share one bounded sync report', async t => {
+  const { db, directory, now } = stackedSyncFixture(t);
+  const trainer = directory[0];
+  const put = db.prepare("INSERT INTO tasks(id,trainer_id,title,due_at) VALUES (?,?,'عنوان خاص للمتابعة',?)");
+  const add = db.prepare(`INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,task_id)
+    VALUES (?,?,?,'2026-01-15T10:00:00Z',?,?,'recorded',?)`);
+  for (let index = 2; index <= 9; index++) {
+    const month = `2026-0${index}`, id = index + 100;
+    put.run(id, trainer.id, month + '-01T10:00:00Z');
+    add.run(id, `fixture:plan:${id}`, 'يرجى إرسال تقرير الحضور', trainer.id, 'request', id);
+    add.run(id + 100, `fixture:kpi:${id}`, `تقييم جودة الشرح للأسبوع ٢ شهر ${month}: ٨٠٪`, trainer.id, 'note', null);
+  }
+  for (const [index, person] of directory.entries()) person.google_sheets = { '2026-01': `fixture-budget-${index}` };
+  db.prepare("INSERT INTO settings(key,value) VALUES('google_sheets_throttle','broken')").run();
+  for (const [index, input] of ['/sync', `/sync id ${trainer.id}`, '/sync 2026-02',
+    `/sync 2026-02 id ${trainer.id}`].entries()) {
+    const message = { message_id: 94 + index, text: input, chat: { id: 7, type: 'private' } };
+    let text;
+    await sendSyncReport(db, directory, message, parseSyncRequest(message), async reply => { text = reply; }, () => now);
+    assert.ok(text.length <= 4096, `${input}: Telegram message contains ${text.length} UTF-16 code units`);
+    assert.match(text, /أُوقف الرفع التلقائي/u);
+    assert.match(text, /محاولات تذكير بلا تأكيد وصول/u);
+    assert.match(text, /تكليفات محفوظة بلا ملف خطة للشهر/u);
+    assert.match(text, /مدخلات تقييم بلا ملف شهر مرتبط/u);
+    assert.doesNotMatch(text, /fixture-budget|عنوان خاص للمتابعة|[\uD800-\uDFFF]/u);
+    if (index < 2) {
+      assert.match(text, /و4 فترات أخرى/u);
+      assert.match(text, /الملفات: \d+/u);
+      if (index === 1) {
+        assert.equal((text.match(/^• 2026-02: 1$/gmu) ?? []).length, 2, 'both gap sections keep the earliest month');
+        assert.match(text, /آخر حالة مسجّلة لمزامنة Google Sheets \(بتوقيت القدس\) · مدرب 0/u);
+      }
+    } else assert.match(text, /لا توجد ملفات Google Sheets مرتبطة لشهر 2026-02/u);
+  }
 });
 
 test('a trainer with several monthly files needs one local read per record type', async t => {

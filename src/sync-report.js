@@ -239,7 +239,7 @@ function coordinatorQueueText(db) {
 const trainerName = name => name.replace(/\s+/gu, ' ').trim().slice(0, 160).replace(/[\uD800-\uDBFF]$/u, '');
 const monthIndex = month => Number(month.slice(0, 4)) * 12 + Number(month.slice(5, 7));
 
-function missingMonthsText(groups, currentMonth, heading, action) {
+function missingMonthsText(groups, currentMonth, heading, action, scopedTrainer = false) {
   const top = [];
   let omitted = 0;
   const current = monthIndex(currentMonth);
@@ -252,7 +252,11 @@ function missingMonthsText(groups, currentMonth, heading, action) {
     if (top.length > 4) { top.pop(); omitted++; }
   }
   if (!top.length) return '';
-  const lines = top.map(({ trainer, month, count }) => `• ${trainerName(trainer.name)} · ${month}: ${count}`);
+  // The enclosing report already names the selected trainer. Avoid
+  // repeating a long name across several months of the same trainer.
+  const showTrainer = !scopedTrainer || top.length === 1;
+  const lines = top.map(({ trainer, month, count }) =>
+    `• ${showTrainer ? trainerName(trainer.name) + ' · ' : ''}${month}: ${count}`);
   if (omitted) lines.push(`و${omitted} فترات أخرى؛ ضيّق العرض بذكر الشهر أو المدرّب.`);
   return [heading, ...lines, action].join('\n');
 }
@@ -360,9 +364,9 @@ function buildReport(db, trainers, { month, alias, localId }, asOf, { runtime = 
   const currentMonth = formatDeadline(asOf).slice(0, 7);
   const notices = [status,
     missingMonthsText(unlinkedPlanGroups(db, targets, month), currentMonth, 'تكليفات محفوظة بلا ملف خطة للشهر',
-      'التكليفات محفوظة محليًا. اربط ملف الشهر لتظهر في الخطة عند المزامنة التالية.'),
+      'التكليفات محفوظة محليًا. اربط ملف الشهر لتظهر في الخطة عند المزامنة التالية.', Boolean(trainer)),
     missingMonthsText(unlinkedKpiGroups(db, trainer ? [trainer] : directory.values(), targets, month), currentMonth,
-      'مدخلات تقييم بلا ملف شهر مرتبط', 'اربط ملف الشهر في دليل المدرّبين لتشمله المزامنة التالية.'),
+      'مدخلات تقييم بلا ملف شهر مرتبط', 'اربط ملف الشهر في دليل المدرّبين لتشمله المزامنة التالية.', Boolean(trainer)),
   ].filter(Boolean).join('\n\n');
   if (!targets.length && !trainer) return `${notices}\n\nلا توجد ملفات Google Sheets مرتبطة.`;
   if (month) targets = targets.filter(target => target.month === month);
