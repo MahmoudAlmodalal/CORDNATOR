@@ -19,7 +19,7 @@ const { validExportGeneration, readArchiveSnapshotReceipt, pendingExportRetryDel
 const { sheetSyncBackupWarnings } = require('../src/trainer-sheets');
 const { unreadablePlanWeekDecisionCount } = require('../src/plan-week-receipt');
 const { unreadableKpiHoldCount } = require('../src/kpi-hold-receipt');
-const { invalidGroupedKpiAcknowledgementCount } = require('../src/trainer-sheet-data');
+const { invalidGroupedKpiAcknowledgementCount, staleKpiHoldCounts } = require('../src/trainer-sheet-data');
 
 class BackupCheckError extends Error {}
 
@@ -371,6 +371,16 @@ function checkBackup(args) {
       if (unreadableKpiHolds) {
         console.warn(`Unreadable saved Google Sheets KPI holds: ${unreadableKpiHolds}.`);
         console.warn('Malformed holds are not applied. Review /sync after restoring.');
+      }
+      const staleHolds = staleKpiHoldCounts(db);
+      if (staleHolds.changed) {
+        console.warn(`Saved active Google Sheets KPI holds with a changed evaluation: ${staleHolds.changed}.`);
+      }
+      if (staleHolds.ineligible) {
+        console.warn(`Saved active Google Sheets KPI holds with no eligible evaluation: ${staleHolds.ineligible}.`);
+      }
+      if (staleHolds.changed || staleHolds.ineligible) {
+        console.warn('Stale holds are not applied; existing evaluation records remain unchanged. Review /sync after restoring.');
       }
       if (unreadableGlobalRetry) console.warn('The saved global Google Sheets retry delay could not be read.');
       if (unreadableFileRetries) console.warn(`Saved Google Sheets workbook retry delays that could not be read: ${unreadableFileRetries}.`);

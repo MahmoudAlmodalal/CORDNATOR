@@ -1024,3 +1024,55 @@ test('backup check counts invalid grouped KPI dismissals without exposing or rew
   assert.match(output, /Invalid saved grouped KPI dismissals: 6\./u);
   assert.match(output, /not applied.*\/pending تقييمات مجمعة/u);
 });
+
+test('backup check separates stale active KPI holds from unreadable or cleared holds', t => {
+  const { kpiHoldContext } = require('../src/trainer-sheet-data');
+  const { kpiHoldKey } = require('../src/kpi-hold-receipt');
+  const dir = mkdtempSync(join(tmpdir(), 'cordnator-backup-kpi-holds-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = join(dir, 'private-held-evaluations.sqlite');
+  openDb(file).close();
+  const verify = () => {
+    const before = readFileSync(file), files = readdirSync(dir);
+    const result = spawnSync(process.execPath, [resolve(__dirname, '../scripts/check-backup.js'), file],
+      { cwd: dir, env: {}, encoding: 'utf8' });
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /passed its local integrity check/u);
+    assert.doesNotMatch(result.stdout + result.stderr,
+      /private-held|private-note|fixture unreadable|70030[1-7]|جودة الشرح|٧٣٪|[a-f0-9]{16}|sheets_kpi_hold/u);
+    assert.deepEqual(readFileSync(file), before);
+    assert.deepEqual(readdirSync(dir), files);
+    return result.stderr;
+  };
+  const mismatched = /Saved active Google Sheets KPI holds with a changed evaluation: 2\./u;
+  const ineligible = /Saved active Google Sheets KPI holds with no eligible evaluation: 2\./u;
+  const unreadable = /Unreadable saved Google Sheets KPI holds: 1\./u;
+  const before = verify();
+  for (const warning of [mismatched, ineligible, unreadable]) assert.doesNotMatch(before, warning);
+
+  const db = openDb(file);
+  try {
+    db.exec("INSERT INTO trainers(id,name) VALUES ('a','مدرب تجريبي'), ('b','مدرب بديل')");
+    const insert = db.prepare(`INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review)
+      VALUES (?,?,?,'fixture unreadable date','a','note','recorded')`);
+    const save = db.prepare('INSERT INTO settings(key,value) VALUES (?,?)');
+    for (let id = 700301; id <= 700307; id++) {
+      insert.run(id, 'private-note-' + id, 'تقييم جودة الشرح للأسبوع ٤ شهر ٢٠٢٦-١٢: ٧٣٪');
+      const context = kpiHoldContext(db, id);
+      assert.ok(context);
+      const value = id === 700307 ? '{fixture unreadable receipt' : JSON.stringify({
+        binding: context.binding, held: id !== 700306, version: 'e'.repeat(16),
+      });
+      save.run(kpiHoldKey(id), value);
+    }
+    // Keep one exact active receipt and one cleared receipt (even after
+    // changing the latter's record). Neither should become a warning.
+    db.exec(`UPDATE messages SET trainer_id='b' WHERE id=700302;
+      UPDATE messages SET original_text=replace(original_text,'٧٣٪','٧٤٪') WHERE id IN (700303,700306);
+      UPDATE messages SET received_at='2027-01-01T12:00:00Z' WHERE id=700304;
+      DELETE FROM messages WHERE id=700305;`);
+  } finally { db.close(); }
+  const after = verify();
+  for (const warning of [mismatched, ineligible, unreadable]) assert.match(after, warning);
+  assert.match(after, /Stale holds are not applied[^\n]+Review \/sync after restoring/u);
+});
