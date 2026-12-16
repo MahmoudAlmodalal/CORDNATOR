@@ -1942,3 +1942,27 @@ test('a conflicting weekday cannot trigger a reminder before the coordinator res
   assert.equal(sent.length, 1);
   assert.equal(sent[0].replyTo, 1000);
 });
+
+test('a forwarded date without its year cannot schedule a reminder for the next Friday', async t => {
+  const now = new Date('2027-01-03T08:00:00Z');
+  const { db, cards, forward, update, chat } = fixture(t, now);
+  await forward(1, 'أرسل تقرير الحضور الجمعة ١ كانون الثاني الساعة ١٧:٠٠', 42, now.getTime() / 1000);
+  const saved = () => db.prepare('SELECT due_at,due_draft FROM tasks WHERE id=1').get();
+  assert.equal(saved().due_at, null);
+  assert.equal(JSON.parse(saved().due_draft).day, null);
+  assert.match(cards.get(1000).text, /ردّ على البطاقة بتاريخ مثل/u);
+  const sent = [];
+  const tick = iso => sendReminders(db, new Date(iso), async (text, replyTo) => sent.push({ text, replyTo }));
+  await tick('2027-01-08T15:00:00Z');
+  assert.deepEqual(sent, []);
+  await update({ message: { chat, from: { id: 11 }, message_id: 2, text: '١٥ كانون الثاني ٢٠٢٧ ١٧:٠٠',
+    reply_to_message: { message_id: 1000 } } });
+  assert.equal(saved().due_at, '2027-01-15T15:00:00.000Z');
+  assert.equal(saved().due_draft, null);
+  await tick('2027-01-15T14:59:59Z');
+  assert.deepEqual(sent, []);
+  await tick('2027-01-15T15:00:00Z');
+  await tick('2027-01-15T15:01:00Z');
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].replyTo, 1000);
+});

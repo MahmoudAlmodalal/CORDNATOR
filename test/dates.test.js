@@ -884,3 +884,22 @@ test('the conflicting weekday prompt survives reload and is cleared when a date 
     { calendarChoices: ['2027-01-01', '2027-01-02'] },
   ]) assert.equal(readDueDraft(JSON.stringify({ ...draft, ...unrelated })), null);
 });
+
+test('an adjacent Gregorian date without a year does not fall back to the next named weekday', () => {
+  const anchor = '2027-01-03T08:00:00Z';
+  for (const input of [
+    'أرسل التقرير الجمعة ١ كانون الثاني الساعة ١٧:٠٠',
+    'أرسل التقرير الجمعة (١ كانون الثاني) الساعة ١٧:٠٠',
+    'التسليم الجمعة الموافق ١ يناير',
+    'التسليم الثلاثاء ١ كانون الثاني، ٢٠٢٧ الساعة ١٧:٠٠',
+    'التسليم الجمعة (١ كانون الثاني) أو ١٥ يناير ٢٠٢٧ الساعة ١٧:٠٠',
+  ]) assert.deepEqual(parseDue(input, anchor), startDue(anchor), input);
+
+  for (const [input, expected] of [
+    ['التسليم الجمعة ١ كانون الثاني ٢٠٢٧ الساعة ١٧:٠٠', '2027-01-01T15:00:00.000Z'],
+    ['التسليم الجمعة (١ كانون الثاني ٢٠٢٧) الساعة ١٧:٠٠', '2027-01-01T15:00:00.000Z'],
+    ['التسليم الجمعة ١٠ صفحات الساعة ١٧:٠٠', '2027-01-08T15:00:00.000Z'],
+    ['التسليم الجمعة الساعة ١٧:٠٠', '2027-01-08T15:00:00.000Z'],
+    ['الاجتماع الجمعة (١ كانون الثاني) الساعة ١٦:٠٠؛ موعد التسليم ١٥ كانون الثاني ٢٠٢٧ الساعة ١٧:٠٠', '2027-01-15T15:00:00.000Z'],
+  ]) assert.equal(parseDue(input, anchor).dueAt, expected, input);
+});

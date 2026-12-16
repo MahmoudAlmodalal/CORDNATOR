@@ -124,10 +124,11 @@ const gregorianMonths = new Map([
   'مايو|ايار', 'يونيو|حزيران', 'يوليو|تموز', 'اغسطس|اب',
   'سبتمبر|ايلول', 'اكتوبر|تشرين الاول', 'نوفمبر|تشرين الثاني', 'ديسمبر|كانون الاول',
 ].flatMap((names, index) => names.split('|').map(name => [name, String(index + 1)])));
-function namedDatePattern(space) {
+function dayMonthPattern(space) {
   const namedMonth = [...gregorianMonths.keys()].map(name => name.replace(' ', space)).join('|');
-  return String.raw`(\d{1,2})${space}(${namedMonth})${space}(\d{4})`;
+  return String.raw`(\d{1,2})${space}(${namedMonth})`;
 }
+const namedDatePattern = space => String.raw`${dayMonthPattern(space)}${space}(\d{4})`;
 const namedDate = namedDatePattern(String.raw`\s+`);
 const inlineSpace = String.raw`[^\S\r\n\u2028\u2029]+`;
 const numericDate = String.raw`\d{4}-\d{1,2}-\d{1,2}|\d{1,2}/\d{1,2}/\d{4}`;
@@ -135,8 +136,11 @@ const standaloneDate = String.raw`(?:${numericDate}|${namedDatePattern(inlineSpa
 const typedCalendarReply = new RegExp(String.raw`^(?<date>${standaloneDate})(?:${inlineSpace}(?<hour>[01]?\d|2[0-3]):(?<minute>[0-5]\d))?$`, 'u');
 const weekdayDateSeparator = String.raw`${inlineSpace}(?:الموافق${inlineSpace})?`;
 // Parentheses must wrap exactly one date, not an unrelated note.
-const wrappedWeekdayDate = String.raw`(?:${weekdayDateSeparator})?\((?:${inlineSpace})?(?<wrapped>${standaloneDate})(?:${inlineSpace})?\)`;
-const weekdayWithDate = dayPhrase(String.raw`(?<weekday>${weekdayNames.join('|')})(?:${weekdayDateSeparator}(?<plain>${standaloneDate})|${wrappedWeekdayDate})`, 'gu');
+const wrappedDatePattern = date => String.raw`(?:${weekdayDateSeparator})?\((?:${inlineSpace})?${date}(?:${inlineSpace})?\)`;
+const weekdayAlternation = weekdayNames.join('|');
+const weekdayWithDate = dayPhrase(String.raw`(?<weekday>${weekdayAlternation})(?:${weekdayDateSeparator}(?<plain>${standaloneDate})|${wrappedDatePattern(String.raw`(?<wrapped>${standaloneDate})`)})`, 'gu');
+const yearlessDayMonth = dayMonthPattern(inlineSpace);
+const weekdayWithYearlessDate = dayPhrase(String.raw`(?:${weekdayAlternation})(?:${weekdayDateSeparator}${yearlessDayMonth}(?!\s+\d{4}(?![\p{L}\p{M}\p{N}_]))|${wrappedDatePattern(yearlessDayMonth)})`);
 const explicitNamedDate = dayPhrase(namedDate, 'gu');
 const beforeNamedDate = dayPhrase(String.raw`قبل\s+(?:(?:حلول|بداي[ةه])\s+)?(?:(?:يوم|تاريخ)\s+)?${namedDate}`);
 const beforeDate = dayPhrase(String.raw`قبل\s+(?:(?:حلول|بداي[ةه])\s+)?(?:(?:يوم|تاريخ)\s+)?(?:${tomorrowWords}|اليوم|${weekdayNames.join('|')}|\d{4}-\d{1,2}-\d{1,2}|\d{1,2}/\d{1,2}/\d{4})`);
@@ -452,6 +456,8 @@ function parseDue(text, anchorIso) {
   if (hasWeekdayDateConflict(deadlineText, anchor)) {
     return finish({ page: anchor, day: null, hour: null, minute: 0, period: null, weekdayReview: true });
   }
+  // Don't pick the next Friday when the message also specifies a day and month without a year.
+  if (weekdayWithYearlessDate.test(deadlineText)) return startDue(anchorIso);
   if (!clockMatch && !ambiguousDay && (beforeDate.test(deadlineText) || beforeNamedDate.test(deadlineText))) {
     // A date introduced by "before" is a cutoff, not the day of delivery.
     // Choose both fields instead of setting the deadline at 23:59 on that date.
