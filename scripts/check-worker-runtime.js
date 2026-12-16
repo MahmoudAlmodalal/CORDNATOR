@@ -781,6 +781,15 @@ async function check(bundle, tooling) {
     assert.match(sends.at(-1).text, /تقرير الاستعادة التجريبي[^\n]+#1101/u);
     assert.deepEqual([edits.length, reminderAttempts.length, downloads.length], beforeRecovery);
     console.log('Local workerd resumed a legacy private report from its unsent suffix and retained absolute receipt counts.');
+
+    const holdCommand = { message_id: 1107, text: '/kpihold 1101 hold' };
+    const beforeHold = sends.length;
+    await webhook(holdCommand);
+    await webhook(holdCommand);
+    assert.equal(sends.length, beforeHold + 1);
+    assert.match(sends.at(-1).text, /استثناء تقييم من Google Sheets متاح في n8n فقط/u);
+    assert.deepEqual([edits.length, reminderAttempts.length, downloads.length], beforeRecovery);
+    console.log('Local workerd declined the n8n-only hold command without applying or repeating it.');
   } finally {
     try { await runtime?.dispose(); } finally { rmSync(dataDir, { recursive: true, force: true }); }
   }

@@ -16,7 +16,8 @@ const { parseTrainerScope, trainersMatchingAlias } = require('./trainers');
 const { awaitingIntake } = require('./archive');
 const { awaitingReview } = require('./replies');
 const { awaitingCorrection } = require('./corrections');
-const { kpiLabels, unlinkedKpiGroups, unlinkedPlanMonths } = require('./trainer-sheet-data');
+const { kpiLabels, unlinkedKpiGroups, unlinkedPlanMonths, kpiHoldContext } = require('./trainer-sheet-data');
+const { kpiHoldKey, parseKpiHold } = require('./kpi-hold-receipt');
 
 function parseSyncRequest(message) {
   if (!Number.isSafeInteger(message?.message_id) || message.forward_origin || typeof message.text !== 'string') return null;
@@ -404,7 +405,18 @@ function buildReport(db, trainers, { month, alias, localId }, asOf, { runtime = 
     const success = Date.parse(state.lastSuccess);
     const result = Number.isFinite(success) ? `آخر نجاح مؤكّد: ${formatDeadline(success)}`
       : hasProblem ? 'لا يوجد نجاح مؤكّد بعد' : 'لا توجد نتيجة مزامنة مسجّلة';
-    const issue = state.issue ? `${describeIssue(state.issue)}. ` : '';
+    let holdHint = '';
+    if (state.issue?.code === 'record_date' && state.issue.taskId == null) {
+      const { noteId } = state.issue;
+      const context = kpiHoldContext(db, noteId);
+      if (context?.trainerId === targetTrainer.id && context.month === fileMonth) {
+        const saved = parseKpiHold(db.prepare('SELECT value FROM settings WHERE key=?').get(kpiHoldKey(noteId))?.value);
+        holdHint = saved?.held && saved.binding === context.binding
+          ? '؛ الاستثناء محفوظ وسيُراجع عند الفحص المجدول'
+          : `؛ للمعاينة: /kpihold ${noteId} hold`;
+      }
+    }
+    const issue = state.issue ? `${describeIssue(state.issue)}${holdHint}. ` : '';
     let pending = '';
     if (state.pendingWrite && state.issue?.code !== 'write_unconfirmed') {
       pending = state.issue?.code === 'mapping_changed'

@@ -83,7 +83,7 @@ function safePlanDeadlines(value) {
 
 /** @typedef {{count: number, cells: string[], afterConfirmedInsert?: boolean}} PlanObservation */
 
-/** @typedef {{lastSuccess?: string, legacyMapping?: boolean, unreadablePlanObservation?: boolean, unreadableScoreObservation?: boolean, issue?: {code: string}, protectedPlanDeadlines?: PlanObservation, stalePlanDeadlines?: PlanObservation, protectedScores?: Array<{week: number, cell: string, nonNumeric?: boolean, staleMalformed?: boolean}>}} SavedSheetStatus */
+/** @typedef {{lastSuccess?: string, legacyMapping?: boolean, unreadablePlanObservation?: boolean, unreadableScoreObservation?: boolean, issue?: {code: string, taskId?: number|null, noteId?: number}, protectedPlanDeadlines?: PlanObservation, stalePlanDeadlines?: PlanObservation, protectedScores?: Array<{week: number, cell: string, nonNumeric?: boolean, staleMalformed?: boolean}>}} SavedSheetStatus */
 
 /** @returns {SavedSheetStatus & {pendingWrite?: boolean, unreadableProgress?: boolean}} */
 function lookupSheetStatus(get, spreadsheetId, asOf, mapping) {
