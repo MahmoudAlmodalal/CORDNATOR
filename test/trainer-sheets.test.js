@@ -1693,7 +1693,7 @@ test('an unreadable KPI timestamp blocks only its explicitly named workbook', as
   await report(8);
   assert.match(replies[0], /2026-12: تاريخ غير صالح في ملاحظة تقييم #41[^\n]+رقم الرسالة في البوت[^\n]+إعادة التحويل لا تصلح تاريخ الرسالة القديمة/u);
   assert.doesNotMatch(replies[0], /2026-13|2026-02-30|٨٠٪|جودة الشرح|synthetic-source|98765|fake-december/u);
-  assert.match(replies[0], /للمعاينة: \/kpihold 41 hold/u);
+  assert.match(replies[0], /البطاقة: \/kpicard 41؛ للمعاينة: \/kpihold 41 hold/u);
   const key = 'google_sheets_status:fake-december';
   const originalStatus = db.prepare('SELECT value FROM settings WHERE key=?').get(key).value;
   const restoreStatus = db.prepare('UPDATE settings SET value=? WHERE key=?');
@@ -1703,7 +1703,7 @@ test('an unreadable KPI timestamp blocks only its explicitly named workbook', as
     restoreStatus.run(JSON.stringify(old), key);
     await report(9 + index);
     assert.match(replies.at(-1), /تاريخ غير صالح في ملاحظة تقييم؛ راجع أرشيف المدرب/u);
-    assert.doesNotMatch(replies.at(-1), /#41|#55|synthetic private|#-1|#1\.5|\/kpihold/u);
+    assert.doesNotMatch(replies.at(-1), /#41|#55|synthetic private|#-1|#1\.5|\/kpicard|\/kpihold/u);
   }
   restoreStatus.run(originalStatus, key);
   assert.deepEqual(reads, ['fake-january'], 'diagnostics do not read either workbook');
@@ -1727,7 +1727,7 @@ test('an unreadable KPI timestamp blocks only its explicitly named workbook', as
   ].entries()) {
     restoreOriginal.run(wrongScope);
     await report(15 + index);
-    assert.doesNotMatch(replies.at(-1), /\/kpihold/u, 'do not suggest a hold outside the reported workbook');
+    assert.doesNotMatch(replies.at(-1), /\/kpicard|\/kpihold/u, 'do not suggest actions outside the reported workbook');
   }
   restoreOriginal.run(original.original_text);
   assert.doesNotMatch(replies.at(-1), /#42|٨٢٪|synthetic-corrected-copy/u);
@@ -1753,7 +1753,7 @@ test('an unreadable KPI timestamp blocks only its explicitly named workbook', as
 
   saveHold(receipt);
   await report(17);
-  assert.match(replies.at(-1), /الاستثناء محفوظ وسيُراجع عند الفحص المجدول/u);
+  assert.match(replies.at(-1), /البطاقة: \/kpicard 41؛ الاستثناء محفوظ وسيُراجع عند الفحص المجدول/u);
   assert.doesNotMatch(replies.at(-1), /\/kpihold 41 hold/u);
   await sync();
   assert.deepEqual(writes, ['fake-january', 'fake-december']);

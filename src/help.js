@@ -44,6 +44,7 @@ const n8nGuide = [
   '/sync: عرض حالة Google Sheets وOneDrive وأي إرسال مؤجّل في Telegram دون إعادة المزامنة.',
   '/sync ٢٠٢٦-١٢: عرض ملفات Google Sheets لشهرٍ معين مع بقاء حالة OneDrive.',
   '/sync ٢٠٢٦-١٢ #أحمد: عرض ملفات Google Sheets لشهرٍ ومدرّب محدّدَين.',
+  '/kpicard ٤٢: فتح بطاقة ملاحظة تقييم مسجّلة في محادثتك الخاصة دون تشغيل المزامنة.',
   '/kpihold ٤٢ hold: معاينة استثناء تقييم ذي تاريخ غير صالح. استخدم clear لمعاينة الإلغاء.',
 ].join('\n');
 const cloudflareGuide = [

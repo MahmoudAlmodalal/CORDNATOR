@@ -2655,3 +2655,80 @@ for (const staged of [false, true]) test(`a real trainer change expires a KPI di
   assert.deepEqual({ ...read(db => db.prepare('SELECT original_text, trainer_id, type, review FROM messages WHERE id=44').get()) },
     { original_text: text, trainer_id: 'a', type: 'note', review: 'pending' });
 });
+
+test('/kpicard privately reopens a recorded KPI without changing its revision, score or hold', async t => {
+  const { kpiHoldContext } = require('../src/trainer-sheet-data');
+  const { kpiHoldKey } = require('../src/kpi-hold-receipt');
+  const score = 'تقييم جودة الشرح للأسبوع ٤ شهر ٢٠٢٦-١٢: ٨٠٪';
+  const { request, options, filename } = fixture(t, db => {
+    db.exec("INSERT INTO trainers(id,name,alias) VALUES ('a','أحمد','أحمد')");
+    const insert = db.prepare(`INSERT INTO messages
+      (id,message_key,original_text,original_at,received_at,trainer_id,type,review,draft,revision,card_id)
+      VALUES (?,?,?,'unreadable','unreadable',?,'note',?,?,5,?)`);
+    insert.run(41, 'fixture:score', score, 'a', 'recorded', null, 141);
+    insert.run(42, 'fixture:ordinary', 'ملاحظة تجريبية خاصة', 'a', 'recorded', null, 142);
+    insert.run(43, 'fixture:pending', score, 'a', 'pending', null, 143);
+    insert.run(44, 'fixture:draft', score, 'a', 'recorded', '{}', 144);
+    insert.run(45, 'fixture:no-trainer', score, null, 'recorded', null, 145);
+    insert.run(46, 'fixture:bad-score', score.replace('٨٠', '١٨٠'), 'a', 'recorded', null, 146);
+    insert.run(47, 'fixture:no-card', score.replace('٨٠', '٥٠'), 'a', 'recorded', null, null);
+    insert.run(48, 'fixture:lost-card', score.replace('٨٠', '٦٠'), 'a', 'recorded', null, 148);
+    const hold = { binding: kpiHoldContext(db, 41).binding, held: true, version: '1'.repeat(16) };
+    const set = db.prepare('INSERT INTO settings(key,value) VALUES (?,?)');
+    set.run(kpiHoldKey(41), JSON.stringify(hold));
+    set.run('export_pending', '1');
+  });
+  options.trainers = [{ id: 'a', name: 'أحمد', alias: 'أحمد', google_sheets: { '2026-12': 'synthetic-kpi-file' } }];
+  const snapshot = () => {
+    const db = openDb(filename);
+    try {
+      return {
+        archive: db.prepare(`SELECT id,message_key,original_text,original_at,received_at,trainer_id,
+          type,review,draft,revision FROM messages ORDER BY id`).all(),
+        tasks: db.prepare('SELECT * FROM tasks').all(),
+        settings: db.prepare("SELECT * FROM settings WHERE key NOT GLOB 'kpicard_lookup:*' ORDER BY key").all(),
+      };
+    } finally { db.close(); }
+  };
+  const original = snapshot(), notices = [], cards = [];
+  const api = {
+    async send(text, replyTo) { notices.push({ text, replyTo }); },
+    async card(id, view, beforeReplacement) {
+      cards.push({ id, view });
+      if (id === 148) { beforeReplacement(); return 248; }
+      return id ?? 247;
+    },
+    async upload() { assert.fail('lookup must not run exports'); },
+    get sheets() { assert.fail('lookup must not run worksheet sync'); },
+  };
+
+  await request('/kpicard ٤١', api, 80, 99);
+  await request('/kpicard ٤١', api, 80, 7, 'group');
+  assert.deepEqual([notices, cards], [[], []]);
+  for (const [i, id] of [42, 43, 44, 45, 46, 999].entries()) {
+    await request('/kpicard ' + id, api, 81 + i);
+    assert.match(notices.at(-1)?.text, /لم أجد ملاحظة تقييم مسجّلة متاحة بهذا الرقم/u);
+  }
+  await request('/kpicard -1', api, 89);
+  assert.match(notices.at(-1)?.text, /مثل \/kpicard 42/u);
+  assert.deepEqual(cards, []);
+  assert.ok(notices.every(({ text }) => !/ملاحظة تجريبية خاصة|٨٠٪|جودة الشرح/u.test(text)));
+
+  await request('/kpicard ٤١', api, 90);
+  await request('/kpicard ٤١', api, 90); // Exact command replay.
+  assert.deepEqual(notices.at(-1), { text: 'بطاقة التقييم #41', replyTo: 141 });
+  assert.equal(cards.length, 1);
+  assert.match(cards[0].view.text, /استُثني هذا التقييم/u);
+  await request('/kpicard #۴۷', api, 91);
+  assert.match(cards[1].view.text, /٢٠٢٦-١٢|2026-12/u);
+  assert.equal(cards[1].id, null);
+  await run({ ...options, api, update: { message: { message_id: 92, chat: { id: 7, type: 'private' },
+    from: { id: 7 }, reply_to_message: { message_id: 142 }, text: '/kpicard 48' } } });
+  assert.equal(cards[2].id, 148);
+  assert.deepEqual(snapshot(), original);
+  const db = openDb(filename);
+  try {
+    assert.deepEqual(db.prepare('SELECT card_id FROM messages WHERE id IN (47,48) ORDER BY id').all().map(x => x.card_id),
+      [247, 248]);
+  } finally { db.close(); }
+});

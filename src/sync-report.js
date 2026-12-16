@@ -446,9 +446,10 @@ function buildReport(db, trainers, { month, alias, localId }, asOf, { runtime = 
       const context = kpiHoldContext(db, noteId);
       if (context?.trainerId === targetTrainer.id && context.month === fileMonth) {
         const saved = parseKpiHold(db.prepare('SELECT value FROM settings WHERE key=?').get(kpiHoldKey(noteId))?.value);
-        holdHint = saved?.held && saved.binding === context.binding
-          ? '؛ الاستثناء محفوظ وسيُراجع عند الفحص المجدول'
-          : `؛ للمعاينة: /kpihold ${noteId} hold`;
+        const hold = saved?.held && saved.binding === context.binding
+          ? 'الاستثناء محفوظ وسيُراجع عند الفحص المجدول'
+          : `للمعاينة: /kpihold ${noteId} hold`;
+        holdHint = `؛ البطاقة: /kpicard ${noteId}؛ ${hold}`;
       }
     }
     const issue = state.issue ? `${describeIssue(state.issue)}${holdHint}. ` : '';

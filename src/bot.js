@@ -2,7 +2,7 @@
 const { archive, authorized, awaitingIntake, usableMessageId } = require('./archive');
 const { trainerChoices, identify, formerTrainerReplySelection, canSelectTrainer } = require('./trainers');
 const { classify, ensureTask, noteReview } = require('./assignments');
-const { groupedKpiCandidate, hasMultipleKpiScores, setGroupedKpiAcknowledged, invalidateGroupedKpiAcknowledgement } = require('./trainer-sheet-data');
+const { kpiEntry, groupedKpiCandidate, hasMultipleKpiScores, setGroupedKpiAcknowledged, invalidateGroupedKpiAcknowledgement } = require('./trainer-sheet-data');
 const { parseDue, clarifyDue, startDue, enterDueDate, enterDueTime, changeDueDay, readDueDraft } = require('./dates');
 const { renderCard } = require('./cards');
 const { confirmReply, prepareReply, replyOutcome, awaitingReview, excludedFromReview } = require('./replies');
@@ -208,27 +208,31 @@ async function showCard(db, api, message, { kind, id }) {
   const correction = kind === 'correction';
   const queued = kind === 'card';
   const grouped = kind === 'kpigroup';
+  const evaluation = kind === 'kpicard';
   const key = `${kind}_lookup:${message.chat.id}:${message.message_id}`;
   const markHandled = db.prepare("INSERT OR IGNORE INTO settings(key,value) VALUES(?,'1')");
   const result = transaction(db, () => {
     if (db.prepare('SELECT 1 FROM settings WHERE key=?').get(key)) return;
     if (!Number.isSafeInteger(id) || id <= 0) return {
       notice: review ? 'استخدم الأمر مع رقم الردّ، مثل /review 42.'
-        : intake || correction || queued || grouped ? `استخدم الأمر مع رقم الرسالة، مثل /${kind} 42.` : 'استخدم الأمر مع رقم التكليف، مثل /task 42.',
+        : intake || correction || queued || grouped || evaluation ? `استخدم الأمر مع رقم الرسالة، مثل /${kind} 42.` : 'استخدم الأمر مع رقم التكليف، مثل /task 42.',
     };
     const row = db.prepare(review ? `SELECT m.id, m.card_id FROM messages m WHERE m.id=?
       AND ((${awaitingReview()}) OR (${excludedFromReview()}))`
       : intake ? `SELECT m.id, m.card_id FROM messages m WHERE m.id=? AND ${awaitingIntake()}`
       : correction ? `SELECT m.id, m.card_id FROM messages m WHERE m.id=? AND ${awaitingCorrection()}`
       : grouped ? `SELECT m.id,m.card_id,m.original_text FROM messages m WHERE m.id=? AND ${groupedKpiCandidate()}`
+      : evaluation ? `SELECT id,card_id,original_text FROM messages WHERE id=? AND type='note' AND review='recorded'
+        AND trainer_id IS NOT NULL AND draft IS NULL`
       : queued ? 'SELECT id, card_id FROM messages WHERE id=? AND pending_view IS NOT NULL'
       : `SELECT m.id, m.card_id
       FROM tasks t JOIN messages m ON m.id=t.id AND m.type='request' AND m.task_id=t.id
       WHERE t.id=?`).get(id);
-    if (!row || (grouped && !hasMultipleKpiScores(row.original_text))) return { notice: review ? 'لم أجد ردًّا بهذا الرقم بانتظار المراجعة.'
+    if (!row || (grouped && !hasMultipleKpiScores(row.original_text)) || (evaluation && !kpiEntry(row.original_text))) return { notice: review ? 'لم أجد ردًّا بهذا الرقم بانتظار المراجعة.'
       : intake ? 'لم أجد رسالة بهذا الرقم بانتظار الفرز.'
       : correction ? 'لم أجد مسودّة تصحيح لهذا الرقم.'
       : grouped ? 'لم أجد رسالة تقييمات مجمّعة بهذا الرقم.'
+      : evaluation ? 'لم أجد ملاحظة تقييم مسجّلة متاحة بهذا الرقم.'
       : queued ? 'لا توجد بطاقة معلّقة بهذا الرقم. استخدم /pending بطاقات لعرض القائمة الحالية.'
       : 'لم أجد تكليفًا بهذا الرقم.' };
     // A lookup does not change the card, so its displayed buttons stay valid
@@ -245,7 +249,8 @@ async function showCard(db, api, message, { kind, id }) {
   try {
     if (notice) await api.send(notice);
     else if (cardId != null && cardId === row.card_id) {
-      await api.send(`بطاقة ${review ? 'الردّ' : intake || correction || queued || grouped ? 'الرسالة' : 'التكليف'} #${row.id}`, cardId);
+      const title = review ? 'الردّ' : evaluation ? 'التقييم' : intake || correction || queued || grouped ? 'الرسالة' : 'التكليف';
+      await api.send(`بطاقة ${title} #${row.id}`, cardId);
     }
   } catch (error) {
     // A rate-limit response explicitly rejected this send; a timeout didn't.
@@ -371,10 +376,10 @@ async function deliverCard(db, api, id) {
 function cardLookupInput(message) {
   const input = Number.isSafeInteger(message?.message_id) && !message.forward_origin && typeof message.text === 'string'
     ? message.text.trim() : '';
-  const kind = input.match(/^\/(task|review|intake|correction|card|kpigroup)(?:\s|$)/u)?.[1];
-  if (!kind) return null;
-  const normalized = input.replace(/[٠-٩۰-۹]/gu, digit => String(digit.charCodeAt(0) & 15));
-  return { kind, id: Number(normalized.match(/^\/(?:task|review|intake|correction|card|kpigroup)\s+#?(\d+)$/u)?.[1]) };
+  const match = input.match(/^\/(task|review|intake|correction|card|kpigroup|kpicard)(?=\s|$)/u);
+  if (!match) return null;
+  const argument = input.slice(match[0].length).replace(/[٠-٩۰-۹]/gu, digit => String(digit.charCodeAt(0) & 15));
+  return { kind: match[1], id: Number(argument.match(/^\s+#?(\d+)$/u)?.[1]) };
 }
 
 async function acknowledgeDirectoryHeldTap(db, query, api, record) {
