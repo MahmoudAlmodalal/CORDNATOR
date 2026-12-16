@@ -184,8 +184,16 @@ const textOf = cell => cell?.userEnteredValue?.stringValue;
 const occupied = cell => cell?.userEnteredValue != null || !!cell?.note;
 
 function owner(cell) {
-  const [prefix, key, checksum] = (cell?.note ?? '').split('|');
-  return prefix === notePrefix && /^(?:plan|kpi):\d+$/u.test(key) ? { key, checksum } : null;
+  const note = cell?.note ?? '';
+  const [prefix, key, checksum] = note.split('|');
+  if (prefix !== notePrefix || !/^(?:plan|kpi):\d+$/u.test(key)) return null;
+  // A separate line appended to a valid plan marker belongs to the supervisor, not the bot.
+  const annotation = key.startsWith('plan:')
+    ? /^([a-f0-9]{64})(\r?\n)([\s\S]*)$/u.exec(note.slice(prefix.length + key.length + 2))
+    : null;
+  return annotation
+    ? { key, checksum: annotation[1], separator: annotation[2], annotation: annotation[3] }
+    : { key, checksum };
 }
 
 function writeCell(requests, sheetId, rowIndex, columnIndex, cell, key, value) {
@@ -194,11 +202,14 @@ function writeCell(requests, sheetId, rowIndex, columnIndex, cell, key, value) {
   const manuallyChanged = marker && marker.checksum !== digest(cell.userEnteredValue ?? null);
   if (value != null && manuallyChanged) return 'protected';
   const next = value == null ? null : scalar(value);
-  const note = next ? `${notePrefix}|${key}|${digest(next)}` : null;
+  const annotation = marker?.annotation;
+  const note = next
+    ? `${notePrefix}|${key}|${digest(next)}${annotation == null ? '' : marker.separator + annotation}`
+    : annotation || null;
   if (cell?.note === note || (!note && !marker)) return;
   const update = { updateCells: {
     start: { sheetId, rowIndex, columnIndex },
-    rows: [{ values: [next ? { userEnteredValue: next, note } : {}] }],
+    rows: [{ values: [next ? { userEnteredValue: next, note } : note ? { note } : {}] }],
     fields: manuallyChanged ? 'note' : 'userEnteredValue,note',
   } };
   requests.push(update);

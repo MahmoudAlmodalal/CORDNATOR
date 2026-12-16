@@ -3908,3 +3908,53 @@ for (const loseReceipt of [false, true]) test(`/sync positions track confirmed p
   assert.match(verified, /C13/u);
   assert.doesNotMatch(verified, /C12|خاص تجريبي|المواقع من آخر فحص/u);
 });
+
+test('plan reconciliation preserves manual note lines when updating and moving a managed task', async t => {
+  const db = openDb();
+  t.after(() => db.close());
+  const trainer = { id: 'a', name: 'مدرب تجريبي', google_sheets: {
+    '2027-01': 'fixture-plan-january', '2027-02': 'fixture-plan-february',
+  } };
+  loadTrainers(db, [trainer]);
+  db.exec(`INSERT INTO messages(id,message_key,trainer_id,type,original_text,received_at,task_id)
+    VALUES(1,'fixture:annotated-plan','a','request','أرسل التقرير','2027-01-02T08:00:00Z',1);
+    INSERT INTO tasks(id,trainer_id,title,due_at) VALUES(1,'a','تقرير تجريبي','2027-01-03T15:00:00Z');`);
+  const targets = sheetTargets([trainer]);
+  const books = new Map(targets.map(({ spreadsheetId, month }) =>
+    [spreadsheetId, fakeWorkbook(trainer.name, Number(month.slice(-2)), 2027).workbook]));
+  const planRows = id => books.get(id).sheets[0].data[0].rowData;
+  const writes = [];
+  const sync = () => syncTrainerSheets(db, targets, {
+    async read(id) { return structuredClone(books.get(id)); },
+    async write(id, requests) { writes.push(id); applyCellChanges(books.get(id), requests); },
+  }, new Date('2027-01-02T09:00:00Z'));
+
+  await sync();
+  const original = planRows('fixture-plan-january').find(row => row.values[2]?.note?.includes('|plan:1|'));
+  assert.ok(original);
+  const [, title, deadline] = original.values;
+  const annotation = 'ملاحظة تجريبية | للسجل\nالسطر الثاني';
+  const manualValue = { formulaValue: '=1+1' };
+  const manualTitleNote = 'ملاحظة على الخلية المعدّلة';
+  deadline.note += '\r\n' + annotation;
+  title.note += '\n' + manualTitleNote;
+  title.userEnteredValue = manualValue;
+
+  db.exec("UPDATE tasks SET due_at='2027-01-03T16:00:00Z' WHERE id=1");
+  await sync();
+  assert.equal(deadline.userEnteredValue.stringValue, '2027-01-03 18:00');
+  assert.match(deadline.note, /^متابعة المدربين\|plan:1\|[a-f0-9]{64}\r\n/u);
+  assert.equal(deadline.note.split('\r\n')[1], annotation);
+  assert.deepEqual(title.userEnteredValue, manualValue);
+
+  db.exec("UPDATE tasks SET due_at='2027-02-03T16:00:00Z' WHERE id=1");
+  await sync();
+  assert.deepEqual(deadline, { note: annotation }, 'only the bot-managed value and marker are cleared');
+  assert.deepEqual(title, { userEnteredValue: manualValue, note: manualTitleNote });
+  const moved = planRows('fixture-plan-february').find(row => row.values[2]?.note?.includes('|plan:1|'));
+  assert.equal(moved?.values[2].userEnteredValue.stringValue, '2027-02-03 18:00');
+  assert.doesNotMatch(moved.values[2].note, /ملاحظة/u, 'the annotation belongs to its original cell');
+  const lastWrites = writes.length;
+  await sync();
+  assert.equal(writes.length, lastWrites, 'the detached manual notes are not rewritten');
+});
