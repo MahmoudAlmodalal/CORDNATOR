@@ -42,11 +42,12 @@ function readDueDraft(raw) {
       (draft.beforeHour != null && typeof draft.beforeHour !== 'boolean') ||
       ![null, 'am', 'pm', '24h'].includes(draft.period)) return null;
   if (draft.zoneReview != null && draft.zoneReview !== true) return null;
-  // A saved conflict explains why both fields are blank; it must never carry a usable clock.
-  if (Object.hasOwn(draft, 'weekdayReview') && (draft.weekdayReview !== true ||
+  // These reasons explain why both fields are blank; don't accept two reasons or a usable clock.
+  const reviews = ['weekdayReview', 'yearReview'].filter(key => Object.hasOwn(draft, key));
+  if (reviews.length > 1 || (reviews.length === 1 && (draft[reviews[0]] !== true ||
       draft.day != null || draft.hour !== null || draft.minute !== 0 || draft.period !== null ||
       draft.zoneReview != null || draft.calendarChoices != null || draft.alternatives != null ||
-      draft.repeated != null || draft.beforeHour != null || draft.nightBoundary != null)) return null;
+      draft.repeated != null || draft.beforeHour != null || draft.nightBoundary != null))) return null;
   if (draft.nightBoundary != null && (draft.nightBoundary !== true || draft.hour !== 12 ||
       draft.period !== null || draft.alternatives != null)) return null;
   if (draft.alternatives != null) {
@@ -316,7 +317,7 @@ function enterDueDate(draft, text) {
   if (draft.day && hour == null) return null;
   const [day] = calendarCandidates(date, draft.page);
   if (!day || day.startsWith('0000-')) return null;
-  const { calendarChoices, weekdayReview, ...base } = draft;
+  const { calendarChoices, weekdayReview, yearReview, ...base } = draft;
   const dated = { ...base, day };
   return hour == null ? finish(dated) : finishExactClock(dated, hour, minute);
 }
@@ -461,7 +462,9 @@ function parseDue(text, anchorIso) {
     return finish({ page: anchor, day: null, hour: null, minute: 0, period: null, weekdayReview: true });
   }
   // Don't pick the next Friday when the message also specifies a day and month without a year.
-  if (weekdayWithYearlessDate.test(deadlineText) || weekdayWithShortDate.test(deadlineText)) return startDue(anchorIso);
+  if (weekdayWithYearlessDate.test(deadlineText) || weekdayWithShortDate.test(deadlineText)) {
+    return finish({ page: anchor, day: null, hour: null, minute: 0, period: null, yearReview: true });
+  }
   if (!clockMatch && !ambiguousDay && (beforeDate.test(deadlineText) || beforeNamedDate.test(deadlineText))) {
     // A date introduced by "before" is a cutoff, not the day of delivery.
     // Choose both fields instead of setting the deadline at 23:59 on that date.
@@ -524,10 +527,11 @@ function duePrompt(draft) {
     });
     options.push({ label: 'الأسبوع السابق', value: 'w' + shiftDay(draft.page, -7) },
       { label: 'الأسبوع التالي', value: 'w' + shiftDay(draft.page, 7) });
-    const text = draft.zoneReview ? `الموعد مكتوب بتوقيت آخر. اختر التاريخ والوقت بتوقيت القدس. ${typedDate}`
-      : draft.weekdayReview ? `اسم يوم الأسبوع لا يطابق التاريخ المكتوب. اختر التاريخ والوقت المقصودين. ${typedDate}`
-        : `في أي يوم يحين الموعد؟ اختر يومًا ${typedDate}`;
-    return { text, options };
+    const reason = draft.zoneReview ? 'الموعد مكتوب بتوقيت آخر. اختر التاريخ والوقت بتوقيت القدس.'
+      : draft.weekdayReview ? 'اسم يوم الأسبوع لا يطابق التاريخ المكتوب. اختر التاريخ والوقت المقصودين.'
+        : draft.yearReview ? 'السنة غير واضحة في التاريخ المكتوب. اختر التاريخ الكامل والوقت.'
+          : 'في أي يوم يحين الموعد؟ اختر يومًا';
+    return { text: `${reason} ${typedDate}`, options };
   }
   if (draft.nightBoundary) {
     const date = offset => shiftDay(draft.day, offset - (draft.beforeHour ? 1 : 0));
@@ -561,7 +565,7 @@ function clarifyDue(draft, value) {
   if (draft.alternatives) return { dueAt: draft.alternatives[Number(value.slice(3))], draft: null };
   if (value.startsWith('w')) return { dueAt: null, draft: { ...draft, page: value.slice(1) } };
   if (!draft.day) {
-    const { calendarChoices, weekdayReview, ...base } = draft;
+    const { calendarChoices, weekdayReview, yearReview, ...base } = draft;
     return value === 'calendar' ? { dueAt: null, draft: base } : finish({ ...base, day: value });
   }
   if (draft.nightBoundary) {

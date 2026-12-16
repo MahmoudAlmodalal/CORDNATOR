@@ -893,7 +893,7 @@ test('an adjacent Gregorian date without a year does not fall back to the next n
     'التسليم الجمعة الموافق ١ يناير',
     'التسليم الثلاثاء ١ كانون الثاني، ٢٠٢٧ الساعة ١٧:٠٠',
     'التسليم الجمعة (١ كانون الثاني) أو ١٥ يناير ٢٠٢٧ الساعة ١٧:٠٠',
-  ]) assert.deepEqual(parseDue(input, anchor), startDue(anchor), input);
+  ]) assert.deepEqual(parseDue(input, anchor), { dueAt: null, draft: { ...startDue(anchor).draft, yearReview: true } }, input);
 
   for (const [input, expected] of [
     ['التسليم الجمعة ١ كانون الثاني ٢٠٢٧ الساعة ١٧:٠٠', '2027-01-01T15:00:00.000Z'],
@@ -912,7 +912,7 @@ test('a short numeric date beside a weekday asks for a year without treating a r
     'التسليم الجمعة ( ٠١/٠١ ) عند الساعة ١٧',
     'التسليم الجمعة الموافق ١/١ ١٧:٠٠',
     'أرسل التقرير الجمعة ١/١.',
-  ]) assert.deepEqual(parseDue(input, anchor), startDue(anchor), input);
+  ]) assert.deepEqual(parseDue(input, anchor), { dueAt: null, draft: { ...startDue(anchor).draft, yearReview: true } }, input);
   for (const [input, expected] of [
     ['أرسل الجمعة ٣/٤ الملف الساعة ١٧:٠٠', '2027-01-08T15:00:00.000Z'],
     ['أرسل الجمعة ٣/٤ صفحات التقرير الساعة ١٧:٠٠', '2027-01-08T15:00:00.000Z'],
@@ -920,4 +920,27 @@ test('a short numeric date beside a weekday asks for a year without treating a r
     ['التسليم الجمعة (١/١/٢٠٢٧) الساعة ١٧:٠٠', '2027-01-01T15:00:00.000Z'],
     ['الاجتماع الجمعة (١/١) الساعة ١٦:٠٠؛ موعد التسليم ١٥/١/٢٠٢٧ الساعة ١٧:٠٠', '2027-01-15T15:00:00.000Z'],
   ]) assert.equal(parseDue(input, anchor).dueAt, expected, input);
+});
+
+
+test('the missing-year prompt stays on the calendar until the coordinator enters a full date', () => {
+  const anchor = '2027-01-03T08:00:00Z';
+  const { draft } = parseDue('التسليم الجمعة ١/١ الساعة ١٧:٠٠', anchor);
+  const restored = readDueDraft(JSON.stringify(draft));
+  const needsYear = /السنة غير واضحة في التاريخ المكتوب/u;
+  assert.match(duePrompt(restored).text, needsYear);
+  assert.equal(enterDueDate(restored, '١/١ ١٧:٠٠'), null);
+  const moved = clarifyDue(restored, 'w2027-01-10').draft;
+  assert.match(duePrompt(readDueDraft(JSON.stringify(moved))).text, needsYear);
+  for (const chosen of [clarifyDue(moved, '2027-01-15'), enterDueDate(restored, '١٥/١/٢٠٢٧')]) {
+    assert.equal(chosen.dueAt, null);
+    assert.ok(readDueDraft(JSON.stringify(chosen.draft)));
+    assert.equal(Object.hasOwn(chosen.draft, 'yearReview'), false);
+    assert.doesNotMatch(duePrompt(chosen.draft).text, needsYear);
+    assert.equal(enterDueTime(chosen.draft, '١٧:٠٠').dueAt, '2027-01-15T15:00:00.000Z');
+  }
+  for (const extra of [
+    { yearReview: 'true' }, { yearReview: false }, { yearReview: null }, { weekdayReview: true },
+    { zoneReview: true }, { day: '2027-01-15' }, { hour: 17, period: '24h' },
+  ]) assert.equal(readDueDraft(JSON.stringify({ ...draft, ...extra })), null);
 });
