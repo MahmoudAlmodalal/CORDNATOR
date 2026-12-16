@@ -1505,7 +1505,7 @@ test('an unreadable KPI timestamp blocks only its explicitly named workbook', as
   const report = message_id => sendSyncReport(db, [trainer], { message_id, chat: { id: 7 } }, { month: '2026-12' },
     async text => { replies.push(text); }, () => now.getTime());
   await report(8);
-  assert.match(replies[0], /2026-12: تاريخ غير صالح في ملاحظة تقييم #41[^\n]+رقم الرسالة في البوت/u);
+  assert.match(replies[0], /2026-12: تاريخ غير صالح في ملاحظة تقييم #41[^\n]+رقم الرسالة في البوت[^\n]+إعادة التحويل لا تصلح تاريخ الرسالة القديمة/u);
   assert.doesNotMatch(replies[0], /2026-13|2026-02-30|٨٠٪|جودة الشرح|synthetic-source|98765|fake-december/u);
   const key = 'google_sheets_status:fake-december';
   const originalStatus = db.prepare('SELECT value FROM settings WHERE key=?').get(key).value;
@@ -1524,10 +1524,21 @@ test('an unreadable KPI timestamp blocks only its explicitly named workbook', as
   assert.deepEqual(score(january, 1).userEnteredValue, { numberValue: 0.6 });
   assert.deepEqual(score(december, 4), {});
 
+  const original = db.prepare('SELECT original_text,original_at,received_at FROM messages WHERE id=41').get();
+  put.run(42, 'synthetic-corrected-copy', 'تقييم جودة الشرح للأسبوع ٤ شهر ٢٠٢٦-١٢: ٨٢٪.', '2027-01-01T10:20:00Z');
+  await assert.rejects(sync(), /Invalid date in recorded KPI note/u);
+  assert.deepEqual(writes, ['fake-january'], 'a new forward does not clear the original invalid timestamp');
+  assert.deepEqual(score(december, 4), {});
+  assert.deepEqual(db.prepare('SELECT original_text,original_at,received_at FROM messages WHERE id=41').get(), original);
+  await report(14);
+  assert.match(replies.at(-1), /في ملاحظة تقييم #41/u);
+  assert.doesNotMatch(replies.at(-1), /#42|٨٢٪|synthetic-corrected-copy/u);
+
+  // Simulate a verified repair of the fixture record, not a bot command.
   db.prepare("UPDATE messages SET received_at='2027-01-01T10:12:00Z' WHERE id=41").run();
   await sync();
   assert.deepEqual(writes, ['fake-january', 'fake-december']);
-  assert.deepEqual(score(december, 4).userEnteredValue, { numberValue: 0.8 });
+  assert.deepEqual(score(december, 4).userEnteredValue, { numberValue: 0.82 });
   assert.equal(sheetSyncStatus(db, 'fake-december', now.getTime()).issue, undefined);
 });
 
