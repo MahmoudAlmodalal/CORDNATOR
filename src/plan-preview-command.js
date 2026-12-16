@@ -4,6 +4,7 @@ const { readDirectory } = require('./db');
 const { sendCommandReply } = require('./command-reply');
 const { sheetTargets } = require('./trainer-sheets');
 const { planPlacementPreview } = require('./trainer-sheet-data');
+const { planMissingCommand } = require('./plan-missing-report');
 
 function parsePlanPreviewRequest(message) {
   if (!Number.isSafeInteger(message?.message_id) || message.forward_origin || message.forward_date ||
@@ -36,7 +37,12 @@ function buildPreview(db, trainers, taskId) {
     lines.push(`لم يُحدَّد الأسبوع: ${problems[info.problem]}.`);
     if (info.mapped) lines.push(`راجع /sync. لاختيار أسبوع، أضف رقمه بعد /planweek ${taskId}.`);
   } else lines.push(sources[info.source] + '.');
-  if (!info.mapped) lines.push('لا يوجد ملف خطة مرتبط لهذا المدرّب والشهر.');
+  if (!info.mapped) {
+    const otherMonthMapped = targets.some(target => target.trainer.id === info.trainerId);
+    const next = otherMonthMapped
+      ? ` لعرض التكليفات التي تنتظر ربط هذا الشهر: ${planMissingCommand(info.month, info.trainerId)}` : '';
+    lines.push('لا يوجد ملف خطة مرتبط لهذا المدرّب والشهر.' + next);
+  }
   lines.push('هذه معاينة من السجل المحلي، وليست تأكيدًا للكتابة في Google Sheets.');
   return lines.join('\n');
 }

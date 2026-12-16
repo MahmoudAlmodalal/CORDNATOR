@@ -3540,6 +3540,30 @@ test('a scheduled tick backfills a cross-year assignment after its destination s
       VALUES(1,'1:1','2026-12-28T10:00:00Z','يرجى إرسال تقرير الحضور','trainer','request','recorded');
       INSERT INTO tasks(id,trainer_id,title,due_at) VALUES(1,'trainer','تقرير الحضور','2026-12-31T23:30:00.000Z');`);
   } finally { db.close(); }
+  const previews = [];
+  const preview = (message_id, trainers = [trainer]) => run({
+    filename, trainers, api: {
+      async send(text) { previews.push(text); },
+      async upload() { assert.fail('preview must not export'); },
+      async card() { assert.fail('preview must not open a card'); },
+      sheets: {
+        async read() { assert.fail('preview must not read a workbook'); },
+        async write() { assert.fail('preview must not change a workbook'); },
+      },
+    },
+    config: { chatId: 7, coordinatorId: 7 },
+    now: new Date('2026-12-28T10:00:00Z'),
+    update: { message: { message_id, text: '/planpreview ١', chat: { id: 7, type: 'private' }, from: { id: 7 } } },
+  });
+  await preview(10);
+  assert.match(previews[0], /خطة التكليف #1 · 2027-01 · الأسبوع 1/u);
+  assert.match(previews[0], /الموعد المحفوظ: 2027-01-01.*بتوقيت القدس/u);
+  assert.match(previews[0], /لا يوجد ملف خطة مرتبط[^\n]+\/planmissing 2027-01 id trainer/u);
+  assert.doesNotMatch(previews[0], /fake-december|تقرير الحضور|2026-12/u);
+  await preview(11, [{ ...trainer, google_sheets: {} }]);
+  assert.match(previews[1], /لا يوجد ملف خطة مرتبط/u);
+  assert.doesNotMatch(previews[1], /\/planmissing/u);
+
   const reads = [];
   const writes = [];
   const api = {
@@ -3561,6 +3585,9 @@ test('a scheduled tick backfills a cross-year assignment after its destination s
 
   // This UTC timestamp is January 1 at 01:30 in Jerusalem.
   trainer.google_sheets['2027-01'] = 'fake-january';
+  await preview(12);
+  assert.match(previews[2], /خطة التكليف #1 · 2027-01 · الأسبوع 1/u);
+  assert.doesNotMatch(previews[2], /لا يوجد ملف خطة مرتبط|\/planmissing|fake-january/u);
   await tick('01');
   await tick('02');
   assert.deepEqual(reads, ['fake-january']);
