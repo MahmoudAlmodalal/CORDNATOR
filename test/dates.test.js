@@ -840,6 +840,29 @@ test('a written weekday must agree with its adjacent Gregorian deadline', () => 
 });
 
 
+test('a weekday also applies to a complete date immediately enclosed in parentheses', () => {
+  const anchor = '2026-12-29T08:00:00Z';
+  for (const input of [
+    'التسليم الثلاثاء (١ كانون الثاني ٢٠٢٧) الساعة ١٧:٠٠',
+    'التسليم الثلاثاء(٢٠٢٧-٠١-٠١) الساعة ١٧:٠٠',
+    'التسليم يوم الثلاثاء الموافق ( ١/١/٢٠٢٧ ) الساعة ١٧:٠٠',
+  ]) {
+    const result = parseDue(input, anchor);
+    assert.equal(result.dueAt, null, input);
+    assert.equal(result.draft?.weekdayReview, true, input);
+  }
+  for (const input of [
+    'التسليم الجمعة (١ كانون الثاني ٢٠٢٧) الساعة ١٧:٠٠',
+    'الاجتماع الثلاثاء (١ كانون الثاني ٢٠٢٧) الساعة ١٦:٠٠؛ موعد التسليم ١ كانون الثاني ٢٠٢٧ الساعة ١٧:٠٠',
+    'أرسل تقرير الثلاثاء (ملاحظات الحضور)، موعد التسليم ١ كانون الثاني ٢٠٢٧ الساعة ١٧:٠٠',
+  ]) assert.equal(parseDue(input, anchor).dueAt, '2027-01-01T15:00:00.000Z', input);
+  for (const input of [
+    'التسليم الثلاثاء (١ كانون الثاني ٢٠٢٧ الساعة ١٧:٠٠',
+    'التسليم الثلاثاء (١ كانون الثاني ٢٠٢٧ للنسخة النهائية) الساعة ١٧:٠٠',
+    'التسليم الثلاثاء (١ كانون\nالثاني ٢٠٢٧) الساعة ١٧:٠٠',
+  ]) assert.notEqual(parseDue(input, anchor).draft?.weekdayReview, true, input);
+});
+
 test('the conflicting weekday prompt survives reload and is cleared when a date is chosen', () => {
   const anchor = '2026-12-29T08:00:00Z';
   const parsed = parseDue('التسليم الثلاثاء ١ كانون الثاني ٢٠٢٧ الساعة ١٧:٠٠', anchor);

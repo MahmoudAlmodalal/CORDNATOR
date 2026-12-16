@@ -131,8 +131,12 @@ function namedDatePattern(space) {
 const namedDate = namedDatePattern(String.raw`\s+`);
 const inlineSpace = String.raw`[^\S\r\n\u2028\u2029]+`;
 const numericDate = String.raw`\d{4}-\d{1,2}-\d{1,2}|\d{1,2}/\d{1,2}/\d{4}`;
-const typedCalendarReply = new RegExp(String.raw`^(?<date>${numericDate}|${namedDatePattern(inlineSpace)})(?:${inlineSpace}(?<hour>[01]?\d|2[0-3]):(?<minute>[0-5]\d))?$`, 'u');
-const weekdayWithDate = dayPhrase(String.raw`(${weekdayNames.join('|')})${inlineSpace}(?:الموافق${inlineSpace})?(${numericDate}|${namedDatePattern(inlineSpace)})`, 'gu');
+const standaloneDate = String.raw`(?:${numericDate}|${namedDatePattern(inlineSpace)})`;
+const typedCalendarReply = new RegExp(String.raw`^(?<date>${standaloneDate})(?:${inlineSpace}(?<hour>[01]?\d|2[0-3]):(?<minute>[0-5]\d))?$`, 'u');
+const weekdayDateSeparator = String.raw`${inlineSpace}(?:الموافق${inlineSpace})?`;
+// Parentheses must wrap exactly one date, not an unrelated note.
+const wrappedWeekdayDate = String.raw`(?:${weekdayDateSeparator})?\((?:${inlineSpace})?(?<wrapped>${standaloneDate})(?:${inlineSpace})?\)`;
+const weekdayWithDate = dayPhrase(String.raw`(?<weekday>${weekdayNames.join('|')})(?:${weekdayDateSeparator}(?<plain>${standaloneDate})|${wrappedWeekdayDate})`, 'gu');
 const explicitNamedDate = dayPhrase(namedDate, 'gu');
 const beforeNamedDate = dayPhrase(String.raw`قبل\s+(?:(?:حلول|بداي[ةه])\s+)?(?:(?:يوم|تاريخ)\s+)?${namedDate}`);
 const beforeDate = dayPhrase(String.raw`قبل\s+(?:(?:حلول|بداي[ةه])\s+)?(?:(?:يوم|تاريخ)\s+)?(?:${tomorrowWords}|اليوم|${weekdayNames.join('|')}|\d{4}-\d{1,2}-\d{1,2}|\d{1,2}/\d{1,2}/\d{4})`);
@@ -395,8 +399,9 @@ function separateDeliveryClause(normalized) {
 function hasWeekdayDateConflict(text, anchor) {
   // Only compare a weekday directly attached to a complete civil date.
   // UTC here computes the weekday of that local calendar day, not its deadline instant.
-  for (const [, weekday, writtenDate] of text.matchAll(weekdayWithDate)) {
-    const [day] = calendarCandidates(writtenDate, anchor);
+  for (const match of text.matchAll(weekdayWithDate)) {
+    const { weekday, plain, wrapped } = match.groups;
+    const [day] = calendarCandidates(plain ?? wrapped, anchor);
     if (day && new Date(day + 'T00:00:00Z').getUTCDay() !== weekdayNames.indexOf(weekday)) return true;
   }
   return false;

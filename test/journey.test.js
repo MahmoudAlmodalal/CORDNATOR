@@ -1917,7 +1917,7 @@ test('a named Gregorian date reply replaces an existing deadline only after a ne
 test('a conflicting weekday cannot trigger a reminder before the coordinator resolves it', async t => {
   const now = new Date('2026-12-29T08:00:00Z');
   const { db, cards, forward, press, update, chat } = fixture(t, now);
-  await forward(1, 'أرسل تقرير الحضور الثلاثاء ١ كانون الثاني ٢٠٢٧ الساعة ١٧:٠٠', 42, now.getTime() / 1000);
+  await forward(1, 'أرسل تقرير الحضور الثلاثاء (١ كانون الثاني ٢٠٢٧) الساعة ١٧:٠٠', 42, now.getTime() / 1000);
   const saved = () => db.prepare('SELECT due_at,due_draft FROM tasks WHERE id=1').get();
   assert.equal(saved().due_at, null);
   assert.equal(JSON.parse(saved().due_draft).day, null);
