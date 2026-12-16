@@ -14,9 +14,17 @@ function parsePlanWeekDecision(raw) {
   } catch { return null; }
 }
 
-function readPlanWeekDecision(raw, binding) {
+function inspectPlanWeekDecision(raw, binding) {
+  if (raw === undefined) return { week: null };
   const saved = parsePlanWeekDecision(raw);
-  return saved && saved.binding === binding ? saved.week : null;
+  if (!saved) return { week: null, problem: 'unreadable' };
+  if (saved.week === null) return { week: null };
+  if (saved.binding !== binding) return { week: null, problem: 'stale' };
+  return { week: saved.week };
+}
+
+function readPlanWeekDecision(raw, binding) {
+  return inspectPlanWeekDecision(raw, binding).week;
 }
 
 function unreadablePlanWeekDecisionCount(db) {
@@ -28,4 +36,4 @@ function unreadablePlanWeekDecisionCount(db) {
   return count;
 }
 
-module.exports = { planWeekDecisionKey, readPlanWeekDecision, unreadablePlanWeekDecisionCount };
+module.exports = { planWeekDecisionKey, inspectPlanWeekDecision, readPlanWeekDecision, unreadablePlanWeekDecisionCount };

@@ -63,9 +63,15 @@ function describeIssue(issue) {
     case 'record_link': return Number.isSafeInteger(issue.taskId) && issue.taskId > 0
       ? `رابط رسالة التكليف #${issue.taskId} غير صالح؛ راجع الطلب الأصلي قبل إعادة المزامنة`
       : 'رابط طلب محفوظ غير صالح؛ راجع سجل التكليفات قبل إعادة المزامنة';
-    case 'plan_week_conflict': return Number.isSafeInteger(issue.taskId) && issue.taskId > 0
-      ? `تعارض في أسبوع خطة التكليف #${issue.taskId}؛ لم يُحدَّث الملف. راجع البطاقة عبر /task ${issue.taskId}`
-      : 'تعارض في أسابيع خطة المهام؛ لم يُحدَّث الملف';
+    case 'plan_week_conflict': {
+      if (!Number.isSafeInteger(issue.taskId) || issue.taskId <= 0) return 'تعارض في أسابيع خطة المهام؛ لم يُحدَّث الملف';
+      const task = `#${issue.taskId}`;
+      const problem = issue.decisionProblem === 'unreadable' ? 'غير قابل للقراءة'
+        : issue.decisionProblem === 'stale' ? 'لا يطابق الربط الحالي' : '';
+      return problem
+        ? `اختيار الأسبوع المحفوظ للتكليف ${task} ${problem}؛ لم يُحدَّث الملف. راجع البطاقة عبر /task ${issue.taskId} ثم اختر الأسبوع عبر /planweek`
+        : `تعارض في أسبوع خطة التكليف ${task}؛ لم يُحدَّث الملف. راجع البطاقة عبر /task ${issue.taskId}`;
+    }
     case 'record_date': return Number.isSafeInteger(issue.taskId) && issue.taskId > 0
       ? `تاريخ غير صالح للتكليف #${issue.taskId}؛ راجع البطاقة عبر /task ${issue.taskId}`
       : 'تاريخ غير صالح في ملاحظة تقييم؛ راجع أرشيف المدرب';

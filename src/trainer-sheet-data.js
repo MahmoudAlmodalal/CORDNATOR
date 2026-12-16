@@ -5,7 +5,7 @@ const { createHash } = require('node:crypto');
 const { sqlInstant, sqlDeadline } = require('./sql-timestamps');
 const { confirmedLink } = require('./replies');
 const { validCalendarMonth, calendarMidnight } = require('./dates');
-const { planWeekDecisionKey, readPlanWeekDecision } = require('./plan-week-receipt');
+const { planWeekDecisionKey, inspectPlanWeekDecision } = require('./plan-week-receipt');
 
 function messageInstant(alias = '') {
   const prefix = alias ? `${alias}.` : '';
@@ -151,9 +151,9 @@ class RecordLinkError extends Error {
 }
 
 class PlanWeekConflictError extends Error {
-  constructor(taskId) {
+  constructor(taskId, decisionProblem) {
     super(`Conflicting plan weeks for task #${taskId}`);
-    this.issue = { code: 'plan_week_conflict', taskId };
+    this.issue = { code: 'plan_week_conflict', taskId, ...(decisionProblem ? { decisionProblem } : {}) };
   }
 }
 
@@ -257,18 +257,20 @@ function sheetRecordsByMonth(db, trainerId, months, now, targetsByMonth = new Ma
     const destination = period(date, 0);
     const records = byMonth.get(destination.month);
     if (!records) continue;
-    let requestedWeek = planWeek(task.original_text);
+    let requestedWeek = planWeek(task.original_text), decisionProblem;
     if (requestedWeek === null) {
       const target = targetsByMonth.get(destination.month);
       if (target) {
         readDecision ??= db.prepare('SELECT value FROM settings WHERE key=?');
-        requestedWeek = readPlanWeekDecision(readDecision.get(planWeekDecisionKey(task.id))?.value, planWeekBinding(task, target));
+        const decision = inspectPlanWeekDecision(readDecision.get(planWeekDecisionKey(task.id))?.value, planWeekBinding(task, target));
+        requestedWeek = decision.week;
+        decisionProblem = decision.problem;
       }
     }
     if (requestedWeek === null) {
       // Holding this workbook preserves any prior plan row; omitting the
       // task would instead make the writer clear its previous cells.
-      records.error ??= new PlanWeekConflictError(task.id);
+      records.error ??= new PlanWeekConflictError(task.id, decisionProblem);
       continue;
     }
     const week = requestedWeek || destination.week;

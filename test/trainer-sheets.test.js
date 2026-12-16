@@ -1037,12 +1037,28 @@ test('a coordinator can confirm or clear a plan week for the same task, month an
       async read(id) { reads.push(id); return structuredClone(book); },
       async write(id, changes) { writes.push(id); applyCellChanges(book, changes); },
     }, fixed, clock);
+    let reportId = 700;
+    const report = async mapping => {
+      let value;
+      await sendSyncReport(db, [mapping], { message_id: reportId++, chat: { id: 7 } }, { month: '2026-01' },
+        async text => { value = text; }, clock);
+      assert.doesNotMatch(value, /synthetic-jan-workbook|synthetic-other-workbook|طلب خاص|عنوان خاص|[a-f0-9]{64}/u);
+      return value;
+    };
     await assert.rejects(sync([changed]), /Conflicting plan weeks/u);
+    assert.match(await report(changed), /اختيار الأسبوع المحفوظ للتكليف #1 لا يطابق الربط الحالي[^\n]+\/planweek/u);
     assert.deepEqual(reads, []);
     const overwrite = db.prepare("UPDATE settings SET value=? WHERE key='sheets_plan_week:v1:1'");
     overwrite.run(JSON.stringify({ binding: row.binding, week: row.week }));
     await assert.rejects(sync([trainer]), /Conflicting plan weeks/u, 'a damaged matching choice must not unlock a workbook');
+    assert.match(await report(trainer), /اختيار الأسبوع المحفوظ للتكليف #1 غير قابل للقراءة[^\n]+\/planweek/u);
+    overwrite.run(JSON.stringify({ ...row, week: null }));
+    await assert.rejects(sync([trainer]), /Conflicting plan weeks/u);
+    const cleared = await report(trainer);
+    assert.match(cleared, /تعارض في أسبوع خطة التكليف #1/u);
+    assert.doesNotMatch(cleared, /غير قابل للقراءة|لا يطابق الربط الحالي/u);
     assert.deepEqual(reads, []);
+    assert.deepEqual(writes, []);
     overwrite.run(JSON.stringify(row));
     await sync([trainer]);
     assert.deepEqual(writes, ['synthetic-jan-workbook']);
