@@ -2,7 +2,7 @@
 const { trainerChoices, trainerIdentity, formerTrainerReplySelection } = require('./trainers');
 const { candidates, requestAfterReply, confirmedLink, replyOutcome, reportsDeliveryAccessFailure } = require('./replies');
 const { duePrompt, formatDeadline, formatSavedDeadline, readDueDraft } = require('./dates');
-const { inspectKpi, inspectKpiGroup, hasNumberedKpiHeading, groupedKpiAcknowledged } = require('./trainer-sheet-data');
+const { inspectKpi, inspectKpiGroup, hasNumberedKpiHeading, groupedKpiAcknowledged, implicitKpiPeriod } = require('./trainer-sheet-data');
 const { sqlCalendarInstant, sqlDeadline, instantMillis } = require('./sql-timestamps');
 const { readCorrectionDraft, correctionTrainerUnavailable } = require('./corrections');
 
@@ -135,6 +135,14 @@ function renderCard(db, m, view = {}) {
     lines.push('لم تُسجّل الدرجة: اكتب نسبة بين ٠٪ و١٠٠٪، ثم حوّل الرسالة المصحّحة.');
   } else if (kpi?.entry?.month) {
     lines.push(`فترة التقييم المحدّدة: ${kpi.entry.month} · الأسبوع ${kpi.entry.week}`);
+  } else if (kpi?.entry) {
+    const suggested = implicitKpiPeriod(db, m.id, kpi.entry.week);
+    if (suggested) {
+      const source = suggested.viaReceipt ? 'وقت التحويل' : 'تاريخ الرسالة';
+      lines.push(`فترة التقييم بحسب ${source}: ${suggested.month} · الأسبوع ${suggested.week} (بتوقيت القدس)`);
+    } else {
+      lines.push('تعذّر تحديد فترة التقييم من التاريخ المحفوظ. حوّل التقييم من جديد مع أسبوع وشهر واضحين.');
+    }
   }
   if (view.notice) lines.push(view.notice);
 

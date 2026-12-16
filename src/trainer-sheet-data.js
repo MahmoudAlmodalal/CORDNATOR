@@ -368,6 +368,16 @@ function period(seconds, week) {
   return { month: day.slice(0, 7), week: week || Math.min(4, Math.ceil(Number(day.slice(-2)) / 7)) };
 }
 
+function implicitKpiPeriod(db, messageId, week) {
+  // Use the same validated source/receipt fallback and Jerusalem calendar
+  // as the workbook writer, not the time at which the card is opened.
+  const row = db.prepare(`SELECT ${messageInstant()} AS sent_instant,
+    ${sqlInstant('original_at', { validateDay: true })} AS original_instant
+    FROM messages WHERE id=?`).get(messageId);
+  return row?.sent_instant == null ? null
+    : { ...period(row.sent_instant, week), viaReceipt: row.original_instant == null };
+}
+
 function* unlinkedKpiGroups(db, trainers, targets, month) {
   const linkedMonths = new Map();
   for (const { trainer, month } of targets) {
@@ -599,5 +609,5 @@ function sheetRecordsByMonth(db, trainerId, months, now, targetsByMonth = new Ma
   return byMonth;
 }
 
-module.exports = { RecordDateError, RecordLinkError, PlanWeekConflictError, kpiEntry, inspectKpi, explicitKpiMonth, inspectKpiGroup, hasMultipleKpiScores, hasNumberedKpiHeading, groupedKpiCandidate, groupedKpiIds, groupedKpiAcknowledged, setGroupedKpiAcknowledged, invalidateGroupedKpiAcknowledgement, invalidGroupedKpiAcknowledgementCount, kpiLabels, kpiRow, sheetRecordsByMonth,
+module.exports = { RecordDateError, RecordLinkError, PlanWeekConflictError, kpiEntry, inspectKpi, explicitKpiMonth, inspectKpiGroup, hasMultipleKpiScores, hasNumberedKpiHeading, groupedKpiCandidate, groupedKpiIds, groupedKpiAcknowledged, setGroupedKpiAcknowledged, invalidateGroupedKpiAcknowledgement, invalidGroupedKpiAcknowledgementCount, kpiLabels, kpiRow, implicitKpiPeriod, sheetRecordsByMonth,
   sheetText, sheetWeek, unlinkedPlanMonths, unlinkedKpiGroups, planWeekConflictContext, kpiHoldContext };

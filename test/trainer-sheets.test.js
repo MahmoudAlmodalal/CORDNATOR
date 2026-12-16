@@ -5010,3 +5010,41 @@ test('the card asks to remove a lone list number without syncing or changing the
   assert.deepEqual(weeks[3].data[0].rowData[7].values[3].userEnteredValue, { numberValue: 0.8 });
   assert.equal(saved().original_text, numbered);
 });
+
+test('implicit KPI card routing matches the validated archive date before any Sheets write', async t => {
+  const { renderCard } = require('../src/cards');
+  const db = openDb();
+  t.after(() => db.close());
+  const trainer = { id: 'a', name: 'مدرب تجريبي', telegram_id: 42,
+    google_sheets: { '2026-12': 'fixture-december', '2027-01': 'fixture-january' } };
+  loadTrainers(db, [trainer]);
+  const december = fakeWorkbook(trainer.name, 12, 2026);
+  const january = fakeWorkbook(trainer.name, 1, 2027);
+  const books = new Map([['fixture-december', december.workbook], ['fixture-january', january.workbook]]);
+  const now = new Date('2026-12-31T22:10:00Z'), received = now.getTime() / 1000;
+  const chat = { id: 7, type: 'private' }, from = { id: 7 };
+  const reads = [], writes = [], cards = [];
+  const api = { async card(_id, value) { cards.push(value); return 100 + cards.length; }, async answer() {} };
+  const forward = (message_id, text, authored) => handleUpdate(db, {
+    message: { message_id, date: received, text, chat, from,
+      forward_origin: { type: 'user', sender_user: { id: 42 }, date: authored } },
+  }, { chatId: 7, coordinatorId: 7 }, api, now);
+  await forward(1, 'تقييم جودة الشرح للأسبوع: ٢: ٨٠٪', Date.parse('2026-12-31T21:59:00Z') / 1000);
+  assert.match(cards.at(-1).text, /فترة التقييم بحسب تاريخ الرسالة: 2026-12 · الأسبوع 2 \(بتوقيت القدس\)/u);
+  await forward(2, 'تقييم جودة التلاخيص: ٩٠٪', 0.5); // The unusable source timestamp falls back to receipt.
+  assert.match(cards.at(-1).text, /فترة التقييم بحسب وقت التحويل: 2027-01 · الأسبوع 1 \(بتوقيت القدس\)/u);
+  assert.doesNotMatch(cards[0].text + cards[1].text, /تمت المزامنة|كُتبت الدرجة/u);
+  assert.deepEqual([reads, writes], [[], []]);
+  await syncTrainerSheets(db, sheetTargets([trainer]), {
+    async read(id) { reads.push(id); return structuredClone(books.get(id)); },
+    async write(id, requests) { writes.push(id); applyCellChanges(books.get(id), requests); },
+  }, now, () => now.getTime());
+  assert.deepEqual(writes.sort(), ['fixture-december', 'fixture-january']);
+  assert.deepEqual(december.weeks[1].data[0].rowData[7].values[3].userEnteredValue, { numberValue: 0.8 });
+  assert.deepEqual(january.weeks[0].data[0].rowData[8].values[3].userEnteredValue, { numberValue: 0.9 });
+  db.prepare("UPDATE messages SET original_at='now', received_at='2026-02-30T12:00:00Z' WHERE id=1").run();
+  const original = db.prepare('SELECT * FROM messages WHERE id=1').get();
+  const unclear = renderCard(db, original).text;
+  assert.match(unclear, /تعذّر تحديد فترة التقييم من التاريخ المحفوظ/u);
+  assert.doesNotMatch(unclear, /فترة التقييم بحسب|2026-02|2026-03|2027-01/u);
+});
