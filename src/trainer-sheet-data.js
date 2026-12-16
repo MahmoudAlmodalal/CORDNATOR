@@ -166,6 +166,24 @@ const inspectKpi = text => readKpi(text);
 const kpiEntry = text => inspectKpi(text)?.entry ?? null;
 const explicitKpiMonth = text => readKpi(text, true)?.entry?.month;
 
+// Intake cannot send two independent ratings to one cell or treat one as prose.
+// Leave existing recorded notes and their sync behavior unchanged.
+function hasMultipleKpiScores(text) {
+  const lines = String(text ?? '').trim().split(/\r?\n/u);
+  if (lines.length < 2 || kpiEntry(lines[0])?.score == null) return false;
+  let fence = null;
+  for (const line of lines.slice(1)) {
+    const match = line.trim().match(/^(`{3,}|~{3,})(.*)$/u);
+    if (match) {
+      if (fence === null) fence = match[1];
+      else if (match[1][0] === fence[0] && match[1].length >= fence.length && !match[2]) fence = null;
+      continue;
+    }
+    if (fence === null && kpiEntry(line)?.score != null) return true;
+  }
+  return false;
+}
+
 function kpiHoldBinding(message, month) {
   return createHash('sha256').update(JSON.stringify([
     message.id, message.message_key, message.trainer_id, message.original_text,
@@ -433,5 +451,5 @@ function sheetRecordsByMonth(db, trainerId, months, now, targetsByMonth = new Ma
   return byMonth;
 }
 
-module.exports = { RecordDateError, RecordLinkError, PlanWeekConflictError, kpiEntry, inspectKpi, explicitKpiMonth, kpiLabels, kpiRow, sheetRecordsByMonth,
+module.exports = { RecordDateError, RecordLinkError, PlanWeekConflictError, kpiEntry, inspectKpi, explicitKpiMonth, hasMultipleKpiScores, kpiLabels, kpiRow, sheetRecordsByMonth,
   sheetText, sheetWeek, unlinkedPlanMonths, unlinkedKpiGroups, planWeekConflictContext, kpiHoldContext };

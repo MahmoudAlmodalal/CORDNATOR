@@ -1,7 +1,7 @@
 'use strict';
 const { archive, authorized, awaitingIntake, usableMessageId } = require('./archive');
 const { trainerChoices, identify, formerTrainerReplySelection, canSelectTrainer } = require('./trainers');
-const { classify, ensureTask } = require('./assignments');
+const { classify, ensureTask, noteReview } = require('./assignments');
 const { parseDue, clarifyDue, startDue, enterDueDate, enterDueTime, changeDueDay, readDueDraft } = require('./dates');
 const { renderCard } = require('./cards');
 const { confirmReply, prepareReply, replyOutcome, awaitingReview, excludedFromReview } = require('./replies');
@@ -65,9 +65,9 @@ function saveDueEdit(db, taskId, previousInstant, result) {
   if (result.dueAt && Date.parse(result.dueAt) !== instantMillis(previousInstant)) markDirty(db);
 }
 
-function resolve(db, m) {
+function resolve(db, m, alreadyRecordedNote = false) {
   if (m.type === 'reply') prepareReply(db, m);
-  if (m.type === 'note') db.prepare("UPDATE messages SET review=? WHERE id=?").run(m.trainer_id ? 'recorded' : 'pending', m.id);
+  if (m.type === 'note') db.prepare("UPDATE messages SET review=? WHERE id=?").run(noteReview(m.original_text, m.trainer_id, alreadyRecordedNote), m.id);
   if (m.type === 'request' && m.trainer_id) {
     ensureTask(db, m);
     const task = db.prepare(`SELECT t.due_at,t.due_draft,t.due_cleared,
@@ -88,7 +88,7 @@ function change(db, m, field, value) {
   const column = field === 'type' ? 'type' : 'trainer_id';
   if (m[column] === value) return;
   db.prepare(`UPDATE messages SET ${column}=? WHERE id=?`).run(value, m.id);
-  resolve(db, byId(db, m.id));
+  resolve(db, byId(db, m.id), m.type === 'note' && m.review === 'recorded');
   markDirty(db);
 }
 

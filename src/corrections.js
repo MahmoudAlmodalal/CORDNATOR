@@ -1,7 +1,7 @@
 'use strict';
 
 const { candidates, suggestTask, confirmReply, prepareReply, recompute } = require('./replies');
-const { ensureTask } = require('./assignments');
+const { ensureTask, noteReview } = require('./assignments');
 const { sqlCalendarInstant } = require('./sql-timestamps');
 
 function getMessage(db, id) {
@@ -93,7 +93,8 @@ function commitCorrection(db, messageId) {
   if (draft.type === 'reply' && draft.task_id != null) {
     return confirmReply(db, messageId, draft.task_id);
   }
-  const review = draft.type === 'note' && draft.trainer_id ? 'recorded' : 'pending';
+  const alreadyRecordedNote = message.type === 'note' && message.review === 'recorded';
+  const review = draft.type === 'note' ? noteReview(message.original_text, draft.trainer_id, alreadyRecordedNote) : 'pending';
   db.prepare('UPDATE messages SET task_id = NULL, outcome = NULL, review = ? WHERE id = ?')
     .run(review, messageId);
   if (message.type === 'reply' && message.task_id != null) recompute(db, message.task_id);

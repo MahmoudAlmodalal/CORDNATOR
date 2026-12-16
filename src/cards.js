@@ -2,7 +2,7 @@
 const { trainerChoices, trainerIdentity, formerTrainerReplySelection } = require('./trainers');
 const { candidates, requestAfterReply, confirmedLink, replyOutcome, reportsDeliveryAccessFailure } = require('./replies');
 const { duePrompt, formatDeadline, formatSavedDeadline, readDueDraft } = require('./dates');
-const { inspectKpi } = require('./trainer-sheet-data');
+const { inspectKpi, hasMultipleKpiScores } = require('./trainer-sheet-data');
 const { sqlCalendarInstant, sqlDeadline, instantMillis } = require('./sql-timestamps');
 const { readCorrectionDraft, correctionTrainerUnavailable } = require('./corrections');
 
@@ -111,7 +111,10 @@ function renderCard(db, m, view = {}) {
   }
   if (type === 'reply' && !task) lines.push('لا يوجد تكليف محدد للربط.');
   const kpi = type === 'unknown' || type === 'note' ? inspectKpi(m.original_text) : null;
-  if (kpi?.invalidKpiPeriod) {
+  const alreadyRecordedNote = m.type === 'note' && m.review === 'recorded';
+  if (kpi?.entry?.score != null && !alreadyRecordedNote && hasMultipleKpiScores(m.original_text)) {
+    lines.push('حُفظ النص في الأرشيف، ولم تُسجّل أي درجة للمزامنة. حوّل كل تقييم في رسالة منفصلة.');
+  } else if (kpi?.invalidKpiPeriod) {
     lines.push('لم تُحدّد فترة التقييم: اكتب أسبوعًا واحدًا وشهرًا واحدًا، مثل «للأسبوع ٤ شهر ٢٠٢٦-١٢»، ثم حوّل الرسالة المصحّحة.');
   } else if (kpi?.invalidKpiScore) {
     lines.push('لم تُسجّل الدرجة: اكتب نسبة بين ٠٪ و١٠٠٪، ثم حوّل الرسالة المصحّحة.');

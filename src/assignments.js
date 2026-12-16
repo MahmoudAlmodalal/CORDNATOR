@@ -1,5 +1,5 @@
 'use strict';
-const { kpiEntry } = require('./trainer-sheet-data');
+const { kpiEntry, hasMultipleKpiScores } = require('./trainer-sheet-data');
 const { analysisText, politeRequest, startsWithQuestion, startsWithConditionalCompletion,
   startsWithUncertainCompletion, startsWithPlannedDelivery, startsWithInProgressDelivery,
   startsWithDeliveryReply, startsWithNegatedDelivery, isAttachmentAccessFollowup, deliveryAfterAccessUpdate } = require('./arabic-message');
@@ -36,4 +36,8 @@ function ensureTask(db, message) {
   return db.prepare('SELECT * FROM tasks WHERE id = ?').get(message.id);
 }
 
-module.exports = { classify, ensureTask };
+function noteReview(text, trainerId, alreadyRecorded = false) {
+  return trainerId && (alreadyRecorded || !hasMultipleKpiScores(text)) ? 'recorded' : 'pending';
+}
+
+module.exports = { classify, ensureTask, noteReview };

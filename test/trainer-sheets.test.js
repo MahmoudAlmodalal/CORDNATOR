@@ -4714,3 +4714,62 @@ test('/sync lists only scoped active KPI holds and caps undo previews', async t 
   assert.match(detached, /استثناءات تقييم فعّالة: 1[^\n]*\n[^\n]+الملف غير مرتبط[^\n]+\/kpihold 79 clear/u);
   assert.deepEqual(saved(), before);
 });
+
+test('new grouped evaluations stay archived and cannot partially sync as one KPI', async t => {
+  const db = openDb();
+  t.after(() => db.close());
+  const trainer = { id: 'a', name: 'مدرب تجريبي', telegram_id: 42,
+    google_sheets: { '2026-12': 'fixture-december', '2027-01': 'fixture-january' } };
+  loadTrainers(db, [trainer]);
+  const now = new Date('2026-12-31T22:10:00Z');
+  const date = now.getTime() / 1000;
+  const chat = { id: 7, type: 'private' }, from = { id: 7 };
+  const december = fakeWorkbook(trainer.name, 12, 2026);
+  const january = fakeWorkbook(trainer.name, 1, 2027);
+  const books = new Map([['fixture-december', december.workbook], ['fixture-january', january.workbook]]);
+  const reads = [], writes = [], cards = new Map();
+  const bot = { async card(id, value) {
+    const cardId = id ?? 100 + cards.size;
+    cards.set(cardId, value);
+    return cardId;
+  }, async answer() {} };
+  const deliver = update => handleUpdate(db, update, { chatId: 7, coordinatorId: 7 }, bot, now);
+  const forward = (message_id, text, origin = { type: 'user', sender_user: { id: 42 }, date }) =>
+    deliver({ message: { message_id, chat, from, date, text, forward_origin: origin } });
+  const scoreA = 'تقييم جودة الشرح للأسبوع ٤ شهر ٢٠٢٦-١٢: ٨٠٪';
+  const scoreB = 'تقييم جودة التلاخيص للأسبوع ١ شهر ٢٠٢٧-٠١: ٩٠٪';
+  const combined = scoreA + '\n' + scoreB;
+  assert.equal(kpiEntry(combined).notes, scoreB, 'legacy record parsing is unchanged');
+  const conflicting = scoreA + '\n' + scoreA.replace('٨٠٪', '٩٠٪');
+  const saved = id => db.prepare('SELECT original_text,type,review,trainer_id FROM messages WHERE id=?').get(id);
+  const sync = () => syncTrainerSheets(db, sheetTargets([trainer]), {
+    async read(id) { reads.push(id); return structuredClone(books.get(id)); },
+    async write(id, requests) { writes.push(id); applyCellChanges(books.get(id), requests); },
+  }, now, () => now.getTime());
+  const warning = /حوّل كل تقييم في رسالة منفصلة/u;
+  await forward(1, combined);
+  await forward(2, conflicting, { type: 'hidden_user', sender_user_name: trainer.name, date });
+  assert.deepEqual({ ...saved(1) }, { original_text: combined, type: 'note', review: 'pending', trainer_id: 'a' });
+  assert.match(cards.get(100).text, warning);
+  assert.doesNotMatch(cards.get(100).text, /فترة التقييم المحدّدة/u);
+  assert.match(cards.get(101).text, warning);
+  const select = cards.get(101).reply_markup.inline_keyboard.flat().find(button => button.text.includes('(a)'));
+  await deliver({ callback_query: { id: 'trainer-choice', from, data: select.callback_data, message: { chat, message_id: 101 } } });
+  assert.deepEqual({ ...saved(2) }, { original_text: conflicting, type: 'note', review: 'pending', trainer_id: 'a' });
+  assert.match(cards.get(101).text, warning);
+  await sync();
+  assert.deepEqual([reads, writes], [[], []]);
+
+  const note = 'ملاحظة عادية\n> ' + scoreB + '\n```text\n' + scoreB + '\n```';
+  await forward(3, scoreA + '\n' + note);
+  await forward(4, scoreB);
+  assert.equal(saved(3).review, 'recorded');
+  assert.equal(saved(4).review, 'recorded');
+  await sync();
+  assert.deepEqual(writes.sort(), ['fixture-december', 'fixture-january']);
+  const a = december.weeks[3].data[0].rowData[7].values;
+  const b = january.weeks[0].data[0].rowData[8].values;
+  assert.deepEqual(a[3].userEnteredValue, { numberValue: 0.8 });
+  assert.deepEqual(b[3].userEnteredValue, { numberValue: 0.9 });
+  assert.deepEqual(a[5], december.manual, 'preserve the manually entered note');
+});
