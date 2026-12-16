@@ -803,10 +803,14 @@ for (const bodyDelay of [90, undefined, 'invalid']) test(`Worker defers Excel re
     idFromName: name => name,
     get: () => ({ fetch: (url, options) => tracker.fetch(new Request(url, options)) }),
   } };
-  const downloads = [];
+  const downloads = [], reports = [];
   fixtureFetch = async (address, options) => {
     const url = new URL(address);
     assert.equal(url.hostname, 'api.telegram.org');
+    if (url.pathname.endsWith('/sendMessage')) {
+      reports.push(JSON.parse(options.body).text);
+      return Response.json({ ok: true, result: { message_id: 300 + reports.length, chat: { id: 1 } } });
+    }
     assert.ok(url.pathname.endsWith('/sendDocument'));
     const file = options.body.get('document');
     downloads.push(file.name);
@@ -836,9 +840,15 @@ for (const bodyDelay of [90, undefined, 'invalid']) test(`Worker defers Excel re
   assert.equal(other.status, 503);
   assert.equal(other.headers.get('Retry-After'), '1');
   assert.equal(state(15), undefined);
+  await send(16, '/sync');
+  assert.match(reports.at(-1), /\(#14\): تأكّد إرسال الأرشيف فقط[^\n]+طلبات Excel مؤجّلة حتى نحو 2026-12-13 14:02/u);
+  assert.match(reports.at(-1), /إذا أعاد Telegram تسليم الطلب نفسه[^\n]+ما دام الأرشيف لم يتغيّر/u);
+  assert.equal(state(14), checkpoint);
   assert.equal(downloads.length, 4, 'no upload occurs during the delay');
 
   wall += 1000;
+  await send(17, '/sync');
+  assert.doesNotMatch(reports.at(-1), /طلبات Excel مؤجّلة/u);
   assert.deepEqual(await (await send(14)).json(), { ok: true, exported: true });
   assert.equal((await send(14)).status, 200);
   assert.equal(state(14), '1');

@@ -204,7 +204,7 @@ function telegramStatusText(db, asOf) {
   return lines.join('\n');
 }
 
-function telegramExcelText(db, chatId) {
+function telegramExcelText(db, chatId, asOf) {
   if (!Number.isSafeInteger(chatId) || chatId <= 0) return '';
   const prefix = `telegram_export:${chatId}:`;
   // Request IDs order the commands, not the order in which retries arrive.
@@ -228,9 +228,12 @@ function telegramExcelText(db, chatId) {
   }
   const receipt = readTelegramArchiveReceipt(latest.value);
   if (receipt) {
-    return label + (receipt.trackingRejected
-      ? 'تأكّد إرسال الأرشيف؛ رفض Telegram إرسال ملف المتابعة.'
-      : 'تأكّد إرسال الأرشيف فقط؛ لم يتأكّد إرسال ملف المتابعة.');
+    if (receipt.trackingRejected) return label + 'تأكّد إرسال الأرشيف؛ رفض Telegram إرسال ملف المتابعة.';
+    const retryAt = telegramRetryAt(db, asOf);
+    const delay = retryAt == null ? ''
+      : ` طلبات Excel مؤجّلة حتى نحو ${formatDeadline(Math.ceil(retryAt / 60_000) * 60_000)} بتوقيت القدس.`
+        + ' إذا أعاد Telegram تسليم الطلب نفسه بعد المهلة، يُستأنف إرسال ملف المتابعة ما دام الأرشيف لم يتغيّر.';
+    return label + 'تأكّد إرسال الأرشيف فقط؛ لم يتأكّد إرسال ملف المتابعة.' + delay;
   }
   return label + 'تعذّر قراءة تأكيد الإرسال.';
 }
@@ -467,7 +470,7 @@ function groupedKpiStatusText(db, trainerId) {
 function buildReport(db, trainers, { month, alias, localId }, asOf, { runtime = 'n8n', oneDriveConfigured = true, chatId }) {
   if (month === null && runtime !== 'Cloudflare') return 'اكتب الشهر بصيغة السنة-الشهر مثل /sync 2026-01، أو اختر مدرّبًا مثل /sync #أحمد. استخدم /sync لعرض الكل.';
   const status = [oneDriveStatusText(db, asOf, oneDriveConfigured), telegramStatusText(db, asOf),
-    runtime === 'Cloudflare' ? telegramExcelText(db, chatId) : '',
+    runtime === 'Cloudflare' ? telegramExcelText(db, chatId, asOf) : '',
     coordinatorQueueText(db), !month && month !== null && !alias && !localId ? groupedKpiStatusText(db) : '',
     scheduleStatusText(db, asOf, runtime)]
     .filter(Boolean).join('\n\n');
