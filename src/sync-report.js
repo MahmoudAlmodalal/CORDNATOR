@@ -9,7 +9,7 @@ const { inconsistentCardCount } = require('./card-delivery-status');
 const { sendCommandReply } = require('./command-reply');
 const { telegramRetryAt, telegramRetryDelayUnreadable } = require('./telegram-delivery');
 const { dueReminderCount, unreadableReminderReceiptCount, unconfirmedReminderCount } = require('./reminders');
-const { summaryDeliveryStatus, deadlineDecisionStatus, pendingCardCounts, unconfirmedCardCommand, groupedKpiCommand,
+const { summaryDeliveryStatus, deadlineDecisionStatus, pendingCardCounts, blockedCardCommand, blockedCardHeading, unconfirmedCardCommand, groupedKpiCommand,
   reminderReceiptCommand, unconfirmedReminderCommand, invalidDeadlineCount, invalidDeadlineCommand, damagedDraftCommand, brokenRequestLinksCommand } = require('./summary');
 const { lastScheduledCheck, scheduledExecutionStart, scheduledResult } = require('./schedule-status');
 const { readDirectory } = require('./db');
@@ -168,7 +168,7 @@ function telegramStatusText(db, asOf) {
   const lines = ['Telegram (بتوقيت القدس)', `بطاقات بانتظار الإرسال: ${retryableCards} · ${reminderLabel}: ${reminders}`];
   if (retryableCards) lines.push('لعرض البطاقات بانتظار الإرسال أو التحديث: /pending بطاقات');
   if (blockedCards) lines.push(
-    `بطاقات موقوفة بسبب رابط طلب غير صالح: ${blockedCards}. راجع /pending بطاقات.`);
+    `${blockedCardHeading}: ${blockedCards}. راجع ${blockedCardCommand}.`);
   if (unconfirmedCards) lines.push(
     `بطاقات جديدة بلا تأكيد وصول: ${unconfirmedCards}. لعرضها: ${unconfirmedCardCommand}`);
   if (inconsistentCards) lines.push(

@@ -972,7 +972,7 @@ async function check(bundle, tooling) {
       await webhook({ message_id, text: '/sync' });
       const report = sends.at(-1).text;
       assert.match(report, new RegExp(`بطاقات بانتظار الإرسال: ${retryable} ·`, 'u'));
-      assert.match(report, /بطاقات موقوفة بسبب رابط طلب غير صالح: 1[^\n]*\/pending بطاقات/u);
+      assert.match(report, /بطاقات موقوفة بسبب رابط طلب غير صالح: 1[^\n]*\/pending بطاقات موقوفة/u);
       assert.ok(!report.includes(brokenText));
     };
     await probeSync(1403, 1);
@@ -980,6 +980,9 @@ async function check(bundle, tooling) {
     assert.match(sends.at(-1).text, /رسالة #1401[^\n]+رابط الطلب غير صالح/u);
     assert.match(sends.at(-1).text, /رسالة #1402[^\n]+\/task 1402/u);
     assert.doesNotMatch(sends.at(-1).text, /\/(?:task|card) 1401/u);
+    await webhook({ message_id: 1407, text: '/pending بطاقات موقوفة' });
+    assert.match(sends.at(-1).text, /رسالة #1401[^\n]+رابط الطلب غير صالح/u);
+    assert.doesNotMatch(sends.at(-1).text, /رسالة #1402/u);
     await webhook({ message_id: 1405, text: '/card ١٤٠١' });
     assert.match(sends.at(-1).text, /رابط الطلب المحفوظ للتكليف غير صالح/u);
     assert.equal(edits.length, beforeCardEdits);

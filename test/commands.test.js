@@ -632,7 +632,7 @@ test('/sync separates blocked request-card links from the delivery queue without
   assert.deepEqual(reports, []);
   await request('/sync', api, 52);
   assert.match(reports[0], /بطاقات بانتظار الإرسال: 1 ·/u);
-  assert.match(reports[0], /بطاقات موقوفة بسبب رابط طلب غير صالح: 2[^\n]+\/pending بطاقات/u);
+  assert.match(reports[0], /بطاقات موقوفة بسبب رابط طلب غير صالح: 2[^\n]+\/pending بطاقات موقوفة/u);
   assert.match(reports[0], /بطاقات جديدة بلا تأكيد وصول: 1/u);
   assert.doesNotMatch(reports[0], /عنوان لا يظهر|طلب خاص|ملاحظة خاصة/u);
   assert.deepEqual(read(), before);
@@ -643,6 +643,42 @@ test('/sync separates blocked request-card links from the delivery queue without
   assert.match(reports.at(-1), /بطاقات بانتظار الإرسال: 0 ·/u);
   assert.match(reports.at(-1), /بطاقات موقوفة بسبب رابط طلب غير صالح: 2/u);
   assert.doesNotMatch(reports.at(-1), /لعرض البطاقات بانتظار الإرسال أو التحديث/u);
+});
+
+test('blocked-card review skips healthy cards, pages only blocked IDs, and never sends them', async t => {
+  const { request, filename } = fixture(t, db => db.exec(`
+    WITH RECURSIVE ids(id) AS (VALUES (1) UNION ALL SELECT id+1 FROM ids WHERE id<46)
+    INSERT INTO messages(id,message_key,original_text,received_at,type,review,pending_view,card_creation_unconfirmed)
+      SELECT id,'fixture:'||id,'نص خاص','2026-01-15T10:00:00Z',
+        CASE WHEN id<=24 THEN 'note' ELSE 'request' END, 'recorded',
+        CASE WHEN id=46 THEN NULL ELSE '{}' END, CASE WHEN id=25 THEN 1 ELSE 0 END FROM ids;`));
+  const sent = [];
+  const api = { async send(text) { sent.push(text); },
+    async card() { assert.fail('the report cannot resend cards'); },
+    async upload() { assert.fail('the report cannot export'); } };
+  const ids = text => Array.from(text.matchAll(/• رسالة #(\d+)/gu), match => Number(match[1]));
+  await request('/pending بطاقات موقوفة', api, 51, 99);
+  await request('/pending بطاقات موقوفة', api, 52, 7, 'group');
+  assert.deepEqual(sent, []);
+  await request('/pending بطاقات موقوفة', api, 53);
+  assert.match(sent[0], /بطاقات موقوفة بسبب رابط طلب غير صالح: 21/u);
+  assert.match(sent[0], /\/pending بطاقات موقوفة بعد 44/u);
+  assert.match(sent[0], /لم يتأكّد وصول البطاقة/u);
+  assert.deepEqual(ids(sent[0]), Array.from({ length: 20 }, (_, i) => 25 + i));
+  assert.doesNotMatch(sent[0], /نص خاص|\/(?:card|task) \d/u);
+  await request('/pending بطاقات موقوفة بعد ٤٤', api, 54);
+  assert.deepEqual(ids(sent.at(-1)), [45]);
+  await request('/pending بطاقات موقوفة بعد ٠', api, 55);
+  assert.match(sent.at(-1), /رقم المتابعة غير صالح[^\n]+\/pending بطاقات موقوفة/u);
+  await request('/pending بطاقات بلا تأكيد', api, 56);
+  assert.deepEqual(ids(sent.at(-1)), [25]);
+  await request('/pending بطاقات', api, 57);
+  assert.deepEqual(ids(sent.at(-1)), Array.from({ length: 20 }, (_, i) => i + 1));
+  const db = openDb(filename);
+  try {
+    assert.equal(db.prepare('SELECT count(*) AS n FROM messages WHERE pending_view IS NOT NULL').get().n, 45);
+    assert.equal(db.prepare('SELECT card_creation_unconfirmed AS held FROM messages WHERE id=25').get().held, 1);
+  } finally { db.close(); }
 });
 
 test('manual card recovery respects Telegram’s retry window and leaves the card pending', async t => {

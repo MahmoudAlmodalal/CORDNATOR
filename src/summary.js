@@ -278,8 +278,12 @@ function parsePendingRequest(message) {
   if (argument == null) return null;
   const intake = filterLabel(argument).match(/^(?:فرز|intake)(?: (?:بعد|after) (.+))?$/u);
   if (intake) return { filter: 'intake', after: readCursorNumber(intake[1]) };
-  const cards = filterLabel(argument).match(/^(?:بطاقات|cards)(?: (بلا تاكيد|unconfirmed))?(?: (?:بعد|after) (.+))?$/u);
-  if (cards) return { filter: cards[1] ? 'unconfirmed_card_queue' : 'card_queue', after: readCursorNumber(cards[2]) };
+  const cards = filterLabel(argument).match(/^(?:بطاقات|cards)(?: (بلا تاكيد|unconfirmed|موقوفة|blocked))?(?: (?:بعد|after) (.+))?$/u);
+  if (cards) {
+    const blocked = ['موقوفة', 'blocked'].includes(cards[1]);
+    return { filter: blocked ? 'blocked_card_queue' : cards[1] ? 'unconfirmed_card_queue' : 'card_queue',
+      after: readCursorNumber(cards[2]) };
+  }
   const scope = parseTrainerScope(argument);
   if (scope) return { filter: 'all', ...scope };
   // Put the filter before the selector so a trainer's multiword name is unambiguous.
@@ -473,6 +477,8 @@ function unresolvedMessageReport(db, after, correction, trainer) {
   return lines.join('\n');
 }
 
+const blockedCardCommand = '/pending بطاقات موقوفة';
+const blockedCardHeading = 'بطاقات موقوفة بسبب رابط طلب غير صالح';
 const unconfirmedCardCommand = '/pending بطاقات بلا تأكيد';
 const unconfirmedCardSql = 'card_id IS NULL AND card_creation_unconfirmed=1';
 
@@ -482,14 +488,19 @@ function pendingCardCounts(db, includeBlocked = false) {
     FROM messages m WHERE m.pending_view IS NOT NULL`).get();
 }
 
-function pendingCardReport(db, now, after, onlyUnconfirmed = false) {
-  const command = onlyUnconfirmed ? unconfirmedCardCommand : '/pending بطاقات';
+function pendingCardReport(db, now, after, filter) {
+  const onlyUnconfirmed = filter === 'unconfirmed_card_queue';
+  const onlyBlocked = filter === 'blocked_card_queue';
+  const command = onlyBlocked ? blockedCardCommand : onlyUnconfirmed ? unconfirmedCardCommand : '/pending بطاقات';
   if (after !== undefined && (!Number.isSafeInteger(after) || after <= 0)) {
     return `رقم المتابعة غير صالح. ابدأ من جديد بالأمر ${command}.`;
   }
-  const counts = pendingCardCounts(db);
-  const total = onlyUnconfirmed ? counts.unconfirmed : counts.total;
-  if (!total) return onlyUnconfirmed ? 'لا توجد بطاقات جديدة بلا تأكيد وصول.' : 'لا توجد بطاقات بانتظار الإرسال أو التحديث.';
+  const counts = pendingCardCounts(db, onlyBlocked);
+  const total = onlyBlocked ? counts.blocked : onlyUnconfirmed ? counts.unconfirmed : counts.total;
+  const heading = onlyBlocked ? blockedCardHeading
+    : onlyUnconfirmed ? 'بطاقات جديدة بلا تأكيد وصول' : 'بطاقات بانتظار الإرسال أو التحديث';
+  if (!total) return `لا توجد ${heading}.`;
+  const cardFilter = onlyBlocked ? brokenRequestCardLink() : onlyUnconfirmed ? unconfirmedCardSql : '1';
   const max = 20;
   const rows = db.prepare(`SELECT m.id, m.card_id, m.card_creation_unconfirmed, CASE
       WHEN ${brokenRequestCardLink()} THEN 'broken_request'
@@ -499,9 +510,8 @@ function pendingCardReport(db, now, after, onlyUnconfirmed = false) {
       WHEN ${awaitingIntake()} THEN 'intake'
       ELSE 'card'
     END AS lookup
-    FROM messages m WHERE m.pending_view IS NOT NULL ${onlyUnconfirmed ? 'AND ' + unconfirmedCardSql : ''}
+    FROM messages m WHERE m.pending_view IS NOT NULL AND (${cardFilter})
       AND m.id>? ORDER BY m.id LIMIT ?`).all(after ?? 0, max + 1);
-  const heading = onlyUnconfirmed ? 'بطاقات جديدة بلا تأكيد وصول' : 'بطاقات بانتظار الإرسال أو التحديث';
   const lines = [`${heading}: ${total}`];
   if (!rows.length) return `لا توجد بطاقات أخرى بعد هذا الرقم. للعودة إلى البداية، أرسل ${command}.\n${lines[0]}`;
   let uncertain = false;
@@ -513,8 +523,9 @@ function pendingCardReport(db, now, after, onlyUnconfirmed = false) {
     uncertain ||= mayHaveArrived;
   }
   if (uncertain) lines.push('قد تكون البطاقة وصلت؛ راجع المحادثة قبل إعادة المحاولة يدويًا.');
-  lines.push('هذه القائمة لا تعيد الإرسال؛ تحاول الجدولة تسليم البطاقات المعلّقة.');
-  const retryAt = telegramRetryAt(db, now.getTime());
+  lines.push(onlyBlocked ? 'للمراجعة فقط؛ لا تُرسل هذه البطاقات قبل تصحيح رابط الطلب.'
+    : 'هذه القائمة لا تعيد الإرسال؛ تحاول الجدولة تسليم البطاقات المعلّقة.');
+  const retryAt = onlyBlocked ? null : telegramRetryAt(db, now.getTime());
   if (retryAt) lines.push(`إعادة محاولة البطاقات مؤجّلة حتى نحو ${formatDeadline(Math.ceil(retryAt / 60_000) * 60_000)} بتوقيت القدس.`);
   if (rows.length > max) lines.push(`لبقية البطاقات: ${command} بعد ${rows[max - 1].id}`);
   return lines.join('\n');
@@ -623,8 +634,8 @@ function brokenRequestLinksReport(db, after, trainer) {
 
 function pendingPages(db, now, { filter, alias, localId, after, day, month, reviewKind }) {
   if (filter === 'intake') return [unresolvedMessageReport(db, after, false)];
-  if (filter === 'card_queue' || filter === 'unconfirmed_card_queue') {
-    return [pendingCardReport(db, now, after, filter === 'unconfirmed_card_queue')];
+  if (['card_queue', 'unconfirmed_card_queue', 'blocked_card_queue'].includes(filter)) {
+    return [pendingCardReport(db, now, after, filter)];
   }
   const correction = filter === 'correction';
   const reminderView = reminderReviewViews[filter];
@@ -769,5 +780,5 @@ async function sendOpenTasks(db, now, message, request, send, clock = () => now.
 }
 
 module.exports = { sendSummary, dailySummaryProgress, summaryDeliveryStatus, deadlineDecisionStatus,
-  parsePendingRequest, sendOpenTasks, groupedKpiCommand, pendingReportBackupWarnings, pendingCardCounts, unconfirmedCardCommand, reminderReceiptCommand, unconfirmedReminderCommand,
+  parsePendingRequest, sendOpenTasks, groupedKpiCommand, pendingReportBackupWarnings, pendingCardCounts, blockedCardCommand, blockedCardHeading, unconfirmedCardCommand, reminderReceiptCommand, unconfirmedReminderCommand,
   invalidDeadlineCount, invalidDeadlineCommand, damagedDraftCommand, brokenRequestLinksCommand };
