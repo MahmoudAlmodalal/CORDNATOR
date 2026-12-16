@@ -6,7 +6,7 @@ const { sqlInstant, sqlDeadline, instantMillis } = require('./sql-timestamps');
 const { reminderQueue, unreadableReminderReceiptCountSql, unreadableReminderReceiptPageSql,
   unconfirmedReminderCountSql, unconfirmedReminderPageSql } = require('./reminder-query');
 const { awaitingReview, excludedFromReview } = require('./replies');
-const { awaitingIntake } = require('./archive');
+const { awaitingIntake, brokenRequestCardLink } = require('./archive');
 const { groupedKpiIds, legacyFenceKpiIds } = require('./trainer-sheet-data');
 const { awaitingCorrection, readCorrectionDraft } = require('./corrections');
 const { telegramRetryAt } = require('./telegram-delivery');
@@ -491,6 +491,7 @@ function pendingCardReport(db, now, after, onlyUnconfirmed = false) {
   if (!total) return onlyUnconfirmed ? 'لا توجد بطاقات جديدة بلا تأكيد وصول.' : 'لا توجد بطاقات بانتظار الإرسال أو التحديث.';
   const max = 20;
   const rows = db.prepare(`SELECT m.id, m.card_id, m.card_creation_unconfirmed, CASE
+      WHEN ${brokenRequestCardLink()} THEN 'broken_request'
       WHEN ${awaitingCorrection()} THEN 'correction'
       WHEN m.type='request' AND m.task_id=m.id AND EXISTS (SELECT 1 FROM tasks WHERE id=m.id) THEN 'task'
       WHEN (${awaitingReview()}) OR (${excludedFromReview()}) THEN 'review'
@@ -506,7 +507,8 @@ function pendingCardReport(db, now, after, onlyUnconfirmed = false) {
   for (const { id, card_id, card_creation_unconfirmed, lookup } of rows.slice(0, max)) {
     const mayHaveArrived = card_id == null && card_creation_unconfirmed === 1;
     const state = card_id > 0 ? 'تحديث معلّق' : mayHaveArrived ? 'لم يتأكّد وصول البطاقة' : 'لم تُرسل بعد';
-    lines.push(`• رسالة #${id} · ${state} · /${lookup} ${id}`);
+    const recovery = lookup === 'broken_request' ? 'رابط الطلب غير صالح' : `/${lookup} ${id}`;
+    lines.push(`• رسالة #${id} · ${state} · ${recovery}`);
     uncertain ||= mayHaveArrived;
   }
   if (uncertain) lines.push('قد تكون البطاقة وصلت؛ راجع المحادثة قبل إعادة المحاولة يدويًا.');

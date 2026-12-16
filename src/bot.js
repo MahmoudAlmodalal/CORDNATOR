@@ -1,5 +1,5 @@
 'use strict';
-const { archive, authorized, awaitingIntake, usableMessageId } = require('./archive');
+const { archive, authorized, awaitingIntake, usableMessageId, brokenRequestCardLink } = require('./archive');
 const { trainerChoices, identify, formerTrainerReplySelection, canSelectTrainer } = require('./trainers');
 const { classify, ensureTask, noteReview } = require('./assignments');
 const { kpiEntry, groupedKpiCandidate, hasMultipleKpiScores, setGroupedKpiAcknowledged, invalidateGroupedKpiAcknowledgement } = require('./trainer-sheet-data');
@@ -19,6 +19,9 @@ const staleDeadlineReceipt = 'stale-deadline';
 const staleDeadlineNotice = 'ردّك انبعت قبل فتح تعديل الموعد الحالي. ما انحفظ الموعد؛ ابعته من جديد على البطاقة.';
 const useLatestCard = 'ما انحفظ اختيارك. افتح أحدث بطاقة وحاول من جديد.';
 const directoryHeldTap = 'ما انحفظ اختيارك بسبب دليل المدرّبين. راجع /sync واضغط من جديد بعد ما ينصلح.';
+const brokenRequestCardNotice = 'تعذّر فتح البطاقة: رابط الطلب المحفوظ للتكليف غير صالح. راجع الأرشيف.';
+const requestCardLinkIsBroken = (db, id) => db.prepare(`SELECT 1 FROM messages m
+  WHERE m.id=? AND (${brokenRequestCardLink()})`).get(id) != null;
 const directoryHeldDeadline = 'ما انحفظ الموعد بسبب دليل المدرّبين. راجع /sync وابعت الموعد من جديد بعد ما ينصلح.';
 
 const byId = (db, id) => db.prepare(`SELECT *, ${sqlCalendarInstant('original_at')} AS original_instant
@@ -229,8 +232,9 @@ async function showCard(db, api, message, { kind, id }) {
       : `SELECT m.id, m.card_id
       FROM tasks t JOIN messages m ON m.id=t.id AND m.type='request' AND m.task_id=t.id AND m.trainer_id=t.trainer_id
       WHERE t.id=?`).get(id);
-    if (!row && isTask && db.prepare('SELECT 1 FROM tasks WHERE id=?').get(id)) {
-      return { notice: 'تعذّر فتح البطاقة: رابط الطلب المحفوظ للتكليف غير صالح. راجع الأرشيف.' };
+    if ((!row && isTask && db.prepare('SELECT 1 FROM tasks WHERE id=?').get(id)) ||
+        (row && !isTask && requestCardLinkIsBroken(db, row.id))) {
+      return { notice: brokenRequestCardNotice };
     }
     if (!row || (grouped && !hasMultipleKpiScores(row.original_text)) || (evaluation && !kpiEntry(row.original_text))) return { notice: review ? 'لم أجد ردًّا بهذا الرقم بانتظار المراجعة.'
       : intake ? 'لم أجد رسالة بهذا الرقم بانتظار الفرز.'
@@ -346,7 +350,9 @@ function route(db, update, config, now) {
 
 async function deliverCard(db, api, id) {
   const m = byId(db, id);
-  if (m.pending_view == null) return;
+  // Leave a broken request visible in the queue but do not send it or
+  // mark it delivered. Other queued cards can still be delivered.
+  if (m?.pending_view == null || (m.type === 'request' && requestCardLinkIsBroken(db, id))) return;
   const view = readCardView(m.pending_view);
   const card = renderCard(db, m, view);
   // Creation and editing differ: a lost receipt can hide a second copy only

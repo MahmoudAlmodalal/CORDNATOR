@@ -49,4 +49,12 @@ const awaitingIntake = (prefix = 'm.') => `${prefix}review='pending' AND ${prefi
   AND ${prefix}draft IS NULL AND (${prefix}type='unknown'
     OR (${prefix}type IN ('request','note') AND ${prefix}trainer_id IS NULL))`;
 
-module.exports = { authorized, archive, usableMessageId, awaitingIntake };
+// A forwarded request can be queued before a trainer is chosen. Once
+// recorded or linked, it must point back to its own task and trainer.
+const brokenRequestCardLink = (alias = 'm') => `${alias}.type='request'
+  AND (${alias}.review='recorded' OR ${alias}.task_id IS NOT NULL
+    OR EXISTS (SELECT 1 FROM tasks t WHERE t.id=${alias}.id))
+  AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.id=${alias}.id AND t.id=${alias}.task_id
+    AND t.trainer_id=${alias}.trainer_id)`;
+
+module.exports = { authorized, archive, usableMessageId, awaitingIntake, brokenRequestCardLink };

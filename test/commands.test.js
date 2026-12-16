@@ -560,6 +560,56 @@ test('/card retries only the requested pending card, including a recorded note',
   assert.doesNotMatch(reports.at(-1), /رسالة #1|بطاقة أخرى تنتظر/u);
 });
 
+test('a broken request card stays pending without blocking valid card recovery or scheduled delivery', async t => {
+  const { request, options, filename } = fixture(t, db => db.exec(`
+    INSERT INTO trainers(id,name,active) VALUES ('a','أحمد',1),('b','باسل',1);
+    INSERT INTO tasks(id,trainer_id,title,due_at,last_reminder_for) VALUES
+      (1,'b','عنوان محمي','2026-01-15T11:00:00Z','2026-01-15T11:00:00Z'),
+      (2,'a','تكليف آخر',NULL,NULL),
+      (3,'a','تكليف بلا رابط',NULL,NULL);
+    INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,task_id,card_id,pending_view) VALUES
+      (1,'fixture:1','طلب غير مطابق','2026-01-15T10:00:00Z','a','request','recorded',1,101,'{}'),
+      (2,'fixture:2','رابط إلى تكليف آخر','2026-01-15T10:00:00Z','a','request','recorded',3,102,'{}'),
+      (3,'fixture:3','طلب بلا رابط','2026-01-15T10:00:00Z','a','request','recorded',NULL,NULL,'{}'),
+      (4,'fixture:4','طلب بانتظار الفرز','2026-01-15T10:00:00Z',NULL,'request','pending',NULL,NULL,'{}'),
+      (5,'fixture:5','رد مؤكد','2026-01-15T10:00:00Z','a','reply','confirmed',2,NULL,'{}'),
+      (6,'fixture:6','ملاحظة جاهزة','2026-01-15T10:00:00Z','a','note','recorded',NULL,NULL,'{}'),
+      (7,'fixture:7','طلب بتكليف مفقود','2026-01-15T10:00:00Z','a','request','recorded',7,NULL,'{}');`));
+  const notices = [], cards = [];
+  const api = { async send(text) { notices.push(text); }, async card(_, card) {
+    cards.push(card.text);
+    return 200 + cards.length;
+  }, async upload() { assert.fail('a card retry must not export'); } };
+  const snapshot = () => {
+    const db = openDb(filename);
+    try {
+      return {
+        tasks: db.prepare('SELECT * FROM tasks ORDER BY id').all(),
+        cards: db.prepare('SELECT * FROM messages WHERE id IN (1,2,3,7) ORDER BY id').all(),
+      };
+    } finally { db.close(); }
+  };
+  const before = snapshot();
+  await request('/pending بطاقات', api, 51);
+  for (const id of [1, 2, 3, 7]) {
+    assert.match(notices[0], new RegExp(`رسالة #${id} · .* · رابط الطلب غير صالح(?:\\n|$)`, 'u'));
+    assert.doesNotMatch(notices[0], new RegExp(`/(?:task|card) ${id}(?:\\n|$)`, 'u'));
+  }
+  assert.match(notices[0], /رسالة #4[^\n]+\/intake 4/u);
+  assert.doesNotMatch(notices[0], /عنوان محمي|طلب غير مطابق/u);
+  for (const id of [1, 2, 3, 7]) {
+    await request(`/card ${id}`, api, 60 + id);
+    assert.match(notices.at(-1), /رابط الطلب المحفوظ للتكليف غير صالح/u);
+  }
+  assert.deepEqual(cards, []);
+  await request('/card ٤', api, 71);
+  await request('/card ٥', api, 72);
+  await run({ ...options, trainers: [{ id: 'a', name: 'أحمد' }, { id: 'b', name: 'باسل' }],
+    api, clock: () => options.now.getTime() });
+  assert.deepEqual(cards.map(text => Number(text.match(/رسالة #(\d+)/u)[1])), [4, 5, 6]);
+  assert.deepEqual(snapshot(), before);
+});
+
 test('manual card recovery respects Telegram’s retry window and leaves the card pending', async t => {
   const { options, filename } = fixture(t, db => db.exec(`
     INSERT INTO trainers(id,name) VALUES ('a','أحمد');
