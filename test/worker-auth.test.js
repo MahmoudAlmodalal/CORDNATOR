@@ -749,6 +749,49 @@ test('Cloudflare sync shows a newer archive rejection without resending or hidin
   assert.equal(db.prepare("SELECT value FROM settings WHERE key='export_pending'").get().value, '9');
 });
 
+for (const archiveChanged of [false, true]) test(`Cloudflare reports a definite tracking rejection and retains archive confirmation (changed: ${archiveChanged})`, async t => {
+  const { db, call } = workerTracker(t);
+  const archive = 'أرشيف الرسائل.xlsx', tracking = 'متابعة التكليفات.xlsx';
+  db.exec("INSERT INTO settings(key,value) VALUES ('export_pending','9')");
+  const reports = [], downloads = [];
+  fixtureFetch = async (address, options) => {
+    const url = new URL(address);
+    assert.equal(url.hostname, 'api.telegram.org');
+    if (url.pathname.endsWith('/sendDocument')) {
+      const file = options.body.get('document');
+      const count = downloads.push(file.name);
+      if (count === 2) return Response.json({ ok: false, error_code: 403 }, { status: 403 });
+      if (!archiveChanged && count === 3) return Response.json({ ok: false, error_code: 503 }, { status: 503 });
+      return documentReceipt(file, 100 + count);
+    }
+    assert.ok(url.pathname.endsWith('/sendMessage'));
+    reports.push(JSON.parse(options.body).text);
+    return Response.json({ ok: true, result: { message_id: 200 + reports.length, chat: { id: 1 } } });
+  };
+  const command = (message_id, text = '/export') => call('/update', { message: {
+    message_id, text, from: { id: 1 }, chat: { id: 1, type: 'private' },
+  } });
+  await assert.rejects(command(8), /Telegram sendDocument: HTTP 403/u);
+  await command(9, '/sync');
+  assert.match(reports.at(-1), /آخر طلب Excel مسجّل في Telegram \(#8\): تأكّد إرسال الأرشيف؛ رفض Telegram إرسال ملف المتابعة/u);
+  assert.doesNotMatch(reports.at(-1), /[a-f0-9]{64}|HTTP 403|تأكّد إرسال الملفّين/u);
+  assert.deepEqual(downloads, [archive, tracking], '/sync only observes the outcome');
+  if (archiveChanged) db.exec(`INSERT INTO messages(message_key,original_text,received_at)
+    VALUES ('synthetic:1','تغيير تجريبي','2026-12-13T12:00:00Z')`);
+  else {
+    await assert.rejects(command(8), /Telegram sendDocument: HTTP 503/u);
+    await command(10, '/sync');
+    assert.match(reports.at(-1), /تأكّد إرسال الأرشيف فقط؛ لم يتأكّد إرسال ملف المتابعة/u);
+    assert.doesNotMatch(reports.at(-1), /رفض Telegram إرسال ملف المتابعة/u);
+  }
+  assert.deepEqual(await (await command(8)).json(), { ok: true, exported: true });
+  await command(11, '/sync');
+  assert.match(reports.at(-1), /\(#8\): تأكّد إرسال الملفّين/u);
+  assert.doesNotMatch(reports.at(-1), /رفض Telegram إرسال ملف المتابعة/u);
+  assert.deepEqual(downloads, [archive, tracking, ...(archiveChanged ? [archive] : [tracking]), tracking]);
+  assert.equal(db.prepare("SELECT value FROM settings WHERE key='export_pending'").get().value, '9');
+});
+
 for (const bodyDelay of [90, undefined, 'invalid']) test(`Worker defers Excel retries using a valid hint (body: ${bodyDelay})`, async t => {
   let wall = Date.parse('2026-12-13T12:00:00Z');
   t.mock.method(Date, 'now', () => wall);

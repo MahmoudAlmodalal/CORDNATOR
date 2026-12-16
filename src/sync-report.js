@@ -3,6 +3,7 @@
 const { formatDeadline, validCalendarMonth } = require('./dates');
 const { sheetTargets, sheetDiagnosticsReader, UnsupportedSubjectRoutingError, DuplicateSheetMappingError } = require('./trainer-sheets');
 const { exportStatus } = require('./exports');
+const { readTelegramArchiveReceipt } = require('./export-receipts');
 const { sendCommandReply } = require('./command-reply');
 const { telegramRetryAt, telegramRetryDelayUnreadable } = require('./telegram-delivery');
 const { dueReminderCount, unreadableReminderReceiptCount, unconfirmedReminderCount } = require('./reminders');
@@ -182,8 +183,11 @@ function telegramExcelText(db, chatId) {
     const detail = latest.value.endsWith('-timeout') ? ' بعد انتهاء المهلة' : '';
     return `${label}${part}${detail}. راجع المحادثة، وإذا احتجت الملفّين أرسل /export كرسالة جديدة.`;
   }
-  if (/^archive:[0-9a-f]{64}$/u.test(latest.value)) {
-    return label + 'تأكّد إرسال الأرشيف فقط؛ لم يتأكّد إرسال ملف المتابعة.';
+  const receipt = readTelegramArchiveReceipt(latest.value);
+  if (receipt) {
+    return label + (receipt.trackingRejected
+      ? 'تأكّد إرسال الأرشيف؛ رفض Telegram إرسال ملف المتابعة.'
+      : 'تأكّد إرسال الأرشيف فقط؛ لم يتأكّد إرسال ملف المتابعة.');
   }
   return label + 'تعذّر قراءة تأكيد الإرسال.';
 }

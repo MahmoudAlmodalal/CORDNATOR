@@ -7,6 +7,7 @@ import { sendSummary, parsePendingRequest, sendOpenTasks } from '../src/summary.
 import { sendReminders, remindDuringDirectoryFailure } from '../src/reminders.js';
 import { exportPending, trackingWorkbook } from '../src/exports.js';
 import { archiveSnapshot } from '../src/archive-export.js';
+import { readTelegramArchiveReceipt } from '../src/export-receipts.js';
 import { isHelpRequest, sendHelp } from '../src/help.js';
 import { parseSyncRequest, sendSyncReport } from '../src/sync-report.js';
 import { telegramDelivery, telegramRetryAt } from '../src/telegram-delivery.js';
@@ -292,9 +293,10 @@ export class TrainerTrackerDO extends DurableObject {
     if (retryAt !== null) return { retryAt };
     const snapshot = archiveSnapshot(this.db);
     const checkpoint = `archive:${snapshot.hash}`;
+    const previousArchive = readTelegramArchiveReceipt(previous);
     const save = this.db.prepare('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value');
     const [archive, tracking] = await Promise.all([
-      previous === checkpoint ? null : snapshot.workbook(),
+      previousArchive?.hash === snapshot.hash ? null : snapshot.workbook(),
       trackingWorkbook(this.db),
     ]);
     const send = async (name, bytes, file) => {
@@ -305,21 +307,21 @@ export class TrainerTrackerDO extends DurableObject {
           save.run(key, `${file}-timeout`);
         } else if (error instanceof TelegramDocumentUnconfirmedError) {
           save.run(key, `${file}-unconfirmed`);
-        } else if (file === 'archive' && (previous == null || previous === 'archive-rejected')
-            && error instanceof ProviderRequestError && error.status >= 400 && error.status < 500
+        } else if (error instanceof ProviderRequestError && error.status >= 400 && error.status < 500
             && error.status !== 429) {
-          // Record the rejection for /sync without changing replay behavior
-          // or replacing any previously confirmed send for this request.
-          save.run(key, 'archive-rejected');
+          // Record the rejection without losing the archive receipt. Tracking
+          // can only be attempted after this exact archive has been confirmed.
+          if (file === 'tracking') save.run(key, `${checkpoint}:tracking-rejected`);
+          else if (previous == null || previous === 'archive-rejected') save.run(key, 'archive-rejected');
         }
         throw error;
       }
     };
     // A Telegram download leaves OneDrive's upload checkpoint untouched.
-    if (archive) {
-      await send('أرشيف الرسائل.xlsx', archive, 'archive');
-      save.run(key, checkpoint);
-    }
+    if (archive) await send('أرشيف الرسائل.xlsx', archive, 'archive');
+    // Once the next tracking attempt starts, the older rejection is no
+    // longer its outcome. The archive receipt remains valid.
+    if (archive || previousArchive?.trackingRejected) save.run(key, checkpoint);
     await send('متابعة التكليفات.xlsx', tracking, 'tracking');
     save.run(key, '1');
     return { ok: true, exported: true };
