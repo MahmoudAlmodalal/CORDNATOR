@@ -468,13 +468,14 @@ async function syncTrainerSheets(db, targets, api, now, clock = Date.now, { rech
   if (throttle?.until > clock()) return;
   const save = db.prepare('INSERT INTO settings(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value');
   const remove = db.prepare('DELETE FROM settings WHERE key=? AND value=?');
-  const monthsByTrainer = new Map();
+  const targetsByTrainer = new Map();
   const recordsByTrainer = new Map();
   let limited = false;
   let reconciled = false;
-  for (const { trainer, month } of targets) {
-    if (!monthsByTrainer.has(trainer.id)) monthsByTrainer.set(trainer.id, []);
-    monthsByTrainer.get(trainer.id).push(month);
+  for (const target of targets) {
+    const { trainer, month } = target;
+    if (!targetsByTrainer.has(trainer.id)) targetsByTrainer.set(trainer.id, new Map());
+    targetsByTrainer.get(trainer.id).set(month, target);
   }
   for (const { trainer, month, spreadsheetId } of targets) {
     const fileKey = fileThrottleKey(spreadsheetId);
@@ -501,7 +502,8 @@ async function syncTrainerSheets(db, targets, api, now, clock = Date.now, { rech
       const previous = get.get(key)?.value;
       if (!recordsByTrainer.has(trainer.id)) {
         try {
-          recordsByTrainer.set(trainer.id, { months: sheetRecordsByMonth(db, trainer.id, monthsByTrainer.get(trainer.id), now) });
+          const currentTargets = targetsByTrainer.get(trainer.id);
+          recordsByTrainer.set(trainer.id, { months: sheetRecordsByMonth(db, trainer.id, [...currentTargets.keys()], now, currentTargets) });
         } catch (error) {
           recordsByTrainer.set(trainer.id, { error });
         }

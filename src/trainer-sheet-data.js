@@ -1,5 +1,7 @@
 'use strict';
 
+const { createHash } = require('node:crypto');
+
 const { sqlInstant, sqlDeadline } = require('./sql-timestamps');
 const { confirmedLink } = require('./replies');
 const { validCalendarMonth, calendarMidnight } = require('./dates');
@@ -175,6 +177,32 @@ const planRequestJoin = `JOIN messages m ON m.id=t.id AND m.type='request' AND m
   AND (m.task_id=t.id OR m.task_id IS NULL)`;
 const planInstant = task => task.due_at ? task.due_instant : task.requested_at;
 
+const planWeekDecisionKey = taskId => `sheets_plan_week:v1:${taskId}`;
+const planWeekBinding = (task, target) => createHash('sha256').update(JSON.stringify([
+  task.id, task.request_key, task.original_text, target.trainer.id, target.trainer.name, target.month, target.spreadsheetId,
+])).digest('hex');
+
+function readPlanWeekDecision(raw, binding) {
+  if (typeof raw !== 'string' || !binding) return null;
+  try {
+    const saved = JSON.parse(raw);
+    return saved?.binding === binding && [1, 2, 3, 4].includes(saved.week) ? saved.week : null;
+  } catch { return null; }
+}
+
+function planWeekConflictContext(db, targets, taskId) {
+  if (!Number.isSafeInteger(taskId) || taskId <= 0) return null;
+  const task = db.prepare(`SELECT t.id, t.trainer_id, t.due_at, m.message_key AS request_key, m.original_text,
+    m.revision, m.draft, ${sqlDeadline('t.due_at')} AS due_instant, ${messageInstant('m')} AS requested_at
+    FROM tasks t ${planRequestJoin} WHERE t.id=?`).get(taskId);
+  if (!task || task.draft != null || planWeek(task.original_text) !== null) return null;
+  const date = planInstant(task);
+  if (date == null) return null;
+  const { month } = period(date, 0);
+  const target = targets.find(item => item.trainer.id === task.trainer_id && item.month === month);
+  return target ? { month, trainerName: target.trainer.name, revision: task.revision, binding: planWeekBinding(task, target) } : null;
+}
+
 function unlinkedPlanMonths(db, trainerId, linked, onlyMonth) {
   const missing = new Map();
   if (onlyMonth && linked.has(onlyMonth)) return missing;
@@ -210,18 +238,18 @@ function unlinkedPlanMonths(db, trainerId, linked, onlyMonth) {
   return missing;
 }
 
-function sheetRecordsByMonth(db, trainerId, months, now) {
+function sheetRecordsByMonth(db, trainerId, months, now, targetsByMonth = new Map()) {
   /** @type {Map<string, { plans: object[], evaluations: object[], error?: RecordDateError | RecordLinkError | PlanWeekConflictError }> } */
   const byMonth = new Map(months.map(month => [month, { plans: [], evaluations: [] }]));
   const tasks = db.prepare(`
-    SELECT t.id, t.title, t.due_at, t.status, t.last_reply_id, m.id AS request_id, m.original_text,
+    SELECT t.id, t.title, t.due_at, t.status, t.last_reply_id, m.id AS request_id, m.message_key AS request_key, m.original_text,
       ${sqlDeadline('t.due_at')} AS due_instant,
       ${messageInstant('m')} AS requested_at
     FROM tasks t
     LEFT ${planRequestJoin}
     WHERE t.trainer_id=? ORDER BY requested_at,t.id
   `).iterate(trainerId);
-  let findReplyDetails;
+  let findReplyDetails, readDecision;
   for (const task of tasks) {
     // Never use a mismatched request's words or timestamps to choose a
     // workbook. A valid saved deadline can still identify the affected month.
@@ -237,7 +265,14 @@ function sheetRecordsByMonth(db, trainerId, months, now) {
     const destination = period(date, 0);
     const records = byMonth.get(destination.month);
     if (!records) continue;
-    const requestedWeek = planWeek(task.original_text);
+    let requestedWeek = planWeek(task.original_text);
+    if (requestedWeek === null) {
+      const target = targetsByMonth.get(destination.month);
+      if (target) {
+        readDecision ??= db.prepare('SELECT value FROM settings WHERE key=?');
+        requestedWeek = readPlanWeekDecision(readDecision.get(planWeekDecisionKey(task.id))?.value, planWeekBinding(task, target));
+      }
+    }
     if (requestedWeek === null) {
       // Holding this workbook preserves any prior plan row; omitting the
       // task would instead make the writer clear its previous cells.
@@ -294,4 +329,4 @@ function sheetRecordsByMonth(db, trainerId, months, now) {
 }
 
 module.exports = { RecordDateError, RecordLinkError, PlanWeekConflictError, kpiEntry, inspectKpi, explicitKpiMonth, kpiLabels, kpiRow, sheetRecordsByMonth,
-  sheetText, sheetWeek, unlinkedPlanMonths };
+  sheetText, sheetWeek, unlinkedPlanMonths, planWeekConflictContext, planWeekDecisionKey, readPlanWeekDecision };

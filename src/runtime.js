@@ -8,6 +8,7 @@ const { exportPending } = require('./exports');
 const { sheetTargets, syncTrainerSheets } = require('./trainer-sheets');
 const { parseSyncRequest, sendSyncReport } = require('./sync-report');
 const { isHelpRequest, sendHelp } = require('./help');
+const { parsePlanWeekCommand, sendPlanWeekReply } = require('./plan-week-command');
 const { telegramDelivery } = require('./telegram-delivery');
 const { recordScheduledCheck, recordScheduledResult } = require('./schedule-status');
 
@@ -44,6 +45,11 @@ async function execute({
     const syncRequest = parseSyncRequest(message);
     if (syncRequest) {
       await sendSyncReport(db, trainers, message, syncRequest, reply, clock);
+      return;
+    }
+    const planWeekRequest = parsePlanWeekCommand(message);
+    if (planWeekRequest) {
+      await sendPlanWeekReply(db, trainers, message, planWeekRequest, reply);
       return;
     }
     const pendingRequest = parsePendingRequest(message);

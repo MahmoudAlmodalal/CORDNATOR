@@ -963,6 +963,111 @@ test('competing explicit plan weeks hold only the affected workbook without chan
   assert.deepEqual(reads, [janId, febId], 'status does not contact Sheets');
 });
 
+test('a coordinator can confirm or clear a plan week for the same task, month and workbook', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'cordnator-plan-week-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const filename = join(dir, 'tracker.sqlite');
+  const trainer = { id: 'a', name: 'أحمد', google_sheets: { '2026-01': 'synthetic-jan-workbook' } };
+  const fixed = new Date('2026-01-15T12:00:00Z');
+  const clock = () => fixed.getTime();
+  const seed = openDb(filename);
+  try {
+    loadTrainers(seed, [trainer]);
+    seed.exec(`INSERT INTO messages(id,message_key,trainer_id,type,review,task_id,original_text,received_at,revision) VALUES
+      (1,'fixture:1','a','request','recorded',1,'طلب خاص للأسبوع ٢ أو ٣','2026-01-15T08:00:00Z',8);
+      INSERT INTO tasks(id,trainer_id,title,due_at,last_reminder_for) VALUES
+      (1,'a','عنوان خاص','2026-01-15T15:00:00Z','2026-01-15T15:00:00Z');`);
+  } finally { seed.close(); }
+  const inbox = [];
+  const api = {
+    async send(value) { inbox.push(value); },
+    async card() { assert.fail('week selection must not send or update cards'); },
+    async upload() { assert.fail('week selection must not start an export'); },
+    sheets: {
+      async read() { assert.fail('week selection must not read a workbook'); },
+      async write() { assert.fail('week selection must not write a workbook'); },
+    },
+  };
+  const command = (id, text, { from = 7, type = 'private', trainers = [trainer] } = {}) => run({
+    filename, trainers, config: { chatId: 7, coordinatorId: 7 }, api, clock, now: fixed,
+    update: { message: { message_id: id, text, from: { id: from }, chat: { id: 7, type } } },
+  });
+  const inspect = action => { const db = openDb(filename); try { return action(db); } finally { db.close(); } };
+  const decision = () => inspect(db => db.prepare("SELECT value FROM settings WHERE key='sheets_plan_week:v1:1'").get()?.value);
+  const saved = () => inspect(db => ({
+    task: db.prepare('SELECT * FROM tasks WHERE id=1').get(),
+    request: db.prepare('SELECT original_text,revision,task_id FROM messages WHERE id=1').get(),
+  }));
+  const before = saved();
+  const confirmation = () => inbox.at(-1).match(/للتأكيد أرسل: (\/planweek [^\n]+)/u)?.[1];
+
+  await command(30, '/planweek 1 3', { from: 8 });
+  await command(30, '/planweek 1 3', { type: 'group' });
+  assert.deepEqual(inbox, []);
+  await command(30, '/planweek ١ ٣');
+  assert.match(inbox.at(-1), /اختيار الأسبوع 3.*#1.*2026-01/u);
+  const confirm = confirmation();
+  assert.ok(confirm);
+  assert.equal(decision(), undefined);
+  const changed = { ...trainer, google_sheets: { '2026-01': 'synthetic-other-workbook' } };
+  await command(31, confirm, { trainers: [changed] });
+  assert.match(inbox.at(-1), /لم يُحفظ الاختيار/u);
+  assert.equal(decision(), undefined);
+
+  await command(32, confirm);
+  assert.match(inbox.at(-1), /حُفظ الأسبوع 3.*2026-01/u);
+  const row = JSON.parse(decision());
+  assert.equal(row.week, 3);
+  assert.match(row.binding, /^[a-f0-9]{64}$/u);
+  const sent = inbox.length;
+  await command(32, confirm);
+  assert.equal(inbox.length, sent);
+  assert.deepEqual(saved(), before);
+  assert.ok(inbox.every(text => !/synthetic-jan-workbook|synthetic-other-workbook|طلب خاص|عنوان خاص/u.test(text)));
+
+  const book = fakeWorkbook(trainer.name, 1, 2026).workbook;
+  const plan = book.sheets[0].data[0].rowData;
+  // A human-entered note in the intended week makes this row unavailable.
+  const manualIndex = plan.findIndex(r => r.values[0]?.userEnteredValue?.stringValue === 'الأسبوع 3') + 2;
+  plan[manualIndex].values[5] = { note: 'manual note' };
+  const reads = [], writes = [];
+  const db = openDb(filename);
+  try {
+    const sync = targets => syncTrainerSheets(db, sheetTargets(targets), {
+      async read(id) { reads.push(id); return structuredClone(book); },
+      async write(id, changes) { writes.push(id); applyCellChanges(book, changes); },
+    }, fixed, clock);
+    await assert.rejects(sync([changed]), /Conflicting plan weeks/u);
+    assert.deepEqual(reads, []);
+    await sync([trainer]);
+    assert.deepEqual(writes, ['synthetic-jan-workbook']);
+    assert.equal(plan[manualIndex].values[5].note, 'manual note');
+    assert.match(plan[manualIndex + 1].values[1].note, /plan:1/u);
+    const originalDeadline = before.task.due_at;
+    const setDue = db.prepare('UPDATE tasks SET due_at=? WHERE id=1');
+    setDue.run('2026-02-13T15:00:00Z');
+    const moved = { ...trainer, google_sheets: { '2026-02': 'synthetic-jan-workbook' } };
+    await assert.rejects(sync([moved]), /Conflicting plan weeks/u);
+    setDue.run(originalDeadline);
+    db.prepare("UPDATE messages SET message_key='fixture:other' WHERE id=1").run();
+    await assert.rejects(sync([trainer]), /Conflicting plan weeks/u);
+    db.prepare("UPDATE messages SET message_key='fixture:1' WHERE id=1").run();
+    assert.deepEqual(reads, ['synthetic-jan-workbook'], 'the previous decision cannot follow a changed month or original request');
+  } finally { db.close(); }
+
+  await command(33, '/planweek 1 clear');
+  const clear = confirmation();
+  assert.ok(clear);
+  assert.equal(JSON.parse(decision()).week, 3, 'preview must not clear the choice');
+  await command(34, clear);
+  assert.equal(JSON.parse(decision()).week, null);
+  assert.match(inbox.at(-1), /أُلغي اختيار أسبوع الخطة/u);
+  await command(35, confirm);
+  assert.match(inbox.at(-1), /لم يُحفظ الاختيار/u, 'old confirmation must not recreate a cleared choice');
+  assert.equal(JSON.parse(decision()).week, null);
+  assert.deepEqual(saved(), before);
+});
+
 test('short plan week alternatives are not confused with quantities or clock times', t => {
   const db = openDb();
   t.after(() => db.close());
