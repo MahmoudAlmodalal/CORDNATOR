@@ -7,6 +7,7 @@ const { reminderQueue, unreadableReminderReceiptCountSql, unreadableReminderRece
   unconfirmedReminderCountSql, unconfirmedReminderPageSql } = require('./reminder-query');
 const { awaitingReview, excludedFromReview } = require('./replies');
 const { awaitingIntake } = require('./archive');
+const { groupedKpiCandidate, hasMultipleKpiScores } = require('./trainer-sheet-data');
 const { awaitingCorrection, readCorrectionDraft } = require('./corrections');
 const { telegramRetryAt } = require('./telegram-delivery');
 const { telegramDeliveryUncertain } = require('./provider-errors');
@@ -284,6 +285,8 @@ function parsePendingRequest(message) {
   const filterText = split === -1 ? argument : argument.slice(0, split);
   const scoped = split === -1 ? null : parseTrainerScope(argument.slice(split + 1));
   if (split !== -1 && !scoped) return { filter: 'invalid' };
+  const groupedKpi = filterLabel(filterText).match(/^(?:تقييمات مجمعة|grouped kpi)(?: (?:بعد|after) (.+))?$/u);
+  if (groupedKpi) return { filter: 'grouped_kpi', after: readCursorNumber(groupedKpi[1]), ...scoped };
   const correction = filterLabel(filterText).match(/^(?:تصحيح|correction)(?: (?:بعد|after) (.+))?$/u);
   if (correction) return { filter: 'correction', after: readCursorNumber(correction[1]), ...scoped };
   const day = westernDigits(filterText.trim());
@@ -544,6 +547,27 @@ function reminderReviewReport(db, view, after, trainer) {
   return lines.join('\n');
 }
 
+function groupedKpiCommand(after, trainerId) {
+  return '/pending تقييمات مجمعة' + (after == null ? '' : ` بعد ${after}`) + (trainerId == null ? '' : ` id ${trainerId}`);
+}
+
+function groupedKpiReport(db, after, trainer) {
+  const query = db.prepare(`SELECT m.id,m.original_text FROM messages m WHERE ${groupedKpiCandidate()}
+    AND m.id>? ${trainer ? 'AND m.trainer_id=?' : ''} ORDER BY m.id`);
+  const rows = [];
+  // Stream eligible archives and keep only one page of IDs, never the original text.
+  for (const { id, original_text } of query.iterate(after ?? 0, ...(trainer ? [trainer.id] : []))) {
+    if (hasMultipleKpiScores(original_text)) rows.push(id);
+    if (rows.length > 20) break;
+  }
+  if (!rows.length) return after == null ? 'لا توجد تقييمات مجمّعة لم تُزامَن كرسالة واحدة.'
+    : `لا توجد تقييمات مجمّعة أخرى بعد هذا الرقم. للعودة: ${groupedKpiCommand(undefined, trainer?.id)}.`;
+  const lines = ['رسائل تقييم مجمّعة لم تُزامَن كرسالة واحدة:', ...rows.slice(0, 20).map(id => `• /kpigroup ${id}`)];
+  lines.push('لفتح البطاقة استخدم رقم الرسالة أعلاه. إذا فصلت التقييمات من قبل، لا تعِد تحويلها.');
+  if (rows.length > 20) lines.push(`للمتابعة: ${groupedKpiCommand(rows[19], trainer?.id)}`);
+  return lines.join('\n');
+}
+
 function pendingPages(db, now, { filter, alias, localId, after, day, month, reviewKind }) {
   if (filter === 'intake') return [unresolvedMessageReport(db, after, false)];
   if (filter === 'card_queue' || filter === 'unconfirmed_card_queue') {
@@ -552,7 +576,8 @@ function pendingPages(db, now, { filter, alias, localId, after, day, month, revi
   const correction = filter === 'correction';
   const reminderView = reminderReviewViews[filter];
   const replyView = replyViews[filter];
-  const queueCommand = correction ? (cursor, id) => unresolvedCommand(true, cursor, id)
+  const queueCommand = filter === 'grouped_kpi' ? groupedKpiCommand
+    : correction ? (cursor, id) => unresolvedCommand(true, cursor, id)
     : replyView ? (cursor, id) => reviewCommand(replyView, cursor, id, reviewKind)
     : reminderView ? (cursor, id) => reminderReviewCommand(reminderView, cursor, id) : null;
   if (queueCommand && after !== undefined && (!Number.isSafeInteger(after) || after <= 0)) {
@@ -583,6 +608,7 @@ function pendingPages(db, now, { filter, alias, localId, after, day, month, revi
     }
     trainer = matches[0];
   }
+  if (filter === 'grouped_kpi') return [groupedKpiReport(db, after, trainer)];
   if (correction) return [unresolvedMessageReport(db, after, true, trainer)];
   if (replyView) return [reviewReport(db, replyView, after, trainer, reviewKind)];
   if (reminderView) return [reminderReviewReport(db, reminderView, after, trainer)];

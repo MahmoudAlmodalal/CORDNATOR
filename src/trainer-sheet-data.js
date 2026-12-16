@@ -184,6 +184,9 @@ function hasMultipleKpiScores(text) {
   return false;
 }
 
+const groupedKpiCandidate = (prefix = 'm.') => `${prefix}type='note' AND ${prefix}review='pending'
+  AND ${prefix}draft IS NULL AND ${prefix}task_id IS NULL AND instr(${prefix}original_text,char(10))>0`;
+
 function kpiHoldBinding(message, month) {
   return createHash('sha256').update(JSON.stringify([
     message.id, message.message_key, message.trainer_id, message.original_text,
@@ -451,5 +454,5 @@ function sheetRecordsByMonth(db, trainerId, months, now, targetsByMonth = new Ma
   return byMonth;
 }
 
-module.exports = { RecordDateError, RecordLinkError, PlanWeekConflictError, kpiEntry, inspectKpi, explicitKpiMonth, hasMultipleKpiScores, kpiLabels, kpiRow, sheetRecordsByMonth,
+module.exports = { RecordDateError, RecordLinkError, PlanWeekConflictError, kpiEntry, inspectKpi, explicitKpiMonth, hasMultipleKpiScores, groupedKpiCandidate, kpiLabels, kpiRow, sheetRecordsByMonth,
   sheetText, sheetWeek, unlinkedPlanMonths, unlinkedKpiGroups, planWeekConflictContext, kpiHoldContext };

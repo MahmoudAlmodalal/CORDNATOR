@@ -2474,3 +2474,52 @@ test('the private deadline choice list shows clarification reasons without chang
   assert.doesNotMatch(inbox[1], /اسم اليوم لا يطابق التاريخ|السنة غير واضحة/u);
   assert.deepEqual(snapshot(), before);
 });
+
+test('the private grouped KPI list shows only saved unsynced bundles and can reopen one card', async t => {
+  const grouped = 'تقييم جودة الشرح للأسبوع ٤ شهر ٢٠٢٦-١٢: ٨٠٪\nتقييم جودة التلاخيص للأسبوع الأول شهر ٢٠٢٧-٠١: ٩٠٪';
+  const { request, filename } = fixture(t, db => {
+    db.exec("INSERT INTO trainers(id,name,alias) VALUES ('a','أحمد','أحمد'),('b','سارة','سارة')");
+    const insert = db.prepare(`INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,draft,card_id)
+      VALUES (?,?,?,'2026-01-15T11:30:00Z',?,'note',?,?,?)`);
+    const add = (id, text, trainer = 'a', review = 'pending', draft = null) =>
+      insert.run(id, 'fixture:group:' + id, text, trainer, review, draft, 1000 + id);
+    add(1, grouped);
+    add(2, grouped, 'b');
+    add(3, grouped, 'a', 'recorded');
+    add(4, grouped, 'a', 'pending', '{}');
+    add(5, grouped.split('\n')[0] + '\nملاحظة خاصة', null);
+    add(6, grouped, null);
+    for (let id = 10; id < 30; id++) add(id, grouped);
+  });
+  const state = () => {
+    const db = openDb(filename);
+    try { return db.prepare('SELECT id, original_text, review, draft FROM messages ORDER BY id').all(); }
+    finally { db.close(); }
+  };
+  const before = state(), sent = [], cards = [];
+  const api = { async send(text) { sent.push(text); },
+    async card(id, view) { cards.push({ id, view }); return id; },
+    async upload() { assert.fail('list and lookup must not upload'); } };
+  const command = '/pending تقييمات مجمعة';
+  await request(command, api, 83, 99);
+  await request(command, api, 83, 7, 'group');
+  await request('/kpigroup 1', api, 83, 99);
+  assert.deepEqual([sent, cards], [[], []]);
+  await request(command + ' #أحمد', api, 83);
+  assert.match(sent[0], /\/kpigroup 1\b/u);
+  assert.match(sent[0], /\/pending تقييمات مجمعة بعد 28 id a/u);
+  assert.doesNotMatch(sent[0], /\/kpigroup [2-6]\b|\/kpigroup 29\b|جودة الشرح|٨٠٪|٢٠٢٦-١٢/u);
+  assert.equal(cards.length, 0);
+  await request(command + ' بعد ٢٨ id a', api, 84);
+  assert.match(sent[1], /\/kpigroup 29\b/u);
+  assert.doesNotMatch(sent[1], /\/kpigroup 28\b/u);
+  await request(command + ' بعد ٢٩ id a', api, 85);
+  assert.match(sent[2], /لا توجد تقييمات مجمّعة/u);
+  await request('/kpigroup 3', api, 86);
+  assert.match(sent[3], /لم أجد رسالة تقييمات مجمّعة/u);
+  await request('/kpigroup ١', api, 87);
+  assert.equal(cards.length, 1);
+  assert.equal(cards[0].id, 1001);
+  assert.match(cards[0].view.text, /حوّل كل تقييم في رسالة منفصلة/u);
+  assert.deepEqual(state(), before);
+});
