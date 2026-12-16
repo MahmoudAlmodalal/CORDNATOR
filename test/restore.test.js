@@ -3,7 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { spawnSync } = require('node:child_process');
-const { copyFileSync, mkdtempSync, rmSync } = require('node:fs');
+const { copyFileSync, mkdtempSync, readFileSync, rmSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join, resolve } = require('node:path');
 const { openDb } = require('../src/db');
@@ -119,4 +119,62 @@ test('restoring an archived reply leaves it outside review until the coordinator
       { review: 'pending', task_id: null });
     assert.equal(db.prepare('SELECT status FROM tasks WHERE id=1').get().status, 'waiting');
   } finally { db.close(); }
+});
+
+test('verified restored requests reopen by task number; wrong-trainer and legacy links fail backup validation', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'trainer-restore-card-link-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const original = join(dir, 'source.sqlite');
+  const restored = join(dir, 'restored.sqlite');
+  const cards = [], notices = [];
+  const config = { chatId: 7, coordinatorId: 7 };
+  const chat = { id: 7, type: 'private' }, from = { id: 7 };
+  const trainers = [{ id: 'a', name: 'أحمد', telegram_id: '22' }, { id: 'b', name: 'سارة', telegram_id: '23' }];
+  const now = new Date('2026-01-15T11:00:00Z');
+  const clock = () => now.getTime(), date = now.getTime() / 1000;
+  const api = { async card(id, value) { cards.push([id, value]); return id ?? 901; },
+    async send(text) { notices.push(text); }, async upload() {} };
+  const options = { trainers, config, now, clock, api };
+  await run({ ...options, filename: original, update: { message: {
+    message_id: 61, chat, from, date, text: 'يرجى إرسال التقرير التجريبي اليوم الساعة ١٧:٣٠',
+    forward_origin: { type: 'user', sender_user: { id: 22 }, date },
+  } } });
+  copyFileSync(original, restored);
+  const check = file => {
+    const before = readFileSync(file);
+    const result = spawnSync(process.execPath, [resolve(__dirname, '../scripts/check-backup.js'), file],
+      { cwd: dir, env: {}, encoding: 'utf8' });
+    assert.deepEqual(readFileSync(file), before);
+    assert.doesNotMatch(result.stderr, /التقرير التجريبي|أحمد|سارة|restored\.sqlite|#61/u);
+    return result;
+  };
+  assert.equal(check(restored).status, 0);
+  const source = readFileSync(original);
+  const deadlineState = () => {
+    const db = openDb(restored);
+    try { return db.prepare('SELECT status,due_at,last_reminder_for FROM tasks WHERE id=61').get(); }
+    finally { db.close(); }
+  };
+  const saved = deadlineState();
+  const lookup = message_id => run({ ...options, filename: restored, api: {
+    ...api, async upload() { assert.fail('card lookup must not upload'); },
+    get sheets() { assert.fail('card lookup must not sync'); },
+  }, update: { message: { message_id, chat, from, text: '/task ٦١' } } });
+  await lookup(62);
+  assert.deepEqual(cards.map(([id]) => id), [null, 901]);
+  assert.match(cards.at(-1)[1].text, /التقرير التجريبي/u);
+  assert.deepEqual(deadlineState(), saved);
+  for (const [i, [trainer, task]] of [['b',61], ['a',null]].entries()) {
+    const db = openDb(restored);
+    try { db.prepare('UPDATE messages SET trainer_id=?,task_id=? WHERE id=61').run(trainer, task); }
+    finally { db.close(); }
+    const rejected = check(restored);
+    assert.equal(rejected.status, 1);
+    assert.match(rejected.stderr, /A recorded request does not match its task and trainer/u);
+    await lookup(63 + i);
+    assert.equal(cards.length, 2, 'a rejected backup relationship cannot reopen a card either');
+    assert.match(notices.at(-1), /رابط الطلب المحفوظ للتكليف غير صالح/u);
+    assert.deepEqual(deadlineState(), saved);
+  }
+  assert.deepEqual(readFileSync(original), source);
 });
