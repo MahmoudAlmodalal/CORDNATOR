@@ -112,7 +112,7 @@ function renderCard(db, m, view = {}) {
   if (type === 'reply' && !task) lines.push('لا يوجد تكليف محدد للربط.');
   const kpi = type === 'unknown' || type === 'note' ? inspectKpi(m.original_text) : null;
   const alreadyRecordedNote = m.type === 'note' && m.review === 'recorded';
-  if (kpi?.entry?.score != null && !alreadyRecordedNote && hasMultipleKpiScores(m.original_text)) {
+  if (kpi?.entry && !alreadyRecordedNote && hasMultipleKpiScores(m.original_text)) {
     lines.push('حُفظ النص في الأرشيف، ولم تُسجّل أي درجة للمزامنة. حوّل كل تقييم في رسالة منفصلة.');
   } else if (kpi?.invalidKpiPeriod) {
     lines.push('لم تُحدّد فترة التقييم: اكتب أسبوعًا واحدًا وشهرًا واحدًا، مثل «للأسبوع ٤ شهر ٢٠٢٦-١٢»، ثم حوّل الرسالة المصحّحة.');

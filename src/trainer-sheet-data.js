@@ -175,7 +175,10 @@ const explicitKpiMonth = text => readKpi(text, true)?.entry?.month;
 // Leave existing recorded notes and their sync behavior unchanged.
 function hasMultipleKpiScores(text) {
   const lines = String(text ?? '').trim().split(/\r?\n/u);
-  if (lines.length < 2 || kpiEntry(lines[0])?.score == null) return false;
+  if (lines.length < 2) return false;
+  const header = readKpi(text, true, null, true)?.entry;
+  if (!header) return false;
+  let scores = kpiEntry(lines[0])?.score != null ? 1 : 0;
   let fence = null;
   for (const line of lines.slice(1)) {
     const match = line.trim().match(/^(`{3,}|~{3,})(.*)$/u);
@@ -184,7 +187,7 @@ function hasMultipleKpiScores(text) {
       else if (match[1][0] === fence[0] && match[1].length >= fence.length && !match[2]) fence = null;
       continue;
     }
-    if (fence === null && kpiEntry(line)?.score != null) return true;
+    if (fence === null && kpiEntry(line)?.score != null && ++scores >= 2) return true;
   }
   return false;
 }

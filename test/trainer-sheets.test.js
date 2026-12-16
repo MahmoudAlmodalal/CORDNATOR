@@ -14,7 +14,7 @@ const { run } = require('../src/runtime');
 const { dueReminderCount } = require('../src/reminders');
 const { ProviderRequestError } = require('../src/provider-errors');
 const { sheetTargets, syncTrainerSheets, sheetSyncStatus } = require('../src/trainer-sheets');
-const { explicitKpiMonth, kpiEntry, sheetRecordsByMonth, unlinkedPlanMonths, kpiHoldContext } = require('../src/trainer-sheet-data');
+const { explicitKpiMonth, kpiEntry, hasMultipleKpiScores, sheetRecordsByMonth, unlinkedPlanMonths, kpiHoldContext } = require('../src/trainer-sheet-data');
 const { kpiHoldKey } = require('../src/kpi-hold-receipt');
 const { parseSyncRequest, sendSyncReport } = require('../src/sync-report');
 const { googleSheetsApi, oneDriveUpload, telegramApi } = require('../nodes/TrainerTracking.node');
@@ -4735,6 +4735,17 @@ test('/sync lists only scoped active KPI holds and caps undo previews', async t 
   assert.deepEqual(saved(), before);
 });
 
+test('two standalone KPI scores are detected after a note or plan heading, not inside quotes', () => {
+  const a = 'تقييم جودة الشرح للأسبوع ٤ شهر ٢٠٢٦-١٢: ٠٪';
+  const b = 'تقييم جودة التلاخيص للأسبوع الأول شهر ٢٠٢٧-٠١: ٩٠٪';
+  for (const head of ['ملاحظة جودة الشرح للأسبوع ٤ شهر ٢٠٢٦-١٢:', 'خطة جودة الشرح للأسبوع ٤ شهر ٢٠٢٦-١٢: مقدّمة']) {
+    assert.equal(hasMultipleKpiScores([head, a, b].join('\r\n')), true);
+    assert.equal(hasMultipleKpiScores([head, '> ' + a, b].join('\n')), false);
+    assert.equal(hasMultipleKpiScores([head, '~~~text', a, '~~~', b].join('\n')), false);
+    assert.equal(hasMultipleKpiScores([head, 'مثال: ' + a, b].join('\n')), false);
+  }
+});
+
 test('new grouped evaluations stay archived and cannot partially sync as one KPI', async t => {
   const db = openDb();
   t.after(() => db.close());
@@ -4777,14 +4788,22 @@ test('new grouped evaluations stay archived and cannot partially sync as one KPI
   await deliver({ callback_query: { id: 'trainer-choice', from, data: select.callback_data, message: { chat, message_id: 101 } } });
   assert.deepEqual({ ...saved(2) }, { original_text: conflicting, type: 'note', review: 'pending', trainer_id: 'a' });
   assert.match(cards.get(101).text, warning);
+  const noteWithScores = 'ملاحظة جودة الشرح للأسبوع ٤ شهر ٢٠٢٦-١٢: مراجعة\n' + combined;
+  const planWithScores = 'خطة جودة الشرح للأسبوع ٤ شهر ٢٠٢٦-١٢:\n' + combined;
+  await forward(3, noteWithScores);
+  await forward(4, planWithScores);
+  assert.deepEqual({ ...saved(3) }, { original_text: noteWithScores, type: 'note', review: 'pending', trainer_id: 'a' });
+  assert.deepEqual({ ...saved(4) }, { original_text: planWithScores, type: 'note', review: 'pending', trainer_id: 'a' });
+  assert.match(cards.get(102).text, warning);
+  assert.match(cards.get(103).text, warning);
   await sync();
   assert.deepEqual([reads, writes], [[], []]);
 
   const note = 'ملاحظة عادية\n> ' + scoreB + '\n```text\n' + scoreB + '\n```';
-  await forward(3, scoreA + '\n' + note);
-  await forward(4, scoreB);
-  assert.equal(saved(3).review, 'recorded');
-  assert.equal(saved(4).review, 'recorded');
+  await forward(5, scoreA + '\n' + note);
+  await forward(6, scoreB);
+  assert.equal(saved(5).review, 'recorded');
+  assert.equal(saved(6).review, 'recorded');
   await sync();
   assert.deepEqual(writes.sort(), ['fixture-december', 'fixture-january']);
   const a = december.weeks[3].data[0].rowData[7].values;
