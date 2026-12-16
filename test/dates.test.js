@@ -451,6 +451,29 @@ test('delivery after work starts does not inherit the referenced clock or date',
     { dueAt: '2026-12-15T14:00:00.000Z', draft: null });
 });
 
+test('hours from work starting require a delivery time instead of copying the start clock', () => {
+  const anchor = '2026-12-14T10:00:00Z';
+  for (const text of [
+    'بدء العمل بكرا الساعة ٩ صباحًا، التسليم بعد ساعتين من بدء العمل',
+    'التسليم بعد ساعتين من بدء العمل بكرا الساعة ٩ صباحًا',
+    'التسليم بعد ساعتان من بدء العمل بكرا الساعة ٩ صباحًا',
+    'التسليم بعد ساعة من بدء العمل بكرا الساعة ٩ صباحًا',
+    'التسليم بعد ٣ ساعات من بداية العمل بكرا الساعة ٩ صباحًا',
+    'التسليم بعد 2 ساعة من بدء العمل بكرا الساعة ١٠ صباحًا',
+  ]) {
+    const result = parseDue(text, anchor);
+    assert.equal(result.dueAt, null, text);
+    assert.equal(result.draft.day, null, text);
+    assert.equal(result.draft.hour, null, text);
+  }
+  const friday = parseDue('التسليم الجمعة بعد ٣ ساعات من بداية العمل الساعة ٩ صباحًا', anchor);
+  assert.equal(friday.dueAt, null);
+  assert.equal(friday.draft.day, '2026-12-18');
+  assert.equal(friday.draft.hour, null);
+  assert.equal(parseDue('أرسل تقرير ٣ ساعات عمل بكرا الساعة ١٦', anchor).dueAt, '2026-12-15T14:00:00.000Z');
+  assert.equal(parseDue('التسليم بكرا الساعة ١٦ بعد بدء العمل', anchor).dueAt, '2026-12-15T14:00:00.000Z');
+});
+
 test('a date or clock belonging to a referenced meeting does not become a deadline', () => {
   const anchor = '2026-12-14T13:00:00Z';
   for (const input of [

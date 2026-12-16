@@ -322,7 +322,8 @@ const separateWorkStart = new RegExp(String.raw`(?:^|:\s*)(?:موعد\s+)?${work
 const deliveryLabel = /^[وف]?(?:موعد\s+)?(?:ال)?تسليم(?![\p{L}\p{M}\p{N}_])/u;
 const otherEventMention = dayPhrase(String.raw`(?:${meetingWords}|${workStartWords})`);
 const relativeMeeting = dayPhrase(String.raw`(?:بعد|عقب)\s+${meetingWords}`);
-const relativeWorkStart = dayPhrase(String.raw`(?:بعد|عقب)\s+${workStartWords}`);
+const workStartHourOffset = String.raw`(?:ساع[ةه]|ساعت(?:ين|ان)|0*[1-9]\d*\s+ساع(?:[ةه]|ات))\s+من\s+`;
+const relativeWorkStart = dayPhrase(String.raw`(?:بعد|عقب)\s+(?:${workStartHourOffset})?${workStartWords}`);
 const clauseBreak = /[،,؛;\r\n]+/u;
 
 function separateDeliveryClause(normalized) {
