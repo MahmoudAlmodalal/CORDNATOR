@@ -19,6 +19,7 @@ const { validExportGeneration, readArchiveSnapshotReceipt, pendingExportRetryDel
 const { sheetSyncBackupWarnings } = require('../src/trainer-sheets');
 const { unreadablePlanWeekDecisionCount } = require('../src/plan-week-receipt');
 const { unreadableKpiHoldCount } = require('../src/kpi-hold-receipt');
+const { invalidGroupedKpiAcknowledgementCount } = require('../src/trainer-sheet-data');
 
 class BackupCheckError extends Error {}
 
@@ -360,6 +361,11 @@ function checkBackup(args) {
       }
       if (pendingWrites || unreadableProgress || unreadableStatuses || unreadablePlanObservations || unreadableScoreObservations) {
         console.warn('After restoring, let scheduled sync recheck linked workbooks and review /sync before relying on their status.');
+      }
+      const invalidGroupedDismissals = invalidGroupedKpiAcknowledgementCount(db);
+      if (invalidGroupedDismissals) {
+        console.warn(`Invalid saved grouped KPI dismissals: ${invalidGroupedDismissals}.`);
+        console.warn('Invalid dismissals are not applied. After restoring, check /pending تقييمات مجمعة; an archived group may reappear without syncing its scores.');
       }
       const unreadableKpiHolds = unreadableKpiHoldCount(db);
       if (unreadableKpiHolds) {

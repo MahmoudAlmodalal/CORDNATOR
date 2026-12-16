@@ -980,3 +980,47 @@ test('backup check counts malformed plan-week decisions without printing saved c
   assert.deepEqual(readFileSync(file), original);
   assert.deepEqual(readdirSync(dir), files);
 });
+
+test('backup check counts invalid grouped KPI dismissals without exposing or rewriting the archive', t => {
+  const { setGroupedKpiAcknowledged } = require('../src/trainer-sheet-data');
+  const dir = mkdtempSync(join(tmpdir(), 'cordnator-backup-group-dismissal-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = join(dir, 'private-grouped-kpi.sqlite');
+  openDb(file).close();
+  const verify = () => {
+    const contents = readFileSync(file), files = readdirSync(dir);
+    const result = spawnSync(process.execPath, [resolve(__dirname, '../scripts/check-backup.js'), file],
+      { cwd: dir, env: {}, encoding: 'utf8' });
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /passed its local integrity check/u);
+    assert.doesNotMatch(result.stdout + result.stderr, /private-grouped|synthetic clear text|70000[1-8]|v1:[a-f0-9]{64}|حضور خاص|درجة خاصة/u);
+    assert.deepEqual(readFileSync(file), contents);
+    assert.deepEqual(readdirSync(dir), files);
+    return result.stderr;
+  };
+  assert.doesNotMatch(verify(), /Invalid saved grouped KPI dismissals/u, 'older backups have no dismissal records');
+  const db = openDb(file);
+  try {
+    db.exec("INSERT INTO trainers(id,name) VALUES ('a','حضور خاص'),('b','درجة خاصة')");
+    const insert = db.prepare(`INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review)
+      VALUES (?,?,?,'2026-12-16T11:30:00Z','a','note','pending')`);
+    const grouped = 'تقييم جودة الشرح للأسبوع الرابع: ٨٠٪\nتقييم جودة التلاخيص للأسبوع الرابع: ٩٠٪\nsynthetic clear text';
+    const get = db.prepare('SELECT * FROM messages WHERE id=?');
+    for (let id = 700001; id <= 700007; id++) {
+      insert.run(id, 'fixture:' + id, grouped);
+      assert.equal(setGroupedKpiAcknowledged(db, get.get(id), true), true);
+    }
+    db.prepare('UPDATE messages SET draft=? WHERE id=700002')
+      .run(JSON.stringify({ type: 'note', trainer_id: 'b', task_id: null }));
+    db.exec(`UPDATE messages SET trainer_id='b' WHERE id=700003;
+      UPDATE messages SET original_text=original_text||' different' WHERE id=700004;
+      UPDATE messages SET review='recorded' WHERE id=700005;
+      DELETE FROM messages WHERE id=700006;
+      UPDATE settings SET value='synthetic clear text' WHERE key='grouped_kpi_ack:700007';`);
+    const setting = db.prepare('SELECT value FROM settings WHERE key=?').get('grouped_kpi_ack:700001').value;
+    db.prepare('INSERT INTO settings(key,value) VALUES (?,?)').run('grouped_kpi_ack:0700001', setting);
+  } finally { db.close(); }
+  const output = verify();
+  assert.match(output, /Invalid saved grouped KPI dismissals: 6\./u);
+  assert.match(output, /not applied.*\/pending تقييمات مجمعة/u);
+});

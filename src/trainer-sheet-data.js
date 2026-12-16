@@ -265,6 +265,24 @@ function* groupedKpiIds(db, after = 0, trainerId = null) {
   }
 }
 
+function invalidGroupedKpiAcknowledgementCount(db) {
+  let count = 0;
+  const read = db.prepare('SELECT id,message_key,trainer_id,original_text,type,review,task_id FROM messages WHERE id=?');
+  for (const { key, value } of db.prepare('SELECT key,value FROM settings WHERE key GLOB ?').iterate(groupedKpiAckPrefix + '*')) {
+    const suffix = key.slice(groupedKpiAckPrefix.length), id = Number(suffix);
+    if (!Number.isSafeInteger(id) || id <= 0 || String(id) !== suffix ||
+        typeof value !== 'string' || !/^v1:[0-9a-f]{64}$/u.test(value)) {
+      count++;
+      continue;
+    }
+    const row = read.get(id);
+    // In-progress edits are not corruption; check the saved archive identity.
+    if (!row || row.type !== 'note' || row.review !== 'pending' || row.task_id != null ||
+        value !== groupedKpiAckValue(row) || !hasMultipleKpiScores(row.original_text)) count++;
+  }
+  return count;
+}
+
 function kpiHoldBinding(message, month) {
   return createHash('sha256').update(JSON.stringify([
     message.id, message.message_key, message.trainer_id, message.original_text,
@@ -532,5 +550,5 @@ function sheetRecordsByMonth(db, trainerId, months, now, targetsByMonth = new Ma
   return byMonth;
 }
 
-module.exports = { RecordDateError, RecordLinkError, PlanWeekConflictError, kpiEntry, inspectKpi, explicitKpiMonth, inspectKpiGroup, hasMultipleKpiScores, groupedKpiCandidate, groupedKpiIds, groupedKpiAcknowledged, setGroupedKpiAcknowledged, invalidateGroupedKpiAcknowledgement, kpiLabels, kpiRow, sheetRecordsByMonth,
+module.exports = { RecordDateError, RecordLinkError, PlanWeekConflictError, kpiEntry, inspectKpi, explicitKpiMonth, inspectKpiGroup, hasMultipleKpiScores, groupedKpiCandidate, groupedKpiIds, groupedKpiAcknowledged, setGroupedKpiAcknowledged, invalidateGroupedKpiAcknowledgement, invalidGroupedKpiAcknowledgementCount, kpiLabels, kpiRow, sheetRecordsByMonth,
   sheetText, sheetWeek, unlinkedPlanMonths, unlinkedKpiGroups, planWeekConflictContext, kpiHoldContext };
