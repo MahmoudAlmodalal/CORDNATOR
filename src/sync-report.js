@@ -304,10 +304,9 @@ function archivedRequestIssueText(db, target, issue) {
     : detail;
 }
 
-function scopedPlanConflictText(db, target, issue) {
+function currentPlanConflictText(current, target, issue) {
   const history = 'آخر فحص أوقف تحديث الملف بسبب تعارض في أسبوع الخطة';
   const pending = 'لم يتأكّد تحديث الملف في فحص جديد';
-  const current = planPlacementPreview(db, [target], issue.taskId);
   if (!current) return `${history}؛ لا يوجد الآن رابط طلب مطابق للتكليف. ${pending}`;
   if (current.trainerId !== target.trainer.id || ('mapped' in current && !current.mapped)) {
     return `${history}؛ التكليف لم يعد ضمن نطاق الملف. ${pending}`;
@@ -324,7 +323,7 @@ function scopedPlanConflictText(db, target, issue) {
   const why = current.problem === 'unreadable' ? 'اختيار الأسبوع المحفوظ غير قابل للقراءة'
     : current.problem === 'stale' ? 'اختيار الأسبوع المحفوظ لا يطابق الربط الحالي'
       : current.problem === 'unsupported' ? 'الأسبوع خارج نطاق القالب' : 'أسابيع الطلب متعارضة';
-  const action = current.hasDraft ? '؛ راجع مسودّة التصحيح قبل اختيار الأسبوع'
+  const action = current.hasDraft ? '؛ راجع مسودّة التصحيح في /pending تصحيح قبل اختيار الأسبوع'
     : `؛ للاختيار استخدم /planweek ${issue.taskId} مع رقم الأسبوع`;
   return `${history}؛ ${why} للتكليف #${issue.taskId}؛ معاينة الخطة: /planpreview ${issue.taskId}${action}؛ للتعارضات الأخرى: ${planConflictsCommand(target.month, target.trainer.id)}`;
 }
@@ -578,8 +577,12 @@ function buildReport(db, trainers, { month, alias, localId }, asOf, { runtime = 
         holdHint = `؛ البطاقة: /kpicard ${noteId}؛ ${warning ? warning + '؛ ' : ''}${hold}`;
       }
     }
-    const issue = !state.issue ? '' : month && trainer && state.issue.code === 'plan_week_conflict'
-      ? `${scopedPlanConflictText(db, target, state.issue)}. `
+    const planPreview = state.issue?.code === 'plan_week_conflict'
+      ? planPlacementPreview(db, [target], state.issue.taskId) : null;
+    const showCurrentPlan = state.issue?.code === 'plan_week_conflict' &&
+      ((month && trainer) || (planPreview && 'mapped' in planPreview && planPreview.hasDraft));
+    const issue = !state.issue ? '' : showCurrentPlan
+      ? `${currentPlanConflictText(planPreview, target, state.issue)}. `
       : state.issue.code === 'record_link' ? `${archivedRequestIssueText(db, target, state.issue)}. `
       : `${describeIssue(state.issue, taskDateHint)}${holdHint}. `;
     let pending = '';

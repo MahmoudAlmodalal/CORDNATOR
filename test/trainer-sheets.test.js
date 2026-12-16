@@ -1500,6 +1500,17 @@ for (const outside of [false, true]) test(
       return value;
     };
     assert.match(await reportScoped(changed), /لا يطابق الربط الحالي[^\n]+\/planpreview 1\b[^\n]+\/planconflicts 2026-01 id a/u);
+    const setDraft = db.prepare('UPDATE messages SET draft=? WHERE id=1');
+    const pendingDraft = JSON.stringify({ type: 'note', trainer_id: 'a', task_id: null, fixture: 'private draft' });
+    setDraft.run(pendingDraft);
+    for (const value of [await report(changed), await reportScoped(changed)]) {
+      assert.match(value, /لا يطابق الربط الحالي[^\n]+\/planpreview 1[^\n]+راجع مسودّة التصحيح في \/pending تصحيح/u);
+      assert.doesNotMatch(value, /\/planweek|private draft/u);
+    }
+    assert.equal(db.prepare('SELECT draft FROM messages WHERE id=1').get().draft, pendingDraft);
+    assert.deepEqual(JSON.parse(decision()), row);
+    setDraft.run(null);
+    assert.match(await reportScoped(changed), /\/planweek 1/u);
     const moveForPreview = db.prepare('UPDATE tasks SET due_at=? WHERE id=1');
     moveForPreview.run('2026-02-13T15:00:00Z');
     const movedReport = await reportScoped(changed);
