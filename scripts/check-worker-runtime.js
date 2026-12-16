@@ -981,7 +981,7 @@ async function check(bundle, tooling) {
     assert.match(sends.at(-1).text, /رسالة #1402[^\n]+\/task 1402/u);
     assert.doesNotMatch(sends.at(-1).text, /\/(?:task|card) 1401/u);
     await webhook({ message_id: 1407, text: '/pending بطاقات موقوفة' });
-    assert.match(sends.at(-1).text, /رسالة #1401[^\n]+رابط الطلب غير صالح/u);
+    assert.match(sends.at(-1).text, /رسالة #1401[^\n]+رابط الطلب غير صالح: الطلب مرتبط بتكليف آخر/u);
     assert.doesNotMatch(sends.at(-1).text, /رسالة #1402/u);
     await webhook({ message_id: 1405, text: '/card ١٤٠١' });
     assert.match(sends.at(-1).text, /رابط الطلب المحفوظ للتكليف غير صالح/u);

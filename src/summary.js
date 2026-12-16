@@ -479,6 +479,12 @@ function unresolvedMessageReport(db, after, correction, trainer) {
 
 const blockedCardCommand = '/pending بطاقات موقوفة';
 const blockedCardHeading = 'بطاقات موقوفة بسبب رابط طلب غير صالح';
+const blockedCardReasons = {
+  missing_task: 'سجلّ التكليف مفقود',
+  missing_reference: 'الطلب بلا رقم تكليف مرتبط',
+  wrong_task: 'الطلب مرتبط بتكليف آخر',
+  wrong_trainer: 'مدرّب الطلب لا يطابق التكليف',
+};
 const unconfirmedCardCommand = '/pending بطاقات بلا تأكيد';
 const unconfirmedCardSql = 'card_id IS NULL AND card_creation_unconfirmed=1';
 
@@ -501,9 +507,15 @@ function pendingCardReport(db, now, after, filter) {
     : onlyUnconfirmed ? 'بطاقات جديدة بلا تأكيد وصول' : 'بطاقات بانتظار الإرسال أو التحديث';
   if (!total) return `لا توجد ${heading}.`;
   const cardFilter = onlyBlocked ? brokenRequestCardLink() : onlyUnconfirmed ? unconfirmedCardSql : '1';
+  // Explain only rows already matched by the same predicate used to stop delivery.
+  const reasonSql = onlyBlocked ? `CASE
+      WHEN NOT EXISTS (SELECT 1 FROM tasks t WHERE t.id=m.id) THEN 'missing_task'
+      WHEN m.task_id IS NULL THEN 'missing_reference'
+      WHEN m.task_id IS NOT m.id THEN 'wrong_task'
+      ELSE 'wrong_trainer' END` : 'NULL';
   const max = 20;
-  const rows = db.prepare(`SELECT m.id, m.card_id, m.card_creation_unconfirmed, CASE
-      WHEN ${brokenRequestCardLink()} THEN 'broken_request'
+  const rows = db.prepare(`SELECT m.id, m.card_id, m.card_creation_unconfirmed, ${reasonSql} AS reason, CASE
+      WHEN ${onlyBlocked ? '1' : brokenRequestCardLink()} THEN 'broken_request'
       WHEN ${awaitingCorrection()} THEN 'correction'
       WHEN m.type='request' AND m.task_id=m.id AND EXISTS (SELECT 1 FROM tasks WHERE id=m.id) THEN 'task'
       WHEN (${awaitingReview()}) OR (${excludedFromReview()}) THEN 'review'
@@ -515,14 +527,16 @@ function pendingCardReport(db, now, after, filter) {
   const lines = [`${heading}: ${total}`];
   if (!rows.length) return `لا توجد بطاقات أخرى بعد هذا الرقم. للعودة إلى البداية، أرسل ${command}.\n${lines[0]}`;
   let uncertain = false;
-  for (const { id, card_id, card_creation_unconfirmed, lookup } of rows.slice(0, max)) {
+  for (const { id, card_id, card_creation_unconfirmed, lookup, reason } of rows.slice(0, max)) {
     const mayHaveArrived = card_id == null && card_creation_unconfirmed === 1;
     const state = card_id > 0 ? 'تحديث معلّق' : mayHaveArrived ? 'لم يتأكّد وصول البطاقة' : 'لم تُرسل بعد';
-    const recovery = lookup === 'broken_request' ? 'رابط الطلب غير صالح' : `/${lookup} ${id}`;
+    const detail = reason ? `: ${blockedCardReasons[reason]}` : '';
+    const recovery = lookup === 'broken_request' ? 'رابط الطلب غير صالح' + detail : `/${lookup} ${id}`;
     lines.push(`• رسالة #${id} · ${state} · ${recovery}`);
     uncertain ||= mayHaveArrived;
   }
-  if (uncertain) lines.push('قد تكون البطاقة وصلت؛ راجع المحادثة قبل إعادة المحاولة يدويًا.');
+  if (uncertain) lines.push(onlyBlocked ? 'قد تكون بطاقة بلا تأكيد ظهرت سابقًا؛ راجع المحادثة الخاصة.'
+    : 'قد تكون البطاقة وصلت؛ راجع المحادثة قبل إعادة المحاولة يدويًا.');
   lines.push(onlyBlocked ? 'للمراجعة فقط؛ لا تُرسل هذه البطاقات قبل تصحيح رابط الطلب.'
     : 'هذه القائمة لا تعيد الإرسال؛ تحاول الجدولة تسليم البطاقات المعلّقة.');
   const retryAt = onlyBlocked ? null : telegramRetryAt(db, now.getTime());

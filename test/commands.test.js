@@ -597,6 +597,14 @@ test('a broken request card stays pending without blocking valid card recovery o
   }
   assert.match(notices[0], /رسالة #4[^\n]+\/intake 4/u);
   assert.doesNotMatch(notices[0], /عنوان محمي|طلب غير مطابق/u);
+  await request('/pending بطاقات موقوفة', api, 52);
+  const blocked = notices.at(-1);
+  assert.match(blocked, /رسالة #1 · تحديث معلّق · رابط الطلب غير صالح: مدرّب الطلب لا يطابق التكليف/u);
+  assert.match(blocked, /رسالة #2 · تحديث معلّق · رابط الطلب غير صالح: الطلب مرتبط بتكليف آخر/u);
+  assert.match(blocked, /رسالة #3 · لم تُرسل بعد · رابط الطلب غير صالح: الطلب بلا رقم تكليف مرتبط/u);
+  assert.match(blocked, /رسالة #7 · لم تُرسل بعد · رابط الطلب غير صالح: سجلّ التكليف مفقود/u);
+  assert.doesNotMatch(blocked, /عنوان محمي|طلب غير مطابق|رسالة #[456]|\/(?:task|card) \d/u);
+  assert.deepEqual(snapshot(), before);
   for (const id of [1, 2, 3, 7]) {
     await request(`/card ${id}`, api, 60 + id);
     assert.match(notices.at(-1), /رابط الطلب المحفوظ للتكليف غير صالح/u);
