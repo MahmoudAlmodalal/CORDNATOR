@@ -1948,7 +1948,12 @@ test('damaged KPI protection is visible until the scheduled read rebuilds its ob
   const statusKey = `google_sheets_status:${spreadsheetId}`;
   const saved = db.prepare('SELECT value FROM settings WHERE key=?').get(statusKey).value;
   db.prepare('UPDATE settings SET value=? WHERE key=?').run(JSON.stringify({ ...JSON.parse(saved),
-    protectedScores: [{ week: 2, cell: 'fixture private damaged score' }],
+    protectedScores: [
+      { week: 2, cell: 'D8', staleMalformed: 'fixture private malformed reason' },
+      { week: 2, cell: 'D9', staleMalformed: true, nonNumeric: true },
+      { week: 2, cell: 'D10', nonNumeric: false },
+      { week: 4, cell: 'D11' }, // A valid legacy observation.
+    ],
   }), statusKey);
   let instant = Date.parse('2025-12-03T10:59:59Z');
   const scheduled = () => syncTrainerSheets(db, targets, api, new Date(instant), () => instant, { recheckProtectedCells: true });
@@ -1956,17 +1961,18 @@ test('damaged KPI protection is visible until the scheduled read rebuilds its ob
     let output;
     await sendSyncReport(db, [trainer], { message_id, chat: { id: 7 } }, { month: '2025-12' },
       async text => { output = text; }, () => instant);
-    assert.doesNotMatch(output, /fixture private damaged score|fake-sheet-01|0\.7/u);
+    assert.doesNotMatch(output, /fixture private malformed reason|fake-sheet-01|0\.7/u);
     return output;
   };
   const warning = /تعذّر قراءة سجلّ درجات التقييم المحمية/u;
   const before = await report(601);
   assert.match(before, warning);
   assert.match(before, /آخر نجاح مؤكّد: 2025-12-03 12:00/u);
-  assert.doesNotMatch(before, /D8/u);
+  assert.match(before, /أُبقيت درجات يدوية[^\n]+D11 \(الأسبوع 4\)/u);
+  assert.doesNotMatch(before, /D8|D9|D10|درجات قديمة بقيت للمراجعة/u);
   const { backup, backupBytes, validation } = restoreVerifiedSheetsCopy(t, db);
   assert.match(validation.stderr, /workbooks with unreadable saved protected score observations: 1\./u);
-  assert.doesNotMatch(validation.stdout + validation.stderr, /fixture private damaged score/u);
+  assert.doesNotMatch(validation.stdout + validation.stderr, /fixture private malformed reason/u);
   await scheduled();
   assert.deepEqual([calls.reads, calls.batches.length], [1, 1]);
 
@@ -1976,7 +1982,7 @@ test('damaged KPI protection is visible until the scheduled read rebuilds its ob
   assert.match(await report(602), warning);
   await scheduled();
   const after = await report(603);
-  assert.doesNotMatch(after, warning);
+  assert.doesNotMatch(after, /D11|تعذّر قراءة سجلّ درجات التقييم المحمية/u);
   assert.match(after, /أُبقيت درجات يدوية[^\n]+D8 \(الأسبوع 2\)/u);
   assert.deepEqual(manual, savedManual);
   assert.deepEqual([calls.reads, calls.batches.length], [3, 1]);

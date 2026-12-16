@@ -59,7 +59,10 @@ const fileThrottleKey = spreadsheetId => `${fileThrottlePrefix}${spreadsheetId}`
 function safeProtectedScores(value) {
   const cells = new Map();
   if (Array.isArray(value)) for (const entry of value.slice(0, 36)) {
-    if ([1, 2, 3, 4].includes(entry?.week) && typeof entry.cell === 'string' && /^D[1-9]\d{0,6}$/u.test(entry.cell)) {
+    if ([1, 2, 3, 4].includes(entry?.week) && typeof entry.cell === 'string' && /^D[1-9]\d{0,6}$/u.test(entry.cell) &&
+        (entry.nonNumeric === undefined || entry.nonNumeric === true) &&
+        (entry.staleMalformed === undefined || entry.staleMalformed === true) &&
+        !(entry.nonNumeric && entry.staleMalformed)) {
       cells.set(`${entry.week}:${entry.cell}`, { week: entry.week, cell: entry.cell,
         ...(entry.nonNumeric === true ? { nonNumeric: true } : {}),
         ...(entry.staleMalformed === true ? { staleMalformed: true } : {}) });
