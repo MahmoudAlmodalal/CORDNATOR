@@ -25,6 +25,11 @@ function parseSyncRequest(message) {
   if (input === '/sync') return { month: '' };
   const argument = input.match(/^\/sync\s+([\s\S]+)$/u)?.[1];
   if (argument == null) return null;
+  return parseReportScope(argument);
+}
+
+function parseReportScope(argument) {
+  if (!argument) return { month: '' };
   const scope = parseTrainerScope(argument);
   if (scope) return { month: '', ...scope };
   const [, monthPart, filter] = argument.match(/^(\S+)(?:\s+([\s\S]+))?$/u) ?? [];
@@ -32,6 +37,20 @@ function parseSyncRequest(message) {
   const scoped = filter == null ? null : parseTrainerScope(filter);
   return validCalendarMonth(month) && (filter == null || scoped)
     ? { month, ...scoped } : { month: null };
+}
+
+function parseKpiHoldsRequest(message) {
+  if (!Number.isSafeInteger(message?.message_id) || message.forward_origin || typeof message.text !== 'string') return null;
+  const input = message.text.trim();
+  if (!/^\/kpiholds(?=\s|$)/u.test(input)) return null;
+  const argument = input.slice('/kpiholds'.length).trim();
+  if (/[\r\n]/u.test(argument)) return { month: null };
+  const position = argument.match(/(?:^|\s)قبل\s+([0-9٠-٩۰-۹]+)$/u);
+  if (!position && /(?:^|\s)قبل(?=\s|$)/u.test(argument)) return { month: null };
+  const before = position ? Number(position[1].replace(/[٠-٩۰-۹]/gu, digit => String(digit.charCodeAt(0) & 15))) : null;
+  const scope = position ? argument.slice(0, position.index).trim() : argument;
+  if ((position && (!Number.isSafeInteger(before) || before <= 0)) || /(?:^|\s)قبل(?=\s|$)/u.test(scope)) return { month: null };
+  return { ...parseReportScope(scope), before };
 }
 
 function describeIssue(issue) {
@@ -283,29 +302,73 @@ function missingMonthsText(groups, currentMonth, heading, action, scopedTrainer 
   return [heading, ...lines, action].join('\n');
 }
 
-function activeKpiHoldsText(db, trainers, targets, month) {
+function activeKpiHoldsPage(db, trainers, targets, month, before, limit) {
   const scoped = new Map(Array.from(trainers, trainer => [trainer.id, trainer]));
-  if (!scoped.size) return '';
-  const linked = new Set(targets.map(target => `${target.trainer.id}:${target.month}`));
-  const top = [];
+  const linked = targets && new Set(targets.map(target => `${target.trainer.id}:${target.month}`));
+  const rows = [];
   let count = 0;
-  for (const { id, binding } of activeKpiHoldReceipts(db)) {
-    const context = kpiHoldContext(db, id);
-    if (context?.binding !== binding) continue;
-    const trainer = scoped.get(context.trainerId);
-    if (!trainer || (month && month !== context.month)) continue;
-    count++;
-    top.push({ id, trainer, month: context.month, detached: !linked.has(`${trainer.id}:${context.month}`) });
-    top.sort((a, b) => b.id - a.id);
-    if (top.length > 4) top.pop();
+  if (scoped.size) {
+    for (const { id, binding } of activeKpiHoldReceipts(db)) {
+      if (before != null && id >= before) continue;
+      const context = kpiHoldContext(db, id);
+      if (context?.binding !== binding) continue;
+      const trainer = scoped.get(context.trainerId);
+      if (!trainer || (month && month !== context.month)) continue;
+      count++;
+      const detached = linked != null && !linked.has(`${trainer.id}:${context.month}`);
+      rows.push({ id, trainer, month: context.month, detached });
+      rows.sort((a, b) => b.id - a.id);
+      if (rows.length > limit) rows.pop();
+    }
   }
+  return { rows, count };
+}
+
+function formatKpiHoldRow({ id, trainer, month, detached }) {
+  const name = trainerName(trainer.name).slice(0, 70).replace(/[\uD800-\uDBFF]$/u, '');
+  return `• ${name} · ${month}${detached ? ' · الملف غير مرتبط' : ''} · /kpicard ${id} · /kpihold ${id} clear`;
+}
+
+function kpiHoldsCommand(month, localId, before) {
+  return `/kpiholds${month ? ' ' + month : ''}${localId ? ' id ' + localId : ''}${before != null ? ' قبل ' + before : ''}`;
+}
+
+function activeKpiHoldsText(db, trainers, targets, month, localId) {
+  const { rows, count } = activeKpiHoldsPage(db, trainers, targets, month, null, 4);
   if (!count) return '';
-  const lines = top.map(({ id, trainer, month, detached }) => {
-    const name = trainerName(trainer.name).slice(0, 70).replace(/[\uD800-\uDBFF]$/u, '');
-    return `• ${name} · ${month}${detached ? ' · الملف غير مرتبط' : ''} · /kpicard ${id} · /kpihold ${id} clear`;
-  });
-  if (count > top.length) lines.push(`و${count - top.length} أخرى؛ ضيّق العرض بذكر الشهر أو المدرّب.`);
+  const lines = rows.map(formatKpiHoldRow);
+  if (count > rows.length) lines.push(`و${count - rows.length} أخرى؛ اعرضها عبر ${kpiHoldsCommand(month, localId, rows.at(-1).id)}`);
   return [`استثناءات تقييم فعّالة: ${count} (فتح البطاقة ومعاينة الإلغاء)`, ...lines].join('\n');
+}
+
+function buildKpiHoldsReport(db, trainers, { month, alias, localId, before }) {
+  if (month == null) return 'استخدم /kpiholds أو /kpiholds 2026-12 #أحمد. للمتابعة استخدم أمر «قبل» الظاهر أسفل القائمة.';
+  let directory;
+  try { directory = readDirectory(trainers); } catch {
+    return 'تعذّر قراءة دليل المدرّبين. راجع /sync قبل عرض استثناءات التقييم.';
+  }
+  const matches = localId ? [directory.get(localId)].filter(Boolean) : trainersMatchingAlias([...directory.values()], alias);
+  if ((alias || localId) && !matches.length) return 'لم أجد مدرّبًا مطابقًا في الإعدادات. جرّب الوسم أو المعرّف المحلي.';
+  if (alias && matches.length > 1) return ['وجدت أكثر من مدرّب. اختر بالمعرّف المحلي:', ...matches.slice(0, 8)
+    .map(trainer => `${trainerName(trainer.name).slice(0, 70).replace(/[\uD800-\uDBFF]$/u, '')}: ${kpiHoldsCommand(month, trainer.id, before)}`)].join('\n');
+  let targets = null;
+  try { targets = sheetTargets(trainers); } catch {
+    // A stored hold can still be reviewed if the mapping is broken. Do not
+    // call a workbook detached when its configuration could not be read.
+  }
+  const { rows, count } = activeKpiHoldsPage(db, matches, targets, month, before, 10);
+  const lines = rows.length ? ['استثناءات تقييم فعّالة:', ...rows.map(formatKpiHoldRow)]
+    : ['لا توجد استثناءات تقييم فعّالة ضمن هذا العرض.'];
+  if (targets == null) lines.push('تعذّر التحقّق من ربط الملفات. راجع /sync.');
+  if (count > rows.length) lines.push('الأقدم: ' + kpiHoldsCommand(month, alias ? matches[0].id : localId, rows.at(-1).id));
+  return lines.join('\n');
+}
+
+function sendKpiHoldsReport(db, trainers, message, request, send, runtime = 'n8n') {
+  const key = `kpi_holds_report:${message.chat.id}:${message.message_id}`;
+  return sendCommandReply(db, key, send, () => runtime === 'Cloudflare'
+    ? 'قائمة استثناءات Google Sheets متاحة في n8n فقط. لم يتغيّر أي سجل.'
+    : buildKpiHoldsReport(db, trainers, request));
 }
 
 function* unlinkedPlanGroups(db, targets, month) {
@@ -411,7 +474,7 @@ function buildReport(db, trainers, { month, alias, localId }, asOf, { runtime = 
       'التكليفات محفوظة محليًا. اربط ملف الشهر لتظهر في الخطة عند المزامنة التالية.', Boolean(trainer)),
     missingMonthsText(unlinkedKpiGroups(db, trainer ? [trainer] : directory.values(), targets, month), currentMonth,
       'مدخلات تقييم بلا ملف شهر مرتبط', 'اربط ملف الشهر في دليل المدرّبين لتشمله المزامنة التالية.', Boolean(trainer)),
-    activeKpiHoldsText(db, trainer ? [trainer] : directory.values(), targets, month),
+    activeKpiHoldsText(db, trainer ? [trainer] : directory.values(), targets, month, trainer?.id),
   ].filter(Boolean).join('\n\n');
   if (!targets.length && !trainer) return `${notices}\n\nلا توجد ملفات Google Sheets مرتبطة.`;
   if (month) targets = targets.filter(target => target.month === month);
@@ -487,4 +550,4 @@ function sendSyncReport(db, trainers, message, request, send, clock = Date.now, 
   return sendCommandReply(db, key, send, () => buildReport(db, trainers, request, clock(), { ...deployment, chatId: message.chat.id }));
 }
 
-module.exports = { parseSyncRequest, sendSyncReport };
+module.exports = { parseSyncRequest, sendSyncReport, parseKpiHoldsRequest, sendKpiHoldsReport };

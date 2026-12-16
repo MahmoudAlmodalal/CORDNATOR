@@ -791,6 +791,14 @@ async function check(bundle, tooling) {
     assert.deepEqual([edits.length, reminderAttempts.length, downloads.length], beforeRecovery);
     console.log('Local workerd declined the n8n-only hold command without applying or repeating it.');
 
+    const holdsReport = { message_id: 1108, text: '/kpiholds ٢٠٢٦-١٢' };
+    await webhook(holdsReport);
+    await webhook(holdsReport);
+    assert.equal(sends.length, beforeHold + 2);
+    assert.match(sends.at(-1).text, /قائمة استثناءات Google Sheets متاحة في n8n فقط/u);
+    assert.equal(sends.at(-1).reply_parameters?.message_id, 1108);
+    assert.deepEqual([edits.length, reminderAttempts.length, downloads.length], beforeRecovery);
+
     stateDir = mkdtempSync(join(dataDir, 'grouped-kpi-probe-'));
     await restart();
     const groupedText = [

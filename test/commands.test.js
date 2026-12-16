@@ -2732,3 +2732,73 @@ test('/kpicard privately reopens a recorded KPI without changing its revision, s
       [247, 248]);
   } finally { db.close(); }
 });
+
+test('/kpiholds privately pages through matching confirmed exclusions without running sync', async t => {
+  const { kpiHoldContext } = require('../src/trainer-sheet-data');
+  const { kpiHoldKey } = require('../src/kpi-hold-receipt');
+  const { request, options, filename } = fixture(t, db => {
+    db.exec("INSERT INTO trainers(id,name,alias) VALUES ('a','أحمد','أحمد'),('b','سارة','سارة')");
+    const insert = db.prepare(`INSERT INTO messages
+      (id,message_key,original_text,received_at,trainer_id,type,review)
+      VALUES (?, ?, ?, 'fixture invalid date', ?, 'note', 'recorded')`);
+    const set = db.prepare('INSERT INTO settings(key,value) VALUES (?,?)');
+    const add = (id, trainer = 'a', month = '2026-12', held = true, stale = false) => {
+      insert.run(id, 'private-source-' + id, `تقييم جودة الشرح للأسبوع ٤ شهر ${month}: ٧٦٪\nتعليق تجريبي خاص`, trainer);
+      const { binding } = kpiHoldContext(db, id);
+      set.run(kpiHoldKey(id), JSON.stringify({ held, binding: stale ? 'f'.repeat(64) : binding, version: 'a'.repeat(16) }));
+    };
+    for (let id = 21; id <= 33; id++) add(id);
+    add(34, 'a', '2026-12', false);
+    add(35, 'a', '2026-12', true, true);
+    add(36, 'a', '2026-11');
+    add(37, 'b');
+    set.run('export_pending', '1');
+  });
+  options.trainers = [
+    { id: 'a', name: 'أحمد', alias: 'أحمد', google_sheets: { '2026-12': 'private-workbook' } },
+    { id: 'b', name: 'سارة', alias: 'سارة' },
+  ];
+  const snapshot = () => {
+    const db = openDb(filename);
+    try { return [db.prepare('SELECT * FROM messages ORDER BY id').all(),
+      db.prepare("SELECT * FROM settings WHERE key NOT GLOB 'kpi_holds_report:*' AND key NOT GLOB 'sync_report:*' ORDER BY key").all()]; }
+    finally { db.close(); }
+  };
+  const before = snapshot(), replies = [];
+  const api = {
+    async send(text, replyTo) { replies.push({ text, replyTo }); },
+    async card() { assert.fail('report must not send a card'); },
+    async upload() { assert.fail('report must not upload'); },
+    get sheets() { assert.fail('report must not run worksheet sync'); },
+  };
+  const first = '/kpiholds ٢٠٢٦-١٢ #أحمد';
+  await request(first, api, 170, 99);
+  await request(first, api, 170, 7, 'group');
+  assert.deepEqual(replies, []);
+  await request(first, api, 170);
+  await request(first, api, 170);
+  assert.equal(replies.length, 1);
+  assert.equal(replies[0].replyTo, 170);
+  const ids = text => [...text.matchAll(/\/kpicard (\d+)/gu)].map(x => Number(x[1]));
+  assert.deepEqual(ids(replies[0].text), [33, 32, 31, 30, 29, 28, 27, 26, 25, 24]);
+  const next = replies[0].text.match(/\/kpiholds 2026-12 id a قبل 24/u)?.[0];
+  assert.ok(next, 'the continuation must preserve the selected trainer and month');
+  await request(next.replace('24', '٢٤'), api, 171);
+  assert.deepEqual(ids(replies[1].text), [23, 22, 21]);
+  assert.doesNotMatch(replies[1].text, /قبل/u);
+  await request('/kpiholds 2026-11 id a', api, 172);
+  assert.match(replies.at(-1).text, /2026-11 · الملف غير مرتبط · \/kpicard 36 · \/kpihold 36 clear/u);
+  await request('/kpiholds 2026-12 id unknown', api, 173);
+  assert.match(replies.at(-1).text, /لم أجد مدرّبًا/u);
+  await request('/kpiholds قبل 9007199254740992', api, 174);
+  assert.match(replies.at(-1).text, /استخدم \/kpiholds/u);
+  await request('/kpiholds 2026-12 id a قبل 21', api, 175);
+  assert.match(replies.at(-1).text, /لا توجد استثناءات تقييم فعّالة/u);
+  await request('/sync 2026-12 id a', api, 176);
+  assert.match(replies.at(-1).text, /و9 أخرى[^\n]+\/kpiholds 2026-12 id a قبل 30/u);
+  for (const { text } of replies) {
+    assert.doesNotMatch(text, /٧٦٪|جودة الشرح|تعليق تجريبي خاص|private-source|private-workbook|aaaaaaaaaaaaaaaa/u);
+    assert.ok(text.length <= 4096);
+  }
+  assert.deepEqual(snapshot(), before);
+});

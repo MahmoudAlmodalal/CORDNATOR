@@ -12,7 +12,7 @@ import { isHelpRequest, sendHelp } from '../src/help.js';
 import { parsePlanWeekCommand } from '../src/plan-week-input.js';
 import { parseKpiHoldCommand } from '../src/kpi-hold-input.js';
 import { sendCommandReply } from '../src/command-reply.js';
-import { parseSyncRequest, sendSyncReport } from '../src/sync-report.js';
+import { parseSyncRequest, sendSyncReport, parseKpiHoldsRequest, sendKpiHoldsReport } from '../src/sync-report.js';
 import { telegramDelivery, telegramRetryAt } from '../src/telegram-delivery.js';
 import { recordScheduledCheck, recordScheduledResult } from '../src/schedule-status.js';
 import { ProviderRequestError, TelegramSendUnconfirmedError, telegramErrorStatus, requireUploadConfirmation } from '../src/provider-errors.js';
@@ -384,6 +384,11 @@ export class TrainerTrackerDO extends DurableObject {
         const key = `cloud_plan_week:${message.chat.id}:${message.message_id}`;
         await sendCommandReply(this.db, key, reply,
           () => 'اختيار أسبوع الخطة متاح في n8n فقط. نسخة Cloudflare لا تزامن Google Sheets؛ لم يُحفظ أي اختيار.');
+        return { ok: true };
+      }
+      const holdsReport = parseKpiHoldsRequest(message);
+      if (holdsReport) {
+        await sendKpiHoldsReport(this.db, null, message, holdsReport, reply, 'Cloudflare');
         return { ok: true };
       }
       if (parseKpiHoldCommand(message)) {

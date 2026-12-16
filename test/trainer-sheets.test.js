@@ -4800,7 +4800,7 @@ test('/sync lists only scoped active KPI holds and caps undo previews', async t 
   assert.match(all, /استثناءات تقييم فعّالة: 6/u);
   assert.deepEqual([...all.matchAll(/\/kpihold (\d+) clear/gu)].map(match => Number(match[1])), [79, 75, 74, 73]);
   assert.deepEqual([...all.matchAll(/\/kpicard (\d+)/gu)].map(match => Number(match[1])), [79, 75, 74, 73]);
-  assert.match(all, /و2 أخرى؛ ضيّق العرض/u);
+  assert.match(all, /و2 أخرى؛ اعرضها عبر \/kpiholds قبل 73/u);
   const scoped = await report('/sync ٢٠٢٦-١٢ id a');
   assert.match(scoped, /استثناءات تقييم فعّالة: 2/u);
   assert.match(scoped, /\/kpicard 71 · \/kpihold 71 clear/u);

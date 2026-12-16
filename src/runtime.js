@@ -6,7 +6,7 @@ const { sendSummary, parsePendingRequest, sendOpenTasks } = require('./summary')
 const { sendReminders, remindDuringDirectoryFailure } = require('./reminders');
 const { exportPending } = require('./exports');
 const { sheetTargets, syncTrainerSheets } = require('./trainer-sheets');
-const { parseSyncRequest, sendSyncReport } = require('./sync-report');
+const { parseSyncRequest, sendSyncReport, parseKpiHoldsRequest, sendKpiHoldsReport } = require('./sync-report');
 const { isHelpRequest, sendHelp } = require('./help');
 const { parsePlanWeekCommand } = require('./plan-week-input');
 const { sendPlanWeekReply } = require('./plan-week-command');
@@ -48,6 +48,11 @@ async function execute({
     const syncRequest = parseSyncRequest(message);
     if (syncRequest) {
       await sendSyncReport(db, trainers, message, syncRequest, reply, clock);
+      return;
+    }
+    const holdsReport = parseKpiHoldsRequest(message);
+    if (holdsReport) {
+      await sendKpiHoldsReport(db, trainers, message, holdsReport, reply);
       return;
     }
     const planWeekRequest = parsePlanWeekCommand(message);
