@@ -506,15 +506,20 @@ function planMonthBounds(month) {
 function unlinkedPlanTasks(db, trainerId, linked, month, after, limit) {
   if (!validCalendarMonth(month) || !linked.size || linked.has(month)) return [];
   // A malformed saved deadline must not fall back to the request date.
-  const match = `SELECT t.id,m.task_id IS t.id AS can_open,${planMonthInstant} AS instant
+  const match = `SELECT t.id,m.task_id IS t.id AS can_open,${planMonthInstant} AS instant,t.due_at,m.original_at
     FROM tasks t ${planRequestJoin} WHERE t.trainer_id=? AND t.id>?`;
+  // Only classify the source for returned rows, not the whole trainer history.
+  const source = `CASE WHEN due_at IS NOT NULL AND due_at<>'' THEN 'deadline'
+    WHEN ${sqlInstant('original_at', { validateDay: true })} IS NOT NULL THEN 'original' ELSE 'receipt' END`;
+  const display = ({ id, can_open, instant, source }) => ({ id, can_open, day: localDay.format(localDate(instant)), source });
   const bounds = planMonthBounds(month);
-  if (bounds) return db.prepare(`SELECT id,can_open FROM (${match})
-    WHERE instant>=? AND instant<? ORDER BY id LIMIT ?`).all(trainerId, after, ...bounds, limit);
+  if (bounds) return db.prepare(`SELECT id,can_open,instant,${source} AS source FROM (
+    SELECT * FROM (${match}) WHERE instant>=? AND instant<? ORDER BY id LIMIT ?
+  ) ORDER BY id`).all(trainerId, after, ...bounds, limit).map(display);
   const rows = [];
-  for (const { id, can_open, instant } of db.prepare(match + ' ORDER BY t.id').iterate(trainerId, after)) {
-    if (instant == null || period(instant, 0).month !== month) continue;
-    rows.push({ id, can_open });
+  for (const row of db.prepare(`SELECT *,${source} AS source FROM (${match}) ORDER BY id`).iterate(trainerId, after)) {
+    if (row.instant == null || period(row.instant, 0).month !== month) continue;
+    rows.push(display(row));
     if (rows.length >= limit) break;
   }
   return rows;

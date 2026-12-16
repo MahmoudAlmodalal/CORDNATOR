@@ -45,9 +45,13 @@ function buildReport(db, trainers, { month, alias, localId, after }) {
   const rows = unlinkedPlanTasks(db, trainer.id, linkedMonths, month, after, 11);
   if (!rows.length) return 'لا توجد تكليفات أخرى تنتظر ربط ملف الخطة لهذا المدرّب والشهر.';
   const name = trainer.name.replace(/\s+/gu, ' ').trim().slice(0, 100).replace(/[\uD800-\uDBFF]$/u, '');
+  const sourceLabels = { deadline: 'الموعد المحفوظ', original: 'تاريخ الطلب', receipt: 'وقت التحويل' };
   const lines = [`تكليفات محفوظة بلا ملف خطة · ${name} · ${month} (بتوقيت القدس)`,
-    ...rows.slice(0, 10).map(({ id, can_open }) => can_open
-      ? `• /task ${id}` : `• #${id} · ربط قديم؛ راجع رقم الرسالة في الأرشيف`)];
+    ...rows.slice(0, 10).map(({ id, can_open, day, source }) => {
+      const reason = `${sourceLabels[source]}: ${day}`;
+      return can_open ? `• /task ${id} · ${reason}`
+        : `• #${id} · ${reason} · ربط قديم؛ راجع رقم الرسالة في الأرشيف`;
+    })];
   if (rows.length > 10) lines.push('التالي: ' + planMissingCommand(month, trainer.id, rows[9].id));
   return lines.join('\n');
 }
