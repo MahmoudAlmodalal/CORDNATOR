@@ -830,16 +830,52 @@ async function check(bundle, tooling) {
     await webhook({ message_id: 1204, text: '/sync' });
     assert.match(sends.at(-1).text, /\/pending تقييمات مجمعة/u);
     assert.match(sends.at(-1).text, /مزامنة Google Sheets غير متاحة في نسخة Cloudflare/u);
+    const groupedButton = label => edits.at(-1)?.reply_markup?.inline_keyboard.flat()
+      .find(button => button.text === label)?.callback_data;
+    const dismissGroup = groupedButton('تم فصل التقييمات');
+    assert.ok(dismissGroup, 'the saved group has a dismiss button');
+    const wrongSender = buttonTap(groupedCardId, dismissGroup);
+    wrongSender.callback_query.from.id = 8;
+    const beforeWrongSender = [edits.length, answers.length, sends.length];
+    await update(wrongSender, { ok: true, ignored: true });
+    assert.deepEqual([edits.length, answers.length, sends.length], beforeWrongSender);
+
+    await press(groupedCardId, dismissGroup);
+    assert.match(edits.at(-1).text, /أُخرجت من القائمة دون مزامنة الرسالة الأصلية/u);
+    await runtime.dispose();
+    runtime = undefined;
+    const groupedFilename = findDisposableTracker(stateDir, []);
+    const dismissStore = new DatabaseSync(groupedFilename, { readOnly: true });
+    try {
+      const receipt = dismissStore.prepare('SELECT value FROM settings WHERE key=?').get('grouped_kpi_ack:1201');
+      assert.match(receipt?.value, /^v1:[a-f0-9]{64}$/u);
+    } finally { dismissStore.close(); }
+    runtime = boot();
+    await webhook({ ...reportCommand, message_id: 1205 });
+    assert.match(sends.at(-1).text, /لا توجد تقييمات مجمّعة/u);
+    await webhook({ message_id: 1206, text: '/sync' });
+    assert.doesNotMatch(sends.at(-1).text, /\/pending تقييمات مجمعة/u);
+    await webhook({ ...groupedLookup, message_id: 1207 });
+    const restoreGroup = groupedButton('إرجاع إلى قائمة التقييمات المجمّعة');
+    assert.ok(restoreGroup, 'the original archive card still opens after dismissal and restart');
+    await press(groupedCardId, restoreGroup);
+    const beforeStaleDismiss = edits.length;
+    await press(groupedCardId, dismissGroup);
+    assert.equal(edits.length, beforeStaleDismiss);
+    assert.match(answers.at(-1).text, /افتح أحدث بطاقة/u);
+    await webhook({ ...reportCommand, message_id: 1208 });
+    assert.match(sends.at(-1).text, /\/kpigroup 1201/u);
     assert.deepEqual([downloads.length, reminderAttempts.length], noSideEffects);
     await runtime.dispose();
     runtime = undefined;
-    const groupedStore = new DatabaseSync(findDisposableTracker(stateDir, []), { readOnly: true });
+    const groupedStore = new DatabaseSync(groupedFilename, { readOnly: true });
     try {
       const rows = groupedStore.prepare('SELECT id,original_text,review,card_id FROM messages ORDER BY id').all()
         .map(row => ({ ...row }));
       assert.deepEqual(rows, [{ id: 1201, original_text: groupedText, review: 'pending', card_id: groupedCardId }]);
+      assert.equal(groupedStore.prepare('SELECT value FROM settings WHERE key=?').get('grouped_kpi_ack:1201'), undefined);
     } finally { groupedStore.close(); }
-    console.log('Local workerd retained the archived KPI group and reopened its card after restart without exporting or exposing scores in the list.');
+    console.log('Local workerd reopened and restored a dismissed KPI group after restart without changing its archive or exporting.');
   } finally {
     try { await runtime?.dispose(); } finally { rmSync(dataDir, { recursive: true, force: true }); }
   }
