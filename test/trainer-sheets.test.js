@@ -430,6 +430,22 @@ test('an unusable deadline holds only its trainer’s Sheets and /sync points to
   assert.match(messages[0], /أحمد.+تاريخ غير صالح.+\/task 1/u);
   assert.doesNotMatch(messages[0], /2026-02-30|2026-03-02|fake-january/u);
 
+  // The saved sync failure can outlive the archive relationship.
+  const changeLink = (trainer, task) => {
+    const repair = openDb(filename);
+    try { repair.prepare('UPDATE messages SET trainer_id=?,task_id=? WHERE id=1').run(trainer, task); }
+    finally { repair.close(); }
+  };
+  for (const [i, [trainer, task]] of [['b',1], ['a',null]].entries()) {
+    changeLink(trainer, task);
+    await report(91 + i);
+    assert.match(messages.at(-1), /تاريخ غير صالح للتكليف #1؛ رابط الطلب غير صالح/u);
+    assert.doesNotMatch(messages.at(-1), /\/task 1\b|أرسل الحضور|fake-january/u);
+  }
+  changeLink('a', 1);
+  assert.deepEqual(reads, ['fake-january-b']);
+  assert.deepEqual(writes, ['fake-january-b']);
+
   const chat = { id: 7, type: 'private' };
   const from = { id: 7 };
   await run({ ...options, update: { message: { message_id: 2, chat, from, text: '/task 1' } } });
@@ -450,7 +466,7 @@ test('an unusable deadline holds only its trainer’s Sheets and /sync points to
   assert.deepEqual(reads, ['fake-january-b', 'fake-january-a']);
   assert.deepEqual(writes, ['fake-january-b', 'fake-january-a']);
   await report(4);
-  assert.match(messages[1], /بها مشكلة: 0/u);
+  assert.match(messages.at(-1), /بها مشكلة: 0/u);
 });
 const cell = value => ({ userEnteredValue: typeof value === 'number'
   ? { numberValue: value } : { stringValue: value } });
@@ -2873,7 +2889,7 @@ test('an unreadable Sheets status repairs itself without rewriting a current fil
   assert.deepEqual(reads, [first, second]);
   assert.deepEqual(writes, [second]);
   await report(2);
-  assert.match(messages[1], /بها مشكلة: 0/u);
+  assert.match(messages.at(-1), /بها مشكلة: 0/u);
 });
 
 test('invalid status shapes are treated as unreadable without discarding a valid last success', t => {
@@ -2968,7 +2984,7 @@ async function checkSheetsQuotaIsolation(t, restore) {
   assert.deepEqual([...workbooks.values()].map(book => book.sheets[2].data[0].rowData[7].values[5]), originalManual);
   if (backup) assert.deepEqual(readFileSync(backup.backup), backup.backupBytes);
   await sync(2);
-  assert.match(messages[1], /بها مشكلة: 0/u);
+  assert.match(messages.at(-1), /بها مشكلة: 0/u);
   assert.doesNotMatch(messages[1], /مؤجّلة|HTTP 429/u);
 }
 

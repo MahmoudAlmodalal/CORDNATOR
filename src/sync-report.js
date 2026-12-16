@@ -54,7 +54,7 @@ function parseKpiHoldsRequest(message) {
   return { ...parseReportScope(scope), before };
 }
 
-function describeIssue(issue) {
+function describeIssue(issue, taskDateHint = '') {
   const week = [1, 2, 3, 4].includes(issue.week) ? `، تبويب «الأسبوع ${issue.week}»` : '';
   const cell = typeof issue.cell === 'string' && /^[A-F][1-9]\d{0,6}$/u.test(issue.cell) ? ` في ${issue.cell}` : '';
   const other = typeof issue.otherCell === 'string' && /^B[1-9]\d{0,6}$/u.test(issue.otherCell) ? ` و${issue.otherCell}` : '';
@@ -96,7 +96,7 @@ function describeIssue(issue) {
           : `تعارض في أسبوع خطة التكليف ${task}؛ لم يُحدَّث الملف. راجع البطاقة عبر /task ${issue.taskId}`;
     }
     case 'record_date': return Number.isSafeInteger(issue.taskId) && issue.taskId > 0
-      ? `تاريخ غير صالح للتكليف #${issue.taskId}؛ راجع البطاقة عبر /task ${issue.taskId}`
+      ? `تاريخ غير صالح للتكليف${taskDateHint}`
       : Number.isSafeInteger(issue.noteId) && issue.noteId > 0
         ? `تاريخ غير صالح في ملاحظة تقييم #${issue.noteId}؛ راجع عمود «رقم الرسالة في البوت» في أرشيف المدرب؛ إعادة التحويل لا تصلح تاريخ الرسالة القديمة`
         : 'تاريخ غير صالح في ملاحظة تقييم؛ راجع أرشيف المدرب';
@@ -531,6 +531,18 @@ function buildReport(db, trainers, { month, alias, localId }, asOf, { runtime = 
     const success = Date.parse(state.lastSuccess);
     const result = Number.isFinite(success) ? `آخر نجاح مؤكّد: ${formatDeadline(success)}`
       : hasProblem ? 'لا يوجد نجاح مؤكّد بعد' : 'لا توجد نتيجة مزامنة مسجّلة';
+    let taskDateHint = '';
+    if (state.issue?.code === 'record_date' && Number.isSafeInteger(state.issue.taskId) && state.issue.taskId > 0) {
+      const { taskId } = state.issue;
+      // Keep the saved sync result, but verify that its current archive link
+      // still belongs to this target before suggesting a private card.
+      const task = db.prepare(`SELECT m.id IS NOT NULL AS has_card FROM tasks t
+        LEFT JOIN messages m ON m.id=t.id AND m.type='request' AND m.task_id=t.id AND m.trainer_id=t.trainer_id
+        WHERE t.id=? AND t.trainer_id=?`).get(taskId, targetTrainer.id);
+      taskDateHint = task?.has_card ? ` #${taskId}؛ راجع البطاقة عبر /task ${taskId}`
+        : task ? ` #${taskId}؛ رابط الطلب غير صالح، راجع الأرشيف`
+          : '؛ التكليف المحفوظ لم يعد ضمن نطاق الملف، راجع آخر فحص';
+    }
     let holdHint = '';
     if (state.issue?.code === 'record_date' && state.issue.taskId == null) {
       const { noteId } = state.issue;
@@ -546,7 +558,7 @@ function buildReport(db, trainers, { month, alias, localId }, asOf, { runtime = 
     }
     const issue = !state.issue ? '' : month && trainer && state.issue.code === 'plan_week_conflict'
       ? `${scopedPlanConflictText(db, target, state.issue)}. `
-      : `${describeIssue(state.issue)}${holdHint}. `;
+      : `${describeIssue(state.issue, taskDateHint)}${holdHint}. `;
     let pending = '';
     if (state.pendingWrite && state.issue?.code !== 'write_unconfirmed') {
       pending = state.issue?.code === 'mapping_changed'
