@@ -3,7 +3,7 @@ const { trainerChoices, trainerIdentity, formerTrainerReplySelection } = require
 const { candidates, requestAfterReply, confirmedLink, replyOutcome, reportsDeliveryAccessFailure } = require('./replies');
 const { duePrompt, formatDeadline, formatSavedDeadline, readDueDraft } = require('./dates');
 const { kpiHoldRecordWarning } = require('./kpi-hold-receipt');
-const { inspectKpi, inspectKpiGroup, hasNumberedKpiHeading, groupedKpiAcknowledged, explicitKpiArchiveDateStatus, implicitKpiPeriod } = require('./trainer-sheet-data');
+const { inspectKpi, inspectKpiGroup, hasLegacyFenceHiddenKpi, hasNumberedKpiHeading, groupedKpiAcknowledged, explicitKpiArchiveDateStatus, implicitKpiPeriod } = require('./trainer-sheet-data');
 const { sqlCalendarInstant, sqlDeadline, instantMillis } = require('./sql-timestamps');
 const { readCorrectionDraft, correctionTrainerUnavailable } = require('./corrections');
 
@@ -115,6 +115,9 @@ function renderCard(db, m, view = {}) {
   const kpi = kpiCard ? inspectKpi(m.original_text) : null;
   const alreadyRecordedNote = m.type === 'note' && m.review === 'recorded';
   const grouped = kpiCard && !alreadyRecordedNote ? inspectKpiGroup(m.original_text) : null;
+  if (alreadyRecordedNote && !draft && kpi?.entry && hasLegacyFenceHiddenKpi(m.original_text)) {
+    lines.push('مراجعة تقييم قديم: توجد أكثر من درجة في رسالة محفوظة بعلامة كود غير مغلقة. راجع الدرجات قبل الاعتماد عليها؛ لم يغيّر فتح البطاقة طريقة مزامنة السجل القديم.');
+  }
   if (grouped) {
     lines.push('حُفظ النص في الأرشيف، ولم تُسجّل أي درجة للمزامنة. حوّل كل تقييم في رسالة منفصلة.');
     if (grouped.invalidPeriod) lines.push('صحّح فترة أحد التقييمات: اكتب أسبوعًا واحدًا وشهرًا صالحًا.');

@@ -5252,3 +5252,36 @@ test('confirming each plan week shows remaining conflicts without touching the w
   assert.deepEqual(plan, writtenPlan);
   assert.deepEqual(tasks(), original);
 });
+
+test('a recorded KPI card warns about a legacy dangling fence without reclassifying the archive', async t => {
+  const db = openDb();
+  t.after(() => db.close());
+  loadTrainers(db, [{ id: 'a', name: 'أحمد' }]);
+  const first = 'تقييم جودة الشرح للأسبوع ٤ شهر ٢٠٢٦-١٢: ٨٠٪';
+  const second = 'تقييم جودة التلاخيص للأسبوع ١ شهر ٢٠٢٧-٠١: ٩٠٪';
+  const fence = String.fromCharCode(96).repeat(3);
+  const broken = [first, fence, second].join('\n');
+  const balanced = [first, fence, second, fence].join('\n');
+  const put = db.prepare(`INSERT INTO messages(id,message_key,trainer_id,original_text,type,review,received_at,revision,card_id)
+    VALUES (?,?,'a',?,'note','recorded','2027-01-01T12:00:00Z',4,?)`);
+  put.run(241, 'fixture:broken', broken, 501);
+  put.run(242, 'fixture:balanced', balanced, 502);
+  put.run(243, 'fixture:legacy', [first, second].join('\n'), 503);
+  const rows = () => db.prepare('SELECT original_text,review,revision FROM messages ORDER BY id').all();
+  const now = new Date('2027-01-01T14:00:00Z');
+  const plan = () => [...sheetRecordsByMonth(db, 'a', ['2026-12', '2027-01'], now)];
+  const before = rows(), originalPlan = plan(), cards = [];
+  const api = { async card(id, card) { cards.push(card); return id; }, async send() {} };
+  for (const [i, id] of [241,242,243].entries()) await handleUpdate(db, {
+    message: { message_id: 71 + i, chat: { id: 7, type: 'private' }, from: { id: 7 }, text: '/kpicard ' + id },
+  }, { chatId: 7, coordinatorId: 7 }, api, now);
+  const warning = /مراجعة تقييم قديم: توجد أكثر من درجة في رسالة محفوظة بعلامة كود غير مغلقة/u;
+  assert.match(cards[0].text, warning);
+  assert.match(cards[0].text, /لم يغيّر فتح البطاقة طريقة مزامنة السجل القديم/u);
+  assert.doesNotMatch(cards[0].text, /لم تُسجّل أي درجة للمزامنة/u);
+  assert.doesNotMatch(cards[1].text, warning);
+  assert.doesNotMatch(cards[2].text, warning);
+  assert.deepEqual(rows(), before);
+  assert.deepEqual(plan(), originalPlan);
+  assert.equal(originalPlan[1][1].evaluations.length, 0);
+});

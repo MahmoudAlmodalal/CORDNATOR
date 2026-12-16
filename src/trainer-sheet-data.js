@@ -212,7 +212,7 @@ function hasNumberedKpiHeading(text) {
   return declaration !== first && kpiEntry(declaration)?.score != null;
 }
 
-function* groupedKpiScoreLines(text) {
+function* groupedKpiScoreLines(text, recoverUnclosedFence = true) {
   const lines = String(text ?? '').trim().split(/\r?\n/u);
   if (lines.length < 2) return;
   const first = withoutKpiListMarker(lines[0]);
@@ -238,6 +238,7 @@ function* groupedKpiScoreLines(text) {
       if (end < lines.length) i = end;
       // A dangling opener is not an example. Review the tail as ordinary
       // text, ignoring fence markers; don't repeatedly search that suffix.
+      else if (!recoverUnclosedFence) return;
       else seekFence = false;
       continue;
     }
@@ -264,6 +265,13 @@ function hasMultipleKpiScores(text) {
   let scores = 0;
   for (const _line of groupedKpiScoreLines(text)) if (++scores >= 2) return true;
   return false;
+}
+
+function hasLegacyFenceHiddenKpi(text) {
+  if (!hasMultipleKpiScores(text)) return false;
+  let oldCount = 0;
+  for (const _line of groupedKpiScoreLines(text, false)) if (++oldCount >= 2) return false;
+  return true;
 }
 
 function inspectKpiGroup(text) {
@@ -722,5 +730,5 @@ function sheetRecordsByMonth(db, trainerId, months, now, targetsByMonth = new Ma
   return byMonth;
 }
 
-module.exports = { RecordDateError, RecordLinkError, PlanWeekConflictError, kpiEntry, inspectKpi, explicitKpiMonth, inspectKpiGroup, hasMultipleKpiScores, hasNumberedKpiHeading, groupedKpiCandidate, groupedKpiIds, groupedKpiAcknowledged, setGroupedKpiAcknowledged, invalidateGroupedKpiAcknowledgement, invalidGroupedKpiAcknowledgementCount, staleKpiHoldCounts, kpiLabels, kpiRow, explicitKpiArchiveDateStatus, implicitKpiPeriod, sheetRecordsByMonth,
+module.exports = { RecordDateError, RecordLinkError, PlanWeekConflictError, kpiEntry, inspectKpi, explicitKpiMonth, inspectKpiGroup, hasMultipleKpiScores, hasLegacyFenceHiddenKpi, hasNumberedKpiHeading, groupedKpiCandidate, groupedKpiIds, groupedKpiAcknowledged, setGroupedKpiAcknowledged, invalidateGroupedKpiAcknowledgement, invalidGroupedKpiAcknowledgementCount, staleKpiHoldCounts, kpiLabels, kpiRow, explicitKpiArchiveDateStatus, implicitKpiPeriod, sheetRecordsByMonth,
   sheetText, sheetWeek, unlinkedPlanMonths, unlinkedPlanTasks, unresolvedPlanWeeks, unlinkedKpiGroups, planPlacementPreview, ineligiblePlanWeekChoiceCount, planWeekConflictContext, kpiHoldContext };
