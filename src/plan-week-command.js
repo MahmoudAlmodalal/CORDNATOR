@@ -3,8 +3,9 @@
 const { createHash, randomBytes } = require('node:crypto');
 const { readDirectory, transaction } = require('./db');
 const { sheetTargets } = require('./trainer-sheets');
-const { planWeekConflictContext } = require('./trainer-sheet-data');
+const { planWeekConflictContext, unresolvedPlanWeeks } = require('./trainer-sheet-data');
 const { planWeekDecisionKey, readPlanWeekDecision } = require('./plan-week-receipt');
+const { planConflictsCommand } = require('./plan-missing-report');
 const { sendCommandReply } = require('./command-reply');
 
 function confirmationCode(context, choice, current) {
@@ -41,7 +42,11 @@ function resolvePlanWeekCommand(db, trainers, { taskId, choice, token }) {
     binding: context.binding, week: selected, version: randomBytes(8).toString('hex'),
   }));
   if (selected == null) return 'أُلغي اختيار أسبوع الخطة؛ يعود التعارض إلى تقرير المزامنة عند الفحص التالي.';
-  return `حُفظ الأسبوع ${selected} لخطة التكليف #${taskId} في شهر ${context.month}. سيُستخدم في المزامنة التالية دون تغيير الموعد أو التذكير.`;
+  const remaining = unresolvedPlanWeeks(db, context.target, 0, 1).length > 0;
+  const message = `حُفظ الأسبوع ${selected} لخطة التكليف #${taskId} في شهر ${context.month} دون تغيير الموعد أو التذكير.`;
+  return remaining
+    ? `${message}\nبقي تعارض آخر في أسابيع هذا الملف. راجع ${planConflictsCommand(context.month, context.target.trainer.id)}.`
+    : `${message}\nلا توجد تعارضات أسابيع أخرى محليًا لهذا الملف؛ الفحص المجدول يتحقّق من بقية الشروط قبل الكتابة.`;
 }
 
 function sendPlanWeekReply(db, trainers, message, request, send) {

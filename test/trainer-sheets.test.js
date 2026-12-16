@@ -5151,3 +5151,69 @@ test('implicit KPI card routing matches the validated archive date before any Sh
   assert.match(unclear, /تعذّر تحديد فترة التقييم من التاريخ المحفوظ/u);
   assert.doesNotMatch(unclear, /فترة التقييم بحسب|2026-02|2026-03|2027-01/u);
 });
+
+test('confirming each plan week shows remaining conflicts without touching the workbook', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'cordnator-next-week-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const filename = join(dir, 'tracker.sqlite');
+  const trainer = { id: 'a', name: 'أحمد', google_sheets: { '2026-01': 'synthetic-january' } };
+  const now = new Date('2026-01-15T12:00:00Z');
+  const clock = () => now.getTime();
+  const db = openDb(filename);
+  t.after(() => db.close());
+  loadTrainers(db, [trainer]);
+  const insert = db.prepare(`INSERT INTO messages(id,message_key,trainer_id,type,review,task_id,original_text,received_at)
+    VALUES (?,?,'a','request','recorded',?,?, '2026-01-01T11:00:00Z')`);
+  for (const id of [61,62]) {
+    insert.run(id, 'fixture:' + id, id, 'طلب تجريبي من الأسبوع ٢ إلى الأسبوع ٣');
+    db.prepare("INSERT INTO tasks(id,trainer_id,title,due_at,last_reminder_for) VALUES (?,'a',?,'2026-01-15T15:00:00Z','2026-01-15T15:00:00Z')")
+      .run(id, 'عنوان خاص ' + id);
+  }
+  const tasks = () => db.prepare('SELECT * FROM tasks ORDER BY id').all();
+  const original = tasks(), replies = [], writes = [], reads = [];
+  const cmd = (message_id, text, trainers = [trainer]) => run({
+    filename, trainers, now, clock, config: { chatId: 7, coordinatorId: 7 },
+    update: { message: { message_id, text, from: { id: 7 }, chat: { id: 7, type: 'private' } } },
+    api: {
+      async send(text) { replies.push(text); },
+      async upload() { assert.fail('selection must not export'); },
+      get sheets() { assert.fail('selection must not open a workbook'); },
+    },
+  });
+  const book = fakeWorkbook(trainer.name, 1, 2026).workbook;
+  const plan = book.sheets[0].data[0].rowData;
+  const manualIndex = plan.findIndex(row => row.values[0]?.userEnteredValue?.stringValue === 'الأسبوع 2') + 2;
+  plan[manualIndex].values[5] = { note: 'fixture manual note' };
+  const sync = () => syncTrainerSheets(db, sheetTargets([trainer]), {
+    async read(id) { reads.push(id); return structuredClone(book); },
+    async write(id, changes) { writes.push(id); applyCellChanges(book, changes); },
+  }, now, clock);
+  await cmd(801, '/planweek 61 2');
+  assert.doesNotMatch(replies.at(-1), /\/planconflicts/u);
+  const first = replies.at(-1).match(/\/planweek 61 2 [a-f0-9]{16}/u)?.[0];
+  assert.ok(first);
+  await cmd(802, first, [{ ...trainer, google_sheets: { '2026-01': 'other-fixture' } }]);
+  assert.match(replies.at(-1), /لم يُحفظ الاختيار/u);
+  await cmd(803, first);
+  assert.match(replies.at(-1), /حُفظ الأسبوع 2[^\n]+#61[\s\S]+تعارض آخر[^\n]+\/planconflicts 2026-01 id a/u);
+  const count = replies.length;
+  await cmd(803, first);
+  assert.equal(replies.length, count);
+  await assert.rejects(sync(), /Conflicting plan weeks/u);
+  assert.deepEqual([reads,writes], [[],[]]);
+
+  await cmd(804, '/planweek 62 3');
+  const second = replies.at(-1).match(/\/planweek 62 3 [a-f0-9]{16}/u)?.[0];
+  assert.ok(second);
+  await cmd(805, second);
+  assert.match(replies.at(-1), /لا توجد تعارضات أسابيع أخرى محليًا[^\n]+الفحص المجدول/u);
+  assert.doesNotMatch(replies.at(-1), /\/planconflicts|نجحت المزامنة|synthetic-january|عنوان خاص/u);
+  assert.deepEqual([reads,writes], [[],[]]);
+  await sync();
+  assert.deepEqual(reads, ['synthetic-january']);
+  assert.deepEqual(writes, ['synthetic-january']);
+  assert.equal(plan[manualIndex].values[5].note, 'fixture manual note');
+  assert.ok(plan.some(row => row.values[1]?.note?.includes('plan:61')));
+  assert.ok(plan.some(row => row.values[1]?.note?.includes('plan:62')));
+  assert.deepEqual(tasks(), original);
+});

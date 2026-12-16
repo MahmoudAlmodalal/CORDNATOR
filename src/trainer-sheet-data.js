@@ -514,7 +514,7 @@ function planWeekConflictContext(db, targets, taskId) {
   if (date == null) return null;
   const { month } = period(date, 0);
   const target = targets.find(item => item.trainer.id === task.trainer_id && item.month === month);
-  return target ? { month, trainerName: target.trainer.name, revision: task.revision, binding: planWeekBinding(task, target) } : null;
+  return target ? { month, target, trainerName: target.trainer.name, revision: task.revision, binding: planWeekBinding(task, target) } : null;
 }
 
 const planDue = sqlDeadline('t.due_at'), planRequested = messageInstant('m');
