@@ -23,4 +23,14 @@ function unreadableKpiHoldCount(db) {
   return count;
 }
 
-module.exports = { kpiHoldKey, parseKpiHold, unreadableKpiHoldCount };
+function* activeKpiHoldReceipts(db) {
+  for (const { key, value } of db.prepare('SELECT key,value FROM settings WHERE key GLOB ?').iterate(prefix + '*')) {
+    const suffix = key.slice(prefix.length);
+    const id = Number(suffix);
+    if (!/^[1-9]\d*$/u.test(suffix) || !Number.isSafeInteger(id)) continue;
+    const saved = parseKpiHold(value);
+    if (saved?.held) yield { id, binding: saved.binding };
+  }
+}
+
+module.exports = { kpiHoldKey, parseKpiHold, unreadableKpiHoldCount, activeKpiHoldReceipts };

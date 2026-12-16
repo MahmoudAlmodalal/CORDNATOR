@@ -17,7 +17,7 @@ const { awaitingIntake } = require('./archive');
 const { awaitingReview } = require('./replies');
 const { awaitingCorrection } = require('./corrections');
 const { kpiLabels, unlinkedKpiGroups, unlinkedPlanMonths, kpiHoldContext } = require('./trainer-sheet-data');
-const { kpiHoldKey, parseKpiHold } = require('./kpi-hold-receipt');
+const { kpiHoldKey, parseKpiHold, activeKpiHoldReceipts } = require('./kpi-hold-receipt');
 
 function parseSyncRequest(message) {
   if (!Number.isSafeInteger(message?.message_id) || message.forward_origin || typeof message.text !== 'string') return null;
@@ -283,6 +283,31 @@ function missingMonthsText(groups, currentMonth, heading, action, scopedTrainer 
   return [heading, ...lines, action].join('\n');
 }
 
+function activeKpiHoldsText(db, targets, month) {
+  const linked = new Map(targets.filter(target => !month || target.month === month)
+    .map(target => [`${target.trainer.id}:${target.month}`, target.trainer]));
+  if (!linked.size) return '';
+  const top = [];
+  let count = 0;
+  for (const { id, binding } of activeKpiHoldReceipts(db)) {
+    const context = kpiHoldContext(db, id);
+    if (context?.binding !== binding) continue;
+    const trainer = linked.get(`${context.trainerId}:${context.month}`);
+    if (!trainer) continue;
+    count++;
+    top.push({ id, trainer, month: context.month });
+    top.sort((a, b) => b.id - a.id);
+    if (top.length > 4) top.pop();
+  }
+  if (!count) return '';
+  const lines = top.map(({ id, trainer, month }) => {
+    const name = trainerName(trainer.name).slice(0, 70).replace(/[\uD800-\uDBFF]$/u, '');
+    return `• ${name} · ${month} · /kpihold ${id} clear`;
+  });
+  if (count > top.length) lines.push(`و${count - top.length} أخرى؛ ضيّق العرض بذكر الشهر أو المدرّب.`);
+  return [`استثناءات تقييم فعّالة: ${count} (أوامر معاينة الإلغاء)`, ...lines].join('\n');
+}
+
 function* unlinkedPlanGroups(db, targets, month) {
   const configured = new Map();
   for (const target of targets) {
@@ -377,6 +402,7 @@ function buildReport(db, trainers, { month, alias, localId }, asOf, { runtime = 
       'التكليفات محفوظة محليًا. اربط ملف الشهر لتظهر في الخطة عند المزامنة التالية.', Boolean(trainer)),
     missingMonthsText(unlinkedKpiGroups(db, trainer ? [trainer] : directory.values(), targets, month), currentMonth,
       'مدخلات تقييم بلا ملف شهر مرتبط', 'اربط ملف الشهر في دليل المدرّبين لتشمله المزامنة التالية.', Boolean(trainer)),
+    activeKpiHoldsText(db, targets, month),
   ].filter(Boolean).join('\n\n');
   if (!targets.length && !trainer) return `${notices}\n\nلا توجد ملفات Google Sheets مرتبطة.`;
   if (month) targets = targets.filter(target => target.month === month);

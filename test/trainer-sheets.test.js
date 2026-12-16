@@ -4510,6 +4510,11 @@ test('a private coordinator can preview, confirm and undo a hold for one invalid
   await sync();
   assert.deepEqual(writes, ['fixture-kpi-month']);
   assert.deepEqual(weeks[3].data[0].rowData[7].values[3].userEnteredValue, { numberValue: 0.82 });
+  await command(23, '/sync 2026-12 id a');
+  assert.match(messages.at(-1), /استثناءات تقييم فعّالة[^\n]*\n[^\n]+\/kpihold 41 clear/u);
+  assert.doesNotMatch(messages.at(-1), /٨٠٪|٨٢٪|fixture-kpi-month/u);
+  await command(24, '/sync 2027-01 id a');
+  assert.doesNotMatch(messages.at(-1), /استثناءات تقييم فعّالة|\/kpihold 41 clear/u);
 
   await command(16, '/kpihold 41 clear');
   const undo = messages.at(-1).match(/\/kpihold 41 clear [a-f0-9]{16}/u)?.[0];
@@ -4524,6 +4529,9 @@ test('a private coordinator can preview, confirm and undo a hold for one invalid
   assert.equal(receipt(), cleared);
   await assert.rejects(sync(), /Invalid date in recorded KPI note/u);
   assert.deepEqual(writes, ['fixture-kpi-month'], 'undo does not overwrite the confirmed workbook');
+  await command(25, '/sync 2026-12 id a');
+  assert.doesNotMatch(messages.at(-1), /استثناءات تقييم فعّالة|\/kpihold 41 clear/u);
+  assert.match(messages.at(-1), /للمعاينة: \/kpihold 41 hold/u);
   assert.deepEqual(events, []);
   assert.deepEqual(archive(), original);
 });
@@ -4538,4 +4546,54 @@ test('hold commands reject forwarded text, unsafe IDs and unsupported actions', 
   }
   assert.equal(parseKpiHoldCommand({ message_id: 1, text: '/kpihold 41 hold', forward_origin: {} }), null);
   assert.equal(parseKpiHoldCommand({ message_id: 1, text: '/kpihold 41 hold', forward_date: 1 }), null);
+});
+
+test('/sync lists only scoped active KPI holds and caps undo previews', async t => {
+  const db = openDb();
+  t.after(() => db.close());
+  const trainers = [
+    { id: 'a', name: 'أحمد التجريبي', google_sheets: { '2026-12': 'fixture-private-december' } },
+    { id: 'b', name: 'سارة التجريبية', google_sheets: { '2027-01': 'fixture-private-january' } },
+  ];
+  loadTrainers(db, trainers);
+  const insert = db.prepare(`INSERT INTO messages(id,message_key,original_text,original_at,received_at,trainer_id,type,review)
+    VALUES(?,?,?,'bad date','bad date',?,'note','recorded')`);
+  const storeHold = db.prepare('INSERT INTO settings(key,value) VALUES (?,?)');
+  for (const [id, trainer, month, mode] of [
+    [71, 'a', '2026-12', 'active'], [72, 'a', '2026-12', 'active'],
+    [73, 'b', '2027-01', 'active'], [74, 'b', '2027-01', 'active'], [75, 'b', '2027-01', 'active'],
+    [76, 'a', '2026-12', 'clear'], [77, 'a', '2026-12', 'stale'],
+    [78, 'b', '2027-01', 'invalid'], [79, 'a', '2026-11', 'active'],
+  ]) {
+    insert.run(id, 'fixture-private-' + id, `تقييم جودة الشرح للأسبوع ٢ شهر ${month}: ٧٦٪\nملاحظة تجريبية خاصة`, trainer);
+    const context = kpiHoldContext(db, id);
+    assert.ok(context);
+    storeHold.run(kpiHoldKey(id), JSON.stringify({
+      binding: mode === 'stale' ? 'f'.repeat(64) : context.binding,
+      held: mode === 'invalid' ? 'private malformed hold' : mode !== 'clear',
+      version: 'a'.repeat(16),
+    }));
+  }
+  const saved = () => db.prepare("SELECT key,value FROM settings WHERE key NOT GLOB 'sync_report:*' ORDER BY key").all();
+  const before = saved();
+  let id = 100;
+  const report = async text => {
+    const message = { message_id: ++id, text, chat: { id: 7, type: 'private' } };
+    let output;
+    await sendSyncReport(db, trainers, message, parseSyncRequest(message), async reply => { output = reply; },
+      () => Date.parse('2027-01-02T09:00:00Z'));
+    assert.doesNotMatch(output, /fixture-private|private malformed hold|ملاحظة تجريبية خاصة|٧٦٪|bad date|\/kpihold (?:76|77|78|79) clear/u);
+    return output;
+  };
+
+  const all = await report('/sync');
+  assert.match(all, /استثناءات تقييم فعّالة: 5/u);
+  assert.deepEqual([...all.matchAll(/\/kpihold (\d+) clear/gu)].map(match => Number(match[1])), [75, 74, 73, 72]);
+  assert.match(all, /و1 أخرى؛ ضيّق العرض/u);
+  const scoped = await report('/sync ٢٠٢٦-١٢ id a');
+  assert.match(scoped, /استثناءات تقييم فعّالة: 2/u);
+  assert.match(scoped, /\/kpihold 71 clear/u);
+  assert.doesNotMatch(scoped, /سارة|\/kpihold (?:73|74|75) clear/u);
+  assert.doesNotMatch(await report('/sync ٢٠٢٦-١١ id a'), /استثناءات تقييم فعّالة| clear/u);
+  assert.deepEqual(saved(), before);
 });
