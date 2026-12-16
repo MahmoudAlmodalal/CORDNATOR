@@ -25,7 +25,8 @@ function sheetText(value) {
 }
 
 const weekWords = ['الاول', 'الثاني', 'الثالث', 'الرابع'];
-const weekReference = String.raw`(?:^|\s)(?:ل?لاسبوع|الاسبوع)\s+(الاول|الثاني|الثالث|الرابع|[1-4])`;
+const weekPhrase = String.raw`(?:ل?لاسبوع|الاسبوع)\s+(الاول|الثاني|الثالث|الرابع|[1-4])`;
+const weekReference = String.raw`(?:^|\s)` + weekPhrase;
 const weekPattern = new RegExp(weekReference + String.raw`(?=$|[\s،:])`, 'u');
 const monthWord = /(?:^|\s)شهر(?=$|[\s،:])/u;
 const exactKpiPeriod = /^(.+?)\s+(?:ل?لاسبوع|الاسبوع)\s+(الاول|الثاني|الثالث|الرابع|[1-4])\s+شهر\s+(\d{4}-\d{2})$/u;
@@ -37,11 +38,12 @@ function sheetWeek(text) {
 
 // Plan text is often punctuated prose. A separator followed immediately by
 // another digit is not a week boundary (e.g. a decimal or a clock).
-const planWeekMentions = new RegExp(weekReference + String.raw`(?=$|\s|[،,:؛;.!؟?](?!\d))`, 'gu');
+const planWeekMentions = new RegExp(String.raw`(?:^|[\s(«"“])` + weekPhrase +
+  String.raw`(?=$|[\s)»"”]|[،,:؛;.!؟?](?!\d))`, 'gu');
 // A shortened alternative must end its clause: a page count, decimal, or
 // clock following the explicit week is not itself a second week.
-const shortWeekEnd = String.raw`(${weekWords.join('|')}|[1-4])(?=\s*(?:$|[،,؛;.!؟?](?!\s*\d)))`;
-const shortWeekAlternative = new RegExp(String.raw`[\s،,]*او\s+` + shortWeekEnd, 'uy');
+const shortWeekEnd = String.raw`(${weekWords.join('|')}|[1-4])(?=\s*(?:$|[)»"”]|[،,؛;.!؟?](?!\s*\d)))`;
+const shortWeekAlternative = new RegExp(String.raw`[\s،,)»"”]*او\s+[\s(«"“]*` + shortWeekEnd, 'uy');
 const shortWeekRange = new RegExp(String.raw`\s+ال[ىي]\s+` + shortWeekEnd, 'uy');
 
 function planWeek(text) {
@@ -49,7 +51,7 @@ function planWeek(text) {
   let week = 0, previous = null;
   for (const match of normalized.matchAll(planWeekMentions)) {
     const current = weekNumber(match[1]);
-    const between = previous ? normalized.slice(previous.end, match.index) : '';
+    const between = previous ? normalized.slice(previous.end, match.index).replace(/[()«»"“”]/gu, '') : '';
     if (previous && previous.week !== current && (
       /^[\s،,]*او\s*$/u.test(between) || (previous.rangeStart && /^\s+ال[ىي]\s*$/u.test(between))
     )) return null;
@@ -58,7 +60,7 @@ function planWeek(text) {
     const alternative = shortWeekAlternative.exec(normalized);
     if (alternative && weekNumber(alternative[1]) !== current) return null;
     // A range after an already named plan week may just describe reference material.
-    const rangeStart = !week && /(?:^|\s)من$/u.test(normalized.slice(0, match.index).trimEnd());
+    const rangeStart = !week && /(?:^|[\s(«"“])من[\s(«"“]*$/u.test(normalized.slice(0, match.index));
     if (rangeStart) {
       shortWeekRange.lastIndex = end;
       const rangeEnd = shortWeekRange.exec(normalized);

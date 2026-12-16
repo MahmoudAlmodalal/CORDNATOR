@@ -1030,7 +1030,11 @@ test('competing explicit plan weeks hold only the affected workbook without chan
   assert.deepEqual(writes, [janId], 'the same repeated week is valid');
   const setText = db.prepare('UPDATE messages SET original_text=? WHERE id=1');
   const rows = books.get(janId).sheets[0].data[0].rowData;
-  for (const text of ['طلب تجريبي خاص للأسبوع الثالث.', 'طلب تجريبي خاص للأسبوع ٣؛ مع الملخص']) {
+  for (const text of [
+    'طلب تجريبي خاص للأسبوع الثالث.', 'طلب تجريبي خاص للأسبوع ٣؛ مع الملخص',
+    'طلب تجريبي خاص (للأسبوع الثالث).', 'طلب تجريبي خاص «للأسبوع ٣»',
+    'طلب تجريبي خاص للأسبوع الثالث)', 'طلب تجريبي خاص "للأسبوع ٣"',
+  ]) {
     setText.run(text);
     assert.equal(sheetRecordsByMonth(db, 'a', ['2026-01'], now).get('2026-01').plans[0].week, 3, text);
     await sync();
@@ -1050,13 +1054,16 @@ test('competing explicit plan weeks hold only the affected workbook without chan
     'طلب تجريبي خاص للأسبوع ٢ أو الأسبوع ٣.',
     'طلب تجريبي خاص للأسبوع ٢ أو الأسبوع ٣، مع الملخص',
     'طلب تجريبي خاص من الأسبوع ٢ إلى الأسبوع ٣.',
+    'طلب تجريبي خاص («الأسبوع ٢» أو «الأسبوع ٣»).',
+    'طلب تجريبي خاص (الأسبوع ٢ أو ٣) مع الملخص.',
+    'طلب تجريبي خاص (من الأسبوع الثاني إلى الثالث) مع الملخص.',
     'طلب تجريبي خاص من الأسبوع الثاني إلى الثالث.',
     'طلب تجريبي خاص للأسبوع ٢ أو الأسبوع ٣',
     'طلب تجريبي خاص للأسبوع ٢ أو ٣',
     'طلب تجريبي خاص للأسبوع الثاني أو الثالث.',
   ]) {
     setText.run(text);
-    await assert.rejects(sync(), /Conflicting plan weeks for task #1/u);
+    await assert.rejects(sync(), /Conflicting plan weeks for task #1/u, text);
     assert.deepEqual(books.get(janId), janBefore);
     assert.deepEqual(reads, [janId, janId, febId]);
     assert.deepEqual(writes, [janId, janId, febId]);
@@ -1223,6 +1230,7 @@ test('short plan week alternatives are not confused with quantities or clock tim
   for (const text of ['للأسبوع ٢ أو الثاني', 'للأسبوع ٢ أو ٣ صفحات', 'للأسبوع ٢ أو ٣,٥ صفحات',
     'للأسبوع ٢ أو ٣:٠٠', 'للأسبوع ٢ بناء على خطة الأسبوع ١',
     'للأسبوع ٢ بناء على مواد من الأسبوع ١ إلى الأسبوع ٣.',
+    'للأسبوع ٢ (بالرجوع للأسبوع ٣).', 'للأسبوع ٢، بالرجوع إلى «ملفات الأسبوع ٣».',
     'من الأسبوع ٢ إلى الأسبوع الثاني.', 'من الأسبوع ٢ إلى ٢',
     'من الأسبوع ٢ إلى ٣ صفحات', 'من الأسبوع ٢ إلى ٣:٠٠']) {
     const result = plan(text);
