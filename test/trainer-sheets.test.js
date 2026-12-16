@@ -1192,6 +1192,29 @@ test('an invalid archived request link holds only the known affected Sheets mont
   assert.equal(sheetSyncStatus(db, 'fake-january-a', now.getTime()).issue, undefined);
 });
 
+test('the plan week label can have a colon without consuming a decimal or clock', t => {
+  const db = openDb();
+  t.after(() => db.close());
+  loadTrainers(db, [{ id: 'a', name: 'مدرّب تجريبي' }]);
+  db.exec(`INSERT INTO tasks(id,trainer_id,title,due_at) VALUES(1,'a','تقرير','2026-01-24T12:00:00Z');
+    INSERT INTO messages(id,message_key,trainer_id,type,review,task_id,original_text,received_at)
+      VALUES(1,'fixture:week','a','request','recorded',1,'أرسل التقرير','2026-01-17T08:00:00Z');`);
+  const set = db.prepare('UPDATE messages SET original_text=? WHERE id=1');
+  const now = new Date('2026-01-18T00:00:00Z');
+  for (const [text, week] of [
+    ['أرسل التقرير للأسبوع: ٢', 2],
+    ['أرسل التقرير (الأسبوع：الثاني)', 2],
+    ['أرسل التقرير للأسبوع : الثاني الساعة ١٧:٣٠', 2],
+    ['أرسل التقرير للأسبوع: ٢.٥', 4],
+    ['أرسل التقرير للأسبوع: ٢٫٥', 4],
+    ['أرسل التقرير للأسبوع: ٢:٣٠', 4],
+    ['أرسل التقرير للأسبوع: ٢ : ٣٠', 4],
+  ]) {
+    set.run(text);
+    assert.equal(sheetRecordsByMonth(db, 'a', ['2026-01'], now).get('2026-01').plans[0].week, week, text);
+  }
+});
+
 test('competing explicit plan weeks hold only the affected workbook without changing its existing row', async t => {
   const db = openDb();
   t.after(() => db.close());
@@ -1221,6 +1244,7 @@ test('competing explicit plan weeks hold only the affected workbook without chan
   for (const text of [
     'طلب تجريبي خاص للأسبوع الثالث.', 'طلب تجريبي خاص للأسبوع ٣؛ مع الملخص',
     'طلب تجريبي خاص (للأسبوع الثالث).', 'طلب تجريبي خاص «للأسبوع ٣»',
+    'طلب تجريبي خاص للأسبوع: الثالث.', 'طلب تجريبي خاص «الأسبوع：٣»',
     'طلب تجريبي خاص للأسبوع الثالث)', 'طلب تجريبي خاص "للأسبوع ٣"',
   ]) {
     setText.run(text);
@@ -1249,6 +1273,7 @@ test('competing explicit plan weeks hold only the affected workbook without chan
     'طلب تجريبي خاص للأسبوع ٢ أو الأسبوع ٣',
     'طلب تجريبي خاص للأسبوع ٢ أو ٣',
     'طلب تجريبي خاص للأسبوع الثاني أو الثالث.',
+    'طلب تجريبي خاص للأسبوع: ٢ أو الأسبوع: ٣.',
   ]) {
     setText.run(text);
     await assert.rejects(sync(), /Conflicting plan weeks for task #1/u, text);
@@ -1267,6 +1292,7 @@ test('competing explicit plan weeks hold only the affected workbook without chan
 
   for (const text of [
     'طلب تجريبي خاص للأسبوع ٥.', 'طلب تجريبي خاص (للأسبوع الخامس).',
+    'طلب تجريبي خاص للأسبوع: ٥.',
     'طلب تجريبي خاص للأسبوع الثالث أو الخامس.', 'طلب تجريبي خاص (للأسبوع ٣ أو ٥).',
     'طلب تجريبي خاص من الأسبوع الثالث إلى ٥.',
     'طلب تجريبي خاص للأسبوع ٣ أو الأسبوع الخامس.',
