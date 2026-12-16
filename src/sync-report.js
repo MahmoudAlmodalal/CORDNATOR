@@ -324,13 +324,14 @@ function protectedScoreText(protectedScores) {
     'درجات قديمة بقيت للمراجعة بسبب ملاحظة ربط غير واضحة');
 }
 
-function protectedPlanText(observation, pendingWrite) {
+function protectedPlanText(observation, pendingWrite,
+  label = 'مواعيد في الخطة لم تُحدَّث حفاظًا على تعديل يدوي') {
   if (!observation) return '';
   const { count, cells } = observation;
   const more = count > cells.length ? `، و${count - cells.length} أخرى` : '';
   const when = observation.afterConfirmedInsert ? 'بعد إدراج الصفوف المؤكّد' : 'عند آخر قراءة';
   const uncertain = pendingWrite ? '؛ المواقع من آخر فحص قبل الكتابة غير المؤكّدة' : '';
-  return `؛ مواعيد في الخطة لم تُحدَّث حفاظًا على تعديل يدوي ${when}: ${count} (${cells.join('، ')}${more})${uncertain}`;
+  return `؛ ${label} ${when}: ${count} (${cells.join('، ')}${more})${uncertain}`;
 }
 
 function buildReport(db, trainers, { month, alias, localId }, asOf, { runtime = 'n8n', oneDriveConfigured = true, chatId }) {
@@ -403,7 +404,7 @@ function buildReport(db, trainers, { month, alias, localId }, asOf, { runtime = 
   });
   const failures = states.filter(({ hasProblem }) => hasProblem).length;
   const withoutResult = states.filter(({ hasProblem, state }) => !hasProblem && !state.lastSuccess).length;
-  const hasProtectionNotice = state => Boolean(state.protectedScores?.length || state.protectedPlanDeadlines ||
+  const hasProtectionNotice = state => Boolean(state.protectedScores?.length || state.protectedPlanDeadlines || state.stalePlanDeadlines ||
     state.unreadablePlanObservation || state.unreadableScoreObservation);
   states.sort((a, b) => Number(b.hasProblem) - Number(a.hasProblem) ||
     Number(hasProtectionNotice(b.state)) - Number(hasProtectionNotice(a.state)) || b.month.localeCompare(a.month));
@@ -434,9 +435,11 @@ function buildReport(db, trainers, { month, alias, localId }, asOf, { runtime = 
     const planNotice = state.unreadablePlanObservation
       ? '؛ تعذّر قراءة سجلّ المواعيد المحمية؛ تحقّق من مواعيد الخطة في بطاقات التكليف'
       : protectedPlanText(state.protectedPlanDeadlines, state.pendingWrite);
+    const stalePlanNotice = protectedPlanText(state.stalePlanDeadlines, state.pendingWrite,
+      'مواعيد قديمة بقيت للمراجعة بسبب ملاحظة ربط غير واضحة');
     const scoreNotice = protectedScoreText(state.protectedScores) + (state.unreadableScoreObservation
       ? '؛ تعذّر قراءة سجلّ درجات التقييم المحمية بالكامل؛ راجع الحالة بعد الفحص المجدول' : '');
-    const line = `\n• ${name} · ${fileMonth}: ${pauseWarning}${issue}${pending}${progressWarning}${result}${retry}${scoreNotice}${planNotice}`;
+    const line = `\n• ${name} · ${fileMonth}: ${pauseWarning}${issue}${pending}${progressWarning}${result}${retry}${scoreNotice}${planNotice}${stalePlanNotice}`;
     if (text.length + line.length > 3980) {
       const hint = trainer ? ` أضف الشهر، مثل /sync 2026-01 id ${trainer.id}، لتضييق العرض.`
         : ` أضف وسم المدرّب، مثل /sync ${month || '2026-01'} #أحمد.`;

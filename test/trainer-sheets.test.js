@@ -4056,3 +4056,56 @@ test('plan reconciliation preserves manual note lines when updating and moving a
   await sync();
   assert.equal(writes.length, lastWrites, 'the detached manual notes are not rewritten');
 });
+
+test('sync reports a deadline retained in the old month without exposing its value', async t => {
+  const db = openDb();
+  t.after(() => db.close());
+  const trainer = { id: 'a', name: 'مدرب تجريبي', google_sheets: {
+    '2027-01': 'fixture-old-plan', '2027-02': 'fixture-new-plan',
+  } };
+  loadTrainers(db, [trainer]);
+  db.exec(`INSERT INTO messages(id,message_key,trainer_id,type,original_text,received_at,task_id)
+    VALUES(1,'fixture:old-plan','a','request','نص تكليف تجريبي','2027-01-02T08:00:00Z',1);
+    INSERT INTO tasks(id,trainer_id,title,due_at) VALUES(1,'a','عنوان تجريبي خاص','2027-01-03T15:00:00Z');`);
+  const targets = sheetTargets([trainer]);
+  const books = new Map(targets.map(({ spreadsheetId, month }) =>
+    [spreadsheetId, fakeWorkbook(trainer.name, Number(month.slice(-2)), 2027).workbook]));
+  const rows = id => books.get(id).sheets[0].data[0].rowData;
+  let now = new Date('2027-01-02T09:00:00Z');
+  const reads = [], writes = [];
+  const sync = () => syncTrainerSheets(db, targets, {
+    async read(id) { reads.push(id); return structuredClone(books.get(id)); },
+    async write(id, requests) { writes.push(id); applyCellChanges(books.get(id), requests); },
+  }, now, () => now.getTime(), { recheckProtectedCells: true });
+  await sync();
+  const original = rows('fixture-old-plan')[5].values;
+  original[2].note += '|ملاحظة تجريبية خاصة';
+  const retained = structuredClone(original[2]);
+  db.exec("UPDATE tasks SET due_at='2027-02-03T16:00:00Z' WHERE id=1");
+  await sync();
+
+  assert.deepEqual(original[2], retained);
+  assert.deepEqual(original[1], {});
+  assert.equal(rows('fixture-new-plan')[5].values[2].userEnteredValue.stringValue, '2027-02-03 18:00');
+  assert.deepEqual(sheetSyncStatus(db, 'fixture-old-plan', now.getTime()).stalePlanDeadlines, { count: 1, cells: ['C6'] });
+  assert.equal(sheetSyncStatus(db, 'fixture-new-plan', now.getTime()).stalePlanDeadlines, undefined);
+  const report = async message_id => {
+    let reply;
+    await sendSyncReport(db, [trainer], { message_id, chat: { id: 7, type: 'private' } }, { month: '2027-01' },
+      async text => { reply = text; }, () => now.getTime());
+    return reply;
+  };
+  const before = reads.length;
+  const reply = await report(901);
+  assert.match(reply, /مواعيد قديمة بقيت للمراجعة بسبب ملاحظة ربط غير واضحة[^\n]+C6/u);
+  assert.doesNotMatch(reply, /ملاحظة تجريبية خاصة|عنوان تجريبي خاص|2027-01-03|fixture-old-plan/u);
+  assert.equal(reads.length, before);
+
+  original[2].note = 'ملاحظة تجريبية بعد إزالة الربط';
+  now = new Date('2027-01-02T10:00:00Z');
+  const beforeWrites = writes.length;
+  await sync();
+  assert.deepEqual(reads.slice(before), ['fixture-old-plan']);
+  assert.equal(writes.length, beforeWrites);
+  assert.doesNotMatch(await report(902), /مواعيد قديمة بقيت للمراجعة/u);
+});
