@@ -1916,12 +1916,14 @@ test('a named Gregorian date reply replaces an existing deadline only after a ne
 
 test('a conflicting weekday cannot trigger a reminder before the coordinator resolves it', async t => {
   const now = new Date('2026-12-29T08:00:00Z');
-  const { db, cards, forward, update, chat } = fixture(t, now);
+  const { db, cards, forward, press, update, chat } = fixture(t, now);
   await forward(1, 'أرسل تقرير الحضور الثلاثاء ١ كانون الثاني ٢٠٢٧ الساعة ١٧:٠٠', 42, now.getTime() / 1000);
   const saved = () => db.prepare('SELECT due_at,due_draft FROM tasks WHERE id=1').get();
   assert.equal(saved().due_at, null);
   assert.equal(JSON.parse(saved().due_draft).day, null);
-  assert.match(cards.get(1000).text, /ردّ على البطاقة بتاريخ مثل/u);
+  assert.match(cards.get(1000).text, /اسم يوم الأسبوع لا يطابق التاريخ المكتوب/u);
+  await press(1000, 'الأسبوع التالي');
+  assert.match(cards.get(1000).text, /اسم يوم الأسبوع لا يطابق التاريخ المكتوب/u);
 
   const sent = [];
   const tick = iso => sendReminders(db, new Date(iso), async (text, replyTo) => sent.push({ text, replyTo }));
@@ -1932,6 +1934,7 @@ test('a conflicting weekday cannot trigger a reminder before the coordinator res
     reply_to_message: { message_id: 1000 } } });
   assert.equal(saved().due_at, '2027-01-02T16:00:00.000Z');
   assert.equal(saved().due_draft, null);
+  assert.doesNotMatch(cards.get(1000).text, /اسم يوم الأسبوع لا يطابق التاريخ المكتوب/u);
   await tick('2027-01-02T15:59:59Z');
   assert.deepEqual(sent, []);
   await tick('2027-01-02T16:00:00Z');

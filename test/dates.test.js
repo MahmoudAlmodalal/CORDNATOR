@@ -828,7 +828,7 @@ test('a written weekday must agree with its adjacent Gregorian deadline', () => 
   ]) {
     const result = parseDue(input, anchor);
     assert.equal(result.dueAt, null, input);
-    assert.deepEqual(result.draft, startDue(anchor).draft, input);
+    assert.deepEqual(result.draft, { ...startDue(anchor).draft, weekdayReview: true }, input);
   }
   for (const input of [
     'أرسل التقرير يوم الجمعة ١ كانون الثاني ٢٠٢٧ الساعة ١٧:٠٠',
@@ -837,4 +837,27 @@ test('a written weekday must agree with its adjacent Gregorian deadline', () => 
     'الاجتماع يوم الثلاثاء ١ كانون الثاني ٢٠٢٧ الساعة ١٨:٠٠؛ موعد التسليم ١ يناير ٢٠٢٧ الساعة ١٧:٠٠',
     'أرسل تقرير الثلاثاء عن الحضور في ١ كانون الثاني ٢٠٢٧ الساعة ١٧:٠٠',
   ]) assert.equal(parseDue(input, anchor).dueAt, '2027-01-01T15:00:00.000Z', input);
+});
+
+
+test('the conflicting weekday prompt survives reload and is cleared when a date is chosen', () => {
+  const anchor = '2026-12-29T08:00:00Z';
+  const parsed = parseDue('التسليم الثلاثاء ١ كانون الثاني ٢٠٢٧ الساعة ١٧:٠٠', anchor);
+  const draft = readDueDraft(JSON.stringify(parsed.draft));
+  const warning = /اسم يوم الأسبوع لا يطابق التاريخ المكتوب/u;
+  assert.match(duePrompt(draft).text, warning);
+  const paged = clarifyDue(draft, 'w2027-01-05').draft;
+  assert.match(duePrompt(readDueDraft(JSON.stringify(paged))).text, warning);
+  for (const chosen of [clarifyDue(paged, '2027-01-05'), enterDueDate(draft, '٢ كانون الثاني ٢٠٢٧')]) {
+    assert.equal(chosen.dueAt, null);
+    assert.equal(Object.hasOwn(chosen.draft, 'weekdayReview'), false);
+    assert.doesNotMatch(duePrompt(chosen.draft).text, warning);
+    assert.ok(readDueDraft(JSON.stringify(chosen.draft)));
+    assert.ok(enterDueTime(chosen.draft, '١٧:٠٠').dueAt);
+  }
+  for (const unrelated of [
+    { weekdayReview: 'true' }, { weekdayReview: false }, { day: '2027-01-01' },
+    { hour: 17, period: '24h' }, { minute: 15 }, { zoneReview: true },
+    { calendarChoices: ['2027-01-01', '2027-01-02'] },
+  ]) assert.equal(readDueDraft(JSON.stringify({ ...draft, ...unrelated })), null);
 });
