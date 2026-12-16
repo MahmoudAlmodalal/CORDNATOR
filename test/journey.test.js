@@ -379,6 +379,45 @@ test('a correction targeting a retired trainer stays saved until a new trainer i
   assert.notEqual(pending.value, original[2].value);
 });
 
+test('a staged conversion to a new task cannot be confirmed after the same trainer retires', async t => {
+  const { db, cards, forward, press, update, chat } = fixture(t);
+  await forward(1, 'ارفع تقرير الحضور يوم ٢٠٢٦-١٢-١٥ الساعة ١٦', 42);
+  await forward(2, 'أرسلت نصف التقرير', 42);
+  await press(1001, 'تأكيد الربط');
+  const buttons = () => cards.get(1001).reply_markup.inline_keyboard.flat();
+  const task = () => ({ ...db.prepare('SELECT trainer_id,status,due_at,last_reply_id FROM tasks WHERE id=1').get() });
+  const reply = () => ({ ...db.prepare('SELECT trainer_id,type,task_id,review,outcome,draft FROM messages WHERE id=2').get() });
+  const take = (button, id) => update({ callback_query: {
+    id, from: { id: 11 }, data: button.callback_data, message: { message_id: 1001, chat },
+  } });
+  const original = task();
+  const confirmed = reply();
+  assert.equal(original.status, 'following');
+  assert.equal(confirmed.review, 'confirmed');
+  await press(1001, 'تعديل النوع');
+  await take(buttons().find(b => b.callback_data.endsWith(':type:request')), 'stage-request-before-retirement');
+  const apply = buttons().find(b => b.callback_data.includes(':apply:'));
+  const staged = reply();
+  assert.ok(apply);
+  assert.deepEqual(JSON.parse(staged.draft), { trainer_id: 'a', type: 'request', task_id: null });
+  loadTrainers(db, [{ id: 'b', name: 'سامي', telegram_id: 43 }]);
+
+  await take(apply, 'apply-request-after-retirement');
+  assert.deepEqual(reply(), staged);
+  assert.deepEqual(task(), original);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM tasks').get().n, 1);
+  assert.match(cards.get(1001).text, /المدرب المختار لم يعد نشطًا/u);
+  assert.ok(!buttons().some(b => b.callback_data.includes(':apply:')));
+
+  await press(1001, 'إلغاء');
+  assert.deepEqual(reply(), confirmed);
+  assert.deepEqual(task(), original);
+  const reminders = [];
+  await sendReminders(db, new Date(original.due_at), async text => reminders.push(text));
+  assert.equal(reminders.length, 1);
+  assert.match(reminders[0], /تقرير الحضور/u);
+});
+
 test('colloquial send replies require confirmation and a negated reply leaves the task open', async t => {
   const { db, forward, press } = fixture(t);
   const task = () => db.prepare('SELECT status FROM tasks WHERE id=1').get().status;
