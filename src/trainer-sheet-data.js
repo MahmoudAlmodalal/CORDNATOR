@@ -29,8 +29,8 @@ const weekLabel = String.raw`(?:ل?لاسبوع|الاسبوع)\s+`;
 const weekPhrase = weekLabel + String.raw`(الاول|الثاني|الثالث|الرابع|[1-4])`;
 const weekReference = String.raw`(?:^|\s)` + weekPhrase;
 const weekPattern = new RegExp(weekReference + String.raw`(?=$|[\s،:])`, 'u');
-const monthWord = /(?:^|\s)شهر(?=$|[\s،:])/u;
-const exactKpiPeriod = /^(.+?)\s+(?:ل?لاسبوع|الاسبوع)\s+(الاول|الثاني|الثالث|الرابع|[1-4])\s+شهر\s+(\d{4}-\d{2})$/u;
+const monthWord = /(?:^|[\s،,])شهر(?=$|[\s،,:])/u;
+const exactKpiPeriod = /^(.+?)\s+(?:ل?لاسبوع|الاسبوع)\s+(الاول|الثاني|الثالث|الرابع|[1-4])(?:\s*[,،]\s*|\s+)شهر\s+(\d{4}-\d{2})$/u;
 const weekNumber = value => Number(value) || weekWords.indexOf(value) + 1;
 
 function sheetWeek(text) {

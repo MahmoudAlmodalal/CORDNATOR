@@ -803,12 +803,12 @@ test('a KPI report written in January can name December without touching the Jan
   const insert = db.prepare(`INSERT INTO messages(message_key,original_text,original_at,received_at,trainer_id,type,review)
     VALUES(?,?,?,?,'a','note','recorded')`);
   const archive = (text, authored = received) => insert.run(`kpi:${++counter}`, text, authored, received);
-  const text = 'تقييم جودة الشرح للأسبوع ٤ شهر ٢٠٢٦-١٢: ٨٠٫٥٪.';
+  const text = 'تقييم جودة الشرح للأسبوع ٤، شهر ٢٠٢٦-١٢: ٨٠٫٥٪.';
   assert.equal(classify(text), 'note');
   assert.equal(explicitKpiMonth(text), '2026-12');
   archive(text);
-  archive('تقييم جودة التلاخيص للأسبوع 4 شهر 2026-12: 60٪۔\nتفصيل تجريبي للتقييم');
-  const plan = 'خُطّة جودة التلاخيص للأسبوع ٣ شهر ٢٠٢٦-١٢： أضِف  مثالًا إلى الملخّص';
+  archive('تقييم جودة التلاخيص للأسبوع 4,شهر 2026-12: 60٪۔\nتفصيل تجريبي للتقييم');
+  const plan = 'خُطّة جودة التلاخيص للأسبوع ٣، شهر ٢٠٢٦-١٢： أضِف  مثالًا إلى الملخّص';
   assert.equal(classify(plan), 'note');
   archive(plan);
   for (const bad of [
@@ -816,7 +816,10 @@ test('a KPI report written in January can name December without touching the Jan
     'تقييم جودة الشرح للأسبوع ٤ شهر ٢٠٢٦-١٢ شهر ٢٠٢٧-٠١: ٢٠٪',
     'تقييم جودة الشرح شهر ٢٠٢٦-١٢: ٣٠٪',
     'تقييم جودة الشرح للأسبوع ٤ للأسبوع ١ شهر ٢٠٢٦-١٢: ٤٠٪',
-    'تقييم جودة الشرح للأسبوع ٤ شهر ٢٠٢٦-١٣: ٤٥٪.',
+    'تقييم جودة الشرح للأسبوع ٤، شهر ٢٠٢٦-١٣: ٤٥٪.',
+    'تقييم جودة الشرح للأسبوع ٤، شهر ٢٠٢٦-١٢، شهر ٢٠٢٧-٠١: ٥٠٪.',
+    'تقييم جودة الشرح للأسبوع ٤,٥ شهر ٢٠٢٦-١٢: ٥٥٪.',
+    'تقييم جودة الشرح للأسبوع ٤، للأسبوع ١، شهر ٢٠٢٦-١٢: ٥٩٪.',
     'تقييم جودة الشرح للأسبوع ٤ شهر ٢٠٢٦-١٢: ٩٠٪؟',
     'تقييم جودة الشرح للأسبوع ٤ شهر ٢٠٢٦-١٢: ٩٥٪. أو ١٠٠٪.',
     'تقييم جودة الشرح للأسبوع ٤ شهر ٢٠٢٦-١٢: ١٠١٪.',
@@ -849,6 +852,35 @@ test('a KPI report written in January can name December without touching the Jan
   assert.deepEqual(row(december, 3, 7)[3].userEnteredValue, { numberValue: 0.7 });
   assert.deepEqual(row(january, 2, 8)[5].userEnteredValue, { stringValue: 'يشمل مقارنة مع شهر ٢٠٢٦-١٢' });
   assert.deepEqual(row(january, 4, 7)[3], {});
+});
+
+test('a forwarded KPI with a comma before its month is recorded in the named workbook', async t => {
+  const db = openDb();
+  t.after(() => db.close());
+  const trainer = { id: 'a', name: 'مدرب تجريبي', telegram_id: 42,
+    google_sheets: { '2026-12': 'fixture-december', '2027-01': 'fixture-january' } };
+  loadTrainers(db, [trainer]);
+  const now = new Date('2026-12-31T22:10:00Z'); // January in Jerusalem.
+  const date = now.getTime() / 1000;
+  const chat = { id: 7, type: 'private' }, from = { id: 7 };
+  const text = 'تقييم جودة التلاخيص للأسبوع الرابع، شهر ٢٠٢٦-١٢: ٨٥٪.';
+  let card;
+  await handleUpdate(db, { message: { message_id: 1, chat, from, date, text,
+    forward_origin: { type: 'user', sender_user: { id: 42 }, date } } },
+  { chatId: 7, coordinatorId: 7 }, { async card(_id, value) { card = value; return 101; } }, now);
+  assert.match(card.text, /فترة التقييم المحدّدة: 2026-12 · الأسبوع 4/u);
+  assert.deepEqual({ ...db.prepare('SELECT type, review, trainer_id, original_text FROM messages').get() },
+    { type: 'note', review: 'recorded', trainer_id: 'a', original_text: text });
+  assert.equal(db.prepare('SELECT COUNT(*) AS count FROM tasks').get().count, 0);
+
+  const { workbook, weeks } = fakeWorkbook(trainer.name, 12, 2026);
+  const writes = [];
+  await syncTrainerSheets(db, sheetTargets([trainer]), {
+    async read(id) { assert.equal(id, 'fixture-december'); return structuredClone(workbook); },
+    async write(id, requests) { writes.push(id); applyCellChanges(workbook, requests); },
+  }, now, () => now.getTime());
+  assert.deepEqual(writes, ['fixture-december']);
+  assert.deepEqual(weeks[3].data[0].rowData[8].values[3].userEnteredValue, { numberValue: 0.85 });
 });
 
 test('duplicate workbook mappings identify both trainer and month pairs without showing the workbook ID', async t => {
