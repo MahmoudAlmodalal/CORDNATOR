@@ -18,7 +18,7 @@ const localClock = new Intl.DateTimeFormat('en-CA', {
 });
 const limit = 4096;
 const taskSources = `tasks JOIN trainers ON trainers.id=tasks.trainer_id
-  LEFT JOIN messages request ON request.id=tasks.id AND request.type='request' AND request.task_id=tasks.id`;
+  LEFT JOIN messages request ON request.id=tasks.id AND request.type='request' AND request.task_id=tasks.id AND request.trainer_id=tasks.trainer_id`;
 const openTask = "tasks.status IN ('waiting', 'following')";
 const invalidDeadlineLabel = 'مواعيد غير صالحة';
 const invalidDeadlineCommand = `/pending ${invalidDeadlineLabel}`;
@@ -37,13 +37,13 @@ function invalidDeadlineCount(db) {
 function deadlineDecisionStatus(db) {
   let actionable = 0, unreadable = 0;
   const recoveryCards = [];
-  const query = db.prepare(`SELECT tasks.id, tasks.due_draft FROM ${taskSources}
+  const query = db.prepare(`SELECT tasks.id, tasks.due_draft, request.id IS NOT NULL AS has_task_card FROM ${taskSources}
     WHERE ${openTask} AND ${unlockedDeadlineDraft} ORDER BY tasks.id`);
-  for (const { id, due_draft: raw } of readRows(query)) {
+  for (const { id, due_draft: raw, has_task_card } of readRows(query)) {
     if (readDueDraft(raw)) actionable++;
     else {
       unreadable++;
-      if (recoveryCards.length < 3) recoveryCards.push(id);
+      if (has_task_card && recoveryCards.length < 3) recoveryCards.push(id);
     }
   }
   return { actionable, unreadable, recoveryCards };
@@ -84,7 +84,7 @@ function summaryPages(db, now, {
   const query = db.prepare(`
     SELECT tasks.id, tasks.trainer_id, trainers.name, tasks.title, tasks.status, tasks.due_at, tasks.due_draft,
       ${dueInstant} AS due_instant,
-      request.draft IS NOT NULL AS correction_pending,
+      request.draft IS NOT NULL AS correction_pending, request.id IS NOT NULL AS has_task_card,
       ${proposedReplies ? '1' : hasProposedReply} AS review_pending
     FROM ${taskSources}
     WHERE ${openTask} ${onlyTrainer == null ? '' : 'AND tasks.trainer_id = ?'}
@@ -128,7 +128,9 @@ function summaryPages(db, now, {
     const trainer = `\n\n${preview(row.name, 250)}`;
     const prefix = '\n• ';
     const review = !deadlineChoices && row.review_pending ? ' · ردّ مقترح بانتظار التأكيد' : '';
-    const reference = (deadlineChoices || damagedDrafts || dueReminders || invalidDeadlines ? '/task ' : '#') + row.id;
+    const offersCard = deadlineChoices || damagedDrafts || invalidDeadlines;
+    const reference = (dueReminders || (offersCard && row.has_task_card) ? '/task ' : '#') + row.id
+      + (offersCard && !row.has_task_card ? ' · رابط الطلب غير صالح' : '');
     const suffix = ` — ${statuses[row.status]} · ${when}${review} · ${reference}`;
     // Reserve room for the trainer and deadline even when one title fills a page.
     const maxTitle = limit - continuation.length - trainer.length - prefix.length - suffix.length;

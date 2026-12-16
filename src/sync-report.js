@@ -271,8 +271,9 @@ function coordinatorQueueText(db) {
   if (actionable) lines.push(`مواعيد بانتظار الاختيار: ${actionable} · /pending توضيح الموعد`);
   if (invalidDeadlines) lines.push(`مواعيد محفوظة غير صالحة لكلّ المدرّبين: ${invalidDeadlines} · ${invalidDeadlineCommand}`);
   if (unreadable) {
-    lines.push(`مسودّات موعد غير قابلة للقراءة: ${unreadable} · ${recoveryCards.map(id => `/task ${id}`).join('، ')}`);
-    lines.push('افتح البطاقة واختر «إعادة اختيار الموعد». يبقى الموعد المحفوظ كما هو حتى تختار موعدًا بديلًا.');
+    const shortcuts = recoveryCards.length ? ' · ' + recoveryCards.map(id => '/task ' + id).join('، ') : '';
+    lines.push(`مسودّات موعد غير قابلة للقراءة: ${unreadable}${shortcuts}`);
+    if (recoveryCards.length) lines.push('افتح البطاقة واختر «إعادة اختيار الموعد». يبقى الموعد المحفوظ كما هو حتى تختار موعدًا بديلًا.');
     if (unreadable > recoveryCards.length) lines.push(`للمزيد من البطاقات التي تحتاج إلى مراجعة، استخدم ${damagedDraftCommand}.`);
   }
   return lines.join('\n');

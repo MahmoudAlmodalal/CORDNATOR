@@ -327,11 +327,14 @@ test('deadline diagnostics stream drafts while keeping counts and recovery links
       (2002,'a','تصحيح معلّق','waiting','synthetic locked draft');
     INSERT INTO messages(id,message_key,trainer_id,type,original_text,received_at,task_id,draft)
     VALUES (2002,'fixture:locked','a','request','محتوى تجريبي خاص','2026-01-15T10:00:00Z',2002,'synthetic correction');`);
+  db.exec(`INSERT INTO messages(id,message_key,trainer_id,type,original_text,received_at,task_id)
+    SELECT id, 'fixture:'||id, 'a', 'request', 'محتوى تجريبي خاص', '2026-01-15T10:00:00Z', id
+    FROM tasks WHERE id IN (1,3,5)`);
   db.prepare('UPDATE tasks SET due_draft=? WHERE id<=2000 AND id%2=0').run(raw);
   const counts = { streamed: 0, bulk: 0 };
   const adapter = streaming => ({ prepare(sql) {
     const statement = db.prepare(sql);
-    if (!sql.includes('SELECT tasks.id, tasks.due_draft FROM')) return statement;
+    if (!sql.includes('SELECT tasks.id, tasks.due_draft, request.id IS NOT NULL')) return statement;
     return {
       all() {
         const rows = statement.all();
@@ -343,7 +346,7 @@ test('deadline diagnostics stream drafts while keeping counts and recovery links
       } } : {}),
     };
   } });
-  const expected = { actionable: 1000, unreadable: 1000, recoveryCards: [1, 3, 5] };
+  const expected = { actionable: 1000, unreadable: 1000, recoveryCards: [1,3,5] };
   assert.deepEqual(deadlineDecisionStatus(adapter(false)), expected);
   assert.deepEqual(deadlineDecisionStatus(adapter(true)), expected);
   assert.deepEqual(counts, { streamed: 2000, bulk: 0 });

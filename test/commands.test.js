@@ -691,6 +691,9 @@ test('/sync counts first dates and replacements that /pending توضيح الم�
     insert.run(4, 'a', 'مسودة خاصة تالفة', null, '{synthetic-corrupt', 'waiting', null);
     insert.run(5, 'a', 'تكليف مغلق', null, draft, 'done', null);
     insert.run(6, 'b', 'تكليف المدرب السابق', null, draft, 'waiting', null);
+    const link = db.prepare(`INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,task_id)
+      VALUES (?,?, 'نص تجريبي خاص','2026-01-15T11:00:00Z',?,'request',?)`);
+    for (const [id, trainer] of [[1,'a'],[2,'a'],[4,'a'],[6,'b']]) link.run(id, 'fixture:' + id, trainer, id);
     db.exec("INSERT INTO settings(key,value) VALUES ('export_pending','1')");
   });
   const snapshot = () => {
@@ -742,10 +745,10 @@ test('/sync points to damaged deadline cards without changing saved deadlines or
     async upload() { assert.fail('viewing a damaged draft must not run exports'); } };
   await request('/sync', api, 65);
   assert.equal(cards.length, 0, 'status must not deliver a card automatically');
-  assert.match(sent[0], /مسودّات موعد غير قابلة للقراءة: 4 · \/task 41، \/task 42، \/task 43/u);
+  assert.match(sent[0], /مسودّات موعد غير قابلة للقراءة: 4 · \/task 41/u);
   assert.match(sent[0], /للمزيد[^\n]+\/pending مسودات موعد تالفة/u);
   assert.match(sent[0], /مسودّات تصحيح معلّقة: 1/u);
-  assert.doesNotMatch(sent[0], /مواعيد بانتظار الاختيار|\/task 4[456]|synthetic-private-draft|تجريبي خاص/u);
+  assert.doesNotMatch(sent[0], /مواعيد بانتظار الاختيار|\/task 4[2-6]|synthetic-private-draft|تجريبي خاص/u);
   await request('/task ٤١', api, 66);
   assert.match(cards[0].text, /تعذّر قراءة مسودّة الموعد/u);
   const restart = cards[0].reply_markup.inline_keyboard.flat().find(button => button.text === 'إعادة اختيار الموعد');
@@ -757,7 +760,7 @@ test('/sync points to damaged deadline cards without changing saved deadlines or
   } } });
   await request('/sync', api, 67);
   assert.match(sent.at(-1), /مواعيد بانتظار الاختيار: 1/u);
-  assert.match(sent.at(-1), /مسودّات موعد غير قابلة للقراءة: 3 · \/task 42، \/task 43، \/task 44/u);
+  assert.match(sent.at(-1), /مسودّات موعد غير قابلة للقراءة: 3\nللمزيد/u);
   const [restarted, ...untouched] = snapshot();
   assert.deepEqual(untouched, before.slice(1));
   assert.equal(restarted.due_at, before[0].due_at);
@@ -793,10 +796,10 @@ test('the damaged deadline draft list is private, scoped and read-only', async t
   assert.deepEqual(replies, []);
   await request(command, api, 68);
   assert.match(replies[0], /مسودّات مواعيد تحتاج إلى مراجعة/u);
-  assert.deepEqual([...replies[0].matchAll(/\/task (\d+)/gu)].map(match => Number(match[1])), [51, 52, 53, 54]);
+  assert.deepEqual([...replies[0].matchAll(/#(\d+) · رابط الطلب غير صالح/gu)].map(match => Number(match[1])), [51, 52, 53, 54]);
   assert.doesNotMatch(replies[0], /synthetic|اختيار صالح|مدرّب آخر|تكليف مغلق|تصحيح معلّق/u);
   await request('/pending مسودات موعد تالفة', api, 69);
-  assert.match(replies[1], /\/task 56/u);
+  assert.match(replies[1], /#56 · رابط الطلب غير صالح/u);
   assert.deepEqual(snapshot(), before);
 });
 
@@ -861,10 +864,10 @@ test('the deadline choice list resumes a rejected page without repeating earlier
   await request(command, api, 64);
   assert.equal(attempts.length, 3);
   assert.deepEqual(attempts.map(attempt => attempt.replyTo), [64, 64, 64]);
-  assert.match(attempts[0].text, /\/task 1/u);
-  assert.doesNotMatch(attempts[0].text, /\/task [23]/u);
-  assert.match(attempts[1].text, /\/task 2/u);
-  assert.doesNotMatch(attempts[1].text, /\/task [13]/u);
+  assert.match(attempts[0].text, /#1 · رابط الطلب غير صالح/u);
+  assert.doesNotMatch(attempts[0].text, /#[23] · رابط الطلب غير صالح/u);
+  assert.match(attempts[1].text, /#2 · رابط الطلب غير صالح/u);
+  assert.doesNotMatch(attempts[1].text, /#[13] · رابط الطلب غير صالح/u);
   assert.deepEqual(attempts[2], attempts[1]);
   assert.ok(attempts.every(attempt => attempt.text.length <= 4096));
 });
@@ -1298,7 +1301,7 @@ test('/pending مواعيد غير صالحة privately lists only corrupt saved
   const api = { async send(text, replyTo) { sent.push({ text, replyTo }); },
     async card() { assert.fail('listing invalid dates must not reopen cards'); },
     async upload() { assert.fail('listing invalid dates must not upload'); } };
-  const ids = text => [...text.matchAll(/\/task (\d+)$/gmu)].map(match => Number(match[1]));
+  const ids = text => [...text.matchAll(/#(\d+) · رابط الطلب غير صالح$/gmu)].map(match => Number(match[1]));
   await request(command, api, 70, 99);
   await request(command, api, 71, 7, 'group');
   assert.deepEqual(sent, []);
@@ -2474,9 +2477,9 @@ test('the private deadline choice list shows clarification reasons without chang
   assert.deepEqual(inbox, []);
   await request(command, api, 75);
   assert.equal(inbox.length, 1);
-  assert.match(inbox[0], /تقرير الحضور[^\n]+2026-01-15 16:30[^\n]+اسم اليوم لا يطابق التاريخ · \/task 1/u);
-  assert.match(inbox[0], /تقرير الأداء[^\n]+موعد بانتظار التحديد · \/task 2/u);
-  assert.match(inbox[0], /تقرير المراجعة[^\n]+2026-01-15 16:30[^\n]+السنة غير واضحة · \/task 5/u);
+  assert.match(inbox[0], /تقرير الحضور[^\n]+2026-01-15 16:30[^\n]+اسم اليوم لا يطابق التاريخ · #1 · رابط الطلب غير صالح/u);
+  assert.match(inbox[0], /تقرير الأداء[^\n]+موعد بانتظار التحديد · #2 · رابط الطلب غير صالح/u);
+  assert.match(inbox[0], /تقرير المراجعة[^\n]+2026-01-15 16:30[^\n]+السنة غير واضحة · #5 · رابط الطلب غير صالح/u);
   assert.doesNotMatch(inbox[0], /\/task [346]|weekdayReview|yearReview|كانون الثاني|2027-01-01|الثلاثاء|١\/١/u);
   assert.ok(inbox[0].length <= 4096);
   await request('/pending #أحمد', api, 76);
