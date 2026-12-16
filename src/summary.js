@@ -120,6 +120,7 @@ function summaryPages(db, now, {
       if (!draft) when += ' · مسودّة الموعد بحاجة إلى مراجعة';
       else if (row.due_at) when += ' · تعديل الموعد بانتظار الاختيار';
       else when = 'موعد بانتظار التحديد';
+      if (deadlineChoices && draft?.weekdayReview) when += ' · اسم اليوم لا يطابق التاريخ';
       if (row.correction_pending) when += ' · راجع تصحيح البطاقة أولًا';
     }
     const trainer = `\n\n${preview(row.name, 250)}`;
