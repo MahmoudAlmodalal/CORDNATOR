@@ -4793,6 +4793,20 @@ test('a numbered score declaration can count as a second KPI without reinterpret
   }
 });
 
+test('an entirely numbered KPI list is a held bundle, not an individual score', () => {
+  const a = '١. تقييم جودة الشرح للأسبوع ٤ شهر ٢٠٢٦-١٢: ٨٠٪';
+  const b = '٢) تقييم جودة التلاخيص للأسبوع ١ شهر ٢٠٢٧-٠١: ٩٠٪';
+  const grouped = a + '\n' + b;
+  assert.equal(kpiEntry(grouped), null, 'the historic score reader is not changed');
+  assert.equal(classify(grouped), 'note');
+  assert.equal(hasMultipleKpiScores(grouped), true);
+  assert.equal(hasMultipleKpiScores(a), false);
+  assert.equal(kpiEntry(a), null);
+  assert.equal(classify(a), 'unknown');
+  assert.equal(hasMultipleKpiScores([a, '«', b, '»'].join('\n')), false);
+  assert.equal(hasMultipleKpiScores(['١. ملاحظة عادية', b, b].join('\n')), false);
+});
+
 test('new grouped evaluations stay archived and cannot partially sync as one KPI', async t => {
   const db = openDb();
   t.after(() => db.close());
@@ -4861,6 +4875,11 @@ test('new grouped evaluations stay archived and cannot partially sync as one KPI
   assert.deepEqual({ ...saved(9) }, { original_text: both, type: 'note', review: 'pending', trainer_id: 'a' });
   assert.match(cards.get(106).text, invalidPeriod);
   assert.match(cards.get(106).text, invalidScore);
+  const numbered = '١. ' + scoreA + '\n٢. ' + scoreB;
+  await forward(10, numbered);
+  assert.deepEqual({ ...saved(10) }, { original_text: numbered, type: 'note', review: 'pending', trainer_id: 'a' });
+  assert.match(cards.get(107).text, warning);
+  assert.doesNotMatch(cards.get(107).text, /فترة التقييم المحدّدة/u);
   await sync();
   assert.deepEqual([reads, writes], [[], []]);
 

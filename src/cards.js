@@ -110,9 +110,10 @@ function renderCard(db, m, view = {}) {
     }
   }
   if (type === 'reply' && !task) lines.push('لا يوجد تكليف محدد للربط.');
-  const kpi = type === 'unknown' || type === 'note' ? inspectKpi(m.original_text) : null;
+  const kpiCard = type === 'unknown' || type === 'note';
+  const kpi = kpiCard ? inspectKpi(m.original_text) : null;
   const alreadyRecordedNote = m.type === 'note' && m.review === 'recorded';
-  const grouped = kpi?.entry && !alreadyRecordedNote ? inspectKpiGroup(m.original_text) : null;
+  const grouped = kpiCard && !alreadyRecordedNote ? inspectKpiGroup(m.original_text) : null;
   if (grouped) {
     lines.push('حُفظ النص في الأرشيف، ولم تُسجّل أي درجة للمزامنة. حوّل كل تقييم في رسالة منفصلة.');
     if (grouped.invalidPeriod) lines.push('صحّح فترة أحد التقييمات: اكتب أسبوعًا واحدًا وشهرًا صالحًا.');

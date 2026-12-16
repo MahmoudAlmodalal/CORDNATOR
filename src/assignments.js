@@ -8,7 +8,7 @@ const courtesyAction = /^(?:ممكن|فيكي?|بتقدري?|تقدري?)\s+(?:(
 
 function classify(text) {
   const copy = analysisText(text);
-  if (kpiEntry(text)) return 'note';
+  if (kpiEntry(text) || hasMultipleKpiScores(text)) return 'note';
   if (/^(?:ملاحظة|للعلم|للتذكير)(?:$|[\s:،])/u.test(copy)) return 'note';
   // The verb after a courtesy phrase distinguishes a request from a status question.
   const phrased = copy.replace(politeRequest, '');

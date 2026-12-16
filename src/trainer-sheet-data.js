@@ -186,10 +186,16 @@ function recognizedScoreDeclaration(line) {
 
 // Intake cannot send two independent ratings to one cell or treat one as prose.
 // Leave existing recorded notes and their sync behavior unchanged.
+const withoutKpiListMarker = line => line.replace(/^[0-9٠-٩۰-۹]{1,3}[.)][^\S\r\n]+/u, '');
+
 function* groupedKpiScoreLines(text) {
   const lines = String(text ?? '').trim().split(/\r?\n/u);
-  if (lines.length < 2 || !readKpi(text, true, null, true)?.entry) return;
-  if (recognizedScoreDeclaration(lines[0])) yield lines[0];
+  if (lines.length < 2) return;
+  const first = withoutKpiListMarker(lines[0]);
+  // A numbered first score can anchor a bundle, but only a second score
+  // makes it actionable. The regular sync parser never strips numbering.
+  if (!readKpi(text, true, null, true)?.entry && (first === lines[0] || kpiEntry(first)?.score == null)) return;
+  if (recognizedScoreDeclaration(first)) yield first;
   let fence = null, possibleQuote = null;
   for (const line of lines.slice(1)) {
     const trimmed = line.trim();
@@ -212,7 +218,7 @@ function* groupedKpiScoreLines(text) {
     } else {
       // Numbering on a later heading does not turn a second rating into prose.
       // Strip only an ordered-list marker for detection, never in the archive.
-      const declaration = trimmed.replace(/^[0-9٠-٩۰-۹]{1,3}[.)][^\S\r\n]+/u, '');
+      const declaration = withoutKpiListMarker(trimmed);
       if (!recognizedScoreDeclaration(declaration)) continue;
       if (possibleQuote) possibleQuote.push(declaration);
       else yield declaration;
