@@ -41,7 +41,10 @@ function resolvePlanWeekCommand(db, trainers, { taskId, choice, token }) {
     ON CONFLICT(key) DO UPDATE SET value=excluded.value`).run(key, JSON.stringify({
     binding: context.binding, week: selected, version: randomBytes(8).toString('hex'),
   }));
-  if (selected == null) return 'أُلغي اختيار أسبوع الخطة؛ يعود التعارض إلى تقرير المزامنة عند الفحص التالي.';
+  if (selected == null) {
+    const review = planConflictsCommand(context.month, context.target.trainer.id);
+    return `أُلغي اختيار أسبوع الخطة للتكليف #${taskId}. عاد التعارض للمراجعة الآن عبر ${review}؛ لم تبدأ أي كتابة في الملف.`;
+  }
   const remaining = unresolvedPlanWeeks(db, context.target, 0, 1).length > 0;
   const message = `حُفظ الأسبوع ${selected} لخطة التكليف #${taskId} في شهر ${context.month} دون تغيير الموعد أو التذكير.`;
   return remaining
