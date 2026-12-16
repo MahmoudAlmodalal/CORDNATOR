@@ -3127,3 +3127,48 @@ test('/task opens only an archive request that belongs to the saved trainer', as
   assert.ok(sent.every(({text}) => !/طلب تجريبي لمدرّب آخر|2026-01-15/u.test(text)));
   assert.deepEqual(snapshot(), before);
 });
+
+test('/pending روابط الطلبات privately pages broken request links without side effects', async t => {
+  const { request, filename } = fixture(t, db => {
+    db.exec("INSERT INTO trainers(id,name,alias,active) VALUES ('a','أحمد','أحمد',0),('b','سارة','سارة',1)");
+    const put = db.prepare("INSERT INTO tasks(id,trainer_id,title,status,due_at,last_reminder_for) VALUES (?,?,'عنوان خاص تجريبي',?,'2026-01-15T15:00:00Z','2026-01-15T15:00:00Z')");
+    const link = db.prepare("INSERT INTO messages(id,message_key,original_text,received_at,type,trainer_id,task_id) VALUES (?,?,'نص خاص تجريبي','2026-01-15T10:00:00Z',?,?,?)");
+    for (let id = 1; id <= 27; id++) put.run(id, id === 26 ? 'b' : 'a', id === 27 ? 'done' : 'waiting');
+    link.run(1,'fixture:1','request','a',1);
+    link.run(2,'fixture:2','note','a',2);
+    link.run(3,'fixture:3','request','b',3);
+    link.run(4,'fixture:4','request','a',null);
+    link.run(5,'fixture:5','request','a',1);
+    db.exec("INSERT INTO settings(key,value) VALUES ('export_pending','1')");
+  });
+  const snapshot = () => {
+    const db = openDb(filename);
+    try { return [db.prepare('SELECT * FROM tasks ORDER BY id').all(),db.prepare('SELECT * FROM messages ORDER BY id').all()]; }
+    finally { db.close(); }
+  };
+  const before = snapshot(), sent = [], command = '/pending روابط الطلبات';
+  const api = { async send(text) { sent.push(text); },
+    async card() { assert.fail('report must not open cards'); },
+    async upload() { assert.fail('report must not export'); },
+    get sheets() { assert.fail('report must not sync'); } };
+  await request(command, api, 230, 99);
+  await request(command, api, 230, 7, 'group');
+  assert.deepEqual(sent, []);
+  await request(command + ' #أحمد', api, 230);
+  await request(command + ' #أحمد', api, 230);
+  assert.equal(sent.length, 1);
+  assert.match(sent[0], /#2 · السجل ليس طلبًا/u);
+  assert.match(sent[0], /#3 · المدرّب في الأرشيف لا يطابق التكليف/u);
+  assert.match(sent[0], /#4 · الطلب القديم بلا رقم تكليف مرتبط/u);
+  assert.match(sent[0], /#5 · الطلب مرتبط برقم تكليف مختلف/u);
+  assert.match(sent[0], /#6 · الطلب الأصلي غير موجود/u);
+  assert.doesNotMatch(sent[0], /#1\b|#26\b|#27\b/u);
+  const next = sent[0].match(/\/pending روابط الطلبات بعد 21 id a/u)?.[0];
+  assert.ok(next);
+  await request(next, api, 231);
+  assert.deepEqual([...sent.at(-1).matchAll(/#(\d+) ·/gu)].map(x => Number(x[1])), [22,23,24,25]);
+  await request(command + ' id b', api, 232);
+  assert.match(sent.at(-1), /#26 · الطلب الأصلي غير موجود/u);
+  for (const line of sent) assert.doesNotMatch(line, /نص خاص|عنوان خاص|\/task |fixture:|2026-01-15/u);
+  assert.deepEqual(snapshot(), before);
+});

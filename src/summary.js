@@ -291,6 +291,8 @@ function parsePendingRequest(message) {
   if (groupedKpi) return { filter: 'grouped_kpi', after: readCursorNumber(groupedKpi[1]), ...scoped };
   const legacy = filterLabel(filterText).match(/^(?:تقييمات قديمة|legacy kpi)(?: (?:بعد|after) (.+))?$/u);
   if (legacy) return message.forward_date ? null : { filter: 'legacy_kpi', after: readCursorNumber(legacy[1]), ...scoped };
+  const brokenLinks = filterLabel(filterText).match(/^(?:روابط الطلبات|request links)(?: (?:بعد|after) (.+))?$/u);
+  if (brokenLinks) return message.forward_date ? null : { filter: 'broken_request_links', after: readCursorNumber(brokenLinks[1]), ...scoped };
   const correction = filterLabel(filterText).match(/^(?:تصحيح|correction)(?: (?:بعد|after) (.+))?$/u);
   if (correction) return { filter: 'correction', after: readCursorNumber(correction[1]), ...scoped };
   const day = westernDigits(filterText.trim());
@@ -588,6 +590,34 @@ function legacyKpiReport(db, after, trainer) {
   return lines.join('\n');
 }
 
+function brokenRequestLinksCommand(after, trainerId) {
+  return '/pending روابط الطلبات' + (after == null ? '' : ` بعد ${after}`) + (trainerId == null ? '' : ` id ${trainerId}`);
+}
+
+function brokenRequestLinksReport(db, after, trainer) {
+  const rows = db.prepare(`SELECT tasks.id, CASE
+      WHEN request.id IS NULL THEN 'missing'
+      WHEN request.type IS NOT 'request' THEN 'type'
+      WHEN request.trainer_id IS NOT tasks.trainer_id THEN 'trainer'
+      WHEN request.task_id IS NULL THEN 'legacy'
+      WHEN request.task_id IS NOT tasks.id THEN 'task'
+      ELSE NULL END AS issue
+    FROM tasks LEFT JOIN messages request ON request.id=tasks.id
+    WHERE ${openTask} AND tasks.id>? ${trainer ? 'AND tasks.trainer_id=?' : ''}
+    AND (request.id IS NULL OR request.type IS NOT 'request' OR request.trainer_id IS NOT tasks.trainer_id
+         OR request.task_id IS NOT tasks.id)
+    ORDER BY tasks.id LIMIT 21`).all(after ?? 0, ...(trainer ? [trainer.id] : []));
+  if (!rows.length) return 'لا توجد روابط طلبات أخرى تحتاج إلى مراجعة ضمن هذا العرض.';
+  const labels = { missing: 'الطلب الأصلي غير موجود', type: 'السجل ليس طلبًا',
+    trainer: 'المدرّب في الأرشيف لا يطابق التكليف', legacy: 'الطلب القديم بلا رقم تكليف مرتبط',
+    task: 'الطلب مرتبط برقم تكليف مختلف' };
+  const lines = ['تكليفات مفتوحة لا يمكن فتح بطاقاتها من رابط الطلب:',
+    ...rows.slice(0, 20).map(({ id, issue }) => `• #${id} · ${labels[issue]}`),
+    'هذه القائمة للمراجعة فقط؛ لم يتغيّر أي تكليف أو تذكير.'];
+  if (rows.length > 20) lines.push(`للمتابعة: ${brokenRequestLinksCommand(rows[19].id, trainer?.id)}`);
+  return lines.join('\n');
+}
+
 function pendingPages(db, now, { filter, alias, localId, after, day, month, reviewKind }) {
   if (filter === 'intake') return [unresolvedMessageReport(db, after, false)];
   if (filter === 'card_queue' || filter === 'unconfirmed_card_queue') {
@@ -596,7 +626,8 @@ function pendingPages(db, now, { filter, alias, localId, after, day, month, revi
   const correction = filter === 'correction';
   const reminderView = reminderReviewViews[filter];
   const replyView = replyViews[filter];
-  const queueCommand = filter === 'legacy_kpi' ? legacyKpiCommand
+  const queueCommand = filter === 'broken_request_links' ? brokenRequestLinksCommand
+    : filter === 'legacy_kpi' ? legacyKpiCommand
     : filter === 'grouped_kpi' ? groupedKpiCommand
     : correction ? (cursor, id) => unresolvedCommand(true, cursor, id)
     : replyView ? (cursor, id) => reviewCommand(replyView, cursor, id, reviewKind)
@@ -611,7 +642,7 @@ function pendingPages(db, now, { filter, alias, localId, after, day, month, revi
   let trainer;
   if (alias || localId) {
     const matches = alias ? trainerChoices(db, alias, {
-      includeInactiveWithOpenTasks: !queueCommand || Boolean(reminderView), includeInactiveWithReplyState: replyView ? filter : null,
+      includeInactiveWithOpenTasks: !queueCommand || Boolean(reminderView) || filter === 'broken_request_links', includeInactiveWithReplyState: replyView ? filter : null,
       includeInactiveWithCorrection: correction, includeInactiveForArchive: filter === 'legacy_kpi',
     }).filter(option => filter !== 'legacy_kpi' || option.active || !legacyFenceKpiIds(db, option.id, 0).next().done)
       : db.prepare('SELECT id,name,active FROM trainers WHERE id=?').all(localId);
@@ -629,6 +660,7 @@ function pendingPages(db, now, { filter, alias, localId, after, day, month, revi
     }
     trainer = matches[0];
   }
+  if (filter === 'broken_request_links') return [brokenRequestLinksReport(db, after, trainer)];
   if (filter === 'legacy_kpi') return [legacyKpiReport(db, after, trainer)];
   if (filter === 'grouped_kpi') return [groupedKpiReport(db, after, trainer)];
   if (correction) return [unresolvedMessageReport(db, after, true, trainer)];
