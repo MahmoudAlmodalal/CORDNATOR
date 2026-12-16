@@ -473,7 +473,7 @@ async function check(bundle, tooling) {
     assert.deepEqual(downloads.slice(beforeTimeout), [archive, tracking]);
     await restart();
     await webhook(timedExport, { ok: true, exported: false, unconfirmed: true });
-    assert.match(await status(602), /تأكّد إرسال الأرشيف؛ تعذّر تأكيد وصول ملف المتابعة/u);
+    assert.match(await status(602), /تأكّد إرسال الأرشيف؛ تعذّر تأكيد وصول ملف المتابعة[^\n]+هذا الطلب لن يُعاد تلقائيًا/u);
     assert.deepEqual(downloads.slice(beforeTimeout), [archive, tracking], 'replaying a timed-out export must not send any file');
     await webhook({ ...timedExport, message_id: 603 }, { ok: true, exported: true });
     assert.deepEqual(downloads.slice(beforeTimeout), [archive, tracking, archive, tracking]);

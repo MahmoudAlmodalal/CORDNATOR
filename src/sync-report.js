@@ -223,7 +223,8 @@ function telegramExcelText(db, chatId) {
     const part = latest.value.startsWith('archive-') ? 'تعذّر تأكيد وصول ملف الأرشيف'
       : 'تأكّد إرسال الأرشيف؛ تعذّر تأكيد وصول ملف المتابعة';
     const detail = latest.value.endsWith('-timeout') ? ' بعد انتهاء المهلة' : '';
-    return `${label}${part}${detail}. راجع المحادثة، وإذا احتجت الملفّين أرسل /export كرسالة جديدة.`;
+    const nextFile = latest.value.startsWith('archive-') ? ' لم تبدأ محاولة إرسال ملف المتابعة.' : '';
+    return `${label}${part}${detail}.${nextFile} هذا الطلب لن يُعاد تلقائيًا. راجع المحادثة، وإذا احتجت الملفّين أرسل /export كرسالة جديدة.`;
   }
   const receipt = readTelegramArchiveReceipt(latest.value);
   if (receipt) {

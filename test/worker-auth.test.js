@@ -589,6 +589,9 @@ for (const fileIndex of [1, 2]) {
     assert.deepEqual(await replay.json(), { ok: true, exported: false, unconfirmed: true });
     await command(15, '/sync');
     assert.match(reports.at(-1), fileIndex === 1 ? /تعذّر تأكيد وصول ملف الأرشيف/u : /تأكّد إرسال الأرشيف؛ تعذّر تأكيد وصول ملف المتابعة/u);
+    assert.match(reports.at(-1), /هذا الطلب لن يُعاد تلقائيًا/u);
+    if (fileIndex === 1) assert.match(reports.at(-1), /لم تبدأ محاولة إرسال ملف المتابعة/u);
+    else assert.doesNotMatch(reports.at(-1), /لم تبدأ محاولة إرسال ملف المتابعة/u);
     assert.match(reports.at(-1), /أرسل \/export كرسالة جديدة/u);
     assert.equal(downloads.length, fileIndex);
     assert.deepEqual(await (await command(16)).json(), { ok: true, exported: true });
