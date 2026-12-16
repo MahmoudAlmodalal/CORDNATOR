@@ -97,6 +97,7 @@ jobs:
           container=
           restored_volume=
           backup_dir=
+          build_dir=
           backup_project="cordnator-backup-${GITHUB_SHA:0:12}"
 
           backup_compose() {
@@ -104,6 +105,7 @@ jobs:
           }
 
           cleanup() {
+            if [[ -n "$build_dir" ]]; then rm -rf -- "$build_dir"; fi
             if [[ -n "$backup_dir" ]]; then
               if [[ -s "$backup_dir/compose.json" ]]; then backup_compose down >/dev/null || true; fi
               rm -rf -- "$backup_dir"
@@ -112,8 +114,17 @@ jobs:
             if [[ -n "$restored_volume" ]]; then docker volume rm "$restored_volume" >/dev/null || true; fi
           }
           trap cleanup EXIT
-          git archive HEAD Dockerfile .dockerignore package.json package-lock.json src nodes |
-            docker build --tag "$image" -
+          # n8n publishes the same versioned image to its official GHCR package.
+          # Use it only for this smoke test so Docker Hub auth does not block CI.
+          build_dir="$(mktemp -d)"
+          git archive HEAD Dockerfile .dockerignore package.json package-lock.json src nodes | tar -x -C "$build_dir"
+          base="$(head -n 1 "$build_dir/Dockerfile")"
+          if [[ ! "$base" =~ ^FROM\ n8nio/n8n:[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo 'The pinned n8n base image changed; review the CI registry mapping.' >&2
+            exit 1
+          fi
+          sed -i '1s|^FROM n8nio/n8n:|FROM ghcr.io/n8n-io/n8n:|' "$build_dir/Dockerfile"
+          docker build --tag "$image" "$build_dir"
 
           save_offline_fixture_archive() {
             local volume holder archive output before
