@@ -3024,6 +3024,7 @@ test('/pending تقييمات قديمة privately pages recorded fence-hidden s
   const broken = [first, fence, second].join('\n');
   const { request, filename } = fixture(t, db => {
     db.exec("INSERT INTO trainers(id,name,alias) VALUES ('a','أحمد','أحمد'),('b','سارة','سارة')");
+    db.exec("UPDATE trainers SET active=0 WHERE id='b'; INSERT INTO trainers(id,name,alias,active) VALUES ('c','سارة أخرى','سارة',0), ('d','أحمد سابق','أحمد',0);");
     const insert = db.prepare(`INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,draft)
       VALUES (?, ?, ?, '2027-01-01T12:00:00Z', ?, 'note', ?, ?)`);
     const add = (id, text = broken, review = 'recorded', trainer = 'a', draft = null) =>
@@ -3033,6 +3034,8 @@ test('/pending تقييمات قديمة privately pages recorded fence-hidden s
     add(3, broken, 'recorded', 'b');
     add(4, broken, 'recorded', 'a', '{}');
     add(5, [first, second].join('\n'));
+    add(6, broken, 'pending', 'c');
+    add(7, [first, fence, second, fence].join('\n'), 'recorded', 'd');
     for (let id = 11; id <= 32; id++) add(id);
   });
   const archive = () => {
@@ -3061,6 +3064,12 @@ test('/pending تقييمات قديمة privately pages recorded fence-hidden s
   assert.deepEqual(ids(sent[2]), [31,32]);
   await request(command + ' id b', api, 174);
   assert.deepEqual(ids(sent[3]), [3]);
+  await request(command + ' #سارة', api, 175);
+  assert.deepEqual(ids(sent[4]), [3]);
+  await request(command + ' بعد ٣ #سارة', api, 176);
+  assert.match(sent[5], /لا توجد بطاقات تقييم قديمة أخرى/u);
+  await request('/pending #سارة', api, 177);
+  assert.match(sent[6], /لم أجد مدربًا مطابقًا/u, 'regular task lookup must not reactivate an archived trainer');
   for (const text of sent) assert.doesNotMatch(text, /جودة الشرح|٨٠٪|٩٠٪|٢٠٢٦-١٢|fixture:/u);
   assert.deepEqual(archive(), before);
 });

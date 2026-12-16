@@ -42,7 +42,7 @@ function canSelectTrainer(db, message, id) {
 }
 
 function trainerChoices(db, alias, {
-  includeInactiveWithOpenTasks = false, includeInactiveWithReplyState = null, includeInactiveWithCorrection = false,
+  includeInactiveWithOpenTasks = false, includeInactiveWithReplyState = null, includeInactiveWithCorrection = false, includeInactiveForArchive = false,
 } = {}) {
   const openScope = includeInactiveWithOpenTasks ? `OR ${openHistory}` : '';
   const replyFilter = includeInactiveWithReplyState === 'review' ? awaitingReview()
@@ -54,7 +54,7 @@ function trainerChoices(db, alias, {
     SELECT 1 FROM messages m WHERE m.trainer_id=trainers.id AND ${awaitingCorrection()}
   )` : '';
   const rows = db.prepare(`SELECT id, name, alias, telegram_id, active FROM trainers
-    WHERE active=1 ${openScope} ${replyHistory} ${correctionHistory} ORDER BY name, id`).all();
+    WHERE ${includeInactiveForArchive ? "1" : "active=1"} ${openScope} ${replyHistory} ${correctionHistory} ORDER BY name, id`).all();
   return trainersMatchingAlias(rows, alias);
 }
 

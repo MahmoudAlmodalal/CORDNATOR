@@ -609,8 +609,8 @@ function pendingPages(db, now, { filter, alias, localId, after, day, month, revi
   if (alias || localId) {
     const matches = alias ? trainerChoices(db, alias, {
       includeInactiveWithOpenTasks: !queueCommand || Boolean(reminderView), includeInactiveWithReplyState: replyView ? filter : null,
-      includeInactiveWithCorrection: correction,
-    })
+      includeInactiveWithCorrection: correction, includeInactiveForArchive: filter === 'legacy_kpi',
+    }).filter(option => filter !== 'legacy_kpi' || option.active || !legacyFenceKpiIds(db, option.id, 0).next().done)
       : db.prepare('SELECT id,name,active FROM trainers WHERE id=?').all(localId);
     if (!matches.length) return ['لم أجد مدربًا مطابقًا. جرّب وسم المدرب أو معرّفه المحلي.'];
     if (matches.length > 1) {
