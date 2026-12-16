@@ -13,7 +13,7 @@ const { sqlDeadline } = require('../src/sql-timestamps');
 const { telegramRetryDelayUnreadable } = require('../src/telegram-delivery');
 const { unconfirmedReminderCountSql } = require('../src/reminder-query');
 const { dailySummaryProgress, pendingCardCounts, unconfirmedCardCommand, unconfirmedReminderCommand,
-  invalidDeadlineCount, invalidDeadlineCommand, pendingReportBackupWarnings } = require('../src/summary');
+  invalidDeadlineCount, invalidDeadlineCommand, damagedDraftCommand, pendingReportBackupWarnings } = require('../src/summary');
 const { validExportGeneration, readArchiveSnapshotReceipt, pendingExportRetryDelay } = require('../src/export-receipts');
 const { sheetSyncBackupWarnings } = require('../src/trainer-sheets');
 
@@ -82,6 +82,11 @@ function checkCardState(db) {
         const canRead = name === 'draft' ? raw => readCorrectionDraft(raw, id)
           : name === 'due_draft' ? readDueDraft : usableCardView;
         if (typeof value !== 'string' || !canRead(value)) {
+          if (name === 'due_draft') {
+            throw new BackupCheckError('Tracking database contains an unreadable deadline draft. '
+              + `If the original tracker is available, review open drafts via ${damagedDraftCommand} in the private coordinator chat, `
+              + 'then create and check a fresh backup. Otherwise, use a previously verified backup.');
+          }
           throw new BackupCheckError('Tracking database contains unreadable card state or drafts.');
         }
       }

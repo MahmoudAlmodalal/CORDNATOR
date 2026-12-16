@@ -276,7 +276,16 @@ test('backup validation flags unreadable card state without exposing records', t
     edit(update, bad);
     const result = check();
     assert.equal(result.status, 1, `${table}.${column}: ${result.stdout}`);
-    assert.match(result.stderr, /unreadable card state or drafts/u);
+    if (column === 'due_draft') {
+      assert.match(result.stderr, /unreadable deadline draft/u);
+      assert.match(result.stderr, /\/pending مسودات موعد تالفة/u);
+      assert.match(result.stderr, /create and check a fresh backup/u);
+      assert.match(result.stderr, /previously verified backup/u);
+      assert.doesNotMatch(result.stderr, /\/task 1|2026-02-30|2025-11-18/u);
+    } else {
+      assert.match(result.stderr, /unreadable card state or drafts/u);
+      assert.doesNotMatch(result.stderr, /مسودات موعد تالفة/u);
+    }
     edit(update, null);
   }
   edit('UPDATE tasks SET due_draft=? WHERE id=1',
