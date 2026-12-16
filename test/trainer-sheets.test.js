@@ -1449,7 +1449,7 @@ for (const outside of [false, true]) test(
       assert.doesNotMatch(value, /synthetic-jan-workbook|synthetic-other-workbook|طلب خاص|عنوان خاص|[a-f0-9]{64}/u);
       return value;
     };
-    assert.match(await reportScoped(changed), /لا يطابق الربط الحالي[^\n]+\/planpreview 1\b/u);
+    assert.match(await reportScoped(changed), /لا يطابق الربط الحالي[^\n]+\/planpreview 1\b[^\n]+\/planconflicts 2026-01 id a/u);
     const moveForPreview = db.prepare('UPDATE tasks SET due_at=? WHERE id=1');
     moveForPreview.run('2026-02-13T15:00:00Z');
     const movedReport = await reportScoped(changed);

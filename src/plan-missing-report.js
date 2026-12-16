@@ -4,18 +4,22 @@ const { validCalendarMonth } = require('./dates');
 const { readDirectory } = require('./db');
 const { sendCommandReply } = require('./command-reply');
 const { sheetTargets } = require('./trainer-sheets');
-const { unlinkedPlanTasks } = require('./trainer-sheet-data');
+const { unlinkedPlanTasks, unresolvedPlanWeeks } = require('./trainer-sheet-data');
 const { parseTrainerScope, trainersMatchingAlias } = require('./trainers');
 
 const digits = value => value.replace(/[٠-٩۰-۹]/gu, digit => String(digit.charCodeAt(0) & 15));
 const command = '/planmissing';
+const conflictsCommand = '/planconflicts';
 
-function parsePlanMissingRequest(message) {
+const parsePlanMissingRequest = message => parsePlanMonthRequest(message, command);
+const parsePlanConflictsRequest = message => parsePlanMonthRequest(message, conflictsCommand);
+
+function parsePlanMonthRequest(message, prefix) {
   if (!Number.isSafeInteger(message?.message_id) || message.forward_origin || message.forward_date ||
       typeof message.text !== 'string') return null;
   const text = message.text.trim();
-  if (!/^\/planmissing(?:\s|$)/u.test(text)) return null;
-  const parts = text.slice(command.length).trim().match(/^(\S+) +(.+?)(?: +بعد +([0-9٠-٩۰-۹]+))?$/u);
+  if (text !== prefix && (!text.startsWith(prefix) || !/\s/u.test(text[prefix.length]))) return null;
+  const parts = text.slice(prefix.length).trim().match(/^(\S+) +(.+?)(?: +بعد +([0-9٠-٩۰-۹]+))?$/u);
   if (!parts) return {};
   const month = digits(parts[1]);
   const scope = /(?:^|\s)بعد(?=\s|$)/u.test(parts[2]) ? null : parseTrainerScope(parts[2]);
@@ -24,21 +28,27 @@ function parsePlanMissingRequest(message) {
     ? { month, after, ...scope } : {};
 }
 
-function planMissingCommand(month, trainerId, after = 0) {
-  return `${command} ${month} id ${trainerId}${after > 0 ? ' بعد ' + after : ''}`;
+const planMissingCommand = (month, trainerId, after = 0) => reportCommand(command, month, trainerId, after);
+const planConflictsCommand = (month, trainerId, after = 0) => reportCommand(conflictsCommand, month, trainerId, after);
+
+function reportCommand(prefix, month, trainerId, after) {
+  return `${prefix} ${month} id ${trainerId}${after > 0 ? ' بعد ' + after : ''}`;
 }
 
-function buildReport(db, trainers, { month, alias, localId, after }) {
-  if (!month) return 'استخدم /planmissing 2026-01 id a أو /planmissing 2026-01 #أحمد لعرض تكليفات شهر ومدرّب محدّدَين.';
+function buildReport(db, trainers, { month, alias, localId, after }, conflicts = false) {
+  const prefix = conflicts ? conflictsCommand : command;
+  const pageCommand = conflicts ? planConflictsCommand : planMissingCommand;
+  if (!month) return `استخدم ${prefix} 2026-01 id a أو ${prefix} 2026-01 #أحمد لعرض تكليفات شهر ومدرّب محدّدَين.`;
   let directory, targets;
   try { directory = readDirectory(trainers); targets = sheetTargets(trainers); }
   catch { return 'تعذّر التحقّق من ربط ملفات الخطة. راجع /sync.'; }
   const matches = localId ? [directory.get(localId)].filter(Boolean) : trainersMatchingAlias([...directory.values()], alias);
   if (!matches.length) return 'لم أجد مدرّبًا مطابقًا في الإعدادات.';
   if (matches.length > 1) return ['وجدت أكثر من مدرّب. اختر بالمعرّف المحلي:', ...matches.slice(0, 10)
-    .map(trainer => planMissingCommand(month, trainer.id, after))].join('\n');
+    .map(trainer => pageCommand(month, trainer.id, after))].join('\n');
 
   const trainer = matches[0];
+  if (conflicts) return buildConflicts(db, targets, trainer, month, after);
   const linkedMonths = new Set(targets.filter(target => target.trainer.id === trainer.id).map(target => target.month));
   if (!linkedMonths.size) return 'ليس لهذا المدرّب أي ملف خطة مرتبط. اربط ملف الشهر في دليل المدرّبين إذا كان يستخدم Google Sheets.';
   if (linkedMonths.has(month)) return 'لهذا الشهر ملف خطة مرتبط بالفعل. راجع /sync لمعرفة حالته.';
@@ -57,9 +67,31 @@ function buildReport(db, trainers, { month, alias, localId, after }) {
   return lines.join('\n');
 }
 
+function buildConflicts(db, targets, trainer, month, after) {
+  const target = targets.find(entry => entry.trainer.id === trainer.id && entry.month === month);
+  if (!target) return 'لا يوجد ملف خطة مرتبط لهذا المدرّب والشهر. راجع /sync أو استخدم /planmissing.';
+  const rows = unresolvedPlanWeeks(db, target, after, 11);
+  const name = trainer.name.replace(/\s+/gu, ' ').trim().slice(0, 100).replace(/[\uD800-\uDBFF]$/u, '');
+  const labels = { conflict: 'أسابيع متعارضة في الطلب', unsupported: 'الأسبوع خارج نطاق القالب',
+    unreadable: 'اختيار الأسبوع المحفوظ غير قابل للقراءة', stale: 'اختيار الأسبوع المحفوظ لا يطابق الربط الحالي' };
+  const lines = rows.length ? [`تعارضات أسابيع الخطة · ${name} · ${month} (بتوقيت القدس)`,
+    ...rows.slice(0, 10).map(({ id, problem, hasDraft }) => `• ${labels[problem]} · /planpreview ${id}` +
+      (hasDraft ? ' · راجع مسودّة التصحيح قبل اختيار الأسبوع' : ` · للاختيار: /planweek ${id} مع رقم الأسبوع`))]
+    : ['لا توجد تعارضات أسابيع أخرى ضمن هذا العرض.'];
+  if (rows.length > 10) lines.push('التالي: ' + planConflictsCommand(month, trainer.id, rows[9].id));
+  lines.push('هذه قائمة محلية لتعارضات الأسابيع فقط؛ راجع /sync لحالة الملف وأي مشكلة أخرى.');
+  return lines.join('\n');
+}
+
+function sendPlanConflictsReport(db, trainers, message, request, send, runtime = 'n8n') {
+  return sendCommandReply(db, `plan_conflicts_report:${message.chat.id}:${message.message_id}`, send,
+    () => runtime === 'Cloudflare' ? 'عرض تعارضات أسابيع خطة Google Sheets متاح في n8n فقط.'
+      : buildReport(db, trainers, request, true));
+}
+
 function sendPlanMissingReport(db, trainers, message, request, send, runtime = 'n8n') {
   return sendCommandReply(db, `plan_missing_report:${message.chat.id}:${message.message_id}`, send,
     () => runtime === 'Cloudflare' ? 'عرض التكليفات بلا ملف خطة في Google Sheets متاح في n8n فقط.' : buildReport(db, trainers, request));
 }
 
-module.exports = { parsePlanMissingRequest, sendPlanMissingReport, planMissingCommand };
+module.exports = { parsePlanMissingRequest, sendPlanMissingReport, planMissingCommand, parsePlanConflictsRequest, sendPlanConflictsReport, planConflictsCommand };

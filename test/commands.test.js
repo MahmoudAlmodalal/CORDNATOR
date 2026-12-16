@@ -2933,3 +2933,86 @@ test('/planpreview explains the expected local month and week without reading a 
   for (const { text } of sent) assert.doesNotMatch(text, /طلب تجريبي|عنوان تجريبي|private-|bad source|2026-02-30/u);
   assert.deepEqual(snapshot(), before);
 });
+
+test('/planconflicts privately pages current unresolved weeks for a linked trainer and month', async t => {
+  const { planWeekConflictContext } = require('../src/trainer-sheet-data');
+  const { sheetTargets } = require('../src/trainer-sheets');
+  const { planWeekDecisionKey } = require('../src/plan-week-receipt');
+  const trainers = [
+    { id: 'a', name: 'أحمد', alias: 'أحمد', google_sheets: { '2026-01': 'private-january', '2026-02': 'private-february' } },
+    { id: 'b', name: 'سارة', alias: 'سارة', google_sheets: { '2026-01': 'private-other' } },
+  ];
+  const { request, options, filename } = fixture(t, db => {
+    db.exec("INSERT INTO trainers(id,name,alias) VALUES ('a','أحمد','أحمد'),('b','سارة','سارة')");
+    const addTask = db.prepare("INSERT INTO tasks(id,trainer_id,title,due_at) VALUES (?,?,'عنوان اختبار خاص',?)");
+    const addMessage = db.prepare(`INSERT INTO messages(id,message_key,original_text,received_at,type,review,trainer_id,task_id,draft)
+      VALUES (?, ?, ?, '2025-12-31T22:00:00Z', 'request', 'recorded', ?, ?, ?)`);
+    const conflict = 'طلب خاص من الأسبوع ٢ إلى الأسبوع ٣';
+    const add = (id, text = conflict, due = '2026-01-02T12:00:00Z', who = 'a', link = id, draft = null) => {
+      addTask.run(id, who, due);
+      addMessage.run(id, 'synthetic-private-' + id, text, who, link, draft);
+    };
+    add(41);
+    add(42, 'طلب خاص للأسبوع الخامس');
+    add(43); // A confirmed choice for this exact month and workbook resolves it.
+    add(44); // A valid-looking choice from a replaced workbook does not.
+    add(45, conflict, null, 'a', null);
+    add(46, conflict, '2026-01-10T12:00:00Z', 'a', 46, '{"private":"draft"}');
+    add(47, conflict, '2026-02-30T12:00:00Z');
+    add(48, conflict, '2026-01-31T22:00:00Z');
+    add(49, conflict, '2026-01-10T12:00:00Z', 'b');
+    add(50, conflict, '2026-01-10T12:00:00Z', 'a', 41);
+    for (let id = 51; id <= 58; id++) add(id);
+    const save = db.prepare('INSERT INTO settings(key,value) VALUES (?,?)');
+    const target = sheetTargets(trainers);
+    const binding = planWeekConflictContext(db, target, 43).binding;
+    save.run(planWeekDecisionKey(43), JSON.stringify({ binding, week: 3, version: 'a'.repeat(16) }));
+    save.run(planWeekDecisionKey(44), JSON.stringify({ binding: 'b'.repeat(64), week: 3, version: 'c'.repeat(16) }));
+    save.run('export_pending', '1');
+  });
+  options.trainers = trainers;
+  const snapshot = () => {
+    const db = openDb(filename);
+    try { return [db.prepare('SELECT * FROM tasks ORDER BY id').all(), db.prepare('SELECT * FROM messages ORDER BY id').all(),
+      db.prepare("SELECT * FROM settings WHERE key NOT GLOB 'plan_conflicts_report:*' ORDER BY key").all()]; }
+    finally { db.close(); }
+  };
+  const before = snapshot(), replies = [];
+  const api = {
+    async send(text, replyTo) { replies.push({ text, replyTo }); },
+    async upload() { assert.fail('list must not export'); },
+    async card() { assert.fail('list must not modify cards'); },
+    get sheets() { assert.fail('list must not read workbooks'); },
+  };
+  const command = '/planconflicts ٢٠٢٦-٠١ #أحمد';
+  await request(command, api, 181, 99);
+  await request(command, api, 181, 7, 'group');
+  assert.equal(replies.length, 0);
+  await request(command, api, 181);
+  await request(command, api, 181);
+  assert.equal(replies.length, 1);
+  assert.equal(replies[0].replyTo, 181);
+  const ids = text => [...text.matchAll(/\/planpreview (\d+)/gu)].map(x => Number(x[1]));
+  assert.deepEqual(ids(replies[0].text), [41,42,44,45,46,51,52,53,54,55]);
+  assert.match(replies[0].text, /خارج نطاق القالب[^\n]+\/planpreview 42/u);
+  assert.match(replies[0].text, /لا يطابق الربط الحالي[^\n]+\/planpreview 44/u);
+  assert.match(replies[0].text, /\/planpreview 46[^\n]+مسودّة التصحيح/u);
+  assert.doesNotMatch(replies[0].text, /\/planweek 46\b/u);
+  const next = replies[0].text.match(/\/planconflicts 2026-01 id a بعد 55/u)?.[0];
+  assert.ok(next);
+  await request(next, api, 182);
+  assert.deepEqual(ids(replies.at(-1).text), [56,57,58]);
+  await request('/planconflicts 2026-02 id a', api, 183);
+  assert.deepEqual(ids(replies.at(-1).text), [48]);
+  await request('/planconflicts 2026-01 id b', api, 184);
+  assert.deepEqual(ids(replies.at(-1).text), [49]);
+  await request('/planconflicts 2026-03 id a', api, 185);
+  assert.match(replies.at(-1).text, /لا يوجد ملف خطة مرتبط/u);
+  await request('/planconflicts 2026-01 id a بعد 58', api, 186);
+  assert.match(replies.at(-1).text, /لا توجد تعارضات أسابيع أخرى/u);
+  for (const { text } of replies) {
+    assert.ok(text.length <= 4096);
+    assert.doesNotMatch(text, /عنوان اختبار خاص|طلب خاص|private-|draft|[a-f0-9]{16}/u);
+  }
+  assert.deepEqual(snapshot(), before);
+});

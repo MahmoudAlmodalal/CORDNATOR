@@ -532,6 +532,31 @@ function planMonthBounds(month) {
   return first !== null && end !== null && first < end ? [first, end] : null;
 }
 
+function unresolvedPlanWeeks(db, target, after, limit) {
+  const { month, trainer } = target;
+  const match = `SELECT t.id,m.original_text,m.message_key AS request_key,m.draft IS NOT NULL AS has_draft,
+    ${planMonthInstant} AS instant FROM tasks t ${planRequestJoin} WHERE t.trainer_id=? AND t.id>?`;
+  const bounds = planMonthBounds(month);
+  const matchingRows = bounds
+    ? db.prepare(`SELECT * FROM (${match}) WHERE instant>=? AND instant<? ORDER BY id`).iterate(trainer.id, after, ...bounds)
+    : db.prepare(match + ' ORDER BY t.id').iterate(trainer.id, after);
+  let readDecision;
+  const result = [];
+  for (const task of matchingRows) {
+    if (task.instant == null) continue;
+    const destination = period(task.instant, 0);
+    if (destination.month !== month) continue;
+    const decision = resolvedPlanWeek(task, destination, target, id => {
+      readDecision ??= db.prepare('SELECT value FROM settings WHERE key=?');
+      return readDecision.get(planWeekDecisionKey(id))?.value;
+    });
+    if (decision.week !== null) continue;
+    result.push({ id: task.id, problem: decision.problem, hasDraft: Boolean(task.has_draft) });
+    if (result.length >= limit) break;
+  }
+  return result;
+}
+
 function unlinkedPlanTasks(db, trainerId, linked, month, after, limit) {
   if (!validCalendarMonth(month) || !linked.size || linked.has(month)) return [];
   // A malformed saved deadline must not fall back to the request date.
@@ -674,4 +699,4 @@ function sheetRecordsByMonth(db, trainerId, months, now, targetsByMonth = new Ma
 }
 
 module.exports = { RecordDateError, RecordLinkError, PlanWeekConflictError, kpiEntry, inspectKpi, explicitKpiMonth, inspectKpiGroup, hasMultipleKpiScores, hasNumberedKpiHeading, groupedKpiCandidate, groupedKpiIds, groupedKpiAcknowledged, setGroupedKpiAcknowledged, invalidateGroupedKpiAcknowledgement, invalidGroupedKpiAcknowledgementCount, staleKpiHoldCounts, kpiLabels, kpiRow, explicitKpiArchiveDateStatus, implicitKpiPeriod, sheetRecordsByMonth,
-  sheetText, sheetWeek, unlinkedPlanMonths, unlinkedPlanTasks, unlinkedKpiGroups, planPlacementPreview, planWeekConflictContext, kpiHoldContext };
+  sheetText, sheetWeek, unlinkedPlanMonths, unlinkedPlanTasks, unresolvedPlanWeeks, unlinkedKpiGroups, planPlacementPreview, planWeekConflictContext, kpiHoldContext };

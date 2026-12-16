@@ -813,6 +813,13 @@ async function check(bundle, tooling) {
     assert.match(sends.at(-1).text, /معاينة خطة Google Sheets متاحة في n8n فقط/u);
     assert.deepEqual([edits.length, reminderAttempts.length, downloads.length], beforeRecovery);
 
+    const planConflicts = { message_id: 1111, text: '/planconflicts ٢٠٢٦-١٢ id a' };
+    await webhook(planConflicts);
+    await webhook(planConflicts);
+    assert.equal(sends.length, beforeHold + 5);
+    assert.match(sends.at(-1).text, /عرض تعارضات أسابيع خطة Google Sheets متاح في n8n فقط/u);
+    assert.deepEqual([edits.length, reminderAttempts.length, downloads.length], beforeRecovery);
+
     stateDir = mkdtempSync(join(dataDir, 'grouped-kpi-probe-'));
     await restart();
     const groupedText = [

@@ -13,7 +13,7 @@ import { parsePlanWeekCommand } from '../src/plan-week-input.js';
 import { parseKpiHoldCommand } from '../src/kpi-hold-input.js';
 import { sendCommandReply } from '../src/command-reply.js';
 import { parsePlanPreviewRequest, sendPlanPreviewReply } from '../src/plan-preview-command.js';
-import { parsePlanMissingRequest, sendPlanMissingReport } from '../src/plan-missing-report.js';
+import { parsePlanMissingRequest, sendPlanMissingReport, parsePlanConflictsRequest, sendPlanConflictsReport } from '../src/plan-missing-report.js';
 import { parseSyncRequest, sendSyncReport, parseKpiHoldsRequest, sendKpiHoldsReport } from '../src/sync-report.js';
 import { telegramDelivery, telegramRetryAt } from '../src/telegram-delivery.js';
 import { recordScheduledCheck, recordScheduledResult } from '../src/schedule-status.js';
@@ -385,6 +385,11 @@ export class TrainerTrackerDO extends DurableObject {
       const missingPlan = parsePlanMissingRequest(message);
       if (missingPlan) {
         await sendPlanMissingReport(this.db, null, message, missingPlan, reply, 'Cloudflare');
+        return { ok: true };
+      }
+      const conflicts = parsePlanConflictsRequest(message);
+      if (conflicts) {
+        await sendPlanConflictsReport(this.db, null, message, conflicts, reply, 'Cloudflare');
         return { ok: true };
       }
       const planPreview = parsePlanPreviewRequest(message);

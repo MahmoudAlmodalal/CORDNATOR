@@ -17,7 +17,7 @@ const { awaitingIntake } = require('./archive');
 const { awaitingReview } = require('./replies');
 const { awaitingCorrection } = require('./corrections');
 const { kpiLabels, unlinkedKpiGroups, unlinkedPlanMonths, planPlacementPreview, kpiHoldContext, groupedKpiIds } = require('./trainer-sheet-data');
-const { planMissingCommand } = require('./plan-missing-report');
+const { planMissingCommand, planConflictsCommand } = require('./plan-missing-report');
 const { kpiHoldRecordStatus, kpiHoldRecordWarning, activeKpiHoldReceipts } = require('./kpi-hold-receipt');
 
 function parseSyncRequest(message) {
@@ -303,7 +303,7 @@ function scopedPlanConflictText(db, target, issue) {
       : current.problem === 'unsupported' ? 'الأسبوع خارج نطاق القالب' : 'أسابيع الطلب متعارضة';
   const action = current.hasDraft ? '؛ راجع مسودّة التصحيح قبل اختيار الأسبوع'
     : `؛ للاختيار استخدم /planweek ${issue.taskId} مع رقم الأسبوع`;
-  return `${history}؛ ${why} للتكليف #${issue.taskId}؛ معاينة الخطة: /planpreview ${issue.taskId}${action}`;
+  return `${history}؛ ${why} للتكليف #${issue.taskId}؛ معاينة الخطة: /planpreview ${issue.taskId}${action}؛ للتعارضات الأخرى: ${planConflictsCommand(target.month, target.trainer.id)}`;
 }
 
 function missingMonthsText(groups, currentMonth, heading, action, scopedTrainer = false, rowAction) {
