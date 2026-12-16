@@ -5,6 +5,7 @@ const { createHash } = require('node:crypto');
 const { sqlInstant, sqlDeadline } = require('./sql-timestamps');
 const { confirmedLink } = require('./replies');
 const { validCalendarMonth, calendarMidnight } = require('./dates');
+const { planWeekDecisionKey, readPlanWeekDecision } = require('./plan-week-receipt');
 
 function messageInstant(alias = '') {
   const prefix = alias ? `${alias}.` : '';
@@ -177,18 +178,9 @@ const planRequestJoin = `JOIN messages m ON m.id=t.id AND m.type='request' AND m
   AND (m.task_id=t.id OR m.task_id IS NULL)`;
 const planInstant = task => task.due_at ? task.due_instant : task.requested_at;
 
-const planWeekDecisionKey = taskId => `sheets_plan_week:v1:${taskId}`;
 const planWeekBinding = (task, target) => createHash('sha256').update(JSON.stringify([
   task.id, task.request_key, task.original_text, target.trainer.id, target.trainer.name, target.month, target.spreadsheetId,
 ])).digest('hex');
-
-function readPlanWeekDecision(raw, binding) {
-  if (typeof raw !== 'string' || !binding) return null;
-  try {
-    const saved = JSON.parse(raw);
-    return saved?.binding === binding && [1, 2, 3, 4].includes(saved.week) ? saved.week : null;
-  } catch { return null; }
-}
 
 function planWeekConflictContext(db, targets, taskId) {
   if (!Number.isSafeInteger(taskId) || taskId <= 0) return null;
@@ -329,4 +321,4 @@ function sheetRecordsByMonth(db, trainerId, months, now, targetsByMonth = new Ma
 }
 
 module.exports = { RecordDateError, RecordLinkError, PlanWeekConflictError, kpiEntry, inspectKpi, explicitKpiMonth, kpiLabels, kpiRow, sheetRecordsByMonth,
-  sheetText, sheetWeek, unlinkedPlanMonths, planWeekConflictContext, planWeekDecisionKey, readPlanWeekDecision };
+  sheetText, sheetWeek, unlinkedPlanMonths, planWeekConflictContext };

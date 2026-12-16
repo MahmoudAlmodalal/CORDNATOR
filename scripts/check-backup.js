@@ -17,6 +17,7 @@ const { dailySummaryProgress, pendingCardCounts, unconfirmedCardCommand, unconfi
   invalidDeadlineCount, invalidDeadlineCommand, damagedDraftCommand, pendingReportBackupWarnings } = require('../src/summary');
 const { validExportGeneration, readArchiveSnapshotReceipt, pendingExportRetryDelay } = require('../src/export-receipts');
 const { sheetSyncBackupWarnings } = require('../src/trainer-sheets');
+const { unreadablePlanWeekDecisionCount } = require('../src/plan-week-receipt');
 
 class BackupCheckError extends Error {}
 
@@ -364,6 +365,11 @@ function checkBackup(args) {
       if (unreadableFileRetries) console.warn(`Saved Google Sheets workbook retry delays that could not be read: ${unreadableFileRetries}.`);
       if (unreadableGlobalRetry || unreadableFileRetries) {
         console.warn('Verify the waiting period before resuming scheduled Google Sheets sync.');
+      }
+      const unreadableWeekDecisions = unreadablePlanWeekDecisionCount(db);
+      if (unreadableWeekDecisions) {
+        console.warn(`Unreadable saved Google Sheets plan-week decisions: ${unreadableWeekDecisions}.`);
+        console.warn('Malformed choices are not used. Review /sync after restoring and confirm a replacement with /planweek if needed.');
       }
       console.log('Tracking database passed its local integrity check.');
     } finally {

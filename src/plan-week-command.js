@@ -3,7 +3,8 @@
 const { createHash, randomBytes } = require('node:crypto');
 const { readDirectory, transaction } = require('./db');
 const { sheetTargets } = require('./trainer-sheets');
-const { planWeekConflictContext, planWeekDecisionKey, readPlanWeekDecision } = require('./trainer-sheet-data');
+const { planWeekConflictContext } = require('./trainer-sheet-data');
+const { planWeekDecisionKey, readPlanWeekDecision } = require('./plan-week-receipt');
 const { sendCommandReply } = require('./command-reply');
 
 function confirmationCode(context, choice, current) {

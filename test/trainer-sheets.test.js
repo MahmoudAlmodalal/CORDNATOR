@@ -1039,6 +1039,11 @@ test('a coordinator can confirm or clear a plan week for the same task, month an
     }, fixed, clock);
     await assert.rejects(sync([changed]), /Conflicting plan weeks/u);
     assert.deepEqual(reads, []);
+    const overwrite = db.prepare("UPDATE settings SET value=? WHERE key='sheets_plan_week:v1:1'");
+    overwrite.run(JSON.stringify({ binding: row.binding, week: row.week }));
+    await assert.rejects(sync([trainer]), /Conflicting plan weeks/u, 'a damaged matching choice must not unlock a workbook');
+    assert.deepEqual(reads, []);
+    overwrite.run(JSON.stringify(row));
     await sync([trainer]);
     assert.deepEqual(writes, ['synthetic-jan-workbook']);
     assert.equal(plan[manualIndex].values[5].note, 'manual note');

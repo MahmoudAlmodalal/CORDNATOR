@@ -942,3 +942,36 @@ test('backup check summarizes saved pending-report receipt problems without expo
   assert.deepEqual(readFileSync(file), before);
   assert.deepEqual(readdirSync(dir), files);
 });
+
+test('backup check counts malformed plan-week decisions without printing saved choices', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'trainer-backup-plan-week-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = join(dir, 'private-plan-week.sqlite');
+  const db = openDb(file);
+  const valid = { binding: 'd'.repeat(64), version: 'e'.repeat(16), week: 3 };
+  try {
+    const set = db.prepare('INSERT INTO settings(key,value) VALUES (?,?)');
+    const rows = [
+      ['771001', valid],
+      ['771002', { ...valid, week: null }],
+      ['771003', { ...valid, version: undefined }],
+      ['771004', { ...valid, week: '3' }],
+      ['771005', { ...valid, binding: 'private-workbook-reference' }],
+      ['771006', { ...valid, version: 'private-invalid-version' }],
+      ['invalid-private-suffix', valid],
+      ['9007199254740993', valid],
+    ];
+    for (const [id, value] of rows) set.run('sheets_plan_week:v1:' + id, JSON.stringify(value));
+    set.run('sheets_plan_week:v1:771007', 'private invalid JSON');
+    set.run('unrelated:771008', 'private unrelated record');
+  } finally { db.close(); }
+  const original = readFileSync(file), files = readdirSync(dir);
+  const result = spawnSync(process.execPath, [resolve(__dirname, '../scripts/check-backup.js'), file],
+    { cwd: dir, env: {}, encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stderr, /Unreadable saved Google Sheets plan-week decisions: 7\./u);
+  assert.match(result.stderr, /confirm a replacement with \/planweek/u);
+  assert.doesNotMatch(result.stdout + result.stderr, /private[- ]|77100|9007199254740993|d{64}|e{16}/u);
+  assert.deepEqual(readFileSync(file), original);
+  assert.deepEqual(readdirSync(dir), files);
+});
