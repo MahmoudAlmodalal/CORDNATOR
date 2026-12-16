@@ -39,6 +39,7 @@ const periodSeparator = String.raw`(?:\s*[,،]\s*|\s+)`;
 const weekThenMonth = new RegExp(String.raw`^(?<name>.+?)\s+${kpiWeek}${periodSeparator}(?:من\s+)?${kpiMonth}$`, 'u');
 const monthThenWeek = new RegExp(String.raw`^(?<name>.+?)\s+${kpiMonth}${periodSeparator}${kpiWeek}$`, 'u');
 const exactKpiPeriod = value => (weekThenMonth.exec(value) ?? monthThenWeek.exec(value))?.groups;
+const colonWeekOnly = new RegExp(String.raw`^(?<name>.+?)\s+${weekLabelWord}\s*:\s*(?<week>${weekWords.join('|')}|[1-4])$`, 'u');
 const weekNumber = value => Number(value) || weekWords.indexOf(value) + 1;
 
 function sheetWeek(text) {
@@ -123,8 +124,8 @@ const unfinishedCommentLabel = new RegExp(String.raw`(?:^|[\s،,])(?:شهر|${we
 
 function splitKpiComment(line) {
   let first = null, separators = 0;
-  // The week and month labels can each contain one colon. Only advance
-  // past one when a subsequent boundary completes an explicit period.
+  // The week and month labels can each contain one colon. Advance
+  // only to a boundary that completes a recognized heading.
   for (const delimiter of line.matchAll(/[:：]/gu)) {
     if (++separators > 3) break;
     const label = sheetText(line.slice(0, delimiter.index)).match(commentLabel);
@@ -132,6 +133,13 @@ function splitKpiComment(line) {
     const result = { kind: label[1], reference: label[2], body: line.slice(delimiter.index + 1) };
     first ??= result;
     if (exactKpiPeriod(result.reference)) return result;
+    const implicit = colonWeekOnly.exec(result.reference)?.groups;
+    // Keep “2:30” (including a clock before an explicit month) out
+    // of the implicit-week syntax. Ordinary prose remains untouched.
+    const bodyLabel = sheetText(result.body);
+    const looksLikeClock = /^\d{2}(?!\d)/u.test(bodyLabel) &&
+      (!/^\s/u.test(result.body) || /^\d{2}(?:\s*(?:[:：]|$)|\s+شهر(?=$|[\s:،,]))/u.test(bodyLabel));
+    if (implicit && criterionNames.has(implicit.name) && !looksLikeClock) return result;
     if (!unfinishedCommentLabel.test(result.reference)) break;
   }
   return first;
@@ -158,11 +166,12 @@ function readKpi(text, eligibilityOnly = false, targetMonths = null, includeImpl
   // An explicit month never falls back to the saved timestamp. Out-of-scope
   // notes cannot contribute to these workbooks, even with an unreadable date.
   if (selected && targetMonths && !targetMonths.has(month)) return null;
-  const name = selected?.name ?? normalized.replace(weekPattern, '').trim().replace(/\s*[:=]$/u, '');
+  const implicit = !explicit ? colonWeekOnly.exec(normalized.replace(/\s*[:=]$/u, ''))?.groups : null;
+  const name = selected?.name ?? implicit?.name ?? normalized.replace(weekPattern, '').trim().replace(/\s*[:=]$/u, '');
   const criterion = criterionNames.get(name);
   if (criterion == null) return null;
   const entry = selected ? { criterion, week: weekNumber(selected.week), month }
-    : { criterion, week: sheetWeek(reference) };
+    : { criterion, week: implicit ? weekNumber(implicit.week) : sheetWeek(reference) };
   if (score) {
     const value = Number(score[2].replace(/[,٫]/u, '.').replace('−', '-'));
     if (value < 0 || value > 100) return { invalidKpiScore: true };
@@ -189,7 +198,7 @@ function recognizedScoreDeclaration(line) {
   // This is only an intake guard, not permission to write. An exact
   // criterion with an impossible month or score is still a declaration.
   const name = monthWord.test(reference) ? exactKpiPeriod(reference)?.name
-    : reference.replace(weekPattern, '').trim();
+    : colonWeekOnly.exec(reference)?.groups?.name ?? reference.replace(weekPattern, '').trim();
   return criterionNames.has(name);
 }
 

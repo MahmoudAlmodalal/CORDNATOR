@@ -176,7 +176,7 @@ test('a colon after an explicit KPI week label does not change its month or note
     assert.equal(explicitKpiMonth(`ملاحظة ${label}:   `), undefined);
   }
   for (const bad of [
-    'للأسبوع: ٢:٣٠ شهر: ٢٠٢٦-١٢', 'للأسبوع: ٢٫٥ شهر ٢٠٢٦-١٢',
+    'للأسبوع: ٢:٣٠ شهر: ٢٠٢٦-١٢', 'للأسبوع: ٢ : ٣٠ شهر: ٢٠٢٦-١٢', 'للأسبوع: ٢٫٥ شهر ٢٠٢٦-١٢',
     'للأسبوع: ٢ أو الأسبوع: ٣ شهر ٢٠٢٦-١٢', 'للأسبوع: ٥ شهر: ٢٠٢٦-١٢',
     'للأسبوع: ٢ شهر: ٢٠٢٦-١٣', 'للأسبوع: ٢ شهر: ٢٠٢٦-١٢ أو شهر: ٢٠٢٧-٠١',
   ]) {
@@ -184,6 +184,21 @@ test('a colon after an explicit KPI week label does not change its month or note
     assert.equal(kpiEntry(`ملاحظة جودة الشرح ${bad}: مثال`), null, bad);
   }
   assert.equal(kpiEntry('ملاحظة جودة الشرح للأسبوع ٢: المثال يذكر أسبوعًا: ٤').notes, 'المثال يذكر أسبوعًا: ٤');
+});
+
+test('a colon after the week label also works with an implicit KPI month', () => {
+  for (const week of ['للأسبوع: ٢', 'الأسبوع：الثاني']) {
+    const score = `تقييم جودة الشرح ${week}: ٨٠٪`;
+    assert.deepEqual(kpiEntry(score), { criterion: 2, week: 2, score: 0.8 });
+    assert.equal(explicitKpiMonth(score), undefined);
+    assert.deepEqual(kpiEntry(`ملاحظة جودة الشرح ${week}: سبب:  مثال`),
+      { criterion: 2, week: 2, notes: 'سبب:  مثال' });
+  }
+  for (const week of ['للأسبوع: ٢:٣٠', 'للأسبوع: ٢٫٥', 'للأسبوع: ٢ أو ٣', 'للأسبوع: ٥', 'للأسبوع: ٢ شهر: ٢٠٢٦-١٣']) {
+    assert.equal(kpiEntry(`تقييم جودة الشرح ${week}: ٨٠٪`), null, week);
+    assert.equal(kpiEntry(`ملاحظة جودة الشرح ${week}: مثال`), null, week);
+  }
+  assert.equal(kpiEntry('ملاحظة جودة الشرح للأسبوع: ٢: ٣٠'), null, 'a bare clock does not become note text');
 });
 
 const criteria = [
@@ -990,8 +1005,8 @@ test('a KPI report written in January can name December without touching the Jan
   assert.deepEqual(row(december, 4, 7)[5], december.manual);
   assert.equal(db.prepare("SELECT original_text FROM messages WHERE message_key='kpi:1'").get().original_text, text);
 
-  archive('تقييم جودة الشرح للأسبوع ٣: ٧٠٪', '2026-12-30T10:00:00Z');
-  archive('ملاحظة جودة التلاخيص للأسبوع ٢: يشمل مقارنة مع شهر ٢٠٢٦-١٢');
+  archive('تقييم جودة الشرح للأسبوع: ٣: ٧٠٪', '2026-12-31T21:59:00Z');
+  archive('ملاحظة جودة التلاخيص للأسبوع: ٢: يشمل مقارنة مع شهر ٢٠٢٦-١٢');
   await sync();
   assert.deepEqual(row(december, 3, 7)[3].userEnteredValue, { numberValue: 0.7 });
   assert.deepEqual(row(january, 2, 8)[5].userEnteredValue, { stringValue: 'يشمل مقارنة مع شهر ٢٠٢٦-١٢' });
