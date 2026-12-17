@@ -5,7 +5,7 @@ const { once } = require('node:events');
 const { mkdtempSync, rmSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
-const { openDb } = require('../src/db');
+const { openDb, loadTrainers } = require('../src/db');
 const { sendReminders, dueReminderCount, unconfirmedReminderCount } = require('../src/reminders');
 const { ProviderRequestError, TelegramSendUnconfirmedError } = require('../src/provider-errors');
 
@@ -69,7 +69,7 @@ test('a terminated sender leaves the in-flight reminder unconfirmed in SQLite', 
   } finally { seeded.close(); }
   const child = spawn(process.execPath, ['-e', `
     const [dbModule, remindersModule, file, now] = process.argv.slice(1);
-    const { openDb } = require(dbModule);
+    const { openDb, loadTrainers } = require(dbModule);
     const { sendReminders } = require(remindersModule);
     const db = openDb(file);
     sendReminders(db, new Date(now), () => new Promise(() => {
@@ -289,4 +289,34 @@ test('long reminder text keeps its task number, deadline and card reference inta
   assert.ok(inbox[0].text.isWellFormed());
   assert.equal(db.prepare('SELECT title FROM tasks WHERE id=?').get(id).title, title);
   assert.equal(db.prepare("SELECT name FROM trainers WHERE id='ahmad'").get().name, name);
+});
+
+test('a queued reminder is checked again after another send yields', async t => {
+  const db = openDb();
+  t.after(() => db.close());
+  loadTrainers(db, [{ id: 'a', name: 'مدرب تجريبي' }]);
+  const oldDue = '2026-12-17T10:00:00.000Z';
+  const newDue = '2026-12-18T10:00:00.000Z';
+  for (const id of [1, 2, 3, 4]) {
+    db.prepare('INSERT INTO tasks(id,trainer_id,title,due_at) VALUES(?,?,?,?)')
+      .run(id, 'a', 'تكليف تجريبي ' + id, oldDue);
+  }
+  const sent = [];
+  const tick = iso => sendReminders(db, new Date(iso), async text => {
+    sent.push(Number(text.match(/#(\d+)/u)[1]));
+    if (sent.length !== 1) return;
+    await Promise.resolve();
+    db.prepare('UPDATE tasks SET due_at=? WHERE id=2').run(newDue);
+    db.exec("UPDATE tasks SET status='done' WHERE id=3");
+    db.prepare('UPDATE tasks SET last_reminder_for=? WHERE id=4').run(oldDue);
+  });
+  await tick(oldDue);
+  assert.deepEqual(sent, [1]);
+  assert.deepEqual(db.prepare('SELECT last_reminder_for FROM tasks WHERE id IN (2,3) ORDER BY id')
+    .all().map(row => row.last_reminder_for), [null, null]);
+  assert.equal(db.prepare('SELECT count(*) AS total FROM reminder_unconfirmed WHERE task_id IN (2,3,4)').get().total, 0);
+  await tick(newDue);
+  await tick(newDue);
+  assert.deepEqual(sent, [1, 2]);
+  assert.equal(db.prepare('SELECT last_reminder_for FROM tasks WHERE id=2').get().last_reminder_for, newDue);
 });
