@@ -6298,6 +6298,8 @@ test('copied plan report continuations stay on the same trainer and month withou
   add(116, 'b', '2027-01');
   add(216, 'b', '2027-02');
   add(301, 'a', '2027-03');
+  const boundary = ids[9];
+  db.prepare('UPDATE tasks SET last_reminder_for=due_at WHERE id=?').run(boundary);
   const snapshot = () => [db.prepare('SELECT * FROM tasks ORDER BY id').all(), db.prepare('SELECT * FROM messages ORDER BY id').all()];
   const before = snapshot();
   const now = new Date('2027-02-15T16:00:00Z');
@@ -6316,20 +6318,36 @@ test('copied plan report continuations stay on the same trainer and month withou
     assert.doesNotMatch(replies[0], /مدرب آخر|عنوان خاص|طلب خاص|synthetic-plan/u);
     return replies[0];
   };
+  const arabic = value => String(value).replace(/[0-9]/gu, digit => '٠١٢٣٤٥٦٧٨٩'[digit]);
+  const listed = page => [...page.matchAll(/\/planpreview (\d+)\b/gu)].map(([, id]) => Number(id));
+  const copyCursor = cursor => arabic(cursor).replaceAll(' ', '\u00a0');
+  let conflictCursor;
   for (const [prefix, month, expected] of [
     ['/planconflicts', '2027-01', ids], ['/planmissing', '2027-02', ids.map(id => id + 100)],
   ]) {
-    const arabic = value => String(value).replace(/[0-9]/gu, digit => '٠١٢٣٤٥٦٧٨٩'[digit]);
-    const listed = page => [...page.matchAll(/\/planpreview (\d+)\b/gu)].map(([, id]) => Number(id));
     const first = await command(prefix + '\t' + arabic(month) + '\u00a0#أحمد\u202fعلي');
     assert.match(first, new RegExp('أحمد علي · ' + month, 'u'));
     assert.deepEqual(listed(first), expected.slice(0, 10));
     const cursor = first.match(/^التالي: (\/[^\n]+)/mu)?.[1];
     assert.equal(cursor, prefix + ' ' + month + ' id a بعد ' + expected[9]);
-    const second = await command(arabic(cursor).replaceAll(' ', '\u00a0'));
+    if (prefix === '/planconflicts') conflictCursor = cursor;
+    const second = await command(copyCursor(cursor));
     assert.match(second, new RegExp('أحمد علي · ' + month, 'u'));
     assert.deepEqual(listed(second), expected.slice(10));
     assert.doesNotMatch(second, /^التالي:/mu);
   }
   assert.deepEqual(snapshot(), before);
+
+  const proposal = await command('/planweek ' + boundary + ' 2');
+  const confirmation = proposal.match(new RegExp('/planweek ' + boundary + ' 2 [a-f0-9]{16}', 'u'))?.[0];
+  assert.ok(confirmation);
+  assert.match(await command(confirmation), new RegExp('حُفظ الأسبوع 2[^\\n]+#' + boundary, 'u'));
+
+  const continued = await command(copyCursor(conflictCursor));
+  assert.deepEqual(listed(continued), ids.slice(10), 'the old cursor does not require its boundary task to remain a conflict');
+  assert.doesNotMatch(continued, /^التالي:/mu);
+  const fresh = await command('/planconflicts 2027-01 id a');
+  assert.deepEqual(listed(fresh), [...ids.slice(0, 9), ids[10]]);
+  assert.match(fresh, new RegExp('التالي: /planconflicts 2027-01 id a بعد ' + ids[10], 'u'));
+  assert.deepEqual(snapshot(), before, 'the confirmed week is separate from the task, deadline and reminder records');
 });
