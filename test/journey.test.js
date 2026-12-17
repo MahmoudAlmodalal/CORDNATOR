@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const { openDb, loadTrainers } = require('../src/db');
 const { handleUpdate, deliverCard } = require('../src/bot');
 const { dueReminderCount, sendReminders } = require('../src/reminders');
-const { parsePendingRequest, sendOpenTasks } = require('../src/summary');
+const { parsePendingRequest, sendOpenTasks, sendSummary } = require('../src/summary');
 const { sheetRecordsByMonth } = require('../src/trainer-sheet-data');
 
 function fixture(t, now) {
@@ -72,6 +72,62 @@ test('a midnight task only starts reminders after choosing the date on its card'
   assert.equal(sent.length, 1);
   assert.equal(sent[0].replyTo, 1000);
   assert.match(sent[0].text, /الموعد: 2025-01-01 00:00 بتوقيت القدس/u);
+});
+
+test('an unfinished deadline move across Jerusalem New Year keeps the saved deadline active', async t => {
+  const now = new Date('2026-12-31T20:00:00Z');
+  const { db, forward, press, update, chat } = fixture(t, now);
+  const state = () => db.prepare('SELECT due_at,due_draft,last_reminder_for,status FROM tasks WHERE id=1').get();
+  const reply = (message_id, text) => update({ message: { chat, from: { id: 11 }, message_id, text,
+    reply_to_message: { message_id: 1000 } } });
+  const original = '2026-12-31T21:59:00.000Z';
+  const replacement = '2027-01-01T16:00:00.000Z';
+  await forward(1, 'أرسل تقرير الحضور يوم ٢٠٢٦-١٢-٣١ الساعة ٢٣:٥٩', 42, now.getTime() / 1000);
+  await press(1000, 'تعديل الموعد');
+  await press(1000, '2027-01-01');
+  const pending = state();
+  assert.equal(pending.due_at, original);
+  assert.equal(JSON.parse(pending.due_draft).day, '2027-01-01');
+
+  const summaries = [], reminders = [];
+  const summary = iso => sendSummary(db, new Date(iso), async page => summaries.push(page));
+  const remind = iso => sendReminders(db, new Date(iso), async (text, replyTo) => reminders.push({ text, replyTo }));
+  await summary('2026-12-31T21:59:59Z');
+  await summary('2026-12-31T22:00:00Z');
+  assert.equal(summaries.length, 1, 'midnight does not resend the previous summary or start the new one early');
+  assert.equal(dueReminderCount(db, new Date('2026-12-31T22:00:00Z')), 1);
+  await remind('2026-12-31T22:00:00Z');
+  await remind('2026-12-31T22:01:00Z');
+  assert.equal(reminders.length, 1);
+  assert.equal(reminders[0].replyTo, 1000);
+  assert.match(reminders[0].text, /الموعد: 2026-12-31 23:59 بتوقيت القدس/u);
+  assert.doesNotMatch(reminders[0].text, /2027-01-01/u);
+
+  await summary('2027-01-01T15:00:00Z');
+  assert.equal(summaries.length, 2);
+  for (const page of summaries) {
+    const rows = page.split('\n').filter(line => line.startsWith('• '));
+    assert.equal(rows.length, 1);
+    assert.match(rows[0], /2026-12-31 23:59 \(متأخر\) · تعديل الموعد بانتظار الاختيار · #1$/u);
+    assert.doesNotMatch(rows[0], /2027-01-01/u);
+  }
+  assert.deepEqual({ ...state() }, { ...pending, last_reminder_for: original });
+
+  now.setTime(Date.parse('2027-01-01T15:05:00Z'));
+  await reply(2, '١٨:٠٠');
+  assert.deepEqual({ ...state() }, {
+    due_at: replacement, due_draft: null, last_reminder_for: original, status: 'waiting',
+  });
+  await summary('2027-01-01T15:06:00Z');
+  assert.equal(summaries.length, 2, 'saving the new date does not resend the daily summary');
+  await remind('2027-01-01T15:59:59Z');
+  assert.equal(reminders.length, 1);
+  await remind(replacement);
+  await remind('2027-01-01T16:01:00Z');
+  assert.equal(reminders.length, 2);
+  assert.equal(reminders[1].replyTo, 1000);
+  assert.match(reminders[1].text, /الموعد: 2027-01-01 18:00 بتوقيت القدس/u);
+  assert.equal(state().last_reminder_for, replacement);
 });
 
 test('the coordinator can opt out of the first deadline and set one later', async t => {
