@@ -1214,6 +1214,47 @@ test('Sheets status identifies invalid mapping fields without exposing their raw
   }
 });
 
+test('plan review leads to a safe mapping diagnosis and works after the bad entry is removed', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'trainer-plan-mapping-recovery-'));
+  t.after(() => rmSync(dir, { recursive: true }));
+  const filename = join(dir, 'tracker.sqlite');
+  const trainer = { id: 'fixture', name: 'مدرّب تجريبي', google_sheets: { '2026-03': 'fixture-valid-march' } };
+  const bad = { ...trainer, google_sheets: { ...trainer.google_sheets, '2026-04': 'private workbook value' } };
+  const db = openDb(filename);
+  t.after(() => db.close());
+  loadTrainers(db, [trainer]);
+  db.exec(`INSERT INTO messages(id,message_key,received_at,original_text,trainer_id,type,review,task_id) VALUES
+    (1,'fixture:1','2026-03-30T10:00:00Z','طلب تجريبي مخفي','fixture','request','recorded',1);
+    INSERT INTO tasks(id,trainer_id,title,due_at,last_reminder_for) VALUES
+    (1,'fixture','عنوان تجريبي مخفي','2026-04-01T12:00:00Z','2026-04-01T12:00:00Z');`);
+  const saved = () => [db.prepare('SELECT * FROM tasks').all(), db.prepare('SELECT * FROM messages').all()];
+  const before = saved(), replies = [];
+  const config = { chatId: 7, coordinatorId: 7 };
+  const clock = () => Date.parse('2026-04-01T10:00:00Z');
+  const command = async (message_id, text, current = bad) => {
+    await run({ filename, trainers: [current], clock, now: new Date(clock()), config,
+      update: { message: { message_id, text, chat: { id: 7, type: 'private' }, from: { id: 7 } } },
+      api: {
+        async send(text) { replies.push(text); },
+        async card() { assert.fail('a report must not reopen a card'); },
+        async upload() { assert.fail('a report must not start an upload'); },
+        get sheets() { assert.fail('a report must not access Sheets'); },
+      },
+    });
+    const reply = replies.at(-1);
+    assert.doesNotMatch(reply, /private workbook value|fixture-valid-march|طلب تجريبي مخفي|عنوان تجريبي مخفي/u);
+    return reply;
+  };
+  const preview = '/planpreview ١', missing = '/planmissing ٢٠٢٦-٠٤ id fixture';
+  for (const [index, text] of [preview, missing].entries()) {
+    assert.match(await command(11 + index, text), /تعذّر التحقّق من ربط ملفات الخطة[^\n]+\/sync/u);
+  }
+  assert.match(await command(13, '/sync ٢٠٢٦-٠٤ id fixture'), /id fixture[^\n]+معرّف الملف غير صالح لشهر 2026-04/u);
+  assert.match(await command(14, preview, trainer), /2026-04[^]*\/planmissing 2026-04 id fixture/u);
+  assert.match(await command(15, missing, trainer), /\/task 1[^\n]+\/planpreview 1/u);
+  assert.deepEqual(saved(), before);
+});
+
 test('a reused workbook never reports the old mapping success as the new month', async t => {
   const db = openDb();
   t.after(() => db.close());
