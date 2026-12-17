@@ -1155,6 +1155,55 @@ async function check(bundle, tooling) {
     } finally { politeStore.close(); }
     console.log('Local workerd kept the trainer-scoped intake private across restart and replay, and unassigned work stayed in the general queue.');
 
+    stateDir = mkdtempSync(join(dataDir, 'deadline-draft-probe-'));
+    runtime = boot();
+    const draftTask = { ...forward, message_id: 1701 };
+    await webhook(draftTask);
+    const draftCardId = 100 + sends.length;
+    const deadlineButton = (card, label) => {
+      const button = card.reply_markup.inline_keyboard.flat().find(item => item.text === label);
+      assert.ok(button, 'missing deadline button: ' + label);
+      return button.callback_data;
+    };
+    await press(draftCardId, deadlineButton(sends.at(-1), 'تعديل الموعد'));
+    await press(draftCardId, deadlineButton(edits.at(-1), '2027-01-16'));
+    const savedDeadline = /^الموعد: 2027-01-15 17:30$/mu;
+    const draftDay = /^اليوم المختار \(لم يُحفظ\): 2027-01-16 بتوقيت القدس$/mu;
+    assert.match(edits.at(-1).text, savedDeadline);
+    assert.match(edits.at(-1).text, draftDay);
+    const beforeDeadlineProbe = [sends.length, edits.length, reminderAttempts.length, downloads.length];
+
+    await restart();
+    await webhook(draftTask);
+    await webhook({ message_id: 1702, text: '/task 1701', from: { id: 22 } }, { ok: true, ignored: true });
+    assert.deepEqual([sends.length, edits.length, reminderAttempts.length, downloads.length], beforeDeadlineProbe);
+    await webhook({ message_id: 1703, text: '/pending توضيح الموعد' });
+    assert.match(sends.at(-1).text, /2027-01-15 17:30[^\n]+تعديل الموعد بانتظار الاختيار · \/task 1701/u);
+    assert.doesNotMatch(sends.at(-1).text, /2027-01-16/u);
+    await webhook({ message_id: 1704, text: '/task 1701' });
+    assert.equal(edits.at(-1).message_id, draftCardId);
+    assert.match(edits.at(-1).text, savedDeadline);
+    assert.match(edits.at(-1).text, draftDay);
+    assert.deepEqual([reminderAttempts.length, downloads.length], beforeDeadlineProbe.slice(2));
+
+    const typedTime = { message_id: 1705, date: Math.floor(Date.now() / 1000), text: '١٨:٣٠',
+      reply_to_message: { message_id: draftCardId } };
+    await webhook(typedTime);
+    assert.match(edits.at(-1).text, /^الموعد: 2027-01-16 18:30$/mu);
+    assert.doesNotMatch(edits.at(-1).text, /اليوم المختار/u);
+    const afterSave = [sends.length, edits.length];
+    await webhook(typedTime);
+    assert.deepEqual([sends.length, edits.length], afterSave, 'the same time reply must not apply twice');
+    assert.deepEqual([reminderAttempts.length, downloads.length], beforeDeadlineProbe.slice(2));
+    await runtime.dispose();
+    runtime = undefined;
+    const savedDraftStore = new DatabaseSync(findDisposableTracker(stateDir, [1701]), { readOnly: true });
+    try {
+      const task = savedDraftStore.prepare('SELECT due_at,due_draft,last_reminder_for FROM tasks WHERE id=1701').get();
+      assert.deepEqual({ ...task }, { due_at: '2027-01-16T16:30:00.000Z', due_draft: null, last_reminder_for: null });
+    } finally { savedDraftStore.close(); }
+    console.log('Local workerd reopened a deadline draft after restart and saved the new day only after the coordinator sent a time.');
+
     stateDir = mkdtempSync(join(dataDir, 'schedule-result-probe-'));
     runtime = boot();
     assert.match(await status(1601), /لم يُسجّل فحص مجدول بعد/u);
