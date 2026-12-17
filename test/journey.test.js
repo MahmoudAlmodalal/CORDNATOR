@@ -1679,6 +1679,63 @@ test('keeping an overdue deadline invalidates its old removal confirmation and p
   assert.deepEqual(task(), { ...saved, last_reminder_for: original });
 });
 
+test('a failed card edit after keeping a deadline does not reactivate the visible removal button', async t => {
+  const now = new Date('2025-01-07T16:00:00Z');
+  const due = '2025-01-07T15:00:00.000Z';
+  const { api, cards, db, forward, press, update, chat } = fixture(t, now);
+  const cardState = () => ({ ...db.prepare('SELECT revision,card_id,card_view,pending_view FROM messages WHERE id=1').get() });
+  const taskState = () => ({ ...db.prepare('SELECT status,due_at,last_reminder_for FROM tasks WHERE id=1').get() });
+  await forward(1, 'يرجى إرسال التقرير بتاريخ 2025-01-07 الساعة ١٧:٠٠', 42);
+  await press(1000, 'إزالة الموعد');
+  const visible = cards.get(1000);
+  const oldConfirmation = visible.reply_markup.inline_keyboard.flat().find(b => b.text === 'تأكيد إزالة الموعد').callback_data;
+  const preview = cardState();
+  const originalTask = { status: 'waiting', due_at: due, last_reminder_for: null };
+  assert.deepEqual(taskState(), originalTask);
+
+  const deliver = api.card;
+  const error = new Error('synthetic Telegram edit failure');
+  const attemptedEdits = [];
+  const answers = [];
+  api.card = async (id, card) => {
+    attemptedEdits.push(id);
+    if (attemptedEdits.length === 1) throw error;
+    return deliver(id, card);
+  };
+  api.answer = async (id, text) => answers.push({ id, text });
+  await assert.rejects(press(1000, 'الاحتفاظ بالموعد'), received => received === error);
+  assert.equal(cards.get(1000), visible, 'Telegram still shows the earlier preview');
+  const pending = cardState();
+  assert.deepEqual(pending, { ...preview, revision: preview.revision + 1, pending_view: '{}' });
+
+  await update({ callback_query: { id: 'old-confirmation-after-failed-refresh', from: { id: 11 },
+    message: { message_id: 1000, chat }, data: oldConfirmation } });
+  assert.match(answers.at(-1).text, /افتح أحدث بطاقة/u);
+  assert.deepEqual(attemptedEdits, [1000]);
+  assert.deepEqual(cardState(), pending);
+  assert.deepEqual(taskState(), originalTask);
+
+  const lookupReplies = [];
+  api.send = async text => lookupReplies.push(text);
+  await update({ message: { chat, from: { id: 11 }, message_id: 2, text: '/task 1' } });
+  assert.equal(lookupReplies.length, 1);
+  assert.deepEqual(attemptedEdits, [1000, 1000], 'recovery edits the original card');
+  assert.equal(cards.size, 1);
+  assert.match(cards.get(1000).text, /الموعد: 2025-01-07 17:00/u);
+  assert.ok(!cards.get(1000).reply_markup.inline_keyboard.flat().some(b => b.text === 'تأكيد إزالة الموعد'));
+  const refreshed = cardState();
+  assert.deepEqual(refreshed, { ...pending, card_view: '{}', pending_view: null });
+
+  const reminders = [];
+  const send = async (text, replyTo) => reminders.push({ text, replyTo });
+  await sendReminders(db, now, send);
+  await sendReminders(db, new Date(now.getTime() + 60_000), send);
+  assert.equal(reminders.length, 1);
+  assert.equal(reminders[0].replyTo, 1000);
+  assert.match(reminders[0].text, /الموعد: 2025-01-07 17:00 بتوقيت القدس/u);
+  assert.deepEqual(taskState(), { ...originalTask, last_reminder_for: due });
+});
+
 test('a confirmed deadline removal keeps the assignment open and survives a trainer correction', async t => {
   const { db, cards, forward, press, update, chat } = fixture(t, new Date('2025-01-06T10:00:00Z'));
   const task = () => db.prepare('SELECT * FROM tasks WHERE id=1').get();
