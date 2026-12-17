@@ -320,3 +320,27 @@ test('a queued reminder is checked again after another send yields', async t => 
   assert.deepEqual(sent, [1, 2]);
   assert.equal(db.prepare('SELECT last_reminder_for FROM tasks WHERE id=2').get().last_reminder_for, newDue);
 });
+
+test('a still-due queued reminder uses the latest title, trainer and card', async t => {
+  const { db, add } = fixture(t);
+  add('الأول');
+  add('العنوان القديم');
+  db.exec(`INSERT INTO trainers(id,name) VALUES ('b','سارة');
+    INSERT INTO messages(id,message_key,original_text,received_at,type,review,trainer_id,task_id,card_id)
+    VALUES (2,'test:2','العنوان القديم','${due}','request','recorded','ahmad',2,102)`);
+  const sent = [];
+  const send = async (text, replyTo) => {
+    sent.push({ text, replyTo });
+    if (sent.length !== 1) return;
+    await Promise.resolve();
+    db.exec(`UPDATE tasks SET title='العنوان الجديد',trainer_id='b' WHERE id=2;
+      UPDATE messages SET trainer_id='b',card_id=202 WHERE id=2;`);
+  };
+  await sendReminders(db, new Date(due), send);
+  await sendReminders(db, new Date(later), send);
+  assert.equal(sent.length, 2);
+  assert.equal(sent[1].replyTo, 202);
+  assert.match(sent[1].text, /سارة \(#2\)/u);
+  assert.match(sent[1].text, /العنوان الجديد/u);
+  assert.doesNotMatch(sent[1].text, /أحمد|العنوان القديم/u);
+});

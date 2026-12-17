@@ -6,7 +6,7 @@ const { copyFileSync, mkdtempSync, readFileSync, rmSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const { openDb, initSchema } = require('../src/db');
-const { dueRemindersSql, dueReminderCountSql, unreadableReminderReceiptCountSql,
+const { dueRemindersSql, currentReminderSql, dueReminderCountSql, unreadableReminderReceiptCountSql,
   unreadableReminderReceiptPageSql } = require('../src/reminder-query');
 const { sqlInstant, sqlCalendarInstant } = require('../src/sql-timestamps');
 const { awaitingReview, excludedFromReview } = require('../src/replies');
@@ -115,6 +115,7 @@ test('upgrading an existing archive narrows minute checks to pending cards and u
   const plan = (sql, ...args) => db.prepare('EXPLAIN QUERY PLAN ' + sql).all(...args).map(row => row.detail).join('\n');
   assert.match(plan(pending), /USING (?:COVERING )?INDEX pending_cards/u);
   assert.match(plan(dueRemindersSql, cutoff), /USING (?:COVERING )?INDEX unsent_reminders_calendar_v2 \(<expr><\?\)/u);
+  assert.match(plan(currentReminderSql, 1, cutoff), /SEARCH t USING INTEGER PRIMARY KEY \(rowid=\?\)/u);
   assert.match(plan(dueReminderCountSql, cutoff), /USING (?:COVERING )?INDEX unsent_reminders_calendar_v2 \(<expr><\?\)/u);
   assert.match(plan(`SELECT 1 FROM messages m WHERE ${awaitingReview()} AND m.candidate_id=? AND m.trainer_id=? LIMIT 1`, 1, 'a'),
     /USING (?:COVERING )?INDEX reply_review_candidates/u);
