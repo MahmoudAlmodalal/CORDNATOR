@@ -581,6 +581,7 @@ test('/sync distinguishes inconsistent OneDrive receipts from a routine archive 
   };
   const legacy = await report();
   assert.match(legacy, /ملفّا الأرشيف والمتابعة بانتظار الرفع/u);
+  assert.doesNotMatch(legacy, /تغيّر الأرشيف المحلي/u);
   assert.doesNotMatch(legacy, warning);
   for (const raw of ['fixture private receipt', '', `2:${hash}`]) {
     save.run('export_archive_snapshot', raw);
@@ -596,6 +597,15 @@ test('/sync distinguishes inconsistent OneDrive receipts from a routine archive 
   const changed = await report();
   assert.doesNotMatch(changed, warning);
   assert.match(changed, /ملفّا الأرشيف والمتابعة بانتظار الرفع/u);
+  assert.match(changed, /تغيّر الأرشيف المحلي بعد آخر رفع مؤكّد للأرشيف/u);
+  assert.equal(get('export_archive_snapshot'), `1:${hash}`);
+  save.run('export_throttle', 'fixture private damaged delay');
+  const heldChanged = await report();
+  assert.match(heldChanged, /تغيّر الأرشيف المحلي/u);
+  assert.match(heldChanged, /تعذّر قراءة مهلة إعادة الرفع المحفوظة في OneDrive؛ أُوقف الرفع التلقائي/u);
+  assert.equal(get('export_throttle'), 'fixture private damaged delay');
+  assert.equal(get('export_last_success'), earlier);
+  db.prepare("DELETE FROM settings WHERE key='export_throttle'").run();
   save.run('export_archive_snapshot', `2:${hash}`);
   const files = [];
   await exportPending(db, async name => files.push(name), () => instant);

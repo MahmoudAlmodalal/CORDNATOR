@@ -77,6 +77,7 @@ function exportStatus(db, asOf = Date.now()) {
   // Compare the exported cells locally, without rendering a workbook, advancing
   // the receipt, or asking OneDrive to read or write a file.
   const archiveUploaded = confirmedHash != null && archiveFingerprint(db) === confirmedHash;
+  const archiveNeedsRefresh = confirmedHash != null && !archiveUploaded;
   const archiveMatchesEarlier = archiveUploaded && archiveGeneration !== pending;
   const { until, unreadable: retryDelayUnreadable } = pendingExportRetryDelay(select, pending);
   const savedSuccess = select.get(lastExportSuccess)?.value;
@@ -86,6 +87,7 @@ function exportStatus(db, asOf = Date.now()) {
     pendingUnreadable,
     archiveUploaded,
     archiveMatchesEarlier,
+    archiveNeedsRefresh,
     archiveReceiptUnreadable,
     lastSuccess,
     lastSuccessUnreadable: savedSuccess != null && lastSuccess == null,
