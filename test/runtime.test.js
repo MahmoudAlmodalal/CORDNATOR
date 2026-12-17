@@ -75,6 +75,72 @@ test('reminders stay queued until Telegram confirms a usable message ID in the i
   assert.equal(uploads.length, 2);
 });
 
+test('n8n serializes a pending reminder, coordinator confirmation and the next check', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'trainer-reminder-order-'));
+  t.after(() => rmSync(dir, { recursive: true }));
+  const filename = join(dir, 'tracker.sqlite');
+  const chat = { id: 7, type: 'private' }, from = { id: 7 };
+  const cards = new Map(), reminders = [];
+  const now = new Date('2026-01-15T10:00:00Z');
+  let began, release;
+  const beganSending = new Promise(resolve => { began = resolve; });
+  const allowReceipt = new Promise(resolve => { release = resolve; });
+  const options = { filename, config: { chatId: 7, coordinatorId: 7 }, now, clock: () => now.getTime(),
+    trainers: [{ id: 'a', name: 'أحمد', telegram_id: '22' }],
+    api: {
+      async card(id, body) { id ??= cards.size + 101; cards.set(id, body); return id; },
+      async answer() {},
+      async send(text, replyTo) {
+        reminders.push({ text, replyTo });
+        began();
+        await allowReceipt;
+      },
+      async upload() {},
+    },
+  };
+  const deliver = update => run({ ...options, update });
+  const date = now.getTime() / 1000;
+  const forward = (id, text) => deliver({ message: {
+    message_id: id, chat, from, text, date,
+    forward_origin: { type: 'user', sender_user: { id: 22 }, date },
+  } });
+  const state = () => {
+    const db = openDb(filename);
+    try {
+      return {
+        ...db.prepare('SELECT status,last_reminder_for,last_reply_id FROM tasks WHERE id=1').get(),
+        inFlight: db.prepare('SELECT deadline FROM reminder_unconfirmed WHERE task_id=1').get()?.deadline ?? null,
+      };
+    } finally { db.close(); }
+  };
+  const deadline = '2026-01-15T09:00:00.000Z';
+  await forward(1, 'أرسل تقرير الحضور يوم ٢٠٢٦-٠١-١٥ الساعة ١١:٠٠ صباحًا');
+  await forward(2, 'تم الإرسال');
+  const button = cards.get(102).reply_markup.inline_keyboard.flat().find(b => b.text.includes('تأكيد الربط'));
+  assert.ok(button);
+  const confirmation = { callback_query: { id: 'confirm', data: button.callback_data, from,
+    message: { message_id: 102, chat } } };
+
+  const first = run(options);
+  let queued;
+  try {
+    await Promise.race([beganSending, first.then(() => assert.fail('scheduled check did not reach the held send'))]);
+    queued = Promise.allSettled([first, deliver(confirmation), run(options)]);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(state(), { status: 'waiting', last_reminder_for: null, last_reply_id: null, inFlight: deadline });
+    assert.equal(reminders.length, 1, 'a second check must not send while the first is still in flight');
+  } finally {
+    release();
+    if (queued) await queued;
+    else await first.catch(() => {});
+  }
+  for (const result of await queued) assert.equal(result.status, 'fulfilled', String(result.reason ?? ''));
+  assert.deepEqual(state(), { status: 'done', last_reminder_for: deadline, last_reply_id: 2, inFlight: null });
+  assert.equal(reminders.length, 1);
+  assert.equal(reminders[0].replyTo, 101);
+  assert.match(reminders[0].text, /الموعد: 2026-01-15 11:00 بتوقيت القدس/u);
+});
+
 test('a mismatched Telegram edit receipt keeps the same card queued without re-exporting', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'trainer-edit-receipt-'));
   t.after(() => rmSync(dir, { recursive: true }));
