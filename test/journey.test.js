@@ -1640,6 +1640,45 @@ test('the edit calendar opens on the saved date and can move back across the yea
   assert.match(cards.get(1000).text, /الموعد: 2025-12-31 17:00/);
 });
 
+test('keeping an overdue deadline invalidates its old removal confirmation and preserves one reminder', async t => {
+  const now = new Date('2025-01-07T16:00:00Z');
+  const original = '2025-01-07T15:00:00.000Z';
+  const { db, cards, forward, press, update, chat } = fixture(t, now);
+  const task = () => ({ ...db.prepare('SELECT due_at,status,last_reminder_for FROM tasks WHERE id=1').get() });
+  const button = label => cards.get(1000).reply_markup.inline_keyboard.flat().find(b => b.text === label);
+  await forward(1, 'يرجى إرسال التقرير بتاريخ 2025-01-07 الساعة ١٧:٠٠', 42);
+  const saved = { due_at: original, status: 'waiting', last_reminder_for: null };
+  assert.deepEqual(task(), saved);
+
+  await press(1000, 'إزالة الموعد');
+  const oldConfirmation = button('تأكيد إزالة الموعد').callback_data;
+  await press(1000, 'الاحتفاظ بالموعد');
+  const tapOld = id => update({ callback_query: { id, from: { id: 11 }, data: oldConfirmation,
+    message: { message_id: 1000, chat } } });
+  await tapOld('cancelled-removal');
+  assert.deepEqual(task(), saved);
+  assert.equal(button('تأكيد إزالة الموعد'), undefined);
+
+  // Even if the coordinator opens a new removal preview, only its own button is valid.
+  await press(1000, 'إزالة الموعد');
+  const currentConfirmation = button('تأكيد إزالة الموعد').callback_data;
+  assert.notEqual(currentConfirmation, oldConfirmation);
+  await tapOld('earlier-removal');
+  assert.deepEqual(task(), saved);
+  assert.equal(button('تأكيد إزالة الموعد').callback_data, currentConfirmation);
+  await press(1000, 'الاحتفاظ بالموعد');
+
+  assert.equal(dueReminderCount(db, now), 1);
+  const reminders = [];
+  const send = async (text, replyTo) => reminders.push({ text, replyTo });
+  await sendReminders(db, now, send);
+  await sendReminders(db, new Date(now.getTime() + 60_000), send);
+  assert.equal(reminders.length, 1);
+  assert.equal(reminders[0].replyTo, 1000);
+  assert.match(reminders[0].text, /الموعد: 2025-01-07 17:00 بتوقيت القدس/u);
+  assert.deepEqual(task(), { ...saved, last_reminder_for: original });
+});
+
 test('a confirmed deadline removal keeps the assignment open and survives a trainer correction', async t => {
   const { db, cards, forward, press, update, chat } = fixture(t, new Date('2025-01-06T10:00:00Z'));
   const task = () => db.prepare('SELECT * FROM tasks WHERE id=1').get();
