@@ -3936,6 +3936,18 @@ test('cancelling a deadline draft keeps the written plan week but saving a new m
 
   await move(4, '٢٠٢٦-٠١-٠١ ٠٠:١٥');
   assert.deepEqual(task(), saved);
+  const janRows = janBook.sheets[0].data[0].rowData;
+  const janManual = structuredClone(janRows[5]);
+  const decManual = structuredClone(decRows[17].values.slice(5));
+  const owned = rows => rows.filter(row => row.values?.some(value => value?.note?.includes('|plan:1|')));
+  const dates = rows => owned(rows).map(row => row.values[2].userEnteredValue.stringValue);
+  const cleanWrites = writes.length;
+  await assert.rejects(sync(), /\(2026-01\): Conflicting plan weeks for task #1/u);
+  assert.deepEqual(writes.slice(cleanWrites), ['fixture-december-file']);
+  assert.deepEqual(dates(decRows), [], 'the old bot-owned assignment is removed even while January needs review');
+  assert.deepEqual(janBook, written[1], 'the destination is untouched until its week is chosen');
+  assert.deepEqual(decRows[17].values.slice(5), decManual);
+
   const januaryPreview = await command('/planweek 1 1');
   assert.match(januaryPreview, /اختيار الأسبوع 1[^\n]+2026-01/u);
   assert.doesNotMatch(januaryPreview, /تعديل الموعد لم يُحفظ بعد/u);
@@ -3945,18 +3957,41 @@ test('cancelling a deadline draft keeps the written plan week but saving a new m
   assert.notEqual(january.binding, JSON.parse(december).binding);
   assert.deepEqual(task(), saved);
 
+  await sync();
+  assert.deepEqual(writes.slice(cleanWrites), ['fixture-december-file', 'fixture-january-file']);
+  assert.deepEqual(dates(janRows), ['2026-01-01 00:15']);
+  assert.deepEqual(dates(decRows), []);
+  assert.deepEqual(janRows[5], janManual, 'the manual row with the same title was not claimed');
+  const janOwned = owned(janRows)[0];
+  janOwned.values[5] = { note: 'ملاحظة يدوية على مهمة يناير' };
+  janOwned.values[6] = { userEnteredValue: { formulaValue: '=1+1' } };
+  const janSide = structuredClone(janOwned.values.slice(5));
+
   await move(5, '٢٠٢٥-١٢-٣٠ ١٧:٠٠');
   assert.equal(placement().month, '2025-12');
   assert.equal(placement().week, null, 'a newer January choice replaces the old December decision');
   assert.equal(placement().problem, 'stale');
   assert.match(await command(oldConfirmation), /لم يُحفظ الاختيار/u);
+  await assert.rejects(sync(), /\(2025-12\): Conflicting plan weeks for task #1/u);
+  assert.deepEqual(writes.slice(cleanWrites), ['fixture-december-file', 'fixture-january-file', 'fixture-january-file']);
+  assert.deepEqual(dates(janRows), [], 'January no longer lists a bot-owned copy after the return');
+  assert.deepEqual(dates(decRows), [], 'December stays on hold until an explicit choice');
+  assert.deepEqual(janOwned.values.slice(5), janSide);
+
   const fresh = await command('/planweek 1 3');
   assert.match(fresh, /اختيار الأسبوع 3[^\n]+2025-12/u);
   assert.match(await command(confirm(fresh)), /حُفظ الأسبوع 3[^\n]+2025-12/u);
   assert.deepEqual({ ...task() }, { ...draft, due_draft: null });
   await sync();
-  assert.deepEqual(writes, ['fixture-december-file']);
-  assert.deepEqual([decBook, janBook], written);
+  await sync();
+  assert.deepEqual(writes.slice(cleanWrites),
+    ['fixture-december-file', 'fixture-january-file', 'fixture-january-file', 'fixture-december-file']);
+  assert.deepEqual(dates(decRows), ['2025-12-30 17:00']);
+  assert.ok(decRows.slice(17, 21).includes(owned(decRows)[0]), "the return uses the newly confirmed third week");
+  assert.deepEqual(dates(janRows), []);
+  assert.deepEqual(decRows[17].values.slice(5), decManual);
+  assert.deepEqual(janRows[5], janManual);
+  assert.deepEqual(janOwned.values.slice(5), janSide);
 });
 
 test('a scheduled tick backfills a cross-year assignment after its destination sheet is added', async t => {
