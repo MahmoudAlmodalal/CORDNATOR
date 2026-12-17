@@ -1333,6 +1333,40 @@ test('a time-only reply keeps the calculated delivery day without borrowing a se
   assert.equal(state(1).last_reminder_for, chosen);
 });
 
+test('fixing a conflicting delivery clock on the card preserves the day and schedules one reminder', async t => {
+  const now = new Date('2027-01-01T10:00:00Z');
+  const { db, cards, forward, update, chat } = fixture(t, now);
+  const date = now.getTime() / 1000;
+  const state = () => ({ ...db.prepare('SELECT status,due_at,due_draft,last_reminder_for FROM tasks WHERE id=1').get() });
+  const reply = (message_id, text) => update({ message: { chat, from: { id: 11 }, message_id,
+    date: date + message_id, text, reply_to_message: { message_id: 1000 } } });
+  await forward(1, 'أرسل التقرير بكرا الساعة ١٧ صباحًا', 42, date);
+  const pending = state();
+  assert.equal(pending.due_at, null);
+  assert.deepEqual(JSON.parse(pending.due_draft), { page: '2027-01-01', day: '2027-01-02', hour: null, minute: 0, period: null });
+  assert.match(cards.get(1000).text, /اليوم المختار \(لم يُحفظ\): 2027-01-02 بتوقيت القدس/u);
+
+  const attempts = [];
+  const check = iso => sendReminders(db, new Date(iso), async (text, replyTo) => attempts.push({ text, replyTo }));
+  await reply(2, '١٧ صباحًا');
+  assert.deepEqual(state(), pending);
+  await check('2027-01-02T15:00:00Z');
+  assert.deepEqual(attempts, []);
+
+  await reply(3, '١٨:٣٠');
+  const due = '2027-01-02T16:30:00.000Z';
+  assert.deepEqual(state(), { status: 'waiting', due_at: due, due_draft: null, last_reminder_for: null });
+  assert.match(cards.get(1000).text, /^الموعد: 2027-01-02 18:30$/mu);
+  await check('2027-01-02T16:29:59Z');
+  assert.deepEqual(attempts, []);
+  await check(due);
+  await reply(3, '١٨:٣٠');
+  await check('2027-01-02T16:31:00Z');
+  assert.deepEqual(attempts.map(entry => entry.replyTo), [1000]);
+  assert.match(attempts[0].text, /الموعد: 2027-01-02 18:30 بتوقيت القدس/u);
+  assert.equal(state().last_reminder_for, due);
+});
+
 test('a UTC delivery clock waits for an exact Jerusalem deadline before reminding', async t => {
   const now = new Date('2026-12-31T22:10:00Z');
   const { db, cards, forward, update, chat } = fixture(t, now);
