@@ -291,6 +291,10 @@ test('a missing attachment of the delivered report keeps it open, unlike an unre
     'رفعت التقرير، والمرفق مفقود',
     'انرفع تقرير الحضور، بس المرفق تبعه ناقص',
     'بعثت الملف بدون المرفق، شكرًا!',
+    'رفعت التقرير كامل بس بدون المرفق',
+    'رفعت التقرير كاملاً إلا المرفق',
+    'انرفع التقرير كامل باستثناء المرفق',
+    'بعثت تقرير الحضور كامل، ولكن مرفقه مفقود، شكرًا!',
   ]) {
     assert.equal(classify(text), 'reply', text);
     assert.equal(replyOutcome(text), 'followup', text);
@@ -299,6 +303,9 @@ test('a missing attachment of the delivered report keeps it open, unlike an unre
     'رفعت التقرير، بس مرفق العرض ناقص',
     'رفعت التقرير، والمرفق مفقود، وبعدين أرسلت التقرير كامل',
     'رفعت التقرير، والمرفق جاهز',
+    'رفعت التقرير كامل بس بدون مرفق العرض',
+    'رفعت التقرير كامل إلا المرفق، وبعدين بعثته كامل',
+    'رفعت التقرير كامل مرفق معه كل الملفات',
   ]) assert.equal(replyOutcome(text), 'done', text);
 });
 

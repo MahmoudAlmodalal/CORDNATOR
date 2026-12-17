@@ -64,9 +64,12 @@ const frontedMissingPages = new RegExp(String.raw`^(?:[،,؛;]\s*)?${incompleteP
 
 // A missing attachment counts only when the wording refers to this delivery.
 // A later complete delivery or a different named artifact is not swallowed.
-const absentAttachment = String.raw`(?:بدون\s+(?:المرفق|مرفقه)|${clauseConnector}?(?:المرفق(?:\s+تبعه)?|مرفقه)\s+(?:ناقص|مفقود))`;
-const documentMissingAttachment = new RegExp(String.raw`^${pagedDocument}${immediatePageClause}${absentAttachment}${deliveryCourtesy}\s*[.،,؛;!]*$`, 'u');
-const frontedMissingAttachment = new RegExp(String.raw`^(?:[،,؛;]\s*)?${absentAttachment}${deliveryCourtesy}\s*[.،,؛;!]*$`, 'u');
+const attachmentName = String.raw`(?:المرفق|مرفقه)`;
+const absentAttachment = String.raw`${clauseConnector}?(?:(?:بدون|الا|عدا|باستثناء)\s+${attachmentName}|(?:المرفق(?:\s+تبعه)?|مرفقه)\s+(?:ناقص|مفقود))`;
+const incompleteAttachmentTail = String.raw`${absentAttachment}${deliveryCourtesy}\s*[.،,؛;!]*$`;
+const completenessPrefix = String.raw`(?:كامل(?:ا|[ةه])?${immediatePageClause})?`;
+const documentMissingAttachment = new RegExp(String.raw`^${pagedDocument}${immediatePageClause}${completenessPrefix}${incompleteAttachmentTail}`, 'u');
+const frontedMissingAttachment = new RegExp(String.raw`^(?:[،,؛;]\s*)?${completenessPrefix}${incompleteAttachmentTail}`, 'u');
 
 function reportsMissingAttachment(delivery, leadingSubject) {
   return documentMissingAttachment.test(delivery) ||
