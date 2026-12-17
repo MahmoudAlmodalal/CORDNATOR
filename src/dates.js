@@ -404,6 +404,7 @@ const otherEventMention = dayPhrase(String.raw`(?:${meetingWords}|${workStartWor
 const relativeMeeting = dayPhrase(String.raw`(?:بعد|عقب)\s+${meetingWords}`);
 const workStartHourOffset = String.raw`(?:ساع[ةه]|ساعت(?:ين|ان)|0*[1-9]\d*\s+ساع(?:[ةه]|ات))\s+من\s+`;
 const relativeWorkStart = dayPhrase(String.raw`(?:بعد|عقب)\s+(?:${workStartHourOffset})?${workStartWords}`);
+const beforeEvent = dayPhrase(String.raw`قبل\s+(?:(?:يوم(?:ين)?|اسبوع(?:ين)?|ساع[ةه]|ساعتين|\d+\s+(?:ايام|يوما?|ساعات|ساع[ةه]))\s+من\s+)?(?:موعد\s+)?(?:${meetingWords}|${workStartWords})`);
 const clauseBreak = /[،,؛;\r\n]+/u;
 
 function separateDeliveryClause(normalized) {
@@ -422,7 +423,7 @@ function separateDeliveryClause(normalized) {
   });
   if (delivery.length !== 1 || otherEventMention.test(delivery[0])) return null;
   const other = clauses.find(clause => clause !== delivery[0]);
-  const timedMeeting = (separateMeeting.test(other) || relativeMeeting.test(other)) && findClock(other);
+  const timedMeeting = (separateMeeting.test(other) || relativeMeeting.test(other) || beforeEvent.exec(other)?.index === 0) && findClock(other);
   return separateWorkStart.test(other) || timedMeeting ? delivery[0] : null;
 }
 
@@ -444,6 +445,8 @@ function parseDue(text, anchorIso) {
   const normalized = normalize(text);
   const labeledDelivery = separateDeliveryClause(normalized);
   const wording = labeledDelivery ?? normalized;
+  // An event start is a cutoff, not a time at which to remind about delivery.
+  if (beforeEvent.test(wording)) return startDue(anchorIso);
   const reference = [relativeMeeting.exec(wording), relativeWorkStart.exec(wording)]
     .filter(Boolean).sort((a, b) => a.index - b.index)[0];
   // A clock or date after a relative event can belong to that event. Keep

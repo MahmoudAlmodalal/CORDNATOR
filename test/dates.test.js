@@ -157,6 +157,19 @@ test('a separate meeting cannot supply the clock for a plain relative delivery i
   assert.equal(uncertain.draft?.day, null);
 });
 
+test('a before-event cutoff does not schedule delivery at the event start', () => {
+  const anchor = '2027-01-01T08:00:00Z';
+  for (const event of ['اجتماع بكرا', 'اللقاء بكرا', 'بدء العمل بكرا', 'يوم من موعد اجتماع بكرا']) {
+    const result = parseDue('أرسل التقرير قبل ' + event + ' الساعة ١٧', anchor);
+    assert.equal(result.dueAt, null, event);
+    assert.deepEqual([result.draft?.day, result.draft?.hour], [null, null], event);
+    assert.equal(enterDueDate(result.draft, '٢٠٢٧-٠١-٠٢ ١٦:٠٠').dueAt, '2027-01-02T14:00:00.000Z');
+  }
+  assert.equal(parseDue('أرسل تقرير الاجتماع بكرا الساعة ١٧', anchor).dueAt, '2027-01-02T15:00:00.000Z');
+  assert.equal(parseDue('الاجتماع بكرا الساعة ١٧، موعد التسليم بكرا الساعة ١٦', anchor).dueAt, '2027-01-02T14:00:00.000Z');
+  assert.equal(parseDue('قبل اجتماع بكرا الساعة ١٧، موعد التسليم بكرا الساعة ١٦', anchor).dueAt, '2027-01-02T14:00:00.000Z');
+});
+
 test('a date and time inside an external reference are not borrowed as the deadline', () => {
   const anchor = '2026-12-14T10:00:00Z';
   for (const text of [
