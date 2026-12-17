@@ -6254,3 +6254,21 @@ test('a recorded KPI card warns about a legacy dangling fence without reclassify
   assert.deepEqual(plan(), originalPlan);
   assert.equal(originalPlan[1][1].evaluations.length, 0);
 });
+
+test('local plan reports accept copied horizontal spacing without merging lines or changing scope', () => {
+  const { parsePlanMissingRequest, parsePlanConflictsRequest } = require('../src/plan-missing-report');
+  for (const [command, parse] of [['/planmissing', parsePlanMissingRequest], ['/planconflicts', parsePlanConflictsRequest]]) {
+    const request = (args, extra) => parse({ message_id: 1, text: command + args, ...extra });
+    assert.deepEqual(request('\t٢٠٢٧-٠١\u00a0#أحمد\u202fعلي'), { month: '2027-01', alias: '#أحمد علي', after: 0 });
+    assert.deepEqual(request(' ۲۰۲۷-۰۱\u2009id\ttrainer_7\u00a0بعد\u202f١٢'), { month: '2027-01', localId: 'trainer_7', after: 12 });
+    assert.deepEqual(request(' 2027-01 #أحمد بعد 0'), { month: '2027-01', alias: '#أحمد', after: 0 });
+    for (const args of [
+      '\n2027-01 #أحمد', ' 2027-01\n#أحمد', ' 2027-01 #أحمد\u2028بعد 1', ' 2027-13\t#أحمد',
+      ' 2027-01\tid trainer extra', ' 2027-01 #أحمد\u00a0بعد -1', ' 2027-01 #أحمد بعد 9007199254740992',
+      ' 2027-01 #أحمد بعد 1 بعد 2', ' 2027-01',
+    ]) assert.deepEqual(request(args), {}, args);
+    assert.equal(request(' 2027-01 #أحمد', { forward_origin: { type: 'user' } }), null);
+    assert.equal(request(' 2027-01 #أحمد', { forward_date: 1 }), null);
+    assert.equal(request('extra 2027-01 #أحمد'), null);
+  }
+});

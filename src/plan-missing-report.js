@@ -19,7 +19,10 @@ function parsePlanMonthRequest(message, prefix) {
       typeof message.text !== 'string') return null;
   const text = message.text.trim();
   if (text !== prefix && (!text.startsWith(prefix) || !/\s/u.test(text[prefix.length]))) return null;
-  const parts = text.slice(prefix.length).trim().match(/^(\S+) +(.+?)(?: +بعد +([0-9٠-٩۰-۹]+))?$/u);
+  // Normalize copied horizontal separators without treating separate lines as one command.
+  if (/[\r\n\v\f\u0085\u2028\u2029]/u.test(text)) return {};
+  const argumentsText = text.slice(prefix.length).trim().replace(/[\t\p{Zs}]+/gu, ' ');
+  const parts = argumentsText.match(/^(\S+) +(.+?)(?: +بعد +([0-9٠-٩۰-۹]+))?$/u);
   if (!parts) return {};
   const month = digits(parts[1]);
   const scope = /(?:^|\s)بعد(?=\s|$)/u.test(parts[2]) ? null : parseTrainerScope(parts[2]);
