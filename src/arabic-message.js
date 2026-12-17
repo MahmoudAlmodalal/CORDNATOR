@@ -1,13 +1,19 @@
 'use strict';
 
+const arabicMarks = /[\u064b-\u065f\u0670\u0640]/gu;
+
 // Normalize for interpretation only: the archived text remains untouched.
 function analysisText(text) {
-  return (text ?? '').normalize('NFKC').replace(/[\u064b-\u065f\u0670\u0640]/gu, '')
+  return (text ?? '').normalize('NFKC').replace(arabicMarks, '')
     .replace(/\s+/gu, ' ').trim();
 }
 
 // Remove one conventional opener only while interpreting a message.
-const greeting = /^(?:السلام عليكم(?: ورحمة الله(?: وبركاته)?)?|صباح الخير|مساء الخير)(?:$|\s*[,،:؛;.!]+\s*|\s+)/u;
+const greetingWords = ['السلام عليكم ورحمة الله وبركاته', 'السلام عليكم ورحمة الله', 'السلام عليكم', 'صباح الخير', 'مساء الخير'];
+// Match marks in the opener, not in the body. Longest forms come first.
+const greetingPattern = greetingWords.map(phrase => [...phrase].map(letter =>
+  letter === ' ' ? String.raw`\s+` : letter + arabicMarks.source + '*').join('')).join('|');
+const greeting = new RegExp(String.raw`^${arabicMarks.source}*(?:${greetingPattern})(?:$|\s*[,،:؛;.!]+\s*|\s+)`, 'u');
 // Keep the original line boundaries and body for structured notes.
 const stripOpeningGreeting = text => String(text ?? '').trimStart().replace(greeting, '');
 const messageBodyForIntent = text => stripOpeningGreeting(analysisText(text));

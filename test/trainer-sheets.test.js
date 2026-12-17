@@ -1878,6 +1878,26 @@ test('short plan week alternatives are not confused with quantities or clock tim
   }
 });
 
+test('marked and elongated KPI greetings leave the original heading and note body intact', () => {
+  const { inspectKpi, hasMultipleKpiScores, hasNumberedKpiHeading } = require('../src/trainer-sheet-data');
+  const { stripOpeningGreeting } = require('../src/arabic-message');
+  const heading = 'تقييم جودة الشرح للأسبوع ١ شهر ٢٠٢٦-٠١: ٨٠٪';
+  const body = 'تَوْضيحٌ تجريبيّ ــ\r\n\r\n«\r\nتقييم جودة التلاخيص للأسبوع ٢: ٣٠٪\r\n»';
+  for (const greeting of ['السَّلامُ عليكُم ورحمةُ اللهِ وبركاتهُ\r\n', 'مَسَــاءُ الخَيْرِ، ']) {
+    const text = greeting + heading + '\r\n' + body;
+    assert.equal(stripOpeningGreeting(text), heading + '\r\n' + body);
+    assert.deepEqual(inspectKpi(text).entry, { criterion: 2, week: 1, month: '2026-01', score: 0.8,
+      notes: body.replace(/\r\n/gu, '\n') });
+    assert.equal(hasMultipleKpiScores(text), false);
+    assert.equal(hasMultipleKpiScores(greeting + heading + '\nتقييم جودة التلاخيص للأسبوع ٢: ٣٠٪'), true);
+    assert.equal(hasNumberedKpiHeading(greeting + '١. ' + heading), true);
+    assert.equal(inspectKpi(greeting + '«\n' + heading + '\n»'), null);
+  }
+  const similar = 'السَّلامُ عليكمات، ' + heading;
+  assert.equal(stripOpeningGreeting(similar), similar);
+  assert.equal(inspectKpi(similar), null);
+});
+
 test('a greeted KPI heading syncs its exact period and keeps examples and body separate', async t => {
   const db = openDb();
   t.after(() => db.close());
@@ -1896,7 +1916,7 @@ test('a greeted KPI heading syncs its exact period and keeps examples and body s
   const heading = 'تقييم جودة الشرح للأسبوع ١ شهر ٢٠٢٦-٠١: ٨٠٪';
   const other = 'تقييم جودة التلاخيص للأسبوع ١ شهر ٢٠٢٦-٠٢: ٦٠٪';
   const note = 'هذا نصّ تجريبي.\n\n«\n' + other + '\n»';
-  const valid = 'السلام عليكم، ' + heading + '\n' + note;
+  const valid = 'السَّلامُ عليكم ورحمةُ اللهِ\r\n' + heading + '\r\n' + note.replace(/\n/gu, '\r\n');
   const grouped = 'مساء الخير\n' + heading + '\n' + other;
   const quotedOnly = 'صباح الخير\n```\n' + other + '\n```';
   const invalid = 'مساء الخير، تقييم جودة الشرح للأسبوع ١ شهر ٢٠٢٦-١٣: ٨٥٪';
