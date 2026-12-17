@@ -729,6 +729,36 @@ test('a forwarded deadline removal changes neither course plan nor reminder unti
   assert.match(sent[0].text, /الملخص/u);
 });
 
+test('deadline removal intake cards explain the original-card action without guessing a task', async t => {
+  const { db, cards, forward, update, chat, api } = fixture(t, new Date('2026-12-14T10:00:00Z'));
+  api.send = async () => {};
+  const removal = 'مساء الخير، الرجاء إلغاء موعد تسليم المحاضرة';
+  const hint = /هذا طلب لإزالة موعد، ولم يتغيّر أي تكليف[^\n]+بطاقة التكليف الأصلي[^\n]+«إزالة الموعد»/u;
+  await forward(1, 'أرسل المحاضرة بكرا الساعة ١٧', 42);
+  assert.doesNotMatch(cards.get(1000).text, /هذا طلب لإزالة موعد/u);
+  const task = () => db.prepare('SELECT id,trainer_id,status,due_at,last_reminder_for FROM tasks').all();
+  const before = task();
+  await forward(2, removal, 42);
+  await forward(3, removal, 77);
+  assert.match(cards.get(1001).text, hint);
+  assert.match(cards.get(1002).text, hint);
+  assert.match(cards.get(1002).text, /المدرب: غير محدد/u);
+  for (const id of [1001, 1002]) {
+    assert.ok(!cards.get(id).reply_markup.inline_keyboard.flat().some(button => button.text === 'إزالة الموعد'));
+    assert.doesNotMatch(cards.get(id).text, /التكليف #1/u);
+  }
+
+  loadTrainers(db, [{ id: 'b', name: 'سامي', telegram_id: 43 }]);
+  await update({ message: { chat, from: { id: 11 }, message_id: 4, text: '/intake ٢' } });
+  assert.match(cards.get(1001).text, hint);
+  assert.match(cards.get(1001).text, /المدرّب المحفوظ غير نشط/u);
+  assert.deepEqual(task(), before);
+  assert.deepEqual(db.prepare('SELECT trainer_id,task_id,review FROM messages WHERE id IN (2,3) ORDER BY id')
+    .all().map(row => ({ ...row })), [
+    { trainer_id: 'a', task_id: null, review: 'pending' }, { trainer_id: null, task_id: null, review: 'pending' },
+  ]);
+});
+
 test('an upload request is completed only by a confirmed positive upload reply', async t => {
   const { db, forward, press } = fixture(t);
   const task = () => db.prepare('SELECT title,status FROM tasks WHERE id=1').get();

@@ -18,6 +18,8 @@ const taskDeadlineRemoval = /^(?:[اإأ]لغ(?:ي|اء)?|[اإأ]زال[ةه]|[
 const assignmentDeadline = String.raw`(?:موعد\s+(?:(?:ال)?تكليف|(?:ال)?مهم[ةه])|(?:موعد\s+)?(?:تسليم|[اإأ]رسال|رفع)\s+(?:التقرير|الملف|الفيديو|التكليف|المحاضر[ةه]|الملخص))(?=$|[^\p{L}\p{M}\p{N}_])`;
 const taskDeadlineChange = new RegExp(String.raw`^(?:(?:تغيير|تعديل|ت[اأ]جيل|تقديم|غي[ّ]?ر[ي]?|عد[ّ]?ل[ي]?|[اإأ]ج[ّ]?ل[ي]?|قد[ّ]?م[ي]?)|(?:هل\s+)?ممكن\s+(?:تغي[ّ]?ر[ي]?|تعد[ّ]?ل[ي]?|ت[اأ]ج[ّ]?ل[ي]?|تقد[ّ]?م[ي]?))\s+${assignmentDeadline}`, 'u');
 
+const isDeadlineRemovalRequest = text => taskDeadlineRemoval.test(messageBodyForIntent(text).replace(politeRequest, ''));
+
 function conditionalRequest(text) {
   const lead = conditionalCourtesy.exec(text);
   if (!lead) return null;
@@ -65,4 +67,4 @@ function noteReview(text, trainerId, alreadyRecorded = false) {
   return trainerId && (alreadyRecorded || (!hasMultipleKpiScores(text) && !hasNumberedKpiHeading(text))) ? 'recorded' : 'pending';
 }
 
-module.exports = { classify, ensureTask, noteReview };
+module.exports = { classify, ensureTask, noteReview, isDeadlineRemovalRequest };

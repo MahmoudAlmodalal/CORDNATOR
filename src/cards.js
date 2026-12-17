@@ -8,6 +8,7 @@ const { sqlCalendarInstant, sqlDeadline, instantMillis } = require('./sql-timest
 const { readCorrectionDraft, correctionTrainerUnavailable } = require('./corrections');
 
 const { statuses, types } = require('./labels');
+const { isDeadlineRemovalRequest } = require('./assignments');
 
 function clipText(text, limit) {
   if (text.length <= limit) return text;
@@ -176,6 +177,9 @@ function renderCard(db, m, view = {}) {
     } else {
       lines.push('تعذّر تحديد فترة التقييم من التاريخ المحفوظ. حوّل التقييم من جديد مع أسبوع وشهر واضحين.');
     }
+  }
+  if (!draft && !damagedDraft && m.type === 'unknown' && m.review === 'pending' && isDeadlineRemovalRequest(m.original_text)) {
+    lines.push('هذا طلب لإزالة موعد، ولم يتغيّر أي تكليف. افتح بطاقة التكليف الأصلي واختر «إزالة الموعد»، ثم أكّد. يبقى التكليف مفتوحًا.');
   }
   if (view.notice) lines.push(view.notice);
   if (retiredIntake) lines.push('المدرّب المحفوظ غير نشط. لإنشاء تكليف جديد، اختر مدرّبًا نشطًا من «تعديل المدرب».');
