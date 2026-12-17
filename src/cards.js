@@ -1,6 +1,6 @@
 'use strict';
 const { trainerChoices, trainerIdentity, formerTrainerReplySelection } = require('./trainers');
-const { candidates, requestAfterReply, hasAmbiguousDeliveryMatch, confirmedLink, replyOutcome, reportsDeliveryAccessFailure } = require('./replies');
+const { candidates, requestAfterReply, hasAmbiguousDeliveryMatch, differentDeliverySuggestion, confirmedLink, replyOutcome, reportsDeliveryAccessFailure } = require('./replies');
 const { duePrompt, formatDeadline, formatSavedDeadline, readDueDraft } = require('./dates');
 const { kpiHoldRecordWarning } = require('./kpi-hold-receipt');
 const { inspectKpi, inspectKpiGroup, hasLegacyFenceHiddenKpi, hasNumberedKpiHeading, groupedKpiAcknowledged, explicitKpiArchiveDateStatus, implicitKpiPeriod } = require('./trainer-sheet-data');
@@ -103,6 +103,12 @@ function renderCard(db, m, view = {}) {
     ? replyOutcome(m.original_text) : null;
   if (pendingReply && previewOutcome !== m.outcome) {
     lines.push('التصنيف الحالي قبل التأكيد: ' + (previewOutcome === 'done' ? 'تسليم' : 'متابعة'));
+  }
+  if (pendingReply && task && previewOutcome === 'done') {
+    const suggested = differentDeliverySuggestion(db, m);
+    if (suggested != null) {
+      lines.push(`الاقتراح المحفوظ قد يشير إلى العمل الآخر. يبدو أن التسليم يخصّ التكليف #${suggested}؛ راجع «اختيار تكليف آخر» قبل التأكيد.`);
+    }
   }
   if (type === 'reply' && task?.status === 'done' && !unavailableTrainer
       && reportsDeliveryAccessFailure(m.original_text)) {

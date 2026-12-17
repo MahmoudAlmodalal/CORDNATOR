@@ -2027,6 +2027,38 @@ test('a private reply card explains ambiguous reports before manual selection', 
     { review: 'confirmed', outcome: 'done', task_id: 1 });
 });
 
+test('reopening a legacy proposal points to the delivered task without replacing its saved link', async t => {
+  const { db, cards, forward, press, update, chat, api } = fixture(t);
+  api.send = async () => {};
+  await forward(1, 'أرسل تقرير الحضور', 42, 1736157600);
+  await forward(2, 'أرسل العرض', 42, 1736157660);
+  await forward(3, 'بعثت التقرير، بس مرفق العرض ما وصل', 42, 1736157720);
+  const reply = () => ({ ...db.prepare('SELECT candidate_id,task_id,outcome,review,draft FROM messages WHERE id=3').get() });
+  const tasks = () => db.prepare('SELECT id,status,last_reply_id FROM tasks ORDER BY id').all();
+  assert.equal(reply().candidate_id, 1);
+  assert.doesNotMatch(cards.get(1002).text, /الاقتراح المحفوظ قد يشير/u);
+  db.prepare("UPDATE messages SET candidate_id=2,outcome='followup' WHERE id=3").run();
+  const saved = reply(), before = tasks();
+  await update({ message: { chat, from: { id: 11 }, message_id: 4, text: '/review ٣' } });
+  assert.match(cards.get(1002).text, /التكليف #2: العرض/u);
+  assert.match(cards.get(1002).text, /الاقتراح المحفوظ قد يشير[^\n]+التكليف #1[^\n]+اختيار تكليف آخر/u);
+  assert.deepEqual(reply(), saved);
+  assert.deepEqual(tasks(), before);
+
+  await press(1002, 'اختيار تكليف آخر');
+  await press(1002, '#1');
+  assert.match(cards.get(1002).text, /التكليف #1: تقرير الحضور/u);
+  assert.doesNotMatch(cards.get(1002).text, /الاقتراح المحفوظ قد يشير/u);
+  assert.equal(reply().candidate_id, saved.candidate_id);
+  assert.equal(reply().task_id, null);
+  assert.deepEqual(tasks(), before);
+  await press(1002, 'تأكيد الربط والتعديل');
+  assert.deepEqual(reply(), { candidate_id: 1, task_id: 1, outcome: 'done', review: 'confirmed', draft: null });
+  assert.deepEqual(tasks().map(task => ({ ...task })), [
+    { id: 1, status: 'done', last_reply_id: 3 }, { id: 2, status: 'waiting', last_reply_id: null },
+  ]);
+});
+
 test('an older reply missing its attachment previews follow-up before the coordinator confirms it', async t => {
   const { db, cards, api, chat, forward, press, update } = fixture(t);
   api.send = async () => {};

@@ -361,16 +361,25 @@ function hasAmbiguousDeliveryMatch(db, reply) {
   return !matching.next().done && !matching.next().done;
 }
 
+function uniqueDeliveryTask(options, reply, subject) {
+  const matching = matchingDeliveryTasks(options, reply, subject);
+  const first = matching.next();
+  return first.done || !matching.next().done ? undefined : first.value;
+}
+
+function differentDeliverySuggestion(db, reply) {
+  const subject = deliverySubjectForReply(reply);
+  if (!subject) return null;
+  const match = uniqueDeliveryTask(candidates(db, reply.trainer_id), reply, subject);
+  return match && match.id !== reply.candidate_id ? match.id : null;
+}
+
 function suggestTask(options, reply) {
   // For an explicit delivery plus a comment about a different artifact,
   // recency can point at the unrelated task. Offer a match only if unique.
   const subject = deliverySubjectForReply(reply);
-  if (subject) {
-    const matching = matchingDeliveryTasks(options, reply, subject);
-    const first = matching.next();
-    return first.done || !matching.next().done ? undefined : first.value;
-  }
-  return options.find(task => !requestAfterReply(task, reply));
+  return subject ? uniqueDeliveryTask(options, reply, subject)
+    : options.find(task => !requestAfterReply(task, reply));
 }
 
 function prepareReply(db, message) {
@@ -412,5 +421,5 @@ function confirmReply(db, messageId, taskId) {
   return confirmed;
 }
 
-module.exports = { replyOutcome, candidates, suggestTask, requestAfterReply, hasAmbiguousDeliveryMatch, prepareReply, confirmReply, recompute,
+module.exports = { replyOutcome, candidates, suggestTask, requestAfterReply, hasAmbiguousDeliveryMatch, differentDeliverySuggestion, prepareReply, confirmReply, recompute,
   confirmedReplyOrder, confirmedLink, awaitingReview, excludedFromReview, reportsDeliveryAccessFailure };
