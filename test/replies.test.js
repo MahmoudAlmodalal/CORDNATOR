@@ -964,6 +964,9 @@ test('هل with a polite transfer verb makes a request, not a status question', 
     'لو سمحت، هل ممكن تبعتلي التقرير بكرا؟',
     'إذا بتقدر تبعتلي التقرير بكرا',
     'إذا بتقدري ترفعي التقرير اليوم',
+    'إذا بتقدر، ابعتلي التقرير بكرا؟',
+    'إذا بتقدري: ابعتيلي التقرير اليوم',
+    'إذا بتقدر، تبعتلي التقرير بكرا؟',
   ]) assert.equal(classify(text), 'request', text);
   for (const text of [
     'هل ممكن أعرف إذا وصل التقرير؟',
@@ -972,6 +975,7 @@ test('هل with a polite transfer verb makes a request, not a status question', 
     'هل بتقدر تأكد إذا انرفع التقرير؟',
     'لو سمحت، هل ممكن أعرف إذا وصل التقرير؟',
     'إذا رفعت التقرير بخبرك',
+    'إذا بتقدر، هل وصل التقرير؟',
   ]) {
     assert.equal(classify(text), 'reply', text);
     assert.equal(replyOutcome(text), 'followup', text);

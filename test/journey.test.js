@@ -456,11 +456,11 @@ test('Palestinian send requests with attached pronouns create tasks without keep
 test('a courteous request keeps its deadline and a status question creates no second task', async t => {
   const now = new Date('2025-01-06T10:00:00Z');
   const { db, cards, forward, press } = fixture(t, now);
-  const text = 'لو سمحت، إذا بتقدر تبعت تقرير الحضور بكرا الساعة الخامسة و٢٠ دقيقة مساءً؟';
+  const text = 'لو سمحت، إذا بتقدر، ابعتلي تقرير الحضور بكرا الساعة الخامسة و٢٠ دقيقة مساءً؟';
   await forward(1, text, 42, now.getTime() / 1000);
   const saved = db.prepare('SELECT title,due_at,status FROM tasks WHERE id=1').get();
   assert.match(saved.title, /^تقرير الحضور/u);
-  assert.doesNotMatch(saved.title, /إذا|بتقدر|ممكن|[؟?]$/u);
+  assert.doesNotMatch(saved.title, /إذا|بتقدر|ابعتلي|ممكن|[؟?]$/u);
   assert.equal(saved.due_at, '2025-01-07T15:20:00.000Z');
   assert.equal(db.prepare('SELECT original_text FROM messages WHERE id=1').get().original_text, text);
   assert.match(cards.get(1000).text, /2025-01-07 17:20/u);

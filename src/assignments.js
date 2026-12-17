@@ -4,7 +4,19 @@ const { analysisText, politeRequest, startsWithQuestion, startsWithConditionalCo
   startsWithUncertainCompletion, startsWithPlannedDelivery, startsWithInProgressDelivery,
   startsWithDeliveryReply, startsWithNegatedDelivery, isAttachmentAccessFollowup, deliveryAfterAccessUpdate } = require('./arabic-message');
 const requestAction = /^(?:[اإأ]رسال|[اإأ]رسل|[اإأ]بع[تث]ي?(?:لي|لنا)?|[اإأ]رفع|[إا]عداد|تحضير|تجهيز|تقديم|تسليم|زودني)\s+/u;
-const courtesyAction = /^(?:(?:هل\s+)?(?:ممكن|فيكي?|بتقدري?|تقدري?)|[إا]ذا\s+بتقدري?)\s+(?:(?:تبع[تث]|ترسل|ترفع|تجهز|تحضر|تسلم|تنشر)ي?(?:لي|لنا)?|تعيد(?:ي)?\s+(?:[اإأ]رسال|تسليم|رفع))\s+(?=[\p{L}\p{N}])/u;
+const courtesyAction = /^(?:هل\s+)?(?:ممكن|فيكي?|بتقدري?|تقدري?)\s+(?:(?:تبع[تث]|ترسل|ترفع|تجهز|تحضر|تسلم|تنشر)ي?(?:لي|لنا)?|تعيد(?:ي)?\s+(?:[اإأ]رسال|تسليم|رفع))\s+(?=[\p{L}\p{N}])/u;
+
+const conditionalCourtesy = /^[إا]ذا\s+بتقدري?(?:\s*[:،,]\s*|\s+)/u;
+const bareCourtesyVerb = /^(?:(?:تبع[تث]|ترسل|ترفع|تجهز|تحضر|تسلم|تنشر)ي?(?:لي|لنا)?|تعيد(?:ي)?\s+(?:[اإأ]رسال|تسليم|رفع))\s+(?=[\p{L}\p{N}])/u;
+
+function conditionalRequest(text) {
+  const lead = conditionalCourtesy.exec(text);
+  if (!lead) return null;
+  const body = text.slice(lead[0].length);
+  // Only a direct request after the courtesy prefix is actionable.
+  const verb = bareCourtesyVerb.exec(body) ?? requestAction.exec(body);
+  return verb ? body.slice(verb[0].length).replace(/[؟?]+$/u, '').trim() : null;
+}
 
 function classify(text) {
   const copy = analysisText(text);
@@ -12,7 +24,7 @@ function classify(text) {
   if (/^(?:ملاحظة|للعلم|للتذكير)(?:$|[\s:،])/u.test(copy)) return 'note';
   // The verb after a courtesy phrase distinguishes a request from a status question.
   const phrased = copy.replace(politeRequest, '');
-  if (courtesyAction.test(phrased)) return 'request';
+  if (courtesyAction.test(phrased) || conditionalRequest(phrased) != null) return 'request';
   if (startsWithQuestion(copy) || startsWithConditionalCompletion(copy) || startsWithUncertainCompletion(copy)
       || startsWithPlannedDelivery(copy) || startsWithInProgressDelivery(copy) || startsWithNegatedDelivery(copy)
       || isAttachmentAccessFollowup(copy) || deliveryAfterAccessUpdate(copy) != null) return 'reply';
@@ -26,9 +38,9 @@ function ensureTask(db, message) {
   if (message.type !== 'request' || !message.trainer_id) return;
   const text = analysisText(message.original_text);
   const phrased = text.replace(politeRequest, '');
-  const title = (courtesyAction.test(phrased)
+  const title = (conditionalRequest(phrased) ?? (courtesyAction.test(phrased)
     ? phrased.replace(courtesyAction, '').replace(/[؟?]+$/u, '').trim()
-    : phrased.replace(requestAction, '').trim()) || text || 'تكليف';
+    : phrased.replace(requestAction, '').trim())) || text || 'تكليف';
   db.prepare('INSERT INTO tasks (id, trainer_id, title) VALUES (?, ?, ?) ON CONFLICT(id) DO NOTHING')
     .run(message.id, message.trainer_id, title);
   db.prepare("UPDATE messages SET task_id = ?, review = 'recorded' WHERE id = ?")
