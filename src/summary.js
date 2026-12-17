@@ -128,8 +128,8 @@ function summaryPages(db, now, {
     const trainer = `\n\n${preview(row.name, 250)}`;
     const prefix = '\n• ';
     const review = !deadlineChoices && row.review_pending ? ' · ردّ مقترح بانتظار التأكيد' : '';
-    const offersCard = deadlineChoices || damagedDrafts || invalidDeadlines;
-    const reference = (dueReminders || (offersCard && row.has_task_card) ? '/task ' : '#') + row.id
+    const offersCard = deadlineChoices || damagedDrafts || invalidDeadlines || dueReminders;
+    const reference = (offersCard && row.has_task_card ? '/task ' : '#') + row.id
       + (offersCard && !row.has_task_card ? ' · رابط الطلب غير صالح' : '');
     const suffix = ` — ${statuses[row.status]} · ${when}${review} · ${reference}`;
     // Reserve room for the trainer and deadline even when one title fills a page.

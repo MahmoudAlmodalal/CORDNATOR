@@ -1080,7 +1080,11 @@ test('/pending تذكيرات lists only due, unconfirmed reminders without send
       (4,'a','تكليف منجَز','done','2026-01-15T11:59:00Z',NULL),
       (5,'a','موعد مستقبلي','waiting','2026-01-15T12:01:00Z',NULL),
       (6,'a','موعد مستحيل','waiting','2026-01-00T12:00:00Z',NULL),
-      (7,'a','تكليف غير مؤرّخ','waiting',NULL,NULL);
+      (7,'a','تكليف غير مؤرّخ','waiting',NULL,NULL),
+      (8,'a','طلب غير مطابق','waiting','2026-01-15T11:58:00Z',NULL);
+    INSERT INTO messages(id,message_key,received_at,original_text,trainer_id,type,review,task_id) VALUES
+      (1,'fixture:1','2026-01-15T10:00:00Z','طلب خاص','a','request','recorded',1),
+      (8,'fixture:8','2026-01-15T10:00:00Z','طلب خاص لمدرب مختلف','b','request','recorded',8);
     INSERT INTO settings(key,value) VALUES ('export_pending','1');`));
   options.clock = () => options.now.getTime();
   const snapshot = () => {
@@ -1102,11 +1106,16 @@ test('/pending تذكيرات lists only due, unconfirmed reminders without send
   assert.equal(inbox[0].replyTo, 90);
   assert.match(inbox[0].text, /تذكيرات مستحقة لم يُؤكّد إرسالها/u);
   const taskIds = text => [...text.matchAll(/ · \/task (\d+)$/gmu)].map(row => row[1]).sort();
-  assert.deepEqual(taskIds(inbox[0].text), ['1', '3']);
+  assert.deepEqual(taskIds(inbox[0].text), ['1']);
+  assert.match(inbox[0].text, /ملف مؤجل سابقًا[^\n]+#3 · رابط الطلب غير صالح/u);
+  assert.match(inbox[0].text, /طلب غير مطابق[^\n]+#8 · رابط الطلب غير صالح/u);
+  assert.doesNotMatch(inbox[0].text, /طلب خاص لمدرب مختلف/u);
   await request('/pending تذكيرات #أحمد', api, 91);
   assert.deepEqual(taskIds(inbox[1].text), ['1']);
+  assert.match(inbox[1].text, /#8 · رابط الطلب غير صالح/u);
+  assert.doesNotMatch(inbox[1].text, /#3/u);
   await request('/sync', api, 92);
-  assert.match(inbox[2].text, /تذكيرات مستحقة لم تُرسل: 2[^]*لعرض التذكيرات المستحقة غير المرسلة: \/pending تذكيرات/u);
+  assert.match(inbox[2].text, /تذكيرات مستحقة لم تُرسل: 3[^]*لعرض التذكيرات المستحقة غير المرسلة: \/pending تذكيرات/u);
   assert.doesNotMatch(inbox[2].text, /تقرير مستحق الآن|ملف مؤجل سابقًا/u);
   assert.deepEqual(snapshot(), before);
 });
