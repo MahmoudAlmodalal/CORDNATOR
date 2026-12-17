@@ -2,7 +2,7 @@
 
 const { sqlDeadline, instantMillis } = require('./sql-timestamps');
 const { formatDeadline, validCalendarMonth } = require('./dates');
-const { sheetTargets, sheetDiagnosticsReader, UnsupportedSubjectRoutingError, DuplicateSheetMappingError } = require('./trainer-sheets');
+const { sheetTargets, sheetDiagnosticsReader, UnsupportedSubjectRoutingError, DuplicateSheetMappingError, InvalidSheetMappingError } = require('./trainer-sheets');
 const { exportStatus } = require('./exports');
 const { readTelegramArchiveReceipt } = require('./export-receipts');
 const { inconsistentCardCount } = require('./card-delivery-status');
@@ -501,6 +501,12 @@ function buildReport(db, trainers, { month, alias, localId }, asOf, { runtime = 
     }
     if (error instanceof UnsupportedSubjectRoutingError) {
       return `${status}\n\nيدعم CORDNATOR حاليًا ملفًا واحدًا لكل مدرّب وشهر في Google Sheets، ولا يختار الملف حسب المادة. إذا كانت الملفات منفصلة حسب المادة، اترك الشهر دون ربط لتجنب الكتابة في ملف غير مقصود.\nربط حسب المادة غير مدعوم للمدرّب id ${error.trainerId} لشهر ${error.month}.\nتوقّفت المزامنة المجدولة لكل ملفات Google Sheets حتى تصحيح الربط.`;
+    }
+    if (error instanceof InvalidSheetMappingError) {
+      const detail = error.kind === 'month' ? 'صيغة شهر غير صالحة؛ استخدم YYYY-MM.'
+        : error.kind === 'id' ? `معرّف الملف غير صالح لشهر ${error.month}.`
+          : 'يجب أن تكون الإعدادات قائمة ملفات شهرية، بمعرّف ملف واحد لكل شهر.';
+      return `${status}\n\nإعدادات ربط Google Sheets غير صالحة للمدرّب id ${error.trainerId}: ${detail}\nتوقّفت المزامنة المجدولة لكل ملفات Google Sheets حتى تصحيح الربط.`;
     }
     return `${status}\n\nإعدادات ربط Google Sheets غير صالحة. راجع دليل المدربين.`;
   }

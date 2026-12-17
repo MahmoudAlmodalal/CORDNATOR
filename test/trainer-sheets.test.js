@@ -1191,6 +1191,29 @@ test('unsupported subject routing identifies the affected trainer and month in a
   } finally { checked.close(); }
 });
 
+test('Sheets status identifies invalid mapping fields without exposing their raw values', async t => {
+  const db = openDb();
+  t.after(() => db.close());
+  const prefix = /إعدادات ربط Google Sheets غير صالحة للمدرّب id fixture/u;
+  const cases = [
+    ['private-malformed-shape', /قائمة ملفات شهرية/u, false],
+    [{ 'private-invalid-month': 'fixture-otherwise-valid' }, /صيغة شهر غير صالحة[^\n]+YYYY-MM/u, false],
+    [{ '2026-04': 'private workbook value' }, /معرّف الملف غير صالح لشهر 2026-04/u, true],
+  ];
+  let message_id = 42;
+  for (const [google_sheets, detail, validMonth] of cases) {
+    const trainers = [{ id: 'fixture', name: 'مدرب خاص', google_sheets }];
+    let report;
+    await sendSyncReport(db, trainers, { chat: { id: 7 }, message_id: message_id++ },
+      { month: '2026-01', localId: 'fixture' }, async text => { report = text; }, () => Date.parse('2026-02-01T09:00:00Z'));
+    assert.match(report, prefix);
+    assert.match(report, detail);
+    assert.match(report, /توقّفت المزامنة المجدولة لكل ملفات Google Sheets/u);
+    assert.doesNotMatch(report, /private-|private workbook value|fixture-otherwise-valid|مدرب خاص/u);
+    if (!validMonth) assert.doesNotMatch(report, /2026-04/u);
+  }
+});
+
 test('a reused workbook never reports the old mapping success as the new month', async t => {
   const db = openDb();
   t.after(() => db.close());

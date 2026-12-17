@@ -24,6 +24,18 @@ class UnsupportedSubjectRoutingError extends Error {
   }
 }
 
+class InvalidSheetMappingError extends Error {
+  constructor(trainerId, kind, month = '') {
+    const detail = kind === 'month' ? 'Google Sheets month must use YYYY-MM (nonzero year, month 01–12)'
+      : kind === 'id' ? `invalid Google Sheets mapping for ${month}`
+        : 'google_sheets must map YYYY-MM to spreadsheet IDs';
+    super(`Trainer ${trainerId}: ${detail}`);
+    this.trainerId = trainerId;
+    this.kind = kind;
+    this.month = month;
+  }
+}
+
 class DuplicateSheetMappingError extends Error {
   constructor(first, second) {
     super(`Duplicate Google Sheets mapping for ${first.id} (${first.month}) and ${second.id} (${second.month})`);
@@ -470,17 +482,17 @@ function sheetTargets(trainers) {
   for (const trainer of trainers) {
     if (trainer.google_sheets == null) continue;
     if (typeof trainer.google_sheets !== 'object' || Array.isArray(trainer.google_sheets)) {
-      throw Error(`Trainer ${trainer.id}: google_sheets must map YYYY-MM to spreadsheet IDs`);
+      throw new InvalidSheetMappingError(trainer.id, 'shape');
     }
     for (const [month, spreadsheetId] of Object.entries(trainer.google_sheets)) {
       if (!validCalendarMonth(month)) {
-        throw Error(`Trainer ${trainer.id}: Google Sheets month must use YYYY-MM (nonzero year, month 01–12)`);
+        throw new InvalidSheetMappingError(trainer.id, 'month');
       }
       if (spreadsheetId != null && typeof spreadsheetId === 'object') {
         throw new UnsupportedSubjectRoutingError(month, trainer.id);
       }
       if (typeof spreadsheetId !== 'string' || !/^[\w-]{10,}$/u.test(spreadsheetId)) {
-        throw Error(`Trainer ${trainer.id}: invalid Google Sheets mapping for ${month}`);
+        throw new InvalidSheetMappingError(trainer.id, 'id', month);
       }
       const mapping = { id: trainer.id, month };
       const before = seen.get(spreadsheetId);
@@ -627,4 +639,4 @@ async function syncTrainerSheets(db, targets, api, now, clock = Date.now, { rech
 }
 
 module.exports = { sheetTargets, syncTrainerSheets, sheetSyncStatus, sheetSyncBackupWarnings, sheetRetryStatus,
-  sheetDiagnosticsReader, UnsupportedSubjectRoutingError, DuplicateSheetMappingError };
+  sheetDiagnosticsReader, UnsupportedSubjectRoutingError, DuplicateSheetMappingError, InvalidSheetMappingError };
