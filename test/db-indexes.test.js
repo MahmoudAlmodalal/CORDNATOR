@@ -249,6 +249,7 @@ test('upgrading an archive lets intake count and page through only unresolved fo
   const db = openDb();
   t.after(() => db.close());
   db.exec(`DROP INDEX IF EXISTS intake_by_received;
+    DROP INDEX IF EXISTS intake_by_trainer_received;
     INSERT INTO trainers(id,name) VALUES ('a','مدرّب تجريبي');
     WITH RECURSIVE archived(id) AS (SELECT 1 UNION ALL SELECT id+1 FROM archived WHERE id<8000)
     INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review)
@@ -290,6 +291,11 @@ test('upgrading an archive lets intake count and page through only unresolved fo
   assert.doesNotMatch(plans.rows, /TEMP B-TREE/u);
   assert.match(first, /الرسائل بانتظار الفرز: 3/u);
   assert.deepEqual(ids(first), [8002, 8001, 8003]);
+  const scoped = await report(3, '/pending فرز id a');
+  assert.match(plans.count, /INDEX intake_by_trainer_received/u);
+  assert.match(plans.rows, /INDEX intake_by_trainer_received/u);
+  assert.doesNotMatch(plans.rows, /TEMP B-TREE/u);
+  assert.deepEqual(ids(scoped), [8002]);
   db.exec("UPDATE messages SET review='recorded',type='note' WHERE id=8002");
   const after = await report(2, '/pending فرز بعد ٨٠٠٢');
   assert.match(plans.rows, /INDEX intake_by_received/u);

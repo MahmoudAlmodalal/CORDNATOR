@@ -2211,6 +2211,47 @@ test('intake pages continue past a resolved anchor and keep unreadable dates las
   assert.ok(reports.every(report => !/private text|2026-02-30/u.test(report)));
 });
 
+test('private intake can filter by saved trainer without hiding unassigned messages globally', async t => {
+  const { request, filename } = fixture(t, db => db.exec(`
+    INSERT INTO trainers(id,name,alias,active) VALUES
+      ('a','أحمد','الفرز',1),('b','سامي','الفرز',0),('c','ليلى','ليلى',1);
+    WITH RECURSIVE awaiting(id) AS (VALUES(1) UNION ALL SELECT id+1 FROM awaiting WHERE id<23)
+    INSERT INTO messages(id,message_key,original_text,received_at,type,trainer_id)
+      SELECT id,'intake:'||id,'fixture private content','2026-01-15T10:00:00Z','unknown',
+        CASE WHEN id=22 THEN 'b' WHEN id=23 THEN NULL ELSE 'a' END FROM awaiting;`));
+  const pages = [];
+  const api = { async send(text) { pages.push(text); },
+    async upload() { assert.fail('the intake report must not upload'); },
+    async card() { assert.fail('the intake report must not change cards'); } };
+  const ids = page => [...page.matchAll(/^• رسالة #(\d+)/gmu)].map(([, id]) => +id);
+  await request('/pending فرز id a', api, 181, 99);
+  assert.deepEqual(pages, []);
+  await request('/pending فرز #الفرز', api, 181);
+  assert.match(pages.at(-1), /أحمد: \/pending فرز id a/u);
+  assert.match(pages.at(-1), /سامي \(غير نشط\): \/pending فرز id b/u);
+
+  await request('/pending فرز id a', api, 182);
+  assert.match(pages.at(-1), /الرسائل بانتظار الفرز: 21 · المدرب المحفوظ: أحمد/u);
+  assert.deepEqual(ids(pages.at(-1)), Array.from({ length: 20 }, (_, index) => index + 1));
+  assert.match(pages.at(-1), /لبقية الرسائل: \/pending فرز بعد 20 id a/u);
+  assert.match(pages.at(-1), /لعرض الرسائل غير المسندة، استخدم \/pending فرز دون فلتر/u);
+  const db = openDb(filename);
+  try { assert.equal(db.prepare("SELECT count(*) AS n FROM messages WHERE review='pending'").get().n, 23); }
+  finally { db.close(); }
+
+  await request('/pending فرز بعد ٢٠ id a', api, 183);
+  assert.deepEqual(ids(pages.at(-1)), [21]);
+  await request('/pending intake id b', api, 184);
+  assert.deepEqual(ids(pages.at(-1)), [22]);
+  await request('/pending فرز id c', api, 185);
+  assert.match(pages.at(-1), /لا توجد رسائل بانتظار الفرز · المدرب المحفوظ: ليلى/u);
+  assert.match(pages.at(-1), /غير المسندة/u);
+  await request('/pending فرز بعد ٢٠', api, 186);
+  assert.deepEqual(ids(pages.at(-1)), [21, 22, 23]);
+  assert.match(pages.at(-1), /رسالة #23[^\n]+تحديد النوع والمدرب/u);
+  assert.ok(pages.every(text => !text.includes('fixture private content')));
+});
+
 test('a saved reply correction can be found and reopened without applying it', async t => {
   const { request, options, filename } = fixture(t, db => db.exec(`
     INSERT INTO trainers(id,name) VALUES ('a','أحمد');

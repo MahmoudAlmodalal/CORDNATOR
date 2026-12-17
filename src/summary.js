@@ -282,8 +282,6 @@ function parsePendingRequest(message) {
   if (input === '/pending') return { filter: 'all' };
   const argument = input.match(/^\/pending\s+([\s\S]+)$/u)?.[1];
   if (argument == null) return null;
-  const intake = filterLabel(argument).match(/^(?:فرز|intake)(?: (?:بعد|after) (.+))?$/u);
-  if (intake) return { filter: 'intake', after: readCursorNumber(intake[1]) };
   const cards = filterLabel(argument).match(/^(?:بطاقات|cards)(?: (بلا تاكيد|unconfirmed|موقوفة|blocked))?(?: (?:بعد|after) (.+))?$/u);
   if (cards) {
     const blocked = ['موقوفة', 'blocked'].includes(cards[1]);
@@ -303,6 +301,8 @@ function parsePendingRequest(message) {
   if (legacy) return message.forward_date ? null : { filter: 'legacy_kpi', after: readCursorNumber(legacy[1]), ...scoped };
   const brokenLinks = filterLabel(filterText).match(/^(?:روابط الطلبات|request links)(?: (?:بعد|after) (.+))?$/u);
   if (brokenLinks) return message.forward_date ? null : { filter: 'broken_request_links', after: readCursorNumber(brokenLinks[1]), ...scoped };
+  const intake = filterLabel(filterText).match(/^(?:فرز|intake)(?: (?:بعد|after) (.+))?$/u);
+  if (intake) return { filter: 'intake', after: readCursorNumber(intake[1]), ...scoped };
   const correction = filterLabel(filterText).match(/^(?:تصحيح|correction)(?: (?:بعد|after) (.+))?$/u);
   if (correction) return { filter: 'correction', after: readCursorNumber(correction[1]), ...scoped };
   const day = westernDigits(filterText.trim());
@@ -462,14 +462,16 @@ function unresolvedMessageReport(db, after, correction, trainer) {
   const params = trainer ? [trainer.id] : [];
   const savedTrainer = trainer ? ` · المدرب المحفوظ: ${preview(trainer.name, 100)}` : '';
   const { total } = db.prepare(`SELECT count(*) AS total FROM messages m WHERE ${predicate} ${scope}`).get(...params);
-  if (!total) return correction ? `لا توجد مسودّات تصحيح معلّقة${savedTrainer}.` : 'لا توجد رسائل بانتظار الفرز.';
+  const unassignedHint = !correction && trainer ? '\nلعرض الرسائل غير المسندة، استخدم /pending فرز دون فلتر.' : '';
+  if (!total) return correction ? `لا توجد مسودّات تصحيح معلّقة${savedTrainer}.`
+    : `لا توجد رسائل بانتظار الفرز${savedTrainer}.${unassignedHint}`;
   const max = 20;
   const nextRows = db.prepare(`SELECT m.id, m.type, m.trainer_id, m.card_id, m.card_creation_unconfirmed, ${received} AS received${correction ? ', m.draft' : ''}
     FROM messages m WHERE ${predicate} ${scope} ${cursor.sql}
     ORDER BY received IS NULL, received, m.id LIMIT ?`).all(...params, ...cursor.params, max + 1);
   const rows = nextRows.slice(0, max);
   const lines = [`${correction ? 'مسودّات التصحيح المعلّقة' : 'الرسائل بانتظار الفرز'}: ${total}${savedTrainer}`];
-  if (!rows.length) return `لا توجد رسائل أخرى بعد هذا الرقم. للعودة إلى البداية، أرسل ${restart}.\n${lines[0]}`;
+  if (!rows.length) return `لا توجد رسائل أخرى بعد هذا الرقم. للعودة إلى البداية، أرسل ${restart}.\n${lines[0]}${unassignedHint}`;
   if (after === undefined && nextRows.length > max) lines.push(`عرض أقدم ${max} رسالة.`);
   for (const row of rows) {
     const time = row.received == null ? 'وقت التحويل غير متاح' : formatDeadline(instantMillis(row.received));
@@ -479,6 +481,7 @@ function unresolvedMessageReport(db, after, correction, trainer) {
     lines.push(`• رسالة #${row.id} · ${time} · ${needs}${missing}`);
   }
   lines.push(`أوقات التحويل بتوقيت القدس. لفتح بطاقة، أرسل /${correction ? 'correction' : 'intake'} ${rows[0].id} مع رقم الرسالة المطلوبة.`);
+  if (unassignedHint) lines.push(unassignedHint.trim());
   if (nextRows.length > max) lines.push(`لبقية الرسائل: ${unresolvedCommand(correction, rows.at(-1).id, trainer?.id)}`);
   return lines.join('\n');
 }
@@ -653,20 +656,20 @@ function brokenRequestLinksReport(db, after, trainer) {
 }
 
 function pendingPages(db, now, { filter, alias, localId, after, day, month, reviewKind }) {
-  if (filter === 'intake') return [unresolvedMessageReport(db, after, false)];
   if (['card_queue', 'unconfirmed_card_queue', 'blocked_card_queue'].includes(filter)) {
     return [pendingCardReport(db, now, after, filter)];
   }
   const correction = filter === 'correction';
+  const intake = filter === 'intake';
   const reminderView = reminderReviewViews[filter];
   const replyView = replyViews[filter];
   const queueCommand = filter === 'broken_request_links' ? brokenRequestLinksCommand
     : filter === 'legacy_kpi' ? legacyKpiCommand
     : filter === 'grouped_kpi' ? groupedKpiCommand
-    : correction ? (cursor, id) => unresolvedCommand(true, cursor, id)
+    : correction || intake ? (cursor, id) => unresolvedCommand(correction, cursor, id)
     : replyView ? (cursor, id) => reviewCommand(replyView, cursor, id, reviewKind)
     : reminderView ? (cursor, id) => reminderReviewCommand(reminderView, cursor, id) : null;
-  if (queueCommand && after !== undefined && (!Number.isSafeInteger(after) || after <= 0)) {
+  if (queueCommand && !intake && after !== undefined && (!Number.isSafeInteger(after) || after <= 0)) {
     return [`رقم المتابعة غير صالح. ابدأ من جديد بالأمر ${queueCommand(undefined, localId)}.`];
   }
   if (filter === 'invalid_month') return ['الشهر غير صالح. اكتب السنة بأربعة أرقام والشهر برقمين مثل /pending 2027-01.'];
@@ -677,7 +680,7 @@ function pendingPages(db, now, { filter, alias, localId, after, day, month, revi
   if (alias || localId) {
     const matches = alias ? trainerChoices(db, alias, {
       includeInactiveWithOpenTasks: !queueCommand || Boolean(reminderView) || filter === 'broken_request_links', includeInactiveWithReplyState: replyView ? filter : null,
-      includeInactiveWithCorrection: correction, includeInactiveForArchive: filter === 'legacy_kpi',
+      includeInactiveWithCorrection: correction, includeInactiveWithIntake: intake, includeInactiveForArchive: filter === 'legacy_kpi',
     }).filter(option => filter !== 'legacy_kpi' || option.active || !legacyFenceKpiIds(db, option.id, 0).next().done)
       : db.prepare('SELECT id,name,active FROM trainers WHERE id=?').all(localId);
     if (!matches.length) return ['لم أجد مدربًا مطابقًا. جرّب وسم المدرب أو معرّفه المحلي.'];
@@ -697,7 +700,7 @@ function pendingPages(db, now, { filter, alias, localId, after, day, month, revi
   if (filter === 'broken_request_links') return [brokenRequestLinksReport(db, after, trainer)];
   if (filter === 'legacy_kpi') return [legacyKpiReport(db, after, trainer)];
   if (filter === 'grouped_kpi') return [groupedKpiReport(db, after, trainer)];
-  if (correction) return [unresolvedMessageReport(db, after, true, trainer)];
+  if (correction || intake) return [unresolvedMessageReport(db, after, correction, trainer)];
   if (replyView) return [reviewReport(db, replyView, after, trainer, reviewKind)];
   if (reminderView) return [reminderReviewReport(db, reminderView, after, trainer)];
   const scopeText = trainer ? ` لهذا المدرب: ${preview(trainer.name, 100)}` : '';

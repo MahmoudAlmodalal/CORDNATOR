@@ -91,6 +91,8 @@ function initSchema(db) {
     CREATE INDEX IF NOT EXISTS reply_review_excluded ON messages(trainer_id,id) WHERE ${excludedFromReview('')};
     CREATE INDEX IF NOT EXISTS intake_by_received ON messages(review,task_id,(${received}) IS NULL,${received},id)
       WHERE ${awaitingIntake('')};
+    CREATE INDEX IF NOT EXISTS intake_by_trainer_received ON messages(trainer_id,review,task_id,(${received}) IS NULL,${received},id)
+      WHERE ${awaitingIntake('')};
     CREATE INDEX IF NOT EXISTS corrections_by_received ON messages((${received}) IS NULL,${received},id)
       WHERE ${awaitingCorrection('')};
     CREATE INDEX IF NOT EXISTS corrections_by_trainer_received ON messages(trainer_id,(${received}) IS NULL,${received},id)
