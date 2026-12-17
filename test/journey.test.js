@@ -608,13 +608,29 @@ test('a polite negative request stays in intake without changing an existing tas
   assert.deepEqual(before.map(({ id, status, due_at }) => ({ id, status, due_at })), [
     { id: 1, status: 'waiting', due_at: '2026-12-15T15:00:00.000Z' },
   ]);
-  const messages = ['لو سمحت، لا تبعتلي التقرير هسا', 'يرجى عدم إرسال تقرير الحضور'];
+  const messages = [
+    'لو سمحت، لا تبعتلي التقرير هسا', 'يرجى عدم إرسال تقرير الحضور',
+    'يرجى ألّا ترسل التقرير بكرا', 'يرجى عدم إرساله مجددًا', 'يرجى عدم تسليمه اليوم',
+    'الرجاء عدم رفعه الآن', 'الرجاء لا ترسلوا التقرير', 'لو سمحت لا تبعته اليوم',
+    'صباح الخير، يرجى أن لا تعيدوا إرسالها غدًا',
+  ];
   for (const [index, text] of messages.entries()) {
     await forward(index + 2, text, 42, now.getTime() / 1000 + index + 1);
     const archived = db.prepare('SELECT original_text,type,review,task_id FROM messages WHERE id=?').get(index + 2);
     assert.deepEqual({ ...archived }, { original_text: text, type: 'unknown', review: 'pending', task_id: null });
   }
   assert.deepEqual(task(), before);
+  const due = new Date('2026-12-15T15:01:00Z');
+  assert.equal(dueReminderCount(db, due), 1);
+  const sent = [];
+  await sendReminders(db, due, async (text, replyTo) => sent.push({ text, replyTo }));
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].replyTo, 1000);
+
+  const { classify } = require('../src/assignments');
+  assert.equal(classify('يرجى إرسال التقرير بكرا'), 'request');
+  assert.equal(classify('الرجاء لا تتأخر في تسليم التقرير'), 'request');
+  assert.equal(classify('ما رفعتش التقرير'), 'reply');
 });
 
 test('forwarded task cancellation never changes the saved task or its reminders', async t => {

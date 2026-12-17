@@ -9,8 +9,10 @@ const courtesyAction = new RegExp(String.raw`^(?:هل\s+)?(?:ممكن|فيكي?|
 
 const conditionalCourtesy = /^[إا]ذا\s+بتقدري?(?:\s*[:،,]\s*|\s+)/u;
 const bareCourtesyVerb = new RegExp(`^${courtesyVerb}`, 'u');
-const negativeCourtesyAction = new RegExp(String.raw`^(?:لا|ما|مش\s+لازم|ما\s+في\s+داعي)\s+${courtesyVerb}`, 'u');
-const negativeNominalAction = /^(?:عدم\s+|لا\s+داعي\s+ل)(?:[اإأ]رسال|تسليم|رفع|نشر|تجهيز|تحضير)(?:$|[\s:،])/u;
+// A prohibition can use a plural verb or attach its object directly (e.g. «لا تبعته»).
+const deliveryBoundary = String.raw`(?=$|[^\p{L}\p{M}\p{N}_])`;
+const negativeCourtesyAction = new RegExp(String.raw`^(?:لا|[أا]لا|[أا]ن\s+لا|ما|مش\s+لازم|ما\s+في\s+داعي)\s+(?:(?:تبع[تث]|ترسل|ترفع|تجهز|تحضر|تسلم|تنشر)(?:ي|وا)?(?:لي|لنا|ه|ها|هم)?|تعيد(?:ي|وا)?\s+(?:[اإأ]رسال|تسليم|رفع)(?:ه|ها|هم)?)${deliveryBoundary}`, 'u');
+const negativeNominalAction = new RegExp(String.raw`^(?:عدم\s+|لا\s+داعي\s+ل)(?:[اإأ]رسال|تسليم|رفع|نشر|تجهيز|تحضير)(?:ه|ها|هم)?${deliveryBoundary}`, 'u');
 const taskCancellation = /^(?:[اإأ]لغ(?:ي|اء)?|(?:هل\s+)?ممكن\s+تلغي)\s+(?:(?:هذا|هذه|هاد|ه[اي]ي?|ذلك|تلك)\s+)?(?:(?:ال)?تكليف(?:ات)?|(?:ال)?مهم[ةه]|طلب\s+(?:[اإأ]رسال|تسليم|رفع))(?=$|[\s:،؟?])/u;
 // Removing a saved date is neither new work nor permission to cancel the
 // task or its reminder from a forward. It needs the existing card action.
