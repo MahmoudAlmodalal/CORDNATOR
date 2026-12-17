@@ -1358,6 +1358,57 @@ test('a failed check cannot promote a legacy Sheets success to the current mappi
   assert.deepEqual([calls.reads, calls.batches.length], [3, 2]);
 });
 
+test('an exact confirmed legacy Sheets snapshot restores protected coordinates without polling', async t => {
+  const { db, targets, calls, sync, workbook, weeks } = fixture(t);
+  const { trainer, spreadsheetId, month } = targets[0];
+  db.exec(`INSERT INTO messages(id,message_key,trainer_id,type,review,task_id,original_text,received_at)
+    VALUES(42,'legacy:assignment','trainer','request','recorded',42,'أرسل التقرير التجريبي','2025-12-03T08:00:00Z');
+    INSERT INTO tasks(id,trainer_id,title,due_at) VALUES (42,'trainer','تقرير تجريبي','2025-12-03T13:00:00Z');`);
+  await sync();
+
+  const deadline = workbook.sheets[0].data[0].rowData[5].values[2];
+  const score = weeks[1].data[0].rowData[7].values[3];
+  deadline.userEnteredValue = { stringValue: '2025-12-03 18:40' };
+  score.userEnteredValue = { numberValue: 0.73 };
+  db.exec(`UPDATE tasks SET due_at='2025-12-03T14:00:00Z', title='تقرير تجريبي معدّل' WHERE id=42;
+    UPDATE messages SET original_text='تقييم جودة الشرح للأسبوع ٢: ٦١٪' WHERE message_key='test:1';`);
+  await sync();
+  assert.deepEqual([calls.reads, calls.batches.length], [2, 2]);
+
+  const statusKey = 'google_sheets_status:' + spreadsheetId;
+  const progressKey = 'google_sheets:' + spreadsheetId;
+  const get = db.prepare('SELECT value FROM settings WHERE key=?');
+  const { mapping, ...legacy } = JSON.parse(get.get(statusKey).value);
+  assert.match(mapping, /^[a-f0-9]{64}$/u);
+  assert.deepEqual(legacy.protectedPlanDeadlines, { count: 1, cells: ['C6'] });
+  assert.deepEqual(legacy.protectedScores, [{ week: 2, cell: 'D8' }]);
+  const progress = get.get(progressKey).value;
+  const savedCells = structuredClone([deadline, score]);
+  db.prepare('UPDATE settings SET value=? WHERE key=?').run(JSON.stringify(legacy), statusKey);
+  const report = async message_id => {
+    let text;
+    await sendSyncReport(db, [trainer], { message_id, chat: { id: 7 } }, { month, localId: trainer.id },
+      async output => { text = output; }, () => Date.parse('2025-12-03T10:05:00Z'));
+    assert.doesNotMatch(text, /fake-sheet|18:40|0[.]73|٦١٪|تقرير تجريبي معدّل/u);
+    return text;
+  };
+  const unbound = await report(151);
+  assert.match(unbound, /مواقع خلايا محمية قديمة لم يُتحقّق من ربطها الحالي/u);
+  assert.doesNotMatch(unbound, /C6|D8|آخر نجاح مؤكّد/u);
+  assert.deepEqual(JSON.parse(get.get(statusKey).value), legacy, 'the report cannot rebind observations');
+
+  await sync();
+  const rebound = await report(152);
+  assert.match(rebound, /آخر نجاح مؤكّد: 2025-12-03 12:00/u);
+  assert.match(rebound, /C6/u);
+  assert.match(rebound, /D8/u);
+  assert.doesNotMatch(rebound, /مواقع خلايا محمية قديمة/u);
+  assert.deepEqual(JSON.parse(get.get(statusKey).value), { ...legacy, mapping });
+  assert.equal(get.get(progressKey).value, progress);
+  assert.deepEqual([deadline, score], savedCells);
+  assert.deepEqual([calls.reads, calls.batches.length], [2, 2]);
+});
+
 test('an invalid archived request link holds only the known affected Sheets month', async t => {
   const db = openDb();
   t.after(() => db.close());
