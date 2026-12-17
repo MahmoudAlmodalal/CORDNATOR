@@ -8,7 +8,9 @@ function analysisText(text) {
 
 // Remove one conventional opener only while interpreting a message.
 const greeting = /^(?:السلام عليكم(?: ورحمة الله(?: وبركاته)?)?|صباح الخير|مساء الخير)(?:$|\s*[,،:؛;.!]+\s*|\s+)/u;
-const messageBodyForIntent = text => analysisText(text).replace(greeting, '');
+// Keep the original line boundaries and body for structured notes.
+const stripOpeningGreeting = text => String(text ?? '').trimStart().replace(greeting, '');
+const messageBodyForIntent = text => stripOpeningGreeting(analysisText(text));
 
 const politeRequest = /^(?:يرجى|الرجاء|برجاء|نرجو|من فضلك|لو سمحت)(?:\s*[:،,]\s*|\s+)/u;
 const questionLead = /^(?:أي|اي|هل|متى|كيف|ماذا|شو|وين|(?:ممكن|فيكي?)\s+(?:[أا]عرف|[أا]ت[أا]كد|[أا]س[أا]ل))(?=\s|[؟?]|$)/u;
@@ -129,7 +131,7 @@ function completionAfterLead(normalized, pattern) {
 const startsWithConditionalCompletion = normalized => completionAfterLead(normalized, conditionalLead);
 const startsWithUncertainCompletion = normalized => completionAfterLead(normalized, uncertainLead);
 
-module.exports = { analysisText, messageBodyForIntent, politeRequest, startsWithQuestion, completionReport, findReportedDelivery,
+module.exports = { analysisText, messageBodyForIntent, stripOpeningGreeting, politeRequest, startsWithQuestion, completionReport, findReportedDelivery,
   startsWithConditionalCompletion, startsWithUncertainCompletion, startsWithPlannedDelivery,
   startsWithInProgressDelivery, startsWithDeliveryReply, startsWithNegatedDelivery, passiveDeliveryHasFutureTiming,
   attachmentAccessIssue, sentAttachmentReference, namedReportTitle, ordinalVideo,

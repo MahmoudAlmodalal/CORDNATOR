@@ -4,6 +4,7 @@ const { createHash } = require('node:crypto');
 
 const { sqlInstant, sqlDeadline } = require('./sql-timestamps');
 const { confirmedLink } = require('./replies');
+const { stripOpeningGreeting } = require('./arabic-message');
 const { validCalendarMonth, calendarMidnight } = require('./dates');
 const { planWeekDecisionKey, inspectPlanWeekDecision, activePlanWeekChoiceIds } = require('./plan-week-receipt');
 const { kpiHoldKey, parseKpiHold, kpiHoldRecordStatus, activeKpiHoldReceipts } = require('./kpi-hold-receipt');
@@ -146,7 +147,7 @@ function splitKpiComment(line) {
 }
 
 function readKpi(text, eligibilityOnly = false, targetMonths = null, includeImplicit = false) {
-  const input = String(text ?? '').trim();
+  const input = stripOpeningGreeting(text).trim();
   const newline = input.indexOf('\n');
   const firstLine = newline < 0 ? input : input.slice(0, input[newline - 1] === '\r' ? newline - 1 : newline);
   const title = sheetText(firstLine);
@@ -207,13 +208,13 @@ function recognizedScoreDeclaration(line) {
 const withoutKpiListMarker = line => line.replace(/^[0-9٠-٩۰-۹]{1,3}[.)][^\S\r\n]+/u, '');
 
 function hasNumberedKpiHeading(text) {
-  const [first] = String(text ?? '').trim().split(/\r?\n/u, 1);
+  const [first] = stripOpeningGreeting(text).trim().split(/\r?\n/u, 1);
   const declaration = withoutKpiListMarker(first);
   return declaration !== first && kpiEntry(declaration)?.score != null;
 }
 
 function* groupedKpiScoreLines(text, recoverUnclosedFence = true) {
-  const lines = String(text ?? '').trim().split(/\r?\n/u);
+  const lines = stripOpeningGreeting(text).trim().split(/\r?\n/u);
   if (lines.length < 2) return;
   const first = withoutKpiListMarker(lines[0]);
   // A numbered first score can anchor a bundle, but only a second score

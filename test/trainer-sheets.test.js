@@ -1878,6 +1878,54 @@ test('short plan week alternatives are not confused with quantities or clock tim
   }
 });
 
+test('a greeted KPI heading syncs its exact period and keeps examples and body separate', async t => {
+  const db = openDb();
+  t.after(() => db.close());
+  const trainer = { id: 'a', name: 'مدرّب تجريبي', telegram_id: 42,
+    google_sheets: { '2026-01': 'fixture-january', '2026-02': 'fixture-february' } };
+  loadTrainers(db, [trainer]);
+  const { inspectKpi } = require('../src/trainer-sheet-data');
+  const now = new Date('2026-02-01T10:00:00Z');
+  const date = now.getTime() / 1000;
+  const chat = { type: 'private', id: 7 }, from = { id: 7 };
+  const cards = [];
+  const telegram = { async card(_id, card) { cards.push(card); return 100 + cards.length; }, async answer() {} };
+  const forward = (message_id, text) => handleUpdate(db, { message: {
+    message_id, chat, from, text, date, forward_origin: { type: 'user', sender_user: { id: 42 }, date },
+  } }, { chatId: 7, coordinatorId: 7 }, telegram, now);
+  const heading = 'تقييم جودة الشرح للأسبوع ١ شهر ٢٠٢٦-٠١: ٨٠٪';
+  const other = 'تقييم جودة التلاخيص للأسبوع ١ شهر ٢٠٢٦-٠٢: ٦٠٪';
+  const note = 'هذا نصّ تجريبي.\n\n«\n' + other + '\n»';
+  const valid = 'السلام عليكم، ' + heading + '\n' + note;
+  const grouped = 'مساء الخير\n' + heading + '\n' + other;
+  const quotedOnly = 'صباح الخير\n```\n' + other + '\n```';
+  const invalid = 'مساء الخير، تقييم جودة الشرح للأسبوع ١ شهر ٢٠٢٦-١٣: ٨٥٪';
+  assert.equal(inspectKpi(valid).entry.notes, note);
+  assert.equal(inspectKpi(invalid).invalidKpiPeriod, true);
+  assert.equal(kpiEntry(quotedOnly), null);
+  for (const [i, text] of [valid, grouped, quotedOnly, invalid].entries()) await forward(i + 1, text);
+  assert.match(cards[0].text, /فترة التقييم المحدّدة: 2026-01 · الأسبوع 1/u);
+  assert.match(cards[1].text, /حوّل كل تقييم في رسالة منفصلة/u);
+  const saved = () => db.prepare('SELECT original_text,type,review FROM messages ORDER BY id').all();
+  const before = saved();
+  assert.deepEqual(before.map(row => [row.original_text, row.type, row.review]), [
+    [valid, 'note', 'recorded'], [grouped, 'note', 'pending'], [quotedOnly, 'unknown', 'pending'], [invalid, 'unknown', 'pending'],
+  ]);
+  const jan = fakeWorkbook(trainer.name, 1, 2026), feb = fakeWorkbook(trainer.name, 2, 2026);
+  const writes = [];
+  await syncTrainerSheets(db, sheetTargets([trainer]), {
+    async read(id) { assert.equal(id, 'fixture-january'); return structuredClone(jan.workbook); },
+    async write(id, requests) { writes.push(id); applyCellChanges(jan.workbook, requests); },
+  }, now, () => now.getTime());
+  assert.deepEqual(writes, ['fixture-january']);
+  const grade = jan.weeks[0].data[0].rowData[7].values;
+  assert.deepEqual(grade[3].userEnteredValue, { numberValue: 0.8 });
+  assert.deepEqual(grade[5], jan.manual);
+  assert.deepEqual(grade[4], jan.formula);
+  assert.deepEqual(feb.weeks[0].data[0].rowData[8].values[3], {});
+  assert.deepEqual(saved(), before);
+});
+
 test('near-match KPI row labels are not treated as the official criteria', async t => {
   const db = openDb();
   t.after(() => db.close());

@@ -42,8 +42,9 @@ test('a conventional opening greeting does not hide intent or turn a question in
     assert.equal(replyOutcome(text), 'followup', text);
   }
   assert.equal(classify('السلام عليكم، ابعتلي التقرير'), 'request');
-  for (const text of ['مساء الخير', 'صباح الخير، لو سمحت لا تبعتلي التقرير', 'رسالة صباح الخير فيها مرفق',
-    'السلام عليكم، تقييم جودة الشرح للأسبوع ٤: ٨٠٪']) assert.equal(classify(text), 'unknown', text);
+  for (const text of ['مساء الخير', 'صباح الخير، لو سمحت لا تبعتلي التقرير', 'رسالة صباح الخير فيها مرفق'])
+    assert.equal(classify(text), 'unknown', text);
+  assert.equal(classify('السلام عليكم، تقييم جودة الشرح للأسبوع ٤: ٨٠٪'), 'note');
   assert.equal(classify('تقييم جودة الشرح للأسبوع ٤: ٨٠٪'), 'note');
 });
 
