@@ -4938,6 +4938,26 @@ test('an explicit KPI month without a workbook reports archive dates that also n
   assert.doesNotMatch(result, /سارة|٨٦٪|2026-02-30|جودة الشرح/u);
   assert.doesNotMatch(await report('2026-11', 'a'), /تواريخ محفوظة تحتاج مراجعة/u);
   assert.deepEqual(db.prepare('SELECT * FROM messages ORDER BY id').all(), before);
+
+  for (const id of [8, 6, 4]) put.run(id, 'fixture:' + id, note, null, '2026-02-30T10:00:00Z', 'a');
+  const capped = await report('2026-12', 'a');
+  assert.match(capped, /تواريخ محفوظة تحتاج مراجعة: 4/u);
+  const links = Array.from(capped.matchAll(/\/kpicard (\d+)/gu), match => match[0]);
+  assert.deepEqual(links, ['/kpicard 1', '/kpicard 4']);
+  assert.doesNotMatch(capped, /٨٦٪|2026-02-30|جودة الشرح/u);
+  const opened = [];
+  const api = { async card(_, card) { opened.push(card.text); return 401; } };
+  const command = (message_id, from, type) => handleUpdate(db, { message: {
+    message_id, text: links[1], from: { id: from }, chat: { id: 7, type },
+  } }, { chatId: 7, coordinatorId: 7 }, api, new Date('2027-01-02T09:00:00Z'));
+  await command(201, 8, 'private');
+  await command(202, 7, 'group');
+  assert.deepEqual(opened, []);
+  await command(203, 7, 'private');
+  await command(203, 7, 'private');
+  assert.equal(opened.length, 1);
+  assert.match(opened[0], /رسالة #4[^]*تاريخه المحفوظ غير صالح/u);
+  assert.equal(db.prepare('SELECT original_text FROM messages WHERE id=4').get().original_text, note);
 });
 
 test('a private coordinator can preview, confirm and undo a hold for one invalid KPI timestamp', async t => {
