@@ -212,7 +212,8 @@ test('an unreadable trainer file still allows private status without altering st
   const filename = join(dir, 'tracker.sqlite');
   const db = openDb(filename);
   try {
-    db.exec("INSERT INTO trainers(id,name,telegram_id) VALUES ('fixture','اسم خاص','22')");
+    db.exec(`INSERT INTO trainers(id,name,telegram_id) VALUES ('fixture','اسم خاص','22');
+      INSERT INTO tasks(id,trainer_id,title) VALUES (42,'fixture','تكليف تجريبي محفوظ');`);
     markDirty(db);
   } finally { db.close(); }
   const settings = { filename, clock: () => Date.parse('2026-01-15T12:00:00Z'),
@@ -248,10 +249,18 @@ test('an unreadable trainer file still allows private status without altering st
   });
   assert.match(replies[1].text, /دليل المدربين[^\n]+trainers\.json/u);
   assert.doesNotMatch(replies[1].text, /private fixture|559999991/u);
+  assert.match(replies[0].text, /استخدم \/pending لعرض التكليفات المحفوظة/u);
+  const list = { message: { ...message, message_id: 3, text: '/pending id fixture', from: { id: 7 } } };
+  await executeTracker(context('update', list), settings);
+  await executeTracker(context('update', list), settings);
+  assert.equal(replies.length, 3);
+  assert.match(replies[2].text, /تكليف تجريبي محفوظ[^\n]+#42/u);
+  assert.equal(replies[2].reply_parameters.message_id, 3);
   const restored = openDb(filename);
   try {
     assert.equal(restored.prepare("SELECT active FROM trainers WHERE id='fixture'").get().active, 1);
     assert.equal(restored.prepare("SELECT value FROM settings WHERE key='export_pending'").get().value, '1');
+    assert.equal(restored.prepare('SELECT status FROM tasks WHERE id=42').get().status, 'waiting');
   } finally { restored.close(); }
 });
 

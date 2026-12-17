@@ -486,7 +486,7 @@ function buildReport(db, trainers, { month, alias, localId }, asOf, { runtime = 
   }
   let directory;
   try { directory = readDirectory(trainers); } catch {
-    return `${status}\n\nتعذّر قراءة دليل المدربين أو أن بياناته غير صالحة. افحص ملف trainers.json قبل استئناف المعالجة.\nتظلّ تذكيرات المواعيد المحفوظة متاحة في المحادثة الخاصة؛ تتوقّف معالجة الرسائل الجديدة والرفع والمزامنة حتى تصحيح الدليل.`;
+    return `${status}\n\nتعذّر قراءة دليل المدربين أو أن بياناته غير صالحة. افحص ملف trainers.json قبل استئناف المعالجة.\nاستخدم /pending لعرض التكليفات المحفوظة. تستمرّ تذكيرات المواعيد المحفوظة في المحادثة الخاصة، بينما تتوقّف معالجة الرسائل الجديدة والرفع والمزامنة حتى تصحيح الدليل.`;
   }
   let targets;
   try { targets = sheetTargets(trainers); } catch (error) {
