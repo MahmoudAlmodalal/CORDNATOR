@@ -9,7 +9,7 @@ const { openDb, additiveColumns, lastReplyMigrationKey } = require('../src/db');
 const { readCorrectionDraft } = require('../src/corrections');
 const { readDueDraft } = require('../src/dates');
 const { confirmedLink, confirmedReplyOrder } = require('../src/replies');
-const { sqlDeadline } = require('../src/sql-timestamps');
+const { sqlDeadline, confirmedAtMillis } = require('../src/sql-timestamps');
 const { telegramRetryDelayUnreadable } = require('../src/telegram-delivery');
 const { unconfirmedReminderCountSql } = require('../src/reminder-query');
 const { inconsistentCardCount } = require('../src/card-delivery-status');
@@ -224,6 +224,10 @@ function checkExportProgress(db) {
     if (!receipt || receipt.generation !== archive) {
       throw new BackupCheckError('OneDrive archive fingerprint does not match the saved upload receipt.');
     }
+  }
+  const lastSuccess = setting.get('export_last_success')?.value;
+  if (lastSuccess != null && confirmedAtMillis(lastSuccess, Date.now()) == null) {
+    console.warn('The saved time of the last confirmed OneDrive upload is invalid. Check the system clock and use /sync to review the next confirmed upload.');
   }
   if (pendingExportRetryDelay(setting, pending).unreadable) {
     console.warn('The saved OneDrive retry delay could not be read. Verify the waiting period before resuming scheduled uploads.');

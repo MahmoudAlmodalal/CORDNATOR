@@ -78,6 +78,43 @@ test('backup validation warns about an unreadable OneDrive retry delay only for 
   }
 });
 
+test('backup validation warns about a bad last OneDrive success time without rejecting the archive receipt', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'cordnator-backup-export-success-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const filename = join(dir, 'private-export-success.sqlite');
+  const setup = openDb(filename);
+  try {
+    setup.exec(`INSERT INTO settings(key,value) VALUES
+      ('export_pending','3'),('export_archive_uploaded','2'),('export_archive_snapshot','2:${'a'.repeat(64)}');`);
+  } finally { setup.close(); }
+  const save = value => {
+    const db = openDb(filename);
+    try { db.prepare("INSERT OR REPLACE INTO settings(key,value) VALUES('export_last_success',?)").run(value); }
+    finally { db.close(); }
+  };
+  const check = () => {
+    const original = readFileSync(filename), files = readdirSync(dir);
+    const result = spawnSync(process.execPath, [resolve(__dirname, '../scripts/check-backup.js'), filename],
+      { cwd: dir, env: {}, encoding: 'utf8' });
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /passed its local integrity check/u);
+    assert.doesNotMatch(result.stdout + result.stderr, /private-export-success|fixture timestamp|2099-01-01|2026-02-30|export_last_success|[a-f0-9]{64}/u);
+    assert.deepEqual(readFileSync(filename), original);
+    assert.deepEqual(readdirSync(dir), files);
+    return result.stderr;
+  };
+  const warning = /The saved time of the last confirmed OneDrive upload is invalid/u;
+  assert.doesNotMatch(check(), warning);
+  save('2020-12-14T08:00:00Z');
+  assert.doesNotMatch(check(), warning);
+  for (const value of ['fixture timestamp', '2026-02-30T08:00:00Z', '2099-01-01T00:00:00Z']) {
+    save(value);
+    const output = check();
+    assert.match(output, warning);
+    assert.doesNotMatch(output, /archive receipt does not match|verify the waiting period/u);
+  }
+});
+
 test('the backup check reads a staged SQLite backup, including its journal, without modifying the input', t => {
   const dir = mkdtempSync(join(tmpdir(), 'trainer-backup-check-test-'));
   t.after(() => rmSync(dir, { recursive: true }));
