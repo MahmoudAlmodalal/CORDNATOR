@@ -848,6 +848,27 @@ test('a repeated missing-page report keeps the linked assignment and reminder op
   assert.equal(task().last_reminder_for, due);
 });
 
+test('explicitly leaving out the first or last pages does not complete a document', async t => {
+  const { replyOutcome } = require('../src/replies');
+  for (const reply of ['أرسلت التقرير بدون أول صفحتين', 'رفعت تقرير الحضور عدا آخر صفحتين',
+    'التقرير انبعت من دون آخر ٣ صفحات', 'أرسلت الملف باستثناء أول ۲ صفحة', 'أرسلت التقرير بدون صفحة رقم ٣']) {
+    assert.equal(replyOutcome(reply), 'followup', reply);
+  }
+  for (const reply of ['أرسلت التقرير بدون أول ٠ صفحات', 'أرسلت التقرير، بس العرض بدون أول صفحتين',
+    'أرسلت التقرير بدون ملاحظات إضافية', 'أرسلت التقرير كاملًا']) {
+    assert.equal(replyOutcome(reply), 'done', reply);
+  }
+  const now = new Date('2027-01-01T10:00:00Z');
+  const { db, forward, press } = fixture(t, now);
+  const due = '2027-01-02T15:00:00.000Z';
+  await forward(1, 'أرسل التقرير بتاريخ 2027-01-02 الساعة ١٧', 42, now.getTime() / 1000);
+  await forward(2, 'أرسلت التقرير بدون أول صفحتين', 42, now.getTime() / 1000 + 1);
+  await press(1001, 'تأكيد الربط');
+  const task = db.prepare('SELECT status,due_at,last_reminder_for FROM tasks WHERE id=1').get();
+  assert.deepEqual({ ...task }, { status: 'following', due_at: due, last_reminder_for: null });
+  assert.equal(dueReminderCount(db, new Date(due)), 1);
+});
+
 test('an explicit failed upload leaves the task open after linking and keeps its reminder', async t => {
   const { replyOutcome } = require('../src/replies');
   for (const reply of ['رفعت التقرير بس الرفع فشل', 'رفعت التقرير، لكن فشل رفع التقرير',

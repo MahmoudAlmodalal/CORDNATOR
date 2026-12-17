@@ -53,8 +53,8 @@ const formalHalfDelivery = new RegExp(String.raw`^(?:فقط\s+)?(?:نصف\s+|ا�
 const pagedDocument = String.raw`(?:التقرير|${namedReportTitle}|الملف)`;
 const pageNumber = String.raw`[0-9٠-٩۰-۹]+`;
 const positivePageCount = String.raw`(?=[0٠۰]*[1-9١-٩۱-۹])${pageNumber}`;
-const missingPages = String.raw`(?:(?:ال)?صفح[ةه](?:\s+(?:واحد[ةه]|وحد[ةه]|(?:ال)?(?:اولى|اخير[ةه])|(?:رقم\s+)?${pageNumber}))?|صفحت(?:ين|ان)|${positivePageCount}\s+(?:صفح[ةه]|صفحات))`;
-const pageException = String.raw`(?:كامل(?:ا|[ةه])?\s+)?(?:الا|عدا|باستثناء)`;
+const missingPages = String.raw`(?:(?:ال)?صفح[ةه](?:\s+(?:واحد[ةه]|وحد[ةه]|(?:ال)?(?:اولى|اخير[ةه])|(?:رقم\s+)?${pageNumber}))?|(?:(?:اول|اخر)\s+)?(?:صفحت(?:ين|ان)|${positivePageCount}\s+(?:صفح[ةه]|صفحات)))`;
+const pageException = String.raw`(?:كامل(?:ا|[ةه])?\s+)?(?:الا|عدا|باستثناء|بدون|من\s+دون)`;
 const pageShortage = String.raw`(?:(?:بس|و?لكن(?:ه)?)\s+)?(?:ناقص|ينقصه)`;
 const incompletePageTail = String.raw`(?:${pageException}|${pageShortage})\s+${missingPages}${deliveryCourtesy}\s*[.،,؛;!]*$`;
 const immediatePageClause = String.raw`(?:\s+|\s*[،,؛;]\s*)`;
