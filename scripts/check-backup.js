@@ -16,6 +16,7 @@ const { inconsistentCardCount } = require('../src/card-delivery-status');
 const { dailySummaryProgress, pendingCardCounts, unconfirmedCardCommand, unconfirmedReminderCommand,
   invalidDeadlineCount, invalidDeadlineCommand, damagedDraftCommand, pendingReportBackupWarnings } = require('../src/summary');
 const { validExportGeneration, readArchiveSnapshotReceipt, pendingExportRetryDelay } = require('../src/export-receipts');
+const { scheduledCheckTimestamp } = require('../src/schedule-status');
 const { sheetSyncBackupWarnings } = require('../src/trainer-sheets');
 const { unreadablePlanWeekDecisionCount } = require('../src/plan-week-receipt');
 const { unreadableKpiHoldCount } = require('../src/kpi-hold-receipt');
@@ -327,6 +328,12 @@ function checkBackup(args) {
       checkTaskLastReply(db);
       checkReminderReceipts(db);
       checkExportProgress(db);
+      const scheduled = scheduledCheckTimestamp(db, Date.now());
+      if (scheduled.status === 'unreadable') {
+        console.warn('The saved scheduled-check timestamp could not be read. Review /sync after the next scheduled check.');
+      } else if (scheduled.status === 'future') {
+        console.warn('The saved scheduled-check timestamp is in the future. Check the system clock. Review /sync after the next scheduled check.');
+      }
       const summary = dailySummaryProgress(db);
       if (summary?.unreadable) {
         throw new BackupCheckError('Saved daily summary delivery progress is unreadable; the remaining pages may not resume after restoring.');

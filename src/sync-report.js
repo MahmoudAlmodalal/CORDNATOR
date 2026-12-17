@@ -11,7 +11,7 @@ const { telegramRetryAt, telegramRetryDelayUnreadable } = require('./telegram-de
 const { dueReminderCount, unreadableReminderReceiptCount, unconfirmedReminderCount } = require('./reminders');
 const { summaryDeliveryStatus, deadlineDecisionStatus, pendingCardCounts, blockedCardCommand, blockedCardHeading, unconfirmedCardCommand, groupedKpiCommand,
   reminderReceiptCommand, unconfirmedReminderCommand, invalidDeadlineCount, invalidDeadlineCommand, damagedDraftCommand, brokenRequestLinksCommand } = require('./summary');
-const { lastScheduledCheck, scheduledExecutionStart, scheduledResult } = require('./schedule-status');
+const { scheduledCheckTimestamp, scheduledExecutionStart, scheduledResult } = require('./schedule-status');
 const { readDirectory } = require('./db');
 const { parseTrainerScope, trainersMatchingAlias } = require('./trainers');
 const { awaitingIntake } = require('./archive');
@@ -244,10 +244,13 @@ function telegramExcelText(db, chatId, asOf) {
 const scheduledServiceLabels = { telegram: 'Telegram', onedrive: 'OneDrive', sheets: 'Google Sheets' };
 
 function scheduleStatusText(db, asOf, runtime) {
-  const last = lastScheduledCheck(db, asOf);
+  const check = scheduledCheckTimestamp(db, asOf);
   const lines = ['الفحص الدوري (بتوقيت القدس)'];
-  if (last == null) lines.push('لم يُسجّل فحص مجدول بعد.');
+  if (check.status === 'missing') lines.push('لم يُسجّل فحص مجدول بعد.');
+  else if (check.status === 'unreadable') lines.push('تعذّر قراءة وقت الفحص المجدول المحفوظ؛ راجع التقرير بعد الفحص التالي.');
+  else if (check.status === 'future') lines.push('وقت الفحص المجدول المحفوظ يقع في المستقبل؛ تحقّق من ساعة النظام وراجع التقرير بعد الفحص التالي.');
   else {
+    const last = check.stamp;
     const began = scheduledExecutionStart(db, last, asOf);
     const actual = formatDeadline(began);
     const trigger = formatDeadline(last);

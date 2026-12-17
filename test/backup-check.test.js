@@ -10,6 +10,43 @@ const { DatabaseSync } = require('node:sqlite');
 const { openDb } = require('../src/db');
 const { parseDue } = require('../src/dates');
 
+test('backup validation distinguishes missing, unreadable and future scheduled-check timestamps', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'cordnator-backup-schedule-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = join(dir, 'private-schedule.sqlite');
+  openDb(file).close();
+  const verify = () => {
+    const original = readFileSync(file), files = readdirSync(dir);
+    const result = spawnSync(process.execPath, [resolve(__dirname, '../scripts/check-backup.js'), file],
+      { cwd: dir, env: {}, encoding: 'utf8' });
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /passed its local integrity check/u);
+    assert.doesNotMatch(result.stdout + result.stderr, /private-schedule|fixture private value|4072161600000/u);
+    assert.deepEqual(readFileSync(file), original);
+    assert.deepEqual(readdirSync(dir), files);
+    return result.stderr;
+  };
+  const unreadable = /The saved scheduled-check timestamp could not be read/u;
+  const future = /The saved scheduled-check timestamp is in the future/u;
+  const save = value => {
+    const db = openDb(file);
+    try {
+      db.prepare('INSERT INTO settings(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value')
+        .run('scheduled_check_started', value);
+    } finally { db.close(); }
+  };
+  assert.doesNotMatch(verify(), /saved scheduled-check timestamp/u);
+  save('fixture private value');
+  assert.match(verify(), unreadable);
+  save('4072161600000');
+  const output = verify();
+  assert.match(output, future);
+  assert.doesNotMatch(output, unreadable);
+  assert.match(output, /Review \/sync after the next scheduled check/u);
+  save(String(Date.parse('2026-01-15T12:00:00Z')));
+  assert.doesNotMatch(verify(), /saved scheduled-check timestamp/u);
+});
+
 test('backup validation warns only for an unreadable stored Telegram retry delay', t => {
   const dir = mkdtempSync(join(tmpdir(), 'cordnator-backup-telegram-delay-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));

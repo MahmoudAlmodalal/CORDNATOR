@@ -894,8 +894,8 @@ test('future schedule timestamps cannot hide subsequent checks or suppress stale
     message_id, chat: { id: 7, type: 'private' }, from: { id: 7 }, text: '/sync',
   } } });
   await report(1);
-  assert.match(replies[0], /لم يُسجّل فحص مجدول بعد/u);
-  assert.doesNotMatch(replies[0], /2099|انتهى الفحص/u);
+  assert.match(replies[0], /وقت الفحص المجدول المحفوظ يقع في المستقبل/u);
+  assert.doesNotMatch(replies[0], /2099|انتهى الفحص|لم يُسجّل فحص مجدول بعد/u);
   await run({ ...options, scheduledAt: future });
   await report(2);
   assert.match(replies[1], /آخر فحص مجدول بدأ: 2026-01-15 14:00/u);
@@ -907,6 +907,19 @@ test('future schedule timestamps cannot hide subsequent checks or suppress stale
   await report(4);
   assert.match(replies[3], /آخر فحص مجدول بدأ: 2026-01-15 14:06/u);
   assert.doesNotMatch(replies[3], /تأخّر الفحص/u);
+
+  const tracker = openDb(filename);
+  try {
+    tracker.prepare("UPDATE settings SET value=? WHERE key='scheduled_check_started'").run('fixture private time');
+  } finally { tracker.close(); }
+  await report(5);
+  assert.match(replies[4], /تعذّر قراءة وقت الفحص المجدول المحفوظ/u);
+  assert.doesNotMatch(replies[4], /fixture private time|لم يُسجّل فحص مجدول بعد|انتهى الفحص/u);
+  wall += 60_000;
+  await run(options);
+  await report(6);
+  assert.match(replies[5], /آخر فحص مجدول بدأ: 2026-01-15 14:07/u);
+  assert.doesNotMatch(replies[5], /تعذّر قراءة وقت الفحص/u);
 });
 
 test('a moved completion reopens the original task across restarts and a failed OneDrive upload', async t => {

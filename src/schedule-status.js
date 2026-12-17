@@ -8,10 +8,13 @@ const services = ['telegram', 'onedrive', 'sheets'];
 
 const validStamp = value => Number.isSafeInteger(value) && value > 0 && value < 8e15;
 
-function lastScheduledCheck(db, asOf) {
-  const raw = db.prepare('SELECT value FROM settings WHERE key=?').get(key)?.value;
-  const stamp = Number(raw);
-  return validStamp(stamp) && stamp <= asOf ? stamp : null;
+function scheduledCheckTimestamp(db, asOf) {
+  const row = db.prepare('SELECT value FROM settings WHERE key=?').get(key);
+  if (!row) return { status: 'missing' };
+  const stamp = typeof row.value === 'string' && /^[1-9]\d*$/u.test(row.value) ? Number(row.value) : NaN;
+  if (!validStamp(stamp)) return { status: 'unreadable' };
+  if (stamp > asOf) return { status: 'future' };
+  return { status: 'valid', stamp };
 }
 
 function scheduledExecutionStart(db, trigger, asOf) {
@@ -25,8 +28,8 @@ function recordScheduledCheck(db, scheduledAt, asOf) {
   // Future trigger times should not make real checks appear older forever.
   const stamp = Math.min(scheduledAt.getTime(), asOf);
   if (!validStamp(stamp) || !validStamp(asOf)) return null;
-  const previous = lastScheduledCheck(db, asOf);
-  if (previous != null && stamp < previous) return null;
+  const previous = scheduledCheckTimestamp(db, asOf);
+  if (previous.status === 'valid' && stamp < previous.stamp) return null;
   // Store the trigger used for replay ordering separately from the time we
   // actually began. Start and result reset are atomic even for a retry.
   db.prepare(`INSERT INTO settings(key,value) VALUES (?,?),(?,?),(?,?)
@@ -60,4 +63,4 @@ function scheduledResult(db, stamp, began, asOf) {
     ...(flags ? { failedServices: services.filter((_, index) => flags & (1 << index)) } : {}) };
 }
 
-module.exports = { lastScheduledCheck, scheduledExecutionStart, recordScheduledCheck, recordScheduledResult, scheduledResult };
+module.exports = { scheduledCheckTimestamp, scheduledExecutionStart, recordScheduledCheck, recordScheduledResult, scheduledResult };
