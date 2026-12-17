@@ -1265,6 +1265,50 @@ test('relative week task reminders use the source date or wait for the coordinat
   assert.equal(readTask(2).last_reminder_for, chosen);
 });
 
+test('a time-only reply keeps the calculated delivery day without borrowing a separate meeting clock', async t => {
+  const now = new Date('2027-01-01T08:00:00Z');
+  const { db, cards, update, chat } = fixture(t, now);
+  const originalDate = Date.parse('2026-12-31T22:10:00Z') / 1000;
+  const actualDate = now.getTime() / 1000;
+  const forward = (message_id, text) => update({ message: { chat, from: { id: 11 }, message_id, text, date: actualDate,
+    forward_origin: { type: 'user', sender_user: { id: 42 }, date: originalDate } } });
+  const state = id => ({ ...db.prepare('SELECT status,due_at,due_draft,last_reminder_for FROM tasks WHERE id=?').get(id) });
+
+  await forward(1, 'أرسل التقرير بعد أسبوع، عندي اجتماع بكرا الساعة ١٧');
+  const draft = state(1);
+  assert.equal(draft.due_at, null);
+  const { day, hour } = JSON.parse(draft.due_draft);
+  assert.equal(day, '2027-01-08');
+  assert.equal(hour, null);
+  assert.match(cards.get(1000).text, /اليوم المختار \(لم يُحفظ\): 2027-01-08 بتوقيت القدس/u);
+
+  await forward(2, 'أرسل الملخص بعد أسبوع الساعة ١٦، الاجتماع بكرا الساعة ١٧');
+  const written = '2027-01-08T14:00:00.000Z';
+  assert.deepEqual(state(2), { status: 'waiting', due_at: written, due_draft: null, last_reminder_for: null });
+  assert.match(cards.get(1001).text, /^الموعد: 2027-01-08 16:00$/mu);
+
+  const reminders = [];
+  const send = iso => sendReminders(db, new Date(iso), async (text, replyTo) => reminders.push({ text, replyTo }));
+  await send('2027-01-02T15:00:00Z'); // The unrelated meeting.
+  assert.equal(reminders.length, 0);
+  await send('2027-01-08T15:00:00Z'); // Neither task should use this meeting clock on the delivery day.
+  assert.deepEqual(reminders.map(entry => entry.replyTo), [1001]);
+  assert.deepEqual(state(1), draft);
+
+  await update({ message: { chat, from: { id: 11 }, message_id: 3, date: actualDate + 1,
+    reply_to_message: { message_id: 1000 }, text: '١٨:٣٠' } });
+  const chosen = '2027-01-08T16:30:00.000Z';
+  assert.deepEqual(state(1), { status: 'waiting', due_at: chosen, due_draft: null, last_reminder_for: null });
+  assert.match(cards.get(1000).text, /^الموعد: 2027-01-08 18:30$/mu);
+  await send('2027-01-08T16:29:59Z');
+  assert.equal(reminders.length, 1);
+  await send(chosen);
+  await send('2027-01-08T16:31:00Z');
+  assert.deepEqual(reminders.map(entry => entry.replyTo), [1001, 1000]);
+  assert.equal(state(2).last_reminder_for, written);
+  assert.equal(state(1).last_reminder_for, chosen);
+});
+
 test('relative deadlines use the valid forwarding date when original archive dates are unusable', async t => {
   const { db, forward, press } = fixture(t);
   await forward(1, 'يرجى إرسال تقرير الحضور بكرا الساعة ١٧');
