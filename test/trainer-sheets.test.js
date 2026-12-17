@@ -3912,11 +3912,11 @@ test('/sync for one month skips evaluation history for trainers already linked t
   let rowsRead = 0;
   const traced = { prepare(sql) {
     const statement = db.prepare(sql);
-    if (!/SELECT id, original_text, CASE WHEN \? THEN [\s\S]+ AS sent_instant\s+FROM messages WHERE trainer_id=\? AND type='note'/u.test(sql)) return statement;
+    if (!/SELECT id, original_text, [\s\S]+ AS sent_instant\s+FROM messages WHERE trainer_id=\? AND type='note'/u.test(sql)) return statement;
     prepared++;
-    return { *iterate(includeImplicit, trainer) {
+    return { *iterate(trainer) {
       read.push(trainer);
-      for (const row of statement.iterate(includeImplicit, trainer)) {
+      for (const row of statement.iterate(trainer)) {
         rowsRead++;
         yield row;
       }
@@ -4903,6 +4903,33 @@ test('linking the missing KPI month recovers saved evaluations after a failed fi
   assert.match(restored, /آخر نجاح مؤكّد: 2027-01-01 00:12/u);
   assert.doesNotMatch(restored, /مدخلات تقييم بلا ملف شهر مرتبط|تعذّرت قراءة الملف/u);
   assert.deepEqual(archived(), originalRecords);
+});
+
+test('an explicit KPI month without a workbook reports archive dates that also need review', async t => {
+  const db = openDb();
+  t.after(() => db.close());
+  const trainers = [{ id: 'a', name: 'أحمد التجريبي' }, { id: 'b', name: 'سارة التجريبية' }];
+  loadTrainers(db, trainers);
+  const put = db.prepare(`INSERT INTO messages(id,message_key,original_text,original_at,received_at,trainer_id,type,review)
+    VALUES(?,?,?,?,?,?,'note','recorded')`);
+  const note = 'تقييم جودة الشرح للأسبوع ٤ شهر ٢٠٢٦-١٢: ٨٦٪';
+  put.run(1, 'fixture:1', note, '2026-02-30T10:00:00Z', '2026-02-30T10:00:00Z', 'a');
+  put.run(2, 'fixture:2', note, '2026-02-30T10:00:00Z', '2026-12-20T10:00:00Z', 'a');
+  put.run(3, 'fixture:3', note, null, '2026-02-30T10:00:00Z', 'b');
+  const before = db.prepare('SELECT * FROM messages ORDER BY id').all();
+  let message_id = 150;
+  const report = async (month, localId) => {
+    let output;
+    await sendSyncReport(db, trainers, { message_id: message_id++, chat: { id: 7 } }, { month, localId },
+      async text => { output = text; }, () => Date.parse('2027-01-02T09:00:00Z'));
+    return output;
+  };
+  const result = await report('2026-12', 'a');
+  assert.match(result, /أحمد التجريبي · 2026-12: 2 · تواريخ محفوظة تحتاج مراجعة: 1/u);
+  assert.match(result, /ربط الملف وحده لا يكفي/u);
+  assert.doesNotMatch(result, /سارة|٨٦٪|2026-02-30|جودة الشرح/u);
+  assert.doesNotMatch(await report('2026-11', 'a'), /تواريخ محفوظة تحتاج مراجعة/u);
+  assert.deepEqual(db.prepare('SELECT * FROM messages ORDER BY id').all(), before);
 });
 
 test('a private coordinator can preview, confirm and undo a hold for one invalid KPI timestamp', async t => {

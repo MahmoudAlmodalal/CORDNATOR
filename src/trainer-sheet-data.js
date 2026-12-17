@@ -435,10 +435,10 @@ function* unlinkedKpiGroups(db, trainers, targets, month) {
     // Without any mapping, keep explicit-month notices but do not infer
     // that the trainer's ordinary evaluations are intended for Sheets.
     const includeImplicit = Boolean(linked?.size);
-    notes ??= db.prepare(`SELECT id, original_text, CASE WHEN ? THEN ${messageInstant()} END AS sent_instant
+    notes ??= db.prepare(`SELECT id, original_text, ${messageInstant()} AS sent_instant
       FROM messages WHERE trainer_id=? AND type='note' AND review='recorded'`);
     const missing = new Map();
-    for (const { id, original_text: text, sent_instant: sent } of notes.iterate(Number(includeImplicit), trainer.id)) {
+    for (const { id, original_text: text, sent_instant: sent } of notes.iterate(trainer.id)) {
       const evaluation = readKpi(text, true, null, includeImplicit)?.entry;
       if (!evaluation) continue;
       const destination = evaluation.month ?? (sent == null ? null : period(sent, 0).month);
@@ -450,9 +450,12 @@ function* unlinkedKpiGroups(db, trainers, targets, month) {
         const binding = holds.get(id);
         if (binding && kpiHoldContext(db, id)?.binding === binding) continue;
       }
-      missing.set(destination, (missing.get(destination) ?? 0) + 1);
+      const counts = missing.get(destination) ?? { count: 0, badDates: 0 };
+      counts.count++;
+      if (sent == null) counts.badDates++;
+      missing.set(destination, counts);
     }
-    for (const [month, count] of missing) yield { trainer, month, count };
+    for (const [month, counts] of missing) yield { trainer, month, ...counts };
   }
 }
 

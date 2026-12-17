@@ -351,8 +351,10 @@ function missingMonthsText(groups, currentMonth, heading, action, scopedTrainer 
   // The enclosing report already names the selected trainer. Avoid
   // repeating a long name across several months of the same trainer.
   const showTrainer = !scopedTrainer || top.length === 1;
-  const lines = top.map(({ trainer, month, count }) =>
-    `• ${showTrainer ? trainerName(trainer.name) + ' · ' : ''}${month}: ${count}${rowAction ? ' · ' + rowAction(month, trainer.id) : ''}`);
+  const lines = top.map(({ trainer, month, count, badDates }) =>
+    `• ${showTrainer ? trainerName(trainer.name) + ' · ' : ''}${month}: ${count}${rowAction ? ' · ' + rowAction(month, trainer.id) : ''}`
+    + (badDates ? ` · تواريخ محفوظة تحتاج مراجعة: ${badDates}` : ''));
+  if (top.some(group => group.badDates)) lines.push('ربط الملف وحده لا يكفي لهذه التقييمات؛ راجع التاريخ في أرشيف المدرّب.');
   if (omitted) lines.push(`و${omitted} فترات أخرى؛ ضيّق العرض بذكر الشهر أو المدرّب.`);
   return [heading, ...lines, action].join('\n');
 }
@@ -536,7 +538,7 @@ function buildReport(db, trainers, { month, alias, localId }, asOf, { runtime = 
     missingMonthsText(unlinkedPlanGroups(db, targets, month), currentMonth, 'تكليفات محفوظة بلا ملف خطة للشهر',
       'التكليفات محفوظة محليًا. اربط ملف الشهر لتظهر في الخطة عند المزامنة التالية.', Boolean(trainer), month && trainer ? planMissingCommand : null),
     missingMonthsText(unlinkedKpiGroups(db, trainer ? [trainer] : directory.values(), targets, month), currentMonth,
-      'مدخلات تقييم بلا ملف شهر مرتبط', 'اربط ملف الشهر في دليل المدرّبين لتشمله المزامنة التالية.', Boolean(trainer)),
+      'مدخلات تقييم بلا ملف شهر مرتبط', 'اربط ملف الشهر في دليل المدرّبين قبل المزامنة.', Boolean(trainer)),
     activeKpiHoldsText(db, trainer ? [trainer] : directory.values(), targets, month, trainer?.id),
   ].filter(Boolean).join('\n\n');
   if (!targets.length && !trainer) return `${notices}\n\nلا توجد ملفات Google Sheets مرتبطة.`;
