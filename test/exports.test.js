@@ -251,6 +251,50 @@ test('retry replaces both OneDrive workbooks with the latest confirmed links', a
   assert.ok(published.every(row => !row.includes('ردّ خارج المراجعة')));
 });
 
+test('a repaired task reference refreshes the confirmed archive before retrying tracking', async t => {
+  const db = openDb();
+  t.after(() => db.close());
+  const now = Date.parse('2026-12-17T20:00:00Z');
+  const due = '2026-12-18T14:00:00.000Z';
+  loadTrainers(db, [{ id: 'a', name: 'أحمد' }, { id: 'b', name: 'سارة' }]);
+  db.exec(`INSERT INTO tasks(id,trainer_id,title,due_at) VALUES
+    (42,'a','تقرير الحضور','${due}'), (9,'b','تقرير الغياب',NULL);
+    INSERT INTO messages (id,message_key,trainer_id,original_text,type,review,task_id,received_at,original_at,card_id) VALUES
+    (42,'7:7001','a','أرسل تقرير الحضور','request','recorded',9,'2026-12-17T09:00:00Z','2026-12-17T08:00:00Z',142),
+    (9,'7:7002','b','أرسل تقرير الغياب','request','recorded',9,'2026-12-17T10:00:00Z',NULL,109);`);
+  markDirty(db);
+  const attempts = [];
+  const published = new Map();
+  let trackingUnavailable = true;
+  const upload = async (name, data) => {
+    attempts.push(name);
+    if (name === tracking && trackingUnavailable) throw Error('synthetic tracking rejection');
+    published.set(name, data);
+  };
+  const runExport = () => exportPending(db, upload, () => now);
+  await assert.rejects(runExport(), /synthetic tracking rejection/u);
+  assert.deepEqual(attempts, [archive, tracking]);
+  assert.equal(exportStatus(db, now).archiveUploaded, true);
+  const before = await rows(published.get(archive));
+  const incomplete = before.find(row => row[0] === '7:7001');
+  assert.deepEqual([...incomplete], ['7:7001', 'أرسل تقرير الحضور', '2026-12-17 11:00:00',
+    '2026-12-17 10:00:00', 'أحمد', 'تكليف', 'رابط التكليف يحتاج مراجعة', undefined, 42]);
+
+  // Repair the stored reference without changing the deadline or queue generation.
+  db.exec('UPDATE messages SET task_id=42 WHERE id=42');
+  assert.equal(exportStatus(db, now).archiveNeedsRefresh, true);
+  trackingUnavailable = false;
+  await runExport();
+  await runExport();
+  assert.deepEqual(attempts, [archive, tracking, archive, tracking]);
+  const refreshed = await rows(published.get(archive));
+  assert.deepEqual(refreshed, [before[0], [...incomplete.slice(0, 6), 'مسجّل', 42, 42], before[2]]);
+  const tracked = await rows(published.get(tracking));
+  assert.ok(tracked.some(row => row.includes('تقرير الحضور') && row.includes('2026-12-18 16:00:00')));
+  assert.equal(db.prepare('SELECT due_at FROM tasks WHERE id=42').get().due_at, due);
+  assert.equal(exportStatus(db, now).pending, false);
+});
+
 test('the same export resumes after restart without uploading the successful archive again', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'trainer-export-retry-'));
   const filename = join(dir, 'tracker.sqlite');
