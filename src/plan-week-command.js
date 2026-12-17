@@ -32,7 +32,9 @@ function resolvePlanWeekCommand(db, trainers, { taskId, choice, token }) {
   if (!token) {
     const name = context.trainerName.replace(/\s+/gu, ' ').trim().slice(0, 100).replace(/[\uD800-\uDBFF]$/u, '');
     const action = selected == null ? 'إلغاء اختيار الأسبوع وإعادة تعليق الملف' : `اختيار الأسبوع ${selected}`;
-    return `راجع: ${action} لخطة التكليف #${taskId} · ${name} · ${context.month}.\nللتأكيد أرسل: /planweek ${taskId} ${choice} ${code}\nلا يتغيّر موعد التسليم أو التذكير.`;
+    const pendingDeadline = context.hasDueDraft
+      ? '\nتعديل الموعد لم يُحفظ بعد؛ هذا الاختيار يخصّ شهر الخطة المحفوظ حاليًا.' : '';
+    return `راجع: ${action} لخطة التكليف #${taskId} · ${name} · ${context.month}.${pendingDeadline}\nللتأكيد أرسل: /planweek ${taskId} ${choice} ${code}\nلا يتغيّر موعد التسليم أو التذكير.`;
   }
   if (token !== code) return 'لم يُحفظ الاختيار؛ انتهت صلاحية التأكيد أو تغيّر التكليف. أرسل أمر الاختيار من جديد للمراجعة.';
   // Retain a new revision even when clearing; a previously issued

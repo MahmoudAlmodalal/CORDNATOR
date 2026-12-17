@@ -559,7 +559,7 @@ function planPlacementPreview(db, targets, taskId) {
 function planWeekConflictContext(db, targets, taskId) {
   if (!Number.isSafeInteger(taskId) || taskId <= 0) return null;
   const task = db.prepare(`SELECT t.id, t.trainer_id, t.due_at, m.message_key AS request_key, m.original_text,
-    m.revision, m.draft, ${sqlDeadline('t.due_at')} AS due_instant, ${messageInstant('m')} AS requested_at
+    m.revision, m.draft, t.due_draft IS NOT NULL AS has_due_draft, ${sqlDeadline('t.due_at')} AS due_instant, ${messageInstant('m')} AS requested_at
     FROM tasks t ${planRequestJoin} WHERE t.id=?`).get(taskId);
   if (!task || task.draft != null) return null;
   const parsedWeek = planWeek(task.original_text);
@@ -568,7 +568,7 @@ function planWeekConflictContext(db, targets, taskId) {
   if (date == null) return null;
   const { month } = period(date, 0);
   const target = targets.find(item => item.trainer.id === task.trainer_id && item.month === month);
-  return target ? { month, target, trainerName: target.trainer.name, revision: task.revision, binding: planWeekBinding(task, target) } : null;
+  return target ? { month, target, trainerName: target.trainer.name, revision: task.revision, hasDueDraft: Boolean(task.has_due_draft), binding: planWeekBinding(task, target) } : null;
 }
 
 const planDue = sqlDeadline('t.due_at'), planRequested = messageInstant('m');

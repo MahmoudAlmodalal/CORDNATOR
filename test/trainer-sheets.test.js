@@ -3827,6 +3827,71 @@ test('full plan sections get new rows without overwriting manual entries or drop
   assert.deepEqual(plan.filter(entry => entry.values[1]?.userEnteredValue?.stringValue?.startsWith('مدخل يدوي')), manualRows);
 });
 
+test('a plan-week confirmation from a deadline draft cannot follow the task to the next month', async t => {
+  const db = openDb();
+  t.after(() => db.close());
+  const { parsePlanWeekCommand } = require('../src/plan-week-input');
+  const { sendPlanWeekReply } = require('../src/plan-week-command');
+  const trainer = { id: 'a', name: 'مدرّب تجريبي', telegram_id: 42,
+    google_sheets: { '2025-12': 'fixture-december-file', '2026-01': 'fixture-january-file' } };
+  loadTrainers(db, [trainer]);
+  const now = new Date('2025-12-28T10:00:00Z');
+  const chat = { id: 7, type: 'private' }, from = { id: 7 };
+  let card;
+  const api = { async card(_id, value) { card = value; return 300; }, async answer() {} };
+  const config = { coordinatorId: 7, chatId: 7 };
+  const update = event => handleUpdate(db, event, config, api, now);
+  const date = now.getTime() / 1000;
+  await update({ message: { chat, from, date, message_id: 1,
+    text: 'يرجى إرسال تقرير الحضور من الأسبوع ٢ إلى الأسبوع ٣ بتاريخ 2025-12-30 الساعة ١٧:٠٠',
+    forward_origin: { type: 'user', date, sender_user: { id: 42 } } } });
+  const press = async text => {
+    const button = card.reply_markup.inline_keyboard.flat().find(option => option.text === text);
+    assert.ok(button, text);
+    await update({ callback_query: { id: 'fixture', data: button.callback_data, from, message: { chat, message_id: 300 } } });
+  };
+  const task = () => db.prepare('SELECT due_at,due_draft,last_reminder_for FROM tasks WHERE id=1').get();
+  const decision = () => db.prepare("SELECT value FROM settings WHERE key='sheets_plan_week:v1:1'").get()?.value;
+  let id = 180;
+  const command = async text => {
+    const message = { message_id: id++, text, chat, from };
+    let response;
+    await sendPlanWeekReply(db, [trainer], message, parsePlanWeekCommand(message), async value => { response = value; });
+    assert.doesNotMatch(response, /fixture-december-file|fixture-january-file|تقرير الحضور/u);
+    return response;
+  };
+  const confirm = text => /للتأكيد أرسل: (\/planweek [^\n]+)/u.exec(text)?.[1];
+  await press('تعديل الموعد');
+  await press('2026-01-01');
+  const draft = task();
+  assert.equal(draft.due_at, '2025-12-30T15:00:00.000Z');
+  assert.equal(JSON.parse(draft.due_draft).day, '2026-01-01');
+  const preview = await command('/planweek 1 3');
+  assert.match(preview, /اختيار الأسبوع 3[^\n]+2025-12/u);
+  assert.match(preview, /تعديل الموعد لم يُحفظ بعد؛ هذا الاختيار يخصّ شهر الخطة المحفوظ حاليًا/u);
+  assert.doesNotMatch(preview, /2026-01/u);
+  assert.match(await command(confirm(preview)), /حُفظ الأسبوع 3[^\n]+2025-12/u);
+  const december = decision();
+  assert.equal(JSON.parse(december).week, 3);
+  assert.deepEqual(task(), draft);
+
+  const oldConfirmation = confirm(await command('/planweek 1 4'));
+  assert.ok(oldConfirmation);
+  await update({ message: { chat, from, message_id: 2, date, text: '٠٠:١٥', reply_to_message: { message_id: 300 } } });
+  const saved = task();
+  assert.deepEqual({ ...saved }, { due_at: '2025-12-31T22:15:00.000Z', due_draft: null, last_reminder_for: null });
+  assert.match(await command(oldConfirmation), /لم يُحفظ الاختيار/u);
+  assert.equal(decision(), december);
+  const januaryPreview = await command('/planweek 1 1');
+  assert.match(januaryPreview, /اختيار الأسبوع 1[^\n]+2026-01/u);
+  assert.doesNotMatch(januaryPreview, /تعديل الموعد لم يُحفظ بعد/u);
+  assert.match(await command(confirm(januaryPreview)), /حُفظ الأسبوع 1[^\n]+2026-01/u);
+  const january = JSON.parse(decision());
+  assert.equal(january.week, 1);
+  assert.notEqual(january.binding, JSON.parse(december).binding);
+  assert.deepEqual(task(), saved);
+});
+
 test('a scheduled tick backfills a cross-year assignment after its destination sheet is added', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'trainer-sheets-rollover-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
