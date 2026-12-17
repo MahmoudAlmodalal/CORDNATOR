@@ -184,6 +184,25 @@ test('a before-event cutoff does not schedule delivery at the event start', () =
   assert.equal(parseDue('قبل اجتماع بكرا الساعة ١٧، موعد التسليم بكرا الساعة ١٦', anchor).dueAt, '2027-01-02T14:00:00.000Z');
 });
 
+test('a duration after a meeting or work start never borrows its date and clock', () => {
+  const anchor = '2027-01-01T08:00:00Z';
+  for (const text of [
+    'أرسل التقرير بعد ساعتين من موعد الاجتماع بكرا الساعة ١٧',
+    'أرسل التقرير بعد ساعة من اللقاء بكرا الساعة ١٧',
+    'أرسل التقرير عقب موعد الاجتماع بكرا الساعة ١٧',
+    'أرسل التقرير بعد ٣ ساعات من موعد بدء العمل بكرا الساعة ١٧',
+    'أرسل التقرير بعد اجتماع بكرا الساعة ١٧',
+  ]) {
+    const result = parseDue(text, anchor);
+    assert.equal(result.dueAt, null, text);
+    assert.deepEqual([result.draft?.day, result.draft?.hour], [null, null], text);
+    assert.equal(enterDueDate(result.draft, '٢٠٢٧-٠١-٠٢ ١٩:٠٠').dueAt, '2027-01-02T17:00:00.000Z');
+  }
+  assert.equal(parseDue('عقب موعد الاجتماع بكرا الساعة ١٧، موعد التسليم بكرا الساعة ١٩', anchor).dueAt,
+    '2027-01-02T17:00:00.000Z');
+  assert.equal(parseDue('أرسل تقرير موعد الاجتماع بكرا الساعة ١٧', anchor).dueAt, '2027-01-02T15:00:00.000Z');
+});
+
 test('a date and time inside an external reference are not borrowed as the deadline', () => {
   const anchor = '2026-12-14T10:00:00Z';
   for (const text of [

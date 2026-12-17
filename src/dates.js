@@ -408,9 +408,9 @@ const deliveryLabel = /^[وف]?(?:موعد\s+)?(?:ال)?تسليم(?![\p{L}\p{M}
 // Recognize an independently phrased delivery instruction, not every mention of an offset.
 const deliveryInstruction = /^(?:(?:يرجى|الرجاء|برجاء|نرجو|من فضلك|لو سمحت)\s+)?(?:ارسل|ارسال|ابعت(?:لي|لنا)?|ابعث(?:لي|لنا)?|ارفع|رفع|سلم|تسليم)\s+/u;
 const otherEventMention = dayPhrase(String.raw`(?:${meetingWords}|${workStartWords})`);
-const relativeMeeting = dayPhrase(String.raw`(?:بعد|عقب)\s+${meetingWords}`);
-const workStartHourOffset = String.raw`(?:ساع[ةه]|ساعت(?:ين|ان)|0*[1-9]\d*\s+ساع(?:[ةه]|ات))\s+من\s+`;
-const relativeWorkStart = dayPhrase(String.raw`(?:بعد|عقب)\s+(?:${workStartHourOffset})?${workStartWords}`);
+const eventHourOffset = String.raw`(?:ساع[ةه]|ساعت(?:ين|ان)|0*[1-9]\d*\s+ساع(?:[ةه]|ات))\s+من\s+`;
+const relativeMeeting = dayPhrase(String.raw`(?:بعد|عقب)\s+(?:${eventHourOffset})?(?:موعد\s+)?${meetingWords}`);
+const relativeWorkStart = dayPhrase(String.raw`(?:بعد|عقب)\s+(?:${eventHourOffset})?(?:موعد\s+)?${workStartWords}`);
 const beforeEvent = dayPhrase(String.raw`قبل\s+(?:(?:يوم(?:ين)?|اسبوع(?:ين)?|ساع[ةه]|ساعتين|\d+\s+(?:ايام|يوما?|ساعات|ساع[ةه]))\s+من\s+)?(?:موعد\s+)?(?:${meetingWords}|${workStartWords})`);
 const clauseBreak = /[،,؛;\r\n]+/u;
 
