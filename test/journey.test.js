@@ -775,6 +775,36 @@ test('deadline removal intake cards explain the original-card action without gue
   ]);
 });
 
+test('an intake card for a delivery prohibition explains that no task or reminder changed', async t => {
+  const { db, cards, forward, update, chat, api } = fixture(t, new Date('2026-12-14T10:00:00Z'));
+  api.send = async () => {};
+  const readTasks = () => db.prepare('SELECT * FROM tasks ORDER BY id').all();
+  const hint = /تطلب عدم الإرسال[^\n]+لم يُنشأ تكليف جديد[^\n]+لم تتغيّر التكليفات أو التذكيرات القائمة/u;
+  const prohibition = 'صباح الخير، يرجى ألّا ترسل التقرير بكرا';
+  await forward(1, 'أرسل التقرير بكرا الساعة ١٧', 42);
+  const before = readTasks();
+  assert.equal(before.length, 1);
+  await forward(2, prohibition, 42);
+  await forward(3, prohibition, 77);
+  for (const id of [1001, 1002]) {
+    assert.match(cards.get(id).text, hint);
+    assert.doesNotMatch(cards.get(id).text, /التكليف #1|بطاقة التكليف الأصلي/u);
+  }
+  assert.match(cards.get(1002).text, /المدرب: غير محدد/u);
+  await forward(4, 'ما رفعتش التقرير', 42);
+  for (const id of [1000, 1003]) assert.doesNotMatch(cards.get(id).text, hint);
+  assert.match(cards.get(1003).text, /رد|متابعة/u);
+
+  await update({ message: { chat, from: { id: 11 }, message_id: 5, text: '/intake ٢' } });
+  assert.match(cards.get(1001).text, hint);
+  assert.deepEqual(readTasks(), before);
+  const readMessage = db.prepare('SELECT original_text,trainer_id,type,review,task_id FROM messages WHERE id=?');
+  for (const [id, trainer] of [[2, 'a'], [3, null]]) {
+    assert.deepEqual({ ...readMessage.get(id) },
+      { original_text: prohibition, trainer_id: trainer, type: 'unknown', review: 'pending', task_id: null });
+  }
+});
+
 test('an upload request is completed only by a confirmed positive upload reply', async t => {
   const { db, forward, press } = fixture(t);
   const task = () => db.prepare('SELECT title,status FROM tasks WHERE id=1').get();

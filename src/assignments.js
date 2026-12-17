@@ -22,6 +22,12 @@ const taskDeadlineChange = new RegExp(String.raw`^(?:(?:تغيير|تعديل|ت
 
 const isDeadlineRemovalRequest = text => taskDeadlineRemoval.test(messageBodyForIntent(text).replace(politeRequest, ''));
 
+function politeDeliveryProhibition(copy, phrased = copy.replace(politeRequest, '')) {
+  return phrased !== copy && (negativeCourtesyAction.test(phrased) || negativeNominalAction.test(phrased));
+}
+
+const isDeliveryProhibition = text => politeDeliveryProhibition(messageBodyForIntent(text));
+
 function conditionalRequest(text) {
   const lead = conditionalCourtesy.exec(text);
   if (!lead) return null;
@@ -40,7 +46,7 @@ function classify(text) {
   // A polite opener alone does not make a prohibition a new task.
   // Keep it for triage; do not infer cancellation of any existing assignment.
   if (taskCancellation.test(phrased) || taskDeadlineChange.test(phrased) || taskDeadlineRemoval.test(phrased) ||
-      (phrased !== copy && (negativeCourtesyAction.test(phrased) || negativeNominalAction.test(phrased)))) return 'unknown';
+      politeDeliveryProhibition(copy, phrased)) return 'unknown';
   if (courtesyAction.test(phrased) || conditionalRequest(phrased) != null) return 'request';
   if (startsWithQuestion(copy) || startsWithConditionalCompletion(copy) || startsWithUncertainCompletion(copy)
       || startsWithPlannedDelivery(copy) || startsWithInProgressDelivery(copy) || startsWithNegatedDelivery(phrased)
@@ -69,4 +75,4 @@ function noteReview(text, trainerId, alreadyRecorded = false) {
   return trainerId && (alreadyRecorded || (!hasMultipleKpiScores(text) && !hasNumberedKpiHeading(text))) ? 'recorded' : 'pending';
 }
 
-module.exports = { classify, ensureTask, noteReview, isDeadlineRemovalRequest };
+module.exports = { classify, ensureTask, noteReview, isDeadlineRemovalRequest, isDeliveryProhibition };
