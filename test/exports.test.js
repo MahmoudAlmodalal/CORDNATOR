@@ -10,7 +10,7 @@ const { prepareReply, confirmReply } = require('../src/replies');
 const { stageCorrection, commitCorrection } = require('../src/corrections');
 const { exportPending, exportStatus, trackingWorkbook } = require('../src/exports');
 const { archiveSnapshot } = require('../src/archive-export');
-const { MissingUploadConfirmationError } = require('../src/provider-errors');
+const { MissingUploadConfirmationError, ProviderRequestError } = require('../src/provider-errors');
 const { run } = require('../src/runtime');
 
 const archive = 'أرشيف الرسائل.xlsx';
@@ -276,6 +276,79 @@ test('the same export resumes after restart without uploading the successful arc
   markDirty(db);
   await exportPending(db, upload);
   assert.deepEqual(attempts, [archive, tracking, tracking, archive, tracking]);
+});
+
+test('after reopening SQLite an unreadable attempt result does not restart a confirmed archive upload', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'trainer-export-attempt-recovery-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const filename = join(dir, 'tracker.sqlite');
+  const trainers = [{ id: 'a', name: 'مدرب تجريبي' }];
+  const withDb = action => {
+    const db = openDb(filename);
+    try { return action(db); } finally { db.close(); }
+  };
+  withDb(db => {
+    loadTrainers(db, trainers);
+    db.exec(`INSERT INTO messages(id,message_key,trainer_id,type,review,task_id,original_text,received_at)
+      VALUES(1,'fixture:1','a','request','recorded',1,'أرسل التقرير التجريبي','2026-12-14T08:00:00Z');
+      INSERT INTO tasks(id,trainer_id,title,due_at) VALUES(1,'a','التقرير التجريبي','2026-12-16T15:00:00Z');`);
+    markDirty(db);
+  });
+  const initial = Date.parse('2026-12-14T09:00:00Z');
+  let wall = initial, limited = true;
+  const attempts = [], reports = [];
+  const params = { filename, trainers, clock: () => wall, config: { chatId: 7, coordinatorId: 7 },
+    api: {
+      async upload(name, bytes) {
+        attempts.push({ name, bytes });
+        if (name === tracking && limited) throw new ProviderRequestError('synthetic OneDrive throttle', 429, 120);
+      },
+      async send(text) { reports.push(text); },
+    },
+  };
+  const report = message_id => run({ ...params, update: { message: {
+    message_id, text: '/sync', chat: { id: 7, type: 'private' }, from: { id: 7 },
+  } } });
+  const readState = () => withDb(db => {
+    const read = key => db.prepare('SELECT value FROM settings WHERE key=?').get(key)?.value;
+    return {
+      pending: read('export_pending'), receipt: read('export_archive_snapshot'), throttle: read('export_throttle'),
+      issue: read('export_last_issue'), success: read('export_last_success'),
+    };
+  });
+  await assert.rejects(run(params), /synthetic OneDrive throttle: HTTP 429/u);
+  assert.deepEqual(attempts.map(item => item.name), [archive, tracking]);
+  const previous = readState();
+  assert.ok(previous.receipt);
+  assert.equal(JSON.parse(previous.throttle).until, initial + 120_000);
+  assert.equal(previous.success, undefined);
+  assert.equal(JSON.parse(previous.issue).file, 'tracking');
+
+  const damaged = '{fixture private attempt';
+  withDb(db => db.prepare("UPDATE settings SET value=? WHERE key='export_last_issue'").run(damaged));
+  const paused = { ...previous, issue: damaged };
+  await report(31);
+  assert.match(reports.at(-1), /رُفع الأرشيف؛ ملف المتابعة بانتظار الرفع/u);
+  assert.match(reports.at(-1), /تعذّر قراءة نتيجة محاولة الرفع المحفوظة/u);
+  assert.match(reports.at(-1), /الرفع مؤجّل حتى نحو 2026-12-14 11:02/u);
+  assert.doesNotMatch(reports.at(-1), /fixture private attempt|أُوقف الرفع التلقائي|التقرير التجريبي/u);
+  limited = false;
+  wall = initial + 119_999;
+  await run(params);
+  assert.equal(attempts.length, 2);
+  assert.deepEqual(readState(), paused);
+
+  wall++;
+  await run(params);
+  await run(params);
+  assert.deepEqual(attempts.map(item => item.name), [archive, tracking, tracking]);
+  assert.deepEqual(await rows(attempts[2].bytes), await rows(attempts[1].bytes));
+  assert.deepEqual(readState(), {
+    pending: undefined, receipt: undefined, throttle: undefined, issue: undefined, success: new Date(wall).toISOString(),
+  });
+  await report(32);
+  assert.match(reports.at(-1), /آخر رفع مؤكّد للملفّين: 2026-12-14 11:02/u);
+  assert.doesNotMatch(reports.at(-1), /تعذّر قراءة نتيجة محاولة الرفع|بانتظار الرفع/u);
 });
 
 for (const outdatedHash of [null, 'a'.repeat(64)]) {
