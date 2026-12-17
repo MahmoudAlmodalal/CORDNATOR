@@ -152,7 +152,8 @@ const eveningWords = 'مساء|عصرا?|ظهرا?|ليلا?';
 const periodWords = `${morningWords}|${eveningWords}`;
 const deadlineBoundary = String.raw`قبل\s+(?:الظهر|وقت\s+الظهر|ما\s+ينتهي\s+الدوام)|(?:قبل\s+)?ب?(?:نهاي[ةه]|انتهاء|اخر)\s+(?:الدوام|دوام)`;
 const boundaryWithoutClock = dayPhrase(deadlineBoundary);
-const calendarOffset = dayPhrase(String.raw`بعد\s+(?:يومين|(\d+)\s+(?:ايام|يوما?))`);
+const calendarOffset = dayPhrase(String.raw`بعد\s+(?:يومين|(\d+)\s+(?:ايام|يوما?)|(اسبوع(?:ين)?))`);
+const withinCalendarWeeks = dayPhrase(String.raw`خلال\s+اسبوع(?:ين)?`);
 const calendarOffsetTail = new RegExp(String.raw`^(?:\s+من\s+(?:الان|اليوم)(?![\p{L}\p{M}\p{N}_]))?[\s،,.;؛!?؟]*(?:$|(?:عند\s+)?الساع[ةه](?![\p{L}\p{M}\p{N}_])|\d{1,2}:|(?:${periodWords}|${deadlineBoundary})(?![\p{L}\p{M}\p{N}_]))`, 'u');
 
 const writtenHours = new Map([
@@ -194,6 +195,7 @@ function clockPeriod(text, match, hour) {
 }
 
 function needsOffsetAnchor(text) {
+  if (withinCalendarWeeks.test(text)) return true;
   const offset = calendarOffset.exec(text);
   if (!offset) return false;
   const tail = text.slice(offset.index + offset[0].length);
@@ -230,17 +232,21 @@ function ordinaryCalendarCandidates(text, anchor) {
       return [year, gregorianMonths.get(month.replace(/\s+/gu, ' ')), day];
     }),
   ];
+  const offset = calendarOffset.exec(text);
+  // A relative week and a written date in the same clause may disagree.
+  // Do not let the written date silently override the relative instruction.
+  if (explicit.length && offset?.[2]) return [null];
   if (explicit.length) return explicit.map(candidate => {
     if (!candidate) return null;
     const [year, month, day] = candidate;
     const value = year + '-' + month.padStart(2, '0') + '-' + day.padStart(2, '0');
     return validCalendarDay(value) ? value : null;
   });
-  const offset = calendarOffset.exec(text);
   if (offset) {
     // Apply only calendar days from the message. Don't guess another event's
     // date or interpret working days as calendar days.
-    const days = Number(offset[1] ?? 2);
+    const weeks = offset[2];
+    const days = weeks ? (weeks === 'اسبوعين' ? 14 : 7) : Number(offset[1] ?? 2);
     if (!Number.isSafeInteger(days) || days < 1 || days > 366
         || !calendarOffsetTail.test(text.slice(offset.index + offset[0].length))) return [null];
     const day = shiftDay(anchor, days);

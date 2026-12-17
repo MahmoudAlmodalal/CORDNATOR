@@ -83,6 +83,30 @@ test('explicit calendar-day offsets are counted from the message’s Jerusalem d
   }
 });
 
+test('relative calendar weeks use the source Jerusalem date without borrowing the date of a meeting', () => {
+  const anchor = '2026-12-31T22:10:00Z'; // January 1 in Jerusalem.
+  assert.equal(parseDue('أرسل التقرير بعد أسبوع الساعة ١٧', anchor).dueAt, '2027-01-08T15:00:00.000Z');
+  assert.equal(parseDue('أرسل التقرير فبعد أسبوعين من الآن ١٧:٣٠', anchor).dueAt, '2027-01-15T15:30:00.000Z');
+  for (const text of [
+    'أرسل التقرير بعد أسبوع من الاجتماع بكرا الساعة ١٧',
+    'أرسل التقرير بعد أسبوعين من بدء العمل ٢٠٢٧-٠١-٠٢ الساعة ١٧',
+    'أرسل التقرير بعد أسبوع عمل الساعة ١٧',
+    'أرسل التقرير خلال أسبوع من الاجتماع بكرا الساعة ١٧',
+    'أرسل التقرير خلال أسبوع الساعة ١٧',
+  ]) {
+    const result = parseDue(text, anchor);
+    assert.equal(result.dueAt, null, text);
+    assert.deepEqual([result.draft?.day, result.draft?.hour], [null, null], text);
+    assert.equal(enterDueDate(result.draft, '٢٠٢٧-٠١-١٠ ١٨:٠٠').dueAt, '2027-01-10T16:00:00.000Z');
+  }
+  const competing = parseDue('أرسل التقرير بعد أسبوع أو بكرا الساعة ١٧', anchor);
+  assert.equal(competing.dueAt, null);
+  assert.deepEqual(competing.draft.calendarChoices, ['2027-01-02', '2027-01-08']);
+  const contradictory = parseDue('أرسل التقرير بعد أسبوع بتاريخ ٢٠٢٧-٠١-٠٧ الساعة ١٧', anchor);
+  assert.equal(contradictory.dueAt, null);
+  assert.equal(contradictory.draft?.day, null);
+});
+
 test('a date and time inside an external reference are not borrowed as the deadline', () => {
   const anchor = '2026-12-14T10:00:00Z';
   for (const text of [
