@@ -87,6 +87,42 @@ test('the archive has the exact local message number to open a pending card with
   assert.notEqual(archiveSnapshot(db).hash, exported.hash, 'the numeric reference belongs to the archive fingerprint');
 });
 
+test('archive warns instead of exporting missing or mismatched saved task links', async t => {
+  const db = openDb();
+  t.after(() => db.close());
+  loadTrainers(db, [{ id: 'a', name: 'أحمد' }, { id: 'b', name: 'سامي' }]);
+  db.exec(`INSERT INTO tasks(id,trainer_id,title) VALUES (10,'a','تقرير تجريبي'),(20,'b','عرض تجريبي');
+    INSERT INTO messages(id,message_key,original_text,received_at,type,review,trainer_id,task_id) VALUES
+      (10,'7:10','طلب التقرير','2027-01-01T10:00:00Z','request','recorded','a',10),
+      (11,'7:11','رد مطابق','2027-01-01T10:00:00Z','reply','confirmed','a',10),
+      (12,'7:12','رد مرتبط بمدرّب آخر','2027-01-01T10:00:00Z','reply','confirmed','a',20),
+      (13,'7:13','رد مرتبط بتكليف مفقود','2027-01-01T10:00:00Z','reply','confirmed','a',99),
+      (14,'7:14','رد مؤكد بلا رابط','2027-01-01T10:00:00Z','reply','confirmed','a',NULL),
+      (15,'7:15','طلب مرتبط برقم آخر','2027-01-01T10:00:00Z','request','recorded','a',10),
+      (16,'7:16','رد بانتظار التأكيد','2027-01-01T10:00:00Z','reply','pending','a',NULL);`);
+  const rows = () => db.prepare('SELECT * FROM messages ORDER BY id').all();
+  const original = rows();
+  const snapshot = archiveSnapshot(db);
+  const book = new ExcelJS.Workbook();
+  await book.xlsx.load(await snapshot.workbook());
+  const sheet = book.getWorksheet('أرشيف الرسائل');
+  assert.equal(sheet.getCell('H2').value, 10);
+  assert.equal(sheet.getCell('H3').value, 10);
+  assert.equal(sheet.getCell('G3').value, 'مؤكد');
+  for (const [row, id] of [[4, 12], [5, 13], [6, 14], [7, 15]]) {
+    assert.equal(sheet.getCell(row, 7).value, 'رابط التكليف يحتاج مراجعة');
+    assert.equal(sheet.getCell(row, 8).value, null);
+    assert.equal(sheet.getCell(row, 9).value, id);
+    assert.equal(sheet.getCell(row, 2).value, original.find(m => m.id === id).original_text);
+  }
+  assert.equal(sheet.getCell('G8').value, 'بانتظار التأكيد');
+  assert.equal(sheet.getCell('H8').value, null);
+  assert.deepEqual(rows(), original, 'the workbook does not repair or rewrite records');
+  assert.equal(archiveFingerprint(db), snapshot.hash);
+  db.prepare('UPDATE messages SET task_id=10 WHERE id=12').run();
+  assert.notEqual(archiveFingerprint(db), snapshot.hash, 'repairing a link changes the exported cells');
+});
+
 test('a malformed historical date does not block the remaining archive export', async t => {
   const db = openDb();
   t.after(() => db.close());

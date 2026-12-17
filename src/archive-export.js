@@ -1,6 +1,7 @@
 'use strict';
 const { createHash } = require('node:crypto');
 const { types } = require('./labels');
+const { confirmedLink } = require('./replies');
 const { sqlInstant, instantMillis } = require('./sql-timestamps');
 
 const jerusalem = new Intl.DateTimeFormat('sv-SE', {
@@ -42,6 +43,9 @@ const archiveColumns = [
 ];
 
 function reviewLabel(message) {
+  const expectsTask = (message.type === 'reply' && message.review === 'confirmed')
+    || (message.type === 'request' && message.review === 'recorded');
+  if ((expectsTask || message.task_id != null) && message.linked_task_id == null) return 'رابط التكليف يحتاج مراجعة';
   if (message.review === 'confirmed') return 'مؤكد';
   if (message.review === 'recorded') return 'مسجّل';
   if (message.review === 'excluded') return 'خارج المراجعة · دون ربط';
@@ -52,10 +56,14 @@ function reviewLabel(message) {
 
 function* archiveRows(db) {
   const select = db.prepare(`SELECT m.id, m.message_key, m.original_text, m.trainer_id, m.type, m.review, m.task_id,
-    t.name AS trainer_name,
+    t.name AS trainer_name, linked.id AS linked_task_id,
     ${sqlInstant('m.received_at', { validateDay: true })} AS received_instant,
     ${sqlInstant('m.original_at', { validateDay: true })} AS original_instant
     FROM messages m LEFT JOIN trainers t ON t.id=m.trainer_id
+    LEFT JOIN tasks linked ON linked.id=m.task_id AND (
+      ${confirmedLink('m', 'linked')} OR
+      (m.type='request' AND m.review='recorded' AND m.id=linked.id AND m.trainer_id=linked.trainer_id)
+    )
     ORDER BY received_instant IS NULL, received_instant, m.id`);
   // Keep compatibility with adapters that only implement all().
   const messages = typeof select.iterate === 'function' ? select.iterate() : select.all();
@@ -66,6 +74,7 @@ function* archiveRows(db) {
       original_at: localTimestamp(instantMillis(message.original_instant)),
       type: types[message.type],
       review: reviewLabel(message),
+      task_id: message.linked_task_id,
     };
   }
 }
