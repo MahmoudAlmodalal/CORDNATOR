@@ -20,6 +20,33 @@ function fixture(t) {
   return { db, incoming };
 }
 
+test('a conventional opening greeting does not hide intent or turn a question into delivery', () => {
+  for (const text of [
+    'مساء الخير، رفعت التقرير',
+    'السلام عليكم ورحمة الله وبركاته. تم إرسال التقرير',
+    'صباح الخير\nانرفع التقرير',
+    'السلام عليكم، بعثت التقرير، بس مرفق العرض ما وصل',
+  ]) {
+    assert.equal(classify(text), 'reply', text);
+    assert.equal(replyOutcome(text), 'done', text);
+  }
+  for (const text of [
+    'مساء الخير، ما رفعت التقرير',
+    'السلام عليكم، هل رفعت التقرير؟',
+    'صباح الخير، لو كنت رفعت التقرير بخبرك',
+    'مساء الخير، رح أرسل التقرير',
+    'مساء الخير، بعثت التقرير، بس المرفق تبعه ناقص',
+    'صباح الخير، رابط التقرير ما بيفتح',
+  ]) {
+    assert.equal(classify(text), 'reply', text);
+    assert.equal(replyOutcome(text), 'followup', text);
+  }
+  assert.equal(classify('السلام عليكم، ابعتلي التقرير'), 'request');
+  for (const text of ['مساء الخير', 'صباح الخير، لو سمحت لا تبعتلي التقرير', 'رسالة صباح الخير فيها مرفق',
+    'السلام عليكم، تقييم جودة الشرح للأسبوع ٤: ٨٠٪']) assert.equal(classify(text), 'unknown', text);
+  assert.equal(classify('تقييم جودة الشرح للأسبوع ٤: ٨٠٪'), 'note');
+});
+
 test('a single matching task remains open until the coordinator confirms the reply', t => {
   const { db, incoming } = fixture(t);
   const reply = prepareReply(db, incoming(2, 'تم الإرسال'));

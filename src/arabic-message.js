@@ -6,6 +6,10 @@ function analysisText(text) {
     .replace(/\s+/gu, ' ').trim();
 }
 
+// Remove one conventional opener only while interpreting a message.
+const greeting = /^(?:السلام عليكم(?: ورحمة الله(?: وبركاته)?)?|صباح الخير|مساء الخير)(?:$|\s*[,،:؛;.!]+\s*|\s+)/u;
+const messageBodyForIntent = text => analysisText(text).replace(greeting, '');
+
 const politeRequest = /^(?:يرجى|الرجاء|برجاء|نرجو|من فضلك|لو سمحت)(?:\s*[:،,]\s*|\s+)/u;
 const questionLead = /^(?:أي|اي|هل|متى|كيف|ماذا|شو|وين|(?:ممكن|فيكي?)\s+(?:[أا]عرف|[أا]ت[أا]كد|[أا]س[أا]ل))(?=\s|[؟?]|$)/u;
 const deliveryObject = String.raw`(?:ها?|هم|هن|لكم?)?`;
@@ -125,7 +129,7 @@ function completionAfterLead(normalized, pattern) {
 const startsWithConditionalCompletion = normalized => completionAfterLead(normalized, conditionalLead);
 const startsWithUncertainCompletion = normalized => completionAfterLead(normalized, uncertainLead);
 
-module.exports = { analysisText, politeRequest, startsWithQuestion, completionReport, findReportedDelivery,
+module.exports = { analysisText, messageBodyForIntent, politeRequest, startsWithQuestion, completionReport, findReportedDelivery,
   startsWithConditionalCompletion, startsWithUncertainCompletion, startsWithPlannedDelivery,
   startsWithInProgressDelivery, startsWithDeliveryReply, startsWithNegatedDelivery, passiveDeliveryHasFutureTiming,
   attachmentAccessIssue, sentAttachmentReference, namedReportTitle, ordinalVideo,

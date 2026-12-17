@@ -1984,6 +1984,26 @@ for (const corrected of [false, true]) test(
   assert.equal(dueReminderCount(db, now), 0);
 });
 
+test('greeted Telegram messages preserve the archive and still require confirmation', async t => {
+  const { db, cards, forward, press } = fixture(t);
+  const request = 'السلام عليكم، ابعتلي تقرير الحضور';
+  const question = 'مساء الخير، هل رفعت التقرير؟';
+  const completion = 'مساء الخير، رفعت التقرير';
+  await forward(1, request, 42);
+  await forward(2, question, 42);
+  await press(1001, 'تأكيد الربط');
+  const status = () => db.prepare('SELECT status FROM tasks WHERE id=1').get().status;
+  assert.equal(status(), 'following');
+  await forward(3, completion, 42);
+  assert.match(cards.get(1002).text, /مساء الخير، رفعت التقرير/u);
+  assert.equal(db.prepare('SELECT title FROM tasks WHERE id=1').get().title, 'تقرير الحضور');
+  assert.deepEqual(db.prepare('SELECT original_text FROM messages ORDER BY id').all().map(row => row.original_text),
+    [request, question, completion]);
+  assert.equal(status(), 'following');
+  await press(1002, 'تأكيد الربط');
+  assert.equal(status(), 'done');
+});
+
 test('the completed report is proposed instead of the newer presentation mentioned in the same reply', async t => {
   const { db, cards, forward, press } = fixture(t);
   await forward(1, 'ابعتلي تقرير الحضور', 42, 1736157600);

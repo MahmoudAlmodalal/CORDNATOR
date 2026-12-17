@@ -2,7 +2,7 @@
 
 const { sqlCalendarInstant, sqlDeadline } = require('./sql-timestamps');
 const { validCalendarDay } = require('./dates');
-const { analysisText, startsWithQuestion, completionReport, findReportedDelivery, startsWithConditionalCompletion,
+const { analysisText, messageBodyForIntent, startsWithQuestion, completionReport, findReportedDelivery, startsWithConditionalCompletion,
   startsWithUncertainCompletion, startsWithPlannedDelivery, startsWithInProgressDelivery,
   startsWithNegatedDelivery, passiveDeliveryHasFutureTiming, attachmentAccessIssue, sentAttachmentReference, namedReportTitle, ordinalVideo,
   startsWithAccessFailure, isAttachmentAccessFollowup, deliveryAfterAccessUpdate, normalizePermissionScreenPunctuation } = require('./arabic-message');
@@ -232,7 +232,7 @@ function distinctDeliveredSubject(words) {
   return comment && accessArtifactKind(comment[1]) !== accessArtifactKind(comment[2]) ? comment[1] : undefined;
 }
 function reportsDeliveryAccessFailure(text) {
-  const words = analysisText(text).replace(/[أإآ]/gu, 'ا');
+  const words = messageBodyForIntent(text).replace(/[أإآ]/gu, 'ا');
   if (startsWithAccessFailure(words)) return true;
   const completion = findReportedDelivery(words);
   return completion != null && undeliverableAttachment(words.slice(completion.index + completion[0].length).trim(),
@@ -295,7 +295,7 @@ function hasCorrectedMissingAttachment(words) {
 }
 
 function replyOutcome(text) {
-  const words = analysisText(text).replace(/[أإآ]/gu, 'ا');
+  const words = messageBodyForIntent(text).replace(/[أإآ]/gu, 'ا');
   const correctedAttachment = hasCorrectedMissingAttachment(words);
   if ((/(?:^|[^\p{L}])(?:ما|لم|لن|مش|مو|لا|لسه|لسا|لسى|لمّا|رفعتش)(?=$|[^\p{L}])/u.test(words.replace(trailingReviewRequest, ''))
        && !correctedAttachment && !distinctDeliveredSubject(words))
@@ -351,7 +351,7 @@ function* matchingDeliveryTasks(options, reply, subject) {
 }
 
 function deliverySubjectForReply(reply) {
-  return distinctDeliveredSubject(analysisText(reply.original_text).replace(/[أإآ]/gu, 'ا'));
+  return distinctDeliveredSubject(messageBodyForIntent(reply.original_text).replace(/[أإآ]/gu, 'ا'));
 }
 
 function hasAmbiguousDeliveryMatch(db, reply) {

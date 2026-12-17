@@ -1,6 +1,6 @@
 'use strict';
 const { kpiEntry, hasMultipleKpiScores, hasNumberedKpiHeading } = require('./trainer-sheet-data');
-const { analysisText, politeRequest, startsWithQuestion, startsWithConditionalCompletion,
+const { analysisText, messageBodyForIntent, politeRequest, startsWithQuestion, startsWithConditionalCompletion,
   startsWithUncertainCompletion, startsWithPlannedDelivery, startsWithInProgressDelivery,
   startsWithDeliveryReply, startsWithNegatedDelivery, isAttachmentAccessFollowup, deliveryAfterAccessUpdate } = require('./arabic-message');
 const requestAction = /^(?:[اإأ]رسال|[اإأ]رسل|[اإأ]بع[تث]ي?(?:لي|لنا)?|[اإأ]رفع|[إا]عداد|تحضير|تجهيز|تقديم|تسليم|زودني)\s+/u;
@@ -25,7 +25,7 @@ function conditionalRequest(text) {
 }
 
 function classify(text) {
-  const copy = analysisText(text);
+  const copy = messageBodyForIntent(text);
   if (kpiEntry(text) || hasMultipleKpiScores(text)) return 'note';
   if (/^(?:ملاحظة|للعلم|للتذكير)(?:$|[\s:،])/u.test(copy)) return 'note';
   // The verb after a courtesy phrase distinguishes a request from a status question.
@@ -47,7 +47,7 @@ function classify(text) {
 function ensureTask(db, message) {
   if (message.type !== 'request' || !message.trainer_id) return;
   const text = analysisText(message.original_text);
-  const phrased = text.replace(politeRequest, '');
+  const phrased = messageBodyForIntent(text).replace(politeRequest, '');
   const title = (conditionalRequest(phrased) ?? (courtesyAction.test(phrased)
     ? phrased.replace(courtesyAction, '').replace(/[؟?]+$/u, '').trim()
     : phrased.replace(requestAction, '').trim())) || text || 'تكليف';
