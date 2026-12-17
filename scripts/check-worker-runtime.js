@@ -1087,6 +1087,39 @@ async function check(bundle, tooling) {
     } finally { repairedCheck.close(); }
     console.log('Local workerd resumed a corrected queued card once without replacing it or changing its task.');
     console.log('Local workerd retained a blocked request card after restart and delivered only the valid queued card.');
+
+    stateDir = mkdtempSync(join(dataDir, 'courteous-request-probe-'));
+    runtime = boot();
+    const politeText = 'لو سمحت، إذا بتقدر، ابعتلي تقرير التجربة بتاريخ 2027-01-15 الساعة ١٧:٣٠؟';
+    const questionText = 'لو سمحت، هل ممكن أعرف إذا وصل التقرير؟';
+    const politeForward = { ...forward, message_id: 1501, text: politeText };
+    const questionForward = { ...forward, message_id: 1502, text: questionText };
+    const beforePolite = [sends.length, edits.length, reminderAttempts.length, downloads.length];
+    await webhook(politeForward);
+    await webhook(questionForward);
+    assert.deepEqual([sends.length, edits.length], [beforePolite[0] + 2, beforePolite[1]]);
+    await restart();
+    await webhook(politeForward);
+    await webhook(questionForward);
+    assert.deepEqual([sends.length, edits.length], [beforePolite[0] + 2, beforePolite[1]]);
+    await webhook({ message_id: 1503, text: '/pending ٢٠٢٧-٠١-١٥ id a' });
+    assert.match(sends.at(-1).text, /تقرير التجربة[^\n]+2027-01-15 17:30[^\n]+#1501/u);
+    assert.doesNotMatch(sends.at(-1).text, /#1502|لو سمحت|وصل التقرير/u);
+    assert.deepEqual([reminderAttempts.length, downloads.length], beforePolite.slice(2));
+    await runtime.dispose();
+    runtime = undefined;
+    const politeStore = new DatabaseSync(findDisposableTracker(stateDir, [1501]), { readOnly: true });
+    try {
+      const entry = politeStore.prepare('SELECT title,status,due_at,last_reminder_for FROM tasks WHERE id=1501').get();
+      assert.match(entry.title, /^تقرير التجربة/u);
+      assert.doesNotMatch(entry.title, /ابعتلي|بتقدر|[؟?]$/u);
+      assert.deepEqual([entry.status, entry.due_at, entry.last_reminder_for], ['waiting', '2027-01-15T15:30:00.000Z', null]);
+      assert.deepEqual(politeStore.prepare('SELECT original_text FROM messages ORDER BY id').all().map(row => row.original_text),
+        [politeText, questionText]);
+      assert.deepEqual({ ...politeStore.prepare('SELECT type,review,outcome,task_id FROM messages WHERE id=1502').get() },
+        { type: 'reply', review: 'pending', outcome: 'followup', task_id: null });
+    } finally { politeStore.close(); }
+    console.log('Local workerd retained one courteous request and one unconfirmed status reply through restart.');
   } finally {
     try { await runtime?.dispose(); } finally { rmSync(dataDir, { recursive: true, force: true }); }
   }
