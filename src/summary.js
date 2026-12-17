@@ -71,6 +71,7 @@ function summaryPages(db, now, {
   const invalidDeadlines = filter === 'invalid_deadline';
   const proposedReplies = filter === 'proposed_reply';
   const dueReminders = filter === 'due_reminders';
+  const linkHint = dueReminders ? `\n\nلمراجعة روابط الطلبات: ${brokenRequestLinksCommand(undefined, onlyTrainer ?? undefined)}` : '';
   const overdue = filter === 'overdue';
   const undated = filter === 'undated';
   const asOf = now.getTime();
@@ -105,7 +106,8 @@ function summaryPages(db, now, {
 
   const pages = [];
   let body = firstHeading;
-  let trainerId;
+  let trainerId, pageHasBroken = false;
+  const finishPage = () => pages.push(body + (pageHasBroken ? linkHint : ''));
   for (const row of rows) {
     const dated = row.due_instant != null;
     const due = dated ? Math.round(row.due_instant * 1000) : NaN;
@@ -133,18 +135,22 @@ function summaryPages(db, now, {
       + (offersCard && !row.has_task_card ? ' · رابط الطلب غير صالح' : '');
     const suffix = ` — ${statuses[row.status]} · ${when}${review} · ${reference}`;
     // Reserve room for the trainer and deadline even when one title fills a page.
-    const maxTitle = limit - continuation.length - trainer.length - prefix.length - suffix.length;
+    const maxTitle = limit - continuation.length - trainer.length - prefix.length - suffix.length - linkHint.length;
     const item = prefix + preview(row.title, maxTitle) + suffix;
     let group = trainerId === row.trainer_id ? '' : trainer;
-    if (body.length + group.length + item.length > limit) {
-      pages.push(body);
+    const broken = dueReminders && !row.has_task_card;
+    if (body.length + group.length + item.length + (pageHasBroken || broken ? linkHint.length : 0) > limit) {
+      finishPage();
       body = continuation;
       group = trainer;
+      pageHasBroken = false;
     }
     body += group + item;
+    pageHasBroken ||= broken;
     trainerId = row.trainer_id;
   }
-  pages.push(trainerId === undefined ? `${firstHeading}\n${empty}` : body);
+  if (trainerId === undefined) pages.push(`${firstHeading}\n${empty}`);
+  else finishPage();
   return pages;
 }
 

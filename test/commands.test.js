@@ -1110,6 +1110,7 @@ test('/pending تذكيرات lists only due, unconfirmed reminders without send
   assert.match(inbox[0].text, /ملف مؤجل سابقًا[^\n]+#3 · رابط الطلب غير صالح/u);
   assert.match(inbox[0].text, /طلب غير مطابق[^\n]+#8 · رابط الطلب غير صالح/u);
   assert.doesNotMatch(inbox[0].text, /طلب خاص لمدرب مختلف/u);
+  assert.match(inbox[0].text, /لمراجعة روابط الطلبات: \/pending روابط الطلبات$/u);
   await request('/pending تذكيرات #أحمد', api, 91);
   assert.deepEqual(taskIds(inbox[1].text), ['1']);
   assert.match(inbox[1].text, /#8 · رابط الطلب غير صالح/u);
@@ -1117,6 +1118,11 @@ test('/pending تذكيرات lists only due, unconfirmed reminders without send
   await request('/sync', api, 92);
   assert.match(inbox[2].text, /تذكيرات مستحقة لم تُرسل: 3[^]*لعرض التذكيرات المستحقة غير المرسلة: \/pending تذكيرات/u);
   assert.doesNotMatch(inbox[2].text, /تقرير مستحق الآن|ملف مؤجل سابقًا/u);
+  const review = inbox[1].text.match(/\/pending روابط الطلبات id a$/u)?.[0];
+  assert.ok(review);
+  await request(review, api, 93);
+  assert.match(inbox[3].text, /#8 · المدرّب في الأرشيف لا يطابق التكليف/u);
+  assert.doesNotMatch(inbox[3].text, /#3|طلب خاص لمدرب مختلف/u);
   assert.deepEqual(snapshot(), before);
 });
 
