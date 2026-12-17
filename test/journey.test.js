@@ -309,6 +309,38 @@ test('a coordinator can select a retired trainer for an existing reply but not a
   assert.equal(db.prepare('SELECT count(*) AS n FROM tasks').get().n, 1);
 });
 
+test('a reopened intake card explains a retired trainer before offering any new assignment', async t => {
+  const { db, forward, press, cards, update, chat, api } = fixture(t);
+  const notices = [];
+  api.send = async text => notices.push(text);
+  await forward(1, 'ارفع تقرير الحضور بتاريخ 2026-12-15 الساعة ١٦', 42);
+  await forward(2, 'تقرير التدريب التجريبي', 42);
+  const options = () => cards.get(1001).reply_markup.inline_keyboard.flat();
+  const oldChoice = options().find(button => button.callback_data.endsWith(':type:request'));
+  assert.ok(oldChoice);
+  const previousTask = () => db.prepare('SELECT * FROM tasks WHERE id=1').get();
+  const previous = previousTask();
+  const saved = () => ({ ...db.prepare('SELECT trainer_id,type,review,task_id FROM messages WHERE id=2').get() });
+  loadTrainers(db, [{ id: 'b', name: 'سامي', telegram_id: 43 }]);
+  await update({ message: { chat, from: { id: 11 }, message_id: 3, text: '/intake ٢' } });
+  assert.match(notices.at(-1), /بطاقة الرسالة #2/u);
+  assert.match(cards.get(1001).text, /^المدرب: أحمد · سابق$/mu);
+  assert.match(cards.get(1001).text, /المدرّب المحفوظ غير نشط[^\n]+تعديل المدرب/u);
+  assert.ok(!options().some(button => button.callback_data.endsWith(':type:request')));
+  await update({ callback_query: { id: 'old-request', from: { id: 11 }, data: oldChoice.callback_data,
+    message: { message_id: 1001, chat } } });
+  assert.deepEqual(saved(), { trainer_id: 'a', type: 'unknown', review: 'pending', task_id: null });
+  assert.deepEqual(previousTask(), previous);
+  await press(1001, 'تعديل المدرب');
+  assert.ok(!options().some(button => button.callback_data.endsWith(':person:a')));
+  await press(1001, 'سامي');
+  assert.deepEqual(saved(), { trainer_id: 'b', type: 'unknown', review: 'pending', task_id: null });
+  assert.doesNotMatch(cards.get(1001).text, /المدرّب المحفوظ غير نشط/u);
+  await press(1001, 'تكليف');
+  assert.deepEqual(saved(), { trainer_id: 'b', type: 'request', review: 'recorded', task_id: 2 });
+  assert.deepEqual(previousTask(), previous);
+});
+
 test('a former trainer tag can select an open task but an old choice cannot act after it closes', async t => {
   const { db, forward, press, update, chat, cards } = fixture(t);
   await forward(1, 'ارفع تقرير الحضور يوم ٢٠٢٦-١٢-١٥ الساعة ١٦', 42);

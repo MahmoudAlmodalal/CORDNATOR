@@ -49,7 +49,9 @@ function renderCard(db, m, view = {}) {
   const pages = m.original_text.match(/[\s\S]{1,1500}/gu) || [''];
   const textPage = Math.min(Math.max(view.textPage || 0, 0), pages.length - 1);
   const person = trainerIdentity(db, trainer);
-  const trainerBadge = type === 'reply' && person?.active === 0 ? ' · سابق' : '';
+  const retiredIntake = !draft && !damagedDraft && type === 'unknown' && m.review === 'pending'
+    && m.task_id == null && person?.active === 0;
+  const trainerBadge = (retiredIntake || (type === 'reply' && person?.active === 0)) ? ' · سابق' : '';
   const lines = [`رسالة #${m.id} · ${types[type]}`, pages[textPage],
     'المدرب: ' + displayName(person?.name ?? 'غير محدد', 160 - trainerBadge.length) + trainerBadge];
   const rows = [];
@@ -159,6 +161,7 @@ function renderCard(db, m, view = {}) {
     }
   }
   if (view.notice) lines.push(view.notice);
+  if (retiredIntake) lines.push('المدرّب المحفوظ غير نشط. لإنشاء تكليف جديد، اختر مدرّبًا نشطًا من «تعديل المدرب».');
 
   const menu = view.menu || (!trainer ? 'trainers' : type === 'unknown' ? 'types' : '');
   if (menu === 'trainers' || menu === 'tasks') {
@@ -177,7 +180,10 @@ function renderCard(db, m, view = {}) {
     if ((page + 1) * 8 < choices.length) nav.push(button('التالي', menu + 'Page', String(page + 1)));
     if (nav.length) rows.push(nav);
   }
-  if (menu === 'types') rows.push(['request', 'reply', 'note'].map(key => button(types[key], 'type', key)));
+  if (menu === 'types') {
+    const choices = retiredIntake ? ['reply', 'note'] : ['request', 'reply', 'note'];
+    rows.push(choices.map(key => button(types[key], 'type', key)));
+  }
   if (draft) {
     if (m.type === 'request' && (type !== m.type || trainer !== m.trainer_id)) {
       lines.push('ستحتاج ردود هذا التكليف إلى تأكيد ربط جديد.');
