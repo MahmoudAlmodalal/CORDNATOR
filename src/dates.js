@@ -377,6 +377,8 @@ function clockKey({ hour, beforeHour, minute, period, conflictingMinutes, nightB
 
 const statedZone = /(?<![\p{L}\p{M}\p{N}_])(?:بتوقيت|بالتوقيت|حسب\s+توقيت)\s+(Asia\/Jerusalem|[\p{L}\p{M}]+)/giu;
 const clockWithOffset = /(?<![\d:])\d{1,2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?[^\S\r\n]*(?:Z|[+−-]\d{2}:?\d{2})(?![\p{L}\p{M}\p{N}_])/iu;
+// A standalone zone abbreviation only qualifies a neighboring written clock.
+const clockWithZoneName = /(?:(?<![\d:])\d{1,2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?|(?<![\p{L}\p{M}\p{N}_])الساع[ةه][^\S\r\n]*\d{1,2})[^\S\r\n]*(?:UTC|GMT)(?![\p{L}\p{M}\p{N}_])/iu;
 // Only treat a slash as a separator between explicit clocks, never inside
 // a numeric date or alongside ordinary fractions in an assignment.
 const exactClock = String.raw`(?:[01]?\d|2[0-3]):[0-5]\d`;
@@ -468,7 +470,7 @@ function parseDue(text, anchorIso) {
   const clockMatch = findClock(deadlineText);
   const otherZone = [...normalized.matchAll(statedZone)]
     .some(([, name]) => !['القدس', 'asia/jerusalem'].includes(name.toLowerCase()));
-  if (clockWithOffset.test(normalized) || (otherZone && (findClock(wording) || dates.length))) {
+  if (clockWithOffset.test(normalized) || clockWithZoneName.test(normalized) || (otherZone && (findClock(wording) || dates.length))) {
     // A non-local clock can cross midnight during conversion. Ask for both
     // fields instead of applying the configured zone to the written date.
     return finish({ page: anchor, day: null, hour: null, minute: 0, period: null, zoneReview: true });

@@ -65,6 +65,20 @@ test('a named upcoming weekday is not mistaken for today or a past reference', (
   assert.equal(parseDue('أرسل تقرير الخميس الماضي بكرا الساعة ١٧', anchor).dueAt, '2026-07-07T14:00:00.000Z');
 });
 
+test('UTC and GMT clock suffixes request a Jerusalem date and time instead of saving the written clock', () => {
+  const anchor = '2027-01-01T08:00:00Z';
+  for (const clock of ['17:30 GMT+3', '١٧:٣٠ UTC', '17:30 UTC+03:00', '17:30 utc−05:00', '17:30GMT', '١٧ GMT']) {
+    const parsed = parseDue('أرسل التقرير بكرا الساعة ' + clock, anchor);
+    assert.equal(parsed.dueAt, null, clock);
+    assert.deepEqual(parsed.draft, { page: '2027-01-01', day: null, hour: null, minute: 0, period: null, zoneReview: true });
+    assert.equal(enterDueDate(parsed.draft, '٢٠٢٧-٠١-٠٣ ١٨:٣٠').dueAt, '2027-01-03T16:30:00.000Z');
+  }
+  for (const text of [
+    'أرسل تقرير UTC بكرا الساعة ١٧:٣٠', 'أرسل تقرير GMT بكرا الساعة ١٧:٣٠',
+    'أرسل التقرير بكرا الساعة ١٧:٣٠ بتوقيت القدس', 'أرسل التقرير بكرا الساعة 17:30 GMTX',
+  ]) assert.equal(parseDue(text, anchor).dueAt, '2027-01-02T15:30:00.000Z', text);
+});
+
 test('explicit calendar-day offsets are counted from the message’s Jerusalem date', () => {
   // This UTC instant is already December 31 in Jerusalem.
   const anchor = '2026-12-30T23:00:00Z';
