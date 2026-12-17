@@ -707,6 +707,47 @@ async function check(bundle, tooling) {
     assert.equal(downloads.length, beforeRead[1]);
     console.log('Local workerd listed evaluated overdue reminders without sending them; only the scheduled tick sent one.');
 
+    await runtime.dispose();
+    runtime = undefined;
+    const reminderFile = findDisposableTracker(stateDir, [1001, 1002, 1003]);
+    const oldDeadline = '2020-01-16T15:30:00.000Z';
+    const readOrphan = db => db.prepare(`SELECT t.due_at,t.status,t.last_reminder_for,m.task_id,m.card_id
+      FROM tasks t JOIN messages m ON m.id=t.id WHERE t.id=1002`).get();
+    const seedOrphan = new DatabaseSync(reminderFile);
+    let orphan;
+    try {
+      seedOrphan.exec(`BEGIN;
+        UPDATE tasks SET title='تقرير بلا رابط تجريبي', due_at='${oldDeadline}' WHERE id=1002;
+        UPDATE messages SET task_id=NULL WHERE id=1002;
+        COMMIT;`);
+      orphan = readOrphan(seedOrphan);
+      assert.ok(orphan.card_id > 0, 'retain the old card to check it is not used as a reply target');
+      assert.equal(orphan.last_reminder_for, null);
+    } finally { seedOrphan.close(); }
+    runtime = boot();
+    const beforeOrphan = [reminderAttempts.length, downloads.length, edits.length];
+    const orphanReminder = await report(1009, '/pending تذكيرات');
+    assert.match(orphanReminder, /تقرير بلا رابط تجريبي[^\n]+#1002 · رابط الطلب غير صالح/u);
+    assert.doesNotMatch(orphanReminder, /\/task 1002/u);
+    assert.deepEqual([reminderAttempts.length, downloads.length, edits.length], beforeOrphan);
+    await tick(200);
+    const outgoing = reminderAttempts.slice(beforeOrphan[0]);
+    assert.equal(outgoing.length, 1);
+    assert.match(outgoing[0].text, /#1002[^]*2020-01-16 17:30/u);
+    assert.equal(outgoing[0].reply_parameters, undefined);
+    await restart();
+    assert.match(await report(1010, '/pending تذكيرات'), /لا توجد تذكيرات مستحقة غير مؤكّدة/u);
+    await tick(200);
+    assert.deepEqual([reminderAttempts.length, downloads.length, edits.length], [beforeOrphan[0] + 1, ...beforeOrphan.slice(1)]);
+    await runtime.dispose();
+    runtime = undefined;
+    const checkedReminder = new DatabaseSync(reminderFile, { readOnly: true });
+    try {
+      assert.deepEqual({ ...readOrphan(checkedReminder) }, { ...orphan, last_reminder_for: oldDeadline });
+    } finally { checkedReminder.close(); }
+    runtime = boot();
+    console.log('Local workerd delivered one overdue reminder without replying to a card with an invalid request link.');
+
     stateDir = mkdtempSync(join(dataDir, 'report-recovery-probe-'));
     await restart();
     await webhook({ ...datedRequest, message_id: 1101, text: 'يرجى إرسال تقرير الاستعادة التجريبي' });
