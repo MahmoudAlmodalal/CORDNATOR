@@ -511,6 +511,31 @@ test('forwarded task cancellation never changes the saved task or its reminders'
   assert.match(sent[0], /تقرير الحضور/u);
 });
 
+test('a forwarded deadline change waits in intake and the original reminder stays due', async t => {
+  const now = new Date('2026-12-14T10:00:00Z');
+  const { db, forward } = fixture(t, now);
+  const original = '2026-12-15T15:00:00.000Z';
+  await forward(1, 'ابعتلي تقرير الحضور بكرا الساعة ١٧', 42, now.getTime() / 1000);
+  const tasks = () => db.prepare('SELECT id,status,due_at,last_reminder_for FROM tasks ORDER BY id').all();
+  assert.deepEqual(tasks().map(value => ({ ...value })), [
+    { id: 1, status: 'waiting', due_at: original, last_reminder_for: null },
+  ]);
+  const change = 'الرجاء تغيير موعد التكليف إلى الخميس الساعة ١٨';
+  await forward(2, change, 42, now.getTime() / 1000 + 10);
+  const archive = db.prepare('SELECT original_text,type,review,task_id FROM messages WHERE id=2').get();
+  assert.deepEqual({ ...archive }, { original_text: change, type: 'unknown', review: 'pending', task_id: null });
+
+  const sent = [];
+  const deliver = async text => sent.push(text);
+  await sendReminders(db, new Date(original), deliver);
+  await sendReminders(db, new Date(Date.parse(original) + 60_000), deliver);
+  assert.equal(sent.length, 1);
+  assert.match(sent[0], /تقرير الحضور/u);
+  assert.deepEqual(tasks().map(value => ({ ...value })), [
+    { id: 1, status: 'waiting', due_at: original, last_reminder_for: original },
+  ]);
+});
+
 test('an upload request is completed only by a confirmed positive upload reply', async t => {
   const { db, forward, press } = fixture(t);
   const task = () => db.prepare('SELECT title,status FROM tasks WHERE id=1').get();

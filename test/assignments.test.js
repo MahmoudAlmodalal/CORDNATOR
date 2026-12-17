@@ -48,6 +48,19 @@ test('explicit cancellation of a task is intake, not a request to do new work', 
   assert.equal(classify('هل ألغيت التكليف السابق؟'), 'reply');
 });
 
+test('requests to move a saved assignment deadline stay in manual intake', () => {
+  for (const text of ['الرجاء تغيير موعد التكليف إلى يوم الخميس', 'لو سمحت عدّل موعد تسليم التقرير',
+    'ممكن تأجل موعد التكليف للسبت؟', 'يرجى تأجيل تسليم التقرير لبكرا',
+    'من فضلك قدّم موعد المهمة إلى ١٦:٠٠']) {
+    assert.equal(classify(text), 'unknown', text);
+  }
+  for (const text of ['يرجى إعادة جدولة الاجتماع', 'يرجى إرسال التقرير الخميس',
+    'لو سمحت ابعتلي موعد التكليف', 'يرجى تعديل محتوى التقرير']) {
+    assert.equal(classify(text), 'request', text);
+  }
+  assert.equal(classify('هل تغير موعد التكليف؟'), 'reply');
+});
+
 test('the colloquial sent and not-yet-sent replies are distinct from the send request', () => {
   assert.equal(classify('بعثت التقرير'), 'reply');
   assert.equal(classify('ما بعثت التقرير'), 'reply');
