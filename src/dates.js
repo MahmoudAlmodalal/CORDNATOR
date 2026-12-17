@@ -186,7 +186,14 @@ const incompatiblePeriod = (hour, period) => (hour === 0 && period === 'pm') || 
 
 function clockPeriod(text, match, hour) {
   const beforeWord = text.slice(0, match.index).match(clockPeriodBefore)?.[1];
-  const afterWord = text.slice(match.index + match[0].length).match(clockPeriodAfter)?.[1];
+  const tail = text.slice(match.index + match[0].length);
+  const suffixPeriod = clockPeriodAfter.exec(tail);
+  const afterWord = suffixPeriod?.[1];
+  // In «٥:٣٠ صباحًا أو مساءً», both periods qualify the same clock.
+  const alternative = suffixPeriod && /^[^\S\r\n]+او[^\S\r\n]+/u.exec(tail.slice(suffixPeriod[0].length));
+  const second = alternative && clockPeriodAfter.exec(tail.slice(suffixPeriod[0].length + alternative[0].length))?.[1];
+  if (second && (periodOf(afterWord) !== periodOf(second) ||
+      isNightBoundary(afterWord, hour) !== isNightBoundary(second, hour))) return { period: null, conflictingPeriod: true };
   // "12 at night" may refer to either end of the named date, never noon.
   if (isNightBoundary(beforeWord, hour) || isNightBoundary(afterWord, hour)) return { period: null, nightBoundary: true };
   const before = periodOf(beforeWord);
