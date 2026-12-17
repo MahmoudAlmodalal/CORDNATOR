@@ -51,6 +51,24 @@ test('backup validation distinguishes missing, unreadable and future scheduled-c
       .run('scheduled_check_execution_started', 'fixture private value');
   } finally { db.close(); }
   assert.match(verify(), /The saved actual start of the scheduled check could not be verified/u);
+  const scheduledAt = new Date('2026-01-15T12:00:00Z');
+  const asOf = scheduledAt.getTime() + 60_000;
+  const tracker = openDb(file);
+  const { recordScheduledCheck, recordScheduledResult } = require('../src/schedule-status');
+  try { recordScheduledCheck(tracker, scheduledAt, asOf); } finally { tracker.close(); }
+  const invalidResult = /The saved result of the scheduled check could not be verified/u;
+  assert.doesNotMatch(verify(), invalidResult);
+  const invalid = openDb(file);
+  try {
+    invalid.prepare("UPDATE settings SET value=? WHERE key='scheduled_check_result'").run('fixture private value');
+  } finally { invalid.close(); }
+  assert.match(verify(), invalidResult);
+  const repaired = openDb(file);
+  try {
+    const attempt = recordScheduledCheck(repaired, scheduledAt, asOf + 1000);
+    recordScheduledResult(repaired, attempt, true, asOf + 1000);
+  } finally { repaired.close(); }
+  assert.doesNotMatch(verify(), invalidResult);
 });
 
 test('backup validation warns only for an unreadable stored Telegram retry delay', t => {

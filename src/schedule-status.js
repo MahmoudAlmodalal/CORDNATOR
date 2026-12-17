@@ -57,13 +57,17 @@ function recordScheduledResult(db, { trigger, began }, ok, endedAt, failedServic
     .run(resultKey, `${stamp}:${ok ? 'ok' : 'failed'}:${began}:${time}${suffix}`, key, stamp, executionKey, `${stamp}:${began}`);
 }
 
+/** @returns {{status: 'missing' | 'unreadable'} | {status: 'valid', outcome: string, endedAt: number | null, failedServices?: string[]}} */
 function scheduledResult(db, stamp, began, asOf) {
-  const raw = db.prepare('SELECT value FROM settings WHERE key=?').get(resultKey)?.value;
-  const match = typeof raw === 'string' ? /^(\d+):(ok|failed)(?::(\d+):(\d+)(?::([1-7]))?)?$/u.exec(raw) : null;
-  if (!match || Number(match[1]) !== stamp || (match[3] != null && Number(match[3]) !== began)) return null;
+  const row = db.prepare('SELECT value FROM settings WHERE key=?').get(resultKey);
+  if (!row || row.value === '') return { status: 'missing' };
+  const match = typeof row.value === 'string' ? /^([1-9]\d*):(ok|failed)(?::([1-9]\d*):(0|[1-9]\d*)(?::([1-7]))?)?$/u.exec(row.value) : null;
+  // Legacy results are meaningful only without an attempt start to bind.
+  const recordedStart = match?.[3] == null ? undefined : Number(match[3]);
+  if (!match || Number(match[1]) !== stamp || recordedStart !== began) return { status: 'unreadable' };
   const endedAt = Number(match[4]);
   const flags = match[2] === 'failed' && match[5] != null ? Number(match[5]) : 0;
-  return { outcome: match[2], endedAt: validStamp(endedAt) && endedAt >= began && endedAt <= asOf ? endedAt : null,
+  return { status: 'valid', outcome: match[2], endedAt: validStamp(endedAt) && endedAt >= began && endedAt <= asOf ? endedAt : null,
     ...(flags ? { failedServices: services.filter((_, index) => flags & (1 << index)) } : {}) };
 }
 

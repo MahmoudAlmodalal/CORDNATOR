@@ -784,8 +784,7 @@ test('/sync distinguishes a recent scheduled check from a stale or missing one',
   const db = openDb(filename);
   try {
     // Simulate a newer check interrupted after recording its start.
-    db.prepare("UPDATE settings SET value=? WHERE key='scheduled_check_started'").run(String(wall + 1000));
-    db.prepare("UPDATE settings SET value=? WHERE key='scheduled_check_execution_started'").run(`${wall + 1000}:${wall + 1000}`);
+    recordScheduledCheck(db, new Date(wall + 1000), wall + 1000);
   } finally { db.close(); }
   wall += 1000;
   await report(5);
@@ -923,6 +922,44 @@ test('/sync reports when the current check ended and rejects a superseded result
   finally { completed.close(); }
   await report(3);
   assert.doesNotMatch(replies[2], /وقت انتهاء الفحص/u, 'a future end time is not displayed');
+});
+
+test('/sync distinguishes an unfinished check from an unreadable or superseded result', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'trainer-schedule-result-record-'));
+  t.after(() => rmSync(dir, { recursive: true }));
+  const filename = join(dir, 'tracker.sqlite');
+  const scheduledAt = new Date('2026-01-15T12:00:00Z');
+  const trigger = scheduledAt.getTime();
+  const wall = trigger + 2 * 60_000;
+  const replies = [];
+  const options = { filename, clock: () => wall, scheduledAt, trainers: [], config: { chatId: 7, coordinatorId: 7 },
+    api: { async send(text) { replies.push(text); }, async upload() { assert.fail('no changes to upload'); } } };
+  const report = message_id => run({ ...options, update: { message: {
+    message_id, chat: { id: 7, type: 'private' }, from: { id: 7 }, text: '/sync',
+  } } });
+  const db = openDb(filename);
+  try { recordScheduledCheck(db, scheduledAt, wall); } finally { db.close(); }
+  await report(1);
+  assert.match(replies.at(-1), /لم تُسجّل نتيجة لهذا الفحص/u);
+  assert.doesNotMatch(replies.at(-1), /تعذّر التحقّق من نتيجة الفحص المحفوظة/u);
+
+  let id = 2;
+  for (const value of ['fixture private result', `${trigger - 1000}:ok`, `${trigger}:ok`,
+    `${trigger}:failed:${wall - 1000}:${wall}:3`]) {
+    const snapshot = openDb(filename);
+    try {
+      snapshot.prepare("UPDATE settings SET value=? WHERE key='scheduled_check_result'").run(value);
+    } finally { snapshot.close(); }
+    await report(id++);
+    assert.match(replies.at(-1), /آخر فحص مجدول بدأ: 2026-01-15 14:02/u);
+    assert.match(replies.at(-1), /تعذّر التحقّق من نتيجة الفحص المحفوظة/u);
+    assert.doesNotMatch(replies.at(-1), /fixture private result|لم تُسجّل نتيجة|انتهى الفحص|الخدمات التي تعثّرت/u);
+  }
+
+  await run(options);
+  await report(id);
+  assert.match(replies.at(-1), /انتهى الفحص دون أخطاء/u);
+  assert.doesNotMatch(replies.at(-1), /تعذّر التحقّق من نتيجة الفحص المحفوظة/u);
 });
 
 test('future schedule timestamps cannot hide subsequent checks or suppress stale detection', async t => {
