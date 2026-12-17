@@ -1312,6 +1312,58 @@ async function check(bundle, tooling) {
     assert.deepEqual(readIntakeScore(), { ...initialScore, type: 'note', review: 'recorded', trainer_id: 'a' });
     console.log('Local workerd recovered a greeted intake score draft and recorded it only after coordinator confirmation.');
 
+    stateDir = mkdtempSync(join(dataDir, 'deadline-removal-probe-'));
+    runtime = boot();
+    const lecture = { ...datedRequest, message_id: 2001, text: 'يرجى تسليم المحاضرة التجريبية بتاريخ 2020-01-15 الساعة ١٧:٣٠' };
+    const removeRequest = { ...lecture, message_id: 2002, text: 'الرجاء إلغاء موعد تسليم المحاضرة التجريبية' };
+    const beforeRemoval = [reminderAttempts.length, downloads.length];
+    await webhook(lecture);
+    const lectureCard = 100 + sends.length;
+    await webhook(removeRequest);
+    assert.match(sends.at(-1).text, /لم يتغيّر أي تكليف.+بطاقة التكليف الأصلي/u);
+
+    await restart();
+    const beforeRemovalReplay = [sends.length, edits.length];
+    await webhook(lecture);
+    await webhook(removeRequest);
+    assert.deepEqual([sends.length, edits.length], beforeRemovalReplay);
+    const checkLectureReminder = async message_id => {
+      await webhook({ message_id, text: '/pending تذكيرات' });
+      assert.match(sends.at(-1).text, /المحاضرة التجريبية[^\n]+2020-01-15 17:30[^\n]+\/task 2001/u);
+    };
+    await checkLectureReminder(2003);
+    await webhook({ message_id: 2004, text: '/task 2001' });
+    assert.equal(edits.at(-1).message_id, lectureCard);
+    await press(lectureCard, deadlineButton(edits.at(-1), 'إزالة الموعد'));
+    assert.match(edits.at(-1).text, /^الموعد: 2020-01-15 17:30$/mu);
+    await checkLectureReminder(2005);
+    const confirmRemoval = buttonTap(lectureCard, deadlineButton(edits.at(-1), 'تأكيد إزالة الموعد'));
+    await update(confirmRemoval);
+    assert.doesNotMatch(edits.at(-1).text, /2020-01-15 17:30/u);
+
+    await restart();
+    const afterRemoval = [sends.length, edits.length];
+    await webhook(removeRequest);
+    await update(confirmRemoval);
+    assert.deepEqual([sends.length, edits.length], afterRemoval);
+    await tick(200);
+    await webhook({ message_id: 2006, text: '/pending تذكيرات' });
+    assert.match(sends.at(-1).text, /لا توجد تذكيرات مستحقة غير مؤكّدة/u);
+    assert.deepEqual([reminderAttempts.length, downloads.length], beforeRemoval);
+    await runtime.dispose();
+    runtime = undefined;
+
+    const removalStore = new DatabaseSync(findDisposableTracker(stateDir, [2001]), { readOnly: true });
+    try {
+      const tasks = removalStore.prepare('SELECT id,status,due_at,last_reminder_for FROM tasks ORDER BY id').all();
+      assert.deepEqual(tasks.map(task => ({ ...task })), [
+        { id: 2001, status: 'waiting', due_at: null, last_reminder_for: null },
+      ]);
+      const request = removalStore.prepare('SELECT type,review,task_id FROM messages WHERE id=2002').get();
+      assert.deepEqual({ ...request }, { type: 'unknown', review: 'pending', task_id: null });
+    } finally { removalStore.close(); }
+    console.log('Local workerd kept a forwarded deadline removal in intake and stopped reminders only after explicit confirmation on the original card.');
+
     stateDir = mkdtempSync(join(dataDir, 'schedule-result-probe-'));
     runtime = boot();
     assert.match(await status(1601), /لم يُسجّل فحص مجدول بعد/u);
