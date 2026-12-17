@@ -274,14 +274,36 @@ function explicitlyCorrectedDelivery(delivery, detail) {
 // A final, separate request to review the delivered file is not a denial.
 const trailingReviewRequest = /[،,؛;.!]\s*(?:و\s*)?لا\s+تنس[ىي]?\s+(?:تراجع(?:ي)?ها?|مراجعتها?|تت[اأ]كد(?:ي)?\s+منها?)[.!]*$/u;
 
+const correctionSeparator = /\s*[.،,؛;!]\s*/u;
+const localizedMissingAttachment = new RegExp(String.raw`^${clauseConnector}?(?:المرفق(?:\s+تبعه)?|مرفقه|مرفق\s+(${pagedDocument}))\s+(?:ما\s+(?:وصلش?|انبعتش?)|لم\s+يصل)(?:\s+للمستلمين)?$`, 'u');
+const completedAttachmentResend = /^(?:و\s*)?(?:بعدين|بعدها|ثم)\s+(?:(?:اعدت|تمت اعاده)\s+(?:ارسال|رفع)|ارسلت|بعثت|رفعت)\s+(.+)$/u;
+const completedDocumentWithAttachment = new RegExp(String.raw`^(${pagedDocument})\s+كامل(?:ا)?$`, 'u');
+
+function hasCorrectedMissingAttachment(words) {
+  const completion = findReportedDelivery(words);
+  if (completion?.index !== 0) return false;
+  const [first, missing, correction, ...more] = words.slice(completion[0].length).trim()
+    .replace(/\s*[.!]+$/u, '').split(correctionSeparator);
+  if (!missing || !correction || more.length) return false;
+  const subject = completion.groups?.leadingSubject ?? first;
+  if (!frontedDocument.test(subject) || (completion.groups?.leadingSubject && first)) return false;
+  const report = localizedMissingAttachment.exec(missing);
+  if (!report || (report[1] && report[1] !== subject)) return false;
+  const sent = completedAttachmentResend.exec(correction)?.[1];
+  return sent === 'المرفق' || sent === 'مرفقه' || sent === `مرفق ${subject}`
+    || (sent != null && completedDocumentWithAttachment.exec(sent)?.[1] === subject);
+}
+
 function replyOutcome(text) {
   const words = analysisText(text).replace(/[أإآ]/gu, 'ا');
+  const correctedAttachment = hasCorrectedMissingAttachment(words);
   if ((/(?:^|[^\p{L}])(?:ما|لم|لن|مش|مو|لا|لسه|لسا|لسى|لمّا|رفعتش)(?=$|[^\p{L}])/u.test(words.replace(trailingReviewRequest, ''))
-       && !hasDistinctDeliveryComment(words))
+       && !correctedAttachment && !hasDistinctDeliveryComment(words))
       || startsWithQuestion(words) || startsWithConditionalCompletion(words)
       || startsWithUncertainCompletion(words) || startsWithPlannedDelivery(words)
       || startsWithInProgressDelivery(words) || startsWithNegatedDelivery(words)
       || passiveDeliveryHasFutureTiming(words) || isAttachmentAccessFollowup(words) || /[؟?]/u.test(words)) return 'followup';
+  if (correctedAttachment) return 'done';
   const replacement = deliveryAfterAccessUpdate(words);
   if (replacement != null) return replacement;
   const completion = findReportedDelivery(words);

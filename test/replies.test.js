@@ -329,6 +329,28 @@ test('a missing attachment clause scopes negation only to a clearly different ar
   ]) assert.equal(replyOutcome(text), 'followup', text);
 });
 
+test('only an explicit resend of the same missing attachment completes the delivery report', () => {
+  for (const text of [
+    'بعثت التقرير، بس المرفق ما وصل، وبعدين أعدت إرسال المرفق',
+    'رفعت التقرير، بس المرفق ما وصل، وبعدين أرسلت التقرير كامل',
+    'تم إرسال التقرير، لكن مرفق التقرير لم يصل؛ ثم أعدت إرسال مرفق التقرير.',
+    'تقرير الحضور انرفع، بس مرفقه ما وصلش، بعدها بعثت مرفق تقرير الحضور',
+  ]) {
+    assert.equal(classify(text), 'reply', text);
+    assert.equal(replyOutcome(text), 'done', text);
+  }
+  for (const text of [
+    'بعثت التقرير، بس المرفق ما وصل، وبعدين أعدت إرسال مرفق العرض',
+    'بعثت التقرير، بس المرفق ما وصل، وبعدين رح أبعث المرفق',
+    'بعثت التقرير، بس المرفق ما وصل، وبعدين أعدت إرسال المرفق؟',
+    'بعثت التقرير، بس المرفق ما وصل، وإذا أعدت إرسال المرفق بخبرك',
+    'بعثت التقرير، بس المرفق ما وصل، وبعدين أعدت إرسال المرفق بس ما وصل',
+    'بعثت التقرير، بس المرفق ما وصل، وبعدين أعدت إرسال المرفق، لكن الرابط ما بيفتح',
+    'ما بعثت التقرير، بس المرفق ما وصل، وبعدين أعدت إرسال المرفق',
+    'بعثت جزء من التقرير، بس المرفق ما وصل، وبعدين أعدت إرسال المرفق',
+  ]) assert.equal(replyOutcome(text), 'followup', text);
+});
+
 test('a standalone formal half-delivery reports progress, not full delivery', () => {
   for (const text of [
     'رفعت نصف التقرير.',
