@@ -3827,7 +3827,7 @@ test('full plan sections get new rows without overwriting manual entries or drop
   assert.deepEqual(plan.filter(entry => entry.values[1]?.userEnteredValue?.stringValue?.startsWith('مدخل يدوي')), manualRows);
 });
 
-test('a plan-week confirmation from a deadline draft cannot follow the task to the next month', async t => {
+test('cancelling a deadline draft keeps the written plan week but saving a new month invalidates its confirmation', async t => {
   const db = openDb();
   t.after(() => db.close());
   const { parsePlanWeekCommand } = require('../src/plan-week-input');
@@ -3875,6 +3875,38 @@ test('a plan-week confirmation from a deadline draft cannot follow the task to t
   assert.equal(JSON.parse(december).week, 3);
   assert.deepEqual(task(), draft);
 
+  const { workbook: decBook } = fakeWorkbook(trainer.name, 12, 2025);
+  const { workbook: janBook } = fakeWorkbook(trainer.name, 1, 2026);
+  const books = new Map([['fixture-december-file', decBook], ['fixture-january-file', janBook]]);
+  const reads = [], writes = [];
+  const sheets = {
+    async read(id) { reads.push(id); return structuredClone(books.get(id)); },
+    async write(id, requests) { writes.push(id); applyCellChanges(books.get(id), requests); },
+  };
+  const sync = () => syncTrainerSheets(db, sheetTargets([trainer]), sheets, now, () => now.getTime(),
+    { recheckProtectedCells: true });
+  await sync();
+  assert.deepEqual(writes, ['fixture-december-file']);
+  const decRows = decBook.sheets[0].data[0].rowData;
+  assert.equal(decRows[17].values[2].userEnteredValue.stringValue, '2025-12-30 17:00');
+  decRows[17].values[5] = { note: 'ملاحظة يدوية على خطة ديسمبر' };
+  decRows[17].values[6] = { userEnteredValue: { formulaValue: '=2+2' } };
+  janBook.sheets[0].data[0].rowData[5] = row({}, cell('تقرير الحضور'), {}, {}, { note: 'صف يناير اليدوي' });
+  const written = structuredClone([decBook, janBook]);
+
+  await press('إلغاء تعديل الموعد');
+  assert.deepEqual({ ...task() }, { ...draft, due_draft: null });
+  assert.equal(decision(), december);
+  const cancelled = await command('/planweek 1 4');
+  assert.match(cancelled, /اختيار الأسبوع 4[^\n]+2025-12/u);
+  assert.doesNotMatch(cancelled, /تعديل الموعد لم يُحفظ بعد|2026-01/u);
+  await sync();
+  assert.deepEqual(reads, ['fixture-december-file'], 'cancelling a draft does not read the provisional month');
+  assert.deepEqual(writes, ['fixture-december-file'], 'cancelling a draft does not rewrite the saved month');
+  assert.deepEqual([decBook, janBook], written, 'both written plans and manual cells stay intact');
+
+  await press('تعديل الموعد');
+  await press('2026-01-01');
   const oldConfirmation = confirm(await command('/planweek 1 4'));
   assert.ok(oldConfirmation);
   await update({ message: { chat, from, message_id: 2, date, text: '٠٠:١٥', reply_to_message: { message_id: 300 } } });
