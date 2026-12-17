@@ -16,7 +16,7 @@ const { inconsistentCardCount } = require('../src/card-delivery-status');
 const { dailySummaryProgress, pendingCardCounts, unconfirmedCardCommand, unconfirmedReminderCommand,
   invalidDeadlineCount, invalidDeadlineCommand, damagedDraftCommand, pendingReportBackupWarnings } = require('../src/summary');
 const { validExportGeneration, readArchiveSnapshotReceipt, pendingExportRetryDelay } = require('../src/export-receipts');
-const { scheduledCheckTimestamp } = require('../src/schedule-status');
+const { scheduledCheckTimestamp, scheduledExecutionStart } = require('../src/schedule-status');
 const { sheetSyncBackupWarnings } = require('../src/trainer-sheets');
 const { unreadablePlanWeekDecisionCount } = require('../src/plan-week-receipt');
 const { unreadableKpiHoldCount } = require('../src/kpi-hold-receipt');
@@ -328,11 +328,14 @@ function checkBackup(args) {
       checkTaskLastReply(db);
       checkReminderReceipts(db);
       checkExportProgress(db);
-      const scheduled = scheduledCheckTimestamp(db, Date.now());
+      const scheduleAsOf = Date.now();
+      const scheduled = scheduledCheckTimestamp(db, scheduleAsOf);
       if (scheduled.status === 'unreadable') {
         console.warn('The saved scheduled-check timestamp could not be read. Review /sync after the next scheduled check.');
       } else if (scheduled.status === 'future') {
         console.warn('The saved scheduled-check timestamp is in the future. Check the system clock. Review /sync after the next scheduled check.');
+      } else if (scheduled.status === 'valid' && scheduledExecutionStart(db, scheduled.stamp, scheduleAsOf).status === 'unreadable') {
+        console.warn('The saved actual start of the scheduled check could not be verified. Review /sync after the next scheduled check.');
       }
       const summary = dailySummaryProgress(db);
       if (summary?.unreadable) {

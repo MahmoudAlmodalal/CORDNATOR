@@ -18,10 +18,14 @@ function scheduledCheckTimestamp(db, asOf) {
 }
 
 function scheduledExecutionStart(db, trigger, asOf) {
-  const raw = db.prepare('SELECT value FROM settings WHERE key=?').get(executionKey)?.value;
-  const pair = typeof raw === 'string' ? /^(\d+):(\d+)$/u.exec(raw) : null;
+  const row = db.prepare('SELECT value FROM settings WHERE key=?').get(executionKey);
+  if (!row) return { status: 'missing' };
+  const pair = typeof row.value === 'string' ? /^([1-9]\d*):([1-9]\d*)$/u.exec(row.value) : null;
   const actual = Number(pair?.[2]);
-  return Number(pair?.[1]) === trigger && validStamp(actual) && actual >= trigger && actual <= asOf ? actual : trigger;
+  if (Number(pair?.[1]) !== trigger || !validStamp(actual) || actual < trigger || actual > asOf) {
+    return { status: 'unreadable' };
+  }
+  return { status: 'valid', stamp: actual };
 }
 
 function recordScheduledCheck(db, scheduledAt, asOf) {

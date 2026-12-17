@@ -785,6 +785,7 @@ test('/sync distinguishes a recent scheduled check from a stale or missing one',
   try {
     // Simulate a newer check interrupted after recording its start.
     db.prepare("UPDATE settings SET value=? WHERE key='scheduled_check_started'").run(String(wall + 1000));
+    db.prepare("UPDATE settings SET value=? WHERE key='scheduled_check_execution_started'").run(`${wall + 1000}:${wall + 1000}`);
   } finally { db.close(); }
   wall += 1000;
   await report(5);
@@ -828,6 +829,56 @@ test('/sync separates a delayed trigger from the time the check actually started
   assert.match(replies[2], /آخر فحص مجدول بدأ: 2026-01-15 14:13/u);
   assert.match(replies[2], /لم تُسجّل نتيجة لهذا الفحص/u);
   assert.doesNotMatch(replies[2], /انتهى الفحص دون أخطاء/u);
+});
+
+test('/sync shows only the scheduled trigger when the actual start record is unusable', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'trainer-schedule-start-record-'));
+  t.after(() => rmSync(dir, { recursive: true }));
+  const filename = join(dir, 'tracker.sqlite');
+  const scheduledAt = new Date('2026-01-15T12:00:00Z');
+  const trigger = scheduledAt.getTime();
+  const wall = trigger + 8 * 60_000;
+  const replies = [];
+  const options = { filename, clock: () => wall, scheduledAt, trainers: [], config: { chatId: 7, coordinatorId: 7 },
+    api: { async send(text) { replies.push(text); }, async upload() { assert.fail('no changes to upload'); } } };
+  const report = message_id => run({ ...options, update: { message: {
+    message_id, chat: { id: 7, type: 'private' }, from: { id: 7 }, text: '/sync',
+  } } });
+  openDb(filename).close();
+  const update = value => {
+    const db = openDb(filename);
+    try {
+      const set = db.prepare('INSERT INTO settings(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value');
+      set.run('scheduled_check_started', String(trigger));
+      // The result appears to match the trigger, but not a verified attempt.
+      set.run('scheduled_check_result', `${trigger}:ok:${trigger}:${trigger + 1000}`);
+      if (value != null) set.run('scheduled_check_execution_started', value);
+    } finally { db.close(); }
+  };
+
+  // A truly old snapshot can still show its legacy result.
+  update(null);
+  const legacy = openDb(filename);
+  try {
+    legacy.prepare("UPDATE settings SET value=? WHERE key='scheduled_check_result'").run(`${trigger}:ok`);
+  } finally { legacy.close(); }
+  await report(1);
+  assert.match(replies.at(-1), /موعد التفعيل المجدول: 2026-01-15 14:00/u);
+  assert.match(replies.at(-1), /انتهى الفحص دون أخطاء/u);
+  assert.doesNotMatch(replies.at(-1), /تعذّر قراءة سجل بدء الفحص الفعلي|آخر فحص مجدول بدأ|تأخّر الفحص/u);
+
+  let id = 2;
+  for (const value of ['fixture private start', `${trigger - 60_000}:${wall - 60_000}`, `${trigger}:${trigger - 1000}`, `${trigger}:${wall + 1000}`]) {
+    update(value);
+    await report(id++);
+    assert.match(replies.at(-1), /موعد التفعيل المجدول: 2026-01-15 14:00/u);
+    assert.match(replies.at(-1), /تعذّر قراءة سجل بدء الفحص الفعلي/u);
+    assert.doesNotMatch(replies.at(-1), /آخر فحص مجدول بدأ|تأخّر الفحص|انتهى الفحص|وقت انتهاء الفحص|fixture private start/u);
+  }
+  await run(options);
+  await report(id);
+  assert.match(replies.at(-1), /آخر فحص مجدول بدأ: 2026-01-15 14:08/u);
+  assert.match(replies.at(-1), /انتهى الفحص دون أخطاء/u);
 });
 
 test('/sync reports when the current check ended and rejects a superseded result for the same trigger', async t => {

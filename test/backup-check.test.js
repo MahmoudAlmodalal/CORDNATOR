@@ -44,7 +44,13 @@ test('backup validation distinguishes missing, unreadable and future scheduled-c
   assert.doesNotMatch(output, unreadable);
   assert.match(output, /Review \/sync after the next scheduled check/u);
   save(String(Date.parse('2026-01-15T12:00:00Z')));
-  assert.doesNotMatch(verify(), /saved scheduled-check timestamp/u);
+  assert.doesNotMatch(verify(), /saved scheduled-check timestamp|saved actual start/u);
+  const db = openDb(file);
+  try {
+    db.prepare('INSERT INTO settings(key,value) VALUES (?,?)')
+      .run('scheduled_check_execution_started', 'fixture private value');
+  } finally { db.close(); }
+  assert.match(verify(), /The saved actual start of the scheduled check could not be verified/u);
 });
 
 test('backup validation warns only for an unreadable stored Telegram retry delay', t => {

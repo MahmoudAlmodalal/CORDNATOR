@@ -251,11 +251,22 @@ function scheduleStatusText(db, asOf, runtime) {
   else if (check.status === 'future') lines.push('وقت الفحص المجدول المحفوظ يقع في المستقبل؛ تحقّق من ساعة النظام وراجع التقرير بعد الفحص التالي.');
   else {
     const last = check.stamp;
-    const began = scheduledExecutionStart(db, last, asOf);
-    const actual = formatDeadline(began);
+    const start = scheduledExecutionStart(db, last, asOf);
     const trigger = formatDeadline(last);
-    lines.push(`آخر فحص مجدول بدأ: ${actual}`);
-    if (trigger !== actual) lines.push(`موعد التفعيل المجدول: ${trigger}`);
+    if (start.status === 'unreadable') {
+      lines.push(`موعد التفعيل المجدول: ${trigger}`);
+      lines.push('تعذّر قراءة سجل بدء الفحص الفعلي؛ راجع التقرير بعد الفحص التالي.');
+      return lines.join('\n');
+    }
+    const began = start.stamp;
+    if (start.status === 'missing') {
+      lines.push(`موعد التفعيل المجدول: ${trigger}`);
+      lines.push('لم يُحفظ وقت بدء الفحص الفعلي.');
+    } else {
+      const actual = formatDeadline(began);
+      lines.push(`آخر فحص مجدول بدأ: ${actual}`);
+      if (trigger !== actual) lines.push(`موعد التفعيل المجدول: ${trigger}`);
+    }
     const result = scheduledResult(db, last, began, asOf);
     if (result?.outcome === 'ok') lines.push('انتهى الفحص دون أخطاء مسجّلة؛ راجع حالة كل خدمة في التقرير.');
     else if (result?.outcome === 'failed') lines.push(`انتهى الفحص مع مشكلة؛ راجع حالة الخدمات وإعدادات ${runtime}.`);
@@ -265,7 +276,7 @@ function scheduleStatusText(db, asOf, runtime) {
       lines.push(`الخدمات التي تعثّرت في هذا الفحص: ${services.join('، ')}.`);
     }
     if (result?.endedAt != null) lines.push(`وقت انتهاء الفحص: ${formatDeadline(result.endedAt)}`);
-    if (asOf - began > 5 * 60_000) lines.push(`تأخّر الفحص المجدول لأكثر من ٥ دقائق؛ راجع الجدولة في ${runtime}.`);
+    if (start.status === 'valid' && asOf - began > 5 * 60_000) lines.push(`تأخّر الفحص المجدول لأكثر من ٥ دقائق؛ راجع الجدولة في ${runtime}.`);
   }
   return lines.join('\n');
 }
