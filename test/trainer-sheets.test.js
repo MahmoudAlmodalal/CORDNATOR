@@ -3832,6 +3832,7 @@ test('cancelling a deadline draft keeps the written plan week but saving a new m
   t.after(() => db.close());
   const { parsePlanWeekCommand } = require('../src/plan-week-input');
   const { sendPlanWeekReply } = require('../src/plan-week-command');
+  const { planPlacementPreview } = require('../src/trainer-sheet-data');
   const trainer = { id: 'a', name: 'مدرّب تجريبي', telegram_id: 42,
     google_sheets: { '2025-12': 'fixture-december-file', '2026-01': 'fixture-january-file' } };
   loadTrainers(db, [trainer]);
@@ -3914,6 +3915,27 @@ test('cancelling a deadline draft keeps the written plan week but saving a new m
   assert.deepEqual({ ...saved }, { due_at: '2025-12-31T22:15:00.000Z', due_draft: null, last_reminder_for: null });
   assert.match(await command(oldConfirmation), /لم يُحفظ الاختيار/u);
   assert.equal(decision(), december);
+  const placement = () => planPlacementPreview(db, sheetTargets([trainer]), 1);
+  const move = async (message_id, text) => {
+    await press('تعديل الموعد');
+    await update({ message: { chat, from, message_id, date, text, reply_to_message: { message_id: 300 } } });
+  };
+  assert.equal(placement().month, '2026-01');
+  assert.equal(placement().week, null, 'the December choice never applies to January');
+
+  await move(3, '٢٠٢٥-١٢-٣٠ ١٧:٠٠');
+  assert.deepEqual({ ...task() }, { ...draft, due_draft: null });
+  assert.equal(placement().month, '2025-12');
+  assert.equal(placement().week, 3, 'returning to the same file restores the already confirmed December choice');
+  assert.equal(placement().source, 'saved');
+  assert.match(await command(oldConfirmation), /لم يُحفظ الاختيار/u);
+  assert.equal(decision(), december);
+  await sync();
+  assert.deepEqual(writes, ['fixture-december-file']);
+  assert.deepEqual([decBook, janBook], written);
+
+  await move(4, '٢٠٢٦-٠١-٠١ ٠٠:١٥');
+  assert.deepEqual(task(), saved);
   const januaryPreview = await command('/planweek 1 1');
   assert.match(januaryPreview, /اختيار الأسبوع 1[^\n]+2026-01/u);
   assert.doesNotMatch(januaryPreview, /تعديل الموعد لم يُحفظ بعد/u);
@@ -3922,6 +3944,19 @@ test('cancelling a deadline draft keeps the written plan week but saving a new m
   assert.equal(january.week, 1);
   assert.notEqual(january.binding, JSON.parse(december).binding);
   assert.deepEqual(task(), saved);
+
+  await move(5, '٢٠٢٥-١٢-٣٠ ١٧:٠٠');
+  assert.equal(placement().month, '2025-12');
+  assert.equal(placement().week, null, 'a newer January choice replaces the old December decision');
+  assert.equal(placement().problem, 'stale');
+  assert.match(await command(oldConfirmation), /لم يُحفظ الاختيار/u);
+  const fresh = await command('/planweek 1 3');
+  assert.match(fresh, /اختيار الأسبوع 3[^\n]+2025-12/u);
+  assert.match(await command(confirm(fresh)), /حُفظ الأسبوع 3[^\n]+2025-12/u);
+  assert.deepEqual({ ...task() }, { ...draft, due_draft: null });
+  await sync();
+  assert.deepEqual(writes, ['fixture-december-file']);
+  assert.deepEqual([decBook, janBook], written);
 });
 
 test('a scheduled tick backfills a cross-year assignment after its destination sheet is added', async t => {
