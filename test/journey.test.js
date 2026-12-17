@@ -471,6 +471,24 @@ test('a courteous request keeps its deadline and a status question creates no se
     { ...saved, status: 'following' });
 });
 
+test('a polite negative request stays in intake without changing an existing task', async t => {
+  const now = new Date('2026-12-14T10:00:00Z');
+  const { db, forward } = fixture(t, now);
+  await forward(1, 'ابعتلي تقرير الحضور بدون المرفق بكرا الساعة ١٧', 42, now.getTime() / 1000);
+  const task = () => db.prepare('SELECT id,title,due_at,status FROM tasks ORDER BY id').all();
+  const before = task();
+  assert.deepEqual(before.map(({ id, status, due_at }) => ({ id, status, due_at })), [
+    { id: 1, status: 'waiting', due_at: '2026-12-15T15:00:00.000Z' },
+  ]);
+  const messages = ['لو سمحت، لا تبعتلي التقرير هسا', 'يرجى عدم إرسال تقرير الحضور'];
+  for (const [index, text] of messages.entries()) {
+    await forward(index + 2, text, 42, now.getTime() / 1000 + index + 1);
+    const archived = db.prepare('SELECT original_text,type,review,task_id FROM messages WHERE id=?').get(index + 2);
+    assert.deepEqual({ ...archived }, { original_text: text, type: 'unknown', review: 'pending', task_id: null });
+  }
+  assert.deepEqual(task(), before);
+});
+
 test('an upload request is completed only by a confirmed positive upload reply', async t => {
   const { db, forward, press } = fixture(t);
   const task = () => db.prepare('SELECT title,status FROM tasks WHERE id=1').get();

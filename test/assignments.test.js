@@ -23,6 +23,19 @@ test('courteous Arabic requests are not mistaken for questions about task status
   }
 });
 
+test('polite instructions not to send do not turn into assignments', () => {
+  for (const text of ['لو سمحت لا تبعتلي التقرير', 'من فضلك، ما ترفعي الملف هسا',
+    'لو سمحت ما في داعي تبعتلي التقرير', 'لو سمحت مش لازم ترسللنا النسخة القديمة',
+    'يرجى عدم إرسال التقرير', 'الرجاء عدم تسليم النسخة القديمة', 'لا تبعتلي التقرير هسا']) {
+    assert.equal(classify(text), 'unknown', text);
+  }
+  for (const text of ['لو سمحت ابعتلي التقرير بدون المرفق', 'يرجى إرسال التقرير وليس المسودة',
+    'لو سمحت لا تتأخر بإرسال التقرير']) {
+    assert.equal(classify(text), 'request', text);
+  }
+  assert.equal(classify('لو سمحت، ما رفعت التقرير بعد'), 'reply');
+});
+
 test('the colloquial sent and not-yet-sent replies are distinct from the send request', () => {
   assert.equal(classify('بعثت التقرير'), 'reply');
   assert.equal(classify('ما بعثت التقرير'), 'reply');
