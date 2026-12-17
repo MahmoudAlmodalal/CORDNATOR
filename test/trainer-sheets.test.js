@@ -5281,6 +5281,72 @@ test('/sync counts implicit KPI months using the same Jerusalem timestamp as rec
   assert.equal(db.prepare('SELECT count(*) AS count FROM messages').get().count, 7);
 });
 
+test('repairing a cross-month KPI timestamp preserves the manually edited score formula', async t => {
+  const db = openDb();
+  t.after(() => db.close());
+  const old = 'fixture-kpi-fallback-january', target = 'fixture-kpi-source-december';
+  const trainer = { id: 'a', name: 'مدرّب تجريبي', google_sheets: { '2026-12': target, '2027-01': old } };
+  loadTrainers(db, [trainer]);
+  db.exec(`INSERT INTO messages(id,message_key,trainer_id,type,review,original_text,original_at,received_at) VALUES
+    (1,'synthetic:score','a','note','recorded','تقييم جودة الشرح للأسبوع ٤: ٨٢٪','2026-12-32T21:59:00Z','2026-12-31T22:10:00Z');`);
+  const jan = fakeWorkbook(trainer.name, 1, 2027), dec = fakeWorkbook(trainer.name, 12, 2026);
+  const books = new Map([[old, jan], [target, dec]]);
+  const values = book => book.weeks[3].data[0].rowData[7].values;
+  const reads = [], writes = [];
+  let wall = Date.parse('2026-12-31T22:15:00Z');
+  const api = {
+    async read(id) { reads.push(id); return structuredClone(books.get(id).workbook); },
+    async write(id, changes) { writes.push(id); applyCellChanges(books.get(id).workbook, changes); },
+  };
+  const sync = () => syncTrainerSheets(db, sheetTargets([trainer]), api, new Date(wall), () => wall,
+    { recheckProtectedCells: true });
+  let messageId = 20;
+  const report = async text => {
+    const message = { message_id: messageId++, text, chat: { id: 7, type: 'private' } };
+    let result;
+    await sendSyncReport(db, [trainer], message, parseSyncRequest(message), async value => { result = value; }, () => wall);
+    assert.doesNotMatch(result, /fixture-kpi|٨٢٪|SUM|ملاحظة خاصة/u);
+    return result;
+  };
+
+  await sync();
+  assert.deepEqual(writes, [old]);
+  const prior = values(jan)[3];
+  assert.equal(prior.userEnteredValue.numberValue, 0.82);
+  assert.deepEqual(values(dec)[3], {});
+  const manual = { userEnteredValue: { formulaValue: '=SUM(0.4,0.5)' }, note: 'ملاحظة خاصة أضافها المشرف' };
+  prior.userEnteredValue = manual.userEnteredValue;
+  prior.note += '\n' + manual.note;
+  // A scheduled recheck is driven by an observation, not polling every
+  // healthy workbook. An independent valid note changes January's inputs.
+  db.exec(`INSERT INTO messages(id,message_key,trainer_id,type,review,original_text,received_at)
+    VALUES(2,'synthetic:later','a','note','recorded','تقييم جودة التلاخيص للأسبوع ٤: ٧٠٪','2026-12-31T22:20:00Z')`);
+  wall += 5 * 60_000;
+  await sync();
+  assert.deepEqual(writes, [old, old]);
+  assert.match(await report('/sync 2027-01 id a'), /أُبقيت خانات تقييم محمية[^\n]+D8/u);
+  assert.ok(prior.note.startsWith('متابعة المدربين|'), 'the formula is protected while the evaluation still belongs here');
+
+  // Simulate a verified archive repair, not a rewrite of the original note.
+  const beforeRepair = db.prepare('SELECT original_text,received_at FROM messages WHERE id=1').get();
+  db.prepare('UPDATE messages SET original_at=? WHERE id=1').run('2026-12-31T21:59:59Z');
+  wall += 60_000;
+  await sync();
+  assert.deepEqual(writes.slice(2).sort(), [old, target].sort());
+  assert.deepEqual(prior, manual, 'only the bot marker is detached; formula and annotation remain');
+  assert.equal(values(dec)[3].userEnteredValue.numberValue, 0.82);
+  assert.equal(jan.weeks[3].data[0].rowData[8].values[3].userEnteredValue.numberValue, 0.7);
+  assert.deepEqual(values(dec)[4], dec.formula);
+  assert.deepEqual(values(jan)[4], jan.formula);
+  assert.deepEqual(db.prepare('SELECT original_text,received_at FROM messages WHERE id=1').get(), beforeRepair);
+  const reportAfter = await report('/sync id a');
+  assert.match(reportAfter, /الملفات: 2 · بها مشكلة: 0/u);
+  assert.doesNotMatch(reportAfter, /خانات تقييم محمية|D8/u);
+  const beforeNext = [reads.length, writes.length];
+  await sync();
+  assert.deepEqual([reads.length, writes.length], beforeNext);
+});
+
 test('linking the missing KPI month recovers saved evaluations after a failed first read', async t => {
   const db = openDb();
   t.after(() => db.close());
