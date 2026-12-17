@@ -4927,6 +4927,14 @@ test('an explicit KPI month without a workbook reports archive dates that also n
   const result = await report('2026-12', 'a');
   assert.match(result, /أحمد التجريبي · 2026-12: 2 · تواريخ محفوظة تحتاج مراجعة: 1/u);
   assert.match(result, /ربط الملف وحده لا يكفي/u);
+  assert.match(result, /\/kpicard 1\b/u);
+  assert.doesNotMatch(result, /\/kpicard [23]\b/u);
+  assert.doesNotMatch(await report('2026-12', undefined), /\/kpicard/u);
+  db.prepare("UPDATE messages SET draft='{}' WHERE id=1").run();
+  const withDraft = await report('2026-12', 'a');
+  assert.match(withDraft, /تواريخ محفوظة تحتاج مراجعة: 1/u);
+  assert.doesNotMatch(withDraft, /\/kpicard/u);
+  db.prepare('UPDATE messages SET draft=NULL WHERE id=1').run();
   assert.doesNotMatch(result, /سارة|٨٦٪|2026-02-30|جودة الشرح/u);
   assert.doesNotMatch(await report('2026-11', 'a'), /تواريخ محفوظة تحتاج مراجعة/u);
   assert.deepEqual(db.prepare('SELECT * FROM messages ORDER BY id').all(), before);
@@ -5126,7 +5134,7 @@ test('/sync lists only scoped active KPI holds and caps undo previews', async t 
     let output;
     await sendSyncReport(db, trainers, message, parseSyncRequest(message), async reply => { output = reply; },
       () => Date.parse('2027-01-02T09:00:00Z'));
-    assert.doesNotMatch(output, /fixture-private|private malformed hold|ملاحظة تجريبية خاصة|٧٦٪|bad date|\/(?:kpicard|kpihold) (?:76|77|78|80|81)\b/u);
+    assert.doesNotMatch(output, /fixture-private|private malformed hold|ملاحظة تجريبية خاصة|٧٦٪|bad date|\/(?:kpicard|kpihold) (?:76|77|78|81)\b/u);
     return output;
   };
 
@@ -5141,6 +5149,7 @@ test('/sync lists only scoped active KPI holds and caps undo previews', async t 
   assert.doesNotMatch(scoped, /سارة|\/(?:kpicard|kpihold) (?:73|74|75)\b/u);
   const detached = await report('/sync ٢٠٢٦-١١ id a');
   assert.match(detached, /مدخلات تقييم بلا ملف شهر مرتبط[^\n]*\n• أحمد التجريبي · 2026-11: 2/u);
+  assert.match(detached, /تواريخ محفوظة تحتاج مراجعة: 1[^\n]+\/kpicard 80/u);
   assert.match(detached, /استثناءات تقييم فعّالة: 1[^\n]*\n[^\n]+الملف غير مرتبط[^\n]+\/kpicard 79 · \/kpihold 79 clear/u);
   assert.deepEqual(saved(), before);
 });

@@ -422,7 +422,7 @@ function implicitKpiPeriod(db, messageId, week) {
     : { ...period(row.sent_instant, week), viaReceipt: row.original_instant == null };
 }
 
-function* unlinkedKpiGroups(db, trainers, targets, month) {
+function* unlinkedKpiGroups(db, trainers, targets, month, includeDateCards = false) {
   const linkedMonths = new Map();
   for (const { trainer, month } of targets) {
     if (!linkedMonths.has(trainer.id)) linkedMonths.set(trainer.id, new Set());
@@ -435,10 +435,10 @@ function* unlinkedKpiGroups(db, trainers, targets, month) {
     // Without any mapping, keep explicit-month notices but do not infer
     // that the trainer's ordinary evaluations are intended for Sheets.
     const includeImplicit = Boolean(linked?.size);
-    notes ??= db.prepare(`SELECT id, original_text, ${messageInstant()} AS sent_instant
+    notes ??= db.prepare(`SELECT id, original_text, draft IS NULL AS openable, ${messageInstant()} AS sent_instant
       FROM messages WHERE trainer_id=? AND type='note' AND review='recorded'`);
     const missing = new Map();
-    for (const { id, original_text: text, sent_instant: sent } of notes.iterate(trainer.id)) {
+    for (const { id, original_text: text, openable, sent_instant: sent } of notes.iterate(trainer.id)) {
       const evaluation = readKpi(text, true, null, includeImplicit)?.entry;
       if (!evaluation) continue;
       const destination = evaluation.month ?? (sent == null ? null : period(sent, 0).month);
@@ -450,9 +450,16 @@ function* unlinkedKpiGroups(db, trainers, targets, month) {
         const binding = holds.get(id);
         if (binding && kpiHoldContext(db, id)?.binding === binding) continue;
       }
-      const counts = missing.get(destination) ?? { count: 0, badDates: 0 };
+      const counts = missing.get(destination) ?? { count: 0, badDates: 0, dateCardIds: [] };
       counts.count++;
-      if (sent == null) counts.badDates++;
+      if (sent == null) {
+        counts.badDates++;
+        if (includeDateCards && openable && Number.isSafeInteger(id) && id > 0) {
+          counts.dateCardIds.push(id);
+          counts.dateCardIds.sort((a, b) => a - b);
+          if (counts.dateCardIds.length > 2) counts.dateCardIds.pop();
+        }
+      }
       missing.set(destination, counts);
     }
     for (const [month, counts] of missing) yield { trainer, month, ...counts };
