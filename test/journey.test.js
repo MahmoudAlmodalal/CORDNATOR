@@ -2027,6 +2027,36 @@ test('a private reply card explains ambiguous reports before manual selection', 
     { review: 'confirmed', outcome: 'done', task_id: 1 });
 });
 
+test('the manual delivery list brings matching reports to the first page without dropping alternatives', async t => {
+  const { db, cards, forward, press } = fixture(t);
+  await forward(1, 'أرسل تقرير الحضور', 42, 1736157600);
+  await forward(2, 'أرسل تقرير الميزانية', 42, 1736157660);
+  for (let id = 3; id <= 10; id++) await forward(id, 'أرسل العرض ' + id, 42, 1736157700 + id * 10);
+  await forward(11, 'بعثت التقرير، بس مرفق العرض ما وصل', 42, 1736157900);
+  const reply = () => db.prepare('SELECT candidate_id,task_id,draft FROM messages WHERE id=11').get();
+  const statuses = () => db.prepare('SELECT status FROM tasks ORDER BY id').all().map(task => task.status);
+  const saved = reply(), original = statuses();
+  assert.equal(saved.candidate_id, null);
+  const buttons = () => cards.get(1010).reply_markup.inline_keyboard.flat().filter(button => /^#\d+ /u.test(button.text));
+  const ids = () => buttons().map(button => Number(/^#(\d+)/u.exec(button.text)[1]));
+  await press(1010, 'اختيار تكليف');
+  assert.match(cards.get(1010).text, /تظهر التكليفات الأقرب[^\n]+باقي الخيارات/u);
+  assert.deepEqual(ids(), [2, 1, 10, 9, 8, 7, 6, 5]);
+  assert.match(buttons()[0].text, /^#2 أُرسل 2025-01-06 · تقرير الميزانية$/u);
+  await press(1010, 'التالي');
+  assert.deepEqual(ids(), [4, 3]);
+  await press(1010, 'السابق');
+  assert.deepEqual(ids(), [2, 1, 10, 9, 8, 7, 6, 5]);
+  assert.deepEqual(reply(), saved);
+  assert.deepEqual(statuses(), original);
+  await press(1010, '#2 ');
+  assert.match(cards.get(1010).text, /التكليف #2: تقرير الميزانية/u);
+  assert.deepEqual(statuses(), original);
+  await press(1010, 'تأكيد الربط والتعديل');
+  assert.equal(reply().task_id, 2);
+  assert.deepEqual(statuses(), original.map((status, i) => i === 1 ? 'done' : status));
+});
+
 for (const ambiguous of [false, true]) test(
   `an old direct confirmation cannot apply a mismatched saved proposal (ambiguous: ${ambiguous})`, async t => {
   const { db, cards, forward, press, update, chat, api } = fixture(t);

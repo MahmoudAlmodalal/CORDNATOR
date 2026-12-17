@@ -1,6 +1,6 @@
 'use strict';
 const { trainerChoices, trainerIdentity, formerTrainerReplySelection } = require('./trainers');
-const { candidates, requestAfterReply, hasAmbiguousDeliveryMatch, deliveryProposalConflict, confirmedLink, replyOutcome, reportsDeliveryAccessFailure } = require('./replies');
+const { candidates, requestAfterReply, hasAmbiguousDeliveryMatch, prioritizeDeliveryChoices, deliveryProposalConflict, confirmedLink, replyOutcome, reportsDeliveryAccessFailure } = require('./replies');
 const { duePrompt, formatDeadline, formatSavedDeadline, readDueDraft } = require('./dates');
 const { kpiHoldRecordWarning } = require('./kpi-hold-receipt');
 const { inspectKpi, inspectKpiGroup, hasLegacyFenceHiddenKpi, hasNumberedKpiHeading, groupedKpiAcknowledged, explicitKpiArchiveDateStatus, implicitKpiPeriod } = require('./trainer-sheet-data');
@@ -177,8 +177,12 @@ function renderCard(db, m, view = {}) {
   const menu = view.menu || (!trainer ? 'trainers' : type === 'unknown' ? 'types' : '');
   if (menu === 'trainers' || menu === 'tasks') {
     const people = menu === 'trainers';
-    const choices = people ? trainerChoices(db, view.alias, { includeInactiveWithOpenTasks: formerTrainerReplySelection(m) })
+    const available = people ? trainerChoices(db, view.alias, { includeInactiveWithOpenTasks: formerTrainerReplySelection(m) })
       : candidates(db, trainer).filter(t => t.id !== m.id);
+    const choices = !people && pendingReply ? prioritizeDeliveryChoices(available, m) : available;
+    if (choices !== available && choices[0] !== available[0]) {
+      lines.push('تظهر التكليفات الأقرب لما سُلّم أولًا؛ باقي الخيارات متاحة في القائمة.');
+    }
     const page = Math.max(0, Math.min(view.page || 0, Math.ceil(choices.length / 8) - 1));
     for (const item of choices.slice(page * 8, page * 8 + 8)) {
       const former = people && item.active === 0;

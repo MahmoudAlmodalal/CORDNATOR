@@ -361,6 +361,16 @@ function hasAmbiguousDeliveryMatch(db, reply) {
   return !matching.next().done && !matching.next().done;
 }
 
+function prioritizeDeliveryChoices(options, reply) {
+  const subject = deliverySubjectForReply(reply);
+  if (!subject || replyOutcome(reply.original_text) !== 'done') return options;
+  const first = [...matchingDeliveryTasks(options, reply, subject)];
+  if (!first.length || first.length === options.length) return options;
+  const ids = new Set(first.map(task => task.id));
+  // Keep the same order within both groups and keep manual alternatives.
+  return [...first, ...options.filter(task => !ids.has(task.id))];
+}
+
 function uniqueDeliveryTask(options, reply, subject) {
   const matching = matchingDeliveryTasks(options, reply, subject);
   const first = matching.next();
@@ -428,5 +438,5 @@ function confirmReply(db, messageId, taskId) {
   return confirmed;
 }
 
-module.exports = { replyOutcome, candidates, suggestTask, requestAfterReply, hasAmbiguousDeliveryMatch, deliveryProposalConflict, prepareReply, confirmReply, recompute,
+module.exports = { replyOutcome, candidates, suggestTask, requestAfterReply, hasAmbiguousDeliveryMatch, prioritizeDeliveryChoices, deliveryProposalConflict, prepareReply, confirmReply, recompute,
   confirmedReplyOrder, confirmedLink, awaitingReview, excludedFromReview, reportsDeliveryAccessFailure };
