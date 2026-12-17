@@ -23,9 +23,13 @@ function buildPreview(db, trainers, taskId) {
   catch { return 'تعذّر التحقّق من ربط ملفات الخطة. راجع /sync.'; }
   const info = planPlacementPreview(db, targets, taskId);
   if (!info) return 'لم أجد تكليفًا محفوظًا برابط طلب مطابق لهذا الرقم.';
+  const pendingDeadline = info.hasDueDraft
+    ? 'تعديل الموعد لم يُحفظ بعد؛ لا تُستخدم المسودّة لتحديد شهر الخطة.' +
+      (info.hasTaskCard ? ` لمتابعة التعديل: /task ${taskId}.` : '') : '';
   if (!('month' in info)) return (info.problem === 'deadline'
     ? 'الموعد المحفوظ غير صالح؛ لا يمكن تحديد شهر الخطة من تاريخ الطلب بدلًا منه.'
-    : 'تاريخ الطلب ووقت التحويل غير صالحين؛ لا يمكن تحديد شهر الخطة.') + ` راجع /task ${taskId}.`;
+    : 'تاريخ الطلب ووقت التحويل غير صالحين؛ لا يمكن تحديد شهر الخطة.') +
+    (pendingDeadline ? `\n${pendingDeadline}` : info.hasTaskCard ? ` راجع /task ${taskId}.` : ' راجع رابط الطلب في الأرشيف.');
   const dates = { deadline: 'الموعد المحفوظ', original: 'تاريخ الطلب', receipt: 'وقت التحويل' };
   const sources = { explicit: 'الأسبوع مذكور في الطلب', calendar: 'الأسبوع محسوب من التاريخ', saved: 'اختيار محفوظ للربط الحالي' };
   const problems = { conflict: 'تعارض في أسابيع الطلب', unsupported: 'الأسبوع المطلوب خارج نطاق القالب',
@@ -40,6 +44,7 @@ function buildPreview(db, trainers, taskId) {
   if (info.hasDraft) {
     lines.push('المعاينة من البيانات المحفوظة فقط. راجع مسودّة تصحيح الطلب في /pending تصحيح قبل اختيار أسبوع.');
   }
+  if (pendingDeadline) lines.push(pendingDeadline);
   if (!info.mapped) {
     const otherMonthMapped = targets.some(target => target.trainer.id === info.trainerId);
     const next = otherMonthMapped

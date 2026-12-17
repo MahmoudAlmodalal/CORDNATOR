@@ -542,15 +542,17 @@ function resolvedPlanWeek(task, destination, target, readDecision) {
 function planPlacementPreview(db, targets, taskId) {
   if (!Number.isSafeInteger(taskId) || taskId <= 0) return null;
   const task = db.prepare(`SELECT t.id,t.trainer_id,t.due_at,m.original_text,m.message_key AS request_key,m.draft,
+    t.due_draft IS NOT NULL AS has_due_draft,m.task_id IS t.id AS has_task_card,
     ${planMonthInstant} AS instant,${planDateSource} AS date_source
     FROM tasks t ${planRequestJoin} WHERE t.id=?`).get(taskId);
   if (!task) return null;
-  if (task.instant == null) return { trainerId: task.trainer_id, problem: task.due_at ? 'deadline' : 'request_date' };
+  const deadlineEdit = { hasDueDraft: Boolean(task.has_due_draft), hasTaskCard: Boolean(task.has_task_card) };
+  if (task.instant == null) return { ...deadlineEdit, trainerId: task.trainer_id, problem: task.due_at ? 'deadline' : 'request_date' };
   const destination = period(task.instant, 0);
   const target = targets.find(entry => entry.trainer.id === task.trainer_id && entry.month === destination.month);
   const local = resolvedPlanWeek(task, destination, target,
     id => db.prepare('SELECT value FROM settings WHERE key=?').get(planWeekDecisionKey(id))?.value);
-  return { ...local, month: destination.month, day: localDay.format(localDate(task.instant)),
+  return { ...local, ...deadlineEdit, month: destination.month, day: localDay.format(localDate(task.instant)),
     dateSource: task.date_source, mapped: Boolean(target), trainerId: task.trainer_id, hasDraft: task.draft != null };
 }
 

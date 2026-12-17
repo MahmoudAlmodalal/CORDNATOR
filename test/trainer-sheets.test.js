@@ -3921,6 +3921,7 @@ test('moving a deadline to an unlinked month reports the missing plan until the 
   const now = new Date('2025-12-28T10:00:00Z');
   const sync = () => syncTrainerSheets(db, sheetTargets([trainer]), api, now);
   const { parsePlanMissingRequest, sendPlanMissingReport } = require('../src/plan-missing-report');
+  const { parsePlanPreviewRequest, sendPlanPreviewReply } = require('../src/plan-preview-command');
   let card;
   const chat = { type: 'private', id: 11 };
   const from = { id: 11 };
@@ -3929,7 +3930,9 @@ test('moving a deadline to an unlinked month reports the missing plan until the 
     let result;
     const send = async reply => { result = reply; };
     const missing = parsePlanMissingRequest(message);
+    const preview = parsePlanPreviewRequest(message);
     if (missing) await sendPlanMissingReport(db, [trainer], message, missing, send);
+    else if (preview) await sendPlanPreviewReply(db, [trainer], message, preview, send);
     else await sendSyncReport(db, [trainer], message, parseSyncRequest(message), send, () => now.getTime());
     return result;
   };
@@ -3955,12 +3958,26 @@ test('moving a deadline to an unlinked month reports the missing plan until the 
 
   await press('تعديل الموعد');
   await press('2026-01-01');
+  const provisional = () => db.prepare('SELECT due_at,due_draft,last_reminder_for FROM tasks WHERE id=1').get();
+  const beforePreview = provisional();
+  assert.equal(beforePreview.due_at, '2025-12-30T15:00:00.000Z');
+  assert.equal(JSON.parse(beforePreview.due_draft).day, '2026-01-01');
+  const whileEditing = await report(87, '/planpreview ١');
+  assert.match(whileEditing, /معاينة خطة التكليف #1 · 2025-12 · الأسبوع 4/u);
+  assert.match(whileEditing, /تعديل الموعد لم يُحفظ بعد[^\n]+\/task 1/u);
+  assert.doesNotMatch(whileEditing, /2026-01|fake-|تقرير الحضور/u);
+  assert.deepEqual(provisional(), beforePreview);
+  assert.deepEqual(batches, ['fake-december']);
+  assert.deepEqual(reads, ['fake-december']);
   await update({ message: { chat, from, message_id: 2, text: '٠٠:١٥', reply_to_message: { message_id: 300 } } });
   await sync();
   assert.deepEqual(batches, ['fake-december', 'fake-december']);
   assert.deepEqual(old[1], cell('عنوان حرّره المنسّق يدويًا'));
   assert.deepEqual(old[2], {});
   assert.deepEqual({ ...db.prepare('SELECT id,due_at FROM tasks').get() }, { id: 1, due_at: '2025-12-31T22:15:00.000Z' });
+  const savedPreview = await report(88, '/planpreview ١');
+  assert.match(savedPreview, /معاينة خطة التكليف #1 · 2026-01 · الأسبوع 1/u);
+  assert.doesNotMatch(savedPreview, /تعديل الموعد لم يُحفظ بعد/u);
   const readCount = reads.length;
   const waiting = await report(90, '/sync ٢٠٢٦-٠١ id trainer');
   assert.match(waiting, /تكليفات محفوظة بلا ملف خطة للشهر[\s\S]+مدرب تجريبي · 2026-01: 1/u);
