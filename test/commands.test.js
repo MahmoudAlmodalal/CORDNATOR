@@ -362,6 +362,33 @@ test('/sync separates intake, reply review, and saved corrections from undeliver
   assert.doesNotMatch(inbox.at(-1).text, /بانتظار قرار المنسّق/u);
 });
 
+test('/sync distinguishes unreadable OneDrive attempts from earlier and current attempts', async t => {
+  const { request, filename } = fixture(t, db => db.exec("INSERT INTO settings(key,value) VALUES ('export_pending','3')"));
+  const pages = [];
+  const api = { async send(text) { pages.push(text); }, async upload() { assert.fail('no provider action'); },
+    async card() { assert.fail('no card action'); } };
+  const diagnostic = /تعذّر قراءة نتيجة محاولة الرفع المحفوظة في OneDrive/u;
+  const report = async (id, value) => {
+    const db = openDb(filename);
+    try {
+      if (value !== undefined) db.prepare("INSERT OR REPLACE INTO settings(key,value) VALUES ('export_last_issue',?)").run(value);
+      await request('/sync', api, id);
+      assert.equal(db.prepare("SELECT value FROM settings WHERE key='export_pending'").get().value, '3');
+      assert.equal(db.prepare("SELECT value FROM settings WHERE key='export_last_issue'").get()?.value, value);
+      assert.doesNotMatch(pages.at(-1), /private fixture/u);
+      return pages.at(-1);
+    } finally { db.close(); }
+  };
+  assert.doesNotMatch(await report(211), diagnostic);
+  assert.match(await report(212, '{private fixture'), diagnostic);
+  assert.match(await report(213, JSON.stringify({ generation: '3', file: 'archive', status: 'private fixture' })), diagnostic);
+  const older = await report(214, JSON.stringify({ generation: '2', file: 'archive', status: 403 }));
+  assert.doesNotMatch(older, /HTTP 403|تعذّر قراءة نتيجة محاولة الرفع/u);
+  const current = await report(215, JSON.stringify({ generation: '3', file: 'archive', status: null, unconfirmed: true }));
+  assert.match(current, /ملف الأرشيف: لم يصل تأكيد الرفع/u);
+  assert.doesNotMatch(current, diagnostic);
+});
+
 test('the delivery queue shows unsent cards and pending updates without retrying them', async t => {
   const { request, filename } = fixture(t, db => db.exec(`
     INSERT INTO trainers(id,name) VALUES ('a','اسم خاص');

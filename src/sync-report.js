@@ -119,7 +119,7 @@ function describeIssue(issue, taskDateHint = '') {
 
 function oneDriveStatusText(db, asOf, configured) {
   const { pending, pendingUnreadable, archiveUploaded, archiveMatchesEarlier, archiveNeedsRefresh, archiveReceiptUnreadable,
-    lastSuccess, lastSuccessUnreadable, issue, retryAt, retryDelayUnreadable } = exportStatus(db, asOf);
+    lastSuccess, lastSuccessUnreadable, issue, issueUnreadable, retryAt, retryDelayUnreadable } = exportStatus(db, asOf);
   const lines = ['OneDrive (بتوقيت القدس)', lastSuccess != null
     ? `آخر رفع مؤكّد للملفّين: ${formatDeadline(lastSuccess)}`
     : lastSuccessUnreadable ? 'وقت آخر رفع محفوظ غير صالح؛ سيظهر الوقت بعد رفع ناجح.' : 'لا يوجد رفع مؤكّد للملفّين بعد'];
@@ -137,6 +137,7 @@ function oneDriveStatusText(db, asOf, configured) {
     }
   }
   if (archiveReceiptUnreadable) lines.push('تأكيد رفع الأرشيف المحفوظ غير صالح؛ لا يُعتمد عليه لتخطّي رفع الأرشيف.');
+  if (issueUnreadable) lines.push('تعذّر قراءة نتيجة محاولة الرفع المحفوظة في OneDrive. الطلب ما زال بانتظار الرفع؛ راجع الحالة بعد الفحص التالي.');
   if (issue) {
     const file = issue.file === 'tracking' ? 'ملف المتابعة' : 'ملف الأرشيف';
     const { status } = issue;

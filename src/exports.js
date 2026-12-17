@@ -5,7 +5,7 @@ const { ProviderRequestError, MissingUploadConfirmationError } = require('./prov
 const { readThrottle, nextThrottle } = require('./provider-throttle');
 const { sqlCalendarInstant, sqlDeadline, instantMillis, confirmedAtMillis } = require('./sql-timestamps');
 const { confirmedLink } = require('./replies');
-const { validExportGeneration, readArchiveSnapshotReceipt, pendingExportRetryDelay, exportThrottle } = require('./export-receipts');
+const { validExportGeneration, readArchiveSnapshotReceipt, readExportAttemptResult, pendingExportRetryDelay, exportThrottle } = require('./export-receipts');
 
 const { statuses } = require('./labels');
 const trackingColumns = [
@@ -57,17 +57,6 @@ function savedArchiveReceipt(select, archiveGeneration, pending) {
     ? { hash: receipt.hash, unreadable: false } : { hash: null, unreadable: true };
 }
 
-function issueForSnapshot(raw, pending, file) {
-  if (!raw || pending == null) return null;
-  try {
-    const issue = JSON.parse(raw);
-    if (issue?.generation !== pending || issue.file !== file) return null;
-    const { status } = issue;
-    return { file, status: Number.isInteger(status) && status >= 400 && status <= 599 ? status : null,
-      unconfirmed: issue.unconfirmed === true };
-  } catch { return null; }
-}
-
 function exportStatus(db, asOf = Date.now()) {
   const select = db.prepare('SELECT value FROM settings WHERE key=?');
   const pending = select.get('export_pending')?.value;
@@ -82,6 +71,10 @@ function exportStatus(db, asOf = Date.now()) {
   const { until, unreadable: retryDelayUnreadable } = pendingExportRetryDelay(select, pending);
   const savedSuccess = select.get(lastExportSuccess)?.value;
   const lastSuccess = confirmedAtMillis(savedSuccess, asOf);
+  const rawIssue = pending != null && !pendingUnreadable ? select.get(lastExportIssue)?.value : undefined;
+  const savedIssue = readExportAttemptResult(rawIssue);
+  const matchingIssue = savedIssue?.generation === pending && savedIssue?.file === (archiveUploaded ? 'tracking' : 'archive')
+    ? { file: savedIssue.file, status: savedIssue.status, unconfirmed: savedIssue.unconfirmed } : null;
   return {
     pending: pending != null,
     pendingUnreadable,
@@ -91,8 +84,8 @@ function exportStatus(db, asOf = Date.now()) {
     archiveReceiptUnreadable,
     lastSuccess,
     lastSuccessUnreadable: savedSuccess != null && lastSuccess == null,
-    issue: pendingUnreadable ? null
-      : issueForSnapshot(select.get(lastExportIssue)?.value, pending, archiveUploaded ? 'tracking' : 'archive'),
+    issue: matchingIssue,
+    issueUnreadable: rawIssue !== undefined && !savedIssue,
     retryAt: until > asOf ? until : null,
     retryDelayUnreadable,
   };

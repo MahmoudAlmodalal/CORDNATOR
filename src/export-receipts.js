@@ -17,6 +17,18 @@ function readTelegramArchiveReceipt(value) {
   return match ? { hash: match[1], trackingRejected: Boolean(match[2]) } : null;
 }
 
+function readExportAttemptResult(raw) {
+  if (typeof raw !== 'string') return null;
+  try {
+    const result = JSON.parse(raw);
+    if (!result || !validExportGeneration(result.generation) || !['archive', 'tracking'].includes(result.file)) return null;
+    const { status, unconfirmed } = result;
+    if (status != null && (!Number.isInteger(status) || status < 400 || status > 599)) return null;
+    if (unconfirmed !== undefined && typeof unconfirmed !== 'boolean') return null;
+    return { generation: result.generation, file: result.file, status: status ?? null, unconfirmed: unconfirmed === true };
+  } catch { return null; }
+}
+
 function pendingExportRetryDelay(select, pending) {
   const stored = pending != null ? select.get(exportThrottle)?.value : null;
   const delay = readThrottle(stored);
@@ -24,4 +36,4 @@ function pendingExportRetryDelay(select, pending) {
 }
 
 module.exports = { maxExportGeneration, validExportGeneration, readArchiveSnapshotReceipt, readTelegramArchiveReceipt,
-  pendingExportRetryDelay, exportThrottle };
+  pendingExportRetryDelay, exportThrottle, readExportAttemptResult };

@@ -15,7 +15,7 @@ const { unconfirmedReminderCountSql } = require('../src/reminder-query');
 const { inconsistentCardCount } = require('../src/card-delivery-status');
 const { dailySummaryProgress, pendingCardCounts, unconfirmedCardCommand, unconfirmedReminderCommand,
   invalidDeadlineCount, invalidDeadlineCommand, damagedDraftCommand, pendingReportBackupWarnings } = require('../src/summary');
-const { validExportGeneration, readArchiveSnapshotReceipt, pendingExportRetryDelay } = require('../src/export-receipts');
+const { validExportGeneration, readArchiveSnapshotReceipt, readExportAttemptResult, pendingExportRetryDelay } = require('../src/export-receipts');
 const { scheduledCheckTimestamp, scheduledExecutionStart, scheduledResult } = require('../src/schedule-status');
 const { sheetSyncBackupWarnings } = require('../src/trainer-sheets');
 const { unreadablePlanWeekDecisionCount } = require('../src/plan-week-receipt');
@@ -225,6 +225,10 @@ function checkExportProgress(db) {
     if (!receipt || receipt.generation !== archive) {
       throw new BackupCheckError('OneDrive archive fingerprint does not match the saved upload receipt.');
     }
+  }
+  const issue = setting.get('export_last_issue')?.value;
+  if (pending != null && issue !== undefined && !readExportAttemptResult(issue)) {
+    console.warn('The saved OneDrive upload attempt result could not be read. The upload queue remains pending; review /sync after the next scheduled check.');
   }
   const lastSuccess = setting.get('export_last_success')?.value;
   if (lastSuccess != null && confirmedAtMillis(lastSuccess, Date.now()) == null) {

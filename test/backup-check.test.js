@@ -71,6 +71,35 @@ test('backup validation distinguishes missing, unreadable and future scheduled-c
   assert.doesNotMatch(verify(), invalidResult);
 });
 
+test('backup check warns about malformed OneDrive attempt details without altering the queue', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'cordnator-backup-onedrive-attempt-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const filename = join(dir, 'private-export-attempt.sqlite');
+  const fixture = openDb(filename);
+  fixture.exec("INSERT INTO settings(key,value) VALUES ('export_pending','3')");
+  fixture.close();
+  const verify = value => {
+    const db = openDb(filename);
+    try {
+      if (value !== undefined) db.prepare("INSERT OR REPLACE INTO settings(key,value) VALUES ('export_last_issue',?)").run(value);
+    } finally { db.close(); }
+    const original = readFileSync(filename), files = readdirSync(dir);
+    const result = spawnSync(process.execPath, [resolve(__dirname, '../scripts/check-backup.js'), filename],
+      { cwd: dir, env: {}, encoding: 'utf8' });
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /passed its local integrity check/u);
+    assert.doesNotMatch(result.stdout + result.stderr, /private-export|fixture private file/u);
+    assert.deepEqual(readFileSync(filename), original);
+    assert.deepEqual(readdirSync(dir), files);
+    return result.stderr;
+  };
+  const warning = /The saved OneDrive upload attempt result could not be read/u;
+  assert.doesNotMatch(verify(undefined), warning);
+  assert.match(verify(JSON.stringify({ generation: '3', file: 'fixture private file', status: 503 })), warning);
+  assert.doesNotMatch(verify(JSON.stringify({ generation: '2', file: 'tracking', status: 503 })), warning);
+  assert.doesNotMatch(verify(JSON.stringify({ generation: '3', file: 'archive', status: null, unconfirmed: true })), warning);
+});
+
 test('backup validation warns only for an unreadable stored Telegram retry delay', t => {
   const dir = mkdtempSync(join(tmpdir(), 'cordnator-backup-telegram-delay-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
