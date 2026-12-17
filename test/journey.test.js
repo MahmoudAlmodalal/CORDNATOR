@@ -822,6 +822,30 @@ test('an upload request is completed only by a confirmed positive upload reply',
     ['ما رفعتش التقرير', 'رفعت التقرير؟', 'رفعتش التقرير بس رفعت الفيديو', 'رَفعت التقرير']);
 });
 
+test('an explicit failed upload leaves the task open after linking and keeps its reminder', async t => {
+  const { replyOutcome } = require('../src/replies');
+  for (const reply of ['رفعت التقرير بس الرفع فشل', 'رفعت التقرير، لكن فشل رفع التقرير',
+    'رفعت التقرير بس الرفع فشل، وبعدين رفعت الفيديو', 'رفعت التقرير بس الرفع فشل، وبعدين رح أعيد رفع التقرير']) {
+    assert.equal(replyOutcome(reply), 'followup', reply);
+  }
+  for (const reply of ['رفعت التقرير', 'رفعت التقرير بس رفع الفيديو فشل',
+    'رفعت التقرير بس الرفع فشل، وبعدين أعدت رفع التقرير']) {
+    assert.equal(replyOutcome(reply), 'done', reply);
+  }
+  const now = new Date('2027-01-01T10:00:00Z');
+  const { db, forward, press } = fixture(t, now);
+  await forward(1, 'ارفع التقرير بتاريخ 2027-01-02 الساعة ١٧', 42, now.getTime() / 1000);
+  await forward(2, 'رفعت التقرير بس الرفع فشل', 42, now.getTime() / 1000 + 1);
+  await press(1001, 'تأكيد الربط');
+  const task = () => db.prepare('SELECT status,due_at,last_reminder_for FROM tasks WHERE id=1').get();
+  const due = '2027-01-02T15:00:00.000Z';
+  assert.deepEqual({ ...task() }, { status: 'following', due_at: due, last_reminder_for: null });
+  const sent = [];
+  await sendReminders(db, new Date(due), async (_text, replyTo) => sent.push(replyTo));
+  await sendReminders(db, new Date('2027-01-02T15:01:00Z'), async (_text, replyTo) => sent.push(replyTo));
+  assert.deepEqual(sent, [1000]);
+});
+
 test('confirming a conditional completion reply leaves the task open', async t => {
   const { db, forward, press } = fixture(t);
   const status = () => db.prepare('SELECT status FROM tasks WHERE id=1').get().status;

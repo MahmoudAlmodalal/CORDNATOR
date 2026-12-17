@@ -294,6 +294,23 @@ function hasCorrectedMissingAttachment(words) {
     || (sent != null && completedDocumentWithAttachment.exec(sent)?.[1] === subject);
 }
 
+const failedUploadLead = /(?:^|[\s،,؛;.!])(?:رفعت(?:ه|ها)?|تم (?:ال)?رفع)$/u;
+const uploadFailureSplit = /[،,؛;.!]+\s*|\s+(?=و?(?:بس|لكن)\s+(?:رفع|الرفع|فشل)(?![\p{L}\p{M}\p{N}_]))/u;
+const failedUpload = /^(?:و?(?:بس|لكن)\s+)?(?:(?:الرفع|رفع\s+(.+?))\s+فشل|فشل\s+(?:الرفع|رفع\s+(.+)))$/u;
+const confirmedReupload = /^(?:و\s*)?(?:بعدين|بعدها|ثم)\s+(?:اعدت رفع|تمت اعاده رفع|رفعت)\s+(.+)$/u;
+
+function reportsFailedUpload(completion, delivery) {
+  if (!failedUploadLead.test(completion[0])) return false;
+  const [subject, failure, retry, ...rest] = delivery.replace(/[.!]+$/u, '').split(uploadFailureSplit).map(clause => clause.trim());
+  const match = failedUpload.exec(failure ?? '');
+  if (!subject || !match) return false;
+  const failedSubject = match[1] ?? match[2];
+  if (failedSubject && failedSubject !== subject) return false;
+  // Only a separate, explicit successful retry of the same named upload
+  // overrides the failure, not a promise or an upload of a different file.
+  return rest.length > 0 || confirmedReupload.exec(retry ?? '')?.[1] !== subject;
+}
+
 function replyOutcome(text) {
   const words = messageBodyForIntent(text).replace(/[أإآ]/gu, 'ا');
   const correctedAttachment = hasCorrectedMissingAttachment(words);
@@ -311,7 +328,7 @@ function replyOutcome(text) {
   // Check the delivery clause, not a later comment about another file.
   const delivery = words.slice(completion.index + completion[0].length).trim();
   const detail = delivery.split(/[.،,؛;!]/u, 1)[0].trim();
-  if (formalHalfDelivery.test(delivery) || reportsMissingPages(delivery, completion.groups?.leadingSubject)
+  if (reportsFailedUpload(completion, delivery) || formalHalfDelivery.test(delivery) || reportsMissingPages(delivery, completion.groups?.leadingSubject)
       || reportsMissingAttachment(delivery, completion.groups?.leadingSubject)
       || /^(?:فقط\s+)?جزءا?\s+(?:من|منها?)(?:\s|$)/u.test(detail)
       || /(?:^|[^\p{L}])جزئيا(?=$|[^\p{L}])/u.test(detail)
