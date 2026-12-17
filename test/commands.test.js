@@ -1126,6 +1126,47 @@ test('/pending تذكيرات lists only due, unconfirmed reminders without send
   assert.deepEqual(snapshot(), before);
 });
 
+test('long reminder pages keep the deadline and scoped review shortcut without sending reminders', async t => {
+  const { request, options, filename } = fixture(t, db => {
+    db.exec(`
+      INSERT INTO trainers(id,name,alias) VALUES ('a','أحمد','أحمد'),('b','سارة','سارة');
+      INSERT INTO messages(id,message_key,received_at,original_text,trainer_id,type,review,task_id) VALUES
+        (1,'fixture:1','2026-01-15T10:00:00Z','طلب خاص','a','request','recorded',1),
+        (3,'fixture:3','2026-01-15T10:00:00Z','طلب خاص','a','request','recorded',3);`);
+    const insert = db.prepare('INSERT INTO tasks(id,trainer_id,title,due_at) VALUES(?,?,?,?)');
+    for (const [id, trainer, minute] of [[1,'a','00'],[2,'a','01'],[3,'a','02'],[4,'b','03']]) {
+      insert.run(id, trainer, 'عنوان تجريبي ' + '📎'.repeat(3000), `2026-01-15T11:${minute}:00Z`);
+    }
+  });
+  options.clock = () => options.now.getTime();
+  const read = () => {
+    const db = openDb(filename);
+    try { return db.prepare('SELECT * FROM tasks ORDER BY id').all(); }
+    finally { db.close(); }
+  };
+  const before = read(), pages = [];
+  const api = { async send(text, replyTo) { pages.push({ text, replyTo }); },
+    async card() { assert.fail('viewing must not update any card'); },
+    async upload() { assert.fail('viewing must not upload'); } };
+  await request('/pending تذكيرات id a', api, 94);
+  await request('/pending تذكيرات id a', api, 94);
+  assert.equal(pages.length, 3);
+  const hint = /لمراجعة روابط الطلبات: \/pending روابط الطلبات id a$/u;
+  for (const [index, { text, replyTo }] of pages.entries()) {
+    assert.equal(replyTo, 94);
+    assert.ok(text.length <= 4096);
+    assert.equal(text.isWellFormed(), true, 'truncation must preserve whole characters');
+    assert.match(text, new RegExp(`2026-01-15 13:0${index}`, 'u'));
+  }
+  assert.match(pages[0].text, /\/task 1$/u);
+  assert.match(pages[1].text, /#2 · رابط الطلب غير صالح/u);
+  assert.match(pages[1].text, hint);
+  assert.match(pages[2].text, /\/task 3$/u);
+  assert.doesNotMatch(pages[0].text + pages[2].text, /لمراجعة روابط الطلبات/u);
+  assert.ok(pages.every(({ text }) => !/سارة|#4|طلب خاص/u.test(text)));
+  assert.deepEqual(read(), before);
+});
+
 test('/pending مراجعة lists unconfirmed replies without changing tasks or publishing reply text', async t => {
   const { request, filename } = fixture(t, db => db.exec(`
     INSERT INTO trainers(id,name) VALUES ('a','أحمد'),('b','سارة');
