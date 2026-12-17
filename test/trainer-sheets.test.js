@@ -1157,6 +1157,38 @@ test('unsupported subject routing identifies the affected trainer and month in a
     assert.match(report, /توقّفت المزامنة المجدولة لكل ملفات Google Sheets حتى تصحيح الربط/u);
     assert.doesNotMatch(report, /private-subject|private-workbook|fixture-valid-january|لا توجد ملفات Google Sheets مرتبطة/u);
   }
+
+  const seeded = openDb(options.filename);
+  try {
+    seeded.exec(`INSERT INTO messages(id,message_key,received_at,original_text,trainer_id,type,review,task_id) VALUES
+      (11,'fixture:11','2026-01-12T10:00:00Z','أرسل التقرير التجريبي','selected','request','recorded',11),
+      (12,'fixture:12','2026-03-12T10:00:00Z','أرسل الملف غير المرتبط','other','request','recorded',12);
+      INSERT INTO tasks(id,trainer_id,title,due_at) VALUES
+      (11,'selected','التقرير التجريبي','2026-01-12T12:00:00Z'),
+      (12,'other','الملف غير المرتبط','2026-03-12T12:00:00Z');`);
+  } finally { seeded.close(); }
+  const workbook = fakeWorkbook(trainers[0].name, 1, 2026).workbook;
+  const plan = workbook.sheets[0].data[0].rowData;
+  const manual = plan.find(row => row.values[0]?.userEnteredValue?.stringValue === 'الأسبوع 2');
+  manual.values[5] = { note: 'fixture manual note' };
+  const calls = [];
+  const repaired = [trainers[0], { ...trainers[1], google_sheets: {} }];
+  await run({ ...options, trainers: repaired, api: {
+    async send() {},
+    sheets: {
+      async read(id) { calls.push(['read', id]); return structuredClone(workbook); },
+      async write(id, requests) { calls.push(['write', id]); applyCellChanges(workbook, requests); },
+    },
+  } });
+  assert.deepEqual(calls, [['read', 'fixture-valid-january'], ['write', 'fixture-valid-january']]);
+  assert.ok(plan.some(row => row.values[1]?.note?.includes('plan:11')));
+  assert.ok(plan.every(row => !row.values[1]?.note?.includes('plan:12')));
+  assert.equal(manual.values[5].note, 'fixture manual note');
+  const checked = openDb(options.filename);
+  try {
+    assert.equal(checked.prepare('SELECT due_at FROM tasks WHERE id=12').get().due_at, '2026-03-12T12:00:00Z');
+    assert.equal(checked.prepare('SELECT task_id FROM messages WHERE id=12').get().task_id, 12);
+  } finally { checked.close(); }
 });
 
 test('a reused workbook never reports the old mapping success as the new month', async t => {
