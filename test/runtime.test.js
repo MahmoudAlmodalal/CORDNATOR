@@ -1173,7 +1173,7 @@ test('/sync does not report impossible or future saved timestamps as confirmed p
   save('2026-03-03T10:00:00Z', '2026-03-03T10:00:00.000Z');
   await report(3);
   assert.match(messages[2], /آخر رفع مؤكّد للملفّين: 2026-03-03 12:00/u);
-  assert.match(messages[2], /آخر نجاح مؤكّد: 2026-03-03 12:00/u);
+  assert.match(messages[2], /آخر نجاح سابق: 2026-03-03 12:00؛ لم يُتحقّق من مطابقته للربط الحالي/u);
 });
 
 test('previewing or cancelling a trainer correction does not upload unchanged workbooks', async t => {

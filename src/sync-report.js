@@ -571,6 +571,7 @@ function buildReport(db, trainers, { month, alias, localId }, asOf, { runtime = 
   });
   const failures = states.filter(({ hasProblem }) => hasProblem).length;
   const withoutResult = states.filter(({ hasProblem, state }) => !hasProblem && !state.lastSuccess).length;
+  const unboundSuccesses = states.filter(({ state }) => state.legacyMapping).length;
   const hasProtectionNotice = state => Boolean(state.protectedScores?.length || state.protectedPlanDeadlines || state.stalePlanDeadlines ||
     state.unreadablePlanObservation || state.unreadableScoreObservation);
   states.sort((a, b) => Number(b.hasProblem) - Number(a.hasProblem) ||
@@ -579,13 +580,16 @@ function buildReport(db, trainers, { month, alias, localId }, asOf, { runtime = 
   const { retryAt, unreadable } = reader.retry();
   let text = `${notices}\n\nآخر حالة مسجّلة لمزامنة Google Sheets (بتوقيت القدس)${period}\nالملفات: ${states.length} · بها مشكلة: ${failures}`;
   if (withoutResult) text += ` · بلا نتيجة مسجّلة: ${withoutResult}`;
+  if (unboundSuccesses) text += ` · نجاح سابق غير مرتبط بالإعداد الحالي: ${unboundSuccesses}`;
   if (unreadable) text += `\nتعذّر قراءة المهلة العامة المحفوظة لمزامنة Google Sheets؛ وقت الاستئناف غير معروف.`;
   if (retryAt) text += `\nمزامنة Google Sheets مؤجّلة حتى نحو ${formatDeadline(Math.ceil(retryAt / 60_000) * 60_000)}.`;
   for (const [index, target] of states.entries()) {
     const { trainer: targetTrainer, month: fileMonth, state, delay, hasProblem } = target;
     const name = trainerName(targetTrainer.name);
     const success = Date.parse(state.lastSuccess);
-    const result = Number.isFinite(success) ? `آخر نجاح مؤكّد: ${formatDeadline(success)}`
+    const result = state.legacyMapping && Number.isFinite(success)
+      ? `آخر نجاح سابق: ${formatDeadline(success)}؛ لم يُتحقّق من مطابقته للربط الحالي`
+      : Number.isFinite(success) ? `آخر نجاح مؤكّد: ${formatDeadline(success)}`
       : hasProblem ? 'لا يوجد نجاح مؤكّد بعد' : 'لا توجد نتيجة مزامنة مسجّلة';
     let taskDateHint = '';
     if (state.issue?.code === 'record_date' && Number.isSafeInteger(state.issue.taskId) && state.issue.taskId > 0) {

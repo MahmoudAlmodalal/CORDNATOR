@@ -537,6 +537,8 @@ async function syncTrainerSheets(db, targets, api, now, clock = Date.now, { rech
     const mapping = mappingFingerprint(trainer, month);
     const savedStatus = get.get(statusKey(spreadsheetId))?.value;
     const status = readSheetStatus(savedStatus, asOf, mapping);
+    // A failed or skipped check cannot bind a legacy success to this mapping.
+    const mappedSuccess = status.legacyMapping ? undefined : status.lastSuccess;
     const saveStatus = value => save.run(statusKey(spreadsheetId), JSON.stringify({ ...value, mapping }));
     let observedScores = status.protectedScores;
     let unreadableScoreObservation = status.unreadableScoreObservation;
@@ -560,7 +562,7 @@ async function syncTrainerSheets(db, targets, api, now, clock = Date.now, { rech
       const records = snapshot.months.get(month);
       if (records.error) throw records.error;
       if (!previous && !records.plans.length && !records.evaluations.length) {
-        if (status.issue && status.issue.code !== 'mapping_changed') saveStatus({ lastSuccess: status.lastSuccess, protectedScores: observedScores,
+        if (status.issue && status.issue.code !== 'mapping_changed') saveStatus({ lastSuccess: mappedSuccess, protectedScores: observedScores,
           protectedPlanDeadlines: observedPlanDeadlines, stalePlanDeadlines: observedStaleDeadlines, unreadablePlanObservation, unreadableScoreObservation });
         clearFileThrottle();
         continue;
@@ -614,7 +616,7 @@ async function syncTrainerSheets(db, targets, api, now, clock = Date.now, { rech
       const issue = syncIssue(error, operation);
       limited = issue.code === 'rate_limit';
       transaction(db, () => {
-        saveStatus({ lastSuccess: status.lastSuccess, protectedScores: observedScores,
+        saveStatus({ lastSuccess: mappedSuccess, protectedScores: observedScores,
           protectedPlanDeadlines: observedPlanDeadlines, stalePlanDeadlines: observedStaleDeadlines, unreadablePlanObservation, unreadableScoreObservation, issue });
         // 503 can be specific to a complex spreadsheet. Back off just that file.
         if ('status' in issue && issue.status === 503) {

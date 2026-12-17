@@ -1286,7 +1286,9 @@ test('a reused workbook never reports the old mapping success as the new month',
   const { mapping, ...legacy } = confirmed;
   const progress = settings.get(progressKey).value;
   db.prepare('UPDATE settings SET value=? WHERE key=?').run(JSON.stringify(legacy), statusKey);
-  await status(15, '2026-12');
+  const unbound = await status(15, '2026-12');
+  assert.match(unbound, /آخر نجاح سابق: 2027-01-02 13:00؛ لم يُتحقّق من مطابقته للربط الحالي/u);
+  assert.doesNotMatch(unbound, /آخر نجاح مؤكّد/u);
   assert.deepEqual(JSON.parse(settings.get(statusKey).value), legacy, 'the report stays read-only');
   await sync();
   assert.deepEqual(JSON.parse(settings.get(statusKey).value), { ...legacy, mapping });
@@ -1314,6 +1316,38 @@ test('a reused workbook never reports the old mapping success as the new month',
   assert.match(verified, /آخر نجاح مؤكّد: 2027-01-02 13:02/u);
   assert.doesNotMatch(verified, /بلا تأكيد محفوظ/u);
   assert.deepEqual(writes, [id, id]);
+});
+
+test('a failed check cannot promote a legacy Sheets success to the current mapping', async t => {
+  const { db, targets, calls, sync, failNextRead } = fixture(t);
+  const { trainer, spreadsheetId, month } = targets[0];
+  const key = 'google_sheets_status:' + spreadsheetId;
+  const get = db.prepare('SELECT value FROM settings WHERE key=?');
+  await sync();
+  const { mapping, ...legacy } = JSON.parse(get.get(key).value);
+  db.prepare('UPDATE settings SET value=? WHERE key=?').run(JSON.stringify(legacy), key);
+  db.exec(`INSERT INTO messages(message_key,original_text,received_at,trainer_id,type,review)
+    VALUES ('legacy:next','تقييم جودة الشرح للأسبوع ٣: ٦٠٪','2025-12-03T10:01:00Z','trainer','note','recorded');`);
+  const report = async message_id => {
+    let text;
+    await sendSyncReport(db, [trainer], { message_id, chat: { id: 7 } }, { month, localId: trainer.id },
+      async output => { text = output; }, () => Date.parse('2025-12-03T10:05:00Z'));
+    assert.doesNotMatch(text, /fake-sheet|fixture sheet read|٦٠٪/u);
+    return text;
+  };
+  assert.match(await report(121), /لم يُتحقّق من مطابقته للربط الحالي/u);
+  assert.deepEqual([calls.reads, calls.batches.length], [1, 1]);
+  failNextRead();
+  await assert.rejects(sync(), /fixture sheet read unavailable/u);
+  const failed = await report(122);
+  assert.match(failed, /تعذّرت المزامنة[^\n]+لا يوجد نجاح مؤكّد بعد/u);
+  assert.doesNotMatch(failed, /آخر نجاح مؤكّد:/u);
+  assert.equal(JSON.parse(get.get(key).value).lastSuccess, undefined);
+  assert.deepEqual([calls.reads, calls.batches.length], [2, 1]);
+  await sync();
+  assert.match(await report(123), /آخر نجاح مؤكّد:/u);
+  assert.equal(JSON.parse(get.get(key).value).mapping, mapping);
+  assert.deepEqual([calls.reads, calls.batches.length], [3, 2]);
 });
 
 test('an invalid archived request link holds only the known affected Sheets month', async t => {
@@ -4583,6 +4617,7 @@ for (const damagedStale of [false, true]) test(
   const damaged = { count: 1, cells: ['C6'], afterConfirmedInsert: 'private fixture receipt' };
   const valid = { count: 1, cells: ['C77'], afterConfirmedInsert: true };
   db.prepare('UPDATE settings SET value=? WHERE key=?').run(JSON.stringify({
+    ...JSON.parse(status()),
     lastSuccess: now.toISOString(),
     protectedPlanDeadlines: damagedStale ? valid : damaged,
     stalePlanDeadlines: damagedStale ? damaged : valid,
