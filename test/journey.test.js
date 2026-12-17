@@ -1741,6 +1741,37 @@ test('a legacy pending reply card previews the classification used at confirmati
   assert.equal(task().last_reminder_for, original.last_reminder_for);
 });
 
+test('an older reply missing its attachment previews follow-up before the coordinator confirms it', async t => {
+  const { db, cards, api, chat, forward, press, update } = fixture(t);
+  api.send = async () => {};
+  await forward(1, 'ارفع تقرير الحضور يوم ٢٠٢٦-١٢-١٥ الساعة ١٦', 42);
+  await forward(2, 'أرسل الملف يوم ٢٠٢٦-١٢-١٥ الساعة ١٦', 43);
+  await forward(3, 'بعثت الملف', 43);
+  await press(1002, 'تأكيد الربط');
+  await forward(4, 'رفعت تقرير الحضور، بس المرفق تبعه ناقص', 42);
+  db.prepare("UPDATE messages SET outcome='done' WHERE id=4 AND review='pending'").run();
+  const records = () => db.prepare('SELECT id,review,outcome,task_id,candidate_id FROM messages WHERE id IN (3,4) ORDER BY id').all();
+  const tasks = () => db.prepare('SELECT id,status,due_at,last_reply_id,last_reminder_for FROM tasks ORDER BY id').all();
+  const oldReplies = records(), oldTasks = tasks();
+  assert.equal(oldReplies[1].review, 'pending');
+  assert.equal(oldTasks[0].status, 'waiting');
+  assert.equal(oldTasks[1].status, 'done');
+  await update({ message: { chat, from: { id: 11 }, message_id: 100, text: '/review ٤' } });
+  assert.match(cards.get(1003).text, /التصنيف الحالي قبل التأكيد: متابعة/u);
+  assert.deepEqual(records(), oldReplies);
+  assert.deepEqual(tasks(), oldTasks);
+  await press(1003, 'تأكيد الربط');
+  assert.deepEqual(records()[0], oldReplies[0]);
+  assert.equal(records()[1].outcome, 'followup');
+  assert.deepEqual({ ...tasks()[0] }, { ...oldTasks[0], status: 'following', last_reply_id: 4 });
+  assert.deepEqual(tasks()[1], oldTasks[1]);
+  const reminders = [];
+  await sendReminders(db, new Date('2026-12-15T14:01:00Z'), async (text, replyTo) => { reminders.push({ text, replyTo }); });
+  assert.equal(reminders.length, 1);
+  assert.equal(reminders[0].replyTo, 1000);
+  assert.match(reminders[0].text, /تقرير الحضور/u);
+});
+
 for (const damaged of [false, true]) test(`canceling a preserved legacy reply draft refreshes only its pending proposal (damaged=${damaged})`, async t => {
   const now = new Date('2026-12-15T14:01:00Z');
   const { db, cards, api, chat, update, forward, press } = fixture(t, now);
