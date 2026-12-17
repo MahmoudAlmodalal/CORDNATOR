@@ -6272,3 +6272,64 @@ test('local plan reports accept copied horizontal spacing without merging lines 
     assert.equal(request('extra 2027-01 #أحمد'), null);
   }
 });
+
+test('copied plan report continuations stay on the same trainer and month without opening workbooks', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'cordnator-plan-report-pages-'));
+  const filename = join(dir, 'tracker.sqlite');
+  const db = openDb(filename);
+  t.after(() => { db.close(); rmSync(dir, { recursive: true, force: true }); });
+  const trainers = [
+    { id: 'a', name: 'أحمد علي', google_sheets: { '2027-01': 'synthetic-plan-a' } },
+    { id: 'b', name: 'مدرب آخر', google_sheets: { '2027-01': 'synthetic-plan-b' } },
+  ];
+  loadTrainers(db, trainers);
+  const message = db.prepare("INSERT INTO messages(id,message_key,received_at,original_text,trainer_id,type,review,task_id) VALUES (?, ?, ?, ?, ?, 'request', 'recorded', ?)");
+  const task = db.prepare('INSERT INTO tasks(id,trainer_id,title,due_at) VALUES (?, ?, ?, ?)');
+  const add = (id, trainer, month) => {
+    const due = month + '-15T15:00:00Z';
+    message.run(id, 'pagination-fixture:' + id, due, 'طلب خاص تجريبي من الأسبوع ٢ إلى الأسبوع ٣', trainer, id);
+    task.run(id, trainer, 'عنوان خاص تجريبي ' + id, due);
+  };
+  const ids = Array.from({ length: 13 }, (_, n) => n + 101);
+  for (const id of ids) {
+    add(id, 'a', '2027-01'); // Linked, but has conflicting weeks.
+    add(id + 100, 'a', '2027-02'); // No linked February plan.
+  }
+  add(116, 'b', '2027-01');
+  add(216, 'b', '2027-02');
+  add(301, 'a', '2027-03');
+  const snapshot = () => [db.prepare('SELECT * FROM tasks ORDER BY id').all(), db.prepare('SELECT * FROM messages ORDER BY id').all()];
+  const before = snapshot();
+  const now = new Date('2027-02-15T16:00:00Z');
+  let messageId = 500;
+  const command = async text => {
+    const replies = [];
+    await run({ filename, trainers, now, clock: () => now.getTime(), config: { chatId: 7, coordinatorId: 7 },
+      update: { message: { message_id: ++messageId, text, chat: { id: 7, type: 'private' }, from: { id: 7 } } },
+      api: {
+        async send(reply) { replies.push(reply); },
+        async card() { assert.fail('a listing must not open a task card'); },
+        async upload() { assert.fail('a listing must not start an upload'); },
+        get sheets() { assert.fail('a listing must not open a workbook'); },
+      } });
+    assert.equal(replies.length, 1);
+    assert.doesNotMatch(replies[0], /مدرب آخر|عنوان خاص|طلب خاص|synthetic-plan/u);
+    return replies[0];
+  };
+  for (const [prefix, month, expected] of [
+    ['/planconflicts', '2027-01', ids], ['/planmissing', '2027-02', ids.map(id => id + 100)],
+  ]) {
+    const arabic = value => String(value).replace(/[0-9]/gu, digit => '٠١٢٣٤٥٦٧٨٩'[digit]);
+    const listed = page => [...page.matchAll(/\/planpreview (\d+)\b/gu)].map(([, id]) => Number(id));
+    const first = await command(prefix + '\t' + arabic(month) + '\u00a0#أحمد\u202fعلي');
+    assert.match(first, new RegExp('أحمد علي · ' + month, 'u'));
+    assert.deepEqual(listed(first), expected.slice(0, 10));
+    const cursor = first.match(/^التالي: (\/[^\n]+)/mu)?.[1];
+    assert.equal(cursor, prefix + ' ' + month + ' id a بعد ' + expected[9]);
+    const second = await command(arabic(cursor).replaceAll(' ', '\u00a0'));
+    assert.match(second, new RegExp('أحمد علي · ' + month, 'u'));
+    assert.deepEqual(listed(second), expected.slice(10));
+    assert.doesNotMatch(second, /^التالي:/mu);
+  }
+  assert.deepEqual(snapshot(), before);
+});
