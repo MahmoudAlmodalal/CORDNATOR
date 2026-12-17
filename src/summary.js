@@ -472,7 +472,10 @@ function unresolvedMessageReport(db, after, correction, trainer, unassigned = fa
   if (!total) return correction ? `لا توجد مسودّات تصحيح معلّقة${savedTrainer}.`
     : `لا توجد رسائل بانتظار الفرز${savedTrainer}.${unassignedHint}`;
   const max = 20;
-  const nextRows = db.prepare(`SELECT m.id, m.type, m.trainer_id, m.card_id, m.card_creation_unconfirmed, ${received} AS received${correction ? ', m.draft' : ''}
+  // Only inspect active status for the visible intake rows. Do not load names or message bodies.
+  const detail = correction ? ', m.draft' : unassigned ? '' :
+    ', (SELECT active FROM trainers WHERE id=m.trainer_id) AS trainer_active';
+  const nextRows = db.prepare(`SELECT m.id, m.type, m.trainer_id, m.card_id, m.card_creation_unconfirmed, ${received} AS received${detail}
     FROM messages m WHERE ${predicate} ${scope} ${cursor.sql}
     ORDER BY received IS NULL, received, m.id LIMIT ?`).all(...params, ...cursor.params, max + 1);
   const rows = nextRows.slice(0, max);
@@ -483,8 +486,9 @@ function unresolvedMessageReport(db, after, correction, trainer, unassigned = fa
     const time = row.received == null ? 'وقت التحويل غير متاح' : formatDeadline(instantMillis(row.received));
     const needs = correction ? readCorrectionDraft(row.draft, row.id) ? 'تصحيح بانتظار المراجعة' : 'مسودّة غير قابلة للقراءة؛ ألغِها من البطاقة'
       : row.type === 'unknown' ? row.trainer_id == null ? 'تحديد النوع والمدرب' : 'تحديد النوع' : 'تحديد المدرب';
+    const inactive = row.trainer_active === 0 ? ' · المدرّب المحفوظ غير نشط' : '';
     const missing = missingCardHint(row);
-    lines.push(`• رسالة #${row.id} · ${time} · ${needs}${missing}`);
+    lines.push(`• رسالة #${row.id} · ${time} · ${needs}${inactive}${missing}`);
   }
   lines.push(`أوقات التحويل بتوقيت القدس. لفتح بطاقة، أرسل /${correction ? 'correction' : 'intake'} ${rows[0].id} مع رقم الرسالة المطلوبة.`);
   if (unassignedHint) lines.push(unassignedHint.trim());

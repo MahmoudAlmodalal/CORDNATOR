@@ -2251,12 +2251,21 @@ test('private intake can filter by saved trainer without hiding unassigned messa
   assert.deepEqual(ids(pages.at(-1)), [21]);
   await request('/pending intake id b', api, 184);
   assert.deepEqual(ids(pages.at(-1)), [22]);
+  assert.match(pages.at(-1), /رسالة #22[^\n]+تحديد النوع · المدرّب المحفوظ غير نشط/u);
   await request('/pending فرز id c', api, 185);
   assert.match(pages.at(-1), /لا توجد رسائل بانتظار الفرز · المدرب المحفوظ: ليلى/u);
   assert.match(pages.at(-1), /غير المسندة/u);
   await request('/pending فرز بعد ٢٠', api, 186);
   assert.deepEqual(ids(pages.at(-1)), [21, 22, 23]);
   assert.match(pages.at(-1), /رسالة #23[^\n]+تحديد النوع والمدرب/u);
+  assert.match(pages.at(-1), /رسالة #22[^\n]+المدرّب المحفوظ غير نشط/u);
+  assert.doesNotMatch(pages.at(-1), /رسالة #(21|23)[^\n]+غير نشط|أحمد|سامي|ليلى/u);
+  const updatedDirectory = openDb(filename);
+  try { updatedDirectory.exec("UPDATE trainers SET active=1 WHERE id='b'"); }
+  finally { updatedDirectory.close(); }
+  await request('/pending فرز بعد ٢٠', api, 187);
+  assert.deepEqual(ids(pages.at(-1)), [21, 22, 23]);
+  assert.doesNotMatch(pages.at(-1), /غير نشط/u);
   assert.ok(pages.every(text => !text.includes('fixture private content')));
 });
 
