@@ -65,6 +65,23 @@ test('a named upcoming weekday is not mistaken for today or a past reference', (
   assert.equal(parseDue('أرسل تقرير الخميس الماضي بكرا الساعة ١٧', anchor).dueAt, '2026-07-07T14:00:00.000Z');
 });
 
+test('an incompatible morning or evening qualifier keeps the day but never saves the conflicting clock', () => {
+  const anchor = '2027-01-01T08:00:00Z';
+  for (const clock of ['الساعة ١٧ صباحًا', '١٣:٣٠ صباحًا', 'الساعة ٠٠ مساءً', 'صباحًا الساعة ١٧ مساءً']) {
+    const parsed = parseDue('أرسل التقرير بكرا ' + clock, anchor);
+    assert.equal(parsed.dueAt, null, clock);
+    assert.deepEqual([parsed.draft?.day, parsed.draft?.hour, parsed.draft?.period], ['2027-01-02', null, null], clock);
+    assert.equal(enterDueTime(parsed.draft, '١٧ صباحًا'), null);
+    assert.equal(enterDueTime(parsed.draft, '٠٠ مساءً'), null);
+    assert.equal(enterDueTime(parsed.draft, '١٧:٣٠').dueAt, '2027-01-02T15:30:00.000Z');
+  }
+  for (const [clock, expected] of [
+    ['الساعة ١٧ مساءً', '2027-01-02T15:00:00.000Z'],
+    ['الساعة ٠٠ صباحًا', '2027-01-01T22:00:00.000Z'],
+    ['الساعة ١٧', '2027-01-02T15:00:00.000Z'],
+  ]) assert.equal(parseDue('أرسل التقرير بكرا ' + clock, anchor).dueAt, expected, clock);
+});
+
 test('UTC and GMT clock suffixes request a Jerusalem date and time instead of saving the written clock', () => {
   const anchor = '2027-01-01T08:00:00Z';
   for (const clock of ['17:30 GMT+3', '١٧:٣٠ UTC', '17:30 UTC+03:00', '17:30 utc−05:00', '17:30GMT', '١٧ GMT']) {

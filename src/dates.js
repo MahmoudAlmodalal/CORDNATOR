@@ -182,6 +182,8 @@ const eveningPhrase = dayPhrase(eveningWords);
 const periodOf = word => !word ? null : /^(?:صباح|فجر)/u.test(word) ? 'am' : 'pm';
 const isNightBoundary = (word, hour) => hour === 12 && word?.startsWith('ليل');
 
+const incompatiblePeriod = (hour, period) => (hour === 0 && period === 'pm') || (hour > 12 && period === 'am');
+
 function clockPeriod(text, match, hour) {
   const beforeWord = text.slice(0, match.index).match(clockPeriodBefore)?.[1];
   const afterWord = text.slice(match.index + match[0].length).match(clockPeriodAfter)?.[1];
@@ -191,7 +193,9 @@ function clockPeriod(text, match, hour) {
   const after = periodOf(afterWord);
   // A qualifier elsewhere in the forwarded message may describe its subject,
   // not the deadline. Competing qualifiers next to the clock need clarification.
-  return { period: before && after && before !== after ? null : after ?? before };
+  const period = after ?? before;
+  const conflictingPeriod = (before != null && after != null && before !== after) || incompatiblePeriod(hour, period);
+  return { period: conflictingPeriod ? null : period, conflictingPeriod };
 }
 
 function needsOffsetAnchor(text) {
@@ -342,7 +346,7 @@ function enterDueTime(draft, text) {
   if (!label && !fraction && !qualifier && !draft.period) return null;
   const hour = hourName(rawHour) ?? Number(rawHour);
   const { beforeHour, minute } = spokenMinutes(fraction);
-  if (hour > 23 || minute > 59) return null;
+  if (hour > 23 || minute > 59 || incompatiblePeriod(hour, periodOf(qualifier))) return null;
   const nightBoundary = isNightBoundary(qualifier, hour);
   const period = hour === 0 || hour > 12 ? '24h' : nightBoundary ? null : periodOf(qualifier) ?? draft.period;
   return finish({ ...draft, hour, minute, period, ...(beforeHour ? { beforeHour } : {}),
@@ -369,10 +373,10 @@ function readClock(text, match) {
   return { clockText, hour, beforeHour, minute, conflictingMinutes, ...choice };
 }
 
-function clockKey({ hour, beforeHour, minute, period, conflictingMinutes, nightBoundary }) {
+function clockKey({ hour, beforeHour, minute, period, conflictingMinutes, conflictingPeriod, nightBoundary }) {
   const qualifier = hour === 0 || hour > 12 ? '24h' : period;
   const wallHour = qualifier === 'am' ? hour % 12 : qualifier === 'pm' ? hour % 12 + 12 : hour;
-  return JSON.stringify([wallHour, minute, !!qualifier, !!beforeHour, conflictingMinutes, !!nightBoundary]);
+  return JSON.stringify([wallHour, minute, !!qualifier, !!beforeHour, conflictingMinutes, !!conflictingPeriod, !!nightBoundary]);
 }
 
 const statedZone = /(?<![\p{L}\p{M}\p{N}_])(?:بتوقيت|بالتوقيت|حسب\s+توقيت)\s+(Asia\/Jerusalem|[\p{L}\p{M}]+)/giu;
@@ -509,8 +513,9 @@ function parseDue(text, anchorIso) {
     // competing dates, don't borrow a clock from the unchosen date either.
     return finish({ ...dateDraft, hour: null, minute: 0, period: null });
   }
-  const { clockText, hour, beforeHour, minute, conflictingMinutes, nightBoundary, period: writtenPeriod } =
+  const { clockText, hour, beforeHour, minute, conflictingMinutes, conflictingPeriod, nightBoundary, period: writtenPeriod } =
     readClock(deadlineText, clockMatch);
+  if (conflictingPeriod) return finish({ ...dateDraft, hour: null, minute: 0, period: null });
   let period = writtenPeriod;
   if (!Number.isInteger(hour) || hour > 23 || minute > 59 || conflictingMinutes) {
     if (period || (clockText && (day || ambiguousDay))) return finish({ ...dateDraft, hour: null, minute: 0, period });
