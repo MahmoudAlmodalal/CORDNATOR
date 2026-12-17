@@ -284,6 +284,24 @@ test('direct missing-page reports apply only to the delivered document', () => {
   ]) assert.equal(replyOutcome(text), 'done', text);
 });
 
+test('a missing attachment of the delivered report keeps it open, unlike an unrelated attachment', () => {
+  for (const text of [
+    'رفعت التقرير، بس المرفق تبعه ناقص',
+    'رفعت التقرير بدون مرفقه',
+    'رفعت التقرير، والمرفق مفقود',
+    'انرفع تقرير الحضور، بس المرفق تبعه ناقص',
+    'بعثت الملف بدون المرفق، شكرًا!',
+  ]) {
+    assert.equal(classify(text), 'reply', text);
+    assert.equal(replyOutcome(text), 'followup', text);
+  }
+  for (const text of [
+    'رفعت التقرير، بس مرفق العرض ناقص',
+    'رفعت التقرير، والمرفق مفقود، وبعدين أرسلت التقرير كامل',
+    'رفعت التقرير، والمرفق جاهز',
+  ]) assert.equal(replyOutcome(text), 'done', text);
+});
+
 test('a standalone formal half-delivery reports progress, not full delivery', () => {
   for (const text of [
     'رفعت نصف التقرير.',

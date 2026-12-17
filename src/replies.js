@@ -62,6 +62,17 @@ const documentMissingPages = new RegExp(String.raw`^(?:كل\s+)?${pagedDocument}
 const frontedDocument = new RegExp(String.raw`^${pagedDocument}$`, 'u');
 const frontedMissingPages = new RegExp(String.raw`^(?:[،,؛;]\s*)?${incompletePageTail}`, 'u');
 
+// A missing attachment counts only when the wording refers to this delivery.
+// A later complete delivery or a different named artifact is not swallowed.
+const absentAttachment = String.raw`(?:بدون\s+(?:المرفق|مرفقه)|${clauseConnector}?(?:المرفق(?:\s+تبعه)?|مرفقه)\s+(?:ناقص|مفقود))`;
+const documentMissingAttachment = new RegExp(String.raw`^${pagedDocument}${immediatePageClause}${absentAttachment}${deliveryCourtesy}\s*[.،,؛;!]*$`, 'u');
+const frontedMissingAttachment = new RegExp(String.raw`^(?:[،,؛;]\s*)?${absentAttachment}${deliveryCourtesy}\s*[.،,؛;!]*$`, 'u');
+
+function reportsMissingAttachment(delivery, leadingSubject) {
+  return documentMissingAttachment.test(delivery) ||
+    (leadingSubject != null && frontedDocument.test(leadingSubject) && frontedMissingAttachment.test(delivery));
+}
+
 function reportsMissingPages(delivery, leadingSubject) {
   // Keep the whole reply anchored so a later full delivery isn't swallowed.
   return documentMissingPages.test(delivery) ||
@@ -273,6 +284,7 @@ function replyOutcome(text) {
   const delivery = words.slice(completion.index + completion[0].length).trim();
   const detail = delivery.split(/[.،,؛;!]/u, 1)[0].trim();
   if (formalHalfDelivery.test(delivery) || reportsMissingPages(delivery, completion.groups?.leadingSubject)
+      || reportsMissingAttachment(delivery, completion.groups?.leadingSubject)
       || /^(?:فقط\s+)?جزءا?\s+(?:من|منها?)(?:\s|$)/u.test(detail)
       || /(?:^|[^\p{L}])جزئيا(?=$|[^\p{L}])/u.test(detail)
       || /^(?:ال)?نسخ[ةه]\s+غير\s+(?:كامل|مكتمل)[ةه]?(?:\s|$)/u.test(detail)
