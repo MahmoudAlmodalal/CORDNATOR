@@ -121,6 +121,73 @@ test('restoring an archived reply leaves it outside review until the coordinator
   } finally { db.close(); }
 });
 
+test('restoring confirmed attachment replies preserves saved outcomes without reclassifying old completions', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'trainer-restore-attachment-'));
+  t.after(() => rmSync(dir, { recursive: true }));
+  const original = join(dir, 'source.sqlite'), restored = join(dir, 'restored.sqlite');
+  const now = new Date('2026-12-15T10:00:00Z');
+  const cards = new Map(), sends = [], uploads = [];
+  const chat = { id: 7, type: 'private' }, from = { id: 7 }, date = now.getTime() / 1000;
+  const options = {
+    now, clock: () => now.getTime(), config: { chatId: 7, coordinatorId: 7 },
+    trainers: [{ id: 'a', name: 'أحمد', telegram_id: 22 }, { id: 'b', name: 'سامي', telegram_id: 23 }],
+    api: {
+      async card(id, payload) { const key = id ?? 101 + cards.size; cards.set(key, payload); return key; },
+      async send(text) { sends.push(text); }, async answer() {}, async upload(name) { uploads.push(name); },
+    },
+  };
+  const update = (filename, event) => run({ ...options, filename, update: event });
+  const forward = (message_id, text, author = 22) => update(original, { message: {
+    chat, from, message_id, text, date, forward_origin: { type: 'user', date, sender_user: { id: author } },
+  } });
+  const confirm = message_id => {
+    const button = cards.get(message_id).reply_markup.inline_keyboard.flat().find(item => item.text === 'تأكيد الربط');
+    assert.ok(button);
+    return { callback_query: { id: 'confirm:' + message_id, from, data: button.callback_data, message: { chat, message_id } } };
+  };
+  await forward(1, 'أرسل التقرير بتاريخ ٢٠٢٦-١٢-١٥ الساعة ١١:٠٠ صباحًا');
+  await forward(2, 'بعثت التقرير، بس المرفق ما وصل');
+  await update(original, confirm(102));
+  await forward(3, 'بعثت التقرير، بس المرفق ما وصل، وبعدين أعدت إرسال المرفق');
+  const acceptedResend = confirm(103);
+  await update(original, acceptedResend);
+  await forward(4, 'أرسل الملف بتاريخ ٢٠٢٦-١٢-١٥ الساعة ١١:٠٠ صباحًا', 23);
+  await forward(5, 'أرسلت الملف', 23);
+  await update(original, confirm(105));
+
+  const old = openDb(original);
+  try {
+    // Simulate a confirmed outcome saved by an older classifier.
+    const legacyText = 'أرسلت الملف، بس المرفق تبعه ناقص';
+    assert.equal(require('../src/replies').replyOutcome(legacyText), 'followup');
+    old.prepare('UPDATE messages SET original_text=? WHERE id=5').run(legacyText);
+  } finally { old.close(); }
+  copyFileSync(original, restored);
+  const sourceBytes = readFileSync(original);
+  const check = spawnSync(process.execPath, [resolve(__dirname, '../scripts/check-backup.js'), restored],
+    { cwd: dir, env: {}, encoding: 'utf8' });
+  assert.equal(check.status, 0, check.stderr);
+  assert.doesNotMatch(check.stdout + check.stderr, /المرفق|أحمد|سامي|source.sqlite/u);
+  assert.deepEqual(readFileSync(restored), sourceBytes, 'the check does not modify the copied database');
+
+  const before = [sends.length, uploads.length, cards.size];
+  await update(restored, acceptedResend);
+  await run({ ...options, filename: restored });
+  assert.deepEqual([sends.length, uploads.length, cards.size], before, 'replay and the due check send nothing');
+  await update(restored, { message: { chat, from, message_id: 6, text: '/review ٥' } });
+  assert.doesNotMatch(cards.get(105).text, /التصنيف الحالي قبل التأكيد/u);
+  await update(restored, { message: { chat, from, message_id: 7, text: '/pending تذكيرات' } });
+  assert.match(sends.at(-1), /لا توجد تذكيرات مستحقة غير مؤكّدة/u);
+  const db = openDb(restored);
+  try {
+    assert.deepEqual(db.prepare("SELECT outcome,review FROM messages WHERE type='reply' ORDER BY id").all().map(({ outcome, review }) => [outcome, review]),
+      [['followup', 'confirmed'], ['done', 'confirmed'], ['done', 'confirmed']]);
+    assert.deepEqual(db.prepare('SELECT status,due_at,last_reminder_for FROM tasks ORDER BY id').all().map(row => ({ ...row })),
+      Array.from({ length: 2 }, () => ({ status: 'done', due_at: '2026-12-15T09:00:00.000Z', last_reminder_for: null })));
+  } finally { db.close(); }
+  assert.deepEqual(readFileSync(original), sourceBytes, 'running the restored copy never touches the original');
+});
+
 test('verified restored requests reopen by task number; wrong-trainer and legacy links fail backup validation', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'trainer-restore-card-link-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
