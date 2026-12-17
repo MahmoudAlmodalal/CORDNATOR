@@ -2300,6 +2300,59 @@ test('the correction queue filters by saved trainer and keeps that scope during 
   assert.ok(reports.every(report => !/نص خاص|trainer_id/u.test(report)));
 });
 
+test('scoped correction pages cross tied instants and missing dates without dropping a draft', async t => {
+  const valid = Array.from({ length: 21 }, (_, index) => index * 2 + 2);
+  const undated = Array.from({ length: 25 }, (_, index) => index * 2 + 101);
+  const sameInstant = ['2026-01-15T10:00:00Z', '2026-01-15T11:00:00+01:00', '2026-01-15T05:00:00-05:00'];
+  const missingDates = ['', 'fixture private malformed date', '2026-02-30T10:00:00Z'];
+  const { request, filename } = fixture(t, db => {
+    db.exec("INSERT INTO trainers(id,name) VALUES ('a','مدرّب الفرز'),('b','مدرّب خارج النطاق')");
+    const seed = db.prepare(`INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,draft)
+      VALUES (?,?,'fixture private message',?,?,'note','recorded',?)`);
+    for (const [ids, times] of [[valid, sameInstant], [undated, missingDates]]) {
+      ids.forEach((id, index) => {
+        const at = times[index % times.length];
+        seed.run(id, 'correction:' + id, at, 'a', '{"type":"note","trainer_id":"a","task_id":null}');
+        seed.run(id + 500, 'correction-other:' + id, at, 'b', '{"type":"note","trainer_id":"b","task_id":null}');
+      });
+    }
+  });
+  const reports = [];
+  const api = { async send(text) { reports.push(text); }, async upload() { assert.fail('must not upload'); },
+    async card() { assert.fail('must not change cards'); } };
+  const list = text => [...text.matchAll(/^• رسالة #(\d+)/gmu)].map(([, id]) => Number(id));
+  const cursor = text => /^لبقية الرسائل: (\/pending تصحيح بعد \d+ id a)$/mu.exec(text)?.[1];
+  const db = openDb(filename);
+  t.after(() => db.close());
+  const snapshot = () => db.prepare('SELECT id, received_at, trainer_id, draft FROM messages ORDER BY id').all();
+  const initial = snapshot();
+
+  await request('/pending تصحيح id a', api, 171);
+  assert.match(reports[0], /مسودّات التصحيح المعلّقة: 46 · المدرب المحفوظ: مدرّب الفرز/u);
+  assert.deepEqual(list(reports[0]), valid.slice(0, 20));
+  assert.equal(cursor(reports[0]), `/pending تصحيح بعد ${valid[19]} id a`);
+  assert.deepEqual(snapshot(), initial);
+
+  await request(cursor(reports[0]), api, 172);
+  const middle = [valid[20], ...undated.slice(0, 19)];
+  assert.deepEqual(list(reports[1]), middle);
+  assert.equal((reports[1].match(/وقت التحويل غير متاح/gu) ?? []).length, 19);
+  assert.equal(cursor(reports[1]), `/pending تصحيح بعد ${undated[18]} id a`);
+  assert.deepEqual(snapshot(), initial);
+
+  // Another coordinator action can resolve the last displayed draft. The
+  // original message still anchors the remaining undated rows.
+  db.prepare('UPDATE messages SET draft=NULL WHERE id=?').run(undated[18]);
+  const resolved = snapshot();
+  await request(cursor(reports[1]), api, 173);
+  assert.deepEqual(list(reports[2]), undated.slice(19));
+  assert.match(reports[2], /مسودّات التصحيح المعلّقة: 45/u);
+  assert.equal(cursor(reports[2]), undefined);
+  assert.deepEqual(reports.flatMap(list), [...valid, ...undated]);
+  assert.ok(reports.every(text => !/fixture private|2026-02-30|مدرّب خارج النطاق/u.test(text)));
+  assert.deepEqual(snapshot(), resolved);
+});
+
 test('private review filters preserve the proposed outcome and trainer across pages', async t => {
   const { request, filename } = fixture(t, db => {
     db.exec("INSERT INTO trainers(id,name,alias) VALUES ('a','أحمد حسن','أحمد'),('b','أحمد علي','أحمد');");
