@@ -5022,6 +5022,11 @@ test('a private coordinator can preview, confirm and undo a hold for one invalid
 
   assert.match(card(41), heldCard);
   const detached = { ...trainer, google_sheets: {} };
+  await command(29, '/sync 2026-12 id a', { trainers: [detached] });
+  assert.match(messages.at(-1), /2026-12: 1(?:\n|$)/u);
+  assert.match(messages.at(-1), /استثناءات تقييم فعّالة: 1[^]*الملف غير مرتبط/u);
+  assert.doesNotMatch(messages.at(-1), /تواريخ محفوظة تحتاج مراجعة|٨٠٪|٨٢٪/u);
+  assert.equal(receipt(), saved);
   await command(26, '/kpihold 41 hold', { trainers: [detached] });
   assert.match(messages.at(-1), /لا يوجد ملف مرتبط/u);
   assert.equal(receipt(), saved);
@@ -5040,6 +5045,10 @@ test('a private coordinator can preview, confirm and undo a hold for one invalid
   assert.match(messages.at(-1), /أُلغي استثناء التقييم #41[^\n]+عند ربط الملف/u);
   const cleared = receipt();
   assert.equal(JSON.parse(cleared).held, false);
+  await command(30, '/sync 2026-12 id a', { trainers: [detached] });
+  assert.match(messages.at(-1), /2026-12: 2 · تواريخ محفوظة تحتاج مراجعة: 1/u);
+  assert.doesNotMatch(messages.at(-1), /استثناءات تقييم فعّالة|٨٠٪|٨٢٪/u);
+  assert.equal(receipt(), cleared);
   await command(18, hold);
   assert.match(messages.at(-1), /لم يُحفظ التغيير/u);
   assert.equal(receipt(), cleared);
