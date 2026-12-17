@@ -814,4 +814,4 @@ async function sendOpenTasks(db, now, message, request, send, clock = () => now.
 
 module.exports = { sendSummary, dailySummaryProgress, summaryDeliveryStatus, deadlineDecisionStatus,
   parsePendingRequest, sendOpenTasks, groupedKpiCommand, pendingReportBackupWarnings, pendingCardCounts, blockedCardCommand, blockedCardHeading, unconfirmedCardCommand, reminderReceiptCommand, unconfirmedReminderCommand,
-  invalidDeadlineCount, invalidDeadlineCommand, damagedDraftCommand, brokenRequestLinksCommand };
+  invalidDeadlineCount, invalidDeadlineCommand, damagedDraftCommand, brokenRequestLinksCommand, unassignedIntakeCommand };

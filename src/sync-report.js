@@ -10,7 +10,7 @@ const { sendCommandReply } = require('./command-reply');
 const { telegramRetryAt, telegramRetryDelayUnreadable } = require('./telegram-delivery');
 const { dueReminderCount, unreadableReminderReceiptCount, unconfirmedReminderCount } = require('./reminders');
 const { summaryDeliveryStatus, deadlineDecisionStatus, pendingCardCounts, blockedCardCommand, blockedCardHeading, unconfirmedCardCommand, groupedKpiCommand,
-  reminderReceiptCommand, unconfirmedReminderCommand, invalidDeadlineCount, invalidDeadlineCommand, damagedDraftCommand, brokenRequestLinksCommand } = require('./summary');
+  reminderReceiptCommand, unconfirmedReminderCommand, invalidDeadlineCount, invalidDeadlineCommand, damagedDraftCommand, brokenRequestLinksCommand, unassignedIntakeCommand } = require('./summary');
 const { scheduledCheckTimestamp, scheduledExecutionStart, scheduledResult } = require('./schedule-status');
 const { readDirectory } = require('./db');
 const { parseTrainerScope, trainersMatchingAlias } = require('./trainers');
@@ -284,16 +284,18 @@ function scheduleStatusText(db, asOf, runtime) {
   return lines.join('\n');
 }
 
-function coordinatorQueueText(db) {
-  const { intake, review, correction } = db.prepare(`SELECT
-    (SELECT count(*) FROM messages m WHERE ${awaitingIntake()}) AS intake,
+function coordinatorQueueText(db, scoped) {
+  const { intake, unassigned } = db.prepare(`SELECT count(*) AS intake,
+    count(*) FILTER (WHERE m.trainer_id IS NULL) AS unassigned FROM messages m WHERE ${awaitingIntake()}`).get();
+  const { review, correction } = db.prepare(`SELECT
     (SELECT count(*) FROM messages m WHERE ${awaitingReview()}) AS review,
     (SELECT count(*) FROM messages m WHERE ${awaitingCorrection()}) AS correction`).get();
   const { actionable, unreadable, recoveryCards } = deadlineDecisionStatus(db);
   const invalidDeadlines = invalidDeadlineCount(db);
   if (!intake && !review && !correction && !actionable && !unreadable && !invalidDeadlines) return '';
-  const lines = ['بانتظار قرار المنسّق'];
+  const lines = [scoped ? 'بانتظار قرار المنسّق (كلّ المدرّبين)' : 'بانتظار قرار المنسّق'];
   if (intake) lines.push(`رسائل بانتظار الفرز: ${intake} · /pending فرز`);
+  if (unassigned) lines.push(`منها بلا مدرّب: ${unassigned} · ${unassignedIntakeCommand}`);
   if (review) lines.push(`ردود بانتظار تأكيد الربط: ${review} · /pending مراجعة`);
   if (correction) lines.push(`مسودّات تصحيح معلّقة: ${correction} · /pending تصحيح`);
   if (actionable) lines.push(`مواعيد بانتظار الاختيار: ${actionable} · /pending توضيح الموعد`);
@@ -494,7 +496,7 @@ function buildReport(db, trainers, { month, alias, localId }, asOf, { runtime = 
   if (month === null && runtime !== 'Cloudflare') return 'اكتب الشهر بصيغة السنة-الشهر مثل /sync 2026-01، أو اختر مدرّبًا مثل /sync #أحمد. استخدم /sync لعرض الكل.';
   const status = [oneDriveStatusText(db, asOf, oneDriveConfigured), telegramStatusText(db, asOf),
     runtime === 'Cloudflare' ? telegramExcelText(db, chatId, asOf) : '',
-    coordinatorQueueText(db), !month && month !== null && !alias && !localId ? groupedKpiStatusText(db) : '',
+    coordinatorQueueText(db, Boolean(month || alias || localId)), !month && month !== null && !alias && !localId ? groupedKpiStatusText(db) : '',
     scheduleStatusText(db, asOf, runtime)]
     .filter(Boolean).join('\n\n');
   if (runtime === 'Cloudflare') {

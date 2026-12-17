@@ -1126,6 +1126,9 @@ async function check(bundle, tooling) {
     assert.equal(await showIntake(1508, '/pending فرز', [doNotSend, cancellation, unassigned]), firstIntake);
     assert.equal(await showIntake(1511, scopedIntake, [doNotSend, cancellation]), firstScopedIntake);
     assert.match(await showIntake(1512, '/pending فرز بلا مدرب', [unassigned]), / · بلا مدرّب/u);
+    const intakeSync = await status(1513);
+    assert.match(intakeSync, /رسائل بانتظار الفرز: 3 · \/pending فرز\nمنها بلا مدرّب: 1 · \/pending فرز بلا مدرب/u);
+    assert.ok(forwarded.every(message => !intakeSync.includes(message.text)));
     await webhook({ message_id: 1503, text: '/pending ٢٠٢٧-٠١-١٥ id a' });
     assert.match(sends.at(-1).text, /تقرير التجربة[^\n]+2027-01-15 17:30[^\n]+#1501/u);
     assert.doesNotMatch(sends.at(-1).text, /#1502|#1504|#1505|#1509|لو سمحت|وصل التقرير/u);

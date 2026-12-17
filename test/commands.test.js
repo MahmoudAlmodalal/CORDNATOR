@@ -333,25 +333,33 @@ test('/sync separates intake, reply review, and saved corrections from undeliver
   await request('/sync', api, 51);
   assert.equal(inbox[0].replyTo, 51);
   assert.match(inbox[0].text, /بطاقات بانتظار الإرسال: 1[^]*لعرض البطاقات بانتظار الإرسال أو التحديث: \/pending بطاقات/u);
-  assert.match(inbox[0].text, /بانتظار قرار المنسّق\nرسائل بانتظار الفرز: 2 · \/pending فرز\nردود بانتظار تأكيد الربط: 1 · \/pending مراجعة/u);
+  assert.match(inbox[0].text, /بانتظار قرار المنسّق\nرسائل بانتظار الفرز: 2 · \/pending فرز\nمنها بلا مدرّب: 1 · \/pending فرز بلا مدرب\nردود بانتظار تأكيد الربط: 1 · \/pending مراجعة/u);
   assert.match(inbox[0].text, /مسودّات تصحيح معلّقة: 1 · \/pending تصحيح/u);
   assert.doesNotMatch(inbox[0].text, /private |اسم خاص تجريبي/u);
+  await request('/sync ٢٠٢٦-٠١ id a', api, 54);
+  assert.match(inbox.at(-1).text, /بانتظار قرار المنسّق \(كلّ المدرّبين\)[^]*منها بلا مدرّب: 1 · \/pending فرز بلا مدرب/u);
   const db = openDb(filename);
   try {
     assert.equal(db.prepare("SELECT count(*) AS total FROM messages WHERE review='pending'").get().total, 4);
     assert.equal(db.prepare("SELECT value FROM settings WHERE key='export_pending'").get().value, '1');
-    db.exec("UPDATE messages SET trainer_id='a',type='note',review='recorded' WHERE id IN (1,2); UPDATE messages SET review='excluded' WHERE id=3");
+    db.exec("UPDATE messages SET trainer_id='a',type='note',review='recorded' WHERE id=1; UPDATE messages SET review='excluded' WHERE id=3");
   } finally { db.close(); }
+  await request('/sync', api, 55);
+  assert.match(inbox.at(-1).text, /رسائل بانتظار الفرز: 1 · \/pending فرز/u);
+  assert.doesNotMatch(inbox.at(-1).text, /منها بلا مدرّب|\/pending فرز بلا مدرب/u);
+  const lastIntake = openDb(filename);
+  try { lastIntake.exec("UPDATE messages SET type='note',review='recorded' WHERE id=2"); }
+  finally { lastIntake.close(); }
   await request('/sync', api, 52);
-  assert.match(inbox[1].text, /بطاقات بانتظار الإرسال: 1/u);
-  assert.match(inbox[1].text, /مسودّات تصحيح معلّقة: 1 · \/pending تصحيح/u);
-  assert.doesNotMatch(inbox[1].text, /رسائل بانتظار الفرز|ردود بانتظار تأكيد الربط/u);
+  assert.match(inbox.at(-1).text, /بطاقات بانتظار الإرسال: 1/u);
+  assert.match(inbox.at(-1).text, /مسودّات تصحيح معلّقة: 1 · \/pending تصحيح/u);
+  assert.doesNotMatch(inbox.at(-1).text, /رسائل بانتظار الفرز|ردود بانتظار تأكيد الربط/u);
   const resolved = openDb(filename);
   try { resolved.exec("UPDATE messages SET draft=NULL,review='excluded' WHERE id=6"); }
   finally { resolved.close(); }
   await request('/sync', api, 53);
-  assert.match(inbox[2].text, /بطاقات بانتظار الإرسال: 1/u);
-  assert.doesNotMatch(inbox[2].text, /بانتظار قرار المنسّق/u);
+  assert.match(inbox.at(-1).text, /بطاقات بانتظار الإرسال: 1/u);
+  assert.doesNotMatch(inbox.at(-1).text, /بانتظار قرار المنسّق/u);
 });
 
 test('the delivery queue shows unsent cards and pending updates without retrying them', async t => {
