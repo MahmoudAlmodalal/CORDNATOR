@@ -1,6 +1,6 @@
 'use strict';
 const { trainerChoices, trainerIdentity, formerTrainerReplySelection } = require('./trainers');
-const { candidates, requestAfterReply, confirmedLink, replyOutcome, reportsDeliveryAccessFailure } = require('./replies');
+const { candidates, requestAfterReply, hasAmbiguousDeliveryMatch, confirmedLink, replyOutcome, reportsDeliveryAccessFailure } = require('./replies');
 const { duePrompt, formatDeadline, formatSavedDeadline, readDueDraft } = require('./dates');
 const { kpiHoldRecordWarning } = require('./kpi-hold-receipt');
 const { inspectKpi, inspectKpiGroup, hasLegacyFenceHiddenKpi, hasNumberedKpiHeading, groupedKpiAcknowledged, explicitKpiArchiveDateStatus, implicitKpiPeriod } = require('./trainer-sheet-data');
@@ -112,7 +112,11 @@ function renderCard(db, m, view = {}) {
       lines.push('إذا أكّدت الربط، لن يُفتح التكليف من جديد ولن يُشغّل تذكيره.');
     }
   }
-  if (type === 'reply' && !task) lines.push('لا يوجد تكليف محدد للربط.');
+  if (type === 'reply' && !task) {
+    lines.push(pendingReply && trainer && hasAmbiguousDeliveryMatch(db, m)
+      ? 'أكثر من تكليف يطابق العمل المسلَّم المذكور في الردّ. اضغط «اختيار تكليف»، ثم راجع الاختيار وأكّده.'
+      : 'لا يوجد تكليف محدد للربط.');
+  }
   const kpiCard = type === 'unknown' || type === 'note';
   const kpi = kpiCard ? inspectKpi(m.original_text) : null;
   const alreadyRecordedNote = m.type === 'note' && m.review === 'recorded';

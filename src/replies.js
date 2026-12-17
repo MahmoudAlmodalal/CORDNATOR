@@ -341,21 +341,34 @@ function requestAfterReply(task, reply) {
     task.requested_instant > reply.original_instant;
 }
 
+function* matchingDeliveryTasks(options, reply, subject) {
+  const name = subject.replace(/^ال/u, '');
+  for (const task of options) {
+    if (requestAfterReply(task, reply)) continue;
+    const title = analysisText(task.title).replace(/[أإآ]/gu, 'ا').replace(/^ال/u, '');
+    if (title.startsWith(name) && !/^[\p{L}\p{M}\p{N}_]/u.test(title.slice(name.length))) yield task;
+  }
+}
+
+function deliverySubjectForReply(reply) {
+  return distinctDeliveredSubject(analysisText(reply.original_text).replace(/[أإآ]/gu, 'ا'));
+}
+
+function hasAmbiguousDeliveryMatch(db, reply) {
+  const subject = deliverySubjectForReply(reply);
+  if (!subject) return false;
+  const matching = matchingDeliveryTasks(candidates(db, reply.trainer_id), reply, subject);
+  return !matching.next().done && !matching.next().done;
+}
+
 function suggestTask(options, reply) {
   // For an explicit delivery plus a comment about a different artifact,
   // recency can point at the unrelated task. Offer a match only if unique.
-  const subject = distinctDeliveredSubject(analysisText(reply.original_text).replace(/[أإآ]/gu, 'ا'));
+  const subject = deliverySubjectForReply(reply);
   if (subject) {
-    const name = subject.replace(/^ال/u, '');
-    let match;
-    for (const task of options) {
-      if (requestAfterReply(task, reply)) continue;
-      const title = analysisText(task.title).replace(/[أإآ]/gu, 'ا').replace(/^ال/u, '');
-      if (!title.startsWith(name) || /^[\p{L}\p{M}\p{N}_]/u.test(title.slice(name.length))) continue;
-      if (match) return undefined; // The full list is available for manual choice.
-      match = task;
-    }
-    return match;
+    const matching = matchingDeliveryTasks(options, reply, subject);
+    const first = matching.next();
+    return first.done || !matching.next().done ? undefined : first.value;
   }
   return options.find(task => !requestAfterReply(task, reply));
 }
@@ -399,5 +412,5 @@ function confirmReply(db, messageId, taskId) {
   return confirmed;
 }
 
-module.exports = { replyOutcome, candidates, suggestTask, requestAfterReply, prepareReply, confirmReply, recompute,
+module.exports = { replyOutcome, candidates, suggestTask, requestAfterReply, hasAmbiguousDeliveryMatch, prepareReply, confirmReply, recompute,
   confirmedReplyOrder, confirmedLink, awaitingReview, excludedFromReview, reportsDeliveryAccessFailure };

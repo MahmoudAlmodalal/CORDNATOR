@@ -1996,6 +1996,37 @@ test('the completed report is proposed instead of the newer presentation mention
   assert.deepEqual(saved(), [{ id: 1, status: 'done' }, { id: 2, status: 'waiting' }]);
 });
 
+test('a private reply card explains ambiguous reports before manual selection', async t => {
+  const { db, cards, forward, press, update, chat, api } = fixture(t);
+  api.send = async () => {};
+  await forward(1, 'أرسل الفيديو الأول', 42, 1736157600);
+  await forward(2, 'رفعت الفيديو الأول', 42, 1736157660);
+  await press(1001, 'تأكيد الربط');
+  await forward(3, 'ابعتلي تقرير الحضور', 42, 1736157720);
+  await forward(4, 'أرسل تقرير الميزانية', 42, 1736157780);
+  await forward(5, 'أرسل العرض', 42, 1736157840);
+  await forward(6, 'بعثت التقرير، بس مرفق العرض ما وصل', 42, 1736157900);
+  const statuses = () => db.prepare('SELECT status FROM tasks ORDER BY id').all().map(task => task.status);
+  const reply = () => db.prepare('SELECT candidate_id,task_id,review FROM messages WHERE id=6').get();
+  assert.match(cards.get(1005).text, /أكثر من تكليف يطابق العمل المسلَّم.*اختيار تكليف/u);
+  assert.ok(!cards.get(1005).reply_markup.inline_keyboard.flat().some(button => button.text === 'تأكيد الربط'));
+  assert.deepEqual({ ...reply() }, { candidate_id: null, task_id: null, review: 'pending' });
+  const before = statuses();
+  await update({ message: { chat, from: { id: 11 }, message_id: 7, text: '/review ٦' } });
+  assert.match(cards.get(1005).text, /أكثر من تكليف يطابق/u);
+  await press(1005, 'اختيار تكليف');
+  await press(1005, '#3');
+  assert.match(cards.get(1005).text, /التكليف #3: تقرير الحضور/u);
+  assert.doesNotMatch(cards.get(1005).text, /أكثر من تكليف يطابق/u);
+  assert.deepEqual(statuses(), before);
+  assert.equal(reply().task_id, null);
+  await press(1005, 'تأكيد الربط والتعديل');
+  assert.deepEqual(statuses(), ['done', 'done', 'waiting', 'waiting']);
+  assert.equal(reply().task_id, 3);
+  assert.deepEqual({ ...db.prepare('SELECT review,outcome,task_id FROM messages WHERE id=2').get() },
+    { review: 'confirmed', outcome: 'done', task_id: 1 });
+});
+
 test('an older reply missing its attachment previews follow-up before the coordinator confirms it', async t => {
   const { db, cards, api, chat, forward, press, update } = fixture(t);
   api.send = async () => {};
