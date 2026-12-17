@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const { mkdtempSync, rmSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
-const { openDb, pendingOutcomeMigrationKey } = require('../src/db');
+const { openDb, loadTrainers, pendingOutcomeMigrationKey } = require('../src/db');
 const { trainerChoices } = require('../src/trainers');
 const { parseDue } = require('../src/dates');
 const { run } = require('../src/runtime');
@@ -64,6 +64,48 @@ test('n8n help explains how to preview and separately confirm a plan week choice
   try {
     assert.equal(db.prepare('SELECT count(*) AS total FROM tasks').get().total, 0);
     assert.deepEqual(db.prepare("SELECT key FROM settings WHERE key GLOB 'sheets_plan_week:*'").all(), []);
+  } finally { db.close(); }
+});
+
+test('plan week previews require direct messages with usable message IDs', async t => {
+  const { parsePlanWeekCommand } = require('../src/plan-week-input');
+  const text = '/planweek ٤٢ ٢';
+  assert.deepEqual(parsePlanWeekCommand({ message_id: 8, text }), { taskId: 42, choice: '2', token: undefined });
+  for (const message_id of [0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1, undefined]) {
+    assert.equal(parsePlanWeekCommand({ message_id, text }), null);
+  }
+  assert.equal(parsePlanWeekCommand({ message_id: 8, text, forward_origin: { type: 'user' } }), null);
+  assert.equal(parsePlanWeekCommand({ message_id: 8, text, forward_date: 1768478400 }), null);
+
+  const trainer = { id: 'a', name: 'أحمد', google_sheets: { '2026-01': 'fixture-plan' } };
+  const { filename, options } = fixture(t, db => {
+    loadTrainers(db, [trainer]);
+    db.exec("INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,task_id) VALUES (42,'plan-fixture:42','أرسل التقرير من الأسبوع ٢ إلى الأسبوع ٣','2026-01-14T10:00:00Z','a','request','recorded',42)");
+    db.exec("INSERT INTO tasks(id,trainer_id,title,due_at) VALUES (42,'a','تقرير تجريبي','2026-01-15T15:00:00Z')");
+  });
+  const replies = [];
+  const command = (message_id, metadata = {}, current = trainer) => run({ ...options, trainers: [current],
+    update: { message: { message_id, text, chat: { id: 7, type: 'private' }, from: { id: 7 }, ...metadata } },
+    api: {
+      async send(reply) { replies.push(reply); },
+      async upload() { assert.fail('preview must not upload'); },
+      sheets: {
+        async read() { assert.fail('preview must not open a workbook'); },
+        async write() { assert.fail('preview must not write to a workbook'); },
+      },
+    },
+  });
+  const unlinkedTrainer = { ...trainer, google_sheets: {} };
+  await command(8, { forward_date: 1768478400 }, unlinkedTrainer);
+  await command(0, {}, unlinkedTrainer);
+  assert.deepEqual(replies, []);
+  await command(9);
+  assert.equal(replies.length, 1);
+  assert.match(replies[0], /\/planweek 42 2 [a-f0-9]{16}/u);
+  const db = openDb(filename);
+  try {
+    assert.deepEqual(db.prepare("SELECT key FROM settings WHERE key GLOB 'sheets_plan_week:*'").all(), []);
+    assert.equal(db.prepare('SELECT due_at FROM tasks WHERE id=42').get().due_at, '2026-01-15T15:00:00Z');
   } finally { db.close(); }
 });
 
