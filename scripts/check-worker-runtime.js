@@ -1253,6 +1253,65 @@ async function check(bundle, tooling) {
     } finally { attachmentStore.close(); }
     console.log('Local workerd kept the missing attachment open until the coordinator confirmed its resend, without replaying reminders.');
 
+    stateDir = mkdtempSync(join(dataDir, 'legacy-score-intake-probe-'));
+    runtime = boot();
+    const intakeScore = 'السَّلامُ عليكم، تقييم جودة الشرح للأسبوع ٤ شهر ٢٠٢٦-١٢: ٨٠٪';
+    const legacyScore = { ...forward, message_id: 1901, text: intakeScore,
+      forward_origin: { ...forward.forward_origin, sender_user: { id: 77 } } };
+    await webhook({ ...legacyScore, text: 'نص تجريبي محفوظ في الفرز' });
+    const legacyScoreCard = 100 + sends.length;
+    await runtime.dispose();
+    runtime = undefined;
+    const intakeFile = findDisposableTracker(stateDir, []);
+    // Seed the historical classification without changing this archive's identity.
+    const intakeSeed = new DatabaseSync(intakeFile);
+    try {
+      const row = intakeSeed.prepare('SELECT type,review,trainer_id FROM messages WHERE id=1901').get();
+      assert.deepEqual({ ...row }, { type: 'unknown', review: 'pending', trainer_id: null });
+      intakeSeed.prepare('UPDATE messages SET original_text=? WHERE id=1901').run(intakeScore);
+    } finally { intakeSeed.close(); }
+    const readIntakeScore = () => {
+      const db = new DatabaseSync(intakeFile, { readOnly: true });
+      try {
+        return { ...db.prepare('SELECT id,original_text,type,review,trainer_id,draft,card_id FROM messages WHERE id=1901').get() };
+      } finally { db.close(); }
+    };
+    const initialScore = readIntakeScore();
+    const chooseScore = label => {
+      const button = edits.at(-1).reply_markup.inline_keyboard.flat().find(option => option.text === label);
+      assert.ok(button, label);
+      return press(legacyScoreCard, button.callback_data);
+    };
+    const outboundBeforeScore = [reminderAttempts.length, downloads.length];
+    runtime = boot();
+    await webhook(legacyScore);
+    await webhook({ message_id: 1902, text: '/intake 1901', from: { id: 22 } }, { ok: true, ignored: true });
+    await webhook({ message_id: 1903, text: '/intake 1901' });
+    assert.equal(edits.at(-1).message_id, legacyScoreCard);
+    assert.match(edits.at(-1).text, /لم يُسجّل هذا التقييم بعد/u);
+    await chooseScore('تعديل النوع');
+    await chooseScore('ملاحظة');
+    assert.match(edits.at(-1).text, /حدّد المدرّب قبل تأكيد تسجيل التقييم/u);
+    await chooseScore('أحمد (a)');
+    await runtime.dispose();
+    runtime = undefined;
+    const stagedScore = readIntakeScore();
+    assert.deepEqual({ ...stagedScore, draft: null }, initialScore);
+    assert.deepEqual(JSON.parse(stagedScore.draft), { trainer_id: 'a', type: 'note', task_id: null });
+
+    runtime = boot();
+    await webhook({ message_id: 1904, text: '/correction 1901' });
+    assert.equal(edits.at(-1).message_id, legacyScoreCard);
+    assert.match(edits.at(-1).text, /راجِع التعديل ثم أكّده/u);
+    assert.match(edits.at(-1).text, /فترة التقييم المحدّدة: 2026-12 · الأسبوع 4/u);
+    await chooseScore('تأكيد التعديل');
+    assert.doesNotMatch(edits.at(-1).text, /لم يُسجّل|راجِع التعديل/u);
+    assert.deepEqual([reminderAttempts.length, downloads.length], outboundBeforeScore);
+    await runtime.dispose();
+    runtime = undefined;
+    assert.deepEqual(readIntakeScore(), { ...initialScore, type: 'note', review: 'recorded', trainer_id: 'a' });
+    console.log('Local workerd recovered a greeted intake score draft and recorded it only after coordinator confirmation.');
+
     stateDir = mkdtempSync(join(dataDir, 'schedule-result-probe-'));
     runtime = boot();
     assert.match(await status(1601), /لم يُسجّل فحص مجدول بعد/u);
