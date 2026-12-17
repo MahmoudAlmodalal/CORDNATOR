@@ -2073,8 +2073,17 @@ test('an unreadable KPI timestamp blocks only its explicitly named workbook', as
     restoreOriginal.run(wrongScope);
     await report(15 + index);
     assert.doesNotMatch(replies.at(-1), /\/kpicard|\/kpihold/u, 'do not suggest actions outside the reported workbook');
+    if (index === 1) {
+      assert.match(replies.at(-1), /التقييم لم يعد ضمن نطاق الملف[^\n]+لم يتأكّد تحديث الملف/u);
+      assert.doesNotMatch(replies.at(-1), /#41|2026-11 · مدرّب|رقم الرسالة في البوت/u);
+    }
   }
   restoreOriginal.run(original.original_text);
+  db.prepare('UPDATE messages SET draft=? WHERE id=41').run('{"type":"note","trainer_id":"a","task_id":null}');
+  await report(18);
+  assert.match(replies.at(-1), /راجع مسودّة التصحيح في \/pending تصحيح/u);
+  assert.doesNotMatch(replies.at(-1), /\/kpihold|\/kpicard|trainer_id/u);
+  db.prepare('UPDATE messages SET draft=NULL WHERE id=41').run();
   assert.doesNotMatch(replies.at(-1), /#42|٨٢٪|synthetic-corrected-copy/u);
 
   const context = kpiHoldContext(db, 41);
@@ -2135,12 +2144,20 @@ test('an unreadable KPI timestamp blocks only its explicitly named workbook', as
 
   // Simulate a verified repair of the fixture record, not a bot command.
   saveHold(receipt); // Even a previously valid hold cannot suppress a now readable evaluation.
+  const lastFailure = db.prepare('SELECT value FROM settings WHERE key=?').get(key).value;
   db.prepare("UPDATE messages SET received_at='2027-01-01T10:12:00Z' WHERE id=41").run();
+  await report(34);
+  assert.match(replies.at(-1), /تاريخ التقييم صالح الآن محليًا[^\n]+لم يتأكّد تحديث الملف/u);
+  assert.match(replies.at(-1), /بها مشكلة: 1/u);
+  assert.doesNotMatch(replies.at(-1), /10:12|12:12|٨٠٪|synthetic-source|\/kpihold|رقم الرسالة في البوت/u);
+  assert.equal(db.prepare('SELECT value FROM settings WHERE key=?').get(key).value, lastFailure);
   await sync();
   assert.deepEqual(writes, ['fake-january', 'fake-december']);
   assert.deepEqual(score(december, 4).userEnteredValue, { numberValue: 0.82 });
   assert.equal(sheetSyncStatus(db, 'fake-december', now.getTime()).issue, undefined);
   assert.equal(kpiHoldContext(db, 41), null);
+  await report(35);
+  assert.doesNotMatch(replies.at(-1), /تاريخ التقييم صالح الآن محليًا|لم يتأكّد تحديث الملف/u);
   assert.doesNotMatch(noteCard(), heldNotice);
   assert.doesNotMatch(noteCard(), /تاريخه المحفوظ غير صالح/u);
   assert.ok(sheetRecordsByMonth(db, 'a', ['2026-12'], now).get('2026-12').evaluations

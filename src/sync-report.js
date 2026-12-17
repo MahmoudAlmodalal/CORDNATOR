@@ -17,7 +17,7 @@ const { parseTrainerScope, trainersMatchingAlias } = require('./trainers');
 const { awaitingIntake } = require('./archive');
 const { awaitingReview } = require('./replies');
 const { awaitingCorrection } = require('./corrections');
-const { kpiLabels, unlinkedKpiGroups, unlinkedPlanMonths, planPlacementPreview, currentPlanDate, kpiHoldContext, groupedKpiIds } = require('./trainer-sheet-data');
+const { kpiLabels, unlinkedKpiGroups, unlinkedPlanMonths, planPlacementPreview, currentPlanDate, currentKpiDate, kpiHoldContext, groupedKpiIds } = require('./trainer-sheet-data');
 const { planMissingCommand, planConflictsCommand } = require('./plan-missing-report');
 const { kpiHoldRecordStatus, kpiHoldRecordWarning, activeKpiHoldReceipts } = require('./kpi-hold-receipt');
 
@@ -343,6 +343,22 @@ function taskDateIssueText(db, target, taskId) {
   return `${history}؛ ${detail}. ${pending}`;
 }
 
+function kpiDateIssueText(db, target, issue) {
+  const { noteId } = issue;
+  if (!Number.isSafeInteger(noteId) || noteId <= 0) return describeIssue(issue);
+  const current = currentKpiDate(db, target.trainer.id, target.month, noteId);
+  const history = 'آخر فحص وجد تاريخًا غير صالح في ملاحظة تقييم';
+  const pending = 'لم يتأكّد تحديث الملف في فحص جديد';
+  if (current.status === 'out_of_scope') return `${history}؛ التقييم لم يعد ضمن نطاق الملف. ${pending}`;
+  if (current.status === 'valid') return `${history}؛ تاريخ التقييم صالح الآن محليًا. ${pending}`;
+  if (current.status === 'no_period') return `${history}؛ لا يمكن تحديد الشهر من تاريخ الملاحظة الحالي. راجع أرشيف المدرب`;
+  if (current.status === 'editing') return `${history}؛ راجع مسودّة التصحيح في /pending تصحيح قبل معاينة الاستثناء`;
+  const holdStatus = kpiHoldRecordStatus(db, noteId, current.binding);
+  const warning = kpiHoldRecordWarning(holdStatus);
+  const hold = holdStatus === 'held' ? 'الاستثناء محفوظ وسيُراجع عند الفحص المجدول' : `للمعاينة: /kpihold ${noteId} hold`;
+  return `${describeIssue(issue)}؛ البطاقة: /kpicard ${noteId}؛ ${warning ? warning + '؛ ' : ''}${hold}`;
+}
+
 function currentPlanConflictText(current, target, issue) {
   const history = 'آخر فحص أوقف تحديث الملف بسبب تعارض في أسبوع الخطة';
   const pending = 'لم يتأكّد تحديث الملف في فحص جديد';
@@ -608,19 +624,6 @@ function buildReport(db, trainers, { month, alias, localId }, asOf, { runtime = 
       : hasProblem ? 'لا يوجد نجاح مؤكّد بعد' : 'لا توجد نتيجة مزامنة مسجّلة';
     const taskDateIssue = state.issue?.code === 'record_date' &&
       Number.isSafeInteger(state.issue.taskId) && state.issue.taskId > 0;
-    let holdHint = '';
-    if (state.issue?.code === 'record_date' && state.issue.taskId == null) {
-      const { noteId } = state.issue;
-      const context = kpiHoldContext(db, noteId);
-      if (context?.trainerId === targetTrainer.id && context.month === fileMonth) {
-        const holdStatus = kpiHoldRecordStatus(db, noteId, context.binding);
-        const warning = kpiHoldRecordWarning(holdStatus);
-        const hold = holdStatus === 'held'
-          ? 'الاستثناء محفوظ وسيُراجع عند الفحص المجدول'
-          : `للمعاينة: /kpihold ${noteId} hold`;
-        holdHint = `؛ البطاقة: /kpicard ${noteId}؛ ${warning ? warning + '؛ ' : ''}${hold}`;
-      }
-    }
     const planPreview = state.issue?.code === 'plan_week_conflict'
       ? planPlacementPreview(db, [target], state.issue.taskId) : null;
     const showCurrentPlan = state.issue?.code === 'plan_week_conflict' &&
@@ -629,7 +632,8 @@ function buildReport(db, trainers, { month, alias, localId }, asOf, { runtime = 
       ? `${currentPlanConflictText(planPreview, target, state.issue)}. `
       : state.issue.code === 'record_link' ? `${archivedRequestIssueText(db, target, state.issue)}. `
       : taskDateIssue ? `${taskDateIssueText(db, target, state.issue.taskId)}. `
-      : `${describeIssue(state.issue)}${holdHint}. `;
+      : state.issue.code === 'record_date' && state.issue.taskId == null ? `${kpiDateIssueText(db, target, state.issue)}. `
+      : `${describeIssue(state.issue)}. `;
     let pending = '';
     if (state.pendingWrite && state.issue?.code !== 'write_unconfirmed') {
       pending = state.issue?.code === 'mapping_changed'

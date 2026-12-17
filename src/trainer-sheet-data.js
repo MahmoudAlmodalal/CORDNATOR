@@ -378,6 +378,21 @@ function kpiHoldContext(db, id) {
 }
 
 
+function currentKpiDate(db, trainerId, month, noteId) {
+  const message = db.prepare(`SELECT id,message_key,trainer_id,original_text,original_at,received_at,
+    draft IS NOT NULL AS editing, ${messageInstant()} AS sent_instant
+    FROM messages WHERE id=? AND trainer_id=? AND type='note' AND review='recorded'`).get(noteId, trainerId);
+  const entry = message && readKpi(message.original_text, true, null, true)?.entry;
+  if (!entry) return { status: 'out_of_scope' };
+  const usableDate = message.sent_instant != null;
+  const destination = entry.month ?? (usableDate ? period(message.sent_instant, entry.week).month : null);
+  if (destination && destination !== month) return { status: 'out_of_scope' };
+  if (usableDate) return { status: 'valid' };
+  if (!destination) return { status: 'no_period' };
+  if (message.editing) return { status: 'editing' };
+  return { status: 'invalid', binding: kpiHoldBinding(message, month) };
+}
+
 function staleKpiHoldCounts(db) {
   const counts = { changed: 0, ineligible: 0 };
   for (const { id, binding } of activeKpiHoldReceipts(db)) {
@@ -763,4 +778,4 @@ function sheetRecordsByMonth(db, trainerId, months, now, targetsByMonth = new Ma
 }
 
 module.exports = { RecordDateError, RecordLinkError, PlanWeekConflictError, kpiEntry, inspectKpi, explicitKpiMonth, inspectKpiGroup, hasMultipleKpiScores, hasLegacyFenceHiddenKpi, legacyFenceKpiIds, hasNumberedKpiHeading, groupedKpiCandidate, groupedKpiIds, groupedKpiAcknowledged, setGroupedKpiAcknowledged, invalidateGroupedKpiAcknowledgement, invalidGroupedKpiAcknowledgementCount, staleKpiHoldCounts, kpiLabels, kpiRow, explicitKpiArchiveDateStatus, implicitKpiPeriod, sheetRecordsByMonth,
-  sheetText, sheetWeek, unlinkedPlanMonths, unlinkedPlanTasks, unresolvedPlanWeeks, unlinkedKpiGroups, planPlacementPreview, currentPlanDate, ineligiblePlanWeekChoiceCount, planWeekConflictContext, kpiHoldContext };
+  sheetText, sheetWeek, unlinkedPlanMonths, unlinkedPlanTasks, unresolvedPlanWeeks, unlinkedKpiGroups, planPlacementPreview, currentPlanDate, currentKpiDate, ineligiblePlanWeekChoiceCount, planWeekConflictContext, kpiHoldContext };
