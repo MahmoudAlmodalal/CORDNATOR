@@ -266,6 +266,25 @@ test('a workday or noon boundary does not silently schedule the end of the day',
   assert.equal(parseDue('أرسل التقرير بكرا قبل نهاية الدوام الساعة ١٦', anchor).dueAt, '2026-12-15T14:00:00.000Z');
 });
 
+test('an unspecified work shift needs an exact hour without discarding the due day', () => {
+  const anchor = '2026-12-16T09:00:00Z';
+  for (const text of [
+    'أرسل التقرير بكرا بعد الدوام', 'أرسل التقرير بكرا قبل بدء الدوام',
+    'أرسل التقرير بكرا خلال الدوام', 'أرسل التقرير بكرا أثناء الدوام',
+    'أرسل التقرير بكرا بعد ما يخلص الدوام',
+  ]) {
+    const parsed = parseDue(text, anchor);
+    assert.equal(parsed.dueAt, null, text);
+    assert.equal(parsed.draft?.day, '2026-12-17', text);
+    assert.equal(parsed.draft?.hour, null, text);
+    assert.match(duePrompt(parsed.draft).text, /وقت دقيق/u);
+    assert.equal(enterDueTime(parsed.draft, '١٦:٣٠').dueAt, '2026-12-17T14:30:00.000Z');
+  }
+  assert.equal(parseDue('أرسل التقرير بعد يومين من اليوم بعد الدوام', anchor).draft?.day, '2026-12-18');
+  assert.equal(parseDue('أرسل التقرير بكرا بعد نهاية الدوام الساعة ١٦', anchor).dueAt, '2026-12-17T14:00:00.000Z');
+  assert.equal(parseDue('أرسل التقرير بكرا', anchor).dueAt, '2026-12-17T21:59:00.000Z');
+});
+
 test('before a named date without an exact clock asks for the actual due date', () => {
   const anchor = '2026-12-14T13:00:00Z';
   for (const text of ['أرسل التقرير قبل الجمعة', 'أرسل التقرير قبل يوم الجمعة مساءً',
