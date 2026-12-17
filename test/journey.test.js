@@ -456,15 +456,15 @@ test('Palestinian send requests with attached pronouns create tasks without keep
 test('a courteous request keeps its deadline and a status question creates no second task', async t => {
   const now = new Date('2025-01-06T10:00:00Z');
   const { db, cards, forward, press } = fixture(t, now);
-  const text = 'لو سمحت ممكن تبعت تقرير الحضور بكرا الساعة الخامسة و٢٠ دقيقة مساءً؟';
+  const text = 'لو سمحت هل ممكن تبعت تقرير الحضور بكرا الساعة الخامسة و٢٠ دقيقة مساءً؟';
   await forward(1, text, 42, now.getTime() / 1000);
   const saved = db.prepare('SELECT title,due_at,status FROM tasks WHERE id=1').get();
   assert.match(saved.title, /^تقرير الحضور/u);
-  assert.doesNotMatch(saved.title, /ممكن|[؟?]$/u);
+  assert.doesNotMatch(saved.title, /هل|ممكن|[؟?]$/u);
   assert.equal(saved.due_at, '2025-01-07T15:20:00.000Z');
   assert.equal(db.prepare('SELECT original_text FROM messages WHERE id=1').get().original_text, text);
   assert.match(cards.get(1000).text, /2025-01-07 17:20/u);
-  await forward(2, 'لو سمحت ممكن أعرف إذا تم إرسال التقرير', 42, now.getTime() / 1000 + 60);
+  await forward(2, 'لو سمحت هل ممكن أعرف إذا تم إرسال التقرير', 42, now.getTime() / 1000 + 60);
   assert.equal(db.prepare('SELECT count(*) AS count FROM tasks').get().count, 1);
   await press(1001, 'تأكيد الربط');
   assert.deepEqual({ ...db.prepare('SELECT title,due_at,status FROM tasks WHERE id=1').get() },

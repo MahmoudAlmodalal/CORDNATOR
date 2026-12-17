@@ -955,6 +955,24 @@ test('explicit passive delivery plans can be linked without closing or reschedul
   assert.equal(replyOutcome('انبعت التقرير، والعرض رح ينبعت بكرا'), 'done');
 });
 
+test('هل with a polite transfer verb makes a request, not a status question', () => {
+  for (const text of [
+    'هل ممكن تبعتلي التقرير؟',
+    'هل بتقدر ترفع التقرير اليوم؟',
+    'هل فيكي تبعتيلنا ملف الحضور؟',
+    'هل ممكن تعيد إرسال التقرير؟',
+  ]) assert.equal(classify(text), 'request', text);
+  for (const text of [
+    'هل ممكن أعرف إذا وصل التقرير؟',
+    'هل قدرت تبعتلي التقرير؟',
+    'هل تم رفع التقرير؟',
+    'هل بتقدر تأكد إذا انرفع التقرير؟',
+  ]) {
+    assert.equal(classify(text), 'reply', text);
+    assert.equal(replyOutcome(text), 'followup', text);
+  }
+});
+
 test('a leading expression of hope does not confirm delivery', t => {
   const { db, incoming } = fixture(t);
   for (const [i, text] of [
