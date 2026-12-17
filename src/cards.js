@@ -128,6 +128,12 @@ function renderCard(db, m, view = {}) {
   const kpi = kpiCard ? inspectKpi(m.original_text) : null;
   const alreadyRecordedNote = m.type === 'note' && m.review === 'recorded';
   const grouped = kpiCard && !alreadyRecordedNote ? inspectKpiGroup(m.original_text) : null;
+  const intakeScore = m.type === 'unknown' && m.review === 'pending' && kpi?.entry?.score != null && !grouped;
+  const needsScoreTrainer = intakeScore && draft?.type === 'note' && !trainer;
+  if (intakeScore && !draft) {
+    const pickTrainer = trainer ? '' : 'حدّد المدرّب أولًا. ';
+    lines.push(`لم يُسجّل هذا التقييم بعد. ${pickTrainer}اختر نوع «ملاحظة»، ثم اضغط «تأكيد التعديل».`);
+  }
   if (alreadyRecordedNote && !draft && kpi?.entry && hasLegacyFenceHiddenKpi(m.original_text)) {
     lines.push('مراجعة تقييم قديم: توجد أكثر من درجة في رسالة محفوظة بعلامة كود غير مغلقة. راجع الدرجات قبل الاعتماد عليها؛ لم يغيّر فتح البطاقة طريقة مزامنة السجل القديم.');
   }
@@ -204,7 +210,8 @@ function renderCard(db, m, view = {}) {
       lines.push('ستحتاج ردود هذا التكليف إلى تأكيد ربط جديد.');
     }
     const cancel = button('إلغاء', 'cancel');
-    rows.push(unavailableTrainer ? [cancel]
+    if (needsScoreTrainer) lines.push('حدّد المدرّب قبل تأكيد تسجيل التقييم.');
+    rows.push(unavailableTrainer || needsScoreTrainer ? [cancel]
       : [button(type === 'reply' && task ? 'تأكيد الربط والتعديل' : 'تأكيد التعديل', 'apply'), cancel]);
   } else if (type === 'reply' && m.review === 'pending' && task && !deliveryConflict) {
     rows.push([button('تأكيد الربط', 'confirm', task.id)]);

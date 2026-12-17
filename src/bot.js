@@ -85,8 +85,16 @@ function resolve(db, m, alreadyRecordedNote = false) {
   }
 }
 
+function isIntakeScore(m) {
+  return m.type === 'unknown' && m.review === 'pending' && kpiEntry(m.original_text)?.score != null
+    && !hasMultipleKpiScores(m.original_text);
+}
+
 function change(db, m, field, value) {
-  if (m.draft || m.task_id != null || (m.type === 'reply' && m.candidate_id != null)) {
+  // A score discovered in an existing intake card needs a review before it
+  // can become eligible for Sheets, unlike an ordinary intake label.
+  if ((field === 'type' && value === 'note' && isIntakeScore(m)) ||
+      m.draft || m.task_id != null || (m.type === 'reply' && m.candidate_id != null)) {
     stageCorrection(db, m.id, { [field]: value });
     return;
   }
@@ -128,6 +136,8 @@ function act(db, m, action, value, now) {
       stageCorrection(db, m.id, { task_id: Number(value) });
       break;
     case 'apply': {
+      const pending = readCorrectionDraft(m.draft, m.id);
+      if (pending?.type === 'note' && !pending.trainer_id && isIntakeScore(m)) break;
       const corrected = m.draft && commitCorrection(db, m.id);
       if (corrected && !corrected.draft) {
         resolve(db, corrected);

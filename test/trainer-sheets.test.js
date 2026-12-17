@@ -1946,6 +1946,75 @@ test('a greeted KPI heading syncs its exact period and keeps examples and body s
   assert.deepEqual(saved(), before);
 });
 
+test('a greeted KPI already in intake syncs only after its existing card is confirmed as a note', async t => {
+  const db = openDb();
+  t.after(() => db.close());
+  const trainer = { id: 'a', name: 'أحمد', telegram_id: 42, google_sheets: { '2026-01': 'fixture-january' } };
+  loadTrainers(db, [trainer]);
+  const heading = 'تقييم جودة الشرح للأسبوع ١ شهر ٢٠٢٦-٠١: ٨٠٪';
+  const second = 'تقييم جودة التلاخيص للأسبوع ٢ شهر ٢٠٢٦-٠١: ٦٠٪';
+  const text = 'السَّلامُ عليكم، ' + heading;
+  const oldBundle = 'مساء الخير\n' + heading + '\n' + second;
+  const quoted = 'صباح الخير\n«\n' + second + '\n»';
+  const add = db.prepare(`INSERT INTO messages(id,message_key,original_text,received_at,type,review,card_id,revision)
+    VALUES (?,?,?,'2026-02-01T08:00:00Z','unknown','pending',?,1)`);
+  for (const [i, body] of [text, oldBundle, quoted].entries()) add.run(i + 1, 'legacy:' + i, body, 101 + i);
+  const now = new Date('2026-02-01T10:00:00Z');
+  const chat = { id: 7, type: 'private' }, from = { id: 7 };
+  const cards = new Map(), notices = [];
+  const bot = { async card(id, card) { cards.set(id, card); return id; }, async answer() {},
+    async send(text) { notices.push(text); } };
+  const update = event => handleUpdate(db, event, { chatId: 7, coordinatorId: 7 }, bot, now);
+  const open = (id, message_id) => update({ message: { chat, from, message_id, text: '/intake ' + id } });
+  const choose = (id, label) => {
+    const button = cards.get(id).reply_markup.inline_keyboard.flat().find(option => option.text === label);
+    assert.ok(button, label);
+    return update({ callback_query: { id: 'fixture', data: button.callback_data, from, message: { chat, message_id: id } } });
+  };
+  const records = () => db.prepare('SELECT id,original_text,type,trainer_id,review FROM messages ORDER BY id').all();
+  const before = records();
+  const jan = fakeWorkbook(trainer.name, 1, 2026);
+  const writes = [];
+  const sync = () => syncTrainerSheets(db, sheetTargets([trainer]), {
+    async read() { return structuredClone(jan.workbook); },
+    async write(id, requests) { writes.push(id); applyCellChanges(jan.workbook, requests); },
+  }, now, () => now.getTime());
+
+  await open(1, 91);
+  await open(2, 92);
+  await open(3, 93);
+  assert.match(cards.get(101).text, /لم يُسجّل هذا التقييم بعد.*حدّد المدرّب أولًا.*«ملاحظة»/u);
+  assert.match(cards.get(102).text, /حوّل كل تقييم في رسالة منفصلة/u);
+  assert.doesNotMatch(cards.get(102).text, /اختر نوع «ملاحظة»/u);
+  assert.doesNotMatch(cards.get(103).text, /لم يُسجّل هذا التقييم|فترة التقييم/u);
+  assert.equal(notices.length, 3);
+  assert.deepEqual(records(), before);
+  await sync();
+  assert.deepEqual(writes, []);
+
+  await choose(101, 'تعديل النوع');
+  await choose(101, 'ملاحظة');
+  assert.match(cards.get(101).text, /حدّد المدرّب قبل تأكيد تسجيل التقييم/u);
+  assert.ok(!cards.get(101).reply_markup.inline_keyboard.flat().some(button => button.text === 'تأكيد التعديل'));
+  const revision = db.prepare('SELECT revision FROM messages WHERE id=1').get().revision;
+  await update({ callback_query: { id: 'early', data: `1:${revision}:apply:`, from, message: { chat, message_id: 101 } } });
+  assert.deepEqual(records(), before);
+  await choose(101, 'أحمد (a)');
+  assert.match(cards.get(101).text, /راجِع التعديل ثم أكّده/u);
+  assert.deepEqual(records(), before);
+  await sync();
+  assert.deepEqual(writes, []);
+  await choose(101, 'تأكيد التعديل');
+  const [first, ...untouched] = records();
+  assert.deepEqual({ ...first }, { id: 1, original_text: text, type: 'note', trainer_id: 'a', review: 'recorded' });
+  assert.deepEqual(untouched, before.slice(1));
+  await sync();
+  await sync();
+  assert.deepEqual(writes, ['fixture-january']);
+  assert.equal(jan.weeks[0].data[0].rowData[7].values[3].userEnteredValue.numberValue, 0.8);
+  assert.deepEqual(jan.weeks[1].data[0].rowData[8].values[3], {});
+});
+
 test('near-match KPI row labels are not treated as the official criteria', async t => {
   const db = openDb();
   t.after(() => db.close());
