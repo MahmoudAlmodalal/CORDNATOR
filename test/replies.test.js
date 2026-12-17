@@ -2254,3 +2254,32 @@ test('explicit English no-permission text is an access fault only for its attach
   assert.equal(candidates(db, 'a')[0].status, 'done');
   assert.equal(dueReminderCount(db, when), 0);
 });
+
+
+test('an upload that stopped halfway is a follow-up until the same file is reuploaded', t => {
+  const { db, incoming } = fixture(t);
+  for (const text of [
+    'خلصت التسجيل بس لسه ما رفعت الملف',
+    'رفعت الملف بس التحميل وقف بالنص',
+    'رفعت التقرير، بس الرفع توقف في المنتصف',
+    'تم رفع التقرير لكن رفع التقرير انقطع قبل ما يكتمل',
+    'رفعت التقرير، الرفع وقف بالنص، وبعدين أعدت رفع العرض',
+    'رفعت التقرير، الرفع وقف بالنص، وبعدين رح أعيد رفع التقرير',
+  ]) assert.equal(replyOutcome(text), 'followup', text);
+  for (const text of [
+    'رفعت الملف',
+    'رفعت التقرير لكن رفع العرض وقف بالنص',
+    'رفعت التقرير، الرفع وقف بالنص، وبعدين أعدت رفع التقرير',
+  ]) assert.equal(replyOutcome(text), 'done', text);
+
+  const interrupted = prepareReply(db, incoming(2, 'رفعت التقرير لكن الرفع وقف بالنص'));
+  assert.equal(interrupted.candidate_id, 1);
+  confirmReply(db, 2, 1);
+  const status = () => db.prepare('SELECT status FROM tasks WHERE id=1').get().status;
+  assert.equal(status(), 'following');
+  const retry = prepareReply(db, incoming(3, 'رفعت التقرير، الرفع وقف بالنص، وبعدين أعدت رفع التقرير'));
+  assert.equal(retry.candidate_id, 1);
+  assert.equal(status(), 'following');
+  confirmReply(db, 3, 1);
+  assert.equal(status(), 'done');
+});
