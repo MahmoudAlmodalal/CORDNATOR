@@ -144,7 +144,8 @@ function readSheetStatus(value, asOf, mapping) {
     return { ...previous, ...unreadable };
   }
   return { ...previous, ...(issue ? { issue } : {}),
-    ...(mapping !== undefined && saved.mapping === undefined && validTime ? { legacyMapping: true } : {}) };
+    ...(mapping !== undefined && saved.mapping === undefined &&
+      (validTime || protectedScores.length || protectedPlanDeadlines || stalePlanDeadlines) ? { legacyMapping: true } : {}) };
 }
 
 function sheetSyncBackupWarnings(db, asOf = Date.now()) {
@@ -540,10 +541,10 @@ async function syncTrainerSheets(db, targets, api, now, clock = Date.now, { rech
     // A failed or skipped check cannot bind a legacy success to this mapping.
     const mappedSuccess = status.legacyMapping ? undefined : status.lastSuccess;
     const saveStatus = value => save.run(statusKey(spreadsheetId), JSON.stringify({ ...value, mapping }));
-    let observedScores = status.protectedScores;
+    let observedScores = status.legacyMapping ? undefined : status.protectedScores;
     let unreadableScoreObservation = status.unreadableScoreObservation;
-    let observedPlanDeadlines = status.protectedPlanDeadlines;
-    let observedStaleDeadlines = status.stalePlanDeadlines;
+    let observedPlanDeadlines = status.legacyMapping ? undefined : status.protectedPlanDeadlines;
+    let observedStaleDeadlines = status.legacyMapping ? undefined : status.stalePlanDeadlines;
     let unreadablePlanObservation = status.unreadablePlanObservation;
     let operation;
     try {

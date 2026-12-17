@@ -571,7 +571,7 @@ function buildReport(db, trainers, { month, alias, localId }, asOf, { runtime = 
   });
   const failures = states.filter(({ hasProblem }) => hasProblem).length;
   const withoutResult = states.filter(({ hasProblem, state }) => !hasProblem && !state.lastSuccess).length;
-  const unboundSuccesses = states.filter(({ state }) => state.legacyMapping).length;
+  const unboundSuccesses = states.filter(({ state }) => state.legacyMapping && state.lastSuccess).length;
   const hasProtectionNotice = state => Boolean(state.protectedScores?.length || state.protectedPlanDeadlines || state.stalePlanDeadlines ||
     state.unreadablePlanObservation || state.unreadableScoreObservation);
   states.sort((a, b) => Number(b.hasProblem) - Number(a.hasProblem) ||
@@ -636,13 +636,15 @@ function buildReport(db, trainers, { month, alias, localId }, asOf, { runtime = 
     const pauseWarning = delay.unreadable ? 'تعذّر قراءة مهلة هذا الملف المحفوظة. ' : '';
     const retry = fileRetryAt != null && fileRetryAt > (retryAt ?? 0)
       ? `؛ مؤجّل حتى نحو ${formatDeadline(Math.ceil(fileRetryAt / 60_000) * 60_000)}` : '';
-    const planNotice = protectedPlanText(state.protectedPlanDeadlines, state.pendingWrite) + (state.unreadablePlanObservation
+    const planNotice = protectedPlanText(state.legacyMapping ? undefined : state.protectedPlanDeadlines, state.pendingWrite) + (state.unreadablePlanObservation
       ? '؛ تعذّر قراءة سجلّ المواعيد المحمية بالكامل؛ راجع الحالة بعد الفحص المجدول' : '');
-    const stalePlanNotice = protectedPlanText(state.stalePlanDeadlines, state.pendingWrite,
+    const stalePlanNotice = protectedPlanText(state.legacyMapping ? undefined : state.stalePlanDeadlines, state.pendingWrite,
       'مواعيد قديمة بقيت للمراجعة بسبب ملاحظة ربط غير واضحة');
-    const scoreNotice = protectedScoreText(state.protectedScores) + (state.unreadableScoreObservation
+    const scoreNotice = protectedScoreText(state.legacyMapping ? undefined : state.protectedScores) + (state.unreadableScoreObservation
       ? '؛ تعذّر قراءة سجلّ درجات التقييم المحمية بالكامل؛ راجع الحالة بعد الفحص المجدول' : '');
-    const line = `\n• ${name} · ${fileMonth}: ${pauseWarning}${issue}${pending}${progressWarning}${result}${retry}${scoreNotice}${planNotice}${stalePlanNotice}`;
+    const historicalCells = state.legacyMapping && (state.protectedPlanDeadlines || state.stalePlanDeadlines || state.protectedScores?.length)
+      ? '؛ مواقع خلايا محمية قديمة لم يُتحقّق من ربطها الحالي' : '';
+    const line = `\n• ${name} · ${fileMonth}: ${pauseWarning}${issue}${pending}${progressWarning}${result}${retry}${scoreNotice}${planNotice}${stalePlanNotice}${historicalCells}`;
     if (text.length + line.length > 3980) {
       const hint = trainer ? ` أضف الشهر، مثل /sync 2026-01 id ${trainer.id}، لتضييق العرض.`
         : ` أضف وسم المدرّب، مثل /sync ${month || '2026-01'} #أحمد.`;

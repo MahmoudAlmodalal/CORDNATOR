@@ -1325,7 +1325,8 @@ test('a failed check cannot promote a legacy Sheets success to the current mappi
   const get = db.prepare('SELECT value FROM settings WHERE key=?');
   await sync();
   const { mapping, ...legacy } = JSON.parse(get.get(key).value);
-  db.prepare('UPDATE settings SET value=? WHERE key=?').run(JSON.stringify(legacy), key);
+  db.prepare('UPDATE settings SET value=? WHERE key=?').run(JSON.stringify({ ...legacy, protectedPlanDeadlines: { count: 1, cells: ["C77"] },
+    protectedScores: [{ week: 3, cell: "D77" }] }), key);
   db.exec(`INSERT INTO messages(message_key,original_text,received_at,trainer_id,type,review)
     VALUES ('legacy:next','تقييم جودة الشرح للأسبوع ٣: ٦٠٪','2025-12-03T10:01:00Z','trainer','note','recorded');`);
   const report = async message_id => {
@@ -1335,14 +1336,21 @@ test('a failed check cannot promote a legacy Sheets success to the current mappi
     assert.doesNotMatch(text, /fake-sheet|fixture sheet read|٦٠٪/u);
     return text;
   };
-  assert.match(await report(121), /لم يُتحقّق من مطابقته للربط الحالي/u);
+  const before = await report(121);
+  assert.match(before, /لم يُتحقّق من مطابقته للربط الحالي/u);
+  assert.match(before, /مواقع خلايا محمية قديمة لم يُتحقّق من ربطها الحالي/u);
+  assert.doesNotMatch(before, /C77|D77/u);
   assert.deepEqual([calls.reads, calls.batches.length], [1, 1]);
   failNextRead();
   await assert.rejects(sync(), /fixture sheet read unavailable/u);
   const failed = await report(122);
   assert.match(failed, /تعذّرت المزامنة[^\n]+لا يوجد نجاح مؤكّد بعد/u);
   assert.doesNotMatch(failed, /آخر نجاح مؤكّد:/u);
-  assert.equal(JSON.parse(get.get(key).value).lastSuccess, undefined);
+  assert.doesNotMatch(failed, /C77|D77/u);
+  const afterFailure = JSON.parse(get.get(key).value);
+  assert.equal(afterFailure.lastSuccess, undefined);
+  assert.equal(afterFailure.protectedScores, undefined);
+  assert.equal(afterFailure.protectedPlanDeadlines, undefined);
   assert.deepEqual([calls.reads, calls.batches.length], [2, 1]);
   await sync();
   assert.match(await report(123), /آخر نجاح مؤكّد:/u);
@@ -4081,8 +4089,8 @@ test('/sync reuses one targeted SQLite lookup for visible sheet statuses and del
   assert.match(month.answer, /الملفات: 24 · بها مشكلة: 2/u);
   assert.match(month.answer, /آخر كتابة بلا تأكيد محفوظ/u);
   assert.match(month.answer, /تعذّر قراءة مهلة هذا الملف المحفوظة/u);
-  assert.match(month.answer, /D14/u);
-  assert.match(month.answer, /C12/u);
+  assert.doesNotMatch(month.answer, /D14|C12/u);
+  assert.match(month.answer, /مواقع خلايا محمية قديمة لم يُتحقّق من ربطها الحالي/u);
   const scoped = await report(2, '/sync ٢٠٢٧-٠١ id t0');
   assert.deepEqual(scoped.keys, ['google_sheets_status:fixture-january-0', 'google_sheets:fixture-january-0',
     'google_sheets_file_throttle:fixture-january-0', 'google_sheets_throttle']);
