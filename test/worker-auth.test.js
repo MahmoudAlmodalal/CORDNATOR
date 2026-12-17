@@ -1313,6 +1313,78 @@ test('Worker /sync reports unreadable reminder history even before the deadline'
     'invalid private receipt');
 });
 
+test('a rejected Worker reminder releases the queued completion without retrying a closed task', async t => {
+  const wall = Date.parse('2026-12-13T12:00:00Z');
+  t.mock.method(Date, 'now', () => wall);
+  const trainers = [{ id: 'a', name: 'مدرّب تجريبي', telegram_id: '22' }];
+  const { db, call, tracker } = workerTracker(t, { TRAINERS_JSON: JSON.stringify(trainers) });
+  const cards = new Map(), reminders = [];
+  let began, release;
+  const beganSending = new Promise(resolve => { began = resolve; });
+  const allowRejection = new Promise(resolve => { release = resolve; });
+  fixtureFetch = async (address, options) => {
+    const url = new URL(address);
+    assert.equal(url.hostname, 'api.telegram.org');
+    const method = url.pathname.split('/').at(-1);
+    const body = JSON.parse(options.body);
+    if (method === 'answerCallbackQuery') return Response.json({ ok: true, result: true });
+    assert.ok(method === 'sendMessage' || method === 'editMessageText');
+    if (body.text.startsWith('فات موعد')) {
+      reminders.push(body);
+      began();
+      await allowRejection;
+      return Response.json({ ok: false, error_code: 403 }, { status: 403 });
+    }
+    const id = body.message_id ?? cards.size + 101;
+    cards.set(id, body);
+    return Response.json({ ok: true, result: { message_id: id, chat: { id: 1 } } });
+  };
+  const chat = { id: 1, type: 'private' }, from = { id: 1 }, date = wall / 1000;
+  const forward = (message_id, text) => call('/update', { message: {
+    chat, from, message_id, date, text, forward_origin: { type: 'user', date, sender_user: { id: 22 } },
+  } });
+  await forward(1, 'أرسل تقرير الحضور يوم ٢٠٢٦-١٢-١٣ الساعة ١٣:٠٠');
+  await forward(2, 'تم الإرسال');
+  const button = cards.get(102).reply_markup.inline_keyboard.flat().find(b => b.text.includes('تأكيد الربط'));
+  assert.ok(button);
+  const confirmation = { callback_query: { id: 'confirm', from, data: button.callback_data,
+    message: { chat, message_id: 102 } } };
+  const task = () => ({ ...db.prepare('SELECT status,last_reply_id,last_reminder_for FROM tasks WHERE id=1').get() });
+  const attempt = () => db.prepare('SELECT deadline FROM reminder_unconfirmed WHERE task_id=1').get();
+  const deadline = '2026-12-13T11:00:00.000Z';
+  const first = call('/tick', { scheduledTime: wall - 60_000 });
+  let queued;
+  try {
+    await Promise.race([beganSending, first.then(() => assert.fail('first check did not await the reminder'))]);
+    let readConfirmation;
+    const bodyRead = new Promise(resolve => { readConfirmation = resolve; });
+    const request = new Request('https://tracker.invalid/update', { method: 'POST' });
+    request.json = async () => { readConfirmation(); return confirmation; };
+    const confirm = tracker.fetch(request);
+    await bodyRead;
+    queued = Promise.allSettled([first, confirm, call('/tick', { scheduledTime: wall })]);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(task(), { status: 'waiting', last_reply_id: null, last_reminder_for: null });
+    assert.equal(attempt()?.deadline, deadline);
+    assert.equal(reminders.length, 1);
+  } finally {
+    release();
+    if (queued) await queued;
+    else await first.catch(() => {});
+  }
+  const [failed, confirmed, checked] = await queued;
+  assert.equal(failed.status, 'rejected');
+  assert.match(failed.reason.message, /تعذّر إرسال بعض التذكيرات/u);
+  for (const result of [confirmed, checked]) {
+    assert.equal(result.status, 'fulfilled', String(result.reason ?? ''));
+    assert.deepEqual(await result.value.json(), { ok: true });
+  }
+  assert.deepEqual(task(), { status: 'done', last_reply_id: 2, last_reminder_for: null });
+  assert.equal(attempt(), undefined, 'a rejected reminder must not leave an unconfirmed receipt');
+  assert.equal(reminders.length, 1, 'the next check must not remind for the completed task');
+  assert.equal(reminders[0].reply_parameters.message_id, 101);
+});
+
 test('Worker /sync lists Telegram and OneDrive failures from the same scheduled check', async t => {
   let wall = Date.parse('2026-12-13T12:00:00Z');
   t.mock.method(Date, 'now', () => wall);
