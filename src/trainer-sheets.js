@@ -17,8 +17,10 @@ class TemplateError extends Error {
 }
 
 class UnsupportedSubjectRoutingError extends Error {
-  constructor(month) {
+  constructor(month, trainerId) {
     super(`Google Sheets supports only one workbook per trainer and month; subject routing is not supported (${month}).`);
+    this.month = month;
+    this.trainerId = trainerId;
   }
 }
 
@@ -475,7 +477,7 @@ function sheetTargets(trainers) {
         throw Error(`Trainer ${trainer.id}: Google Sheets month must use YYYY-MM (nonzero year, month 01–12)`);
       }
       if (spreadsheetId != null && typeof spreadsheetId === 'object') {
-        throw new UnsupportedSubjectRoutingError(month);
+        throw new UnsupportedSubjectRoutingError(month, trainer.id);
       }
       if (typeof spreadsheetId !== 'string' || !/^[\w-]{10,}$/u.test(spreadsheetId)) {
         throw Error(`Trainer ${trainer.id}: invalid Google Sheets mapping for ${month}`);

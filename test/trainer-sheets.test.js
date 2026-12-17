@@ -1135,6 +1135,30 @@ test('a scoped status explains that an unrelated duplicate stops the entire sche
   assert.equal(replies.slice(-2).length, 2);
 });
 
+test('unsupported subject routing identifies the affected trainer and month in a scoped status', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'trainer-sheets-subject-hold-'));
+  t.after(() => rmSync(dir, { recursive: true }));
+  const trainers = [
+    { id: 'selected', name: 'مدرّب تجريبي', google_sheets: { '2026-01': 'fixture-valid-january' } },
+    { id: 'other', name: 'مدرّب آخر', google_sheets: { '2026-03': { 'private-subject': 'private-workbook' } } },
+  ];
+  const replies = [];
+  const noSheetsCall = () => assert.fail('invalid mapping must not reach Google Sheets');
+  const options = {
+    filename: join(dir, 'tracker.sqlite'), trainers,
+    config: { chatId: '7', coordinatorId: '7' }, clock: () => Date.parse('2026-02-01T09:00:00Z'),
+    api: { async send(text) { replies.push(text); }, sheets: { read: noSheetsCall, write: noSheetsCall } },
+  };
+  await assert.rejects(run(options), /subject routing is not supported/u);
+  for (const [message_id, text] of [[9, '/sync ٢٠٢٦-٠١ id selected'], [10, '/sync']]) {
+    await run({ ...options, update: { message: { message_id, text, chat: { id: 7, type: 'private' }, from: { id: 7 } } } });
+    const report = replies.at(-1);
+    assert.match(report, /ربط حسب المادة غير مدعوم[^\n]+id other[^\n]+2026-03/u);
+    assert.match(report, /توقّفت المزامنة المجدولة لكل ملفات Google Sheets حتى تصحيح الربط/u);
+    assert.doesNotMatch(report, /private-subject|private-workbook|fixture-valid-january|لا توجد ملفات Google Sheets مرتبطة/u);
+  }
+});
+
 test('a reused workbook never reports the old mapping success as the new month', async t => {
   const db = openDb();
   t.after(() => db.close());

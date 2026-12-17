@@ -500,7 +500,7 @@ function buildReport(db, trainers, { month, alias, localId }, asOf, { runtime = 
 توقّفت المزامنة المجدولة لكل ملفات Google Sheets حتى تصحيح الربط، حتى إذا اخترت مدرّبًا أو شهرًا آخر في هذا التقرير.`;
     }
     if (error instanceof UnsupportedSubjectRoutingError) {
-      return `${status}\n\nيدعم CORDNATOR حاليًا ملفًا واحدًا لكل مدرّب وشهر في Google Sheets، ولا يختار الملف حسب المادة. إذا كانت الملفات منفصلة حسب المادة، اترك الشهر دون ربط لتجنب الكتابة في ملف غير مقصود.`;
+      return `${status}\n\nيدعم CORDNATOR حاليًا ملفًا واحدًا لكل مدرّب وشهر في Google Sheets، ولا يختار الملف حسب المادة. إذا كانت الملفات منفصلة حسب المادة، اترك الشهر دون ربط لتجنب الكتابة في ملف غير مقصود.\nربط حسب المادة غير مدعوم للمدرّب id ${error.trainerId} لشهر ${error.month}.\nتوقّفت المزامنة المجدولة لكل ملفات Google Sheets حتى تصحيح الربط.`;
     }
     return `${status}\n\nإعدادات ربط Google Sheets غير صالحة. راجع دليل المدربين.`;
   }
