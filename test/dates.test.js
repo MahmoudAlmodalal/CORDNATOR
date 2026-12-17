@@ -107,6 +107,25 @@ test('relative calendar weeks use the source Jerusalem date without borrowing th
   assert.equal(contradictory.draft?.day, null);
 });
 
+test('a separate meeting cannot supply the clock for a plain relative delivery instruction', () => {
+  const anchor = '2026-12-31T22:10:00Z';
+  for (const [text, expectedDay] of [
+    ['أرسل التقرير بعد أسبوع، عندي اجتماع بكرا الساعة ١٧', '2027-01-08'],
+    ['الاجتماع بكرا الساعة ١٧؛ يرجى إرسال التقرير بعد يومين', '2027-01-03'],
+    ['أرسل التقرير بعد أسبوعين من الآن\nاجتماع بكرا الساعة ١٧', '2027-01-15'],
+  ]) {
+    const result = parseDue(text, anchor);
+    assert.equal(result.dueAt, null, text);
+    assert.deepEqual([result.draft?.day, result.draft?.hour], [expectedDay, null], text);
+  }
+  assert.equal(parseDue('أرسل التقرير بعد أسبوع الساعة ١٦، الاجتماع بكرا الساعة ١٧', anchor).dueAt,
+    '2027-01-08T14:00:00.000Z');
+  assert.equal(parseDue('أرسل التقرير بعد أسبوع من الاجتماع بكرا الساعة ١٧', anchor).draft?.day, null);
+  const uncertain = parseDue('أرسل التقرير بعد أسبوع أو بعد أسبوعين، الاجتماع بكرا الساعة ١٧', anchor);
+  assert.equal(uncertain.dueAt, null);
+  assert.equal(uncertain.draft?.day, null);
+});
+
 test('a date and time inside an external reference are not borrowed as the deadline', () => {
   const anchor = '2026-12-14T10:00:00Z';
   for (const text of [

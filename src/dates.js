@@ -392,6 +392,8 @@ const separateMeeting = new RegExp(String.raw`(?:^|:\s*)(?:(?:عندي|عندن�
 const workStartWords = String.raw`(?:بدء|بداي[ةه])\s+العمل`;
 const separateWorkStart = new RegExp(String.raw`(?:^|:\s*)(?:موعد\s+)?${workStartWords}(?![\p{L}\p{M}\p{N}_])`, 'u');
 const deliveryLabel = /^[وف]?(?:موعد\s+)?(?:ال)?تسليم(?![\p{L}\p{M}\p{N}_])/u;
+// Recognize an independently phrased delivery instruction, not every mention of an offset.
+const deliveryInstruction = /^(?:(?:يرجى|الرجاء|برجاء|نرجو|من فضلك|لو سمحت)\s+)?(?:ارسل|ارسال|ابعت(?:لي|لنا)?|ابعث(?:لي|لنا)?|ارفع|رفع|سلم|تسليم)\s+/u;
 const otherEventMention = dayPhrase(String.raw`(?:${meetingWords}|${workStartWords})`);
 const relativeMeeting = dayPhrase(String.raw`(?:بعد|عقب)\s+${meetingWords}`);
 const workStartHourOffset = String.raw`(?:ساع[ةه]|ساعت(?:ين|ان)|0*[1-9]\d*\s+ساع(?:[ةه]|ات))\s+من\s+`;
@@ -404,7 +406,14 @@ function separateDeliveryClause(normalized) {
   // inside a deadline or discard a third clause that might correct it.
   const clauses = normalized.split(clauseBreak).map(clause => clause.trim()).filter(Boolean);
   if (clauses.length !== 2) return null;
-  const delivery = clauses.filter(clause => deliveryLabel.test(clause));
+  const delivery = clauses.filter(clause => {
+    if (deliveryLabel.test(clause)) return true;
+    const offset = deliveryInstruction.test(clause) && calendarOffset.exec(clause);
+    // Only split an unqualified duration. If it refers to the event, let
+    // the existing ambiguity checks keep the deadline unassigned.
+    return Boolean(offset && !alternativeDays.test(clause) &&
+      calendarOffsetTail.test(clause.slice(offset.index + offset[0].length)));
+  });
   if (delivery.length !== 1 || otherEventMention.test(delivery[0])) return null;
   const other = clauses.find(clause => clause !== delivery[0]);
   const timedMeeting = (separateMeeting.test(other) || relativeMeeting.test(other)) && findClock(other);
