@@ -65,6 +65,20 @@ test('requests to move a saved assignment deadline stay in manual intake', () =>
   assert.equal(classify('هل تغير موعد التكليف؟'), 'reply');
 });
 
+test('requests to remove a saved deadline stay in intake rather than becoming new assignments', () => {
+  for (const text of [
+    'الرجاء إلغاء موعد تسليم المحاضرة', 'لو سمحت الغي موعد تسليم الملخص',
+    'الرجاء إلغاء موعد التكليف', 'لو سمحت ممكن تلغي موعد تسليم الملخص؟',
+    'الرجاء إزالة موعد تسليم المحاضرة', 'ممكن تشيل موعد تسليم الملف؟',
+    'السلام عليكم، يرجى حذف موعد إرسال التقرير',
+  ]) assert.equal(classify(text), 'unknown', text);
+  for (const text of [
+    'الرجاء تسليم المحاضرة بكرا الساعة ٣ مساءً', 'الرجاء تسليم المحاضرة بلا موعد محدد',
+    'لو سمحت ابعتلي إشعار إلغاء موعد التكليف', 'الرجاء إزالة مرفق المحاضرة',
+  ]) assert.equal(classify(text), 'request', text);
+  assert.equal(classify('هل ألغيت موعد التكليف؟'), 'reply');
+});
+
 test('the colloquial sent and not-yet-sent replies are distinct from the send request', () => {
   assert.equal(classify('بعثت التقرير'), 'reply');
   assert.equal(classify('ما بعثت التقرير'), 'reply');

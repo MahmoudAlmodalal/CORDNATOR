@@ -691,6 +691,44 @@ test('moving a lecture or summary deadline does not add a second course assignme
   assert.match(sent[0], /المحاضرة/u);
 });
 
+test('a forwarded deadline removal changes neither course plan nor reminder until the existing card is confirmed', async t => {
+  const now = new Date('2026-12-14T10:00:00Z');
+  const { db, forward, press, chat } = fixture(t, now);
+  const inbox = [];
+  const date = now.getTime() / 1000;
+  await forward(1, 'يرجى تسليم المحاضرة بكرا الساعة ١٧', 42, date);
+  await forward(2, 'يرجى تسليم الملخص بكرا الساعة ١٧', 42, date + 1);
+  const tasks = () => db.prepare('SELECT id,status,due_at,last_reminder_for FROM tasks ORDER BY id').all().map(row => ({ ...row }));
+  const before = tasks();
+  const plans = () => sheetRecordsByMonth(db, 'a', ['2026-12'], now).get('2026-12').plans.map(row => row.id);
+  assert.deepEqual(plans(), [1, 2]);
+  for (const [i, text] of ['الرجاء إلغاء موعد تسليم المحاضرة', 'لو سمحت ممكن تلغي موعد تسليم الملخص؟'].entries()) {
+    await forward(3 + i, text, 42, date + 2 + i);
+    const saved = db.prepare('SELECT original_text,type,trainer_id,review,task_id FROM messages WHERE id=?').get(3 + i);
+    assert.deepEqual({ ...saved }, { original_text: text, type: 'unknown', trainer_id: 'a', review: 'pending', task_id: null });
+  }
+  const report = { chat, from: { id: 11 }, message_id: 5, text: '/pending فرز #أحمد' };
+  await sendOpenTasks(db, now, report, parsePendingRequest(report), async text => inbox.push(text));
+  assert.match(inbox.at(-1), /رسالة #3/u);
+  assert.match(inbox.at(-1), /رسالة #4/u);
+  assert.deepEqual(tasks(), before);
+  assert.deepEqual(plans(), [1, 2]);
+
+  const due = new Date('2026-12-15T15:00:00.000Z');
+  assert.equal(dueReminderCount(db, due), 2);
+  await press(1000, 'إزالة الموعد');
+  assert.deepEqual(tasks(), before);
+  await press(1000, 'تأكيد إزالة الموعد');
+  assert.deepEqual(tasks(), [{ ...before[0], due_at: null }, before[1]]);
+  assert.deepEqual(plans(), [1, 2], 'removing the deadline is not cancelling the assignment');
+  const sent = [];
+  await sendReminders(db, due, async (text, replyTo) => sent.push({ text, replyTo }));
+  await sendReminders(db, new Date(due.getTime() + 60_000), async (text, replyTo) => sent.push({ text, replyTo }));
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].replyTo, 1001);
+  assert.match(sent[0].text, /الملخص/u);
+});
+
 test('an upload request is completed only by a confirmed positive upload reply', async t => {
   const { db, forward, press } = fixture(t);
   const task = () => db.prepare('SELECT title,status FROM tasks WHERE id=1').get();

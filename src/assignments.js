@@ -12,6 +12,9 @@ const bareCourtesyVerb = new RegExp(`^${courtesyVerb}`, 'u');
 const negativeCourtesyAction = new RegExp(String.raw`^(?:لا|ما|مش\s+لازم|ما\s+في\s+داعي)\s+${courtesyVerb}`, 'u');
 const negativeNominalAction = /^(?:عدم\s+|لا\s+داعي\s+ل)(?:[اإأ]رسال|تسليم|رفع|نشر|تجهيز|تحضير)(?:$|[\s:،])/u;
 const taskCancellation = /^(?:[اإأ]لغ(?:ي|اء)?|(?:هل\s+)?ممكن\s+تلغي)\s+(?:(?:هذا|هذه|هاد|ه[اي]ي?|ذلك|تلك)\s+)?(?:(?:ال)?تكليف(?:ات)?|(?:ال)?مهم[ةه]|طلب\s+(?:[اإأ]رسال|تسليم|رفع))(?=$|[\s:،؟?])/u;
+// Removing a saved date is neither new work nor permission to cancel the
+// task or its reminder from a forward. It needs the existing card action.
+const taskDeadlineRemoval = /^(?:[اإأ]لغ(?:ي|اء)?|[اإأ]زال[ةه]|[اإأ]زل|احذف|حذف|شيل|(?:هل\s+)?ممكن\s+(?:تلغي|تزيل|تحذف|تشيل))\s+(?:ال)?موعد\s+(?:(?:ال)?تكليف|(?:ال)?مهم[ةه]|(?:تسليم|[اإأ]رسال|رفع)\s+(?:التقرير|الملف|الفيديو|التكليف|المحاضر[ةه]|الملخص))(?=$|[^\p{L}\p{M}\p{N}_])/u;
 const assignmentDeadline = String.raw`(?:موعد\s+(?:(?:ال)?تكليف|(?:ال)?مهم[ةه])|(?:موعد\s+)?(?:تسليم|[اإأ]رسال|رفع)\s+(?:التقرير|الملف|الفيديو|التكليف|المحاضر[ةه]|الملخص))(?=$|[^\p{L}\p{M}\p{N}_])`;
 const taskDeadlineChange = new RegExp(String.raw`^(?:(?:تغيير|تعديل|ت[اأ]جيل|تقديم|غي[ّ]?ر[ي]?|عد[ّ]?ل[ي]?|[اإأ]ج[ّ]?ل[ي]?|قد[ّ]?م[ي]?)|(?:هل\s+)?ممكن\s+(?:تغي[ّ]?ر[ي]?|تعد[ّ]?ل[ي]?|ت[اأ]ج[ّ]?ل[ي]?|تقد[ّ]?م[ي]?))\s+${assignmentDeadline}`, 'u');
 
@@ -32,7 +35,7 @@ function classify(text) {
   const phrased = copy.replace(politeRequest, '');
   // A polite opener alone does not make a prohibition a new task.
   // Keep it for triage; do not infer cancellation of any existing assignment.
-  if (taskCancellation.test(phrased) || taskDeadlineChange.test(phrased) ||
+  if (taskCancellation.test(phrased) || taskDeadlineChange.test(phrased) || taskDeadlineRemoval.test(phrased) ||
       (phrased !== copy && (negativeCourtesyAction.test(phrased) || negativeNominalAction.test(phrased)))) return 'unknown';
   if (courtesyAction.test(phrased) || conditionalRequest(phrased) != null) return 'request';
   if (startsWithQuestion(copy) || startsWithConditionalCompletion(copy) || startsWithUncertainCompletion(copy)
