@@ -11,6 +11,7 @@ const conditionalCourtesy = /^[إا]ذا\s+بتقدري?(?:\s*[:،,]\s*|\s+)/u;
 const bareCourtesyVerb = new RegExp(`^${courtesyVerb}`, 'u');
 const negativeCourtesyAction = new RegExp(String.raw`^(?:لا|ما|مش\s+لازم|ما\s+في\s+داعي)\s+${courtesyVerb}`, 'u');
 const negativeNominalAction = /^(?:عدم\s+|لا\s+داعي\s+ل)(?:[اإأ]رسال|تسليم|رفع|نشر|تجهيز|تحضير)(?:$|[\s:،])/u;
+const taskCancellation = /^(?:[اإأ]لغ(?:ي|اء)?|(?:هل\s+)?ممكن\s+تلغي)\s+(?:(?:هذا|هذه|هاد|ه[اي]ي?|ذلك|تلك)\s+)?(?:(?:ال)?تكليف(?:ات)?|(?:ال)?مهم[ةه]|طلب\s+(?:[اإأ]رسال|تسليم|رفع))(?=$|[\s:،؟?])/u;
 
 function conditionalRequest(text) {
   const lead = conditionalCourtesy.exec(text);
@@ -29,7 +30,8 @@ function classify(text) {
   const phrased = copy.replace(politeRequest, '');
   // A polite opener alone does not make a prohibition a new task.
   // Keep it for triage; do not infer cancellation of any existing assignment.
-  if (phrased !== copy && (negativeCourtesyAction.test(phrased) || negativeNominalAction.test(phrased))) return 'unknown';
+  if (taskCancellation.test(phrased) ||
+      (phrased !== copy && (negativeCourtesyAction.test(phrased) || negativeNominalAction.test(phrased)))) return 'unknown';
   if (courtesyAction.test(phrased) || conditionalRequest(phrased) != null) return 'request';
   if (startsWithQuestion(copy) || startsWithConditionalCompletion(copy) || startsWithUncertainCompletion(copy)
       || startsWithPlannedDelivery(copy) || startsWithInProgressDelivery(copy) || startsWithNegatedDelivery(phrased)

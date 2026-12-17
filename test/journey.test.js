@@ -489,6 +489,28 @@ test('a polite negative request stays in intake without changing an existing tas
   assert.deepEqual(task(), before);
 });
 
+test('forwarded task cancellation never changes the saved task or its reminders', async t => {
+  const now = new Date('2026-12-14T10:00:00Z');
+  const { db, forward } = fixture(t, now);
+  await forward(1, 'ابعتلي تقرير الحضور بكرا الساعة ١٧', 42, now.getTime() / 1000);
+  const tasks = () => db.prepare('SELECT * FROM tasks ORDER BY id').all();
+  const before = tasks();
+  assert.equal(before.length, 1);
+  assert.equal(before[0].due_at, '2026-12-15T15:00:00.000Z');
+  const messages = ['لو سمحت ألغي تكليف تقرير الحضور', 'الرجاء إلغاء طلب إرسال التقرير'];
+  for (const [index, text] of messages.entries()) {
+    const id = index + 2;
+    await forward(id, text, 42, now.getTime() / 1000 + id);
+    const archived = db.prepare('SELECT original_text,type,review,task_id FROM messages WHERE id=?').get(id);
+    assert.deepEqual({ ...archived }, { original_text: text, type: 'unknown', review: 'pending', task_id: null });
+  }
+  assert.deepEqual(tasks(), before);
+  const sent = [];
+  await sendReminders(db, new Date(before[0].due_at), async text => sent.push(text));
+  assert.equal(sent.length, 1);
+  assert.match(sent[0], /تقرير الحضور/u);
+});
+
 test('an upload request is completed only by a confirmed positive upload reply', async t => {
   const { db, forward, press } = fixture(t);
   const task = () => db.prepare('SELECT title,status FROM tasks WHERE id=1').get();

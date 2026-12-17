@@ -36,6 +36,18 @@ test('polite instructions not to send do not turn into assignments', () => {
   assert.equal(classify('لو سمحت، ما رفعت التقرير بعد'), 'reply');
 });
 
+test('explicit cancellation of a task is intake, not a request to do new work', () => {
+  for (const text of ['لو سمحت ألغي تكليف تقرير الحضور', 'الرجاء إلغاء طلب إرسال التقرير',
+    'يرجى إلغاء التكليف السابق', 'ممكن تلغي هاد التكليف؟', 'من فضلك الغِ المهمة رقم ١']) {
+    assert.equal(classify(text), 'unknown', text);
+  }
+  for (const text of ['لو سمحت ابعتلي إشعار إلغاء التكليف', 'لو سمحت احذف كلمة إلغاء من الملف',
+    'يرجى إلغاء الاجتماع']) {
+    assert.equal(classify(text), 'request', text);
+  }
+  assert.equal(classify('هل ألغيت التكليف السابق؟'), 'reply');
+});
+
 test('the colloquial sent and not-yet-sent replies are distinct from the send request', () => {
   assert.equal(classify('بعثت التقرير'), 'reply');
   assert.equal(classify('ما بعثت التقرير'), 'reply');
