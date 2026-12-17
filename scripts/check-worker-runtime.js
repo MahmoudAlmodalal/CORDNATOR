@@ -1364,6 +1364,57 @@ async function check(bundle, tooling) {
     } finally { removalStore.close(); }
     console.log('Local workerd kept a forwarded deadline removal in intake and stopped reminders only after explicit confirmation on the original card.');
 
+    stateDir = mkdtempSync(join(dataDir, 'keep-deadline-probe-'));
+    runtime = boot();
+    const keptTask = { ...datedRequest, message_id: 2011, text: 'يرجى إرسال تقرير الموعد المحفوظ بتاريخ 2020-01-15 الساعة ١٧:٣٠' };
+    const reminderBaseline = reminderAttempts.length;
+    const downloadsBaseline = downloads.length;
+    await webhook(keptTask);
+    const keptCard = 100 + sends.length;
+    await press(keptCard, deadlineButton(sends.at(-1), 'إزالة الموعد'));
+    const retiredRemoval = deadlineButton(edits.at(-1), 'تأكيد إزالة الموعد');
+    await press(keptCard, deadlineButton(edits.at(-1), 'الاحتفاظ بالموعد'));
+
+    await restart();
+    const keptCounts = [sends.length, edits.length];
+    await webhook(keptTask);
+    await press(keptCard, retiredRemoval);
+    assert.deepEqual([sends.length, edits.length], keptCounts);
+    await webhook({ message_id: 2012, text: '/task 2011' });
+    assert.equal(edits.at(-1).message_id, keptCard);
+    assert.match(edits.at(-1).text, /^الموعد: 2020-01-15 17:30$/mu);
+    await press(keptCard, deadlineButton(edits.at(-1), 'إزالة الموعد'));
+    assert.notEqual(deadlineButton(edits.at(-1), 'تأكيد إزالة الموعد'), retiredRemoval);
+    const currentPreview = edits.at(-1);
+    await press(keptCard, retiredRemoval);
+    assert.equal(edits.at(-1), currentPreview);
+    await press(keptCard, deadlineButton(edits.at(-1), 'الاحتفاظ بالموعد'));
+    await webhook({ message_id: 2013, text: '/pending تذكيرات' });
+    assert.match(sends.at(-1).text, /تقرير الموعد المحفوظ[^\n]+2020-01-15 17:30[^\n]+\/task 2011/u);
+
+    await tick(200);
+    assert.equal(reminderAttempts.length, reminderBaseline + 1);
+    assert.equal(reminderAttempts.at(-1).reply_parameters?.message_id, keptCard);
+    assert.match(reminderAttempts.at(-1).text, /الموعد: 2020-01-15 17:30 بتوقيت القدس/u);
+    await restart();
+    await press(keptCard, retiredRemoval);
+    await tick(200);
+    assert.equal(reminderAttempts.length, reminderBaseline + 1);
+    assert.equal(downloads.length, downloadsBaseline);
+    await runtime.dispose();
+    runtime = undefined;
+
+    const keptStore = new DatabaseSync(findDisposableTracker(stateDir, [2011]), { readOnly: true });
+    try {
+      const tasks = keptStore.prepare('SELECT id,status,due_at,last_reminder_for FROM tasks ORDER BY id').all();
+      const originalDue = '2020-01-15T15:30:00.000Z';
+      assert.deepEqual(tasks.map(task => ({ ...task })), [
+        { id: 2011, status: 'waiting', due_at: originalDue, last_reminder_for: originalDue },
+      ]);
+      assert.equal(keptStore.prepare('SELECT card_id FROM messages WHERE id=2011').get().card_id, keptCard);
+    } finally { keptStore.close(); }
+    console.log('Local workerd ignored an old removal confirmation after keeping the deadline and delivered its original reminder once across restarts.');
+
     stateDir = mkdtempSync(join(dataDir, 'schedule-result-probe-'));
     runtime = boot();
     assert.match(await status(1601), /لم يُسجّل فحص مجدول بعد/u);
