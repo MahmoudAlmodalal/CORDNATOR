@@ -486,7 +486,9 @@ function buildReport(db, trainers, { month, alias, localId }, asOf, { runtime = 
   }
   let directory;
   try { directory = readDirectory(trainers); } catch {
-    return `${status}\n\nتعذّر قراءة دليل المدربين أو أن بياناته غير صالحة. افحص ملف trainers.json قبل استئناف المعالجة.\nاستخدم /pending لعرض التكليفات المحفوظة. تستمرّ تذكيرات المواعيد المحفوظة في المحادثة الخاصة، بينما تتوقّف معالجة الرسائل الجديدة والرفع والمزامنة حتى تصحيح الدليل.`;
+    const scopeNotice = month || alias || localId
+      ? 'هذه حالة عامة؛ تعذّر تطبيق فلتر الشهر أو المدرّب على Google Sheets.\n\n' : '';
+    return `${scopeNotice}${status}\n\nتعذّر قراءة دليل المدربين أو أن بياناته غير صالحة. افحص ملف trainers.json قبل استئناف المعالجة.\nاستخدم /pending لعرض التكليفات المحفوظة. تستمرّ تذكيرات المواعيد المحفوظة في المحادثة الخاصة، بينما تتوقّف معالجة الرسائل الجديدة والرفع والمزامنة حتى تصحيح الدليل.`;
   }
   let targets;
   try { targets = sheetTargets(trainers); } catch (error) {

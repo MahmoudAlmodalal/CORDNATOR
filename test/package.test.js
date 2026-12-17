@@ -256,6 +256,15 @@ test('an unreadable trainer file still allows private status without altering st
   assert.equal(replies.length, 3);
   assert.match(replies[2].text, /تكليف تجريبي محفوظ[^\n]+#42/u);
   assert.equal(replies[2].reply_parameters.message_id, 3);
+  const general = /هذه حالة عامة؛ تعذّر تطبيق فلتر الشهر أو المدرّب على Google Sheets/u;
+  assert.doesNotMatch(replies[0].text, general);
+  for (const [message_id, text] of [[4, '/sync ٢٠٢٦-٠١'], [5, '/sync id fixture'], [6, '/sync ٢٠٢٦-٠١ id fixture']]) {
+    const scoped = { message: { ...message, message_id, text, from: { id: 7 } } };
+    await executeTracker(context('update', scoped), settings);
+    assert.match(replies.at(-1).text.split('\n')[0], general);
+    assert.match(replies.at(-1).text, /استخدم \/pending/u);
+    assert.doesNotMatch(replies.at(-1).text, /synthetic sensitive|اسم خاص|تكليف تجريبي محفوظ/u);
+  }
   const restored = openDb(filename);
   try {
     assert.equal(restored.prepare("SELECT active FROM trainers WHERE id='fixture'").get().active, 1);
