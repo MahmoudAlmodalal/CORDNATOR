@@ -3756,6 +3756,10 @@ test('moving a deadline to an unlinked month reports the missing plan until the 
   loadTrainers(db, [trainer]);
   const december = fakeWorkbook(trainer.name, 12, 2025).workbook;
   const january = fakeWorkbook(trainer.name, 1, 2026).workbook;
+  const januaryPlan = january.sheets[0].data[0].rowData;
+  januaryPlan[5] = row({}, cell('تقرير الحضور'), {}, {},
+    { note: 'ملاحظة يناير اليدوية' }, { userEnteredValue: { formulaValue: '=SUM(1,2)' } });
+  const januaryManual = structuredClone(januaryPlan[5]);
   const books = new Map([['fake-december', december], ['fake-january', january]]);
   const batches = [], reads = [];
   const api = {
@@ -3764,13 +3768,17 @@ test('moving a deadline to an unlinked month reports the missing plan until the 
   };
   const now = new Date('2025-12-28T10:00:00Z');
   const sync = () => syncTrainerSheets(db, sheetTargets([trainer]), api, now);
+  const { parsePlanMissingRequest, sendPlanMissingReport } = require('../src/plan-missing-report');
   let card;
   const chat = { type: 'private', id: 11 };
   const from = { id: 11 };
   const report = async (message_id, text) => {
     const message = { message_id, chat, from, text };
     let result;
-    await sendSyncReport(db, [trainer], message, parseSyncRequest(message), async reply => { result = reply; }, () => now.getTime());
+    const send = async reply => { result = reply; };
+    const missing = parsePlanMissingRequest(message);
+    if (missing) await sendPlanMissingReport(db, [trainer], message, missing, send);
+    else await sendSyncReport(db, [trainer], message, parseSyncRequest(message), send, () => now.getTime());
     return result;
   };
   const bot = { async card(_id, next) { card = next; return 300; }, async answer() {} };
@@ -3789,6 +3797,9 @@ test('moving a deadline to an unlinked month reports the missing plan until the 
   const originalTitle = old[1].userEnteredValue.stringValue;
   assert.equal(old[2].userEnteredValue.stringValue, '2025-12-30 17:00');
   old[1].userEnteredValue = cell('عنوان حرّره المنسّق يدويًا').userEnteredValue;
+  old[5] = { note: 'ملاحظة ديسمبر اليدوية' };
+  old[6] = { userEnteredValue: { formulaValue: '=2+2' } };
+  const decemberManual = structuredClone(old.slice(5));
 
   await press('تعديل الموعد');
   await press('2026-01-01');
@@ -3803,8 +3814,14 @@ test('moving a deadline to an unlinked month reports the missing plan until the 
   assert.match(waiting, /تكليفات محفوظة بلا ملف خطة للشهر[\s\S]+مدرب تجريبي · 2026-01: 1/u);
   assert.doesNotMatch(waiting, /تقرير الحضور|fake-december|fake-january/u);
   assert.doesNotMatch(await report(91, '/sync ٢٠٢٥-١٢'), /تكليفات محفوظة بلا ملف خطة للشهر/u);
+  const missing = await report(92, '/planmissing ٢٠٢٦-٠١ id trainer');
+  assert.match(missing, /\/task 1 · الموعد المحفوظ: 2026-01-01 · \/planpreview 1/u);
+  assert.doesNotMatch(missing, /fake-|تقرير الحضور|اليدوية/u);
   assert.equal(reads.length, readCount);
   assert.equal(batches.length, 2);
+  assert.ok(!reads.includes('fake-january'), 'an unlinked month is never read');
+  assert.deepEqual(old.slice(5), decemberManual);
+  assert.deepEqual(januaryPlan[5], januaryManual);
 
   trainer.google_sheets['2026-01'] = 'fake-january';
   await sync();
@@ -3812,10 +3829,18 @@ test('moving a deadline to an unlinked month reports the missing plan until the 
   assert.deepEqual(batches, ['fake-december', 'fake-december', 'fake-january']);
   assert.deepEqual(old[1], cell('عنوان حرّره المنسّق يدويًا'));
   assert.deepEqual(old[2], {});
-  const moved = january.sheets[0].data[0].rowData[5].values;
+  assert.deepEqual(old.slice(5), decemberManual);
+  assert.deepEqual(januaryPlan[5], januaryManual);
+  const moved = januaryPlan[6].values;
   assert.equal(moved[1].userEnteredValue.stringValue, originalTitle);
   assert.equal(moved[2].userEnteredValue.stringValue, '2026-01-01 00:15');
-  assert.doesNotMatch(await report(92, '/sync ٢٠٢٦-٠١ id trainer'), /تكليفات محفوظة بلا ملف خطة للشهر/u);
+  const readsAfterLink = [...reads];
+  assert.doesNotMatch(await report(93, '/sync ٢٠٢٦-٠١ id trainer'), /تكليفات محفوظة بلا ملف خطة للشهر/u);
+  assert.match(await report(94, '/planmissing ٢٠٢٦-٠١ id trainer'), /لهذا الشهر ملف خطة مرتبط بالفعل/u);
+  assert.deepEqual(reads, readsAfterLink);
+  assert.equal(batches.length, 3);
+  assert.deepEqual(db.prepare('SELECT id,status,due_at FROM tasks').all().map(task => ({ ...task })),
+    [{ id: 1, status: 'waiting', due_at: '2025-12-31T22:15:00.000Z' }]);
 });
 
 test('/sync only counts valid plan destinations for trainers using Sheets and honors scope', async t => {
