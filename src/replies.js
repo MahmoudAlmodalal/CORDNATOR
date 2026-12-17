@@ -369,7 +369,7 @@ function uniqueDeliveryTask(options, reply, subject) {
 
 function differentDeliverySuggestion(db, reply) {
   const subject = deliverySubjectForReply(reply);
-  if (!subject) return null;
+  if (!subject || replyOutcome(reply.original_text) !== 'done') return null;
   const match = uniqueDeliveryTask(candidates(db, reply.trainer_id), reply, subject);
   return match && match.id !== reply.candidate_id ? match.id : null;
 }

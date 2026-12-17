@@ -2027,9 +2027,11 @@ test('a private reply card explains ambiguous reports before manual selection', 
     { review: 'confirmed', outcome: 'done', task_id: 1 });
 });
 
-test('reopening a legacy proposal points to the delivered task without replacing its saved link', async t => {
+test('an old direct confirmation cannot apply a mismatched saved proposal', async t => {
   const { db, cards, forward, press, update, chat, api } = fixture(t);
   api.send = async () => {};
+  const answers = [];
+  api.answer = async (_id, notice) => answers.push(notice);
   await forward(1, 'أرسل تقرير الحضور', 42, 1736157600);
   await forward(2, 'أرسل العرض', 42, 1736157660);
   await forward(3, 'بعثت التقرير، بس مرفق العرض ما وصل', 42, 1736157720);
@@ -2037,8 +2039,20 @@ test('reopening a legacy proposal points to the delivered task without replacing
   const tasks = () => db.prepare('SELECT id,status,last_reply_id FROM tasks ORDER BY id').all();
   assert.equal(reply().candidate_id, 1);
   assert.doesNotMatch(cards.get(1002).text, /الاقتراح المحفوظ قد يشير/u);
+  const originalButton = cards.get(1002).reply_markup.inline_keyboard.flat().find(button => button.text === 'تأكيد الربط');
+  assert.ok(originalButton);
+  const oldCallback = { callback_query: { id: 'old-direct', from: { id: 11 },
+    data: originalButton.callback_data.replace(/:confirm:1$/u, ':confirm:2'),
+    message: { chat, message_id: 1002 } } };
   db.prepare("UPDATE messages SET candidate_id=2,outcome='followup' WHERE id=3").run();
   const saved = reply(), before = tasks();
+  await update(oldCallback);
+  assert.match(answers.at(-1), /ما انحفظ الربط.*اختيار تكليف آخر/u);
+  assert.deepEqual(reply(), saved);
+  assert.deepEqual(tasks(), before);
+  assert.ok(!cards.get(1002).reply_markup.inline_keyboard.flat().some(button => button.text === 'تأكيد الربط'));
+  await update(oldCallback);
+  assert.match(answers.at(-1), /أحدث بطاقة/u);
   await update({ message: { chat, from: { id: 11 }, message_id: 4, text: '/review ٣' } });
   assert.match(cards.get(1002).text, /التكليف #2: العرض/u);
   assert.match(cards.get(1002).text, /الاقتراح المحفوظ قد يشير[^\n]+التكليف #1[^\n]+اختيار تكليف آخر/u);
