@@ -410,7 +410,8 @@ test('an unusable deadline holds only its trainer’s Sheets and /sync points to
   const reads = [], writes = [], messages = [];
   let card;
   const books = new Map(trainers.map(trainer => [trainer.google_sheets['2026-01'], fakeWorkbook(trainer.name, 1, 2026).workbook]));
-  const options = { filename, trainers, config: { chatId: 7, coordinatorId: 7 }, now: new Date('2026-01-15T12:00:00Z'), api: {
+  const now = new Date('2026-01-15T12:00:00Z');
+  const options = { filename, trainers, config: { chatId: 7, coordinatorId: 7 }, now, clock: () => now.getTime(), api: {
     async send(text) { messages.push(text); },
     async card(id, payload) { card = payload; return id ?? 101; },
     async answer() {},

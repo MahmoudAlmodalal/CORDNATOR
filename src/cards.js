@@ -1,6 +1,6 @@
 'use strict';
 const { trainerChoices, trainerIdentity, formerTrainerReplySelection } = require('./trainers');
-const { candidates, requestAfterReply, hasAmbiguousDeliveryMatch, differentDeliverySuggestion, confirmedLink, replyOutcome, reportsDeliveryAccessFailure } = require('./replies');
+const { candidates, requestAfterReply, hasAmbiguousDeliveryMatch, deliveryProposalConflict, confirmedLink, replyOutcome, reportsDeliveryAccessFailure } = require('./replies');
 const { duePrompt, formatDeadline, formatSavedDeadline, readDueDraft } = require('./dates');
 const { kpiHoldRecordWarning } = require('./kpi-hold-receipt');
 const { inspectKpi, inspectKpiGroup, hasLegacyFenceHiddenKpi, hasNumberedKpiHeading, groupedKpiAcknowledged, explicitKpiArchiveDateStatus, implicitKpiPeriod } = require('./trainer-sheet-data');
@@ -104,9 +104,12 @@ function renderCard(db, m, view = {}) {
   if (pendingReply && previewOutcome !== m.outcome) {
     lines.push('التصنيف الحالي قبل التأكيد: ' + (previewOutcome === 'done' ? 'تسليم' : 'متابعة'));
   }
-  const suggestedDelivery = pendingReply && task ? differentDeliverySuggestion(db, m) : null;
-  if (suggestedDelivery != null) {
-    lines.push(`الاقتراح المحفوظ قد يشير إلى العمل الآخر. يبدو أن التسليم يخصّ التكليف #${suggestedDelivery}؛ راجع «اختيار تكليف آخر» قبل التأكيد.`);
+  const deliveryConflict = pendingReply && task ? deliveryProposalConflict(db, m) : null;
+  if (deliveryConflict) {
+    const { suggestedId } = deliveryConflict;
+    lines.push(suggestedId == null
+      ? 'الاقتراح المحفوظ قد يشير إلى العمل الآخر، وهناك أكثر من تكليف يطابق التسليم. اضغط «اختيار تكليف آخر» وراجع الاختيار قبل التأكيد.'
+      : `الاقتراح المحفوظ قد يشير إلى العمل الآخر. يبدو أن التسليم يخصّ التكليف #${suggestedId}؛ راجع «اختيار تكليف آخر» قبل التأكيد.`);
   }
   if (type === 'reply' && task?.status === 'done' && !unavailableTrainer
       && reportsDeliveryAccessFailure(m.original_text)) {
@@ -199,7 +202,7 @@ function renderCard(db, m, view = {}) {
     const cancel = button('إلغاء', 'cancel');
     rows.push(unavailableTrainer ? [cancel]
       : [button(type === 'reply' && task ? 'تأكيد الربط والتعديل' : 'تأكيد التعديل', 'apply'), cancel]);
-  } else if (type === 'reply' && m.review === 'pending' && task && suggestedDelivery == null) {
+  } else if (type === 'reply' && m.review === 'pending' && task && !deliveryConflict) {
     rows.push([button('تأكيد الربط', 'confirm', task.id)]);
   }
   if (type === 'reply' && trainer) rows.push([button(task ? 'اختيار تكليف آخر' : 'اختيار تكليف', 'tasks')]);

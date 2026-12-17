@@ -367,11 +367,18 @@ function uniqueDeliveryTask(options, reply, subject) {
   return first.done || !matching.next().done ? undefined : first.value;
 }
 
-function differentDeliverySuggestion(db, reply) {
+function deliveryProposalConflict(db, reply) {
   const subject = deliverySubjectForReply(reply);
   if (!subject || replyOutcome(reply.original_text) !== 'done') return null;
-  const match = uniqueDeliveryTask(candidates(db, reply.trainer_id), reply, subject);
-  return match && match.id !== reply.candidate_id ? match.id : null;
+  let firstId = null, multiple = false;
+  for (const match of matchingDeliveryTasks(candidates(db, reply.trainer_id), reply, subject)) {
+    // A saved choice that matches the delivered item is still valid, even
+    // when the same kind of delivery could also fit another assignment.
+    if (match.id === reply.candidate_id) return null;
+    if (firstId == null) firstId = match.id;
+    else multiple = true;
+  }
+  return firstId == null ? null : { suggestedId: multiple ? null : firstId };
 }
 
 function suggestTask(options, reply) {
@@ -421,5 +428,5 @@ function confirmReply(db, messageId, taskId) {
   return confirmed;
 }
 
-module.exports = { replyOutcome, candidates, suggestTask, requestAfterReply, hasAmbiguousDeliveryMatch, differentDeliverySuggestion, prepareReply, confirmReply, recompute,
+module.exports = { replyOutcome, candidates, suggestTask, requestAfterReply, hasAmbiguousDeliveryMatch, deliveryProposalConflict, prepareReply, confirmReply, recompute,
   confirmedReplyOrder, confirmedLink, awaitingReview, excludedFromReview, reportsDeliveryAccessFailure };

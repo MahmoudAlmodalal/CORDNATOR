@@ -5,7 +5,7 @@ const { classify, ensureTask, noteReview } = require('./assignments');
 const { kpiEntry, groupedKpiCandidate, hasMultipleKpiScores, setGroupedKpiAcknowledged, invalidateGroupedKpiAcknowledgement } = require('./trainer-sheet-data');
 const { parseDue, clarifyDue, startDue, enterDueDate, enterDueTime, changeDueDay, readDueDraft } = require('./dates');
 const { renderCard } = require('./cards');
-const { confirmReply, prepareReply, replyOutcome, differentDeliverySuggestion, awaitingReview, excludedFromReview } = require('./replies');
+const { confirmReply, prepareReply, replyOutcome, deliveryProposalConflict, awaitingReview, excludedFromReview } = require('./replies');
 const { stageCorrection, commitCorrection, readCorrectionDraft, awaitingCorrection } = require('./corrections');
 const { transaction, markDirty } = require('./db');
 const { isRateLimit, telegramDefinitelyNotDelivered, ProviderRequestError,
@@ -17,7 +17,7 @@ const passiveCardUpdate = Symbol('passiveCardUpdate');
 const notifyStaleDeadline = Symbol('notifyStaleDeadline');
 const staleDeadlineReceipt = 'stale-deadline';
 const staleDeadlineNotice = 'ردّك انبعت قبل فتح تعديل الموعد الحالي. ما انحفظ الموعد؛ ابعته من جديد على البطاقة.';
-const reviewDeliveryTarget = 'ما انحفظ الربط. الردّ يشير لتكليف مختلف. اضغط «اختيار تكليف آخر» وراجع الاختيار.';
+const reviewDeliveryTarget = 'ما انحفظ الربط. الردّ يشير إلى عمل غير المقترح. اضغط «اختيار تكليف آخر» وراجع الاختيار.';
 const useLatestCard = 'ما انحفظ اختيارك. افتح أحدث بطاقة وحاول من جديد.';
 const directoryHeldTap = 'ما انحفظ اختيارك بسبب دليل المدرّبين. راجع /sync واضغط من جديد بعد ما ينصلح.';
 const brokenRequestCardNotice = 'تعذّر فتح البطاقة: رابط الطلب المحفوظ للتكليف غير صالح. راجع الأرشيف.';
@@ -283,7 +283,7 @@ function routeCallback(db, query, now) {
       return { id: queueCard(db, card.id, readCardView(card.card_view)), passive: true };
     }
     if (action === 'confirm' && card.type === 'reply' && card.review === 'pending' && card.task_id == null &&
-        !card.draft && String(card.candidate_id) === value && differentDeliverySuggestion(db, card) != null) {
+        !card.draft && String(card.candidate_id) === value && deliveryProposalConflict(db, card) != null) {
       // Refresh older cards without accepting their direct confirmation.
       return { id: queueCard(db, card.id, readCardView(card.card_view)), notice: reviewDeliveryTarget };
     }

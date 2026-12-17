@@ -2027,7 +2027,8 @@ test('a private reply card explains ambiguous reports before manual selection', 
     { review: 'confirmed', outcome: 'done', task_id: 1 });
 });
 
-test('an old direct confirmation cannot apply a mismatched saved proposal', async t => {
+for (const ambiguous of [false, true]) test(
+  `an old direct confirmation cannot apply a mismatched saved proposal (ambiguous: ${ambiguous})`, async t => {
   const { db, cards, forward, press, update, chat, api } = fixture(t);
   api.send = async () => {};
   const answers = [];
@@ -2044,6 +2045,7 @@ test('an old direct confirmation cannot apply a mismatched saved proposal', asyn
   const oldCallback = { callback_query: { id: 'old-direct', from: { id: 11 },
     data: originalButton.callback_data.replace(/:confirm:1$/u, ':confirm:2'),
     message: { chat, message_id: 1002 } } };
+  if (ambiguous) await forward(8, 'أرسل تقرير الميزانية', 42, 1736157630);
   db.prepare("UPDATE messages SET candidate_id=2,outcome='followup' WHERE id=3").run();
   const saved = reply(), before = tasks();
   await update(oldCallback);
@@ -2055,7 +2057,9 @@ test('an old direct confirmation cannot apply a mismatched saved proposal', asyn
   assert.match(answers.at(-1), /أحدث بطاقة/u);
   await update({ message: { chat, from: { id: 11 }, message_id: 4, text: '/review ٣' } });
   assert.match(cards.get(1002).text, /التكليف #2: العرض/u);
-  assert.match(cards.get(1002).text, /الاقتراح المحفوظ قد يشير[^\n]+التكليف #1[^\n]+اختيار تكليف آخر/u);
+  assert.match(cards.get(1002).text, ambiguous
+    ? /الاقتراح المحفوظ قد يشير[^\n]+أكثر من تكليف يطابق التسليم[^\n]+اختيار تكليف آخر/u
+    : /الاقتراح المحفوظ قد يشير[^\n]+التكليف #1[^\n]+اختيار تكليف آخر/u);
   assert.deepEqual(reply(), saved);
   assert.deepEqual(tasks(), before);
 
@@ -2070,7 +2074,20 @@ test('an old direct confirmation cannot apply a mismatched saved proposal', asyn
   assert.deepEqual(reply(), { candidate_id: 1, task_id: 1, outcome: 'done', review: 'confirmed', draft: null });
   assert.deepEqual(tasks().map(task => ({ ...task })), [
     { id: 1, status: 'done', last_reply_id: 3 }, { id: 2, status: 'waiting', last_reply_id: null },
+    ...(ambiguous ? [{ id: 8, status: 'waiting', last_reply_id: null }] : []),
   ]);
+});
+
+test('a stored matching report can still be confirmed when another report is later discovered', async t => {
+  const { db, cards, forward, press } = fixture(t);
+  await forward(1, 'أرسل تقرير الحضور', 42, 1736157600);
+  await forward(2, 'أرسل العرض', 42, 1736157660);
+  await forward(3, 'بعثت التقرير، بس مرفق العرض ما وصل', 42, 1736157720);
+  await forward(4, 'أرسل تقرير الميزانية', 42, 1736157630);
+  await press(1002, 'تأكيد الربط');
+  assert.doesNotMatch(cards.get(1002).text, /الاقتراح المحفوظ قد يشير/u);
+  assert.deepEqual(db.prepare('SELECT status FROM tasks ORDER BY id').all().map(task => task.status),
+    ['done', 'waiting', 'waiting']);
 });
 
 test('an older reply missing its attachment previews follow-up before the coordinator confirms it', async t => {
