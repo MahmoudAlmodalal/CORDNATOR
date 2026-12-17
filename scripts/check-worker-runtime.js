@@ -1116,7 +1116,7 @@ async function check(bundle, tooling) {
     const firstIntake = await showIntake(1506, '/pending فرز', [doNotSend, cancellation, unassigned]);
     const firstScopedIntake = await showIntake(1510, scopedIntake, [doNotSend, cancellation]);
     assert.match(firstScopedIntake, /المدرب المحفوظ: أحمد/u);
-    assert.match(firstScopedIntake, /لعرض الرسائل غير المسندة، استخدم \/pending فرز دون فلتر/u);
+    assert.match(firstScopedIntake, /لعرض الرسائل غير المسندة، استخدم \/pending فرز بلا مدرب/u);
     await restart();
     for (const message of forwarded) await webhook(message);
     assert.deepEqual([sends.length, edits.length], [beforePolite[0] + 7, beforePolite[1]]);
@@ -1125,6 +1125,7 @@ async function check(bundle, tooling) {
     assert.equal(sends.length, beforeUnauthorized);
     assert.equal(await showIntake(1508, '/pending فرز', [doNotSend, cancellation, unassigned]), firstIntake);
     assert.equal(await showIntake(1511, scopedIntake, [doNotSend, cancellation]), firstScopedIntake);
+    assert.match(await showIntake(1512, '/pending فرز بلا مدرب', [unassigned]), / · بلا مدرّب/u);
     await webhook({ message_id: 1503, text: '/pending ٢٠٢٧-٠١-١٥ id a' });
     assert.match(sends.at(-1).text, /تقرير التجربة[^\n]+2027-01-15 17:30[^\n]+#1501/u);
     assert.doesNotMatch(sends.at(-1).text, /#1502|#1504|#1505|#1509|لو سمحت|وصل التقرير/u);

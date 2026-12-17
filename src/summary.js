@@ -301,6 +301,9 @@ function parsePendingRequest(message) {
   if (legacy) return message.forward_date ? null : { filter: 'legacy_kpi', after: readCursorNumber(legacy[1]), ...scoped };
   const brokenLinks = filterLabel(filterText).match(/^(?:روابط الطلبات|request links)(?: (?:بعد|after) (.+))?$/u);
   if (brokenLinks) return message.forward_date ? null : { filter: 'broken_request_links', after: readCursorNumber(brokenLinks[1]), ...scoped };
+  const unassignedIntake = filterLabel(filterText).match(/^(?:فرز بلا مدرب|intake unassigned)(?: (?:بعد|after) (.+))?$/u);
+  if (unassignedIntake) return message.forward_date ? null : scoped ? { filter: 'invalid_unassigned_intake' }
+    : { filter: 'unassigned_intake', after: readCursorNumber(unassignedIntake[1]) };
   const intake = filterLabel(filterText).match(/^(?:فرز|intake)(?: (?:بعد|after) (.+))?$/u);
   if (intake) return { filter: 'intake', after: readCursorNumber(intake[1]), ...scoped };
   const correction = filterLabel(filterText).match(/^(?:تصحيح|correction)(?: (?:بعد|after) (.+))?$/u);
@@ -445,12 +448,15 @@ function reportDayRange(now, { filter, day, month }) {
   return { first, last };
 }
 
-function unresolvedCommand(correction, after, trainerId) {
-  return `/pending ${correction ? 'تصحيح' : 'فرز'}${after === undefined ? '' : ` بعد ${after}`}${trainerId == null ? '' : ` id ${trainerId}`}`;
+const unassignedIntakeCommand = '/pending فرز بلا مدرب';
+
+function unresolvedCommand(correction, after, trainerId, unassigned = false) {
+  const prefix = unassigned ? unassignedIntakeCommand : `/pending ${correction ? 'تصحيح' : 'فرز'}`;
+  return `${prefix}${after === undefined ? '' : ` بعد ${after}`}${trainerId == null ? '' : ` id ${trainerId}`}`;
 }
 
-function unresolvedMessageReport(db, after, correction, trainer) {
-  const restart = unresolvedCommand(correction, undefined, trainer?.id);
+function unresolvedMessageReport(db, after, correction, trainer, unassigned = false) {
+  const restart = unresolvedCommand(correction, undefined, trainer?.id, unassigned);
   if (after !== undefined && (!Number.isSafeInteger(after) || after <= 0)) {
     return `رقم المتابعة غير صالح. ابدأ من جديد بالأمر ${restart}.`;
   }
@@ -458,11 +464,11 @@ function unresolvedMessageReport(db, after, correction, trainer) {
   const cursor = receivedCursor(db, received, after);
   if (!cursor) return `رقم المتابعة غير متاح. ابدأ من جديد بالأمر ${restart}.`;
   const predicate = correction ? awaitingCorrection() : awaitingIntake();
-  const scope = trainer ? 'AND m.trainer_id=?' : '';
+  const scope = unassigned ? 'AND m.trainer_id IS NULL' : trainer ? 'AND m.trainer_id=?' : '';
   const params = trainer ? [trainer.id] : [];
-  const savedTrainer = trainer ? ` · المدرب المحفوظ: ${preview(trainer.name, 100)}` : '';
+  const savedTrainer = unassigned ? ' · بلا مدرّب' : trainer ? ` · المدرب المحفوظ: ${preview(trainer.name, 100)}` : '';
   const { total } = db.prepare(`SELECT count(*) AS total FROM messages m WHERE ${predicate} ${scope}`).get(...params);
-  const unassignedHint = !correction && trainer ? '\nلعرض الرسائل غير المسندة، استخدم /pending فرز دون فلتر.' : '';
+  const unassignedHint = !correction && trainer ? `\nلعرض الرسائل غير المسندة، استخدم ${unassignedIntakeCommand}.` : '';
   if (!total) return correction ? `لا توجد مسودّات تصحيح معلّقة${savedTrainer}.`
     : `لا توجد رسائل بانتظار الفرز${savedTrainer}.${unassignedHint}`;
   const max = 20;
@@ -482,7 +488,7 @@ function unresolvedMessageReport(db, after, correction, trainer) {
   }
   lines.push(`أوقات التحويل بتوقيت القدس. لفتح بطاقة، أرسل /${correction ? 'correction' : 'intake'} ${rows[0].id} مع رقم الرسالة المطلوبة.`);
   if (unassignedHint) lines.push(unassignedHint.trim());
-  if (nextRows.length > max) lines.push(`لبقية الرسائل: ${unresolvedCommand(correction, rows.at(-1).id, trainer?.id)}`);
+  if (nextRows.length > max) lines.push(`لبقية الرسائل: ${unresolvedCommand(correction, rows.at(-1).id, trainer?.id, unassigned)}`);
   return lines.join('\n');
 }
 
@@ -656,6 +662,10 @@ function brokenRequestLinksReport(db, after, trainer) {
 }
 
 function pendingPages(db, now, { filter, alias, localId, after, day, month, reviewKind }) {
+  if (filter === 'unassigned_intake') return [unresolvedMessageReport(db, after, false, null, true)];
+  if (filter === 'invalid_unassigned_intake') {
+    return [`لا تجمع فلتر «بلا مدرّب» مع وسم أو معرّف مدرّب. استخدم ${unassignedIntakeCommand} وحده.`];
+  }
   if (['card_queue', 'unconfirmed_card_queue', 'blocked_card_queue'].includes(filter)) {
     return [pendingCardReport(db, now, after, filter)];
   }

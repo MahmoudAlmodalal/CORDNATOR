@@ -2234,7 +2234,7 @@ test('private intake can filter by saved trainer without hiding unassigned messa
   assert.match(pages.at(-1), /الرسائل بانتظار الفرز: 21 · المدرب المحفوظ: أحمد/u);
   assert.deepEqual(ids(pages.at(-1)), Array.from({ length: 20 }, (_, index) => index + 1));
   assert.match(pages.at(-1), /لبقية الرسائل: \/pending فرز بعد 20 id a/u);
-  assert.match(pages.at(-1), /لعرض الرسائل غير المسندة، استخدم \/pending فرز دون فلتر/u);
+  assert.match(pages.at(-1), /لعرض الرسائل غير المسندة، استخدم \/pending فرز بلا مدرب/u);
   const db = openDb(filename);
   try { assert.equal(db.prepare("SELECT count(*) AS n FROM messages WHERE review='pending'").get().n, 23); }
   finally { db.close(); }
@@ -2250,6 +2250,46 @@ test('private intake can filter by saved trainer without hiding unassigned messa
   assert.deepEqual(ids(pages.at(-1)), [21, 22, 23]);
   assert.match(pages.at(-1), /رسالة #23[^\n]+تحديد النوع والمدرب/u);
   assert.ok(pages.every(text => !text.includes('fixture private content')));
+});
+
+test('unassigned intake lists only unresolved forwards without a trainer across pages', async t => {
+  const { request, filename } = fixture(t, db => db.exec(`
+    INSERT INTO trainers(id,name) VALUES ('a','أحمد');
+    WITH RECURSIVE pending(id) AS (VALUES(1) UNION ALL SELECT id+1 FROM pending WHERE id<26)
+    INSERT INTO messages(id,message_key,original_text,received_at,type,trainer_id,review)
+      SELECT id,'unassigned:'||id,'fixture private content',
+        CASE WHEN id=23 THEN '' ELSE '2026-01-15T10:00:00Z' END,
+        CASE WHEN id=24 THEN 'reply' ELSE 'unknown' END,
+        CASE WHEN id IN (21,26) THEN 'a' ELSE NULL END,
+        CASE WHEN id=25 THEN 'recorded' ELSE 'pending' END FROM pending;`));
+  const pages = [];
+  const api = { async send(text) { pages.push(text); },
+    async card() { assert.fail('the list must not open cards'); },
+    async upload() { assert.fail('the list must not upload'); } };
+  const ids = page => [...page.matchAll(/^• رسالة #(\d+)/gmu)].map(([, id]) => Number(id));
+  await request('/pending فرز بلا مدرب', api, 191, 99);
+  assert.deepEqual(pages, []);
+  await request('/pending فرز بلا مدرب', api, 191);
+  assert.match(pages.at(-1), /الرسائل بانتظار الفرز: 22 · بلا مدرّب/u);
+  assert.deepEqual(ids(pages.at(-1)), Array.from({ length: 20 }, (_, index) => index + 1));
+  assert.match(pages.at(-1), /لبقية الرسائل: \/pending فرز بلا مدرب بعد 20/u);
+  await request('/pending فرز بلا مدرب بعد ٢٠', api, 192);
+  assert.deepEqual(ids(pages.at(-1)), [22, 23]);
+  assert.match(pages.at(-1), /رسالة #23[^\n]+وقت التحويل غير متاح/u);
+  await request('/pending فرز بلا مدرب بعد ٢٣', api, 193);
+  assert.match(pages.at(-1), /لا توجد رسائل أخرى[^\n]+\/pending فرز بلا مدرب/u);
+  await request('/pending فرز بلا مدرب id a', api, 194);
+  assert.match(pages.at(-1), /لا تجمع فلتر «بلا مدرّب» مع وسم أو معرّف مدرّب/u);
+  await request('/pending intake unassigned after 0', api, 195);
+  assert.match(pages.at(-1), /رقم المتابعة غير صالح[^\n]+\/pending فرز بلا مدرب/u);
+  await request('/pending فرز بعد ٢٠', api, 196);
+  assert.deepEqual(ids(pages.at(-1)), [21, 22, 26, 23], 'the global queue still includes known trainers');
+  assert.ok(pages.every(page => !page.includes('fixture private content')));
+  const db = openDb(filename);
+  try {
+    assert.equal(db.prepare('SELECT count(*) AS n FROM tasks').get().n, 0);
+    assert.equal(db.prepare("SELECT count(*) AS n FROM messages WHERE trainer_id IS NOT NULL").get().n, 2);
+  } finally { db.close(); }
 });
 
 test('a saved reply correction can be found and reopened without applying it', async t => {

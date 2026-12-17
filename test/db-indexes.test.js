@@ -296,6 +296,11 @@ test('upgrading an archive lets intake count and page through only unresolved fo
   assert.match(plans.rows, /INDEX intake_by_trainer_received/u);
   assert.doesNotMatch(plans.rows, /TEMP B-TREE/u);
   assert.deepEqual(ids(scoped), [8002]);
+  const unassigned = await report(4, '/pending فرز بلا مدرب');
+  assert.match(plans.count, /INDEX intake_by_(?:trainer_)?received/u);
+  assert.match(plans.rows, /INDEX intake_by_(?:trainer_)?received/u);
+  assert.doesNotMatch(plans.rows, /TEMP B-TREE/u);
+  assert.deepEqual(ids(unassigned), [8001, 8003]);
   db.exec("UPDATE messages SET review='recorded',type='note' WHERE id=8002");
   const after = await report(2, '/pending فرز بعد ٨٠٠٢');
   assert.match(plans.rows, /INDEX intake_by_received/u);
