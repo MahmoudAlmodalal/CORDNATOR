@@ -4,10 +4,11 @@ const { analysisText, politeRequest, startsWithQuestion, startsWithConditionalCo
   startsWithUncertainCompletion, startsWithPlannedDelivery, startsWithInProgressDelivery,
   startsWithDeliveryReply, startsWithNegatedDelivery, isAttachmentAccessFollowup, deliveryAfterAccessUpdate } = require('./arabic-message');
 const requestAction = /^(?:[اإأ]رسال|[اإأ]رسل|[اإأ]بع[تث]ي?(?:لي|لنا)?|[اإأ]رفع|[إا]عداد|تحضير|تجهيز|تقديم|تسليم|زودني)\s+/u;
-const courtesyAction = /^(?:هل\s+)?(?:ممكن|فيكي?|بتقدري?|تقدري?)\s+(?:(?:تبع[تث]|ترسل|ترفع|تجهز|تحضر|تسلم|تنشر)ي?(?:لي|لنا)?|تعيد(?:ي)?\s+(?:[اإأ]رسال|تسليم|رفع))\s+(?=[\p{L}\p{N}])/u;
+const courtesyVerb = String.raw`(?:(?:تبع[تث]|ترسل|ترفع|تجهز|تحضر|تسلم|تنشر)ي?(?:لي|لنا)?|تعيد(?:ي)?\s+(?:[اإأ]رسال|تسليم|رفع))\s+(?=[\p{L}\p{N}])`;
+const courtesyAction = new RegExp(String.raw`^(?:هل\s+)?(?:ممكن|فيكي?|بتقدري?|تقدري?)\s+${courtesyVerb}`, 'u');
 
 const conditionalCourtesy = /^[إا]ذا\s+بتقدري?(?:\s*[:،,]\s*|\s+)/u;
-const bareCourtesyVerb = /^(?:(?:تبع[تث]|ترسل|ترفع|تجهز|تحضر|تسلم|تنشر)ي?(?:لي|لنا)?|تعيد(?:ي)?\s+(?:[اإأ]رسال|تسليم|رفع))\s+(?=[\p{L}\p{N}])/u;
+const bareCourtesyVerb = new RegExp(`^${courtesyVerb}`, 'u');
 
 function conditionalRequest(text) {
   const lead = conditionalCourtesy.exec(text);

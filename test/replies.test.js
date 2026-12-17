@@ -967,6 +967,7 @@ test('هل with a polite transfer verb makes a request, not a status question', 
     'إذا بتقدر، ابعتلي التقرير بكرا؟',
     'إذا بتقدري: ابعتيلي التقرير اليوم',
     'إذا بتقدر، تبعتلي التقرير بكرا؟',
+    'إذا بتقدر، تعيد إرسال التقرير اليوم؟',
   ]) assert.equal(classify(text), 'request', text);
   for (const text of [
     'هل ممكن أعرف إذا وصل التقرير؟',
