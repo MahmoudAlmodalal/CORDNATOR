@@ -76,10 +76,20 @@ function reportsMissingAttachment(delivery, leadingSubject) {
     (leadingSubject != null && frontedDocument.test(leadingSubject) && frontedMissingAttachment.test(delivery));
 }
 
+const repeatedPageShortage = new RegExp(String.raw`^(?:\s*[،,؛;]\s*)?${clauseConnector}?(${pagedDocument})\s+(?:ناقص|ينقصه)\s+${missingPages}${deliveryCourtesy}\s*[.،,؛;!]*$`, 'u');
+const deliveredDocumentLead = new RegExp(String.raw`^(?:(?:كل\s+)?(${pagedDocument}))(?=\s*[،,؛;]|\s+و?(?:بس|لكن)\s+)`, 'u');
+
 function reportsMissingPages(delivery, leadingSubject) {
   // Keep the whole reply anchored so a later full delivery isn't swallowed.
-  return documentMissingPages.test(delivery) ||
-    (leadingSubject != null && frontedDocument.test(leadingSubject) && frontedMissingPages.test(delivery));
+  if (documentMissingPages.test(delivery) ||
+      (leadingSubject != null && frontedDocument.test(leadingSubject) && frontedMissingPages.test(delivery))) return true;
+  const lead = deliveredDocumentLead.exec(delivery);
+  const subject = lead?.[1] ?? leadingSubject;
+  if (!subject || !frontedDocument.test(subject)) return false;
+  const repeated = repeatedPageShortage.exec(delivery.slice(lead?.[0].length ?? 0).trim())?.[1];
+  // A bare "the file" can refer to the delivered document. A different
+  // named report or presentation does not describe the same delivery.
+  return repeated === subject || repeated === 'الملف';
 }
 
 const draftVersion = /^(?:(?:ال)?مسود[ةه]|(?:ال)?نسخ[ةه]\s+(?:ال)?اولي[ةه])(?:\s|$)/u;

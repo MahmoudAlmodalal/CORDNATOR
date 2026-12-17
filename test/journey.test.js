@@ -822,6 +822,32 @@ test('an upload request is completed only by a confirmed positive upload reply',
     ['ما رفعتش التقرير', 'رفعت التقرير؟', 'رفعتش التقرير بس رفعت الفيديو', 'رَفعت التقرير']);
 });
 
+test('a repeated missing-page report keeps the linked assignment and reminder open', async t => {
+  const { replyOutcome } = require('../src/replies');
+  for (const reply of ['أرسلت التقرير بس التقرير ناقص صفحتين', 'أرسلت التقرير بس الملف ناقص صفحتين',
+    'رفعت تقرير الحضور، لكن تقرير الحضور ناقص ٣ صفحات', 'التقرير انبعت، بس التقرير ناقص صفحة رقم ٣']) {
+    assert.equal(replyOutcome(reply), 'followup', reply);
+  }
+  for (const reply of ['أرسلت التقرير بس العرض ناقص صفحتين',
+    'رفعت تقرير الحضور، لكن تقرير المتابعة ناقص ٣ صفحات', 'أرسلت التقرير بس الملف ناقص ٠ صفحات']) {
+    assert.equal(replyOutcome(reply), 'done', reply);
+  }
+
+  const now = new Date('2027-01-01T10:00:00Z');
+  const { db, forward, press } = fixture(t, now);
+  await forward(1, 'أرسل التقرير بتاريخ 2027-01-02 الساعة ١٧', 42, now.getTime() / 1000);
+  await forward(2, 'أرسلت التقرير بس التقرير ناقص صفحتين', 42, now.getTime() / 1000 + 1);
+  await press(1001, 'تأكيد الربط');
+  const task = () => ({ ...db.prepare('SELECT status,due_at,last_reminder_for FROM tasks WHERE id=1').get() });
+  const due = '2027-01-02T15:00:00.000Z';
+  assert.deepEqual(task(), { status: 'following', due_at: due, last_reminder_for: null });
+  const sent = [];
+  await sendReminders(db, new Date(due), async (_text, replyTo) => sent.push(replyTo));
+  await sendReminders(db, new Date('2027-01-02T15:01:00Z'), async (_text, replyTo) => sent.push(replyTo));
+  assert.deepEqual(sent, [1000]);
+  assert.equal(task().last_reminder_for, due);
+});
+
 test('an explicit failed upload leaves the task open after linking and keeps its reminder', async t => {
   const { replyOutcome } = require('../src/replies');
   for (const reply of ['رفعت التقرير بس الرفع فشل', 'رفعت التقرير، لكن فشل رفع التقرير',
