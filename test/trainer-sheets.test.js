@@ -3994,6 +3994,86 @@ test('cancelling a deadline draft keeps the written plan week but saving a new m
   assert.deepEqual(janOwned.values.slice(5), janSide);
 });
 
+test('a deferred cleanup in the previous month does not rewrite the destination on retry', async t => {
+  const db = openDb();
+  t.after(() => db.close());
+  const dec = 'fixture-prior-month', jan = 'fixture-next-month';
+  const trainer = { id: 'a', name: 'مدرّب تجريبي', google_sheets: { '2025-12': dec, '2026-01': jan } };
+  loadTrainers(db, [trainer]);
+  db.exec(`INSERT INTO messages(id,message_key,trainer_id,type,review,task_id,original_text,received_at)
+    VALUES(1,'fixture:1','a','request','recorded',1,'أرسل تقرير افتراضي','2025-12-28T10:00:00Z');
+    INSERT INTO tasks(id,trainer_id,title,due_at) VALUES(1,'a','تقرير افتراضي','2025-12-30T15:00:00Z');`);
+  const december = fakeWorkbook(trainer.name, 12, 2025).workbook;
+  const january = fakeWorkbook(trainer.name, 1, 2026).workbook;
+  const books = new Map([[dec, december], [jan, january]]);
+  const decRows = december.sheets[0].data[0].rowData;
+  const janRows = january.sheets[0].data[0].rowData;
+  janRows[5] = row({}, cell('تقرير افتراضي'), {}, {}, { note: 'صف يناير اليدوي' });
+  const manualJanuary = structuredClone(janRows[5]);
+  const owned = rows => rows.filter(row => row.values?.some(value => value?.note?.includes('|plan:1|')));
+  let wall = Date.parse('2025-12-28T10:00:00Z'), rejectCleanup = false;
+  const reads = [], attempts = [];
+  const api = {
+    async read(id) { reads.push(id); return structuredClone(books.get(id)); },
+    async write(id, requests) {
+      attempts.push(id);
+      if (id === dec && rejectCleanup) throw new ProviderRequestError('Synthetic Sheets write', 503, '120');
+      applyCellChanges(books.get(id), requests);
+    },
+  };
+  const sync = () => syncTrainerSheets(db, sheetTargets([trainer]), api, new Date(wall), () => wall,
+    { recheckProtectedCells: true });
+  let messageId = 10;
+  const report = async text => {
+    const message = { message_id: messageId++, text, chat: { id: 7, type: 'private' } };
+    let response;
+    await sendSyncReport(db, [trainer], message, parseSyncRequest(message), async value => { response = value; }, () => wall);
+    assert.doesNotMatch(response, /fixture-prior-month|fixture-next-month|تقرير افتراضي|صف يناير اليدوي/u);
+    return response;
+  };
+
+  await sync();
+  assert.deepEqual(attempts, [dec]);
+  const original = owned(decRows)[0];
+  assert.equal(original.values[2].userEnteredValue.stringValue, '2025-12-30 17:00');
+  original.values[5] = { note: 'ملاحظة ديسمبر اليدوية' };
+  original.values[6] = { userEnteredValue: { formulaValue: '=2+2' } };
+  const manualDecember = structuredClone(original.values.slice(5));
+
+  wall += 60_000;
+  db.prepare('UPDATE tasks SET due_at=? WHERE id=1').run('2025-12-31T22:15:00Z');
+  rejectCleanup = true;
+  await assert.rejects(sync(), /\(2025-12\): Synthetic Sheets write: HTTP 503/u);
+  assert.deepEqual(attempts, [dec, dec, jan]);
+  assert.equal(owned(decRows).length, 1, 'the failed operation did not remove the old row');
+  assert.equal(owned(janRows)[0].values[2].userEnteredValue.stringValue, '2026-01-01 00:15');
+  const writtenJanuary = structuredClone(january);
+  const failed = await report('/sync id a');
+  assert.match(failed, /الملفات: 2 · بها مشكلة: 1/u);
+  assert.match(failed, /2025-12[^\n]+الملف غير متاح مؤقّتًا[^\n]+مؤجّل حتى نحو 2025-12-28 12:03/u);
+  assert.match(failed, /2026-01[^\n]+آخر نجاح مؤكّد: 2025-12-28 12:01/u);
+  assert.doesNotMatch(await report('/sync 2026-01 id a'), /غير متاح مؤقّتًا|2025-12 ·/u);
+
+  rejectCleanup = false;
+  const attemptsBeforeRetry = [...attempts], readsBeforeRetry = [...reads];
+  wall += 119_999;
+  await sync();
+  assert.deepEqual(attempts, attemptsBeforeRetry);
+  assert.deepEqual(reads, readsBeforeRetry);
+  wall++;
+  await sync();
+  await sync();
+  assert.deepEqual(attempts, [...attemptsBeforeRetry, dec]);
+  assert.deepEqual(reads, [...readsBeforeRetry, dec]);
+  assert.deepEqual(owned(decRows), []);
+  assert.deepEqual(original.values.slice(5), manualDecember);
+  assert.deepEqual(january, writtenJanuary);
+  assert.deepEqual(janRows[5], manualJanuary);
+  const recovered = await report('/sync id a');
+  assert.match(recovered, /الملفات: 2 · بها مشكلة: 0/u);
+  assert.doesNotMatch(recovered, /غير متاح مؤقّتًا|مؤجّل حتى نحو/u);
+});
+
 test('a scheduled tick backfills a cross-year assignment after its destination sheet is added', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'trainer-sheets-rollover-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
