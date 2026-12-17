@@ -1494,6 +1494,24 @@ test('an invalid archived request link holds only the known affected Sheets mont
   const restored = await report(9);
   assert.match(restored, /آخر فحص[^\n]+رابط الطلب مطابق الآن[^\n]+لم يتأكّد تحديث الملف/u);
   assert.doesNotMatch(restored, /روابط الطلبات|\/task 1/u);
+
+  const statusKey = 'google_sheets_status:fake-january-a';
+  const failure = db.prepare('SELECT value FROM settings WHERE key=?').get(statusKey).value;
+  const timestamps = db.prepare('UPDATE messages SET original_at=?,received_at=? WHERE id=1');
+  deadline.run(null);
+  timestamps.run('2026-01-31T20:30:00Z', '2026-01-31T22:30:00Z');
+  const dated = await report(10);
+  assert.match(dated, /رابط الطلب مطابق الآن في الأرشيف/u, 'a valid original date takes precedence over later forwarding');
+  timestamps.run('2026-01-32T09:00:00Z', '2026-01-31T22:30:00Z');
+  const byReceipt = await report(11);
+  assert.match(byReceipt, /آخر فحص[^\n]+أصبح التكليف ضمن خطة شهر 2026-02 محليًا[^\n]+لم يتأكّد تحديث الملف/u);
+  assert.doesNotMatch(byReceipt, /رابط الطلب مطابق الآن|روابط الطلبات|\/task 1|22:30|00:30|أرسل التقرير/u);
+  deadline.run('2026-02-30T13:00:00Z');
+  assert.match(await report(12), /رابط الطلب مطابق الآن[^\n]+تاريخ الخطة الحالي غير صالح/u);
+  assert.equal(db.prepare('SELECT value FROM settings WHERE key=?').get(statusKey).value, failure);
+  assert.deepEqual(reads, ['fake-february-a', 'fake-january-b']);
+  timestamps.run(null, '2026-01-15T08:00:00Z');
+  deadline.run('2026-01-15T15:00:00Z');
   assert.deepEqual(writes, ['fake-february-a', 'fake-january-b']);
   await sync();
   assert.deepEqual(writes, ['fake-february-a', 'fake-january-b', 'fake-january-a']);

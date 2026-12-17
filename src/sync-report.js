@@ -1,6 +1,5 @@
 'use strict';
 
-const { sqlDeadline, instantMillis } = require('./sql-timestamps');
 const { formatDeadline, validCalendarMonth } = require('./dates');
 const { sheetTargets, sheetDiagnosticsReader, UnsupportedSubjectRoutingError, DuplicateSheetMappingError, InvalidSheetMappingError } = require('./trainer-sheets');
 const { exportStatus } = require('./exports');
@@ -316,17 +315,19 @@ const monthIndex = month => Number(month.slice(0, 4)) * 12 + Number(month.slice(
 function archivedRequestIssueText(db, target, issue) {
   const taskId = issue.taskId;
   if (!Number.isSafeInteger(taskId) || taskId <= 0) return describeIssue(issue);
-  const row = db.prepare(`SELECT t.status, ${sqlDeadline('t.due_at')} AS due_instant, m.id IS NOT NULL AS linked
-    FROM tasks t LEFT JOIN messages m ON m.id=t.id AND m.type='request' AND m.trainer_id=t.trainer_id
-      AND (m.task_id=t.id OR m.task_id IS NULL)
-    WHERE t.id=? AND t.trainer_id=?`).get(taskId, target.trainer.id);
+  const current = currentPlanDate(db, target.trainer.id, taskId);
   const prior = 'آخر فحص وجد رابط طلب غير صالح';
-  if (!row || (row.due_instant != null && formatDeadline(instantMillis(row.due_instant)).slice(0, 7) !== target.month)) {
-    return `${prior}؛ لم يعد التكليف ضمن نطاق الملف، ولم يتأكّد تحديث الملف`;
+  const pending = 'لم يتأكّد تحديث الملف';
+  if (current.problem === 'out_of_scope') return `${prior}؛ لم يعد التكليف ضمن نطاق الملف، و${pending}`;
+  if (current.month != null && current.month !== target.month) {
+    return `${prior}؛ لم يعد التكليف ضمن نطاق الملف، وأصبح التكليف ضمن خطة شهر ${current.month} محليًا. ${pending}`;
   }
-  if (row.linked) return `${prior}؛ رابط الطلب مطابق الآن في الأرشيف، لكن لم يتأكّد تحديث الملف`;
+  if (current.linked) {
+    const date = current.month == null ? ' لكن تاريخ الخطة الحالي غير صالح، و' : ' لكن ';
+    return `${prior}؛ رابط الطلب مطابق الآن في الأرشيف،${date}${pending}`;
+  }
   const detail = describeIssue(issue);
-  return row.status === 'waiting' || row.status === 'following'
+  return current.taskStatus === 'waiting' || current.taskStatus === 'following'
     ? `${detail}؛ قائمة المراجعة: ${brokenRequestLinksCommand(undefined, target.trainer.id)}`
     : detail;
 }
