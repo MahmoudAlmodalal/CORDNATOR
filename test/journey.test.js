@@ -869,6 +869,35 @@ test('explicitly leaving out the first or last pages does not complete a documen
   assert.equal(dueReminderCount(db, new Date(due)), 1);
 });
 
+test('a promise or unrelated delivery does not complete a document with missing pages', async t => {
+  const { replyOutcome } = require('../src/replies');
+  for (const reply of ['أرسلت التقرير بدون أول صفحتين، وبعدين رح أرسلهم',
+    'أرسلت التقرير بدون أول صفحتين، وبعدين أرسلت العرض',
+    'أرسلت التقرير بس التقرير ناقص صفحتين، ثم أرسلت العرض كامل',
+    'أرسلت التقرير بدون أول صفحتين، وبعدين أرسلت تقرير الحضور كامل']) {
+    assert.equal(replyOutcome(reply), 'followup', reply);
+  }
+  for (const reply of ['أرسلت التقرير بدون أول صفحتين، وبعدين أرسلت التقرير كامل',
+    'رفعت التقرير ناقص صفحة، وبعدها رفعته كامل',
+    'أرسلت التقرير كامل، وبعدين أرسلت العرض']) {
+    assert.equal(replyOutcome(reply), 'done', reply);
+  }
+  const now = new Date('2027-01-01T10:00:00Z');
+  const { db, forward, press } = fixture(t, now);
+  await forward(1, 'أرسل التقرير بتاريخ 2027-01-02 الساعة ١٧', 42, now.getTime() / 1000);
+  const state = () => db.prepare('SELECT status FROM tasks WHERE id=1').get().status;
+  const due = new Date('2027-01-02T15:00:00Z');
+  await forward(2, 'أرسلت التقرير بدون أول صفحتين، وبعدين رح أرسلهم', 42, now.getTime() / 1000 + 1);
+  await press(1001, 'تأكيد الربط');
+  assert.equal(state(), 'following');
+  assert.equal(dueReminderCount(db, due), 1);
+  await forward(3, 'أرسلت التقرير بدون أول صفحتين، وبعدين أرسلت التقرير كامل', 42, now.getTime() / 1000 + 2);
+  assert.equal(state(), 'following');
+  await press(1002, 'تأكيد الربط');
+  assert.equal(state(), 'done');
+  assert.equal(dueReminderCount(db, due), 0);
+});
+
 test('an explicit failed upload leaves the task open after linking and keeps its reminder', async t => {
   const { replyOutcome } = require('../src/replies');
   for (const reply of ['رفعت التقرير بس الرفع فشل', 'رفعت التقرير، لكن فشل رفع التقرير',

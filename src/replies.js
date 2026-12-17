@@ -79,8 +79,7 @@ function reportsMissingAttachment(delivery, leadingSubject) {
 const repeatedPageShortage = new RegExp(String.raw`^(?:\s*[،,؛;]\s*)?${clauseConnector}?(${pagedDocument})\s+(?:ناقص|ينقصه)\s+${missingPages}${deliveryCourtesy}\s*[.،,؛;!]*$`, 'u');
 const deliveredDocumentLead = new RegExp(String.raw`^(?:(?:كل\s+)?(${pagedDocument}))(?=\s*[،,؛;]|\s+و?(?:بس|لكن)\s+)`, 'u');
 
-function reportsMissingPages(delivery, leadingSubject) {
-  // Keep the whole reply anchored so a later full delivery isn't swallowed.
+function missingPagesInClause(delivery, leadingSubject) {
   if (documentMissingPages.test(delivery) ||
       (leadingSubject != null && frontedDocument.test(leadingSubject) && frontedMissingPages.test(delivery))) return true;
   const lead = deliveredDocumentLead.exec(delivery);
@@ -288,6 +287,23 @@ const correctionSeparator = /\s*[.،,؛;!]\s*/u;
 const localizedMissingAttachment = new RegExp(String.raw`^${clauseConnector}?(?:المرفق(?:\s+تبعه)?|مرفقه|مرفق\s+(${pagedDocument}))\s+(?:ما\s+(?:وصلش?|انبعتش?)|لم\s+يصل)(?:\s+للمستلمين)?$`, 'u');
 const completedAttachmentResend = /^(?:و\s*)?(?:بعدين|بعدها|ثم)\s+(?:(?:اعدت|تمت اعاده)\s+(?:ارسال|رفع)|ارسلت|بعثت|رفعت)\s+(.+)$/u;
 const completedDocumentWithAttachment = new RegExp(String.raw`^(${pagedDocument})\s+كامل(?:ا)?$`, 'u');
+const pageFollowupSeparator = /[،,؛;.!]+\s*(?=(?:و\s*)?(?:بعدين|بعدها|ثم)\s+)/u;
+const firstPagedDocument = new RegExp(String.raw`^(?:كل\s+)?(${pagedDocument})${deliverableEnd}`, 'u');
+const completedSameDocument = /^(?:و\s*)?(?:بعدين|بعدها|ثم)\s+(?:رفعته|ارسلته|بعثته)\s+كامل(?:ا)?$/u;
+
+function reportsMissingPages(delivery, leadingSubject) {
+  const separator = pageFollowupSeparator.exec(delivery);
+  if (!separator) return missingPagesInClause(delivery, leadingSubject);
+  const first = delivery.slice(0, separator.index).trim();
+  if (!missingPagesInClause(first, leadingSubject)) return false;
+  const subject = leadingSubject ?? firstPagedDocument.exec(first)?.[1];
+  const later = delivery.slice(separator.index + separator[0].length).replace(/[.!]+$/u, '').trim();
+  if (!subject) return true;
+  // A promise or a different delivery does not supply the missing pages.
+  const replacement = completedAttachmentResend.exec(later)?.[1];
+  return !completedSameDocument.test(later) &&
+    (replacement == null || completedDocumentWithAttachment.exec(replacement)?.[1] !== subject);
+}
 
 function hasCorrectedMissingAttachment(words) {
   const completion = findReportedDelivery(words);
