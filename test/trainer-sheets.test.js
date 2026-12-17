@@ -5281,7 +5281,8 @@ test('/sync counts implicit KPI months using the same Jerusalem timestamp as rec
   assert.equal(db.prepare('SELECT count(*) AS count FROM messages').get().count, 7);
 });
 
-test('repairing a cross-month KPI timestamp preserves the manually edited score formula', async t => {
+for (const malformed of [false, true]) test(
+  `repairing a cross-month KPI timestamp preserves the manually edited score formula (malformed marker: ${malformed})`, async t => {
   const db = openDb();
   t.after(() => db.close());
   const old = 'fixture-kpi-fallback-january', target = 'fixture-kpi-source-december';
@@ -5305,7 +5306,7 @@ test('repairing a cross-month KPI timestamp preserves the manually edited score 
     const message = { message_id: messageId++, text, chat: { id: 7, type: 'private' } };
     let result;
     await sendSyncReport(db, [trainer], message, parseSyncRequest(message), async value => { result = value; }, () => wall);
-    assert.doesNotMatch(result, /fixture-kpi|٨٢٪|SUM|ملاحظة خاصة/u);
+    assert.doesNotMatch(result, /fixture-kpi|٨٢٪|SUM|ملاحظة خاصة|synthetic broken marker/u);
     return result;
   };
 
@@ -5327,13 +5328,16 @@ test('repairing a cross-month KPI timestamp preserves the manually edited score 
   assert.match(await report('/sync 2027-01 id a'), /أُبقيت خانات تقييم محمية[^\n]+D8/u);
   assert.ok(prior.note.startsWith('متابعة المدربين|'), 'the formula is protected while the evaluation still belongs here');
 
+  if (malformed) prior.note = prior.note.replace(/^(متابعة المدربين\|kpi:\d+\|)[a-f0-9]{64}/u,
+    '$1synthetic broken marker');
+  const beforeMove = structuredClone(prior);
   // Simulate a verified archive repair, not a rewrite of the original note.
   const beforeRepair = db.prepare('SELECT original_text,received_at FROM messages WHERE id=1').get();
   db.prepare('UPDATE messages SET original_at=? WHERE id=1').run('2026-12-31T21:59:59Z');
   wall += 60_000;
   await sync();
-  assert.deepEqual(writes.slice(2).sort(), [old, target].sort());
-  assert.deepEqual(prior, manual, 'only the bot marker is detached; formula and annotation remain');
+  assert.deepEqual(writes.slice(2).sort(), malformed ? [target] : [old, target].sort());
+  assert.deepEqual(prior, malformed ? beforeMove : manual, 'an unreadable marker is kept, but a valid one is detached');
   assert.equal(values(dec)[3].userEnteredValue.numberValue, 0.82);
   assert.equal(jan.weeks[3].data[0].rowData[8].values[3].userEnteredValue.numberValue, 0.7);
   assert.deepEqual(values(dec)[4], dec.formula);
@@ -5341,7 +5345,25 @@ test('repairing a cross-month KPI timestamp preserves the manually edited score 
   assert.deepEqual(db.prepare('SELECT original_text,received_at FROM messages WHERE id=1').get(), beforeRepair);
   const reportAfter = await report('/sync id a');
   assert.match(reportAfter, /الملفات: 2 · بها مشكلة: 0/u);
-  assert.doesNotMatch(reportAfter, /خانات تقييم محمية|D8/u);
+  const stale = /درجات قديمة بقيت للمراجعة بسبب ملاحظة ربط غير واضحة[^\n]+D8 \(الأسبوع 4\)/u;
+  if (malformed) {
+    assert.match(reportAfter, /2027-01[^\n]+درجات قديمة بقيت للمراجعة/u);
+    assert.match(reportAfter, stale);
+    assert.doesNotMatch(reportAfter, /أُبقيت خانات تقييم محمية/u);
+    assert.doesNotMatch(await report('/sync 2026-12 id a'), /درجات قديمة بقيت للمراجعة|D8/u);
+    assert.deepEqual(sheetSyncStatus(db, old, wall).protectedScores, [{ week: 4, cell: 'D8', staleMalformed: true }]);
+    prior.note = manual.note;
+    assert.match(await report('/sync 2027-01 id a'), stale, 'the report waits for a scheduled read');
+    const beforeCheck = [reads.length, writes.length];
+    wall += 60 * 60_000;
+    await sync();
+    assert.deepEqual(reads.slice(beforeCheck[0]), [old], 'only the workbook with the saved warning is re-read');
+    assert.equal(writes.length, beforeCheck[1], 'confirming the manual repair does not write either workbook');
+    assert.deepEqual(prior, manual);
+    assert.doesNotMatch(await report('/sync id a'), /درجات قديمة بقيت للمراجعة|D8/u);
+  } else {
+    assert.doesNotMatch(reportAfter, /خانات تقييم محمية|درجات قديمة بقيت للمراجعة|D8/u);
+  }
   const beforeNext = [reads.length, writes.length];
   await sync();
   assert.deepEqual([reads.length, writes.length], beforeNext);
