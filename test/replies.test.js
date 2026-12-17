@@ -309,6 +309,26 @@ test('a missing attachment of the delivered report keeps it open, unlike an unre
   ]) assert.equal(replyOutcome(text), 'done', text);
 });
 
+test('a missing attachment clause scopes negation only to a clearly different artifact', () => {
+  for (const text of [
+    'بعثت التقرير، بس مرفق العرض ما وصل',
+    'رفعت العرض ومرفق التقرير ما انبعتش',
+    'رفعت التقرير؛ لكن مرفق الفيديو الثاني لم يصل للمستلمين.',
+  ]) {
+    assert.equal(classify(text), 'reply', text);
+    assert.equal(replyOutcome(text), 'done', text);
+  }
+  for (const text of [
+    'رفعت التقرير، مرفق التقرير ما وصل',
+    'رفعت التقرير، المرفق تبعه ما وصلش',
+    'رفعت الفيديو الأول، بس مرفق الفيديو الثاني ما وصل',
+    'رفعت تقرير الحضور، بس مرفق العرض ما وصل',
+    'ما رفعت التقرير، بس مرفق العرض ما وصل',
+    'بعثت التقرير، بس مرفق العرض ما وصل ومرفق التقرير ما وصل',
+    'بعثت التقرير، بس مرفق العرض ما وصل؟',
+  ]) assert.equal(replyOutcome(text), 'followup', text);
+});
+
 test('a standalone formal half-delivery reports progress, not full delivery', () => {
   for (const text of [
     'رفعت نصف التقرير.',

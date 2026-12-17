@@ -1961,6 +1961,26 @@ test('a legacy pending reply card previews the classification used at confirmati
   assert.equal(task().last_reminder_for, original.last_reminder_for);
 });
 
+test('a missing attachment keeps this assignment open but does not block a different completed delivery', async t => {
+  const now = new Date('2026-12-15T14:01:00Z');
+  const { db, cards, forward, press } = fixture(t, now);
+  const task = () => db.prepare('SELECT status,due_at,last_reply_id,last_reminder_for FROM tasks WHERE id=1').get();
+  await forward(1, 'أرسل التقرير يوم ٢٠٢٦-١٢-١٥ الساعة ١٦', 42);
+  const original = task();
+  await forward(2, 'بعثت التقرير، بس مرفق التقرير ما وصل للمستلمين', 42);
+  assert.equal(task().status, 'waiting');
+  await press(1001, 'تأكيد الربط');
+  assert.deepEqual({ ...task() }, { ...original, status: 'following', last_reply_id: 2 });
+  assert.equal(dueReminderCount(db, now), 1);
+
+  await forward(3, 'بعثت التقرير، بس مرفق العرض ما وصل للمستلمين', 42);
+  assert.match(cards.get(1002).text, /بانتظار التأكيد/u);
+  assert.equal(task().status, 'following');
+  await press(1002, 'تأكيد الربط');
+  assert.deepEqual({ ...task() }, { ...original, status: 'done', last_reply_id: 3 });
+  assert.equal(dueReminderCount(db, now), 0);
+});
+
 test('an older reply missing its attachment previews follow-up before the coordinator confirms it', async t => {
   const { db, cards, api, chat, forward, press, update } = fixture(t);
   api.send = async () => {};

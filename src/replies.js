@@ -199,6 +199,7 @@ const accessFailure = new RegExp(String.raw`^(?:الرابط|الملف)(?:\s+(?
 const namedAccessFailure = new RegExp(String.raw`^${attachedToArtifact}(${faultSubject})\s+${attachmentAccessIssue}$`, 'u');
 const namedAccessSeparator = String.raw`(?:\s*[.،,؛;!]+\s*${clauseConnector}?|\s+[وف]\s*)`;
 const separateNamedAccessComment = new RegExp(String.raw`^(${distinctAccessSubject})${namedAccessSeparator}${attachedToArtifact}(${distinctAccessSubject})\s+${attachmentAccessIssue}[.!]*$`, 'u');
+const separateMissingAttachmentComment = new RegExp(String.raw`^(${distinctAccessSubject})${namedAccessSeparator}مرفق\s+(${distinctAccessSubject})\s+(?:ما\s+(?:وصلش?|انبعتش?)|لم\s+يصل)(?:\s+للمستلمين)?[.!]*$`, 'u');
 const accessArtifactKind = name => name.startsWith('الفيديو') ? 'الفيديو' : name;
 function attachmentFailureApplies(comment, subject) {
   const issue = namedAccessFailure.exec(comment) ?? accessFailure.exec(comment);
@@ -220,10 +221,12 @@ function undeliverableAttachment(delivery, leadingSubject) {
   return attachmentFailureApplies(comment, subject) === true;
 }
 
-function hasDistinctAccessComment(words) {
+function hasDistinctDeliveryComment(words) {
   const completion = findReportedDelivery(words);
   if (completion?.index !== 0) return false;
-  const comment = separateNamedAccessComment.exec(normalizePermissionScreenPunctuation(words.slice(completion[0].length).trim()));
+  const tail = words.slice(completion[0].length).trim();
+  const comment = separateNamedAccessComment.exec(normalizePermissionScreenPunctuation(tail))
+    ?? separateMissingAttachmentComment.exec(tail);
   // Different kinds are explicit. Bare or differently numbered videos
   // alone do not prove which video was delivered or completed.
   return !!comment && accessArtifactKind(comment[1]) !== accessArtifactKind(comment[2]);
@@ -274,7 +277,7 @@ const trailingReviewRequest = /[،,؛;.!]\s*(?:و\s*)?لا\s+تنس[ىي]?\s+(?:
 function replyOutcome(text) {
   const words = analysisText(text).replace(/[أإآ]/gu, 'ا');
   if ((/(?:^|[^\p{L}])(?:ما|لم|لن|مش|مو|لا|لسه|لسا|لسى|لمّا|رفعتش)(?=$|[^\p{L}])/u.test(words.replace(trailingReviewRequest, ''))
-       && !hasDistinctAccessComment(words))
+       && !hasDistinctDeliveryComment(words))
       || startsWithQuestion(words) || startsWithConditionalCompletion(words)
       || startsWithUncertainCompletion(words) || startsWithPlannedDelivery(words)
       || startsWithInProgressDelivery(words) || startsWithNegatedDelivery(words)
