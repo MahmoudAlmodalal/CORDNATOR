@@ -116,7 +116,14 @@ test('deadline edits update Excel only when the confirmed instant changes', asyn
   const chat = { id: 7, type: 'private' }, from = { id: 7 };
   let card, query = 0;
   const files = [], remote = new Map();
-  const api = { async card(id, data) { card = data; return id ?? 101; }, async answer() {}, async send() {},
+  const api = { async card(id, data) {
+    if (data.text.startsWith('رسالة #1 ·')) {
+      card = data;
+      return id ?? 101;
+    }
+    assert.ok(data.text.startsWith('رسالة #90 ·'), 'unexpected synthetic card');
+    return id ?? 102;
+  }, async answer() {}, async send() {},
     async upload(name, bytes) { files.push(name); remote.set(name, bytes); } };
   const update = event => run({ filename, clock: () => date * 1000, trainers: [{ id: 'a', name: 'مدرّب تجريبي', telegram_id: 22 }],
     config: { chatId: 7, coordinatorId: 7 }, update: event, api });
@@ -160,19 +167,35 @@ test('deadline edits update Excel only when the confirmed instant changes', asyn
   assert.deepEqual(files, [archive, tracking], 'a recovered draft did not queue another upload');
   assert.equal(remote.get(tracking), firstWorkbook);
 
+  // A separate archived forward can trigger an export mid-edit. The saved
+  // date and status must remain identical in the newly rendered workbook.
+  const unrelated = 'ملاحظة للاجتماع التجريبي';
+  await update(message(90, unrelated, { forward_origin: { type: 'user', date, sender_user: { id: 22 } } }));
+  assert.deepEqual(files, [archive, tracking, archive, tracking], 'an unrelated forward refreshed the workbooks');
+  const midEdit = remote.get(tracking);
+  assert.notEqual(midEdit, firstWorkbook);
+  assert.deepEqual(await rows(midEdit), await rows(firstWorkbook));
+  const midState = openDb(filename);
+  try {
+    const task = midState.prepare('SELECT due_at,due_draft,last_reminder_for FROM tasks WHERE id=1').get();
+    assert.equal(Date.parse(task.due_at), Date.parse('2026-12-15T14:00:00Z'));
+    assert.equal(JSON.parse(task.due_draft).day, '2026-12-16');
+    assert.equal(task.last_reminder_for, '2026-12-15T14:00:00.000Z');
+  } finally { midState.close(); }
+
   const picked = message(3, '١٧:٣٠', { reply_to_message: { message_id: 101 } });
   await update(picked);
   await update(picked);
-  assert.deepEqual(files, [archive, tracking, archive, tracking], 'one export followed the saved change');
+  assert.deepEqual(files, [archive, tracking, archive, tracking, archive, tracking], 'one export followed the saved change');
   assert.equal(deadline(await rows(remote.get(tracking))), '2026-12-16 17:30:00');
   const archived = await rows(remote.get(archive));
-  assert.equal(archived.length, 2, 'deadline choices are not forwarded archive records');
-  assert.equal(archived[1][1], original);
+  assert.equal(archived.length, 3, 'deadline choices are not forwarded archive records');
+  assert.deepEqual(archived.slice(1).map(row => row[1]).sort(), [original, unrelated].sort());
 
   restoreOffset('2026-12-16T17:30:00+02:00', '2026-12-16T15:30:00.000Z');
   await press('تعديل الموعد');
   await update(message(4, '٢٠٢٦-١٢-١٦ ١٧:٣٠', { reply_to_message: { message_id: 101 } }));
-  assert.deepEqual(files, [archive, tracking, archive, tracking], 'typing the same instant did not queue an upload');
+  assert.deepEqual(files, [archive, tracking, archive, tracking, archive, tracking], 'typing the same instant did not queue an upload');
   const saved = openDb(filename);
   try {
     assert.deepEqual({ ...saved.prepare('SELECT due_at,due_draft,last_reminder_for FROM tasks WHERE id=1').get() }, {
