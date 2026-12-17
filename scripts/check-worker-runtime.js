@@ -1212,54 +1212,62 @@ async function check(bundle, tooling) {
     } finally { savedDraftStore.close(); }
     console.log('Local workerd reopened a deadline draft after restart and saved the new day only after the coordinator sent a time.');
 
-    stateDir = mkdtempSync(join(dataDir, 'attachment-resend-probe-'));
-    runtime = boot();
-    const attachmentTask = { ...datedRequest, message_id: 1801, text: 'أرسل التقرير بتاريخ 2020-01-15 الساعة ١٧:٣٠' };
-    const attachmentReply = (message_id, text, offset) => ({
-      ...attachmentTask, message_id, text, date: attachmentTask.date + offset,
-      forward_origin: { ...attachmentTask.forward_origin, date: attachmentTask.date + offset },
-    });
-    const missing = attachmentReply(1802, 'بعثت التقرير، بس مرفق التقرير ما وصل', 60);
-    const resent = attachmentReply(1803, 'بعثت التقرير، بس مرفق التقرير ما وصل، وبعدين أعدت إرسال مرفق التقرير', 120);
-    const beforeAttachment = [reminderAttempts.length, downloads.length];
-    await webhook(attachmentTask);
-    await webhook(missing);
-    await press(100 + sends.length, confirmationButton(sends.at(-1)));
-    await webhook(resent);
-    const resendCardId = 100 + sends.length;
-    assert.match(sends.at(-1).text, /بانتظار التأكيد/u);
+    for (const scenario of [
+      { name: 'missing-attachment', incomplete: 'بعثت التقرير، بس مرفق التقرير ما وصل',
+        complete: 'بعثت التقرير، بس مرفق التقرير ما وصل، وبعدين أعدت إرسال مرفق التقرير' },
+      { name: 'missing-pages', incomplete: 'أرسلت التقرير بدون أول صفحتين، وبعدين رح أرسلهم',
+        complete: 'أرسلت التقرير بدون أول صفحتين، وبعدين أرسلت التقرير كامل' },
+    ]) {
+      stateDir = mkdtempSync(join(dataDir, scenario.name + '-resend-probe-'));
+      runtime = boot();
+      const attachmentTask = { ...datedRequest, message_id: 1801, text: 'أرسل التقرير بتاريخ 2020-01-15 الساعة ١٧:٣٠' };
+      const attachmentReply = (message_id, text, offset) => ({
+        ...attachmentTask, message_id, text, date: attachmentTask.date + offset,
+        forward_origin: { ...attachmentTask.forward_origin, date: attachmentTask.date + offset },
+      });
+      const missing = attachmentReply(1802, scenario.incomplete, 60);
+      const resent = attachmentReply(1803, scenario.complete, 120);
+      const beforeAttachment = [reminderAttempts.length, downloads.length];
+      await webhook(attachmentTask);
+      await webhook(missing);
+      await press(100 + sends.length, confirmationButton(sends.at(-1)));
+      await webhook(resent);
+      const resendCardId = 100 + sends.length;
+      assert.match(sends.at(-1).text, /بانتظار التأكيد/u);
 
-    await restart();
-    await webhook({ message_id: 1804, text: '/pending تذكيرات' });
-    assert.match(sends.at(-1).text, /التقرير[^\n]+قيد المتابعة[^\n]+\/task 1801/u);
-    await webhook({ message_id: 1805, text: '/review 1803' });
-    assert.equal(edits.at(-1).message_id, resendCardId);
-    const confirmResend = buttonTap(resendCardId, confirmationButton(edits.at(-1)));
-    await update(confirmResend);
-    assert.match(edits.at(-1).text, /أبلغ بالإنجاز/u);
-    await restart();
-    const cardCounts = [sends.length, edits.length];
-    await webhook(resent);
-    await update(confirmResend);
-    assert.deepEqual([sends.length, edits.length], cardCounts, 'replayed reply and confirmation do not make a new card');
-    await tick(200);
-    await webhook({ message_id: 1806, text: '/pending تذكيرات' });
-    assert.match(sends.at(-1).text, /لا توجد تذكيرات مستحقة غير مؤكّدة/u);
-    assert.deepEqual([reminderAttempts.length, downloads.length], beforeAttachment);
-    await runtime.dispose();
-    runtime = undefined;
+      await restart();
+      await webhook({ message_id: 1804, text: '/pending تذكيرات' });
+      assert.match(sends.at(-1).text, /التقرير[^\n]+قيد المتابعة[^\n]+\/task 1801/u);
+      await webhook({ message_id: 1805, text: '/review 1803' });
+      assert.equal(edits.at(-1).message_id, resendCardId);
+      const confirmResend = buttonTap(resendCardId, confirmationButton(edits.at(-1)));
+      await update(confirmResend);
+      assert.match(edits.at(-1).text, /أبلغ بالإنجاز/u);
+      await restart();
+      const cardCounts = [sends.length, edits.length];
+      await webhook(missing);
+      await webhook(resent);
+      await update(confirmResend);
+      assert.deepEqual([sends.length, edits.length], cardCounts, 'replayed reply and confirmation do not make a new card');
+      await tick(200);
+      await webhook({ message_id: 1806, text: '/pending تذكيرات' });
+      assert.match(sends.at(-1).text, /لا توجد تذكيرات مستحقة غير مؤكّدة/u);
+      assert.deepEqual([reminderAttempts.length, downloads.length], beforeAttachment);
+      await runtime.dispose();
+      runtime = undefined;
 
-    const attachmentStore = new DatabaseSync(findDisposableTracker(stateDir, [1801]), { readOnly: true });
-    try {
-      const replies = attachmentStore.prepare('SELECT outcome,review,task_id FROM messages WHERE id IN (1802,1803) ORDER BY id').all();
-      assert.deepEqual(replies.map(reply => ({ ...reply })), [
-        { outcome: 'followup', review: 'confirmed', task_id: 1801 },
-        { outcome: 'done', review: 'confirmed', task_id: 1801 },
-      ]);
-      const task = attachmentStore.prepare('SELECT status,due_at,last_reminder_for FROM tasks WHERE id=1801').get();
-      assert.deepEqual({ ...task }, { status: 'done', due_at: '2020-01-15T15:30:00.000Z', last_reminder_for: null });
-    } finally { attachmentStore.close(); }
-    console.log('Local workerd kept the missing attachment open until the coordinator confirmed its resend, without replaying reminders.');
+      const attachmentStore = new DatabaseSync(findDisposableTracker(stateDir, [1801]), { readOnly: true });
+      try {
+        const replies = attachmentStore.prepare('SELECT outcome,review,task_id FROM messages WHERE id IN (1802,1803) ORDER BY id').all();
+        assert.deepEqual(replies.map(reply => ({ ...reply })), [
+          { outcome: 'followup', review: 'confirmed', task_id: 1801 },
+          { outcome: 'done', review: 'confirmed', task_id: 1801 },
+        ]);
+        const task = attachmentStore.prepare('SELECT status,due_at,last_reminder_for FROM tasks WHERE id=1801').get();
+        assert.deepEqual({ ...task }, { status: 'done', due_at: '2020-01-15T15:30:00.000Z', last_reminder_for: null });
+      } finally { attachmentStore.close(); }
+      console.log('Local workerd kept the ' + scenario.name + ' task open until the coordinator confirmed its resend, without replaying reminders.');
+    }
 
     stateDir = mkdtempSync(join(dataDir, 'legacy-score-intake-probe-'));
     runtime = boot();
