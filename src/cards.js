@@ -204,6 +204,8 @@ function renderCard(db, m, view = {}) {
   if (dueDraft) {
     const prompt = duePrompt(dueDraft);
     if (Number.isFinite(deadline)) lines.push('يبقى الموعد الحالي قائمًا حتى تختار موعدًا جديدًا.');
+    // The clock reply uses this day even when the edit is reopened much later.
+    if (dueDraft.day) lines.push(`اليوم المختار (لم يُحفظ): ${dueDraft.day} بتوقيت القدس`);
     lines.push(prompt.text);
     for (const option of prompt.options) rows.push([button(option.label, 'due', option.value)]);
     if (dueDraft.day) rows.push([button('تغيير اليوم', 'changeDueDay')]);

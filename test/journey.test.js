@@ -130,6 +130,46 @@ test('an unfinished deadline move across Jerusalem New Year keeps the saved dead
   assert.equal(state().last_reminder_for, replacement);
 });
 
+test('a reopened deadline edit distinguishes a past draft day from the saved deadline', async t => {
+  const now = new Date('2026-12-30T10:00:00Z');
+  const { db, cards, forward, press, update, chat, api } = fixture(t, now);
+  const task = () => db.prepare('SELECT due_at,due_draft,last_reminder_for FROM tasks WHERE id=1').get();
+  const original = '2026-12-30T15:00:00.000Z';
+  await forward(1, 'أرسل تقرير الحضور يوم ٢٠٢٦-١٢-٣٠ الساعة ١٧:٠٠', 42, now.getTime() / 1000);
+  await press(1000, 'تعديل الموعد');
+  await press(1000, '2026-12-31');
+  const pending = task();
+  assert.equal(pending.due_at, original);
+  assert.equal(JSON.parse(pending.due_draft).day, '2026-12-31');
+
+  now.setTime(Date.parse('2027-01-01T08:00:00Z'));
+  api.send = async () => {};
+  const report = [];
+  const message = { chat, from: { id: 11 }, message_id: 2, text: '/pending توضيح الموعد' };
+  await sendOpenTasks(db, now, message, parsePendingRequest(message), async page => report.push(page));
+  assert.equal(report.length, 1);
+  assert.match(report[0], /2026-12-30 17:00 \(متأخر\).*\/task 1/u);
+  assert.doesNotMatch(report[0], /2026-12-31/u);
+
+  await update({ message: { ...message, message_id: 3, text: '/task 1' } });
+  assert.match(cards.get(1000).text, /^الموعد: 2026-12-30 17:00$/mu);
+  assert.match(cards.get(1000).text, /^اليوم المختار \(لم يُحفظ\): 2026-12-31 بتوقيت القدس$/mu);
+  assert.deepEqual(task(), pending);
+  assert.equal(dueReminderCount(db, now), 1);
+
+  await press(1000, 'تغيير اليوم');
+  assert.doesNotMatch(cards.get(1000).text, /اليوم المختار/u);
+  await press(1000, '2027-01-01');
+  assert.match(cards.get(1000).text, /^اليوم المختار \(لم يُحفظ\): 2027-01-01 بتوقيت القدس$/mu);
+  assert.equal(task().due_at, original);
+  await update({ message: { chat, from: { id: 11 }, message_id: 4, text: '١٧:٣٠',
+    date: now.getTime() / 1000, reply_to_message: { message_id: 1000 } } });
+  assert.match(cards.get(1000).text, /^الموعد: 2027-01-01 17:30$/mu);
+  assert.doesNotMatch(cards.get(1000).text, /اليوم المختار/u);
+  assert.deepEqual({ ...task() }, { due_at: '2027-01-01T15:30:00.000Z', due_draft: null, last_reminder_for: null });
+  assert.equal(dueReminderCount(db, now), 0);
+});
+
 test('the coordinator can opt out of the first deadline and set one later', async t => {
   const now = new Date('2025-01-08T10:00:00Z');
   const { db, cards, forward, press, update, chat } = fixture(t, now);
