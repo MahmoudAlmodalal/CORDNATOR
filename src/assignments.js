@@ -12,7 +12,7 @@ const bareCourtesyVerb = new RegExp(`^${courtesyVerb}`, 'u');
 const negativeCourtesyAction = new RegExp(String.raw`^(?:لا|ما|مش\s+لازم|ما\s+في\s+داعي)\s+${courtesyVerb}`, 'u');
 const negativeNominalAction = /^(?:عدم\s+|لا\s+داعي\s+ل)(?:[اإأ]رسال|تسليم|رفع|نشر|تجهيز|تحضير)(?:$|[\s:،])/u;
 const taskCancellation = /^(?:[اإأ]لغ(?:ي|اء)?|(?:هل\s+)?ممكن\s+تلغي)\s+(?:(?:هذا|هذه|هاد|ه[اي]ي?|ذلك|تلك)\s+)?(?:(?:ال)?تكليف(?:ات)?|(?:ال)?مهم[ةه]|طلب\s+(?:[اإأ]رسال|تسليم|رفع))(?=$|[\s:،؟?])/u;
-const assignmentDeadline = String.raw`(?:موعد\s+(?:(?:ال)?تكليف|(?:ال)?مهم[ةه])|(?:موعد\s+)?(?:تسليم|[اإأ]رسال|رفع)\s+(?:التقرير|الملف|الفيديو|التكليف))(?=$|[^\p{L}\p{M}\p{N}_])`;
+const assignmentDeadline = String.raw`(?:موعد\s+(?:(?:ال)?تكليف|(?:ال)?مهم[ةه])|(?:موعد\s+)?(?:تسليم|[اإأ]رسال|رفع)\s+(?:التقرير|الملف|الفيديو|التكليف|المحاضر[ةه]|الملخص))(?=$|[^\p{L}\p{M}\p{N}_])`;
 const taskDeadlineChange = new RegExp(String.raw`^(?:(?:تغيير|تعديل|ت[اأ]جيل|تقديم|غي[ّ]?ر[ي]?|عد[ّ]?ل[ي]?|[اإأ]ج[ّ]?ل[ي]?|قد[ّ]?م[ي]?)|(?:هل\s+)?ممكن\s+(?:تغي[ّ]?ر[ي]?|تعد[ّ]?ل[ي]?|ت[اأ]ج[ّ]?ل[ي]?|تقد[ّ]?م[ي]?))\s+${assignmentDeadline}`, 'u');
 
 function conditionalRequest(text) {

@@ -568,6 +568,33 @@ test('a forwarded deadline change waits in intake and the original reminder stay
   ]);
 });
 
+test('moving a lecture or summary deadline does not add a second course assignment', async t => {
+  const now = new Date('2026-12-14T10:00:00Z');
+  const { db, forward } = fixture(t, now);
+  const original = '2026-12-15T15:00:00.000Z';
+  await forward(1, 'يرجى تسليم المحاضرة بكرا الساعة ١٧', 42, now.getTime() / 1000);
+  const tasks = () => db.prepare('SELECT id,status,due_at,last_reminder_for FROM tasks ORDER BY id').all().map(row => ({ ...row }));
+  const before = tasks();
+  assert.deepEqual(before, [{ id: 1, status: 'waiting', due_at: original, last_reminder_for: null }]);
+  const changes = ['الرجاء تغيير موعد تسليم المحاضرة إلى بكرا الساعة ٣ مساءً',
+    'يرجى تأجيل تسليم الملخص لبكرا الساعة ٣ مساءً'];
+  for (const [index, text] of changes.entries()) {
+    const id = index + 2;
+    await forward(id, text, 42, now.getTime() / 1000 + index);
+    const archived = db.prepare('SELECT original_text,type,trainer_id,review,task_id FROM messages WHERE id=?').get(id);
+    assert.deepEqual({ ...archived }, { original_text: text, type: 'unknown', trainer_id: 'a', review: 'pending', task_id: null });
+  }
+  assert.deepEqual(tasks(), before);
+  const sent = [];
+  const deliver = async text => sent.push(text);
+  await sendReminders(db, new Date('2026-12-15T13:00:00.000Z'), deliver);
+  assert.equal(sent.length, 0);
+  await sendReminders(db, new Date(original), deliver);
+  await sendReminders(db, new Date(Date.parse(original) + 60_000), deliver);
+  assert.equal(sent.length, 1);
+  assert.match(sent[0], /المحاضرة/u);
+});
+
 test('an upload request is completed only by a confirmed positive upload reply', async t => {
   const { db, forward, press } = fixture(t);
   const task = () => db.prepare('SELECT title,status FROM tasks WHERE id=1').get();
