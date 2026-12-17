@@ -613,6 +613,52 @@ test('/sync distinguishes inconsistent OneDrive receipts from a routine archive 
   assert.doesNotMatch(await report(), warning);
 });
 
+test('a reverted archive needs only tracking after a valid OneDrive wait', async t => {
+  const db = openDb();
+  t.after(() => db.close());
+  const { sendSyncReport } = require('../src/sync-report');
+  let now = Date.parse('2026-12-14T09:00:00Z');
+  const originalText = 'نص مؤرشف تجريبي', changedText = 'نص مؤرشف معدّل للتجربة';
+  db.prepare(`INSERT INTO messages(id,message_key,received_at,original_text)
+    VALUES (1,'fixture:1','2026-12-13T09:00:00Z',?)`).run(originalText);
+  markDirty(db);
+  const files = [];
+  await assert.rejects(exportPending(db, async name => {
+    files.push(name);
+    if (name === tracking) throw Error('synthetic tracking rejection');
+  }, () => now), /synthetic tracking rejection/u);
+  const setting = db.prepare('SELECT value FROM settings WHERE key=?');
+  const earlierReceipt = setting.get('export_archive_snapshot')?.value;
+  assert.ok(earlierReceipt);
+  db.prepare('INSERT INTO settings(key,value) VALUES (?,?)')
+    .run('export_throttle', JSON.stringify({ until: now + 60_000, attempts: 1 }));
+  const edit = db.prepare('UPDATE messages SET original_text=? WHERE id=1');
+  let command = 940;
+  const status = async () => {
+    let output;
+    await sendSyncReport(db, [], { message_id: ++command, chat: { id: 7 } }, { month: '' },
+      async text => { output = text; }, () => now);
+    assert.deepEqual(files, [archive, tracking], 'status must not retry either file');
+    assert.equal(setting.get('export_archive_snapshot')?.value, earlierReceipt);
+    return output;
+  };
+  edit.run(changedText);
+  markDirty(db);
+  assert.match(await status(), /تغيّر الأرشيف المحلي/u);
+  edit.run(originalText);
+  markDirty(db);
+  const restored = await status();
+  assert.match(restored, /الأرشيف المرفوع مطابق؛ ملف المتابعة بانتظار الرفع/u);
+  assert.match(restored, /الرفع مؤجّل حتى نحو 2026-12-14 11:01/u);
+  assert.doesNotMatch(restored, /تغيّر الأرشيف المحلي|تأكيد رفع الأرشيف المحفوظ غير صالح/u);
+  await exportPending(db, async name => files.push(name), () => now);
+  assert.deepEqual(files, [archive, tracking]);
+  now += 60_000;
+  await exportPending(db, async name => files.push(name), () => now);
+  assert.deepEqual(files, [archive, tracking, tracking]);
+  assert.equal(exportStatus(db, now).pending, false);
+});
+
 test('a replacement receipt fingerprints the uploaded archive even when its rows change between reads', async t => {
   const db = openDb();
   t.after(() => db.close());
