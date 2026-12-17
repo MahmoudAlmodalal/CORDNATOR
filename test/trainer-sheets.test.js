@@ -430,6 +430,29 @@ test('an unusable deadline holds only its trainer’s Sheets and /sync points to
   assert.match(messages[0], /أحمد.+تاريخ غير صالح.+\/task 1/u);
   assert.doesNotMatch(messages[0], /2026-02-30|2026-03-02|fake-january/u);
 
+  const updateDate = due => {
+    const local = openDb(filename);
+    try { local.prepare('UPDATE tasks SET due_at=? WHERE id=1').run(due); }
+    finally { local.close(); }
+  };
+  const savedIssue = () => {
+    const local = openDb(filename);
+    try { return local.prepare("SELECT value FROM settings WHERE key='google_sheets_status:fake-january-a'").get().value; }
+    finally { local.close(); }
+  };
+  const priorIssue = savedIssue();
+  updateDate('2026-01-16T14:40:00Z');
+  await report(88);
+  assert.match(messages.at(-1), /آخر فحص وجد تاريخًا غير صالح[^\n]+التاريخ صالح الآن محليًا[^\n]+لم يتأكّد تحديث الملف/u);
+  assert.match(messages.at(-1), /بها مشكلة: 1/u);
+  assert.doesNotMatch(messages.at(-1), /14:40|16:40|أرسل الحضور|راجع البطاقة عبر \/task 1/u);
+  updateDate('2026-01-31T22:30:00Z'); // February in Jerusalem, January in UTC.
+  await report(89);
+  assert.match(messages.at(-1), /أصبح التكليف ضمن خطة شهر 2026-02 محليًا[^\n]+لم يتأكّد تحديث الملف/u);
+  assert.doesNotMatch(messages.at(-1), /22:30|00:30|راجع البطاقة عبر \/task 1/u);
+  assert.equal(savedIssue(), priorIssue, 'read-only diagnostics do not change the saved workbook failure');
+  updateDate('2026-02-30T13:00:00Z');
+
   // The saved sync failure can outlive the archive relationship.
   const changeLink = (trainer, task) => {
     const repair = openDb(filename);
@@ -467,6 +490,7 @@ test('an unusable deadline holds only its trainer’s Sheets and /sync points to
   assert.deepEqual(writes, ['fake-january-b', 'fake-january-a']);
   await report(4);
   assert.match(messages.at(-1), /بها مشكلة: 0/u);
+  assert.doesNotMatch(messages.at(-1), /التاريخ صالح الآن محليًا|لم يتأكّد تحديث الملف/u);
 });
 const cell = value => ({ userEnteredValue: typeof value === 'number'
   ? { numberValue: value } : { stringValue: value } });

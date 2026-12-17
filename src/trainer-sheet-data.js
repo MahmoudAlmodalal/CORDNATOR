@@ -575,6 +575,18 @@ function ineligiblePlanWeekChoiceCount(db) {
   return count;
 }
 
+// Read only the saved projection date and link. Do not inspect request text
+// or week choices when diagnosing a previous date failure.
+function currentPlanDate(db, trainerId, taskId) {
+  const row = db.prepare(`SELECT m.id IS NOT NULL AS linked, ${planMonthInstant} AS instant
+    FROM tasks t LEFT JOIN messages m ON m.id=t.id AND m.type='request' AND m.task_id=t.id AND m.trainer_id=t.trainer_id
+    WHERE t.id=? AND t.trainer_id=?`).get(taskId, trainerId);
+  if (!row) return { problem: 'out_of_scope' };
+  if (!row.linked) return { problem: 'broken_link' };
+  if (row.instant == null) return { problem: 'invalid_date' };
+  return { month: period(row.instant, 0).month };
+}
+
 function planMonthBounds(month) {
   if (!validCalendarMonth(month) || month < '1970-01') return null;
   const firstDay = month + '-01';
@@ -751,4 +763,4 @@ function sheetRecordsByMonth(db, trainerId, months, now, targetsByMonth = new Ma
 }
 
 module.exports = { RecordDateError, RecordLinkError, PlanWeekConflictError, kpiEntry, inspectKpi, explicitKpiMonth, inspectKpiGroup, hasMultipleKpiScores, hasLegacyFenceHiddenKpi, legacyFenceKpiIds, hasNumberedKpiHeading, groupedKpiCandidate, groupedKpiIds, groupedKpiAcknowledged, setGroupedKpiAcknowledged, invalidateGroupedKpiAcknowledgement, invalidGroupedKpiAcknowledgementCount, staleKpiHoldCounts, kpiLabels, kpiRow, explicitKpiArchiveDateStatus, implicitKpiPeriod, sheetRecordsByMonth,
-  sheetText, sheetWeek, unlinkedPlanMonths, unlinkedPlanTasks, unresolvedPlanWeeks, unlinkedKpiGroups, planPlacementPreview, ineligiblePlanWeekChoiceCount, planWeekConflictContext, kpiHoldContext };
+  sheetText, sheetWeek, unlinkedPlanMonths, unlinkedPlanTasks, unresolvedPlanWeeks, unlinkedKpiGroups, planPlacementPreview, currentPlanDate, ineligiblePlanWeekChoiceCount, planWeekConflictContext, kpiHoldContext };

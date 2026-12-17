@@ -17,7 +17,7 @@ const { parseTrainerScope, trainersMatchingAlias } = require('./trainers');
 const { awaitingIntake } = require('./archive');
 const { awaitingReview } = require('./replies');
 const { awaitingCorrection } = require('./corrections');
-const { kpiLabels, unlinkedKpiGroups, unlinkedPlanMonths, planPlacementPreview, kpiHoldContext, groupedKpiIds } = require('./trainer-sheet-data');
+const { kpiLabels, unlinkedKpiGroups, unlinkedPlanMonths, planPlacementPreview, currentPlanDate, kpiHoldContext, groupedKpiIds } = require('./trainer-sheet-data');
 const { planMissingCommand, planConflictsCommand } = require('./plan-missing-report');
 const { kpiHoldRecordStatus, kpiHoldRecordWarning, activeKpiHoldReceipts } = require('./kpi-hold-receipt');
 
@@ -55,7 +55,7 @@ function parseKpiHoldsRequest(message) {
   return { ...parseReportScope(scope), before };
 }
 
-function describeIssue(issue, taskDateHint = '') {
+function describeIssue(issue) {
   const week = [1, 2, 3, 4].includes(issue.week) ? `، تبويب «الأسبوع ${issue.week}»` : '';
   const cell = typeof issue.cell === 'string' && /^[A-F][1-9]\d{0,6}$/u.test(issue.cell) ? ` في ${issue.cell}` : '';
   const other = typeof issue.otherCell === 'string' && /^B[1-9]\d{0,6}$/u.test(issue.otherCell) ? ` و${issue.otherCell}` : '';
@@ -97,7 +97,7 @@ function describeIssue(issue, taskDateHint = '') {
           : `تعارض في أسبوع خطة التكليف ${task}؛ لم يُحدَّث الملف. راجع البطاقة عبر /task ${issue.taskId}`;
     }
     case 'record_date': return Number.isSafeInteger(issue.taskId) && issue.taskId > 0
-      ? `تاريخ غير صالح للتكليف${taskDateHint}`
+      ? 'تاريخ غير صالح للتكليف'
       : Number.isSafeInteger(issue.noteId) && issue.noteId > 0
         ? `تاريخ غير صالح في ملاحظة تقييم #${issue.noteId}؛ راجع عمود «رقم الرسالة في البوت» في أرشيف المدرب؛ إعادة التحويل لا تصلح تاريخ الرسالة القديمة`
         : 'تاريخ غير صالح في ملاحظة تقييم؛ راجع أرشيف المدرب';
@@ -329,6 +329,18 @@ function archivedRequestIssueText(db, target, issue) {
   return row.status === 'waiting' || row.status === 'following'
     ? `${detail}؛ قائمة المراجعة: ${brokenRequestLinksCommand(undefined, target.trainer.id)}`
     : detail;
+}
+
+function taskDateIssueText(db, target, taskId) {
+  const current = currentPlanDate(db, target.trainer.id, taskId);
+  const history = 'آخر فحص وجد تاريخًا غير صالح';
+  const pending = 'لم يتأكّد تحديث الملف في فحص جديد';
+  if (current.problem === 'out_of_scope') return `${history}؛ التكليف لم يعد ضمن نطاق الملف. ${pending}`;
+  if (current.problem === 'broken_link') return `آخر فحص: تاريخ غير صالح للتكليف #${taskId}؛ رابط الطلب غير صالح الآن، راجع الأرشيف`;
+  if (current.problem === 'invalid_date') return `تاريخ غير صالح للتكليف #${taskId}؛ راجع البطاقة عبر /task ${taskId}`;
+  const detail = current.month === target.month ? 'التاريخ صالح الآن محليًا'
+    : `أصبح التكليف ضمن خطة شهر ${current.month} محليًا`;
+  return `${history}؛ ${detail}. ${pending}`;
 }
 
 function currentPlanConflictText(current, target, issue) {
@@ -594,18 +606,8 @@ function buildReport(db, trainers, { month, alias, localId }, asOf, { runtime = 
       ? `آخر نجاح سابق: ${formatDeadline(success)}؛ لم يُتحقّق من مطابقته للربط الحالي`
       : Number.isFinite(success) ? `آخر نجاح مؤكّد: ${formatDeadline(success)}`
       : hasProblem ? 'لا يوجد نجاح مؤكّد بعد' : 'لا توجد نتيجة مزامنة مسجّلة';
-    let taskDateHint = '';
-    if (state.issue?.code === 'record_date' && Number.isSafeInteger(state.issue.taskId) && state.issue.taskId > 0) {
-      const { taskId } = state.issue;
-      // Keep the saved sync result, but verify that its current archive link
-      // still belongs to this target before suggesting a private card.
-      const task = db.prepare(`SELECT m.id IS NOT NULL AS has_card FROM tasks t
-        LEFT JOIN messages m ON m.id=t.id AND m.type='request' AND m.task_id=t.id AND m.trainer_id=t.trainer_id
-        WHERE t.id=? AND t.trainer_id=?`).get(taskId, targetTrainer.id);
-      taskDateHint = task?.has_card ? ` #${taskId}؛ راجع البطاقة عبر /task ${taskId}`
-        : task ? ` #${taskId}؛ رابط الطلب غير صالح، راجع الأرشيف`
-          : '؛ التكليف المحفوظ لم يعد ضمن نطاق الملف، راجع آخر فحص';
-    }
+    const taskDateIssue = state.issue?.code === 'record_date' &&
+      Number.isSafeInteger(state.issue.taskId) && state.issue.taskId > 0;
     let holdHint = '';
     if (state.issue?.code === 'record_date' && state.issue.taskId == null) {
       const { noteId } = state.issue;
@@ -626,7 +628,8 @@ function buildReport(db, trainers, { month, alias, localId }, asOf, { runtime = 
     const issue = !state.issue ? '' : showCurrentPlan
       ? `${currentPlanConflictText(planPreview, target, state.issue)}. `
       : state.issue.code === 'record_link' ? `${archivedRequestIssueText(db, target, state.issue)}. `
-      : `${describeIssue(state.issue, taskDateHint)}${holdHint}. `;
+      : taskDateIssue ? `${taskDateIssueText(db, target, state.issue.taskId)}. `
+      : `${describeIssue(state.issue)}${holdHint}. `;
     let pending = '';
     if (state.pendingWrite && state.issue?.code !== 'write_unconfirmed') {
       pending = state.issue?.code === 'mapping_changed'
