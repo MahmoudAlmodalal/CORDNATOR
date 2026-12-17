@@ -1217,6 +1217,8 @@ async function check(bundle, tooling) {
         complete: 'بعثت التقرير، بس مرفق التقرير ما وصل، وبعدين أعدت إرسال مرفق التقرير' },
       { name: 'missing-pages', incomplete: 'أرسلت التقرير بدون أول صفحتين، وبعدين رح أرسلهم',
         complete: 'أرسلت التقرير بدون أول صفحتين، وبعدين أرسلت التقرير كامل' },
+      { name: 'interrupted-upload', incomplete: 'رفعت التقرير لكن الرفع وقف بالنص',
+        complete: 'رفعت التقرير، الرفع وقف بالنص، وبعدين أعدت رفع التقرير', remindBeforeConfirmation: true },
     ]) {
       stateDir = mkdtempSync(join(dataDir, scenario.name + '-resend-probe-'));
       runtime = boot();
@@ -1229,6 +1231,8 @@ async function check(bundle, tooling) {
       const resent = attachmentReply(1803, scenario.complete, 120);
       const beforeAttachment = [reminderAttempts.length, downloads.length];
       await webhook(attachmentTask);
+      const taskCardId = 100 + sends.length;
+      const expectedReminderCount = beforeAttachment[0] + Number(scenario.remindBeforeConfirmation === true);
       await webhook(missing);
       await press(100 + sends.length, confirmationButton(sends.at(-1)));
       await webhook(resent);
@@ -1238,6 +1242,15 @@ async function check(bundle, tooling) {
       await restart();
       await webhook({ message_id: 1804, text: '/pending تذكيرات' });
       assert.match(sends.at(-1).text, /التقرير[^\n]+قيد المتابعة[^\n]+\/task 1801/u);
+      if (scenario.remindBeforeConfirmation) {
+        await tick(200);
+        assert.equal(reminderAttempts.length, expectedReminderCount);
+        assert.equal(reminderAttempts.at(-1).reply_parameters?.message_id, taskCardId);
+        assert.match(reminderAttempts.at(-1).text, /الموعد: 2020-01-15 17:30 بتوقيت القدس/u);
+        await restart();
+        await tick(200);
+        assert.equal(reminderAttempts.length, expectedReminderCount, 'restart must not repeat the confirmed reminder');
+      }
       await webhook({ message_id: 1805, text: '/review 1803' });
       assert.equal(edits.at(-1).message_id, resendCardId);
       const confirmResend = buttonTap(resendCardId, confirmationButton(edits.at(-1)));
@@ -1252,7 +1265,7 @@ async function check(bundle, tooling) {
       await tick(200);
       await webhook({ message_id: 1806, text: '/pending تذكيرات' });
       assert.match(sends.at(-1).text, /لا توجد تذكيرات مستحقة غير مؤكّدة/u);
-      assert.deepEqual([reminderAttempts.length, downloads.length], beforeAttachment);
+      assert.deepEqual([reminderAttempts.length, downloads.length], [expectedReminderCount, beforeAttachment[1]]);
       await runtime.dispose();
       runtime = undefined;
 
@@ -1264,7 +1277,7 @@ async function check(bundle, tooling) {
           { outcome: 'done', review: 'confirmed', task_id: 1801 },
         ]);
         const task = attachmentStore.prepare('SELECT status,due_at,last_reminder_for FROM tasks WHERE id=1801').get();
-        assert.deepEqual({ ...task }, { status: 'done', due_at: '2020-01-15T15:30:00.000Z', last_reminder_for: null });
+        assert.deepEqual({ ...task }, { status: 'done', due_at: '2020-01-15T15:30:00.000Z', last_reminder_for: scenario.remindBeforeConfirmation ? '2020-01-15T15:30:00.000Z' : null });
       } finally { attachmentStore.close(); }
       console.log('Local workerd kept the ' + scenario.name + ' task open until the coordinator confirmed its resend, without replaying reminders.');
     }
