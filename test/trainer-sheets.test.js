@@ -5212,9 +5212,10 @@ test('sync reports a deadline retained in the old month without exposing its val
   assert.equal(rows('fixture-new-plan')[5].values[2].userEnteredValue.stringValue, '2027-02-03 18:00');
   assert.deepEqual(sheetSyncStatus(db, 'fixture-old-plan', now.getTime()).stalePlanDeadlines, { count: 1, cells: ['C6'] });
   assert.equal(sheetSyncStatus(db, 'fixture-new-plan', now.getTime()).stalePlanDeadlines, undefined);
-  const report = async message_id => {
+  const report = async (message_id, text = '/sync 2027-01 id a') => {
     let reply;
-    await sendSyncReport(db, [trainer], { message_id, chat: { id: 7, type: 'private' } }, { month: '2027-01' },
+    const message = { message_id, chat: { id: 7, type: 'private' }, text };
+    await sendSyncReport(db, [trainer], message, parseSyncRequest(message),
       async text => { reply = text; }, () => now.getTime());
     return reply;
   };
@@ -5222,6 +5223,13 @@ test('sync reports a deadline retained in the old month without exposing its val
   const reply = await report(901);
   assert.match(reply, /مواعيد قديمة بقيت للمراجعة بسبب ملاحظة ربط غير واضحة[^\n]+C6/u);
   assert.doesNotMatch(reply, /ملاحظة تجريبية خاصة|عنوان تجريبي خاص|2027-01-03|fixture-old-plan/u);
+  const both = await report(903, '/sync id a');
+  assert.match(both, /الملفات: 2 · بها مشكلة: 0/u);
+  assert.match(both, /2027-01[^\n]+آخر نجاح مؤكّد[^\n]+مواعيد قديمة بقيت للمراجعة[^\n]+C6/u);
+  assert.match(both, /2027-02[^\n]+آخر نجاح مؤكّد/u);
+  const current = await report(904, '/sync 2027-02 id a');
+  assert.doesNotMatch(current, /مواعيد قديمة بقيت للمراجعة|C6/u);
+  assert.equal(db.prepare('SELECT due_at FROM tasks WHERE id=1').get().due_at, '2027-02-03T16:00:00Z');
   assert.equal(reads.length, before);
 
   original[2].note = 'ملاحظة تجريبية بعد إزالة الربط';
