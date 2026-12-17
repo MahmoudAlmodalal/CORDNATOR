@@ -1309,6 +1309,39 @@ test('a time-only reply keeps the calculated delivery day without borrowing a se
   assert.equal(state(1).last_reminder_for, chosen);
 });
 
+test('a UTC delivery clock waits for an exact Jerusalem deadline before reminding', async t => {
+  const now = new Date('2026-12-31T22:10:00Z');
+  const { db, cards, forward, update, chat } = fixture(t, now);
+  const original = now.getTime() / 1000;
+  await forward(1, 'أرسل التقرير بكرا الساعة ٢٣:٣٠ UTC', 42, original);
+  assert.match(cards.get(1000).text, /الموعد مكتوب بتوقيت آخر.+التاريخ والوقت بتوقيت القدس/u);
+  const task = id => db.prepare('SELECT due_at,due_draft,last_reminder_for FROM tasks WHERE id=?').get(id);
+  assert.equal(task(1).due_at, null);
+  assert.equal(JSON.parse(task(1).due_draft).zoneReview, true);
+
+  await forward(2, 'أرسل تقرير UTC بكرا الساعة ١٧:٣٠', 42, original);
+  assert.equal(task(2).due_at, '2027-01-02T15:30:00.000Z');
+  const reminders = [];
+  const check = iso => sendReminders(db, new Date(iso), async (text, replyTo) => reminders.push({ text, replyTo }));
+  await check('2027-01-02T15:30:00Z');
+  await check('2027-01-02T21:30:00Z'); // The original clock misread as Jerusalem time.
+  assert.deepEqual(reminders.map(r => r.replyTo), [1001]);
+  assert.equal(task(1).last_reminder_for, null);
+
+  await update({ message: { chat, from: { id: 11 }, message_id: 3, date: original + 1,
+    reply_to_message: { message_id: 1000 }, text: '٢٠٢٧-٠١-٠٣ ٠١:٣٠' } });
+  const approved = '2027-01-02T23:30:00.000Z';
+  assert.equal(task(1).due_at, approved);
+  assert.equal(task(1).due_draft, null);
+  assert.match(cards.get(1000).text, /^الموعد: 2027-01-03 01:30$/mu);
+  await check('2027-01-02T23:29:59Z');
+  assert.equal(reminders.length, 1);
+  await check(approved);
+  await check('2027-01-02T23:31:00Z');
+  assert.deepEqual(reminders.map(r => r.replyTo), [1001, 1000]);
+  assert.equal(task(1).last_reminder_for, approved);
+});
+
 test('relative deadlines use the valid forwarding date when original archive dates are unusable', async t => {
   const { db, forward, press } = fixture(t);
   await forward(1, 'يرجى إرسال تقرير الحضور بكرا الساعة ١٧');
