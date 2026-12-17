@@ -515,6 +515,42 @@ test('backup validation checks both sides of a recorded request and task without
   assert.equal(check().status, 0);
 });
 
+test('backup rejects committed links on messages that permit only a suggestion or no link', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'trainer-backup-unexpected-link-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const filename = join(dir, 'private-message-link.sqlite');
+  const script = resolve(__dirname, '../scripts/check-backup.js');
+  function edit(sql) {
+    const db = openDb(filename);
+    try { db.exec(sql); } finally { db.close(); }
+  }
+  edit(`INSERT INTO trainers(id,name) VALUES ('a','مدرّب خاص');
+    INSERT INTO tasks(id,trainer_id,title) VALUES (79101,'a','synthetic private title');
+    INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,task_id,candidate_id) VALUES
+      (79101,'secret:41','synthetic private request','2026-01-15T10:00:00Z','a','request','recorded',79101,NULL),
+      (79102,'secret:42','synthetic private reply','2026-01-15T10:01:00Z','a','reply','pending',NULL,99999),
+      (79103,'secret:43','synthetic private note','2026-01-15T10:02:00Z','a','note','recorded',NULL,NULL),
+      (79104,'secret:44','synthetic pending request','2026-01-15T10:03:00Z','a','request','pending',NULL,NULL);`);
+  function check() {
+    const original = readFileSync(filename);
+    const files = readdirSync(dir);
+    const result = spawnSync(process.execPath, [script, filename], { cwd: dir, env: {}, encoding: 'utf8' });
+    assert.deepEqual(readFileSync(filename), original);
+    assert.deepEqual(readdirSync(dir), files);
+    assert.doesNotMatch(result.stdout + result.stderr, /private-message-link|synthetic|مدرّب خاص|secret:|7910[1-4]|99999/u);
+    return result;
+  }
+  assert.equal(check().status, 0, 'a stale suggestion is not a committed link');
+  for (const id of [79102, 79103, 79104]) {
+    edit(`UPDATE messages SET task_id=79101 WHERE id=${id}`);
+    const invalid = check();
+    assert.equal(invalid.status, 1);
+    assert.match(invalid.stderr, /has a saved task link/u);
+    edit(`UPDATE messages SET task_id=NULL WHERE id=${id}`);
+  }
+  assert.equal(check().status, 0);
+});
+
 test('backup validation agrees with confirmed reply outcomes and the recorded last reply', t => {
   const dir = mkdtempSync(join(tmpdir(), 'trainer-backup-status-test-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));

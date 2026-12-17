@@ -131,6 +131,17 @@ function checkRequestTaskPairs(db) {
   if (orphan) throw new BackupCheckError('A saved task is missing its matching recorded request.');
 }
 
+function checkUnexpectedTaskLinks(db) {
+  // Pending proposals belong in candidate_id. A committed task_id on any
+  // other kind of message is also flagged as invalid in the Excel archive.
+  const invalid = db.prepare(`SELECT 1 FROM messages
+    WHERE task_id IS NOT NULL AND review IS NOT 'excluded'
+      AND NOT ((type IS 'reply' AND review IS 'confirmed')
+        OR (type IS 'request' AND review IS 'recorded'))
+    LIMIT 1`).get();
+  if (invalid) throw new BackupCheckError('A message that is not a confirmed reply or recorded request has a saved task link.');
+}
+
 function checkConfirmedReplyOutcomes(db) {
   // Confirmation always saves an outcome. In particular, NULL must not be
   // treated as a follow-up just because the task's current status is following.
@@ -327,6 +338,7 @@ function checkBackup(args) {
       checkConfirmedLinks(db);
       checkRequestTaskPairs(db);
       checkExcludedReview(db);
+      checkUnexpectedTaskLinks(db);
       checkConfirmedReplyOutcomes(db);
       checkTaskStatus(db);
       checkTaskLastReply(db);
