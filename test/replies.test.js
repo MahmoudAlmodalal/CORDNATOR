@@ -797,6 +797,27 @@ test('a late forward of an older request cannot outrank a newer eligible request
   assert.deepEqual(candidates(db, 'a').map(task => task.id), [4, 1, 2, 3, 5]);
 });
 
+test('a separate missing attachment never makes its task the proposed delivery', t => {
+  const { db, incoming } = fixture(t);
+  db.exec(`INSERT INTO tasks(id,trainer_id,title) VALUES
+    (2,'a','العرض التجريبي'),(3,'a','تقرير آخر صدر بعد الرد'),(4,'b','التقرير');
+    INSERT INTO messages(id,message_key,trainer_id,type,original_text,original_at,received_at) VALUES
+    (1,'req:1','a','request','تقرير الحضور','2026-05-10T07:00:00Z','2026-05-10T07:00:00Z'),
+    (2,'req:2','a','request','العرض التجريبي','2026-05-10T07:30:00Z','2026-05-10T07:30:00Z'),
+    (3,'req:3','a','request','تقرير آخر','2026-05-10T08:30:00Z','2026-05-10T08:30:00Z');`);
+  const complete = 'بعثت التقرير، بس مرفق العرض ما وصل';
+  const at = '2026-05-10T08:00:00Z';
+  assert.equal(prepareReply(db, incoming(10, complete, 'a', at)).candidate_id, 1);
+  assert.equal(prepareReply(db, incoming(11, 'بعثت التقرير، بس رابط العرض ما بيفتح', 'a', at)).candidate_id, 1);
+  assert.equal(prepareReply(db, incoming(12, 'تم الإرسال', 'a', at)).candidate_id, 2, 'ordinary replies keep the existing order');
+  db.exec("INSERT INTO tasks(id,trainer_id,title) VALUES(5,'a','تقرير الموازنة')");
+  assert.equal(prepareReply(db, incoming(13, complete, 'a', at)).candidate_id, null, 'two plausible reports require a manual choice');
+  assert.equal(prepareReply(db, incoming(14, 'رفعت الفيديو الثاني، بس مرفق العرض ما وصل', 'a', at)).candidate_id, null);
+  db.exec("INSERT INTO tasks(id,trainer_id,title) VALUES(6,'a','فيديو الأول'),(7,'a','الفيديو الثاني التدريبي')");
+  assert.equal(prepareReply(db, incoming(15, 'رفعت الفيديو الثاني، بس مرفق العرض ما وصل', 'a', at)).candidate_id, 7);
+  assert.equal(db.prepare("SELECT count(*) AS n FROM tasks WHERE status<>'waiting'").get().n, 0);
+});
+
 test('a reply can target another matching task, but never a different trainer', t => {
   const { db, incoming } = fixture(t);
   db.exec("INSERT INTO tasks (id, trainer_id, title) VALUES (2, 'a', 'قائمة الدوام')");

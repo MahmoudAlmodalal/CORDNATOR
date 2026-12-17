@@ -221,7 +221,7 @@ function undeliverableAttachment(delivery, leadingSubject) {
   return attachmentFailureApplies(comment, subject) === true;
 }
 
-function hasDistinctDeliveryComment(words) {
+function distinctDeliveredSubject(words) {
   const completion = findReportedDelivery(words);
   if (completion?.index !== 0) return false;
   const tail = words.slice(completion[0].length).trim();
@@ -229,7 +229,7 @@ function hasDistinctDeliveryComment(words) {
     ?? separateMissingAttachmentComment.exec(tail);
   // Different kinds are explicit. Bare or differently numbered videos
   // alone do not prove which video was delivered or completed.
-  return !!comment && accessArtifactKind(comment[1]) !== accessArtifactKind(comment[2]);
+  return comment && accessArtifactKind(comment[1]) !== accessArtifactKind(comment[2]) ? comment[1] : undefined;
 }
 function reportsDeliveryAccessFailure(text) {
   const words = analysisText(text).replace(/[أإآ]/gu, 'ا');
@@ -298,7 +298,7 @@ function replyOutcome(text) {
   const words = analysisText(text).replace(/[أإآ]/gu, 'ا');
   const correctedAttachment = hasCorrectedMissingAttachment(words);
   if ((/(?:^|[^\p{L}])(?:ما|لم|لن|مش|مو|لا|لسه|لسا|لسى|لمّا|رفعتش)(?=$|[^\p{L}])/u.test(words.replace(trailingReviewRequest, ''))
-       && !correctedAttachment && !hasDistinctDeliveryComment(words))
+       && !correctedAttachment && !distinctDeliveredSubject(words))
       || startsWithQuestion(words) || startsWithConditionalCompletion(words)
       || startsWithUncertainCompletion(words) || startsWithPlannedDelivery(words)
       || startsWithInProgressDelivery(words) || startsWithNegatedDelivery(words)
@@ -342,7 +342,21 @@ function requestAfterReply(task, reply) {
 }
 
 function suggestTask(options, reply) {
-  // The full list remains available for the coordinator's manual choice.
+  // For an explicit delivery plus a comment about a different artifact,
+  // recency can point at the unrelated task. Offer a match only if unique.
+  const subject = distinctDeliveredSubject(analysisText(reply.original_text).replace(/[أإآ]/gu, 'ا'));
+  if (subject) {
+    const name = subject.replace(/^ال/u, '');
+    let match;
+    for (const task of options) {
+      if (requestAfterReply(task, reply)) continue;
+      const title = analysisText(task.title).replace(/[أإآ]/gu, 'ا').replace(/^ال/u, '');
+      if (!title.startsWith(name) || /^[\p{L}\p{M}\p{N}_]/u.test(title.slice(name.length))) continue;
+      if (match) return undefined; // The full list is available for manual choice.
+      match = task;
+    }
+    return match;
+  }
   return options.find(task => !requestAfterReply(task, reply));
 }
 

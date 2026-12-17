@@ -1984,6 +1984,18 @@ for (const corrected of [false, true]) test(
   assert.equal(dueReminderCount(db, now), 0);
 });
 
+test('the completed report is proposed instead of the newer presentation mentioned in the same reply', async t => {
+  const { db, cards, forward, press } = fixture(t);
+  await forward(1, 'ابعتلي تقرير الحضور', 42, 1736157600);
+  await forward(2, 'أرسل العرض', 42, 1736157660);
+  await forward(3, 'بعثت التقرير، بس مرفق العرض ما وصل', 42, 1736157720);
+  const saved = () => db.prepare('SELECT id,status FROM tasks ORDER BY id').all().map(row => ({ ...row }));
+  assert.match(cards.get(1002).text, /التكليف #1: تقرير الحضور/u);
+  assert.deepEqual(saved(), [{ id: 1, status: 'waiting' }, { id: 2, status: 'waiting' }]);
+  await press(1002, 'تأكيد الربط');
+  assert.deepEqual(saved(), [{ id: 1, status: 'done' }, { id: 2, status: 'waiting' }]);
+});
+
 test('an older reply missing its attachment previews follow-up before the coordinator confirms it', async t => {
   const { db, cards, api, chat, forward, press, update } = fixture(t);
   api.send = async () => {};
