@@ -48,6 +48,25 @@ for (const [command, heading] of [['/help', /\/pending متأخر #أحمد/u], 
   });
 }
 
+test('n8n help explains how to preview and separately confirm a plan week choice', async t => {
+  const { request, filename } = fixture(t);
+  const replies = [];
+  await request('/help', {
+    async send(text) { replies.push(text); },
+    async upload() { assert.fail('help must not start an upload'); },
+    get sheets() { assert.fail('help must not open a workbook'); },
+  });
+  assert.equal(replies.length, 1);
+  assert.ok(replies[0].length <= 4096);
+  assert.match(replies[0], /^\/planconflicts ٢٠٢٦-٠١ #أحمد: [^\n]+على صفحات/mu);
+  assert.match(replies[0], /^\/planweek ٤٢ ٢: معاينة[^\n]+بتأكيد منفصل/mu);
+  const db = openDb(filename);
+  try {
+    assert.equal(db.prepare('SELECT count(*) AS total FROM tasks').get().total, 0);
+    assert.deepEqual(db.prepare("SELECT key FROM settings WHERE key GLOB 'sheets_plan_week:*'").all(), []);
+  } finally { db.close(); }
+});
+
 for (const { command, prefix, failure, status, error } of [
   { command: '/help', prefix: 'help', failure: 'missing receipt', error: /missing or invalid message ID/u },
   { command: '/sync ٢٠٢٦-١٢', prefix: 'sync_report', failure: 'gateway error', status: 502, error: /HTTP 502/u },

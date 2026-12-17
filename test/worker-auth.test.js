@@ -959,7 +959,8 @@ test('Worker keeps date-filtered pending, help, and Cloudflare-specific sync pri
   assert.doesNotMatch(messages[1].text, /إعدادات n8n|لا توجد ملفات Google Sheets مرتبطة/u);
   await command(4, '/help');
   assert.match(messages[2].text, /\/export/u);
-  assert.doesNotMatch(messages[2].text, /\/sync ٢٠٢٦-١٢/u);
+  assert.doesNotMatch(messages[2].text, /\/sync ٢٠٢٦-١٢|\/plan(?:week|preview|missing|conflicts)\b/u);
+  assert.ok(messages[2].text.length <= 4096);
   await command(5, '/pending ٧ أيام #أحمد');
   assert.match(messages[3].text, /2026-12-13 إلى 2026-12-19/u);
   assert.match(messages[3].text, /تكليف اليوم التالي[^\n]+#2/u);
