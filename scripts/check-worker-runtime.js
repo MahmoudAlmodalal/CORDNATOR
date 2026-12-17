@@ -1120,6 +1120,64 @@ async function check(bundle, tooling) {
         { type: 'reply', review: 'pending', outcome: 'followup', task_id: null });
     } finally { politeStore.close(); }
     console.log('Local workerd retained one courteous request and one unconfirmed status reply through restart.');
+
+    stateDir = mkdtempSync(join(dataDir, 'schedule-result-probe-'));
+    runtime = boot();
+    assert.match(await status(1601), /لم يُسجّل فحص مجدول بعد/u);
+    await runtime.dispose();
+    runtime = undefined;
+    const scheduleFile = findDisposableTracker(stateDir, []);
+    const oldTrigger = Date.now() - 10 * 60_000;
+    const oldAttempt = oldTrigger + 60_000;
+    const abandonedAttempt = oldTrigger + 90_000;
+    const staleResult = `${oldTrigger}:failed:${oldAttempt}:${oldAttempt + 1000}:3`;
+    const scheduleSeed = new DatabaseSync(scheduleFile);
+    const readSetting = (db, key) => db.prepare('SELECT value FROM settings WHERE key=?').get(key)?.value;
+    try {
+      scheduleSeed.prepare('INSERT INTO settings(key,value) VALUES (?,?),(?,?),(?,?)').run(
+        'scheduled_check_started', String(oldTrigger),
+        'scheduled_check_execution_started', `${oldTrigger}:${abandonedAttempt}`,
+        'scheduled_check_result', staleResult);
+    } finally { scheduleSeed.close(); }
+
+    runtime = boot();
+    const expectedWarning = /تعذّر التحقّق من نتيجة الفحص المحفوظة/u;
+    const beforeScheduleReport = sends.length;
+    const staleReport = await status(1602);
+    assert.match(staleReport, expectedWarning);
+    assert.ok(staleReport.includes(`آخر فحص مجدول بدأ: ${formatDeadline(abandonedAttempt)}`));
+    assert.doesNotMatch(staleReport, /لم تُسجّل نتيجة لهذا الفحص|انتهى الفحص|وقت انتهاء الفحص|الخدمات التي تعثّرت/u);
+    assert.ok(!staleReport.includes(staleResult));
+    assert.equal(sends.length, beforeScheduleReport + 1, 'a diagnosis only sends the requested report');
+    await runtime.dispose();
+    runtime = undefined;
+    const beforeTick = new DatabaseSync(scheduleFile, { readOnly: true });
+    try {
+      assert.equal(readSetting(beforeTick, 'scheduled_check_result'), staleResult, 'the report must not repair saved state');
+    } finally { beforeTick.close(); }
+
+    runtime = boot();
+    await tick(200);
+    await restart();
+    const repairedReport = await status(1603);
+    assert.match(repairedReport, /انتهى الفحص دون أخطاء مسجّلة/u);
+    assert.match(repairedReport, /وقت انتهاء الفحص:/u);
+    assert.doesNotMatch(repairedReport, expectedWarning);
+    await runtime.dispose();
+    runtime = undefined;
+    const afterTick = new DatabaseSync(scheduleFile, { readOnly: true });
+    try {
+      const freshTrigger = Number(readSetting(afterTick, 'scheduled_check_started'));
+      assert.ok(freshTrigger > abandonedAttempt);
+      const [boundTrigger, began] = readSetting(afterTick, 'scheduled_check_execution_started').split(':').map(Number);
+      const [resultTrigger, outcome, resultStart, ended] = readSetting(afterTick, 'scheduled_check_result').split(':');
+      assert.equal(boundTrigger, freshTrigger);
+      assert.equal(Number(resultTrigger), freshTrigger);
+      assert.equal(Number(resultStart), began);
+      assert.equal(outcome, 'ok');
+      assert.ok(Number(ended) >= began && Number(ended) <= Date.now());
+    } finally { afterTick.close(); }
+    console.log('Local workerd ignored a saved result from a superseded attempt after restart and recorded a fresh verified result on the next check.');
   } finally {
     try { await runtime?.dispose(); } finally { rmSync(dataDir, { recursive: true, force: true }); }
   }
