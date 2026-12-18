@@ -1219,6 +1219,32 @@ test('an explicit delivery time range requires one exact hour, not its first end
   ]) assert.equal(parseDue(text, anchor).dueAt, '2026-12-17T14:30:00.000Z', text);
 });
 
+test('delivery ranges with spoken fractions do not select the first endpoint', () => {
+  const anchor = '2026-12-18T10:00:00Z';
+  for (const text of [
+    'بين الساعة ١٧ إلا ثلث والساعة ١٨',
+    'من الساعة ١٧ وثلث إلى الساعة ١٨',
+    'بين الساعة ١٧ وربع والساعة ١٨',
+    'بين ٥ إلا تلت والـ٦ مساءً',
+    'من الساعة الخامسة إلا تلت مساءً إلى ١٨:٠٠',
+    'بين الساعة ١٧ والساعة ١٨ إلا تلت',
+    'من ١٧:٠٠ إلى الساعة ١٨ ونص',
+  ]) {
+    const parsed = parseDue('أرسل التقرير بكرا ' + text, anchor);
+    assert.equal(parsed.dueAt, null, text);
+    assert.equal(parsed.draft?.day, '2026-12-19', text);
+    assert.equal(parsed.draft?.hour, null, text);
+    assert.match(duePrompt(parsed.draft).text, /وقت دقيق/u);
+    assert.equal(enterDueTime(parsed.draft, '١٧:٣٠').dueAt, '2026-12-19T15:30:00.000Z');
+  }
+  for (const [text, expected] of [
+    ['أرسل التقرير بكرا الساعة ١٧ إلا ثلث', '2026-12-19T14:40:00.000Z'],
+    ['أرسل ٢٠ صفحة وثلث التقرير بكرا الساعة ١٧', '2026-12-19T15:00:00.000Z'],
+    ['أرسل بين ٥ و٦ صفحات بكرا الساعة ١٧', '2026-12-19T15:00:00.000Z'],
+    ['الاجتماع بكرا بين الساعة ١٧ إلا ثلث والساعة ١٨، موعد التسليم بكرا الساعة ١٧:٣٠', '2026-12-19T15:30:00.000Z'],
+  ]) assert.equal(parseDue(text, anchor).dueAt, expected, text);
+});
+
 test('dash ranges and period-marked ranges ask for a single delivery time', () => {
   const anchor = '2026-12-16T09:00:00Z';
   for (const text of [

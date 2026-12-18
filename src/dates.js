@@ -181,8 +181,10 @@ const namedHour = String.raw`(?:${hourWords})(?![\p{L}\p{M}\p{N}_])`;
 // "17 and 20 pages" must not quietly move a 17:00 deadline to 17:20.
 const numberedMinutes = String.raw`و\s*\d+(?:\s*(?:دقيق[ةه]|دقائق|دقايق)(?![\p{L}\p{M}\p{N}_])|(?=\s*(?:(?:${periodWords})(?![\p{L}\p{M}\p{N}_])|[.،,؛!?؟)]|$)))`;
 // A third can describe part of a report. Accept it only where a clock can end.
-const thirdHour = String.raw`(?:و\s*|الا\s+)(?:ثلث|تلت)(?=\s*(?:(?:${periodWords}|بتوقيت)(?![\p{L}\p{M}\p{N}_])|[.،,؛!?؟)]|$))`;
-const clockFraction = String.raw`و\s*(?:ال)?(?:نصف?|ربع)|الا\s+ربع|${thirdHour}|${numberedMinutes}`;
+const clockPhraseEnd = String.raw`(?=\s*(?:(?:${periodWords}|بتوقيت)(?![\p{L}\p{M}\p{N}_])|[.،,؛!?؟)]|$))`;
+const thirdHourWords = String.raw`(?:و\s*|الا\s+)(?:ثلث|تلت)`;
+const otherClockFractions = String.raw`و\s*(?:ال)?(?:نصف?|ربع)|الا\s+ربع`;
+const clockFraction = String.raw`${otherClockFractions}|${thirdHourWords}${clockPhraseEnd}|${numberedMinutes}`;
 const hourName = word => writtenHours.get(word?.replace(/\s+/gu, ' '));
 const labeledClock = new RegExp(String.raw`الساع[ةه]\s*(\d[\d:]*|${namedHour})(?:\s*(${clockFraction})(?![\p{L}\p{M}\p{N}_]))?`, 'u');
 const standaloneClock = new RegExp(String.raw`^(?:(الساع[ةه])\s*)?(\d{1,2}|${namedHour})(?:\s*(${clockFraction}))?(?:\s*(${periodWords}))?$`, 'u');
@@ -413,8 +415,14 @@ const rangeHour = String.raw`(?:${exactClock}|[01]?\d|2[0-3])${clockPeriodSuffix
 const rangeExactClock = String.raw`${exactClock}${clockPeriodSuffix}`;
 const clockLabel = String.raw`الساع[ةه]\s*`;
 const clockRange = separator => String.raw`(?:(?:${clockLabel})?${rangeExactClock}${separator}(?:${clockLabel})?${rangeExactClock}|${clockLabel}${rangeHour}${separator}(?:${clockLabel})?${rangeHour}|${rangeExactClock}${separator}${clockLabel}${rangeHour})`;
+// The range separator itself can end a fraction. Require a marked clock
+// at the other endpoint, so fractions of a report don't become time ranges.
+const rangeSpokenClock = String.raw`(?:[01]?\d|2[0-3]|${namedHour})\s*(?:${otherClockFractions}|${thirdHourWords})(?![\p{L}\p{M}\p{N}_])${clockPeriodSuffix}`;
+const fractionalClockRange = separator => String.raw`(?:(?:${clockLabel})?${rangeSpokenClock}${separator}(?:${clockLabel}${rangeHour}|${rangeExactClock}|(?:ال)?(?:[01]?\d|2[0-3])${clockPeriodSuffix}${clockPhraseEnd})|(?:${clockLabel}${rangeHour}|${rangeExactClock})${separator}(?:${clockLabel})?${rangeSpokenClock}${clockPhraseEnd})`;
+const betweenClockSeparator = String.raw`\s*و\s*`;
+const fromClockSeparator = String.raw`\s+الى\s+`;
 // Two fully written clocks can use a dash without marking dates or page ranges.
-const deliveryClockRange = dayPhrase(String.raw`(?:بين\s+${clockRange(String.raw`\s*و\s*`)}|من\s+${clockRange(String.raw`\s+الى\s+`)}|${rangeExactClock}\s*[-–—]\s*${rangeExactClock})`);
+const deliveryClockRange = dayPhrase(String.raw`(?:بين\s+(?:${clockRange(betweenClockSeparator)}|${fractionalClockRange(betweenClockSeparator)})|من\s+(?:${clockRange(fromClockSeparator)}|${fractionalClockRange(fromClockSeparator)})|${rangeExactClock}\s*[-–—]\s*${rangeExactClock})`);
 // An adjacent d/m can be a fraction. Without parentheses, require a deadline clock or the end of the text.
 const shortNumericDate = String.raw`(?:0?[1-9]|[12]\d|3[01])/(?:0?[1-9]|1[0-2])`;
 const shortDateTail = String.raw`(?=${inlineSpace}(?:(?:عند${inlineSpace})?الساع[ةه](?![\p{L}\p{M}\p{N}_])|${exactClock}(?![\p{L}\p{M}\p{N}_:]))|[\s،,.;؛!?؟]*$)`;
