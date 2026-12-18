@@ -914,6 +914,38 @@ test('the first day of next month follows Jerusalem’s month without assuming a
     .dueAt, '2026-12-30T15:00:00.000Z');
 });
 
+test('explicit Gregorian year boundaries use the original Jerusalem year and need a clock', () => {
+  const anchor = '2026-12-29T08:00:00Z';
+  const first = 'أول يوم من السنة الميلادية القادمة';
+  const last = 'آخر يوم من هذه السنة الميلادية';
+  assert.equal(parseDue(`أرسل التقرير ${first} الساعة ١٨:٠٠`, anchor).dueAt, '2027-01-01T16:00:00.000Z');
+  assert.equal(parseDue(`أرسل التقرير ${last} الساعة ١٨:٠٠`, anchor).dueAt, '2026-12-31T16:00:00.000Z');
+  assert.equal(parseDue('أرسل التقرير آخر يوم من هذا العام الميلادي الساعة ١٨:٠٠', anchor).dueAt, '2026-12-31T16:00:00.000Z');
+  assert.equal(parseDue('أرسل التقرير أول يوم من العام الميلادي المقبل الساعة ١٨:٠٠', anchor).dueAt, '2027-01-01T16:00:00.000Z');
+  assert.equal(parseDue(`أرسل التقرير ${first} الساعة ١٨:٠٠`, '2026-12-31T22:30:00Z').dueAt, '2028-01-01T16:00:00.000Z');
+  assert.equal(parseDue(`أرسل التقرير ${first} الساعة ١٨:٠٠`, '9999-12-15T08:00:00Z').dueAt, null);
+
+  for (const [wording, day] of [[first, '2027-01-01'], [last, '2026-12-31']]) {
+    const missing = parseDue(`أرسل التقرير ${wording}`, anchor);
+    assert.equal(missing.dueAt, null);
+    assert.equal(missing.draft?.day, day);
+    assert.equal(missing.draft?.hour, null);
+    assert.equal(enterDueTime(missing.draft, '١٧:٣٠').dueAt, `${day}T15:30:00.000Z`);
+  }
+  for (const separator of [' أو ', '، ']) {
+    const competing = parseDue(`أرسل التقرير ${last}${separator}${first} الساعة ١٨:٠٠`, anchor);
+    assert.equal(competing.dueAt, null);
+    assert.deepEqual(competing.draft?.calendarChoices, ['2026-12-31', '2027-01-01']);
+  }
+  for (const wording of [
+    `قبل ${first}`, `قبل حلول ${last}`, `بعد الاجتماع ${first}`,
+    'آخر يوم من هذه السنة الهجرية', 'أول يوم من السنة الدراسية القادمة',
+    'أول يوم من السنة القادمة', 'أول يوم عمل من السنة الميلادية القادمة',
+  ]) assert.equal(parseDue(`أرسل التقرير ${wording} الساعة ١٨:٠٠`, anchor).dueAt, null, wording);
+  assert.equal(parseDue(`الاجتماع ${first} الساعة ١٨:٠٠؛ موعد التسليم بكرا الساعة ١٧:٠٠`, anchor).dueAt,
+    '2026-12-30T15:00:00.000Z');
+});
+
 test('Arabic Gregorian month names resolve only with a valid explicit day and year', () => {
   const anchor = '2026-12-29T08:00:00Z';
   for (const [wording, expected] of [

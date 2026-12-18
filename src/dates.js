@@ -116,8 +116,13 @@ const currentMonthLastDay = String.raw`اخر\s+يوم\s+من\s+هذا\s+الش�
 const lastDayOfThisMonth = dayPhrase(currentMonthLastDay);
 const nextMonthFirstDay = String.raw`اول\s+يوم\s+من\s+الشهر\s+(?:القادم|المقبل)`;
 const firstDayOfNextMonth = dayPhrase(nextMonthFirstDay);
-const monthBoundaryDay = dayPhrase(String.raw`${currentMonthLastDay}|${nextMonthFirstDay}`);
-const beforeMonthBoundaryDay = dayPhrase(String.raw`قبل\s+(?:(?:حلول|بداي[ةه])\s+)?(?:${currentMonthLastDay}|${nextMonthFirstDay})`);
+const currentYearLastDay = String.raw`اخر\s+يوم\s+من\s+(?:هذه\s+السن[ةه]\s+الميلادي[ةه]|هذا\s+العام\s+الميلادي)`;
+const nextYearFirstDay = String.raw`اول\s+يوم\s+من\s+(?:السن[ةه]\s+الميلادي[ةه]\s+(?:القادم[ةه]|المقبل[ةه])|العام\s+الميلادي\s+(?:القادم|المقبل))`;
+const lastDayOfThisYear = dayPhrase(currentYearLastDay);
+const firstDayOfNextYear = dayPhrase(nextYearFirstDay);
+const calendarBoundaryPhrase = [currentMonthLastDay, nextMonthFirstDay, currentYearLastDay, nextYearFirstDay].join('|');
+const calendarBoundaryDay = dayPhrase(calendarBoundaryPhrase);
+const beforeCalendarBoundaryDay = dayPhrase(String.raw`قبل\s+(?:(?:حلول|بداي[ةه])\s+)?(?:${calendarBoundaryPhrase})`);
 const weekdayNames = ['الاحد', 'الاثنين', 'الثلاثاء', 'الاربعاء', 'الخميس', 'الجمعة', 'السبت'];
 const weekdays = weekdayNames.map(day => dayPhrase(day, 'gu'));
 const gregorianMonths = new Map([
@@ -231,14 +236,24 @@ function needsOffsetAnchor(text) {
 function calendarCandidates(text, anchor) {
   const candidates = ordinaryCalendarCandidates(text, anchor);
   const last = lastDayOfThisMonth.test(text), first = firstDayOfNextMonth.test(text);
-  if (!last && !first) return candidates;
+  const yearLast = lastDayOfThisYear.test(text), yearFirst = firstDayOfNextYear.test(text);
+  if (!last && !first && !yearLast && !yearFirst) return candidates;
   // A cutoff or another event's date is not a delivery date.
-  if (beforeMonthBoundaryDay.test(text) || otherEventMention.test(text)) return [...candidates, null];
+  if (beforeCalendarBoundaryDay.test(text) || otherEventMention.test(text)) return [...candidates, null];
   for (const day of [last ? 0 : null, first ? 1 : null]) {
     if (day == null) continue;
     const date = new Date(anchor + 'T00:00:00Z');
     date.setUTCMonth(date.getUTCMonth() + 1, day);
     const resolved = date.toISOString().slice(0, 10);
+    candidates.push(validCalendarDay(resolved) ? resolved : null);
+  }
+  const year = Number(anchor.slice(0, 4));
+  if (yearLast) {
+    const resolved = `${anchor.slice(0, 4)}-12-31`;
+    candidates.push(validCalendarDay(resolved) ? resolved : null);
+  }
+  if (yearFirst) {
+    const resolved = `${String(year + 1).padStart(4, '0')}-01-01`;
     candidates.push(validCalendarDay(resolved) ? resolved : null);
   }
   return candidates;
@@ -610,7 +625,7 @@ function parseDue(text, anchorIso) {
   const offset = !clockMatch && calendarOffset.exec(deadlineText);
   if (!clockMatch && (labeledDelivery || boundaryWithoutClock.test(deadlineText) || dayWithApproximateHour.test(deadlineText)
       || (offset && approximateOffsetTail.test(deadlineText.slice(offset.index + offset[0].length)))
-      || monthBoundaryDay.test(deadlineText))) {
+      || calendarBoundaryDay.test(deadlineText))) {
     // Another event's time cannot fill an unspecified delivery hour. A
     // workday or noon cutoff likewise is not the end of the calendar day.
     return finish({ ...dateDraft, hour: null, minute: 0, period: null });
