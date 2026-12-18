@@ -2237,12 +2237,36 @@ test('an unreadable KPI timestamp blocks only its explicitly named workbook', as
     }
   }
   restoreOriginal.run(original.original_text);
-  db.prepare('UPDATE messages SET draft=? WHERE id=41').run('{"type":"note","trainer_id":"a","task_id":null}');
+  const { parsePendingRequest, sendOpenTasks } = require('../src/summary');
+  const updateDraft = db.prepare('UPDATE messages SET draft=? WHERE id=41');
+  updateDraft.run('{"type":"note","trainer_id":"a","task_id":null}');
+  loadTrainers(db, [trainer, { id: 'b', name: 'مدرّب آخر' }]);
+  db.prepare(`INSERT INTO messages(id,message_key,trainer_id,type,review,original_text,received_at,draft)
+    VALUES (43,'other-kpi-fixture','b','note','recorded','تقييم تجريبي خاص ٩٩٪','2027-01-01T10:30:00Z',?)`)
+    .run('{"type":"note","trainer_id":"b","task_id":null}');
+  const draftState = () => db.prepare('SELECT * FROM messages WHERE id IN (41,43) ORDER BY id').all();
+  const beforeDraftReview = draftState();
   await report(18);
-  assert.match(replies.at(-1), /راجع مسودّة التصحيح في \/pending تصحيح/u);
-  assert.doesNotMatch(replies.at(-1), /\/kpihold|\/kpicard|trainer_id/u);
-  db.prepare('UPDATE messages SET draft=NULL WHERE id=41').run();
-  assert.doesNotMatch(replies.at(-1), /#42|٨٢٪|synthetic-corrected-copy/u);
+  const editing = replies.at(-1);
+  const correction = editing.match(/راجع مسودّة التصحيح قبل معاينة الاستثناء: (\/pending تصحيح id a)(?=\. |$)/mu)?.[1];
+  assert.ok(correction, editing);
+  assert.doesNotMatch(editing, /\/kpihold|\/kpicard|trainer_id|#42|٨٢٪|synthetic-corrected-copy|٩٩٪/u);
+  const command = { message_id: 180, chat: { id: 7 }, text: correction };
+  let correctionList;
+  await sendOpenTasks(db, now, command, parsePendingRequest(command), async body => { correctionList = body; }, () => now.getTime());
+  assert.match(correctionList, /\/correction 41\b/u);
+  assert.doesNotMatch(correctionList, /\/correction 43|مدرّب آخر|٩٩٪|٨٠٪|تقييم تجريبي خاص/u);
+  assert.deepEqual(draftState(), beforeDraftReview);
+  assert.deepEqual(reads, ['fake-january']);
+  assert.deepEqual(writes, ['fake-january']);
+  restoreOriginal.run('تقييم جودة الشرح للأسبوع ٤، شهر ٢٠٢٦-١١: ٨٠٪');
+  await report(181);
+  assert.match(replies.at(-1), /التقييم لم يعد ضمن نطاق الملف/u);
+  assert.doesNotMatch(replies.at(-1), /\/pending تصحيح id a|\/kpihold|\/kpicard/u);
+  restoreOriginal.run(original.original_text);
+  updateDraft.run(null);
+  db.prepare('DELETE FROM messages WHERE id=43').run();
+  loadTrainers(db, [trainer]);
 
   const context = kpiHoldContext(db, 41);
   assert.deepEqual({ month: context.month, trainer: context.trainerId }, { month: '2026-12', trainer: 'a' });

@@ -355,7 +355,9 @@ function kpiDateIssueText(db, target, issue) {
   if (current.status === 'out_of_scope') return `${history}؛ التقييم لم يعد ضمن نطاق الملف. ${pending}`;
   if (current.status === 'valid') return `${history}؛ تاريخ التقييم صالح الآن محليًا. ${pending}`;
   if (current.status === 'no_period') return `${history}؛ لا يمكن تحديد الشهر من تاريخ الملاحظة الحالي. راجع أرشيف المدرب`;
-  if (current.status === 'editing') return `${history}؛ راجع مسودّة التصحيح في /pending تصحيح قبل معاينة الاستثناء`;
+  if (current.status === 'editing') {
+    return `${history}؛ راجع مسودّة التصحيح قبل معاينة الاستثناء: /pending تصحيح id ${target.trainer.id}`;
+  }
   const holdStatus = kpiHoldRecordStatus(db, noteId, current.binding);
   const warning = kpiHoldRecordWarning(holdStatus);
   const hold = holdStatus === 'held' ? 'الاستثناء محفوظ وسيُراجع عند الفحص المجدول' : `للمعاينة: /kpihold ${noteId} hold`;
