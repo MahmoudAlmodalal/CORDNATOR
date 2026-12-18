@@ -1120,6 +1120,36 @@ test('one clock written after a clean compact date choice is kept until the date
   }
 });
 
+test('a shared morning or evening clock follows the chosen date without guessing the period or occurrence', () => {
+  const anchor = '2026-12-29T08:00:00Z';
+  for (const [clock, label, expected] of [
+    ['٦:٣٠ مساءً', '18:30', '2027-01-03T16:30:00.000Z'],
+    ['١٢:٣٠ صباحًا', '00:30', '2027-01-02T22:30:00.000Z'],
+    ['١٢:٣٠ مساءً', '12:30', '2027-01-03T10:30:00.000Z'],
+  ]) {
+    const result = parseDue(`أرسل التقرير اليوم ٢ أو ٣ من الشهر القادم الساعة ${clock}`, anchor);
+    assert.equal(result.dueAt, null);
+    assert.ok(duePrompt(result.draft).text.includes(`الوقت المكتوب: ${label} بتوقيت القدس`));
+    assert.equal(clarifyDue(result.draft, '2027-01-03').dueAt, expected);
+  }
+  for (const clock of [
+    '٦:٣٠', '١٨:٣٠ صباحًا', '٦:٣٠ صباحًا أو الساعة ٦:٣٠ مساءً',
+    '٦:٣٠ مساءً بتوقيت القاهرة', '٦:٣٠ صباحًا مساءً',
+  ]) {
+    const result = parseDue(`أرسل التقرير اليوم ٢ أو ٣ من الشهر القادم الساعة ${clock}`, anchor);
+    assert.equal(result.dueAt, null);
+    assert.doesNotMatch(duePrompt(result.draft).text, /الوقت المكتوب:/u);
+    assert.equal(clarifyDue(result.draft, '2027-01-03').dueAt, null);
+  }
+  const overlap = parseDue('أرسل التقرير اليوم ٢٦ أو ٢٧ من هذا الشهر الساعة ١:٣٠ صباحًا', '2025-10-24T08:00:00Z');
+  assert.equal(overlap.dueAt, null);
+  assert.match(duePrompt(overlap.draft).text, /الوقت المكتوب: 01:30 بتوقيت القدس/u);
+  const chosen = clarifyDue(overlap.draft, '2025-10-26');
+  assert.equal(chosen.dueAt, null);
+  assert.deepEqual(chosen.draft?.alternatives, ['2025-10-25T22:30:00.000Z', '2025-10-25T23:30:00.000Z']);
+  assert.equal(clarifyDue(chosen.draft, 'dst1').dueAt, '2025-10-25T23:30:00.000Z');
+});
+
 test('a stated Hijri, lunar or academic month is not interpreted as Gregorian', () => {
   const anchor = '2026-12-31T14:00:00Z';
   for (const wording of [

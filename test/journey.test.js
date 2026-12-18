@@ -2921,6 +2921,29 @@ test('choosing from a comma-separated date list keeps its shared hour and starts
   assert.deepEqual(sent.map(reminder => reminder.replyTo), [1000]);
 });
 
+test('a shared morning hour still requires the coordinator to choose its occurrence if repeated', async t => {
+  const now = new Date('2025-10-24T08:00:00Z');
+  const { db, cards, forward, press } = fixture(t, now);
+  await forward(1, 'أرسل تقرير الحضور اليوم ٢٦ أو ٢٧ من هذا الشهر الساعة ١:٣٠ صباحًا', 42, now.getTime() / 1000);
+  assert.match(cards.get(1000).text, /الوقت المكتوب: 01:30 بتوقيت القدس/u);
+  const task = () => db.prepare('SELECT due_at,due_draft FROM tasks WHERE id=1').get();
+  await press(1000, '2025-10-26');
+  assert.equal(task().due_at, null);
+  assert.match(cards.get(1000).text, /اختر التوقيت المقصود/u);
+  const sent = [];
+  const tick = iso => sendReminders(db, new Date(iso), async (text, replyTo) => sent.push({ text, replyTo }));
+  await tick('2025-10-25T22:30:00Z');
+  assert.deepEqual(sent, []);
+  await press(1000, '(الثانية)');
+  assert.equal(task().due_at, '2025-10-25T23:30:00.000Z');
+  assert.match(cards.get(1000).text, /01:30 \(الثانية\)/u);
+  await tick('2025-10-25T23:29:59Z');
+  assert.deepEqual(sent, []);
+  await tick('2025-10-25T23:30:00Z');
+  await tick('2025-10-25T23:31:00Z');
+  assert.deepEqual(sent.map(reminder => reminder.replyTo), [1000]);
+});
+
 test('a date with a spelled Gregorian month saves and reminds on the stated Jerusalem day', async t => {
   const now = new Date('2026-12-29T08:00:00Z');
   const { db, cards, forward } = fixture(t, now);

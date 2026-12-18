@@ -342,12 +342,12 @@ function ordinaryCalendarCandidates(text, anchor) {
   return mentionedPast ? [null] : [];
 }
 
+const hourIn24 = (hour, period) => period === 'am' ? hour % 12 : period === 'pm' ? hour % 12 + 12 : hour;
+
 function finish(draft) {
   if (draft.day && draft.period && draft.hour !== null) {
     let day = draft.day;
-    let hour = draft.hour;
-    if (draft.period === 'am') hour %= 12;
-    if (draft.period === 'pm') hour = hour % 12 + 12;
+    let hour = hourIn24(draft.hour, draft.period);
     if (draft.beforeHour) {
       // A quarter to midnight belongs to the preceding local date.
       if (hour === 0) day = shiftDay(day, -1);
@@ -539,7 +539,8 @@ function splitOutsideNumberedCalendarDays(text, splitOn) {
   return clauses;
 }
 
-const sharedNumberedDayClock = new RegExp(String.raw`^${inlineSpace}الساع[ةه]${inlineSpace}${exactClock}\s*[.!؟?]*\s*$`, 'u');
+const sharedNumberedDayClock = new RegExp(
+  String.raw`^${inlineSpace}الساع[ةه]${inlineSpace}${exactClock}(?:${inlineSpace}(?:صباحا?|مساء))?\s*[.!؟?]*\s*$`, 'u');
 function hasSharedNumberedDayClock(text, dates) {
   if (dates.includes(null)) return false;
   const [list, extra] = text.matchAll(numberedMonthDay);
@@ -738,9 +739,11 @@ function duePrompt(draft) {
       const options = draft.calendarChoices.map(day => ({ label: day, value: day }));
       options.push({ label: 'اختيار تاريخ آخر من التقويم', value: 'calendar' });
       const { hour, minute, period, beforeHour, nightBoundary } = draft;
-      const exact = period === '24h' && !beforeHour && !nightBoundary &&
-        Number.isInteger(hour) && hour >= 0 && hour <= 23 && Number.isInteger(minute) && minute >= 0 && minute <= 59;
-      const clock = exact ? `\nالوقت المكتوب: ${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')} بتوقيت القدس.` : '';
+      const knownHour = Number.isInteger(hour) && (period === '24h' ? hour >= 0 && hour <= 23
+        : (period === 'am' || period === 'pm') && hour >= 1 && hour <= 12);
+      const exact = knownHour && !beforeHour && !nightBoundary && Number.isInteger(minute) && minute >= 0 && minute <= 59;
+      const clock = exact
+        ? `\nالوقت المكتوب: ${String(hourIn24(hour, period)).padStart(2, '0')}:${String(minute).padStart(2, '0')} بتوقيت القدس.` : '';
       return { text: `وجدت أكثر من تاريخ. اختر الموعد المقصود أو افتح التقويم، ${typedDate}${clock}`, options };
     }
     const options = Array.from({ length: 7 }, (_, i) => {
