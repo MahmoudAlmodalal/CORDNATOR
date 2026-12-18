@@ -34,6 +34,8 @@ function parsePlanMonthRequest(message, prefix) {
 const planMissingCommand = (month, trainerId, after = 0) => reportCommand(command, month, trainerId, after);
 const planConflictsCommand = (month, trainerId, after = 0) => reportCommand(conflictsCommand, month, trainerId, after);
 
+const planSyncCommand = (month, trainerId) => reportCommand('/sync', month, trainerId, 0);
+
 function reportCommand(prefix, month, trainerId, after) {
   return `${prefix} ${month} id ${trainerId}${after > 0 ? ' بعد ' + after : ''}`;
 }
@@ -54,7 +56,7 @@ function buildReport(db, trainers, { month, alias, localId, after }, conflicts =
   if (conflicts) return buildConflicts(db, targets, trainer, month, after);
   const linkedMonths = new Set(targets.filter(target => target.trainer.id === trainer.id).map(target => target.month));
   if (!linkedMonths.size) return 'ليس لهذا المدرّب أي ملف خطة مرتبط. اربط ملف الشهر في دليل المدرّبين إذا كان يستخدم Google Sheets.';
-  if (linkedMonths.has(month)) return 'لهذا الشهر ملف خطة مرتبط بالفعل. راجع /sync لمعرفة حالته.';
+  if (linkedMonths.has(month)) return `لهذا الشهر ملف خطة مرتبط بالفعل. لمعرفة حالته: ${planSyncCommand(month, trainer.id)}`;
   const rows = unlinkedPlanTasks(db, trainer.id, linkedMonths, month, after, 11);
   if (!rows.length) return 'لا توجد تكليفات أخرى تنتظر ربط ملف الخطة لهذا المدرّب والشهر.';
   const name = trainer.name.replace(/\s+/gu, ' ').trim().slice(0, 100).replace(/[\uD800-\uDBFF]$/u, '');
@@ -71,8 +73,16 @@ function buildReport(db, trainers, { month, alias, localId, after }, conflicts =
 }
 
 function buildConflicts(db, targets, trainer, month, after) {
-  const target = targets.find(entry => entry.trainer.id === trainer.id && entry.month === month);
-  if (!target) return 'لا يوجد ملف خطة مرتبط لهذا المدرّب والشهر. راجع /sync أو استخدم /planmissing.';
+  const trainerTargets = targets.filter(entry => entry.trainer.id === trainer.id);
+  const target = trainerTargets.find(entry => entry.month === month);
+  const sync = planSyncCommand(month, trainer.id);
+  if (!target) {
+    const lines = ['لا يوجد ملف خطة مرتبط لهذا المدرّب والشهر.'];
+    // A cursor on a different list could skip unrelated missing-plan rows.
+    if (trainerTargets.length) lines.push(`تكليفات تنتظر ربط الملف: ${planMissingCommand(month, trainer.id)}`);
+    lines.push(`آخر حالة مسجّلة: ${sync}`);
+    return lines.join('\n');
+  }
   const rows = unresolvedPlanWeeks(db, target, after, 11);
   const name = trainer.name.replace(/\s+/gu, ' ').trim().slice(0, 100).replace(/[\uD800-\uDBFF]$/u, '');
   const labels = { conflict: 'أسابيع متعارضة في الطلب', unsupported: 'الأسبوع خارج نطاق القالب',
@@ -84,7 +94,7 @@ function buildConflicts(db, targets, trainer, month, after) {
     : ['لا توجد تعارضات أسابيع أخرى ضمن هذا العرض.'];
   if (page.some(row => row.hasDraft)) lines.push(`مسودّات هذا المدرّب: /pending تصحيح id ${trainer.id}`);
   if (rows.length > 10) lines.push('التالي: ' + planConflictsCommand(month, trainer.id, rows[9].id));
-  lines.push('هذه قائمة محلية لتعارضات الأسابيع فقط؛ راجع /sync لحالة الملف وأي مشكلة أخرى.');
+  lines.push(`هذه قائمة محلية لتعارضات الأسابيع فقط. حالة الملف وأي مشكلة أخرى: ${sync}`);
   return lines.join('\n');
 }
 

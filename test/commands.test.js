@@ -3341,7 +3341,10 @@ test('/planmissing privately lists exact missing plan rows including closed and 
   await request('/planmissing ٢٠٢٦-٠١ #أحمد', api, 172);
   assert.match(sent.at(-1).text, /أكثر من مدرّب/u);
   await request('/planmissing 2025-12 id a', api, 173);
-  assert.match(sent.at(-1).text, /لهذا الشهر ملف خطة مرتبط/u);
+  const linked = sent.at(-1).text.match(/لهذا الشهر ملف خطة مرتبط[^\n]+(\/sync 2025-12 id a)$/u)?.[1];
+  assert.ok(linked);
+  await request(linked, api, 188);
+  assert.match(sent.at(-1).text, /آخر حالة مسجّلة لمزامنة Google Sheets[^\n]+2025-12 · أحمد\nالملفات: 1/u);
   await request('/planmissing 2026-01 id b', api, 174);
   assert.match(sent.at(-1).text, /ليس لهذا المدرّب أي ملف خطة مرتبط/u);
   await request('/sync 2026-01 id a', api, 175);
@@ -3423,6 +3426,7 @@ test('/planconflicts privately pages current unresolved weeks for a linked train
   const trainers = [
     { id: 'a', name: 'أحمد', alias: 'أحمد', google_sheets: { '2026-01': 'private-january', '2026-02': 'private-february' } },
     { id: 'b', name: 'سارة', alias: 'سارة', google_sheets: { '2026-01': 'private-other' } },
+    { id: 'c', name: 'مدرّب بلا ملف' },
   ];
   const { request, options, filename } = fixture(t, db => {
     db.exec("INSERT INTO trainers(id,name,alias) VALUES ('a','أحمد','أحمد'),('b','سارة','سارة')");
@@ -3445,6 +3449,8 @@ test('/planconflicts privately pages current unresolved weeks for a linked train
     add(49, conflict, '2026-01-10T12:00:00Z', 'b');
     add(50, conflict, '2026-01-10T12:00:00Z', 'a', 41);
     for (let id = 51; id <= 58; id++) add(id);
+    add(59, conflict, '2026-03-10T12:00:00Z');
+    add(60, conflict, '2026-03-10T12:00:00Z', 'b');
     const save = db.prepare('INSERT INTO settings(key,value) VALUES (?,?)');
     const target = sheetTargets(trainers);
     const binding = planWeekConflictContext(db, target, 43).binding;
@@ -3456,7 +3462,7 @@ test('/planconflicts privately pages current unresolved weeks for a linked train
   const snapshot = () => {
     const db = openDb(filename);
     try { return [db.prepare('SELECT * FROM tasks ORDER BY id').all(), db.prepare('SELECT * FROM messages ORDER BY id').all(),
-      db.prepare("SELECT * FROM settings WHERE key NOT GLOB 'plan_conflicts_report:*' ORDER BY key").all()]; }
+      db.prepare("SELECT * FROM settings WHERE key NOT GLOB 'plan_conflicts_report:*' AND key NOT GLOB 'plan_missing_report:*' AND key NOT GLOB 'sync_report:*' ORDER BY key").all()]; }
     finally { db.close(); }
   };
   const before = snapshot(), replies = [];
@@ -3480,6 +3486,7 @@ test('/planconflicts privately pages current unresolved weeks for a linked train
   assert.match(replies[0].text, /لا يطابق الربط الحالي[^\n]+\/planpreview 44/u);
   assert.match(replies[0].text, /\/planpreview 46[^\n]+مسودّة التصحيح/u);
   assert.doesNotMatch(replies[0].text, /\/planweek 46\b/u);
+  assert.match(replies[0].text, /حالة الملف وأي مشكلة أخرى: \/sync 2026-01 id a$/u);
   const next = replies[0].text.match(/\/planconflicts 2026-01 id a بعد 55/u)?.[0];
   assert.ok(next);
   await request(next, api, 182);
@@ -3488,10 +3495,23 @@ test('/planconflicts privately pages current unresolved weeks for a linked train
   assert.deepEqual(ids(replies.at(-1).text), [48]);
   await request('/planconflicts 2026-01 id b', api, 184);
   assert.deepEqual(ids(replies.at(-1).text), [49]);
-  await request('/planconflicts 2026-03 id a', api, 185);
-  assert.match(replies.at(-1).text, /لا يوجد ملف خطة مرتبط/u);
+  await request('/planconflicts ٢٠٢٦-٠٣ #أحمد بعد ١٠٠', api, 185);
+  const noFile = replies.at(-1).text;
+  assert.match(noFile, /لا يوجد ملف خطة مرتبط/u);
+  const toMissing = noFile.match(/تكليفات تنتظر ربط الملف: (\/planmissing[^\n]+)$/mu)?.[1];
+  assert.equal(toMissing, '/planmissing 2026-03 id a');
+  await request(toMissing, api, 188);
+  assert.deepEqual(ids(replies.at(-1).text), [59], 'follow the new list from the start and exclude other trainers');
+  const toSync = noFile.match(/آخر حالة مسجّلة: (\/sync[^\n]+)$/mu)?.[1];
+  assert.equal(toSync, '/sync 2026-03 id a');
+  await request(toSync, api, 189);
+  assert.match(replies.at(-1).text, /لا توجد ملفات Google Sheets مرتبطة لشهر 2026-03 للمدرّب أحمد/u);
+  assert.doesNotMatch(replies.at(-1).text, /سارة|2026-01|2026-02/u);
   await request('/planconflicts 2026-01 id a بعد 58', api, 186);
-  assert.match(replies.at(-1).text, /لا توجد تعارضات أسابيع أخرى/u);
+  assert.match(replies.at(-1).text, /لا توجد تعارضات أسابيع أخرى[^]*\/sync 2026-01 id a$/u);
+  await request('/planconflicts 2026-03 id c', api, 190);
+  assert.match(replies.at(-1).text, /لا يوجد ملف خطة مرتبط[^]*\/sync 2026-03 id c$/u);
+  assert.doesNotMatch(replies.at(-1).text, /\/planmissing/u);
   for (const { text } of replies) {
     assert.ok(text.length <= 4096);
     assert.doesNotMatch(text, /عنوان اختبار خاص|طلب خاص|private-|draft|[a-f0-9]{16}/u);
