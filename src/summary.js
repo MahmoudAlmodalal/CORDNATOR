@@ -683,15 +683,17 @@ function brokenRequestLinkCount(db) {
   return db.prepare(`SELECT count(*) AS total ${brokenRequestLinksSource} AND tasks.id>0`).get().total;
 }
 
-function brokenRequestReviewCommand(db, id) {
+function brokenRequestReviewCommand(db, id, trainerId) {
   // Start just before this item so it stays visible even in a long queue.
   const after = id > 1 ? id - 1 : undefined;
   if (db.prepare(`SELECT 1 FROM messages m WHERE m.id=? AND m.pending_view IS NOT NULL
     AND (${brokenRequestCardLink()})`).get(id)) {
     return blockedCardCommand + (after == null ? '' : ` بعد ${after}`);
   }
-  if (db.prepare(`SELECT 1 ${brokenRequestLinksSource} AND tasks.id=?`).get(id)) {
-    return brokenRequestLinksCommand(after);
+  const scope = trainerId == null ? '' : ' AND tasks.trainer_id=?';
+  if (db.prepare(`SELECT 1 ${brokenRequestLinksSource} AND tasks.id=?${scope}`)
+    .get(id, ...(trainerId == null ? [] : [trainerId]))) {
+    return brokenRequestLinksCommand(after, trainerId);
   }
   return null;
 }

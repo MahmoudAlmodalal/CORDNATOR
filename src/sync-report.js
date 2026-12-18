@@ -9,7 +9,8 @@ const { sendCommandReply } = require('./command-reply');
 const { telegramRetryAt, telegramRetryDelayUnreadable } = require('./telegram-delivery');
 const { dueReminderCount, unreadableReminderReceiptCount, unconfirmedReminderCount } = require('./reminders');
 const { summaryDeliveryStatus, deadlineDecisionStatus, pendingCardCounts, blockedCardCommand, blockedCardHeading, unconfirmedCardCommand, groupedKpiCommand,
-  reminderReceiptCommand, unconfirmedReminderCommand, invalidDeadlineCount, invalidDeadlineCommand, damagedDraftCommand, brokenRequestLinksCommand, brokenRequestLinkCount, unassignedIntakeCommand } = require('./summary');
+  reminderReceiptCommand, unconfirmedReminderCommand, invalidDeadlineCount, invalidDeadlineCommand, damagedDraftCommand,
+  brokenRequestLinksCommand, brokenRequestLinkCount, brokenRequestReviewCommand, unassignedIntakeCommand } = require('./summary');
 const { scheduledCheckTimestamp, scheduledExecutionStart, scheduledResult } = require('./schedule-status');
 const { readDirectory } = require('./db');
 const { parseTrainerScope, trainersMatchingAlias } = require('./trainers');
@@ -339,9 +340,8 @@ function archivedRequestIssueText(db, target, issue) {
     return `${prior}؛ رابط الطلب مطابق الآن في الأرشيف،${date}${pending}`;
   }
   const detail = describeIssue(issue);
-  return current.taskStatus === 'waiting' || current.taskStatus === 'following'
-    ? `${detail}؛ قائمة المراجعة: ${brokenRequestLinksCommand(undefined, target.trainer.id)}`
-    : detail;
+  const review = brokenRequestReviewCommand(db, taskId, target.trainer.id);
+  return review ? `${detail}؛ قائمة المراجعة: ${review}` : detail;
 }
 
 function taskDateIssueText(db, target, taskId) {
