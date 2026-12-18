@@ -337,6 +337,11 @@ function reportsFailedUpload(completion, delivery) {
   return rest.length > 0 || confirmedReupload.exec(retry ?? '')?.[1] !== subject;
 }
 
+// A terminal self-correction can withdraw a delivery claim without a
+// negation: "I uploaded it, I mean I only prepared it." Do not treat every
+// correction as a withdrawal (it may identify a destination or a full resend).
+const withdrawnDelivery = new RegExp(String.raw`(?:^|[،,؛;.!]\s*|\s+)(?:قصدي|اقصد|تصحيح)\s*[:：]?\s*(?:(?:بس|فقط)\s+)?(?:جهزت(?:ه|ها)|حضرت(?:ه|ها)|(?:ال)?مسود[ةه]|(?:الرفع|التسليم|الارسال)\s+(?:بكرا|بكرة|غدا|بعدين|لاحقا))(?:\s+(?:بس|فقط))?${deliveryCourtesy}\s*[.،,؛;!]*$`, 'u');
+
 function replyOutcome(text) {
   const words = messageBodyForIntent(text).replace(/[أإآ]/gu, 'ا');
   const correctedAttachment = hasCorrectedMissingAttachment(words);
@@ -354,7 +359,7 @@ function replyOutcome(text) {
   // Check the delivery clause, not a later comment about another file.
   const delivery = words.slice(completion.index + completion[0].length).trim();
   const detail = delivery.split(/[.،,؛;!]/u, 1)[0].trim();
-  if (reportsFailedUpload(completion, delivery) || formalHalfDelivery.test(delivery) || reportsMissingPages(delivery, completion.groups?.leadingSubject)
+  if (withdrawnDelivery.test(delivery) || reportsFailedUpload(completion, delivery) || formalHalfDelivery.test(delivery) || reportsMissingPages(delivery, completion.groups?.leadingSubject)
       || reportsMissingAttachment(delivery, completion.groups?.leadingSubject)
       || /^(?:فقط\s+)?جزءا?\s+(?:من|منها?)(?:\s|$)/u.test(detail)
       || /(?:^|[^\p{L}])جزئيا(?=$|[^\p{L}])/u.test(detail)

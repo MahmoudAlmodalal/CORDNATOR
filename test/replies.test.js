@@ -2283,3 +2283,29 @@ test('an upload that stopped halfway is a follow-up until the same file is reupl
   confirmReply(db, 3, 1);
   assert.equal(status(), 'done');
 });
+
+test('a self-correction that withdraws delivery is follow-up, not completion', t => {
+  const { db, incoming } = fixture(t);
+  for (const text of [
+    'رفعت التقرير، قصدي جهزته بس',
+    'رفعت التقرير، تصحيح: الرفع بكرا',
+    'رفعت التقرير، قصدي المسودة بس',
+    'أرسلت الملف، أقصد حضرته فقط',
+    'رفعته، قصدي بس جهزته',
+  ]) {
+    assert.equal(classify(text), 'reply', text);
+    assert.equal(replyOutcome(text), 'followup', text);
+  }
+  assert.equal(replyOutcome('خلصت تجهيز التقرير، وببعتلك إياه بكرا'), 'followup');
+  for (const text of ['رفعت التقرير', 'رفعت التقرير، قصدي رفعته على المجلد الصحيح',
+    'رفعت التقرير، قصدي جهزت العرض فقط', 'رفعت التقرير، قصدي جهزته بس، وبعدها أعدت رفع التقرير']) {
+    assert.equal(replyOutcome(text), 'done', text);
+  }
+  prepareReply(db, incoming(2, 'رفعت التقرير، قصدي جهزته بس'));
+  confirmReply(db, 2, 1);
+  assert.equal(db.prepare('SELECT status FROM tasks WHERE id=1').get().status, 'following');
+  prepareReply(db, incoming(3, 'رفعت التقرير'));
+  assert.equal(db.prepare('SELECT status FROM tasks WHERE id=1').get().status, 'following');
+  confirmReply(db, 3, 1);
+  assert.equal(db.prepare('SELECT status FROM tasks WHERE id=1').get().status, 'done');
+});
