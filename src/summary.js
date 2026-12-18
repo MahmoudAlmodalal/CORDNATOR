@@ -676,6 +676,19 @@ function brokenRequestLinkCount(db) {
   return db.prepare(`SELECT count(*) AS total ${brokenRequestLinksSource} AND tasks.id>0`).get().total;
 }
 
+function brokenRequestReviewCommand(db, id) {
+  // Start just before this item so it stays visible even in a long queue.
+  const after = id > 1 ? id - 1 : undefined;
+  if (db.prepare(`SELECT 1 FROM messages m WHERE m.id=? AND m.pending_view IS NOT NULL
+    AND (${brokenRequestCardLink()})`).get(id)) {
+    return blockedCardCommand + (after == null ? '' : ` بعد ${after}`);
+  }
+  if (db.prepare(`SELECT 1 ${brokenRequestLinksSource} AND tasks.id=?`).get(id)) {
+    return brokenRequestLinksCommand(after);
+  }
+  return null;
+}
+
 function brokenRequestLinksReport(db, after, trainer) {
   const rows = db.prepare(`SELECT tasks.id, CASE
       WHEN request.id IS NULL THEN 'missing'
@@ -851,4 +864,5 @@ async function sendOpenTasks(db, now, message, request, send, clock = () => now.
 
 module.exports = { sendSummary, dailySummaryProgress, summaryDeliveryStatus, deadlineDecisionStatus,
   parsePendingRequest, sendOpenTasks, groupedKpiCommand, pendingReportBackupWarnings, pendingCardCounts, blockedCardCommand, blockedCardHeading, unconfirmedCardCommand, reminderReceiptCommand, unconfirmedReminderCommand,
-  invalidDeadlineCount, invalidDeadlineCommand, damagedDraftCommand, brokenRequestLinksCommand, brokenRequestLinkCount, unassignedIntakeCommand };
+  invalidDeadlineCount, invalidDeadlineCommand, damagedDraftCommand, brokenRequestLinksCommand, brokenRequestLinkCount,
+  brokenRequestReviewCommand, unassignedIntakeCommand };

@@ -801,6 +801,52 @@ test('/sync separates blocked request-card links from the delivery queue without
   assert.equal(write(db => db.prepare("SELECT value FROM settings WHERE key='scheduled_telegram_throttle'").get().value), pause);
 });
 
+test('blocked card lookups point only to review queues that contain the requested item', async t => {
+  const { request, filename } = fixture(t, db => db.exec(`
+    INSERT INTO trainers(id,name) VALUES ('a','أحمد'),('b','باسل');
+    INSERT INTO tasks(id,trainer_id,title,status) VALUES
+      (1,'b','عنوان خاص','waiting'),(2,'a','عنوان خاص','following'),(3,'a','عنوان خاص','done');
+    INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,task_id,pending_view)
+      VALUES (1,'fixture:1','طلب خاص','2026-01-15T10:00:00Z','a','request','recorded',1,'{}'),
+             (3,'fixture:3','طلب خاص','2026-01-15T10:00:00Z','a','request','pending',3,NULL),
+             (4,'fixture:4','طلب خاص','2026-01-15T10:00:00Z','a','request','recorded',NULL,'{}');`));
+  const snapshot = () => {
+    const db = openDb(filename);
+    try {
+      return ['tasks', 'messages'].map(table => db.prepare(`SELECT * FROM ${table} ORDER BY id`).all());
+    } finally { db.close(); }
+  };
+  const before = snapshot(), reports = [];
+  const api = { async send(text) { reports.push(text); },
+    async card() { assert.fail('a broken lookup cannot send or edit a card'); },
+    async upload() { assert.fail('a broken lookup cannot export'); } };
+  await request('/card 1', api, 50, 99);
+  await request('/task 1', api, 51, 7, 'group');
+  assert.deepEqual(reports, []);
+  for (const [index, [lookup, queue, row]] of [
+    ['/card 1', '/pending بطاقات موقوفة', /رسالة #1/u],
+    ['/task 1', '/pending بطاقات موقوفة', /رسالة #1/u],
+    ['/task 2', '/pending روابط الطلبات بعد 1', /#2 · الطلب الأصلي غير موجود/u],
+    ['/card 4', '/pending بطاقات موقوفة بعد 3', /رسالة #4/u],
+  ].entries()) {
+    await request(lookup, api, 52 + index * 2);
+    const notice = reports.at(-1);
+    assert.match(notice, /رابط الطلب المحفوظ للتكليف غير صالح/u);
+    assert.equal(notice.split('\n').at(-1), queue);
+    assert.doesNotMatch(notice, /عنوان خاص|طلب خاص/u);
+    await request(notice.split('\n').at(-1), api, 53 + index * 2);
+    assert.match(reports.at(-1), row);
+    assert.doesNotMatch(reports.at(-1), /عنوان خاص|طلب خاص/u);
+  }
+  await request('/task 3', api, 60);
+  assert.match(reports.at(-1), /راجع الأرشيف/u);
+  assert.doesNotMatch(reports.at(-1), /\/pending/u);
+  await request('/task 9', api, 61);
+  assert.match(reports.at(-1), /لم أجد تكليفًا/u);
+  assert.doesNotMatch(reports.at(-1), /\/pending/u);
+  assert.deepEqual(snapshot(), before);
+});
+
 test('blocked-card review skips healthy cards, pages only blocked IDs, and never sends them', async t => {
   const { request, filename } = fixture(t, db => db.exec(`
     WITH RECURSIVE ids(id) AS (VALUES (1) UNION ALL SELECT id+1 FROM ids WHERE id<46)

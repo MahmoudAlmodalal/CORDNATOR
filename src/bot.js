@@ -11,7 +11,7 @@ const { transaction, markDirty } = require('./db');
 const { isRateLimit, telegramDefinitelyNotDelivered, ProviderRequestError,
   TelegramCredentialUnavailableError, TelegramSendUnconfirmedError } = require('./provider-errors');
 const { sqlCalendarInstant, sqlDeadline, instantMillis } = require('./sql-timestamps');
-const { unconfirmedCardCommand } = require('./summary');
+const { unconfirmedCardCommand, brokenRequestReviewCommand } = require('./summary');
 
 const passiveCardUpdate = Symbol('passiveCardUpdate');
 const notifyStaleDeadline = Symbol('notifyStaleDeadline');
@@ -25,7 +25,7 @@ const staleDeadlineNotice = 'ردّك انبعت قبل فتح تعديل الم
 const reviewDeliveryTarget = 'ما انحفظ الربط. الردّ يشير إلى عمل غير المقترح. اضغط «اختيار تكليف آخر» وراجع الاختيار.';
 const useLatestCard = 'ما انحفظ اختيارك. افتح أحدث بطاقة وحاول من جديد.';
 const directoryHeldTap = 'ما انحفظ اختيارك بسبب دليل المدرّبين. راجع /sync واضغط من جديد بعد ما ينصلح.';
-const brokenRequestCardNotice = 'تعذّر فتح البطاقة: رابط الطلب المحفوظ للتكليف غير صالح. راجع الأرشيف.';
+const brokenRequestCardNotice = 'تعذّر فتح البطاقة: رابط الطلب المحفوظ للتكليف غير صالح.';
 const brokenRequestEditNotice = 'ما انحفظ التعديل. رابط الطلب المحفوظ غير صالح. راجع /pending روابط الطلبات.';
 const requestCardLinkIsBroken = (db, id) => db.prepare(`SELECT 1 FROM messages m
   WHERE m.id=? AND (${brokenRequestCardLink()})`).get(id) != null;
@@ -251,7 +251,8 @@ async function showCard(db, api, message, { kind, id }) {
       WHERE t.id=?`).get(id);
     if ((!row && isTask && db.prepare('SELECT 1 FROM tasks WHERE id=?').get(id)) ||
         (row && !isTask && requestCardLinkIsBroken(db, row.id))) {
-      return { notice: brokenRequestCardNotice };
+      const command = brokenRequestReviewCommand(db, id);
+      return { notice: brokenRequestCardNotice + (command ? ` للمراجعة، أرسل:\n${command}` : ' راجع الأرشيف.') };
     }
     if (!row || (grouped && !hasMultipleKpiScores(row.original_text)) || (evaluation && !kpiEntry(row.original_text))) return { notice: review ? 'لم أجد ردًّا بهذا الرقم بانتظار المراجعة.'
       : intake ? 'لم أجد رسالة بهذا الرقم بانتظار الفرز.'
