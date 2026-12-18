@@ -536,6 +536,14 @@ const compactRangeEnd = String.raw`(?=\s*(?:\.(?!\d)|[،,؛;!?؟)]|$))`;
 const colloquialFromClockRange = String.raw`(?:${markedRangeClock}${markedTillClock}${clockPhraseEnd}|${bareRangeHour}${markedTillClock}${compactRangeEnd}|${markedRangeClock}${colloquialTill}${bareRangeHour}${compactRangeEnd})`;
 // Two fully written clocks can use a dash without marking dates or page ranges.
 const deliveryClockRange = dayPhrase(String.raw`(?:بين\s+(?:${clockRange(betweenClockSeparator)}|${fractionalClockRange(betweenClockSeparator)})|من\s+(?:${clockRange(fromClockSeparator)}|${fractionalClockRange(fromClockSeparator)}|${colloquialFromClockRange})|${rangeExactClock}\s*[-–—]\s*${rangeExactClock})`);
+const rangeReplyEnd = String.raw`[^\S\r\n\u2028\u2029]*[.!؟?]*$`;
+const dateRangeReply = new RegExp(String.raw`^(?:${calendarDaySpan.source}|${numberedCalendarDaySpan.source}(?:${inlineSpace}(?:القادم[ةه]?|المقبل[ةه]?|\d{4}))?)${dayEndpointClock}${rangeReplyEnd}`, 'u');
+const clockRangeReply = new RegExp(String.raw`^${deliveryClockRange.source}${rangeReplyEnd}`, 'u');
+function deadlineReplyRange(text) {
+  const normalized = normalize(text.trim()).replace(localReplyZone, '');
+  // Explain standalone deadline replies only, not prose that mentions a range.
+  return dateRangeReply.test(normalized) ? 'date' : clockRangeReply.test(normalized) ? 'clock' : null;
+}
 // An adjacent d/m can be a fraction. Without parentheses, require a deadline clock or the end of the text.
 const shortNumericDate = String.raw`(?:0?[1-9]|[12]\d|3[01])/(?:0?[1-9]|1[0-2])`;
 const shortDateTail = String.raw`(?=${inlineSpace}(?:(?:عند${inlineSpace})?الساع[ةه](?![\p{L}\p{M}\p{N}_])|${exactClock}(?![\p{L}\p{M}\p{N}_:]))|[\s،,.;؛!?؟]*$)`;
@@ -832,5 +840,5 @@ function changeDueDay(draft) {
   return { dueAt: null, draft: { ...fields, page: day, day: null } };
 }
 
-module.exports = { parseDue, duePrompt, clarifyDue, startDue, enterDueDate, enterDueTime, deadlineReplyHasForeignZone, changeDueDay, formatDeadline, formatSavedDeadline, readDueDraft, shiftDay,
+module.exports = { parseDue, duePrompt, clarifyDue, startDue, enterDueDate, enterDueTime, deadlineReplyHasForeignZone, deadlineReplyRange, changeDueDay, formatDeadline, formatSavedDeadline, readDueDraft, shiftDay,
   validCalendarMonth, validCalendarDay, calendarMidnight };

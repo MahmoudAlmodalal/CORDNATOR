@@ -3165,7 +3165,9 @@ test('forwarded documents without captions stay in intake and never infer delive
 
 test('a range typed during a deadline edit does not replace the saved hour', async t => {
   const now = new Date('2026-12-16T10:00:00Z');
-  const { db, cards, forward, press, update, chat } = fixture(t, now);
+  const { db, cards, forward, press, update, chat, api } = fixture(t, now);
+  const notices = [];
+  api.send = async (text, replyTo) => notices.push({ text, replyTo });
   const date = now.getTime() / 1000;
   const old = '2026-12-17T13:00:00.000Z';
   await forward(1, 'أرسل التقرير الخميس الساعة ١٥:٠٠', 42, date);
@@ -3178,7 +3180,11 @@ test('a range typed during a deadline edit does not replace the saved hour', asy
   const reply = (message_id, text) => update({ message: { chat, from: { id: 11 }, message_id, date: date + message_id,
     reply_to_message: { message_id: 1000 }, text } });
   await reply(2, 'من الساعة ٤ مساءً إلى الساعة ٥ مساءً');
+  await reply(2, 'من الساعة ٤ مساءً إلى الساعة ٥ مساءً');
   assert.deepEqual(state(), edited);
+  assert.equal(notices.length, 1);
+  assert.equal(notices[0].replyTo, 2);
+  assert.match(notices[0].text, /نطاق ساعات.*ساعة واحدة بتوقيت القدس/u);
   const sent = [];
   const tick = iso => sendReminders(db, new Date(iso), async (text, replyTo) => sent.push({ text, replyTo }));
   await tick(old);
@@ -3191,6 +3197,39 @@ test('a range typed during a deadline edit does not replace the saved hour', asy
   await tick('2026-12-17T15:00:00Z');
   assert.deepEqual(sent.map(reminder => reminder.replyTo), [1000, 1000]);
   assert.match(sent[1].text, /16:30 بتوقيت القدس/u);
+});
+
+test('a date range reply prompts once without changing the saved deadline or draft', async t => {
+  const now = new Date('2026-12-31T14:00:00Z');
+  const { db, cards, forward, press, update, chat, api } = fixture(t, now);
+  const notices = [];
+  api.send = async (text, replyTo) => notices.push({ text, replyTo });
+  const date = now.getTime() / 1000;
+  const range = 'من ٢ يناير ٢٠٢٧ إلى ٣ يناير ٢٠٢٧ الساعة ١٨:٣٠';
+  const reply = (id, text, extra = {}) => update({ message: { chat, from: { id: 11 }, message_id: id, date: date + id,
+    text, reply_to_message: { message_id: 1000 }, ...extra } });
+  await forward(1, 'أرسل التقرير بكرا الساعة ١٥:٠٠', 42, date);
+  await reply(2, range);
+  await press(1000, 'تعديل الموعد');
+  const saved = () => ({ ...db.prepare('SELECT due_at,due_draft,last_reminder_for FROM tasks WHERE id=1').get() });
+  const before = saved();
+  await reply(2, range);
+  await reply(3, range, { from: { id: 12 } });
+  await reply(4, 'ناقشنا من الجمعة للسبت في الاجتماع');
+  await reply(5, range, { forward_origin: { type: 'user', sender_user: { id: 11 }, date } });
+  assert.deepEqual(notices, []);
+  await reply(6, range);
+  await reply(6, range);
+  assert.deepEqual(saved(), before);
+  assert.equal(notices.length, 1);
+  assert.equal(notices[0].replyTo, 6);
+  assert.match(notices[0].text, /نطاق تواريخ.*تاريخًا واحدًا وساعة محدّدة بتوقيت القدس/u);
+  assert.doesNotMatch(notices[0].text, /يناير|١٨:٣٠/u);
+  await reply(7, '٣ يناير ٢٠٢٧ ١٩:١٥');
+  assert.equal(saved().due_at, '2027-01-03T17:15:00.000Z');
+  assert.match(cards.get(1000).text, /^الموعد: 2027-01-03 19:15$/mu);
+  await reply(6, range);
+  assert.equal(notices.length, 1);
 });
 
 test('direct task lookup declines unrecorded request links without changing the deadline', async t => {
