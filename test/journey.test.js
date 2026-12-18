@@ -3448,3 +3448,28 @@ test('a compact pair of hours leaves the card unscheduled until the coordinator 
   assert.deepEqual(reminders.map(row => row.replyTo), [1000]);
   assert.match(reminders[0].text, /2027-01-01 17:30 بتوقيت القدس/u);
 });
+
+test('a fully written date range waits for one exact coordinator deadline before reminders', async t => {
+  const now = new Date('2026-12-31T14:00:00Z');
+  const { db, cards, forward, update, chat } = fixture(t, now);
+  await forward(1, 'أرسل تقرير الحضور من ٢ يناير ٢٠٢٧ الساعة ١٧:٠٠ إلى ٣ يناير ٢٠٢٧ الساعة ١٨:٣٠', 42, now.getTime() / 1000);
+  const read = () => db.prepare('SELECT due_at,due_draft FROM tasks WHERE id=1').get();
+  assert.equal(read().due_at, null);
+  const draft = JSON.parse(read().due_draft);
+  assert.equal(draft.calendarChoices, undefined);
+  assert.equal(draft.hour, null);
+  const sent = [];
+  const tick = iso => sendReminders(db, new Date(iso), async (text, replyTo) => sent.push({ text, replyTo }));
+  await tick('2027-01-02T15:00:00Z');
+  await tick('2027-01-03T16:30:00Z');
+  assert.deepEqual(sent, []);
+  await update({ message: { chat, from: { id: 11 }, message_id: 2, text: '٣ يناير ٢٠٢٧ ١٩:١٥',
+    reply_to_message: { message_id: 1000 } } });
+  assert.equal(read().due_at, '2027-01-03T17:15:00.000Z');
+  assert.match(cards.get(1000).text, /2027-01-03 19:15/u);
+  await tick('2027-01-03T17:14:59Z');
+  assert.deepEqual(sent, []);
+  await tick('2027-01-03T17:15:00Z');
+  await tick('2027-01-03T17:16:00Z');
+  assert.deepEqual(sent.map(item => item.replyTo), [1000]);
+});

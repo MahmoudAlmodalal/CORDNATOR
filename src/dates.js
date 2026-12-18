@@ -508,13 +508,19 @@ const fromClockSeparator = String.raw`\s+الى\s+`;
 // Trust one unmarked endpoint only next to a written clock and an
 // explicit range connector. A unit or decimal is not a closing hour.
 const markedRangeClock = String.raw`(?:${labeledRangeClock}|${rangeExactClock})`;
-const numberedDaySpanSeparator = String.raw`(?:${inlineSpace}و[^\S\r\n\u2028\u2029]*|${inlineSpace}(?:الى|حتى|لحد|لغاي[ةه])${inlineSpace}|[^\S\r\n\u2028\u2029]*[-–—][^\S\r\n\u2028\u2029]*)`;
+const dateRangeConnector = String.raw`(?:${inlineSpace}(?:الى|حتى|لحد|لغاي[ةه])${inlineSpace}|[^\S\r\n\u2028\u2029]*[-–—][^\S\r\n\u2028\u2029]*)`;
+const numberedDaySpanSeparator = String.raw`(?:${inlineSpace}و[^\S\r\n\u2028\u2029]*|${dateRangeConnector})`;
 const dayEndpointClock = String.raw`(?:${inlineSpace}${markedRangeClock})?`;
 const daySpanQualifier = String.raw`(?:من${inlineSpace}${calendarUnit}|(?:من${inlineSpace})?(?:${namedCalendarMonths(inlineSpace)}))`;
 // A calendar-qualified range or conjunction isn't a list of selectable
 // deadlines. Only a written clock may sit between an endpoint and its qualifier.
 const numberedCalendarDaySpan = dayPhrase(
   String.raw`(?:اليوم${inlineSpace}\d+|(?:من|بين)${inlineSpace}${nextListDay})${dayEndpointClock}${numberedDaySpanSeparator}${nextListDay}${dayEndpointClock}${inlineSpace}${daySpanQualifier}`);
+const fullDateEndpoint = String.raw`(?:يوم${inlineSpace})?${standaloneDate}`;
+// Two complete dates can use a dash or "until" without a leading "from".
+// "And" needs an explicit range opener; it can otherwise join separate clauses.
+const fullCalendarDaySpan = dayPhrase(
+  String.raw`(?:(?:من|بين)${inlineSpace}${fullDateEndpoint}${dayEndpointClock}${numberedDaySpanSeparator}|${fullDateEndpoint}${dayEndpointClock}${dateRangeConnector})${fullDateEndpoint}`);
 const bareRangeHour = String.raw`(?:[01]?\d|2[0-3])${clockPeriodSuffix}`;
 const colloquialTill = String.raw`\s+(?:لحد|لغاي[ةه]|حتى)\s+`;
 const markedTillClock = String.raw`(?:${colloquialTill}${markedRangeClock}|\s+للساع[ةه]\s*${markedHourValue})`;
@@ -673,7 +679,7 @@ function parseDue(text, anchorIso) {
     return finish({ page: anchor, day: null, hour: null, minute: 0, period: null, zoneReview: true });
   }
   // Neither endpoint nor a clock that may belong to one is a single deadline.
-  if (numberedCalendarDaySpan.test(deadlineText)) return startDue(anchorIso);
+  if (numberedCalendarDaySpan.test(deadlineText) || fullCalendarDaySpan.test(deadlineText)) return startDue(anchorIso);
   if (hasWeekdayDateConflict(deadlineText, anchor)) {
     return finish({ page: anchor, day: null, hour: null, minute: 0, period: null, weekdayReview: true });
   }

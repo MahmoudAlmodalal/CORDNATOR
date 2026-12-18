@@ -1789,3 +1789,23 @@ test('named month and year day spans never inherit an endpoint clock', () => {
   assert.equal(selected.dueAt, null);
   assert.equal(enterDueTime(selected.draft, '١٩:١٥').dueAt, '2027-01-03T17:15:00.000Z');
 });
+
+test('fully written calendar ranges never present endpoints as alternative deadlines', () => {
+  const anchor = '2026-12-31T14:00:00Z';
+  for (const range of [
+    'من ٢ يناير ٢٠٢٧ إلى ٣ فبراير ٢٠٢٧',
+    'من يوم ٢ يناير ٢٠٢٧ حتى يوم ٣ يناير ٢٠٢٧',
+    'من ٢٠٢٧-٠١-٠٢ إلى ٢٠٢٧-٠١-٠٣',
+    'بين ٢/١/٢٠٢٧ و٣/١/٢٠٢٧',
+    '٢٠٢٧-٠١-٠٢–٢٠٢٧-٠١-٠٣',
+    '٢ يناير ٢٠٢٧ لحد ٣ يناير ٢٠٢٧',
+    'من ٢ يناير ٢٠٢٧ الساعة ١٧:٠٠ إلى ٣ يناير ٢٠٢٧',
+  ]) {
+    const text = `أرسل التقرير ${range} الساعة ١٨:٣٠`;
+    assert.deepEqual(parseDue(text, anchor), startDue(anchor), text);
+  }
+  assert.equal(parseDue('الاجتماع من ٢ يناير ٢٠٢٧ حتى ٣ يناير ٢٠٢٧ الساعة ١٨:٣٠؛ التسليم بكرا الساعة ١٧:٠٠', anchor).dueAt,
+    '2027-01-01T15:00:00.000Z');
+  const choice = parseDue('أرسل التقرير ٢ يناير ٢٠٢٧ أو ٣ فبراير ٢٠٢٧ الساعة ١٨:٣٠', anchor);
+  assert.deepEqual(choice.draft?.calendarChoices, ['2027-01-02', '2027-02-03']);
+});
