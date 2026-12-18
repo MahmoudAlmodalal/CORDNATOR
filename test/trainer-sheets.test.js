@@ -1708,14 +1708,14 @@ for (const outside of [false, true]) test(
   const draft = JSON.stringify({ type: 'note', trainer_id: 'a', task_id: null, fixture: 'private draft' });
   inspect(db => db.prepare('UPDATE messages SET draft=? WHERE id=1').run(draft));
   await command(138, '/planpreview 1', { trainers: [changed] });
-  assert.match(inbox.at(-1), /معاينة من البيانات المحفوظة[^\n]+مسودّة تصحيح[^\n]+\/pending تصحيح/u);
+  assert.match(inbox.at(-1), /معاينة من البيانات المحفوظة[^\n]+مسودّات تصحيح هذا المدرّب[^\n]+\/pending تصحيح id a/u);
   assert.doesNotMatch(inbox.at(-1), /\/planweek|private draft/u);
   assert.deepEqual(JSON.parse(decision()), row);
   assert.equal(inspect(db => db.prepare('SELECT draft FROM messages WHERE id=1').get().draft), draft);
   assert.deepEqual(saved(), before);
   await command(139, '/planpreview 1');
   assert.match(inbox.at(-1), /2026-01 · الأسبوع 3/u);
-  assert.match(inbox.at(-1), /معاينة من البيانات المحفوظة[^\n]+مسودّة تصحيح/u);
+  assert.match(inbox.at(-1), /معاينة من البيانات المحفوظة[^\n]+مسودّات تصحيح هذا المدرّب[^\n]+\/pending تصحيح id a/u);
   inspect(db => db.prepare('UPDATE messages SET draft=NULL WHERE id=1').run());
   await command(140, '/planpreview 1', { trainers: [changed] });
   assert.match(inbox.at(-1), /\/planweek 1/u);
@@ -1762,7 +1762,7 @@ for (const outside of [false, true]) test(
     const pendingDraft = JSON.stringify({ type: 'note', trainer_id: 'a', task_id: null, fixture: 'private draft' });
     setDraft.run(pendingDraft);
     for (const value of [await report(changed), await reportScoped(changed)]) {
-      assert.match(value, /لا يطابق الربط الحالي[^\n]+\/planpreview 1[^\n]+راجع مسودّة التصحيح في \/pending تصحيح/u);
+      assert.match(value, /لا يطابق الربط الحالي[^\n]+\/planpreview 1[^\n]+راجع مسودّة التصحيح في \/pending تصحيح id a قبل اختيار الأسبوع/u);
       assert.doesNotMatch(value, /\/planweek|private draft/u);
     }
     assert.equal(db.prepare('SELECT draft FROM messages WHERE id=1').get().draft, pendingDraft);
@@ -6205,6 +6205,19 @@ test('confirming each plan week shows remaining conflicts without touching the w
   const draft = JSON.stringify({ type: 'note', trainer_id: 'a', task_id: null, fixture: 'private correction' });
   const setDraft = db.prepare('UPDATE messages SET draft=? WHERE id=62');
   setDraft.run(draft);
+  const other = { id: 'b', name: 'مدرّب آخر' };
+  loadTrainers(db, [trainer, other]);
+  db.prepare(`INSERT INTO messages(id,message_key,trainer_id,type,review,original_text,received_at,draft)
+    VALUES (63,'other-fixture','b','note','recorded','نص تجريبي خاص لمدرّب آخر','2026-01-01T12:00:00Z',?)`)
+    .run(JSON.stringify({ type: 'note', trainer_id: 'b', task_id: null, fixture: 'other private correction' }));
+  await cmd(790, '/planpreview 62', [trainer, other]);
+  const blockedPreview = replies.at(-1);
+  const previewCorrection = blockedPreview.match(/: (\/pending تصحيح id a)$/mu)?.[1];
+  assert.ok(previewCorrection);
+  assert.doesNotMatch(blockedPreview, /\/planweek|private correction|عنوان خاص|مدرّب آخر/u);
+  await cmd(789, previewCorrection, [trainer, other]);
+  assert.match(replies.at(-1), /\/correction 62/u);
+  assert.doesNotMatch(replies.at(-1), /\/correction (?:61|63)\b|مدرّب آخر|other private correction/u);
   await cmd(791, '/planconflicts 2026-01 id a');
   const draftReport = replies.at(-1);
   assert.match(draftReport, /\/planpreview 61[^\n]+\/planweek 61/u);
@@ -6219,6 +6232,10 @@ test('confirming each plan week shows remaining conflicts without touching the w
   assert.deepEqual(tasks(), original);
   assert.deepEqual([reads,writes], [[],[]]);
   setDraft.run(null);
+  await cmd(794, '/planpreview 62');
+  assert.match(replies.at(-1), /لاختيار أسبوع[^\n]+\/planweek 62/u);
+  assert.deepEqual([...replies.at(-1).matchAll(/\/sync[^.\n]*/gu)].map(x => x[0]), ['/sync 2026-01 id a']);
+  assert.doesNotMatch(replies.at(-1), /\/pending تصحيح/u);
   await cmd(793, '/planconflicts 2026-01 id a');
   assert.match(replies.at(-1), /\/planweek 62/u);
   assert.doesNotMatch(replies.at(-1), /\/pending تصحيح/u);

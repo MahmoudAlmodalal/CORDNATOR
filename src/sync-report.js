@@ -381,7 +381,7 @@ function currentPlanConflictText(current, target, issue) {
   const why = current.problem === 'unreadable' ? 'اختيار الأسبوع المحفوظ غير قابل للقراءة'
     : current.problem === 'stale' ? 'اختيار الأسبوع المحفوظ لا يطابق الربط الحالي'
       : current.problem === 'unsupported' ? 'الأسبوع خارج نطاق القالب' : 'أسابيع الطلب متعارضة';
-  const action = current.hasDraft ? '؛ راجع مسودّة التصحيح في /pending تصحيح قبل اختيار الأسبوع'
+  const action = current.hasDraft ? `؛ راجع مسودّة التصحيح في /pending تصحيح id ${target.trainer.id} قبل اختيار الأسبوع`
     : `؛ للاختيار استخدم /planweek ${issue.taskId} مع رقم الأسبوع`;
   return `${history}؛ ${why} للتكليف #${issue.taskId}؛ معاينة الخطة: /planpreview ${issue.taskId}${action}؛ للتعارضات الأخرى: ${planConflictsCommand(target.month, target.trainer.id)}`;
 }
