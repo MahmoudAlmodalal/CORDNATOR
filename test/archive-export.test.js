@@ -201,3 +201,36 @@ test('a captionless forwarded document keeps its archive row and intake number a
   assert.deepEqual({ ...db.prepare('SELECT type,review,task_id,original_text FROM messages WHERE id=41').get() },
     { type: 'unknown', review: 'pending', task_id: null, original_text: '' });
 });
+
+test('captionless forwarded photos and videos are kept in intake without media details', async t => {
+  const db = openDb();
+  t.after(() => db.close());
+  const chat = { id: 7, type: 'private' };
+  const base = { chat, from: { id: 7 }, date: 1767258000,
+    forward_origin: { type: 'user', sender_user: { id: 42 }, date: 1767254400 } };
+  const photo = [{ file_id: 'synthetic-photo-small' }, { file_id: 'synthetic-photo-large' }];
+  const video = { file_id: 'synthetic-video-id', file_name: 'تم التسليم.mp4' };
+  const cards = [];
+  const api = { async card(id, card) { cards.push(card.text); return id ?? cards.length + 700; } };
+  const visit = message => handleUpdate(db, { message }, { chatId: 7, coordinatorId: 7 }, api);
+  await visit({ ...base, message_id: 1, photo });
+  await visit({ ...base, message_id: 2, video, caption: '' });
+  await visit({ ...base, message_id: 3, photo: [{ file_id: ' ' }, null] });
+  await visit({ ...base, message_id: 4, video: {} });
+  await visit({ ...base, message_id: 5, photo, forward_origin: undefined });
+  await visit({ ...base, message_id: 6, photo, caption: '  وصف الصورة كما ورد  ' });
+  const rows = db.prepare('SELECT id,original_text,type,review,task_id FROM messages ORDER BY id').all();
+  assert.deepEqual(rows.map(row => ({ ...row })), [
+    { id: 1, original_text: '', type: 'unknown', review: 'pending', task_id: null },
+    { id: 2, original_text: '', type: 'unknown', review: 'pending', task_id: null },
+    { id: 6, original_text: '  وصف الصورة كما ورد  ', type: 'unknown', review: 'pending', task_id: null },
+  ]);
+  assert.equal(cards.length, 3);
+  assert.ok(cards.slice(0, 2).every(text => /لا يوجد نصّ أو تعليق محفوظ/u.test(text)));
+  const book = new ExcelJS.Workbook();
+  await book.xlsx.load(await archiveWorkbook(db));
+  const sheet = book.getWorksheet('أرشيف الرسائل');
+  assert.deepEqual([2, 3, 4].map(row => sheet.getCell(row, 9).value), [1, 2, 6]);
+  assert.doesNotMatch(JSON.stringify(sheet.getSheetValues()), /synthetic-|تم التسليم\.mp4/u);
+  assert.equal(db.prepare('SELECT count(*) AS total FROM tasks').get().total, 0);
+});
