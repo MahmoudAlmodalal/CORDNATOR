@@ -1661,6 +1661,26 @@ test('competing explicit plan weeks hold only the affected workbook without chan
   assert.doesNotMatch(reports[0], /طلب تجريبي خاص|العنوان الخاص|fake-january-week/u);
   assert.deepEqual(reads, [janId, janId, febId], 'status does not contact Sheets');
 
+  const archive = db.prepare('UPDATE messages SET type=?,review=? WHERE id=1');
+  const previousIssue = sheetSyncStatus(db, janId, now.getTime()).issue;
+  const globalReport = async message_id => {
+    await sendSyncReport(db, [trainer], { message_id, chat: { id: 7 } }, {},
+      async text => { reports.push(text); }, () => now.getTime());
+    return reports.at(-1);
+  };
+  archive.run('request', 'pending');
+  const unrecorded = await globalReport(51);
+  assert.match(unrecorded, /أسابيع الطلب متعارضة للتكليف #1[^\n]+\/planpreview 1[^\n]+\/planweek 1/u);
+  assert.doesNotMatch(unrecorded, /\/task 1\b|طلب تجريبي خاص|العنوان الخاص|fake-january-week/u);
+  archive.run('note', 'recorded');
+  const unlinked = await globalReport(52);
+  assert.match(unlinked, /لا يوجد الآن رابط طلب مطابق للتكليف[^\n]+لم يتأكّد تحديث الملف/u);
+  assert.doesNotMatch(unlinked, /\/(?:task|planpreview|planweek) 1\b|طلب تجريبي خاص|fake-january-week/u);
+  assert.deepEqual(sheetSyncStatus(db, janId, now.getTime()).issue, previousIssue);
+  assert.deepEqual(reads, [janId, janId, febId]);
+  assert.deepEqual(writes, [janId, janId, febId]);
+  archive.run('request', 'recorded');
+
   for (const text of [
     'طلب تجريبي خاص للأسبوع ٥.', 'طلب تجريبي خاص (للأسبوع الخامس).',
     'طلب تجريبي خاص للأسبوع: ٥.',

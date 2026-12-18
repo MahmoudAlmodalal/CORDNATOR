@@ -649,7 +649,8 @@ function buildReport(db, trainers, { month, alias, localId }, asOf, { runtime = 
     const planPreview = state.issue?.code === 'plan_week_conflict'
       ? planPlacementPreview(db, [target], state.issue.taskId) : null;
     const showCurrentPlan = state.issue?.code === 'plan_week_conflict' &&
-      ((month && trainer) || (planPreview && 'mapped' in planPreview && planPreview.hasDraft));
+      ((month && trainer) || planPreview?.hasTaskCard !== true ||
+        (planPreview && 'mapped' in planPreview && planPreview.hasDraft));
     const issue = !state.issue ? '' : showCurrentPlan
       ? `${currentPlanConflictText(planPreview, target, state.issue)}. `
       : state.issue.code === 'record_link' ? `${archivedRequestIssueText(db, target, state.issue)}. `
