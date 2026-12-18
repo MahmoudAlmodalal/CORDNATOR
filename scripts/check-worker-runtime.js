@@ -1467,9 +1467,13 @@ async function check(bundle, tooling) {
       { name: 'tomorrow-morning', anchor: '2020-01-14T09:00:00Z', when: 'بكرا الصبح', day: '2020-01-15', forwardDelay: 0 },
       // The original message was already on Dec 30 in Jerusalem, even though UTC was still Dec 29.
       { name: 'morning-across-new-year', anchor: '2020-12-29T22:30:00Z', when: 'بعد يومين الصبح', day: '2021-01-01', forwardDelay: 172800 },
+      { name: 'spoken-third-hour', anchor: '2020-01-14T09:00:00Z', when: 'بكرا المسا', day: '2020-01-15',
+        forwardDelay: 0, chosen: 'الساعة ٥ إلا تلت مساءً', localTime: '16:40', utcTime: '14:40' },
     ]) {
       stateDir = mkdtempSync(join(dataDir, `approximate-hour-${fixture.name}-probe-`));
       runtime = boot();
+      const { chosen = '٠٩:٣٠', localTime = '09:30', utcTime = '07:30' } = fixture;
+      const chosenInstant = `${fixture.day}T${utcTime}:00.000Z`;
       const morningAnchor = Date.parse(fixture.anchor) / 1000;
       const morning = { ...forward, message_id: 1751, text: `أرسل التقرير ${fixture.when}`,
         date: morningAnchor + fixture.forwardDelay, forward_origin: { ...forward.forward_origin, date: morningAnchor } };
@@ -1495,25 +1499,25 @@ async function check(bundle, tooling) {
       assert.equal(beforeMorning.last_reminder_for, null);
 
       runtime = boot();
-      const morningReply = { message_id: 1752, date: Math.floor(Date.now() / 1000), text: '٠٩:٣٠',
+      const morningReply = { message_id: 1752, date: Math.floor(Date.now() / 1000), text: chosen,
         reply_to_message: { message_id: morningCard } };
       await webhook(morningReply);
       assert.equal(edits.at(-1).message_id, morningCard);
-      assert.ok(edits.at(-1).text.split('\n').includes(`الموعد: ${fixture.day} 09:30`));
+      assert.ok(edits.at(-1).text.split('\n').includes(`الموعد: ${fixture.day} ${localTime}`));
       assert.deepEqual([reminderAttempts.length, downloads.length], morningEffects);
       await restart();
       await tick(200);
       assert.equal(reminderAttempts.length, morningEffects[0] + 1);
       assert.equal(reminderAttempts.at(-1).reply_parameters?.message_id, morningCard);
-      assert.ok(reminderAttempts.at(-1).text.includes(`الموعد: ${fixture.day} 09:30 بتوقيت القدس`));
+      assert.ok(reminderAttempts.at(-1).text.includes(`الموعد: ${fixture.day} ${localTime} بتوقيت القدس`));
       await restart();
       await webhook(morningReply);
       await tick(200);
       assert.deepEqual([reminderAttempts.length, downloads.length], [morningEffects[0] + 1, morningEffects[1]]);
       await runtime.dispose();
       runtime = undefined;
-      assert.deepEqual(readMorning(), { due_at: `${fixture.day}T07:30:00.000Z`, due_draft: null,
-        last_reminder_for: `${fixture.day}T07:30:00.000Z` });
+      assert.deepEqual(readMorning(), { due_at: chosenInstant, due_draft: null,
+        last_reminder_for: chosenInstant });
       console.log(`Local workerd withheld reminders for ${fixture.name} and delivered one on the original card after confirming the hour and restarting.`);
     }
 
