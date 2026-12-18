@@ -1537,7 +1537,9 @@ test('/pending مراجعة filters and paginates by trainer, including inactive
   assert.deepEqual(ids(1), Array.from({ length: 20 }, (_, i) => i + 4));
   assert.match(inbox[1], /\/pending مراجعة بعد 23 id b/u);
   await request('/pending مراجعة بعد ٢٣ #أحمد', api, 103);
-  assert.match(inbox[2], /\/pending مراجعة بعد 23 id b/u);
+  const chooseFormer = inbox[2].match(/أحمد علي \(غير نشط\): (\/pending مراجعة id b)/u)?.[1];
+  assert.ok(chooseFormer);
+  assert.doesNotMatch(inbox[2], /بعد 23/u);
   await request('/pending مراجعة بعد 23 id b', api, 104);
   assert.deepEqual(ids(3), [24, 25]);
   assert.match(inbox[3], /^الردود بانتظار تأكيد الربط: 22 · أحمد علي · سابق$/mu);
@@ -1548,6 +1550,8 @@ test('/pending مراجعة filters and paginates by trainer, including inactive
   await request('/pending مراجعة', api, 107);
   assert.match(inbox[6], /^• رسالة #1 · أحمد حسن · 2026-/mu);
   assert.match(inbox[6], /^• رسالة #3 · مدرّب غير محدد · 2026-/mu);
+  await request(chooseFormer, api, 108);
+  assert.deepEqual(ids(7), ids(1));
   assert.ok(inbox.every(text => !text.includes('synthetic') && text.length <= 4096));
 });
 
@@ -3881,6 +3885,61 @@ test('/sync summarizes open broken request links even without queued cards or de
   assert.match(sent.at(-1), /#701 · الطلب غير مسجّل/u);
   assert.match(sent.at(-1), /#702 · الطلب الأصلي غير موجود/u);
   assert.deepEqual(current(), before);
+});
+
+test('ambiguous trainer choices restart intake and delivery review without losing the active filter', async t => {
+  const { request, filename } = fixture(t, db => db.exec(`
+    INSERT INTO trainers(id,name,alias) VALUES ('a','أحمد سالم','أحمد'),('b','أحمد مروان','أحمد');
+    INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,outcome) VALUES
+      (301,'fixture:301','نص خاص','2026-01-15T08:00:00Z','a','unknown','pending',NULL),
+      (302,'fixture:302','نص خاص','2026-01-15T09:00:00Z','b','unknown','pending',NULL),
+      (303,'fixture:303','نص خاص','2026-01-15T10:00:00Z','a','note','recorded',NULL),
+      (304,'fixture:304','نص خاص','2026-01-15T11:00:00Z','a','unknown','pending',NULL),
+      (305,'fixture:305','نص خاص','2026-01-15T12:00:00Z','b','unknown','pending',NULL),
+      (306,'fixture:306','نص خاص','2026-01-15T09:00:00Z',NULL,'unknown','pending',NULL),
+      (307,'fixture:307','نص خاص','2026-01-15T12:00:00Z',NULL,'unknown','pending',NULL),
+      (311,'fixture:311','نص خاص','2026-01-15T08:00:00Z','a','reply','pending','done'),
+      (312,'fixture:312','نص خاص','2026-01-15T09:00:00Z','b','reply','pending','done'),
+      (313,'fixture:313','نص خاص','2026-01-15T09:15:00Z','a','reply','pending','followup'),
+      (314,'fixture:314','نص خاص','2026-01-15T11:00:00Z','a','reply','pending','done'),
+      (315,'fixture:315','نص خاص','2026-01-15T12:00:00Z','b','reply','pending','done'),
+      (316,'fixture:316','نص خاص','2026-01-15T12:15:00Z','b','reply','pending','followup');
+    INSERT INTO settings(key,value) VALUES ('export_pending','1');`));
+  const snapshot = () => {
+    const db = openDb(filename);
+    try {
+      return [db.prepare('SELECT * FROM messages ORDER BY id').all(),
+        db.prepare("SELECT * FROM settings WHERE key NOT GLOB 'pending_report:*' ORDER BY key").all()];
+    } finally { db.close(); }
+  };
+  const before = snapshot(), reports = [];
+  const api = { async send(text) { reports.push(text); },
+    async card() { assert.fail('review must not open or edit cards'); },
+    async upload() { assert.fail('review must not export'); } };
+  let id = 330;
+  const ask = command => request(command, api, id++);
+  const rows = () => [...reports.at(-1).matchAll(/^• رسالة #(\d+)/gmu)].map(match => Number(match[1]));
+  for (const [command, expected] of [
+    ['/pending فرز', [[301, 304], [302, 305]]],
+    ['/pending مراجعة تسليم', [[311, 314], [312, 315]]],
+  ]) {
+    await ask(command + ' بعد ٣٠٣ #أحمد');
+    const menu = reports.at(-1);
+    assert.match(menu, /أكثر من مدرب[^\n]+من البداية/u);
+    assert.doesNotMatch(menu, /بعد 303/u);
+    const choices = menu.split('\n').slice(1).map(line => line.slice(line.indexOf('/pending'))).sort();
+    assert.deepEqual(choices, [command + ' id a', command + ' id b']);
+    for (const [index, choice] of choices.entries()) {
+      await ask(choice);
+      assert.deepEqual(rows(), expected[index]);
+    }
+    await ask(command + ' بعد ٣٠٣ id a');
+    assert.deepEqual(rows(), [expected[0][1]]);
+  }
+  await ask('/pending فرز بلا مدرب بعد ٣٠٣');
+  assert.deepEqual(rows(), [307]);
+  for (const report of reports) assert.doesNotMatch(report, /نص خاص|fixture:/u);
+  assert.deepEqual(snapshot(), before);
 });
 
 test('choosing among matching trainers restarts correction review without losing a valid continuation', async t => {

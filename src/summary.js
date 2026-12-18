@@ -752,17 +752,18 @@ function pendingPages(db, now, { filter, alias, localId, after, day, month, revi
       : db.prepare('SELECT id,name,active FROM trainers WHERE id=?').all(localId);
     if (!matches.length) return ['لم أجد مدربًا مطابقًا. جرّب وسم المدرب أو معرّفه المحلي.'];
     if (matches.length > 1) {
-      // The saved position may belong to another trainer in either review list.
-      const restartScopedQueue = (filter === 'broken_request_links' || correction) && after !== undefined;
+      // Choosing a trainer starts a different queue view; the old cursor
+      // can skip entries that were never shown in this trainer's list.
+      const restart = queueCommand && after !== undefined;
       const choices = matches.slice(0, 12).map(option => {
         const retired = option.active === 0 ? ' (غير نشط)' : '';
         const period = day ?? month;
         const prefix = period ? `${period} ` : view?.prefix;
-        const command = queueCommand ? queueCommand(restartScopedQueue ? undefined : after, option.id) : `/pending ${prefix}id ${option.id}`;
+        const command = queueCommand ? queueCommand(undefined, option.id) : `/pending ${prefix}id ${option.id}`;
         return `${preview(option.name, 100)}${retired}: ${command}`;
       });
       if (matches.length > choices.length) choices.push('استخدم الاسم الكامل لتضييق البحث.');
-      const heading = restartScopedQueue ? 'وجدت أكثر من مدرب. اختر بالمعرّف المحلي لعرض قائمته من البداية:'
+      const heading = restart ? 'وجدت أكثر من مدرب. اختر بالمعرّف المحلي لعرض قائمته من البداية:'
         : 'وجدت أكثر من مدرب. اختر بالمعرّف المحلي:';
       return [`${heading}\n${choices.join('\n')}`];
     }
