@@ -16,7 +16,7 @@ const { parseTrainerScope, trainersMatchingAlias } = require('./trainers');
 const { awaitingIntake } = require('./archive');
 const { awaitingReview } = require('./replies');
 const { awaitingCorrection } = require('./corrections');
-const { kpiLabels, unlinkedKpiGroups, unlinkedPlanMonths, planPlacementPreview, currentPlanDate, currentKpiDate, kpiHoldContext, groupedKpiIds } = require('./trainer-sheet-data');
+const { kpiLabels, unlinkedKpiGroups, unlinkedPlanMonths, planPlacementPreview, currentPlanDate, currentKpiDate, archivedKpiHoldContext, groupedKpiIds } = require('./trainer-sheet-data');
 const { planMissingCommand, planConflictsCommand } = require('./plan-missing-report');
 const { kpiHoldRecordStatus, kpiHoldRecordWarning, activeKpiHoldReceipts } = require('./kpi-hold-receipt');
 
@@ -355,10 +355,11 @@ function kpiDateIssueText(db, target, issue) {
   if (current.status === 'out_of_scope') return `${history}؛ التقييم لم يعد ضمن نطاق الملف. ${pending}`;
   if (current.status === 'valid') return `${history}؛ تاريخ التقييم صالح الآن محليًا. ${pending}`;
   if (current.status === 'no_period') return `${history}؛ لا يمكن تحديد الشهر من تاريخ الملاحظة الحالي. راجع أرشيف المدرب`;
-  if (current.status === 'editing') {
-    return `${history}؛ راجع مسودّة التصحيح قبل معاينة الاستثناء: /pending تصحيح id ${target.trainer.id}`;
-  }
   const holdStatus = kpiHoldRecordStatus(db, noteId, current.binding);
+  if (current.status === 'editing') {
+    const state = holdStatus === 'held' ? '؛ الاستثناء المحفوظ ما زال فعّالًا' : '';
+    return `${history}${state}؛ راجع مسودّة التصحيح قبل معاينة الاستثناء: /pending تصحيح id ${target.trainer.id}`;
+  }
   const warning = kpiHoldRecordWarning(holdStatus);
   const hold = holdStatus === 'held' ? 'الاستثناء محفوظ وسيُراجع عند الفحص المجدول' : `للمعاينة: /kpihold ${noteId} hold`;
   return `${describeIssue(issue)}؛ البطاقة: /kpicard ${noteId}؛ ${warning ? warning + '؛ ' : ''}${hold}`;
@@ -421,13 +422,13 @@ function activeKpiHoldsPage(db, trainers, targets, month, before, limit) {
   if (scoped.size) {
     for (const { id, binding } of activeKpiHoldReceipts(db)) {
       if (before != null && id >= before) continue;
-      const context = kpiHoldContext(db, id);
+      const context = archivedKpiHoldContext(db, id);
       if (context?.binding !== binding) continue;
       const trainer = scoped.get(context.trainerId);
       if (!trainer || (month && month !== context.month)) continue;
       count++;
       const detached = linked != null && !linked.has(`${trainer.id}:${context.month}`);
-      rows.push({ id, trainer, month: context.month, detached });
+      rows.push({ id, trainer, month: context.month, detached, editing: context.editing });
       rows.sort((a, b) => b.id - a.id);
       if (rows.length > limit) rows.pop();
     }
@@ -435,9 +436,10 @@ function activeKpiHoldsPage(db, trainers, targets, month, before, limit) {
   return { rows, count };
 }
 
-function formatKpiHoldRow({ id, trainer, month, detached }) {
+function formatKpiHoldRow({ id, trainer, month, detached, editing }) {
   const name = trainerName(trainer.name).slice(0, 70).replace(/[\uD800-\uDBFF]$/u, '');
-  return `• ${name} · ${month}${detached ? ' · الملف غير مرتبط' : ''} · /kpicard ${id} · /kpihold ${id} clear`;
+  const action = editing ? `التقييم قيد التصحيح · /pending تصحيح id ${trainer.id}` : `/kpicard ${id} · /kpihold ${id} clear`;
+  return `• ${name} · ${month}${detached ? ' · الملف غير مرتبط' : ''} · ${action}`;
 }
 
 function kpiHoldsCommand(month, localId, before) {

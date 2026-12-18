@@ -367,27 +367,33 @@ function kpiHoldBinding(message, month) {
   ])).digest('hex');
 }
 
-function readKpiHoldCandidate(db, id, editing) {
+function readKpiHoldCandidate(db, id) {
   if (!Number.isSafeInteger(id) || id <= 0) return null;
   const message = db.prepare(`SELECT id,message_key,trainer_id,original_text,original_at,received_at,revision,
-    ${messageInstant()} AS sent_instant
-    FROM messages WHERE id=? AND type='note' AND review='recorded' AND trainer_id IS NOT NULL
-      AND (draft IS NOT NULL)=?`).get(id, Number(editing));
+    draft IS NOT NULL AS editing, ${messageInstant()} AS sent_instant
+    FROM messages WHERE id=? AND type='note' AND review='recorded' AND trainer_id IS NOT NULL`).get(id);
   if (!message || message.sent_instant != null) return null;
   const month = explicitKpiMonth(message.original_text);
   return month ? { message, month } : null;
 }
 
-function kpiHoldContext(db, id) {
-  const candidate = readKpiHoldCandidate(db, id, false);
+function archivedKpiHoldContext(db, id) {
+  const candidate = readKpiHoldCandidate(db, id);
   if (!candidate) return null;
   const { message, month } = candidate;
-  return { month, trainerId: message.trainer_id, revision: message.revision, binding: kpiHoldBinding(message, month) };
+  return { month, trainerId: message.trainer_id, revision: message.revision, editing: Boolean(message.editing),
+    binding: kpiHoldBinding(message, month) };
 }
 
-// A draft can supply a navigation hint, never a hold confirmation or binding.
+function kpiHoldContext(db, id) {
+  const context = archivedKpiHoldContext(db, id);
+  // Drafts must not authorize a new hold or clear an existing one.
+  return context && !context.editing ? context : null;
+}
+
 function kpiHoldCorrectionTrainer(db, id) {
-  return readKpiHoldCandidate(db, id, true)?.message.trainer_id ?? null;
+  const candidate = readKpiHoldCandidate(db, id);
+  return candidate?.message.editing ? candidate.message.trainer_id : null;
 }
 
 
@@ -402,14 +408,13 @@ function currentKpiDate(db, trainerId, month, noteId) {
   if (destination && destination !== month) return { status: 'out_of_scope' };
   if (usableDate) return { status: 'valid' };
   if (!destination) return { status: 'no_period' };
-  if (message.editing) return { status: 'editing' };
-  return { status: 'invalid', binding: kpiHoldBinding(message, month) };
+  return { status: message.editing ? 'editing' : 'invalid', binding: kpiHoldBinding(message, month) };
 }
 
 function staleKpiHoldCounts(db) {
   const counts = { changed: 0, ineligible: 0 };
   for (const { id, binding } of activeKpiHoldReceipts(db)) {
-    const context = kpiHoldContext(db, id);
+    const context = archivedKpiHoldContext(db, id);
     if (!context) counts.ineligible++;
     else if (context.binding !== binding) counts.changed++;
   }
@@ -476,7 +481,7 @@ function* unlinkedKpiGroups(db, trainers, targets, month, includeDateCards = fal
         // Still verify its date if there is no mapping and the query skipped it.
         holds ??= new Map(Array.from(activeKpiHoldReceipts(db), item => [item.id, item.binding]));
         const binding = holds.get(id);
-        if (binding && kpiHoldContext(db, id)?.binding === binding) continue;
+        if (binding && archivedKpiHoldContext(db, id)?.binding === binding) continue;
       }
       const counts = missing.get(destination) ?? { count: 0, badDates: 0, dateCardIds: [] };
       counts.count++;
@@ -762,7 +767,7 @@ function sheetRecordsByMonth(db, trainerId, months, now, targetsByMonth = new Ma
     records.plans.push({ id: task.id, week, criterion,
       values: [type, task.title, due, taskStatus(task, now, details?.completed_instant), notes] });
   }
-  const messages = db.prepare(`SELECT id, message_key, trainer_id, original_text, original_at, received_at, draft,
+  const messages = db.prepare(`SELECT id, message_key, trainer_id, original_text, original_at, received_at,
     COALESCE(original_at,received_at) AS sent_at,
     ${messageInstant()} AS sent_instant
     FROM messages WHERE type='note' AND review='recorded' AND trainer_id=? ORDER BY sent_at,id`).iterate(trainerId);
@@ -776,7 +781,8 @@ function sheetRecordsByMonth(db, trainerId, months, now, targetsByMonth = new Ma
       // but an unreadable timestamp cannot affect the other workbooks.
       if (!entry.month) throw new RecordDateError(null, message.id);
       const records = byMonth.get(entry.month);
-      if (records && message.draft == null) {
+      if (records) {
+        // An unapplied correction never changes the archived note used here.
         readHold ??= db.prepare('SELECT value FROM settings WHERE key=?');
         const hold = parseKpiHold(readHold.get(kpiHoldKey(message.id))?.value);
         if (hold?.held && hold.binding === kpiHoldBinding(message, entry.month)) continue;
@@ -796,4 +802,4 @@ function sheetRecordsByMonth(db, trainerId, months, now, targetsByMonth = new Ma
 }
 
 module.exports = { RecordDateError, RecordLinkError, PlanWeekConflictError, kpiEntry, inspectKpi, explicitKpiMonth, inspectKpiGroup, hasMultipleKpiScores, hasLegacyFenceHiddenKpi, legacyFenceKpiIds, hasNumberedKpiHeading, groupedKpiCandidate, groupedKpiIds, groupedKpiAcknowledged, setGroupedKpiAcknowledged, invalidateGroupedKpiAcknowledgement, invalidGroupedKpiAcknowledgementCount, staleKpiHoldCounts, kpiLabels, kpiRow, explicitKpiArchiveDateStatus, implicitKpiPeriod, sheetRecordsByMonth,
-  sheetText, sheetWeek, unlinkedPlanMonths, unlinkedPlanTasks, unresolvedPlanWeeks, unlinkedKpiGroups, planPlacementPreview, currentPlanDate, currentKpiDate, ineligiblePlanWeekChoiceCount, planWeekConflictContext, kpiHoldContext, kpiHoldCorrectionTrainer };
+  sheetText, sheetWeek, unlinkedPlanMonths, unlinkedPlanTasks, unresolvedPlanWeeks, unlinkedKpiGroups, planPlacementPreview, currentPlanDate, currentKpiDate, ineligiblePlanWeekChoiceCount, planWeekConflictContext, kpiHoldContext, kpiHoldCorrectionTrainer, archivedKpiHoldContext };
