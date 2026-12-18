@@ -397,6 +397,12 @@ const clockWithZoneName = /(?:(?<![\d:])\d{1,2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?|(
 const exactClock = String.raw`(?:[01]?\d|2[0-3]):[0-5]\d`;
 // An adjacent d/m can be a fraction. Without parentheses, require a deadline clock or the end of the text.
 const shortNumericDate = String.raw`(?:0?[1-9]|[12]\d|3[01])/(?:0?[1-9]|1[0-2])`;
+// A delivery window isn't a choice of either endpoint. Bare numbers only
+// count as times here when at least one endpoint has an explicit clock label.
+const rangeHour = String.raw`(?:${exactClock}|[01]?\d|2[0-3])`;
+const clockLabel = String.raw`الساع[ةه]\s*`;
+const clockRange = separator => String.raw`(?:(?:${clockLabel})?${exactClock}${separator}(?:${clockLabel})?${exactClock}|${clockLabel}${rangeHour}${separator}(?:${clockLabel})?${rangeHour}|${exactClock}${separator}${clockLabel}${rangeHour})`;
+const deliveryClockRange = dayPhrase(String.raw`(?:بين\s+${clockRange(String.raw`\s*و\s*`)}|من\s+${clockRange(String.raw`\s+الى\s+`)})`);
 const shortDateTail = String.raw`(?=${inlineSpace}(?:(?:عند${inlineSpace})?الساع[ةه](?![\p{L}\p{M}\p{N}_])|${exactClock}(?![\p{L}\p{M}\p{N}_:]))|[\s،,.;؛!?؟]*$)`;
 const weekdayWithShortDate = dayPhrase(String.raw`(?:${weekdayAlternation})(?:${weekdayDateSeparator}${shortNumericDate}${shortDateTail}|${wrappedDatePattern(shortNumericDate)})`);
 const clockSlash = String.raw`(?<=(?<![\d:])${exactClock})[^\S\r\n]*/[^\S\r\n]*(?=(?:الساع[ةه][^\S\r\n]*)?${exactClock}(?![\p{L}\p{M}\p{N}_:]))`;
@@ -509,6 +515,9 @@ function parseDue(text, anchorIso) {
   if (!clockMatch && (labeledDelivery || boundaryWithoutClock.test(deadlineText) || monthBoundaryDay.test(deadlineText))) {
     // Another event's time cannot fill an unspecified delivery hour. A
     // workday or noon cutoff likewise is not the end of the calendar day.
+    return finish({ ...dateDraft, hour: null, minute: 0, period: null });
+  }
+  if (deliveryClockRange.test(deadlineText)) {
     return finish({ ...dateDraft, hour: null, minute: 0, period: null });
   }
   // Inline corrections and slash choices change how we compare clocks,
