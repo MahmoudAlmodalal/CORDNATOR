@@ -1142,6 +1142,62 @@ async function check(bundle, tooling) {
         assert.deepEqual(cardTasks(repairedCheck), unchangedTasks);
       } finally { repairedCheck.close(); }
       console.log(`Local workerd kept the ${fixture.key} card blocked across restart and reopened its deadline shortcuts only after archive repair.`);
+
+      if (fixture.key === 'unrecorded-request') {
+        // Isolate the open-task diagnostic from queued cards, deadlines, and reminders.
+        const diagnosticStore = new DatabaseSync(cardFilename);
+        let expectedTasks, expectedCards;
+        try {
+          diagnosticStore.exec(`BEGIN;
+            UPDATE tasks SET due_at=NULL,due_draft=NULL WHERE id IN (1401,1402);
+            UPDATE tasks SET status='done' WHERE id=1402;
+            UPDATE messages SET review='pending',pending_view=NULL WHERE id IN (1401,1402);
+            COMMIT;`);
+          expectedTasks = cardTasks(diagnosticStore);
+          expectedCards = cardRows(diagnosticStore);
+          assert.ok(expectedCards.every(row => row.pending_view === null));
+        } finally { diagnosticStore.close(); }
+        const effects = () => [edits.length, downloads.length, reminderAttempts.length,
+          sends.filter(message => message.reply_markup).length];
+        const before = effects();
+        runtime = boot();
+        const countLine = /تكليفات مفتوحة بروابط طلبات غير صالحة: 1 · \/pending روابط الطلبات(?:\n|$)/u;
+        const readReport = async (id, present) => {
+          const report = await status(id);
+          if (present) assert.match(report, countLine);
+          else assert.doesNotMatch(report, /تكليفات مفتوحة بروابط طلبات غير صالحة/u);
+          assert.doesNotMatch(report, /(?:بطاقات بانتظار الإرسال|تذكيرات مستحقة لم تُرسل): [1-9]/u);
+          assert.doesNotMatch(report, /140[12]|بطاقات موقوفة بسبب رابط طلب|مواعيد محفوظة غير صالحة/u);
+          assert.ok(!report.includes(brokenText));
+        };
+        await readReport(1422, true);
+        await webhook({ message_id: 1423, text: '/pending روابط الطلبات' });
+        assert.match(sends.at(-1).text, /#1401 · الطلب غير مسجّل/u);
+        assert.doesNotMatch(sends.at(-1).text, /#1402/u);
+        await runtime.dispose();
+        runtime = undefined;
+        const repairedStore = new DatabaseSync(cardFilename);
+        try {
+          assert.deepEqual(cardTasks(repairedStore), expectedTasks);
+          assert.deepEqual(cardRows(repairedStore), expectedCards);
+          assert.equal(repairedStore.prepare(fixture.repair).run().changes, 1);
+          expectedCards = cardRows(repairedStore);
+        } finally { repairedStore.close(); }
+
+        runtime = boot();
+        await readReport(1424, false);
+        await webhook({ message_id: 1425, text: '/pending روابط الطلبات' });
+        assert.match(sends.at(-1).text, /لا توجد روابط طلبات أخرى تحتاج إلى مراجعة/u);
+        assert.deepEqual(effects(), before);
+        await runtime.dispose();
+        runtime = undefined;
+        const finalDiagnostic = new DatabaseSync(cardFilename, { readOnly: true });
+        try {
+          assert.deepEqual(cardTasks(finalDiagnostic), expectedTasks);
+          assert.deepEqual(cardRows(finalDiagnostic), expectedCards);
+        } finally { finalDiagnostic.close(); }
+        console.log('Local workerd cleared the private open-task link count after archive repair and restart, ignoring a closed task throughout.');
+      }
     }
 
     stateDir = mkdtempSync(join(dataDir, 'courteous-request-probe-'));
