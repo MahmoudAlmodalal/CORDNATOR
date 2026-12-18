@@ -752,15 +752,19 @@ function pendingPages(db, now, { filter, alias, localId, after, day, month, revi
       : db.prepare('SELECT id,name,active FROM trainers WHERE id=?').all(localId);
     if (!matches.length) return ['لم أجد مدربًا مطابقًا. جرّب وسم المدرب أو معرّفه المحلي.'];
     if (matches.length > 1) {
+      // The saved request-link cursor may belong to a different trainer.
+      const restartLinks = filter === 'broken_request_links' && after !== undefined;
       const choices = matches.slice(0, 12).map(option => {
         const retired = option.active === 0 ? ' (غير نشط)' : '';
         const period = day ?? month;
         const prefix = period ? `${period} ` : view?.prefix;
-        const command = queueCommand ? queueCommand(after, option.id) : `/pending ${prefix}id ${option.id}`;
+        const command = queueCommand ? queueCommand(restartLinks ? undefined : after, option.id) : `/pending ${prefix}id ${option.id}`;
         return `${preview(option.name, 100)}${retired}: ${command}`;
       });
       if (matches.length > choices.length) choices.push('استخدم الاسم الكامل لتضييق البحث.');
-      return [`وجدت أكثر من مدرب. اختر بالمعرّف المحلي:\n${choices.join('\n')}`];
+      const heading = restartLinks ? 'وجدت أكثر من مدرب. اختر بالمعرّف المحلي لعرض قائمته من البداية:'
+        : 'وجدت أكثر من مدرب. اختر بالمعرّف المحلي:';
+      return [`${heading}\n${choices.join('\n')}`];
     }
     trainer = matches[0];
   }

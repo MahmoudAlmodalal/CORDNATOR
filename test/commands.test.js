@@ -3791,7 +3791,7 @@ test('/task opens only an archive request that belongs to the saved trainer', as
 
 test('/pending روابط الطلبات privately pages broken request links without side effects', async t => {
   const { request, filename } = fixture(t, db => {
-    db.exec("INSERT INTO trainers(id,name,alias,active) VALUES ('a','أحمد','أحمد',0),('b','سارة','سارة',1)");
+    db.exec("INSERT INTO trainers(id,name,alias,active) VALUES ('a','أحمد سالم','أحمد',0),('b','أحمد مروان','أحمد',1)");
     const put = db.prepare("INSERT INTO tasks(id,trainer_id,title,status,due_at,last_reminder_for) VALUES (?,?,'عنوان خاص تجريبي',?,'2026-01-15T15:00:00Z','2026-01-15T15:00:00Z')");
     const link = db.prepare("INSERT INTO messages(id,message_key,original_text,received_at,type,review,trainer_id,task_id) VALUES (?,?,'نص خاص تجريبي','2026-01-15T10:00:00Z',?,'recorded',?,?)");
     for (let id = 1; id <= 27; id++) put.run(id, id === 26 ? 'b' : 'a', id === 27 ? 'done' : 'waiting');
@@ -3815,8 +3815,8 @@ test('/pending روابط الطلبات privately pages broken request links wi
   await request(command, api, 230, 99);
   await request(command, api, 230, 7, 'group');
   assert.deepEqual(sent, []);
-  await request(command + ' #أحمد', api, 230);
-  await request(command + ' #أحمد', api, 230);
+  await request(command + ' #أحمد_سالم', api, 230);
+  await request(command + ' #أحمد_سالم', api, 230);
   assert.equal(sent.length, 1);
   assert.match(sent[0], /#2 · السجل ليس طلبًا/u);
   assert.match(sent[0], /#3 · المدرّب في الأرشيف لا يطابق التكليف/u);
@@ -3830,6 +3830,20 @@ test('/pending روابط الطلبات privately pages broken request links wi
   assert.deepEqual([...sent.at(-1).matchAll(/#(\d+) ·/gu)].map(x => Number(x[1])), [22,23,24,25]);
   await request(command + ' id b', api, 232);
   assert.match(sent.at(-1), /#26 · الطلب الأصلي غير موجود/u);
+  await request(command + ' بعد ٢١ #أحمد_سالم', api, 233);
+  assert.deepEqual([...sent.at(-1).matchAll(/#(\d+) ·/gu)].map(x => Number(x[1])), [22,23,24,25]);
+  await request(command + ' بعد ٣٠ #أحمد', api, 234);
+  const menu = sent.at(-1);
+  assert.match(menu, /أكثر من مدرب[^\n]+من البداية/u);
+  assert.match(menu, /أحمد سالم \(غير نشط\)/u);
+  assert.doesNotMatch(menu, /بعد 30/u);
+  const choices = [...menu.matchAll(/\/pending روابط الطلبات id ([ab])$/gmu)];
+  assert.deepEqual(choices.map(([, id]) => id).sort(), ['a', 'b']);
+  for (const [index, [choice, id]] of choices.entries()) {
+    await request(choice, api, 235 + index);
+    const ids = [...sent.at(-1).matchAll(/#(\d+) ·/gu)].map(x => Number(x[1]));
+    assert.deepEqual(ids, id === 'a' ? Array.from({ length: 20 }, (_, i) => i + 2) : [26]);
+  }
   for (const line of sent) assert.doesNotMatch(line, /نص خاص|عنوان خاص|\/task |fixture:|2026-01-15/u);
   assert.deepEqual(snapshot(), before);
 });
