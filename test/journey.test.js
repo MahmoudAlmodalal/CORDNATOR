@@ -3138,6 +3138,7 @@ test('an outdated request card cannot change a deadline before the archive link 
   await update(heldReply);
   await update(heldReply);
   assert.match(answers[0], notice);
+  assert.equal(answers[0].split('\n').at(-1), '/pending روابط الطلبات');
   assert.equal(sent.length, 1);
   assert.match(sent[0].text, notice);
   assert.equal(sent[0].text.split('\n').at(-1), '/pending روابط الطلبات');
@@ -3147,6 +3148,11 @@ test('an outdated request card cannot change a deadline before the archive link 
 
   db.exec("UPDATE messages SET pending_view='{}' WHERE id=1");
   const queued = snapshot();
+  const queuedTap = tap('cancel-queued-before-repair', cancel);
+  await update(queuedTap);
+  assert.match(answers.at(-1), notice);
+  assert.equal(answers.at(-1).split('\n').at(-1), '/pending بطاقات موقوفة');
+  assert.equal(sent.length, 1, 'a button uses its existing acknowledgement only');
   await update(reply(12));
   assert.match(sent.at(-1).text, notice);
   assert.equal(sent.at(-1).text.split('\n').at(-1), '/pending بطاقات موقوفة');
@@ -3158,9 +3164,15 @@ test('an outdated request card cannot change a deadline before the archive link 
   setReview.run('recorded');
   const repaired = snapshot();
   await update(heldTap);
+  await update(queuedTap);
   await update(heldReply);
   await update(reply(12));
-  assert.match(answers[1], notice);
+  for (const answer of answers.slice(2)) {
+    assert.match(answer, /رابط الطلب المحفوظ كان غير صالح وقت المحاولة[^\n]+افتح البطاقة من جديد/u);
+    assert.doesNotMatch(answer, /\/pending/u);
+  }
+  assert.equal(answers.length, 4);
+  assert.ok(answers.every(text => text.length <= 200));
   assert.equal(sent.length, 2);
   assert.deepEqual(snapshot(), repaired);
   assert.equal(cards.get(1000), existing);

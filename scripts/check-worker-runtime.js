@@ -1493,6 +1493,7 @@ async function check(bundle, tooling) {
     const heldEffects = [edits.length, reminderAttempts.length, downloads.length];
     await update(declinedTap);
     assert.match(answers.at(-1).text, editRejected);
+    assert.equal(answers.at(-1).text.split('\n').at(-1), '/pending روابط الطلبات بعد 1700');
     const beforeDeclinedReply = sends.length;
     await webhook(declinedReply);
     assert.equal(sends.length, beforeDeclinedReply + 1);
@@ -1518,7 +1519,8 @@ async function check(bundle, tooling) {
     const repairedDeadline = setArchivedReview('recorded');
     runtime = boot();
     await update(declinedTap);
-    assert.match(answers.at(-1).text, editRejected);
+    assert.match(answers.at(-1).text, /رابط الطلب المحفوظ كان غير صالح وقت المحاولة[^\n]+افتح البطاقة من جديد/u);
+    assert.doesNotMatch(answers.at(-1).text, /\/pending/u);
     await webhook(declinedReply);
     await webhook(reviewCommand);
     assert.equal(sends.length, afterReview);

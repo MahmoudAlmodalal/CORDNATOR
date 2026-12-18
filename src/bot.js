@@ -27,7 +27,7 @@ const useLatestCard = 'ما انحفظ اختيارك. افتح أحدث بطا�
 const directoryHeldTap = 'ما انحفظ اختيارك بسبب دليل المدرّبين. راجع /sync واضغط من جديد بعد ما ينصلح.';
 const brokenRequestCardNotice = 'تعذّر فتح البطاقة: رابط الطلب المحفوظ للتكليف غير صالح.';
 const brokenRequestEditReason = 'ما انحفظ التعديل. رابط الطلب المحفوظ غير صالح.';
-const brokenRequestEditNotice = `${brokenRequestEditReason} راجع /pending روابط الطلبات.`;
+const oldBrokenRequestTapNotice = 'ما انحفظ التعديل. رابط الطلب المحفوظ كان غير صالح وقت المحاولة. بعد تصحيح الرابط، افتح البطاقة من جديد.';
 const requestLinkNotice = (db, id, reason) => {
   const command = brokenRequestReviewCommand(db, id);
   return reason + (command ? ` للمراجعة، أرسل:\n${command}` : ' راجع الأرشيف.');
@@ -296,7 +296,7 @@ function isGroupedKpiCardAction(update) {
 function routeCallback(db, query, now) {
   const heldKey = typeof query.id === 'string' && query.id ? `broken_request_tap:${query.id}` : null;
   if (heldKey && db.prepare('SELECT 1 FROM settings WHERE key=?').get(heldKey)) {
-    return { notice: brokenRequestEditNotice };
+    return { notice: oldBrokenRequestTapNotice };
   }
   const card = db.prepare(`SELECT *, ${sqlCalendarInstant('original_at')} AS original_instant
     FROM messages WHERE card_id=?`).get(query.message.message_id);
@@ -305,7 +305,7 @@ function routeCallback(db, query, now) {
     if (card.type === 'request' && requestCardLinkIsBroken(db, card.id)) {
       // This exact tap must not apply later when the archive has been repaired.
       if (heldKey) db.prepare("INSERT OR IGNORE INTO settings(key,value) VALUES (?,'1')").run(heldKey);
-      return { notice: brokenRequestEditNotice };
+      return { notice: requestLinkNotice(db, card.id, brokenRequestEditReason) };
     }
     if (action === 'groupAcknowledge' || action === 'groupRestore') {
       if (!isGroupedKpiCardAction({ callback_query: query }) ||
