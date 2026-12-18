@@ -632,9 +632,9 @@ function compactClockAlternatives(clauses) {
   return clocks;
 }
 
-function separateDeliveryClause(normalized) {
-  // Keep a timed meeting or an explicitly labeled work start separate
-  // from delivery. A start date may have no clock. Do not strip references
+function separateDeliveryClause(normalized, anchor) {
+  // Keep a dated or timed meeting or an explicitly labeled work start
+  // separate from delivery. Do not strip references
   // inside a deadline or discard a third clause that might correct it.
   const clauses = splitOutsideNumberedCalendarDays(normalized, clauseBreak).map(clause => clause.trim()).filter(Boolean);
   if (clauses.length !== 2) return null;
@@ -648,8 +648,12 @@ function separateDeliveryClause(normalized) {
   });
   if (delivery.length !== 1 || otherEventMention.test(delivery[0])) return null;
   const other = clauses.find(clause => clause !== delivery[0]);
-  const timedMeeting = (separateMeeting.test(other) || relativeMeeting.test(other) || beforeEvent.exec(other)?.index === 0) && findClock(other);
-  return separateWorkStart.test(other) || timedMeeting ? delivery[0] : null;
+  const meetingLabel = separateMeeting.exec(other);
+  const meetingDetails = meetingLabel ? other.slice(meetingLabel.index + meetingLabel[0].length) : '';
+  const datedMeeting = meetingLabel && (numberedCalendarDaySpan.test(meetingDetails) ||
+    calendarDaySpan.test(meetingDetails) || calendarCandidates(meetingDetails, anchor).some(Boolean));
+  const timedMeeting = (meetingLabel || relativeMeeting.test(other) || beforeEvent.exec(other)?.index === 0) && findClock(other);
+  return separateWorkStart.test(other) || timedMeeting || datedMeeting ? delivery[0] : null;
 }
 
 function hasWeekdayDateConflict(text, anchor) {
@@ -668,7 +672,7 @@ function parseDue(text, anchorIso) {
   if (!Number.isFinite(anchorTime)) return { dueAt: null, draft: null };
   const anchor = jerusalem.format(anchorTime).slice(0, 10);
   const normalized = normalize(text);
-  const labeledDelivery = separateDeliveryClause(normalized);
+  const labeledDelivery = separateDeliveryClause(normalized, anchor);
   const wording = labeledDelivery ?? normalized;
   // An event start is a cutoff, not a time at which to remind about delivery.
   if (beforeEvent.test(wording)) return startDue(anchorIso);

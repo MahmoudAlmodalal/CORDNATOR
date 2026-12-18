@@ -1964,3 +1964,28 @@ test('a clock window keeps its explanation until the coordinator starts choosing
     { zoneReview: true }, { rangeReview: true }, { yearReview: true }, { beforeHour: false },
   ]) assert.equal(readDueDraft(JSON.stringify({ ...known, ...invalid })), null);
 });
+
+test('a separately labeled meeting without a clock does not set the delivery day', () => {
+  const anchor = '2026-12-31T14:00:00Z';
+  for (const [text, dueAt] of [
+    ['الاجتماع بكرا؛ التسليم السبت الساعة ١٧:٠٠', '2027-01-02T15:00:00.000Z'],
+    ['موعد الفريق: الاجتماع بكرا؛ التسليم السبت الساعة ١٧:٠٠', '2027-01-02T15:00:00.000Z'],
+    ['عندي اجتماع يوم السبت؛ موعد التسليم بكرا الساعة ١٧:٠٠', '2027-01-01T15:00:00.000Z'],
+    ['الاجتماع من الجمعة للسبت؛ موعد التسليم بكرا الساعة ١٧:٠٠', '2027-01-01T15:00:00.000Z'],
+    ['اللقاء من ٢ إلى ٣ يناير؛ التسليم بكرا الساعة ١٧:٠٠', '2027-01-01T15:00:00.000Z'],
+    ['التسليم ٣ يناير ٢٠٢٧ الساعة ١٧:٠٠؛ الاجتماع السبت', '2027-01-03T15:00:00.000Z'],
+  ]) assert.equal(parseDue(text, anchor).dueAt, dueAt, text);
+  const noClock = parseDue('الاجتماع من الجمعة للسبت؛ موعد التسليم السبت', anchor);
+  assert.equal(noClock.dueAt, null);
+  assert.equal(noClock.draft?.day, '2027-01-02');
+  assert.equal(noClock.draft?.hour, null);
+  const noDay = parseDue('الاجتماع بكرا؛ التسليم الساعة ١٧:٠٠', anchor);
+  assert.equal(noDay.dueAt, null);
+  assert.equal(noDay.draft?.day, null);
+  assert.equal(noDay.draft?.hour, 17);
+  for (const text of [
+    'الاجتماع من الجمعة للسبت؛ التسليم قبل الاجتماع',
+    'الاجتماع من الجمعة للسبت؛ التسليم بعد الاجتماع',
+    'الاجتماع من الجمعة للسبت؛ موعد التسليم السبت الساعة ١٧:٠٠؛ أو الأحد',
+  ]) assert.equal(parseDue(text, anchor).dueAt, null, text);
+});
