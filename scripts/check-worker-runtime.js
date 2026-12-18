@@ -1290,6 +1290,54 @@ async function check(bundle, tooling) {
     assert.match(edits.at(-1).text, draftDay);
     assert.deepEqual([reminderAttempts.length, downloads.length], beforeDeadlineProbe.slice(2));
 
+    const declinedTap = buttonTap(draftCardId, deadlineButton(edits.at(-1), 'إلغاء تعديل الموعد'));
+    const declinedReply = { message_id: 1706, date: Math.floor(Date.now() / 1000), text: '١٩:٠٠',
+      reply_to_message: { message_id: draftCardId } };
+    const editRejected = /ما انحفظ التعديل[^\n]+رابط الطلب المحفوظ غير صالح/u;
+    await runtime.dispose();
+    runtime = undefined;
+    const deadlineStore = findDisposableTracker(stateDir, [1701]);
+    const deadlineState = db => ({
+      task: db.prepare('SELECT * FROM tasks WHERE id=1701').get(),
+      archive: db.prepare('SELECT * FROM messages WHERE id=1701').get(),
+      export: db.prepare("SELECT value FROM settings WHERE key='export_pending'").get(),
+    });
+    const withDeadlineStore = (readOnly, action) => {
+      const db = new DatabaseSync(deadlineStore, { readOnly });
+      try { return action(db); } finally { db.close(); }
+    };
+    const setArchivedReview = review => withDeadlineStore(false, db => {
+      assert.equal(db.prepare('UPDATE messages SET review=? WHERE id=1701').run(review).changes, 1);
+      return deadlineState(db);
+    });
+    const brokenDeadline = setArchivedReview('pending');
+    runtime = boot();
+    const heldEffects = [edits.length, reminderAttempts.length, downloads.length];
+    await update(declinedTap);
+    assert.match(answers.at(-1).text, editRejected);
+    const beforeDeclinedReply = sends.length;
+    await webhook(declinedReply);
+    assert.equal(sends.length, beforeDeclinedReply + 1);
+    assert.match(sends.at(-1).text, editRejected);
+    await webhook(declinedReply);
+    assert.equal(sends.length, beforeDeclinedReply + 1);
+    assert.deepEqual([edits.length, reminderAttempts.length, downloads.length], heldEffects);
+    await runtime.dispose();
+    runtime = undefined;
+    assert.deepEqual(withDeadlineStore(true, deadlineState), brokenDeadline);
+    const repairedDeadline = setArchivedReview('recorded');
+    runtime = boot();
+    await update(declinedTap);
+    assert.match(answers.at(-1).text, editRejected);
+    await webhook(declinedReply);
+    assert.equal(sends.length, beforeDeclinedReply + 1);
+    assert.deepEqual([edits.length, reminderAttempts.length, downloads.length], heldEffects);
+    await restart();
+    await runtime.dispose();
+    runtime = undefined;
+    assert.deepEqual(withDeadlineStore(true, deadlineState), repairedDeadline);
+    runtime = boot();
+
     const typedTime = { message_id: 1705, date: Math.floor(Date.now() / 1000), text: '١٨:٣٠',
       reply_to_message: { message_id: draftCardId } };
     await webhook(typedTime);
@@ -1306,7 +1354,7 @@ async function check(bundle, tooling) {
       const task = savedDraftStore.prepare('SELECT due_at,due_draft,last_reminder_for FROM tasks WHERE id=1701').get();
       assert.deepEqual({ ...task }, { due_at: '2027-01-16T16:30:00.000Z', due_draft: null, last_reminder_for: null });
     } finally { savedDraftStore.close(); }
-    console.log('Local workerd reopened a deadline draft after restart and saved the new day only after the coordinator sent a time.');
+    console.log('Local workerd retained rejected deadline edits across restart and archive repair, then applied only a fresh coordinator reply.');
 
     for (const scenario of [
       { name: 'missing-attachment', incomplete: 'بعثت التقرير، بس مرفق التقرير ما وصل',
