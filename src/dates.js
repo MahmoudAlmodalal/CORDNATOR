@@ -125,15 +125,22 @@ const compactNumberedCalendarDays = dayPhrase(String.raw`اليوم${inlineSpace
 const today = dayPhrase(String.raw`اليوم(?!\s+(?:${ordinalDayWord}|${numberedCalendarQualifier})(?![\p{L}\p{M}\p{N}_]))`);
 const firstCalendarDay = String.raw`(?:اول\s+يوم|اليوم\s+الاول)`;
 const lastCalendarDay = String.raw`(?:اخر\s+يوم|اليوم\s+الاخير)`;
-const currentMonthLastDay = String.raw`${lastCalendarDay}\s+من\s+هذا\s+الشهر`;
+const thisMonth = String.raw`هذا\s+الشهر`;
+const nextMonth = String.raw`الشهر\s+(?:القادم|المقبل)`;
+const nonCivilCalendar = '(?:الهجري|القمري|الهلالي|الدراسي|الاكاديمي)';
+const nonCivilMonthSuffix = String.raw`(?:${inlineSpace}${nonCivilCalendar}(?![\p{L}\p{M}\p{N}_])|[^\S\r\n\u2028\u2029]*\(\s*${nonCivilCalendar}\s*\))`;
+const nonCivilMonthDay = dayPhrase(
+  String.raw`(?:${firstCalendarDay}|${lastCalendarDay}|اليوم\s+${numberedDayChoices})\s+من\s+` +
+  String.raw`(?:(?:${thisMonth}|${nextMonth})${nonCivilMonthSuffix}|(?:هذا\s+)?الشهر\s+${nonCivilCalendar})`);
+const currentMonthLastDay = String.raw`${lastCalendarDay}\s+من\s+${thisMonth}(?!${nonCivilMonthSuffix})`;
 const lastDayOfThisMonth = dayPhrase(currentMonthLastDay);
-const nextMonthFirstDay = String.raw`${firstCalendarDay}\s+من\s+الشهر\s+(?:القادم|المقبل)`;
+const nextMonthFirstDay = String.raw`${firstCalendarDay}\s+من\s+${nextMonth}(?!${nonCivilMonthSuffix})`;
 const firstDayOfNextMonth = dayPhrase(nextMonthFirstDay);
 const currentYearLastDay = String.raw`${lastCalendarDay}\s+من\s+(?:هذه\s+السن[ةه]\s+الميلادي[ةه]|هذا\s+العام\s+الميلادي)`;
 const nextYearFirstDay = String.raw`${firstCalendarDay}\s+من\s+(?:السن[ةه]\s+الميلادي[ةه]\s+(?:القادم[ةه]|المقبل[ةه])|العام\s+الميلادي\s+(?:القادم|المقبل))`;
 const lastDayOfThisYear = dayPhrase(currentYearLastDay);
 const firstDayOfNextYear = dayPhrase(nextYearFirstDay);
-const numberedMonthDayPhrase = String.raw`اليوم\s+(${numberedDayChoices})\s+من\s+(?:هذا\s+الشهر|(الشهر\s+(?:القادم|المقبل)))(?!\s+(?:الهجري|الدراسي)(?![\p{L}\p{M}\p{N}_]))`;
+const numberedMonthDayPhrase = String.raw`اليوم\s+(${numberedDayChoices})\s+من\s+(?:${thisMonth}|(${nextMonth}))(?!${nonCivilMonthSuffix})`;
 const numberedMonthDay = dayPhrase(numberedMonthDayPhrase, 'gu');
 const calendarBoundaryPhrase = [currentMonthLastDay, nextMonthFirstDay, currentYearLastDay, nextYearFirstDay, numberedMonthDayPhrase].join('|');
 const calendarBoundaryDay = dayPhrase(calendarBoundaryPhrase);
@@ -249,6 +256,8 @@ function needsOffsetAnchor(text) {
 
 function calendarCandidates(text, anchor) {
   const candidates = ordinaryCalendarCandidates(text, anchor);
+  // A different calendar is an unresolved date, not a Gregorian fallback.
+  if (nonCivilMonthDay.test(text)) candidates.push(null);
   const last = lastDayOfThisMonth.test(text), first = firstDayOfNextMonth.test(text);
   const yearLast = lastDayOfThisYear.test(text), yearFirst = firstDayOfNextYear.test(text);
   const numbered = Array.from(text.matchAll(numberedMonthDay));
@@ -675,7 +684,7 @@ function parseDue(text, anchorIso) {
   const offset = !clockMatch && calendarOffset.exec(deadlineText);
   if (!clockMatch && (labeledDelivery || boundaryWithoutClock.test(deadlineText) || dayWithApproximateHour.test(deadlineText)
       || (offset && approximateOffsetTail.test(deadlineText.slice(offset.index + offset[0].length)))
-      || calendarBoundaryDay.test(deadlineText))) {
+      || calendarBoundaryDay.test(deadlineText) || nonCivilMonthDay.test(deadlineText))) {
     // Another event's time cannot fill an unspecified delivery hour. A
     // workday or noon cutoff likewise is not the end of the calendar day.
     return finish({ ...dateDraft, hour: null, minute: 0, period: null });

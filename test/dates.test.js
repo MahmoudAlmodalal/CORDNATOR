@@ -1120,6 +1120,36 @@ test('one clock written after a clean compact date choice is kept until the date
   }
 });
 
+test('a stated Hijri, lunar or academic month is not interpreted as Gregorian', () => {
+  const anchor = '2026-12-31T14:00:00Z';
+  for (const wording of [
+    'أول يوم من الشهر القادم الهجري', 'أول يوم من الشهر القادم الدراسي',
+    'آخر يوم من هذا الشهر الهجري', 'اليوم ٢ من الشهر القادم القمري',
+    'اليوم الأول من الشهر المقبل (الهجري)', 'اليوم ٢، ٣ أو ٤ من الشهر القادم القمري',
+    'أول يوم من الشهر الهلالي القادم', 'آخر يوم من هذا الشهر الأكاديمي',
+  ]) {
+    const result = parseDue(`أرسل التقرير ${wording} الساعة ١٨:٣٠`, anchor);
+    assert.equal(result.dueAt, null, wording);
+    assert.equal(result.draft?.day, null, wording);
+    assert.equal(result.draft?.calendarChoices, undefined, wording);
+    assert.equal(result.draft?.hour, 18, wording);
+    assert.equal(result.draft?.minute, 30, wording);
+    assert.equal(enterDueDate(result.draft, '٢٠٢٧-٠١-٠٧').dueAt, '2027-01-07T16:30:00.000Z', wording);
+  }
+  const noHour = parseDue('أرسل التقرير أول يوم من الشهر القادم الهجري', anchor);
+  assert.equal(noHour.dueAt, null);
+  assert.equal(noHour.draft?.day, null);
+  assert.equal(noHour.draft?.hour, null);
+  const alternatives = parseDue('أرسل التقرير أول يوم من الشهر القادم الهجري أو بكرا الساعة ١٨:٣٠', anchor);
+  assert.equal(alternatives.dueAt, null, 'a readable alternative does not cancel the unresolved calendar');
+  assert.equal(alternatives.draft?.day, null);
+  for (const [wording, due] of [
+    ['أول يوم من الشهر القادم', '2027-01-01T16:30:00.000Z'],
+    ['آخر يوم من هذا الشهر', '2026-12-31T16:30:00.000Z'],
+    ['اليوم ٢ من الشهر القادم', '2027-01-02T16:30:00.000Z'],
+  ]) assert.equal(parseDue(`أرسل التقرير الدراسي ${wording} الساعة ١٨:٣٠`, anchor).dueAt, due, wording);
+});
+
 test('Arabic Gregorian month names resolve only with a valid explicit day and year', () => {
   const anchor = '2026-12-29T08:00:00Z';
   for (const [wording, expected] of [
