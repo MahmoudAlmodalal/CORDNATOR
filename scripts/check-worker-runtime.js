@@ -1611,6 +1611,10 @@ async function check(bundle, tooling) {
       { name: 'gregorian-new-year-with-written-hour-choice', anchor: '2020-12-31T21:50:00Z',
         when: 'أول يوم من السنة الميلادية القادمة الساعة الخامسة أو السادسة مساءً',
         day: '2021-01-01', forwardDelay: 21600, chosen: '١٧:٣٠', localTime: '17:30', utcTime: '15:30', replayOriginal: true },
+      { name: 'full-date-range-across-months', anchor: '2020-12-31T21:50:00Z',
+        when: 'من ٢ يناير ٢٠٢١ الساعة ١٧:٠٠ إلى ٣ فبراير ٢٠٢١ الساعة ١٨:٣٠',
+        day: '2021-02-03', forwardDelay: 21600, chosen: '٣ فبراير ٢٠٢١ ١٩:١٥',
+        localTime: '19:15', utcTime: '17:15', replayOriginal: true, dateRange: true, rejected: ['١٨:٣٠'] },
       // The original message was already on Dec 30 in Jerusalem, even though UTC was still Dec 29.
       { name: 'morning-across-new-year', anchor: '2020-12-29T22:30:00Z', when: 'بعد يومين الصبح', day: '2021-01-01', forwardDelay: 172800 },
       { name: 'spoken-third-hour', anchor: '2020-01-14T09:00:00Z', when: 'بكرا المسا', day: '2020-01-15',
@@ -1636,7 +1640,12 @@ async function check(bundle, tooling) {
       const morningEffects = [reminderAttempts.length, downloads.length];
       await webhook(morning);
       const morningCard = 100 + sends.length;
-      assert.match(sends.at(-1).text, /وقت دقيق/u);
+      if (fixture.dateRange) {
+        assert.match(sends.at(-1).text, /في أي يوم يحين الموعد/u);
+        assert.doesNotMatch(sends.at(-1).text, /وجدت أكثر من تاريخ|الوقت المكتوب/u);
+      } else {
+        assert.match(sends.at(-1).text, /وقت دقيق/u);
+      }
       assert.doesNotMatch(sends.at(-1).text, /23:59/u);
       await tick(200);
       await runtime.dispose();
@@ -1660,8 +1669,9 @@ async function check(bundle, tooling) {
       const beforeMorning = readMorning();
       assert.equal(beforeMorning.due_at, null);
       const savedHourDraft = JSON.parse(beforeMorning.due_draft);
-      assert.equal(savedHourDraft.day, fixture.day);
+      assert.equal(savedHourDraft.day, fixture.dateRange ? null : fixture.day);
       assert.equal(savedHourDraft.hour, null);
+      if (fixture.dateRange) assert.equal(savedHourDraft.calendarChoices, undefined);
       assert.equal(beforeMorning.last_reminder_for, null);
 
       runtime = boot();
@@ -1716,7 +1726,7 @@ async function check(bundle, tooling) {
       runtime = undefined;
       assert.deepEqual(readMorning(), { due_at: chosenInstant, due_draft: null,
         last_reminder_for: chosenInstant });
-      console.log(`Local workerd withheld reminders for ${fixture.name} and delivered one on the original card after confirming the hour and restarting.`);
+      console.log(`Local workerd withheld reminders for ${fixture.name} and delivered one on the original card after confirming the deadline and restarting.`);
     }
 
     for (const scenario of [

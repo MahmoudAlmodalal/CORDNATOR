@@ -45,7 +45,7 @@ jobs:
             "$tmp/cli/node_modules/.bin/wrangler" deploy --dry-run --config wrangler.jsonc --outdir "$tmp/bundle"
           test -s "$tmp/bundle/worker.js"
           env -i PATH="$PATH" HOME="$tmp/home" CI=1 WRANGLER_SEND_METRICS=false CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV=false \
-            timeout 45s node scripts/check-worker-runtime.js "$tmp/bundle/worker.js" "$tmp/cli"
+            timeout 60s node scripts/check-worker-runtime.js "$tmp/bundle/worker.js" "$tmp/cli"
 
   n8n-registration:
     runs-on: ubuntu-24.04
