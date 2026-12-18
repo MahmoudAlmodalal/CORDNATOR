@@ -509,7 +509,8 @@ const fromClockSeparator = String.raw`\s+الى\s+`;
 // Trust one unmarked endpoint only next to a written clock and an
 // explicit range connector. A unit or decimal is not a closing hour.
 const markedRangeClock = String.raw`(?:${labeledRangeClock}|${rangeExactClock})`;
-const dateRangeConnector = String.raw`(?:${inlineSpace}(?:الى|حتى|لحد|لغاي[ةه])${inlineSpace}|[^\S\r\n\u2028\u2029]*[-–—][^\S\r\n\u2028\u2029]*)`;
+const rangeWordConnector = String.raw`${inlineSpace}(?:الى|حتى|لحد|لغاي[ةه])${inlineSpace}`;
+const dateRangeConnector = String.raw`(?:${rangeWordConnector}|[^\S\r\n\u2028\u2029]*[-–—][^\S\r\n\u2028\u2029]*)`;
 const numberedDaySpanSeparator = String.raw`(?:${inlineSpace}و[^\S\r\n\u2028\u2029]*|${dateRangeConnector})`;
 const dayEndpointClock = String.raw`(?:${inlineSpace}${markedRangeClock})?`;
 const daySpanQualifier = String.raw`(?:من${inlineSpace}${calendarUnit}|(?:من${inlineSpace})?(?:${namedCalendarMonths(inlineSpace)}))`;
@@ -536,9 +537,12 @@ const compactRangeEnd = String.raw`(?=\s*(?:\.(?!\d)|[،,؛;!?؟)]|$))`;
 const colloquialFromClockRange = String.raw`(?:${markedRangeClock}${markedTillClock}${clockPhraseEnd}|${bareRangeHour}${markedTillClock}${compactRangeEnd}|${markedRangeClock}${colloquialTill}${bareRangeHour}${compactRangeEnd})`;
 const periodMarkedHour = String.raw`(?:[01]?\d|2[0-3]|${namedHour})${inlineSpace}(?:${periodWords})`;
 const writtenRangeEndpoint = String.raw`(?:${markedRangeClock}|${periodMarkedHour})`;
-// Without "from", require two marked clocks rather than a bare quantity.
+// Two marked clocks can appear in prose. One unmarked hour needs a word
+// separator and a closed phrase, so units and decimals aren't stripped.
 const compactDeliveryClockRange = String.raw`${writtenRangeEndpoint}(?:${dateRangeConnector}${writtenRangeEndpoint}|${inlineSpace}للساع[ةه]\s*${markedHourValue})`;
-const deliveryClockRange = dayPhrase(String.raw`(?:بين\s+(?:${clockRange(betweenClockSeparator)}|${fractionalClockRange(betweenClockSeparator)})|من\s+(?:${clockRange(fromClockSeparator)}|${fractionalClockRange(fromClockSeparator)}|${colloquialFromClockRange})|${compactDeliveryClockRange})`);
+const bareEndpointEnd = String.raw`(?:${compactRangeEnd}|(?=${inlineSpace}بتوقيت(?![\p{L}\p{M}\p{N}_])))`;
+const abbreviatedClockRange = String.raw`(?:${writtenRangeEndpoint}${rangeWordConnector}${bareRangeHour}|${bareRangeHour}${rangeWordConnector}${writtenRangeEndpoint})${bareEndpointEnd}`;
+const deliveryClockRange = dayPhrase(String.raw`(?:بين\s+(?:${clockRange(betweenClockSeparator)}|${fractionalClockRange(betweenClockSeparator)})|من\s+(?:${clockRange(fromClockSeparator)}|${fractionalClockRange(fromClockSeparator)}|${colloquialFromClockRange})|${compactDeliveryClockRange}|${abbreviatedClockRange})`);
 const rangeReplyEnd = String.raw`[^\S\r\n\u2028\u2029]*[.!؟?]*$`;
 const dateRangeReply = new RegExp(String.raw`^(?:${calendarDaySpan.source}|${numberedCalendarDaySpan.source}(?:${inlineSpace}(?:القادم[ةه]?|المقبل[ةه]?|\d{4}))?)${dayEndpointClock}${rangeReplyEnd}`, 'u');
 const clockRangeReply = new RegExp(String.raw`^${deliveryClockRange.source}${rangeReplyEnd}`, 'u');

@@ -1908,3 +1908,29 @@ test('time ranges without a leading from never turn their first hour into a dead
   assert.equal(parseDue('الاجتماع بكرا ١٧:٠٠ إلى ١٨:٠٠؛ موعد التسليم بكرا الساعة ١٩:٠٠', anchor).dueAt,
     '2027-01-01T17:00:00.000Z');
 });
+
+test('one bare endpoint can complete a marked clock range but not a quantity', () => {
+  const anchor = '2026-12-31T14:00:00Z';
+  for (const range of [
+    '١٧:٠٠ إلى ١٨', '١٧ إلى ١٨:٠٠', '١٧:٠٠ لحد ١٨', 'الساعة ٤ إلى ٥',
+    '٤ إلى ٥ مساءً', 'الساعة الرابعة إلى ٥', '١٧:٠٠ لغاية ١٨ بتوقيت القدس',
+  ]) {
+    const text = `أرسل التقرير بكرا ${range}`;
+    const result = parseDue(text, anchor);
+    assert.equal(result.dueAt, null, text);
+    assert.equal(result.draft?.day, '2027-01-01', text);
+    assert.equal(result.draft?.hour, null, text);
+    assert.equal(result.draft?.period, null, text);
+    assert.equal(deadlineReplyRange(range), 'clock', range);
+    assert.equal(enterDueTime(result.draft, '١٨:٣٠').dueAt, '2027-01-01T16:30:00.000Z');
+  }
+  for (const text of [
+    '٤ إلى ٥ صفحات', '٤ إلى ٥', '١٧:٠٠ إلى ١٨ صفحة', '١٧:٠٠ إلى ١٨.٥',
+    'راجع الصفحات ٤ إلى ٥', '١٧:٠٠ أو ١٨',
+  ]) assert.equal(deadlineReplyRange(text), null, text);
+  for (const text of [
+    'أرسل التقرير بكرا ١٧:٠٠ إلى ١٨ صفحة',
+    'أرسل التقرير بكرا الساعة ١٧:٠٠ بعد قراءة ٤ إلى ٥ صفحات',
+  ]) assert.equal(parseDue(text, anchor).dueAt, '2027-01-01T15:00:00.000Z', text);
+  assert.equal(parseDue('أرسل التقرير بكرا ١٧:٠٠ إلى ١٨ بتوقيت القاهرة', anchor).draft?.zoneReview, true);
+});

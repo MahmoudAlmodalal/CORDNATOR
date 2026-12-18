@@ -1583,7 +1583,7 @@ async function check(bundle, tooling) {
       text: '١٧ كانون الثاني ٢٠٢٧ الساعة ١٨:٣٠ بتوقيت القدس', reply_to_message: { message_id: draftCardId } };
     const zonedReply = { ...typedDateTime, message_id: 1707, text: '١٧ كانون الثاني ٢٠٢٧ ١٨:٣٠ بتوقيت القاهرة' };
     const dateRangeReply = { ...typedDateTime, message_id: 1715, text: 'من ١٧ يناير ٢٠٢٧ إلى ١٨ يناير ٢٠٢٧' };
-    const hourRangeReply = { ...typedDateTime, message_id: 1716, text: 'من الساعة ١٧:٠٠ إلى الساعة ١٨:٠٠' };
+    const hourRangeReply = { ...typedDateTime, message_id: 1716, text: '١٧:٠٠ إلى ١٨' };
     const beforeZoneNotice = sends.length;
     await webhook(zonedReply);
     assert.equal(sends.length, beforeZoneNotice + 1);
