@@ -425,7 +425,7 @@ async function deliverCard(db, api, id) {
 }
 
 function cardLookupInput(message) {
-  const input = Number.isSafeInteger(message?.message_id) && !message.forward_origin && typeof message.text === 'string'
+  const input = Number.isSafeInteger(message?.message_id) && !isForwarded(message) && typeof message.text === 'string'
     ? message.text.trim() : '';
   const match = input.match(/^\/(task|review|intake|correction|card|kpigroup|kpicard)(?=\s|$)/u);
   if (!match) return null;

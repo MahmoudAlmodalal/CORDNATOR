@@ -3780,3 +3780,61 @@ test('private reports treat forwarded command text as content, not a new request
     assert.match(output.at(-1).text, heading);
   }
 });
+
+test('forwarded numbered commands do not reopen task, evaluation or correction cards', async t => {
+  const { cardLookupInput } = require('../src/bot');
+  const { options, filename, request } = fixture(t, db => db.exec(`
+    INSERT INTO trainers(id,name) VALUES ('a','أحمد');
+    INSERT INTO tasks(id,trainer_id,title) VALUES (41,'a','تكليف تجريبي محفوظ');
+    INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,task_id,card_id,draft) VALUES
+      (41,'fixture-task','أرسل التقرير التجريبي','2026-01-15T10:00:00Z','a','request','recorded',41,141,NULL),
+      (42,'fixture-score','تقييم جودة الشرح للأسبوع ٢: ٨٠٪','2026-01-15T10:00:00Z','a','note','recorded',NULL,142,NULL),
+      (43,'fixture-edit','مسودّة تصحيح تجريبية','2026-01-15T10:00:00Z','a','note','recorded',NULL,143,
+        '{"type":"note","trainer_id":"a","task_id":null}');
+    UPDATE messages SET card_view='{}' WHERE id IN (41,42,43);
+  `));
+  options.trainers = [{ id: 'a', name: 'أحمد' }];
+  const events = [];
+  const api = {
+    async card(id) { events.push(['card', id]); return id; },
+    async send(text, replyTo) { events.push(['send', text, replyTo]); },
+    async upload() { assert.fail('card lookup must not upload'); },
+    sheets: { async read() { assert.fail('must not read Sheets'); }, async write() { assert.fail('must not write Sheets'); } },
+  };
+  const read = action => {
+    const db = openDb(filename);
+    try { return action(db); } finally { db.close(); }
+  };
+  const snapshot = () => read(db => [
+    db.prepare('SELECT * FROM tasks ORDER BY id').all(),
+    db.prepare('SELECT * FROM messages ORDER BY id').all(),
+    db.prepare("SELECT * FROM settings WHERE key GLOB '*_lookup:*' ORDER BY key").all(),
+  ]);
+  const before = snapshot();
+  const cases = [['/task ٤١', 141], ['/kpicard ٤٢', 142], ['/correction ٤٣', 143]];
+  for (const [index, [text]] of cases.entries()) {
+    await run({ ...options, api, update: { message: {
+      message_id: 70 + index, chat: { id: 7, type: 'private' }, from: { id: 7 }, text, forward_date: 1768478300,
+    } } });
+  }
+  assert.deepEqual(events, [], 'forwarded lookalikes must not open stored cards');
+  assert.deepEqual(snapshot(), before, 'no lookup receipt, draft change or card update');
+  for (const kind of ['task', 'card', 'review', 'intake', 'correction', 'kpigroup', 'kpicard']) {
+    const message = { message_id: 73, text: '/' + kind + ' ٤٢' };
+    assert.deepEqual(cardLookupInput(message), { kind, id: 42 });
+    assert.equal(cardLookupInput({ ...message, forward_date: 1768478300 }), null);
+    assert.equal(cardLookupInput({ ...message, forward_origin: { type: 'user' } }), null);
+  }
+
+  const edit = openDb(filename);
+  try { edit.exec("INSERT INTO settings(key,value) VALUES ('export_pending','1')"); }
+  finally { edit.close(); }
+  for (const [index, [text, cardId]] of cases.entries()) {
+    await request(text, api, 80 + index);
+    assert.equal(events.length, (index + 1) * 2);
+    assert.deepEqual(events.at(-2), ['card', cardId]);
+    assert.equal(events.at(-1)[2], cardId);
+  }
+  assert.equal(read(db => db.prepare("SELECT value FROM settings WHERE key='export_pending'").get().value), '1');
+  assert.deepEqual(snapshot().slice(0, 2), before.slice(0, 2), 'direct viewing leaves the task and correction draft unchanged');
+});
