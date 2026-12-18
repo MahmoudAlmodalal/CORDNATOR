@@ -2917,36 +2917,40 @@ test('a forwarded date without its year cannot schedule a reminder for the next 
   assert.equal(sent[0].replyTo, 1000);
 });
 
-test('a work shift deadline sends one reminder on the original card at the selected time', async t => {
-  const now = new Date('2026-12-16T10:00:00Z');
-  const { db, cards, forward, update, chat } = fixture(t, now);
-  const date = now.getTime() / 1000;
-  const text = 'أرسل التقرير بكرا بعد الدوام';
-  const task = () => db.prepare('SELECT due_at,due_draft,last_reminder_for FROM tasks WHERE id=1').get();
-  const reminders = [];
-  const tick = instant => sendReminders(db, new Date(instant), async (text, replyTo) => reminders.push({ text, replyTo }));
-  await forward(1, text, 42, date);
-  assert.equal(task().due_at, null);
-  assert.equal(JSON.parse(task().due_draft).day, '2026-12-17');
-  assert.match(cards.get(1000).text, /وقت دقيق/u);
-  assert.equal(dueReminderCount(db, new Date('2026-12-17T21:59:00Z')), 0, 'a draft is not a 23:59 deadline');
-  await tick('2026-12-17T14:00:00Z');
-  assert.deepEqual(reminders, []);
+for (const [label, text] of [
+  ['work shift', 'أرسل التقرير بكرا بعد الدوام'],
+  ['before-iftar', 'أرسل التقرير الخميس قبل الإفطار'],
+]) {
+  test(`a ${label} deadline sends one reminder on the original card at the selected time`, async t => {
+    const now = new Date('2026-12-16T10:00:00Z');
+    const { db, cards, forward, update, chat } = fixture(t, now);
+    const date = now.getTime() / 1000;
+    const task = () => db.prepare('SELECT due_at,due_draft,last_reminder_for FROM tasks WHERE id=1').get();
+    const reminders = [];
+    const tick = instant => sendReminders(db, new Date(instant), async (text, replyTo) => reminders.push({ text, replyTo }));
+    await forward(1, text, 42, date);
+    assert.equal(task().due_at, null);
+    assert.equal(JSON.parse(task().due_draft).day, '2026-12-17');
+    assert.match(cards.get(1000).text, /وقت دقيق/u);
+    assert.equal(dueReminderCount(db, new Date('2026-12-17T21:59:00Z')), 0, 'a draft is not a 23:59 deadline');
+    await tick('2026-12-17T14:00:00Z');
+    assert.deepEqual(reminders, []);
 
-  const choice = { message: { chat, from: { id: 11 }, message_id: 2, date: date + 60,
-    reply_to_message: { message_id: 1000 }, text: '١٦:٣٠' } };
-  const selected = '2026-12-17T14:30:00.000Z';
-  await update(choice);
-  await forward(1, text, 42, date);
-  assert.deepEqual({ ...task() }, { due_at: selected, due_draft: null, last_reminder_for: null });
-  assert.match(cards.get(1000).text, /^الموعد: 2026-12-17 16:30$/mu);
-  await tick('2026-12-17T14:29:59Z');
-  assert.deepEqual(reminders, []);
-  await tick(selected);
-  await update(choice);
-  await tick(selected);
-  await tick('2026-12-17T21:59:00Z');
-  assert.deepEqual(reminders.map(reminder => reminder.replyTo), [1000]);
-  assert.match(reminders[0].text, /الموعد: 2026-12-17 16:30 بتوقيت القدس/u);
-  assert.deepEqual({ ...task() }, { due_at: selected, due_draft: null, last_reminder_for: selected });
-});
+    const choice = { message: { chat, from: { id: 11 }, message_id: 2, date: date + 60,
+      reply_to_message: { message_id: 1000 }, text: '١٦:٣٠' } };
+    const selected = '2026-12-17T14:30:00.000Z';
+    await update(choice);
+    await forward(1, text, 42, date);
+    assert.deepEqual({ ...task() }, { due_at: selected, due_draft: null, last_reminder_for: null });
+    assert.match(cards.get(1000).text, /^الموعد: 2026-12-17 16:30$/mu);
+    await tick('2026-12-17T14:29:59Z');
+    assert.deepEqual(reminders, []);
+    await tick(selected);
+    await update(choice);
+    await tick(selected);
+    await tick('2026-12-17T21:59:00Z');
+    assert.deepEqual(reminders.map(reminder => reminder.replyTo), [1000]);
+    assert.match(reminders[0].text, /الموعد: 2026-12-17 16:30 بتوقيت القدس/u);
+    assert.deepEqual({ ...task() }, { due_at: selected, due_draft: null, last_reminder_for: selected });
+  });
+}
