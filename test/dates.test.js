@@ -1195,6 +1195,23 @@ test('numeric card replies accept a clock label and compatible Arabic period', (
   assert.equal(enterDueTime(night.draft, 'الساعة ٠٠:٣٠').dueAt, '2026-12-18T22:30:00.000Z');
 });
 
+test('deadline replies permit an exact Jerusalem zone suffix without accepting other zones', () => {
+  const anchor = '2026-12-18T09:00:00Z';
+  const draft = parseDue('أرسل التقرير بكرا الصبح', anchor).draft;
+  for (const [text, expected] of [
+    ['الساعة ١٦:٣٠ بتوقيت القدس', '2026-12-19T14:30:00.000Z'],
+    ['١٦:٣٠ بتوقيت Asia/Jerusalem', '2026-12-19T14:30:00.000Z'],
+    ['الساعة ٤:٣٠ مساءً بتوقيت القدس', '2026-12-19T14:30:00.000Z'],
+    ['الساعة ٥ إلا تلت مساءً حسب توقيت القدس', '2026-12-19T14:40:00.000Z'],
+  ]) assert.equal(enterDueTime(draft, text)?.dueAt, expected, text);
+  for (const text of ['١٦:٣٠ بتوقيت القاهرة', '١٦:٣٠ بتوقيت القدس والقاهرة', '١٦:٣٠ بتوقيت القدسالجديدة',
+    '١٦:٣٠ بتوقيت Asia/Jerusalem-extra', '١٦:٣٠+02:00 بتوقيت القدس', 'اجتماع الساعة ١٦:٣٠ بتوقيت القدس',
+    '١٦:٣٠ بتوقيت القاهرة بتوقيت القدس']) assert.equal(enterDueTime(draft, text), null, text);
+  assert.ok(enterDueTime(draft, 'الساعة ١٢:٣٠ ليلًا بتوقيت القدس')?.draft?.nightBoundary);
+  assert.equal(parseDue('أرسل التقرير بكرا الساعة ١٦:٣٠ بتوقيت القدس', anchor).dueAt, '2026-12-19T14:30:00.000Z');
+  assert.ok(parseDue('أرسل التقرير بكرا الساعة ١٦:٣٠ بتوقيت القدسالجديدة', anchor).draft?.zoneReview);
+});
+
 test('colloquial noon deadlines retain the day instead of assuming end of day', () => {
   const parse = text => parseDue(text, '2026-12-18T10:00:00Z');
   for (const [when, day] of [

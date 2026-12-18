@@ -358,7 +358,7 @@ function enterDueDate(draft, text) {
 function enterDueTime(draft, text) {
   if (!draft?.day || draft.alternatives || typeof text !== 'string') return null;
   if (draft.hour !== null && !draft.nightBoundary) return null;
-  const normalized = normalize(text.trim());
+  const normalized = normalize(text.trim()).replace(localReplyZone, '');
   const clock = normalized.match(standaloneNumericClock);
   if (clock) {
     const [, rawHour, rawMinute, qualifier] = clock;
@@ -413,7 +413,12 @@ function clockKey({ hour, beforeHour, minute, period, conflictingMinutes, confli
   return JSON.stringify([wallHour, minute, !!qualifier, !!beforeHour, conflictingMinutes, !!conflictingPeriod, !!nightBoundary]);
 }
 
-const statedZone = /(?<![\p{L}\p{M}\p{N}_])(?:بتوقيت|بالتوقيت|حسب\s+توقيت)\s+(Asia\/Jerusalem|[\p{L}\p{M}]+)/giu;
+const jerusalemIanaName = 'Asia/Jerusalem';
+const jerusalemZoneNames = `القدس|${jerusalemIanaName}`;
+const statedZonePrefix = String.raw`(?:بتوقيت|بالتوقيت|حسب\s+توقيت)\s+`;
+const statedZone = new RegExp(String.raw`(?<![\p{L}\p{M}\p{N}_])${statedZonePrefix}(${jerusalemIanaName}|[\p{L}\p{M}]+)`, 'giu');
+const localReplyZone = new RegExp(String.raw`[^\S\r\n]+${statedZonePrefix}(?:${jerusalemZoneNames})$`, 'iu');
+const isJerusalemZone = new RegExp(String.raw`^(?:${jerusalemZoneNames})$`, 'iu');
 const clockWithOffset = /(?<![\d:])\d{1,2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?[^\S\r\n]*(?:Z|[+−-]\d{2}:?\d{2})(?![\p{L}\p{M}\p{N}_])/iu;
 // A standalone zone abbreviation only qualifies a neighboring written clock.
 const clockWithZoneName = /(?:(?<![\d:])\d{1,2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?|(?<![\p{L}\p{M}\p{N}_])الساع[ةه][^\S\r\n]*\d{1,2})[^\S\r\n]*(?:UTC|GMT)(?![\p{L}\p{M}\p{N}_])/iu;
@@ -525,7 +530,7 @@ function parseDue(text, anchorIso) {
     ? { calendarChoices: alternatives.slice(0, maxCalendarChoices) } : {}) };
   const clockMatch = findClock(deadlineText);
   const otherZone = [...normalized.matchAll(statedZone)]
-    .some(([, name]) => !['القدس', 'asia/jerusalem'].includes(name.toLowerCase()));
+    .some(([, name]) => !isJerusalemZone.test(name));
   if (clockWithOffset.test(normalized) || clockWithZoneName.test(normalized) || (otherZone && (findClock(wording) || dates.length))) {
     // A non-local clock can cross midnight during conversion. Ask for both
     // fields instead of applying the configured zone to the written date.
