@@ -1474,6 +1474,9 @@ async function check(bundle, tooling) {
       { name: 'labeled-numeric-clock-reply', anchor: '2020-01-14T09:00:00Z', when: 'بكرا عالظهر',
         day: '2020-01-15', forwardDelay: 0, chosen: 'الساعة ٤:٣٠ مساءً', localTime: '16:30', utcTime: '14:30',
         rejected: ['الساعة ١٦:٣٠ صباحًا', 'الساعة ١٦:٣٠ بتوقيت القاهرة'] },
+      { name: 'jerusalem-zoned-clock-reply', anchor: '2020-01-14T09:00:00Z', when: 'بكرا الصبح',
+        day: '2020-01-15', forwardDelay: 0, chosen: 'الساعة ٩:٣٠ صباحًا بتوقيت القدس', localTime: '09:30', utcTime: '07:30',
+        rejected: ['الساعة ٩:٣٠ صباحًا بتوقيت القاهرة', '٠٩:٣٠+02:00 بتوقيت القدس'] },
     ]) {
       stateDir = mkdtempSync(join(dataDir, `approximate-hour-${fixture.name}-probe-`));
       runtime = boot();
