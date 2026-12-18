@@ -1027,6 +1027,8 @@ async function check(bundle, tooling) {
         // Stage two synthetic updates, one with an inconsistent archived request.
         seedCards.exec(`BEGIN;
           UPDATE messages SET pending_view='{}' WHERE id IN (1401,1402);
+          UPDATE tasks SET due_at='2027-02-30T12:00:00Z', due_draft='{synthetic deadline draft'
+            WHERE id IN (1401,1402);
           ${fixture.breakLink};
           COMMIT;`);
         queuedCards = cardRows(seedCards);
@@ -1043,7 +1045,43 @@ async function check(bundle, tooling) {
         assert.match(report, /بطاقات موقوفة بسبب رابط طلب غير صالح: 1[^\n]*\/pending بطاقات موقوفة/u);
         assert.ok(!report.includes(brokenText));
       };
+      const probeDeadlineLists = async (firstId, blocked) => {
+        const before = [edits.length, downloads.length, reminderAttempts.length];
+        await webhook({ message_id: firstId, text: '/sync' });
+        const report = sends.at(-1).text;
+        assert.match(report, /مواعيد محفوظة غير صالحة لكلّ المدرّبين: 2/u);
+        assert.match(report, blocked
+          ? /مسودّات موعد غير قابلة للقراءة: 2 · \/task 1402\n/u
+          : /مسودّات موعد غير قابلة للقراءة: 2 · \/task 1401، \/task 1402\n/u);
+        assert.ok(!report.includes(brokenText));
+        assert.doesNotMatch(report, /synthetic deadline draft|2027-02-30/u);
+        for (const [offset, command] of ['/pending مسودات موعد تالفة', '/pending مواعيد غير صالحة'].entries()) {
+          await webhook({ message_id: firstId + offset + 1, text: command });
+          const page = sends.at(-1).text;
+          assert.match(page, /\/task 1402\b/u);
+          if (blocked) {
+            assert.match(page, /#1401 · رابط الطلب غير صالح/u);
+            assert.match(page, /\/pending روابط الطلبات/u);
+            assert.doesNotMatch(page, /\/task 1401\b/u);
+          } else {
+            assert.match(page, /\/task 1401\b/u);
+            assert.doesNotMatch(page, /رابط الطلب غير صالح/u);
+          }
+          assert.doesNotMatch(page, /synthetic deadline draft|2027-02-30/u);
+        }
+        await webhook({ message_id: firstId + 3, text: '/pending روابط الطلبات' });
+        const links = sends.at(-1).text;
+        if (blocked) {
+          const problem = fixture.key === 'wrong-task' ? 'الطلب مرتبط برقم تكليف مختلف' : fixture.reason;
+          assert.ok(links.includes(`#1401 · ${problem}`));
+          assert.doesNotMatch(links, /#1402/u);
+        } else {
+          assert.match(links, /لا توجد روابط طلبات أخرى تحتاج إلى مراجعة/u);
+        }
+        assert.deepEqual([edits.length, downloads.length, reminderAttempts.length], before);
+      };
       await probeSync(1403, 1);
+      await probeDeadlineLists(1410, true);
       await webhook({ message_id: 1404, text: '/pending بطاقات' });
       assert.match(sends.at(-1).text, /رسالة #1401[^\n]+رابط الطلب غير صالح/u);
       assert.match(sends.at(-1).text, /رسالة #1402[^\n]+\/task 1402/u);
@@ -1060,6 +1098,7 @@ async function check(bundle, tooling) {
       assert.deepEqual(edits.slice(beforeCardEdits).map(edit => edit.message_id), [queuedCards[1].card_id]);
       await restart();
       await probeSync(1406, 0);
+      await probeDeadlineLists(1414, true);
       await tick(200);
       assert.equal(edits.length, beforeCardEdits + 1);
       assert.equal(downloads.length, beforeCardDownloads);
@@ -1084,6 +1123,7 @@ async function check(bundle, tooling) {
       assert.doesNotMatch(sends.at(-1).text, /بطاقات موقوفة بسبب رابط طلب غير صالح/u);
       await webhook({ message_id: 1409, text: '/pending بطاقات موقوفة' });
       assert.match(sends.at(-1).text, /لا توجد بطاقات موقوفة/u);
+      await probeDeadlineLists(1418, false);
       const beforeRepairCards = sends.filter(message => message.reply_markup).length;
       const beforeRepairReminders = reminderAttempts.length;
       await tick(200);
@@ -1101,7 +1141,7 @@ async function check(bundle, tooling) {
         assert.deepEqual(cardRows(repairedCheck).map(row => ({ ...row })), queuedCards.map(row => ({ ...row, task_id: row.id, review: 'recorded', pending_view: null })));
         assert.deepEqual(cardTasks(repairedCheck), unchangedTasks);
       } finally { repairedCheck.close(); }
-      console.log(`Local workerd kept the ${fixture.key} card blocked across restart and resumed it once after archive repair.`);
+      console.log(`Local workerd kept the ${fixture.key} card blocked across restart and reopened its deadline shortcuts only after archive repair.`);
     }
 
     stateDir = mkdtempSync(join(dataDir, 'courteous-request-probe-'));
