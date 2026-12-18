@@ -2959,6 +2959,27 @@ for (const [label, text] of [
   });
 }
 
+test('a colloquial third-hour reply schedules one reminder at the corrected minute', async t => {
+  const now = new Date('2026-12-16T10:00:00Z');
+  const { db, cards, forward, update, chat } = fixture(t, now);
+  const due = '2026-12-17T14:40:00.000Z';
+  await forward(1, 'أرسل التقرير بكرا المسا', 42, now.getTime() / 1000);
+  const reply = { message: { chat, from: { id: 11 }, message_id: 2, text: 'الساعة ٥ إلا تلت مساءً',
+    reply_to_message: { message_id: 1000 } } };
+  await update(reply);
+  assert.match(cards.get(1000).text, /^الموعد: 2026-12-17 16:40$/mu);
+  const sent = [];
+  const tick = date => sendReminders(db, new Date(date), async (text, replyTo) => sent.push({ text, replyTo }));
+  await tick('2026-12-17T14:39:59Z');
+  assert.equal(sent.length, 0);
+  await tick(due);
+  await update(reply);
+  await tick('2026-12-17T15:00:00Z');
+  assert.deepEqual(sent.map(item => item.replyTo), [1000]);
+  assert.match(sent[0].text, /الموعد: 2026-12-17 16:40 بتوقيت القدس/u);
+  assert.equal(db.prepare('SELECT last_reminder_for FROM tasks WHERE id=1').get().last_reminder_for, due);
+});
+
 test('forwarded documents without captions stay in intake and never infer delivery from the filename', async t => {
   const { db, cards, forward, press, update, chat, api } = fixture(t);
   await forward(1, 'أرسل تقرير الحضور بتاريخ 2025-01-10 الساعة ١٦', 42);

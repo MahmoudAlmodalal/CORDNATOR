@@ -1151,6 +1151,29 @@ test('relative dates keep the Jerusalem day when followed by an approximate peri
   assert.deepEqual(choices.draft?.calendarChoices, ['2026-12-20', '2026-12-24']);
 });
 
+test('a spoken third of an hour works in assignments and time replies, not in task text', () => {
+  const anchor = '2026-12-18T10:00:00Z';
+  const parse = text => parseDue('أرسل التقرير بكرا ' + text, anchor);
+  assert.equal(parse('الساعة ١٧ إلا ثلث').dueAt, '2026-12-19T14:40:00.000Z');
+  assert.equal(parse('الساعة الخامسة إلا تلت مساءً').dueAt, '2026-12-19T14:40:00.000Z');
+  assert.equal(parse('الساعة ١٧ وثلث').dueAt, '2026-12-19T15:20:00.000Z');
+  assert.equal(parse('الساعة ١٧ وثلث التقرير ناقص').dueAt, '2026-12-19T15:00:00.000Z');
+  assert.equal(parse('الساعة ١٧ إلا ربع').dueAt, '2026-12-19T14:45:00.000Z');
+  assert.equal(parse('الساعة ١٧:٣٠ إلا ثلث').dueAt, null);
+  const midnight = parse('الساعة ١٢ إلا تلت ليلًا');
+  assert.equal(midnight.dueAt, null);
+  const midnightOptions = duePrompt(midnight.draft).options;
+  assert.ok(midnightOptions.some(option => option.label.includes('2026-12-18 23:40')));
+  assert.ok(midnightOptions.some(option => option.label.includes('2026-12-19 23:40')));
+  const clearDay = parse('الصبح').draft;
+  assert.equal(enterDueTime(clearDay, 'الساعة ٥ إلا تلت صباحًا').dueAt, '2026-12-19T02:40:00.000Z');
+  assert.equal(enterDueTime(clearDay, 'الساعة ٥ وثلث التقرير'), null);
+  const ambiguous = enterDueTime(clearDay, 'الساعة ٥ إلا تلت');
+  assert.equal(ambiguous.dueAt, null);
+  assert.equal(ambiguous.draft?.minute, 40);
+  assert.equal(ambiguous.draft?.period, null);
+});
+
 test('colloquial noon deadlines retain the day instead of assuming end of day', () => {
   const parse = text => parseDue(text, '2026-12-18T10:00:00Z');
   for (const [when, day] of [

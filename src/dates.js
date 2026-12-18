@@ -180,7 +180,9 @@ const namedHour = String.raw`(?:${hourWords})(?![\p{L}\p{M}\p{N}_])`;
 // A bare number after "and" is a minute only when the time phrase ends there.
 // "17 and 20 pages" must not quietly move a 17:00 deadline to 17:20.
 const numberedMinutes = String.raw`و\s*\d+(?:\s*(?:دقيق[ةه]|دقائق|دقايق)(?![\p{L}\p{M}\p{N}_])|(?=\s*(?:(?:${periodWords})(?![\p{L}\p{M}\p{N}_])|[.،,؛!?؟)]|$)))`;
-const clockFraction = String.raw`و\s*(?:ال)?(?:نصف?|ربع)|الا\s+ربع|${numberedMinutes}`;
+// A third can describe part of a report. Accept it only where a clock can end.
+const thirdHour = String.raw`(?:و\s*|الا\s+)(?:ثلث|تلت)(?=\s*(?:(?:${periodWords}|بتوقيت)(?![\p{L}\p{M}\p{N}_])|[.،,؛!?؟)]|$))`;
+const clockFraction = String.raw`و\s*(?:ال)?(?:نصف?|ربع)|الا\s+ربع|${thirdHour}|${numberedMinutes}`;
 const hourName = word => writtenHours.get(word?.replace(/\s+/gu, ' '));
 const labeledClock = new RegExp(String.raw`الساع[ةه]\s*(\d[\d:]*|${namedHour})(?:\s*(${clockFraction})(?![\p{L}\p{M}\p{N}_]))?`, 'u');
 const standaloneClock = new RegExp(String.raw`^(?:(الساع[ةه])\s*)?(\d{1,2}|${namedHour})(?:\s*(${clockFraction}))?(?:\s*(${periodWords}))?$`, 'u');
@@ -323,7 +325,9 @@ function startDue(anchorIso) {
 function spokenMinutes(tail) {
   const beforeHour = tail?.startsWith('الا');
   const digits = tail?.match(/^و\s*(\d+)/u)?.[1];
-  const minute = digits != null ? Number(digits) : beforeHour ? 45 : tail?.endsWith('ربع') ? 15 : tail ? 30 : 0;
+  const third = /(?:ثلث|تلت)$/u.test(tail ?? '');
+  const minute = digits != null ? Number(digits) : third ? (beforeHour ? 40 : 20)
+    : beforeHour ? 45 : tail?.endsWith('ربع') ? 15 : tail ? 30 : 0;
   return { beforeHour, minute };
 }
 
