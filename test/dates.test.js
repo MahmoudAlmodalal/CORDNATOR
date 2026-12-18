@@ -946,6 +946,36 @@ test('explicit Gregorian year boundaries use the original Jerusalem year and nee
     '2026-12-30T15:00:00.000Z');
 });
 
+test('formal first and last day phrases are not mistaken for today', () => {
+  const anchor = '2026-12-29T08:00:00Z';
+  const first = 'في اليوم الأول من السنة الميلادية القادمة';
+  const last = 'في اليوم الأخير من هذه السنة الميلادية';
+  for (const [wording, expected] of [
+    [first, '2027-01-01'],
+    [last, '2026-12-31'],
+    ['في اليوم الأول من الشهر القادم', '2027-01-01'],
+    ['في اليوم الأخير من هذا الشهر', '2026-12-31'],
+    ['اليوم', '2026-12-29'],
+  ]) assert.equal(parseDue(`أرسل التقرير ${wording} الساعة ١٨:٠٠`, anchor).dueAt,
+    `${expected}T16:00:00.000Z`, wording);
+  const missing = parseDue(`أرسل التقرير ${first}`, anchor);
+  assert.equal(missing.dueAt, null);
+  assert.equal(missing.draft?.day, '2027-01-01');
+  assert.equal(missing.draft?.hour, null);
+  const competing = parseDue(`أرسل التقرير ${last} أو ${first} الساعة ١٨:٠٠`, anchor);
+  assert.equal(competing.dueAt, null);
+  assert.deepEqual(competing.draft?.calendarChoices, ['2026-12-31', '2027-01-01']);
+  for (const wording of [
+    'في اليوم الأول من السنة الهجرية القادمة', 'في اليوم الأخير من هذه السنة الدراسية',
+    'في اليوم الأول من السنة القادمة', 'في اليوم الأول للعمل',
+    'قبل اليوم الأول من السنة الميلادية القادمة',
+  ]) {
+    const result = parseDue(`أرسل التقرير ${wording} الساعة ١٨:٠٠`, anchor);
+    assert.equal(result.dueAt, null, wording);
+    assert.equal(result.draft?.day, null, wording);
+  }
+});
+
 test('Arabic Gregorian month names resolve only with a valid explicit day and year', () => {
   const anchor = '2026-12-29T08:00:00Z';
   for (const [wording, expected] of [
