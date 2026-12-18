@@ -1259,6 +1259,8 @@ async function check(bundle, tooling) {
         complete: 'أرسلت التقرير بدون أول صفحتين، وبعدين أرسلت التقرير كامل' },
       { name: 'interrupted-upload', incomplete: 'رفعت التقرير لكن الرفع وقف بالنص',
         complete: 'رفعت التقرير، الرفع وقف بالنص، وبعدين أعدت رفع التقرير', remindBeforeConfirmation: true },
+      { name: 'withdrawn-delivery', incomplete: 'رفعت التقرير، قصدي جهزته بس',
+        complete: 'رفعت التقرير', remindBeforeConfirmation: true },
     ]) {
       stateDir = mkdtempSync(join(dataDir, scenario.name + '-resend-probe-'));
       runtime = boot();
