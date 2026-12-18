@@ -291,19 +291,32 @@ const pageFollowupSeparator = /[،,؛;.!]+\s*(?=(?:و\s*)?(?:بعدين|بعده
 const firstPagedDocument = new RegExp(String.raw`^(?:كل\s+)?(${pagedDocument})${deliverableEnd}`, 'u');
 const completedSameDocument = /^(?:و\s*)?(?:بعدين|بعدها|ثم)\s+(?:رفعته|ارسلته|بعثته)\s+كامل(?:ا)?$/u;
 
-// An explicitly required feature must be present in the same report's
-// replacement. A signed copy does not supply a missing seal, or vice versa.
-function requiredDocumentFeature(name, restored) {
-  const required = String.raw`(?:ال)?${name}(?:\s+تبعه)?\s+(?:ال)?مطلوب`;
+// A correction must supply every explicitly required feature of the same report.
+const signatureName = '(?:ال)?توقيع';
+const sealName = '(?:ال)?ختم';
+const requiredFeatureName = name => String.raw`${name}(?:\s+تبعه)?\s+(?:ال)?مطلوب`;
+const requiredSignature = requiredFeatureName(signatureName);
+const requiredSeal = requiredFeatureName(sealName);
+const bothOrders = (a, b) => String.raw`(?:${a}\s+و\s*${b}|${b}\s+و\s*${a})`;
+const requiredPair = String.raw`(?:${bothOrders(requiredSignature, requiredSeal)}|${bothOrders(signatureName, sealName)}\s+(?:ال)?مطلوب(?:ين|ان))`;
+const signed = '(?:ال)?موقع(?:ا)?';
+const sealed = '(?:ال)?مختوم(?:ا)?';
+const restoredPair = String.raw`${bothOrders(signed, sealed)}|ب${requiredPair}`;
+
+function requiredDocumentFeature(required, restored) {
   const missing = String.raw`${clauseConnector}?(?:(?:بدون|من\s+دون|الا|باستثناء)\s+${required}|(?:ناقص|ينقصه)\s+${required}|${required}\s+(?:ناقص|مفقود|غير\s+موجود))`;
   const tail = String.raw`${completenessPrefix}${missing}${deliveryCourtesy}\s*[.،,؛;!]*$`;
   return {
     document: new RegExp(String.raw`^(${pagedDocument})${immediatePageClause}${tail}`, 'u'),
     fronted: new RegExp(String.raw`^(?:[،,؛;]\s*)?${tail}`, 'u'),
-    restored: new RegExp(String.raw`^(${pagedDocument})\s+(?:(?:ال)?${restored}(?:ا)?|بال${name}\s+المطلوب)$`, 'u'),
+    restored: new RegExp(String.raw`^(${pagedDocument})\s+(?:${restored})$`, 'u'),
   };
 }
-const requiredFeatures = [requiredDocumentFeature('توقيع', 'موقع'), requiredDocumentFeature('ختم', 'مختوم')];
+const requiredFeatures = [
+  requiredDocumentFeature(requiredSignature, String.raw`${signed}|بالتوقيع\s+المطلوب|${restoredPair}`),
+  requiredDocumentFeature(requiredSeal, String.raw`${sealed}|بالختم\s+المطلوب|${restoredPair}`),
+  requiredDocumentFeature(requiredPair, restoredPair),
+];
 
 function reportsMissingRequiredFeature(delivery, leadingSubject) {
   const separator = pageFollowupSeparator.exec(delivery);

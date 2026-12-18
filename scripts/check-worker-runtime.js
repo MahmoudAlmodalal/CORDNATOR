@@ -1562,6 +1562,8 @@ async function check(bundle, tooling) {
         complete: 'بعثت التقرير الموقّع', remindBeforeConfirmation: true },
       { name: 'required-seal', incomplete: 'رفعت التقرير بدون الختم المطلوب',
         complete: 'بعثت التقرير المختوم', remindBeforeConfirmation: true },
+      { name: 'required-signature-and-seal', incomplete: 'رفعت التقرير بدون التوقيع والختم المطلوبين، وبعدها بعثت التقرير الموقّع',
+        complete: 'بعثت التقرير الموقّع والمختوم', remindBeforeConfirmation: true },
       { name: 'missing-pages', incomplete: 'أرسلت التقرير بدون أول صفحتين، وبعدين رح أرسلهم',
         complete: 'أرسلت التقرير بدون أول صفحتين، وبعدين أرسلت التقرير كامل' },
       { name: 'interrupted-upload', incomplete: 'رفعت التقرير لكن الرفع وقف بالنص',

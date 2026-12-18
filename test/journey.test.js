@@ -1099,7 +1099,8 @@ test('confirmed partial deliveries leave the task open and its reminder active',
     'رفعت تقرير الحضور كامل إلا صفحة وحدة',
     'رفعت تقرير الحضور، بس ناقص صفحتين', 'رفعت تقرير الحضور، بس المرفق تبعه ناقص', 'رفعت تقرير الحضور كامل إلا المرفق',
     'رفعت تقرير الحضور بدون التوقيع المطلوب', 'رفعت تقرير الحضور بس التوقيع المطلوب ناقص',
-    'رفعت تقرير الحضور بدون الختم المطلوب', 'رفعت تقرير الحضور بس الختم المطلوب ناقص'];
+    'رفعت تقرير الحضور بدون الختم المطلوب', 'رفعت تقرير الحضور بس الختم المطلوب ناقص',
+    'رفعت التقرير بدون التوقيع والختم المطلوبين، وبعدها بعثت التقرير الموقّع'];
   for (const [index, text] of partial.entries()) {
     const id = index + 2;
     await forward(id, text, 42);
@@ -1115,7 +1116,7 @@ test('confirmed partial deliveries leave the task open and its reminder active',
   assert.match(reminders[0], /تقرير الحضور/u);
 
   const finalId = partial.length + 2;
-  await forward(finalId, 'سلّمت التقرير الموقّع، والملف الثاني غير مكتمل', 42);
+  await forward(finalId, 'سلّمت التقرير الموقّع والمختوم، والملف الثاني غير مكتمل', 42);
   assert.equal(task().status, 'following');
   await press(999 + finalId, 'تأكيد الربط');
   assert.deepEqual({ ...task() }, { status: 'done', due_at: due });

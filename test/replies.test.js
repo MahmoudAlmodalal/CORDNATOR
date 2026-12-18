@@ -349,6 +349,24 @@ test('a required seal is tracked separately from a signature on the same report'
   ]) assert.equal(replyOutcome(text), 'done', text);
 });
 
+test('a delivery missing both required marks needs a resend with both on the same document', () => {
+  for (const text of [
+    'رفعت التقرير بدون التوقيع والختم المطلوبين',
+    'رفعت التقرير بدون التوقيع المطلوب والختم المطلوب',
+    'بعثت الملف بدون الختم والتوقيع المطلوبين',
+    'رفعت التقرير بدون الختم والتوقيع المطلوبين، وبعدها بعثت التقرير الموقّع',
+    'رفعت التقرير بدون التوقيع والختم المطلوبين، وبعدها بعثت التقرير المختوم',
+    'رفعت التقرير بدون التوقيع والختم المطلوبين، وبعدها بعثت الملف الموقّع والمختوم',
+    'رفعت التقرير بدون التوقيع والختم المطلوبين، وبعدها بعثت التقرير كامل',
+  ]) assert.equal(replyOutcome(text), 'followup', text);
+  for (const text of [
+    'رفعت التقرير بدون التوقيع والختم المطلوبين، وبعدها بعثت التقرير الموقّع والمختوم',
+    'رفعت التقرير بدون الختم المطلوب والتوقيع المطلوب، وبعدها بعثت التقرير المختوم والموقّع',
+    'رفعت التقرير بدون الختم المطلوب، وبعدها بعثت التقرير الموقّع والمختوم',
+    'رفعت التقرير، بس توقيع العرض وختمه ناقصين',
+  ]) assert.equal(replyOutcome(text), 'done', text);
+});
+
 test('a missing attachment of the delivered report keeps it open, unlike an unrelated attachment', () => {
   for (const text of [
     'رفعت التقرير، بس المرفق تبعه ناقص',
