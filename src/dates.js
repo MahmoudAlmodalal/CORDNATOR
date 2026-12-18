@@ -157,7 +157,7 @@ const gregorianMonths = new Map([
 const namedCalendarMonths = space => [...gregorianMonths.keys()].map(name => name.replace(' ', space)).join('|');
 const compactNamedDayPhrase = String.raw`(?<![\d:/-])(?:اليوم${inlineSpace})?(\d{1,2}${additionalNumberedDays})${inlineSpace}(?:من${inlineSpace})?(${namedCalendarMonths(inlineSpace)})(?:${inlineSpace}(\d{4})(?![\p{L}\p{M}\p{N}_]))?`;
 const compactNamedCalendarDays = dayPhrase(compactNamedDayPhrase, 'gu');
-const beforeCompactNamedDay = dayPhrase(String.raw`قبل\s+(?:(?:حلول|بداي[ةه]|يوم|تاريخ)\s+)?${compactNamedDayPhrase}`);
+const cutoffBeforeCompactDate = dayPhrase(String.raw`قبل\s+(?:(?:حلول|بداي[ةه]|يوم|تاريخ)\s+)?$`);
 const dayMonthPattern = space => String.raw`(\d{1,2})${space}(${namedCalendarMonths(space)})`;
 const namedDatePattern = space => String.raw`${dayMonthPattern(space)}${space}(\d{4})`;
 const namedDate = namedDatePattern(String.raw`\s+`);
@@ -168,6 +168,9 @@ const weekdayDateSeparator = String.raw`${inlineSpace}(?:الموافق${inlineS
 // Parentheses must wrap exactly one date, not an unrelated note.
 const wrappedDatePattern = date => String.raw`(?:${weekdayDateSeparator})?\((?:${inlineSpace})?${date}(?:${inlineSpace})?\)`;
 const weekdayAlternation = weekdayNames.join('|');
+const weekdayBeforeCompactDate = dayPhrase(
+  String.raw`(?<weekday>${weekdayAlternation})(?:${weekdayDateSeparator}|(?:${weekdayDateSeparator})?(?<opening>\()(?:${inlineSpace})?)$`);
+const compactDateClosing = new RegExp(String.raw`^(?:${inlineSpace})?\)`, 'u');
 const weekdayWithDate = dayPhrase(String.raw`(?<weekday>${weekdayAlternation})(?:${weekdayDateSeparator}(?<plain>${standaloneDate})|${wrappedDatePattern(String.raw`(?<wrapped>${standaloneDate})`)})`, 'gu');
 const yearlessDayMonth = dayMonthPattern(inlineSpace);
 const weekdayWithYearlessDate = dayPhrase(String.raw`(?:${weekdayAlternation})(?:${weekdayDateSeparator}${yearlessDayMonth}(?!\s+\d{4}(?![\p{L}\p{M}\p{N}_]))|${wrappedDatePattern(yearlessDayMonth)})`);
@@ -258,14 +261,27 @@ function needsOffsetAnchor(text) {
     && !calendarOffsetTail.test(tail);
 }
 
+function compactDateBounds(text, match) {
+  const end = match.index + match[0].length;
+  const prefix = weekdayBeforeCompactDate.exec(text.slice(0, match.index));
+  const closing = prefix?.groups.opening ? compactDateClosing.exec(text.slice(end)) : null;
+  if (!prefix || (prefix.groups.opening && !closing)) return { start: match.index, end };
+  return { start: prefix.index, end: end + (closing?.[0].length ?? 0), weekday: prefix.groups.weekday };
+}
+
 function calendarCandidates(text, anchor) {
   const compactNamed = [...text.matchAll(compactNamedCalendarDays)];
-  // Don't reinterpret the word "today" or the last written date inside a list.
-  const candidates = ordinaryCalendarCandidates(compactNamed.length ? text.replace(compactNamedCalendarDays, ' ') : text, anchor);
+  // Don't reinterpret the attached weekday, "today", or the last date as another option.
+  let outside = text;
+  for (let index = compactNamed.length - 1; index >= 0; index--) {
+    const { start, end } = compactDateBounds(text, compactNamed[index]);
+    outside = outside.slice(0, start) + ' ' + outside.slice(end);
+  }
+  const candidates = ordinaryCalendarCandidates(outside, anchor);
   for (const match of compactNamed) {
     const [, days, name, year] = match;
     const suffix = text.slice(match.index + match[0].length);
-    if (!year || beforeCompactNamedDay.test(text) || otherEventMention.test(text) ||
+    if (!year || cutoffBeforeCompactDate.test(text.slice(0, compactDateBounds(text, match).start)) || otherEventMention.test(text) ||
         /^\s+(?:ه|هجري)(?![\p{L}\p{M}\p{N}_])/u.test(suffix)) {
       candidates.push(null);
       continue;
@@ -604,11 +620,12 @@ const sharedNumberedDayClock = new RegExp(
   String.raw`^${inlineSpace}الساع[ةه]${inlineSpace}${exactClock}(?:${inlineSpace}(?:صباحا?|مساء))?\s*[.!؟?]*\s*$`, 'u');
 function hasSharedNumberedDayClock(text, dates) {
   if (dates.includes(null)) return false;
-  const [list, extra] = [...text.matchAll(numberedMonthDay), ...text.matchAll(compactNamedCalendarDays)];
+  const relative = [...text.matchAll(numberedMonthDay)];
+  const [list, extra] = [...relative, ...text.matchAll(compactNamedCalendarDays)];
   if (!list || extra || list[1].match(/\d+/gu)?.length !== dates.length) return false;
   // Only a single written clock immediately after the complete list is shared.
-  return sharedNumberedDayClock.test(text.slice(list.index + list[0].length)) &&
-    !findClock(text.slice(0, list.index));
+  const bounds = relative.length ? { start: list.index, end: list.index + list[0].length } : compactDateBounds(text, list);
+  return sharedNumberedDayClock.test(text.slice(bounds.end)) && !findClock(text.slice(0, bounds.start));
 }
 const inlineClockChoices = new RegExp(String.raw`(?<![\p{L}\p{M}\p{N}_])(?:قصدي|اقصد)(?![\p{L}\p{M}\p{N}_])|${clockSlash}`, 'u');
 const meetingWords = '(?:ال)?(?:اجتماع|لقاء)';
@@ -696,6 +713,16 @@ function hasWeekdayDateConflict(text, anchor) {
     const [day] = calendarCandidates(plain ?? wrapped, anchor);
     if (day && new Date(day + 'T00:00:00Z').getUTCDay() !== weekdayNames.indexOf(weekday)) return true;
   }
+  for (const list of text.matchAll(compactNamedCalendarDays)) {
+    const { weekday } = compactDateBounds(text, list);
+    const [, days, name, year] = list;
+    if (!weekday || !year) continue;
+    // A leading weekday qualifies the first choice, not the entire list.
+    const first = days.match(/\d+/u)[0].padStart(2, '0');
+    const month = gregorianMonths.get(name.replace(/\s+/gu, ' ')).padStart(2, '0');
+    const firstDate = `${year}-${month}-${first}`;
+    if (validCalendarDay(firstDate) && new Date(firstDate + 'T00:00:00Z').getUTCDay() !== weekdayNames.indexOf(weekday)) return true;
+  }
   return false;
 }
 
@@ -748,7 +775,10 @@ function parseDue(text, anchorIso) {
     return finish({ page: anchor, day: null, hour: null, minute: 0, period: null, zoneReview: true });
   }
   // Neither a meeting with a possible correction nor a calendar cutoff supplies a deadline.
-  if (delivery?.competingClauses || beforeCompactNamedDay.test(deadlineText)) return startDue(anchorIso);
+  if (delivery?.competingClauses || [...deadlineText.matchAll(compactNamedCalendarDays)]
+    .some(match => cutoffBeforeCompactDate.test(deadlineText.slice(0, compactDateBounds(deadlineText, match).start)))) {
+    return startDue(anchorIso);
+  }
   // Neither endpoint nor a clock that may belong to one is a single deadline.
   if (numberedCalendarDaySpan.test(deadlineText) || calendarDaySpan.test(deadlineText)) {
     return finish({ page: anchor, day: null, hour: null, minute: 0, period: null, rangeReview: true });

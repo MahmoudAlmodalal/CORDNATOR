@@ -2107,3 +2107,22 @@ test('compact written Gregorian months apply to every alternative date', () => {
   assert.deepEqual(parseDue('أرسل التقرير ٢ يناير ٢٠٢٧ أو ٣ فبراير ٢٠٢٧ الساعة ١٨:٣٠', anchor).draft.calendarChoices,
     ['2027-01-02', '2027-02-03']);
 });
+
+test('an attached weekday qualifies the first named date without inventing another choice', () => {
+  const anchor = '2026-12-31T14:00:00Z';
+  for (const phrase of ['الجمعة ٢ أو ٣ يناير ٢٠٢٧', 'الجمعة الموافق ٢ أو ٣ يناير ٢٠٢٧', 'الجمعة (٢ أو ٣ يناير ٢٠٢٧)']) {
+    const result = parseDue(`أرسل التقرير ${phrase} الساعة ١٨:٣٠`, anchor);
+    assert.deepEqual(result, { dueAt: null, draft: { ...startDue(anchor).draft, weekdayReview: true } }, phrase);
+  }
+  for (const phrase of ['السبت ٢ أو ٣ يناير ٢٠٢٧', 'السبت (٢ أو ٣ يناير ٢٠٢٧)', 'السبت الموافق ٢، ٣ أو ٤ يناير ٢٠٢٧']) {
+    const result = parseDue(`أرسل التقرير ${phrase} الساعة ١٨:٣٠`, anchor);
+    assert.equal(result.dueAt, null);
+    assert.equal(result.draft.weekdayReview, undefined);
+    assert.deepEqual(result.draft.calendarChoices, phrase.includes('٤') ? ['2027-01-02', '2027-01-03', '2027-01-04'] : ['2027-01-02', '2027-01-03']);
+    assert.equal(result.draft.hour, 18);
+  }
+  const distinct = parseDue('أرسل التقرير ٢ أو ٣ يناير ٢٠٢٧ أو الجمعة الساعة ١٨:٣٠', anchor);
+  assert.deepEqual(distinct.draft.calendarChoices, ['2027-01-01', '2027-01-02', '2027-01-03']);
+  assert.equal(parseDue('أرسل التقرير الجمعة ٢ أو ٣ يناير الساعة ١٨:٣٠', anchor).draft.yearReview, true);
+  assert.deepEqual(parseDue('أرسل التقرير قبل السبت (٢ أو ٣ يناير ٢٠٢٧) الساعة ١٨:٣٠', anchor), startDue(anchor));
+});
