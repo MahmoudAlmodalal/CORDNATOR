@@ -1163,6 +1163,46 @@ async function check(bundle, tooling) {
     } finally { politeStore.close(); }
     console.log('Local workerd kept the trainer-scoped intake private across restart and replay, and unassigned work stayed in the general queue.');
 
+    stateDir = mkdtempSync(join(dataDir, 'captionless-media-probe-'));
+    runtime = boot();
+    const media = [
+      { ...forward, message_id: 1661, text: undefined, photo: [{ file_id: 'synthetic-private-photo' }] },
+      { ...forward, message_id: 1662, text: undefined, video: { file_id: 'synthetic-private-video', file_name: 'تم التسليم.mp4' } },
+    ];
+    const mediaCards = [];
+    const beforeMedia = [reminderAttempts.length, downloads.length];
+    for (const message of media) {
+      await webhook(message);
+      mediaCards.push(100 + sends.length);
+      assert.match(sends.at(-1).text, /لا يوجد نصّ أو تعليق محفوظ/u);
+      assert.doesNotMatch(sends.at(-1).text, /synthetic-private|تم التسليم|تأكيد الربط/u);
+    }
+    await restart();
+    const beforeReplay = sends.length;
+    for (const message of media) await webhook(message);
+    assert.equal(sends.length, beforeReplay, 'replaying media does not create duplicate cards');
+    await webhook({ message_id: 1663, text: '/pending فرز' });
+    assert.match(sends.at(-1).text, /\/intake 1661/u);
+    assert.match(sends.at(-1).text, /رسالة #1662/u);
+    for (const [i, message] of media.entries()) {
+      await webhook({ message_id: 1664 + i, text: `/intake ${message.message_id}` });
+      assert.equal(edits.at(-1).message_id, mediaCards[i]);
+      assert.ok(edits.at(-1).text.includes(`رسالة #${message.message_id}`));
+      assert.match(edits.at(-1).text, /لا يوجد نصّ أو تعليق محفوظ/u);
+    }
+    assert.deepEqual([reminderAttempts.length, downloads.length], beforeMedia);
+    await runtime.dispose();
+    runtime = undefined;
+    const mediaStore = new DatabaseSync(findDisposableTracker(stateDir, []), { readOnly: true });
+    try {
+      const archived = mediaStore.prepare('SELECT id,original_text,type,review,task_id FROM messages ORDER BY id').all();
+      assert.deepEqual(archived.map(row => ({ ...row })), media.map(message => ({
+        id: message.message_id, original_text: '', type: 'unknown', review: 'pending', task_id: null,
+      })));
+      assert.equal(mediaStore.prepare('SELECT count(*) AS total FROM tasks').get().total, 0);
+    } finally { mediaStore.close(); }
+    console.log('Local workerd reopened captionless photo and video intake after restart without creating a task.');
+
     stateDir = mkdtempSync(join(dataDir, 'deadline-draft-probe-'));
     runtime = boot();
     const draftTask = { ...forward, message_id: 1701 };
