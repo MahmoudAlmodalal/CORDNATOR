@@ -3121,7 +3121,7 @@ test('an outdated request card cannot change a deadline before the archive link 
   assert.ok(task().due_draft);
   const notice = /ما انحفظ التعديل[^\n]+رابط الطلب المحفوظ غير صالح/u;
   const sent = [], answers = [];
-  api.send = async text => sent.push(text);
+  api.send = async (text, replyTo) => sent.push({ text, replyTo });
   api.answer = async (_id, text) => answers.push(text);
   const snapshot = () => [
     task(),
@@ -3139,22 +3139,55 @@ test('an outdated request card cannot change a deadline before the archive link 
   await update(heldReply);
   assert.match(answers[0], notice);
   assert.equal(sent.length, 1);
-  assert.match(sent[0], notice);
+  assert.match(sent[0].text, notice);
+  assert.equal(sent[0].text.split('\n').at(-1), '/pending روابط الطلبات');
+  assert.equal(sent[0].replyTo, 10);
   assert.deepEqual(snapshot(), before);
   assert.equal(cards.get(1000), existing);
 
+  db.exec("UPDATE messages SET pending_view='{}' WHERE id=1");
+  const queued = snapshot();
+  await update(reply(12));
+  assert.match(sent.at(-1).text, notice);
+  assert.equal(sent.at(-1).text.split('\n').at(-1), '/pending بطاقات موقوفة');
+  assert.equal(sent.at(-1).replyTo, 12);
+  assert.deepEqual(snapshot(), queued);
+  assert.equal(cards.get(1000), existing);
+
+  db.prepare('UPDATE messages SET pending_view=NULL WHERE id=1').run();
   setReview.run('recorded');
   const repaired = snapshot();
   await update(heldTap);
   await update(heldReply);
+  await update(reply(12));
   assert.match(answers[1], notice);
-  assert.equal(sent.length, 1);
+  assert.equal(sent.length, 2);
   assert.deepEqual(snapshot(), repaired);
   assert.equal(cards.get(1000), existing);
   await update(reply(11));
   assert.equal(task().due_at, '2026-12-17T15:00:00.000Z');
   assert.equal(task().due_draft, null);
   assert.match(cards.get(1000).text, /^الموعد: 2026-12-17 17:00$/mu);
+});
+
+test('a typed reply on a closed broken card does not point to an unrelated review queue', async t => {
+  const { db, forward, update, api, chat, cards } = fixture(t, new Date('2026-12-16T10:00:00Z'));
+  await forward(2, 'أرسل تقريرًا خاصًا', 42);
+  const previousCard = cards.get(1000);
+  db.exec(`UPDATE tasks SET status='done' WHERE id=2;
+    UPDATE messages SET pending_view=NULL,review='pending' WHERE id=2;`);
+  const state = () => ['messages', 'tasks'].map(table => db.prepare(`SELECT * FROM ${table} WHERE id=2`).get());
+  const before = state(), notices = [];
+  api.send = async (text, replyTo) => notices.push({ text, replyTo });
+  const message = { chat, from: { id: 11 }, message_id: 13, text: '١٧:٠٠', reply_to_message: { message_id: 1000 } };
+  await update({ message });
+  await update({ message });
+  assert.equal(notices.length, 1);
+  assert.equal(notices[0].replyTo, 13);
+  assert.match(notices[0].text, /رابط الطلب المحفوظ غير صالح[^\n]+راجع الأرشيف/u);
+  assert.doesNotMatch(notices[0].text, /\/pending|تقريرًا خاصًا/u);
+  assert.deepEqual(state(), before);
+  assert.equal(cards.get(1000), previousCard);
 });
 
 test('a linked but unrecorded queued request waits without blocking valid cards or intake', async t => {

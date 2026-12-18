@@ -26,7 +26,12 @@ const reviewDeliveryTarget = 'ما انحفظ الربط. الردّ يشير إ
 const useLatestCard = 'ما انحفظ اختيارك. افتح أحدث بطاقة وحاول من جديد.';
 const directoryHeldTap = 'ما انحفظ اختيارك بسبب دليل المدرّبين. راجع /sync واضغط من جديد بعد ما ينصلح.';
 const brokenRequestCardNotice = 'تعذّر فتح البطاقة: رابط الطلب المحفوظ للتكليف غير صالح.';
-const brokenRequestEditNotice = 'ما انحفظ التعديل. رابط الطلب المحفوظ غير صالح. راجع /pending روابط الطلبات.';
+const brokenRequestEditReason = 'ما انحفظ التعديل. رابط الطلب المحفوظ غير صالح.';
+const brokenRequestEditNotice = `${brokenRequestEditReason} راجع /pending روابط الطلبات.`;
+const requestLinkNotice = (db, id, reason) => {
+  const command = brokenRequestReviewCommand(db, id);
+  return reason + (command ? ` للمراجعة، أرسل:\n${command}` : ' راجع الأرشيف.');
+};
 const requestCardLinkIsBroken = (db, id) => db.prepare(`SELECT 1 FROM messages m
   WHERE m.id=? AND (${brokenRequestCardLink()})`).get(id) != null;
 const directoryHeldDeadline = 'ما انحفظ الموعد بسبب دليل المدرّبين. راجع /sync وابعت الموعد من جديد بعد ما ينصلح.';
@@ -251,8 +256,7 @@ async function showCard(db, api, message, { kind, id }) {
       WHERE t.id=?`).get(id);
     if ((!row && isTask && db.prepare('SELECT 1 FROM tasks WHERE id=?').get(id)) ||
         (row && !isTask && requestCardLinkIsBroken(db, row.id))) {
-      const command = brokenRequestReviewCommand(db, id);
-      return { notice: brokenRequestCardNotice + (command ? ` للمراجعة، أرسل:\n${command}` : ' راجع الأرشيف.') };
+      return { notice: requestLinkNotice(db, id, brokenRequestCardNotice) };
     }
     if (!row || (grouped && !hasMultipleKpiScores(row.original_text)) || (evaluation && !kpiEntry(row.original_text))) return { notice: review ? 'لم أجد ردًّا بهذا الرقم بانتظار المراجعة.'
       : intake ? 'لم أجد رسالة بهذا الرقم بانتظار الفرز.'
@@ -342,7 +346,8 @@ function route(db, update, config, now) {
     if (!m) return;
     if (m.type === 'request' && requestCardLinkIsBroken(db, m.id)) {
       const held = db.prepare('INSERT OR IGNORE INTO settings(key,value) VALUES (?,?)').run(key, brokenRequestReceipt);
-      return held.changes ? notifyBrokenRequest : passiveCardUpdate;
+      return held.changes ? { kind: notifyBrokenRequest, text: requestLinkNotice(db, m.id, brokenRequestEditReason) }
+        : passiveCardUpdate;
     }
     if (m.review === 'excluded') return;
     const taskCard = m.type === 'request' && m.task_id === m.id;
@@ -484,9 +489,10 @@ async function handleUpdate(db, update, config, api, now = new Date()) {
   const { id, notice, passive } = transaction(db, () => query
     ? routeCallback(db, query, now) : { id: route(db, update, config, now) });
   if (id === passiveCardUpdate) return passiveCardUpdate;
-  if (id === notifyStaleDeadline || id === notifyBrokenRequest || id === notifyForeignDeadlineZone) {
+  const brokenRequest = id?.kind === notifyBrokenRequest;
+  if (id === notifyStaleDeadline || brokenRequest || id === notifyForeignDeadlineZone) {
     if (api.ready?.() !== false) {
-      const text = id === notifyBrokenRequest ? brokenRequestEditNotice
+      const text = brokenRequest ? id.text
         : id === notifyForeignDeadlineZone ? foreignDeadlineZoneNotice : staleDeadlineNotice;
       try { await api.send(text, update.message.message_id); } catch (error) {
         // The change was already rejected. A failed notice must not start unrelated retries.
