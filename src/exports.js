@@ -147,7 +147,11 @@ async function exportPending(db, upload, clock = Date.now) {
   transaction(db, () => {
     const clear = db.prepare('DELETE FROM settings WHERE key=? AND value=?');
     const completed = clear.run('export_pending', pending.value);
-    if (clear.run(archiveCheckpoint, pending.value).changes) remove.run(archiveSnapshotCheckpoint);
+    const remaining = select.get('export_pending')?.value;
+    // If newer data was queued during tracking upload, the archive receipt
+    // still describes what reached OneDrive. Recheck its hash on the next run.
+    const newerPending = validExportGeneration(remaining) && BigInt(remaining) > BigInt(pending.value);
+    if (!newerPending && clear.run(archiveCheckpoint, pending.value).changes) remove.run(archiveSnapshotCheckpoint);
     if (throttle) remove.run(exportThrottle);
     if (completed.changes) {
       remove.run(lastExportIssue);

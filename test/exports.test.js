@@ -1018,45 +1018,51 @@ test('tracking Excel shows a confirmed broken-link follow-up until the replaceme
   assert.deepEqual(await snapshot(), [deadline, 'أبلغ بالإنجاز', replacement, '2026-12-15 16:10:00']);
 });
 
-test('a confirmed tracking retry cannot clear a newer archive and deadline queued during its send', async t => {
-  const db = openDb();
-  t.after(() => db.close());
-  const now = Date.parse('2026-12-17T10:00:00Z');
-  loadTrainers(db, [{ id: 'a', name: 'أحمد' }]);
-  db.exec(`INSERT INTO tasks(id,trainer_id,title,due_at) VALUES
-    (1,'a','تقرير تجريبي','2026-12-18T14:00:00.000Z');
-    INSERT INTO messages(id,message_key,received_at,original_text,type,review,trainer_id,task_id) VALUES
-    (1,'fixture:1','2026-12-17T08:00:00Z','أرسل التقرير','request','recorded','a',1);`);
-  const sent = [];
-  const upload = async (file, data) => { sent.push([file, data]); };
-  const status = () => exportStatus(db, now);
-  markDirty(db);
-  await assert.rejects(exportPending(db, async (file, data) => {
-    if (file === tracking) throw Error('synthetic tracking failure');
-    await upload(file, data);
-  }, () => now), /synthetic tracking failure/u);
-  assert.equal(status().archiveUploaded, true);
-  await exportPending(db, async (file, data) => {
-    assert.equal(file, tracking, 'a matching archive does not upload again on this retry');
-    await Promise.resolve();
-    db.exec(`UPDATE tasks SET due_at='2026-12-19T15:00:00.000Z' WHERE id=1;
-      INSERT INTO messages(id,message_key,received_at,original_text,type,review,trainer_id) VALUES
-      (2,'fixture:2','2026-12-17T09:00:00Z','تحديث جديد أثناء الرفع','note','recorded','a');`);
+for (const archiveChanged of [true, false]) {
+  test(`a confirmed tracking retry preserves newer edits during its send (archive ${archiveChanged ? 'changed' : 'unchanged'})`, async t => {
+    const db = openDb();
+    t.after(() => db.close());
+    const now = Date.parse('2026-12-17T10:00:00Z');
+    loadTrainers(db, [{ id: 'a', name: 'أحمد' }]);
+    db.exec(`INSERT INTO tasks(id,trainer_id,title,due_at) VALUES
+      (1,'a','تقرير تجريبي','2026-12-18T14:00:00.000Z');
+      INSERT INTO messages(id,message_key,received_at,original_text,type,review,trainer_id,task_id) VALUES
+      (1,'fixture:1','2026-12-17T08:00:00Z','أرسل التقرير','request','recorded','a',1);`);
+    const sent = [];
+    const upload = async (file, data) => { sent.push([file, data]); };
+    const status = () => exportStatus(db, now);
     markDirty(db);
-    await upload(file, data);
-  }, () => now);
-  assert.equal(status().pending, true);
-  assert.equal(status().archiveUploaded, false);
-  assert.equal(db.prepare("SELECT value FROM settings WHERE key='export_last_success'").get(), undefined);
-  await exportPending(db, upload, () => now + 60_000);
-  await exportPending(db, upload, () => now + 60_000);
-  assert.deepEqual(sent.map(([file]) => file), [archive, tracking, archive, tracking]);
+    await assert.rejects(exportPending(db, async (file, data) => {
+      if (file === tracking) throw Error('synthetic tracking failure');
+      await upload(file, data);
+    }, () => now), /synthetic tracking failure/u);
+    assert.equal(status().archiveUploaded, true);
+    await exportPending(db, async (file, data) => {
+      assert.equal(file, tracking, 'a matching archive does not upload again on this retry');
+      await Promise.resolve();
+      db.exec("UPDATE tasks SET due_at='2026-12-19T15:00:00.000Z' WHERE id=1");
+      if (archiveChanged) db.exec(`INSERT INTO messages(id,message_key,received_at,original_text,type,review,trainer_id) VALUES
+        (2,'fixture:2','2026-12-17T09:00:00Z','تحديث جديد أثناء الرفع','note','recorded','a');`);
+      markDirty(db);
+      await upload(file, data);
+    }, () => now);
+    assert.equal(status().pending, true);
+    assert.equal(status().archiveUploaded, !archiveChanged);
+    assert.equal(status().archiveNeedsRefresh, archiveChanged);
+    assert.equal(db.prepare("SELECT value FROM settings WHERE key='export_last_success'").get(), undefined);
+    await exportPending(db, upload, () => now + 60_000);
+    await exportPending(db, upload, () => now + 60_000);
+    assert.deepEqual(sent.map(([file]) => file), archiveChanged ? [archive, tracking, archive, tracking] : [archive, tracking, tracking]);
 
-  const originalArchive = await rows(sent[0][1]);
-  const updatedArchive = await rows(sent[2][1]);
-  assert.deepEqual(updatedArchive.slice(0, 2), originalArchive);
-  assert.equal(updatedArchive[2][1], 'تحديث جديد أثناء الرفع');
-  assert.ok((await rows(sent[1][1]))[1].includes('2026-12-18 16:00:00'));
-  assert.ok((await rows(sent[3][1]))[1].includes('2026-12-19 17:00:00'));
-  assert.equal(status().pending, false);
-});
+    if (archiveChanged) {
+      const originalArchive = await rows(sent[0][1]);
+      const updatedArchive = await rows(sent[2][1]);
+      assert.deepEqual(updatedArchive.slice(0, 2), originalArchive);
+      assert.equal(updatedArchive[2][1], 'تحديث جديد أثناء الرفع');
+    }
+    assert.ok((await rows(sent[1][1]))[1].includes('2026-12-18 16:00:00'));
+    assert.ok((await rows(sent.at(-1)[1]))[1].includes('2026-12-19 17:00:00'));
+    assert.equal(db.prepare("SELECT count(*) AS total FROM settings WHERE key IN ('export_archive_uploaded','export_archive_snapshot')").get().total, 0);
+    assert.equal(status().pending, false);
+  });
+}
