@@ -1091,9 +1091,30 @@ async function check(bundle, tooling) {
       assert.match(blockedReport, new RegExp(`رسالة #1401[^\\n]+رابط الطلب غير صالح: ${fixture.reason}`, 'u'));
       assert.doesNotMatch(blockedReport, /رسالة #1402|\/(?:task|card) 1401/u);
       assert.ok(!blockedReport.includes(brokenText));
-      await webhook({ message_id: 1405, text: '/card ١٤٠١' });
-      assert.match(sends.at(-1).text, /رابط الطلب المحفوظ للتكليف غير صالح/u);
-      assert.equal(edits.length, beforeCardEdits);
+      const lookupCommands = [
+        { message_id: 1405, text: '/card ١٤٠١' },
+        { message_id: 1461, text: '/task ١٤٠١' },
+      ];
+      const beforeLookup = [edits.length, downloads.length, reminderAttempts.length];
+      for (const [index, lookup] of lookupCommands.entries()) {
+        await webhook(lookup);
+        const notice = sends.at(-1).text;
+        assert.match(notice, /رابط الطلب المحفوظ للتكليف غير صالح/u);
+        assert.ok(!notice.includes(brokenText));
+        const shortcut = notice.split('\n').at(-1);
+        assert.equal(shortcut, '/pending بطاقات موقوفة بعد 1400');
+        const follow = { message_id: 1462 + index, text: shortcut };
+        await webhook(follow);
+        const report = sends.at(-1).text;
+        assert.deepEqual(Array.from(report.matchAll(/• رسالة #(\d+)/gu), match => match[1]), ['1401']);
+        assert.ok(report.includes(fixture.reason));
+        assert.ok(!report.includes(brokenText));
+        const after = sends.length;
+        await webhook(lookup);
+        await webhook(follow);
+        assert.equal(sends.length, after, 'replayed commands do not duplicate the review messages');
+      }
+      assert.deepEqual([edits.length, downloads.length, reminderAttempts.length], beforeLookup);
       await tick(200);
       assert.deepEqual(edits.slice(beforeCardEdits).map(edit => edit.message_id), [queuedCards[1].card_id]);
       const pause = fixture.key === 'wrong-task'
@@ -1107,6 +1128,9 @@ async function check(bundle, tooling) {
         finally { store.close(); }
         runtime = boot();
       } else await restart();
+      const afterRestart = [sends.length, edits.length, downloads.length, reminderAttempts.length];
+      for (const lookup of lookupCommands) await webhook(lookup);
+      assert.deepEqual([sends.length, edits.length, downloads.length, reminderAttempts.length], afterRestart);
       await probeSync(1406, 0);
       await probeDeadlineLists(1414, true);
       if (pause) {
@@ -1212,9 +1236,15 @@ async function check(bundle, tooling) {
           assert.ok(!report.includes(brokenText));
         };
         await readReport(1422, true);
-        await webhook({ message_id: 1423, text: '/pending روابط الطلبات' });
+        await webhook({ message_id: 1464, text: '/task 1401' });
+        const openShortcut = sends.at(-1).text.split('\n').at(-1);
+        assert.equal(openShortcut, '/pending روابط الطلبات بعد 1400');
+        await webhook({ message_id: 1423, text: openShortcut });
         assert.match(sends.at(-1).text, /#1401 · الطلب غير مسجّل/u);
         assert.doesNotMatch(sends.at(-1).text, /#1402/u);
+        await webhook({ message_id: 1465, text: '/task 1402' });
+        assert.match(sends.at(-1).text, /راجع الأرشيف/u);
+        assert.doesNotMatch(sends.at(-1).text, /\/pending/u);
         await runtime.dispose();
         runtime = undefined;
         const repairedStore = new DatabaseSync(cardFilename);
