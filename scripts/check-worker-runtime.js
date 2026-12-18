@@ -1197,6 +1197,57 @@ async function check(bundle, tooling) {
           assert.deepEqual(cardRows(finalDiagnostic), expectedCards);
         } finally { finalDiagnostic.close(); }
         console.log('Local workerd cleared the private open-task link count after archive repair and restart, ignoring a closed task throughout.');
+
+        const proposedDraft = JSON.stringify({ type: 'note', trainer_id: 'a', task_id: null });
+        const stageDrafts = new DatabaseSync(cardFilename);
+        const savedDrafts = db => db.prepare('SELECT id,review,type,task_id,draft,card_id FROM messages ORDER BY id').all();
+        let beforeDrafts;
+        try {
+          stageDrafts.prepare("UPDATE messages SET draft=?, review=CASE WHEN id=1401 THEN 'pending' ELSE 'recorded' END WHERE id IN (1401,1402)")
+            .run(proposedDraft);
+          beforeDrafts = savedDrafts(stageDrafts);
+        } finally { stageDrafts.close(); }
+        const beforeCorrection = effects();
+        runtime = boot();
+        await webhook({ message_id: 1426, text: '/pending تصحيح' });
+        const heldDraftReport = sends.at(-1).text;
+        assert.match(heldDraftReport, /مسودّات التصحيح المعلّقة: 2/u);
+        assert.match(heldDraftReport, /رسالة #1401[^\n]+مسودّة موقوفة: رابط الطلب غير صالح/u);
+        assert.match(heldDraftReport, /رسالة #1402[^\n]+تصحيح بانتظار المراجعة/u);
+        assert.match(heldDraftReport, /\/correction 1402\b/u);
+        assert.match(heldDraftReport, /\/pending روابط الطلبات/u);
+        assert.doesNotMatch(heldDraftReport, /\/correction 1401\b|trainer_id/u);
+        assert.ok(!heldDraftReport.includes(brokenText));
+        assert.deepEqual(effects(), beforeCorrection);
+        await runtime.dispose();
+        runtime = undefined;
+        const restoreDraftLink = new DatabaseSync(cardFilename);
+        try {
+          assert.deepEqual(savedDrafts(restoreDraftLink), beforeDrafts);
+          assert.equal(restoreDraftLink.prepare(fixture.repair).run().changes, 1);
+          beforeDrafts = savedDrafts(restoreDraftLink);
+        } finally { restoreDraftLink.close(); }
+
+        runtime = boot();
+        await webhook({ message_id: 1427, text: '/pending تصحيح' });
+        const repairedDraftReport = sends.at(-1).text;
+        assert.match(repairedDraftReport, /مسودّات التصحيح المعلّقة: 2/u);
+        assert.match(repairedDraftReport, /\/correction 1401\b/u);
+        assert.doesNotMatch(repairedDraftReport, /مسودّة موقوفة|trainer_id/u);
+        assert.deepEqual(effects(), beforeCorrection);
+        await webhook({ message_id: 1428, text: '/correction 1401' });
+        assert.equal(edits.at(-1).message_id, beforeDrafts[0].card_id);
+        assert.match(edits.at(-1).text, /راجِع التعديل ثم أكّده لتطبيقه/u);
+        assert.deepEqual(effects(), [beforeCorrection[0] + 1, ...beforeCorrection.slice(1)]);
+        await runtime.dispose();
+        runtime = undefined;
+        const inspectedDraft = new DatabaseSync(cardFilename, { readOnly: true });
+        try {
+          assert.deepEqual(savedDrafts(inspectedDraft), beforeDrafts);
+          assert.deepEqual(cardTasks(inspectedDraft), expectedTasks);
+        } finally { inspectedDraft.close(); }
+        console.log('Local workerd restored the correction shortcut after archive repair without applying either saved draft.');
+
       }
     }
 
