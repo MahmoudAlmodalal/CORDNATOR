@@ -2126,3 +2126,23 @@ test('an attached weekday qualifies the first named date without inventing anoth
   assert.equal(parseDue('أرسل التقرير الجمعة ٢ أو ٣ يناير الساعة ١٨:٣٠', anchor).draft.yearReview, true);
   assert.deepEqual(parseDue('أرسل التقرير قبل السبت (٢ أو ٣ يناير ٢٠٢٧) الساعة ١٨:٣٠', anchor), startDue(anchor));
 });
+
+test('an attached weekday is checked against a numbered day of the current or next month', () => {
+  const anchor = '2026-12-31T14:00:00Z';
+  for (const phrase of [
+    'الجمعة اليوم ٢ أو ٣ من الشهر القادم', 'الجمعة (اليوم ٢ أو ٣ من الشهر القادم)',
+    'الجمعة اليوم ٢ من الشهر القادم', 'الجمعة الموافق اليوم ٣١ من هذا الشهر',
+  ]) assert.deepEqual(parseDue(`أرسل التقرير ${phrase} الساعة ١٨:٣٠`, anchor),
+    { dueAt: null, draft: { ...startDue(anchor).draft, weekdayReview: true } }, phrase);
+  for (const phrase of ['السبت اليوم ٢ أو ٣ من الشهر القادم', 'السبت (اليوم ٢ أو ٣ من الشهر القادم)']) {
+    const result = parseDue(`أرسل التقرير ${phrase} الساعة ١٨:٣٠`, anchor);
+    assert.equal(result.dueAt, null);
+    assert.deepEqual(result.draft.calendarChoices, ['2027-01-02', '2027-01-03']);
+    assert.equal(result.draft.hour, 18);
+  }
+  assert.equal(parseDue('أرسل التقرير السبت اليوم ٢ من الشهر القادم الساعة ١٨:٣٠', anchor).dueAt, '2027-01-02T16:30:00.000Z');
+  assert.deepEqual(parseDue('أرسل التقرير اليوم ٢ أو ٣ من الشهر القادم أو الجمعة الساعة ١٨:٣٠', anchor).draft.calendarChoices,
+    ['2027-01-01', '2027-01-02', '2027-01-03']);
+  assert.deepEqual(parseDue('أرسل التقرير قبل السبت (اليوم ٢ أو ٣ من الشهر القادم) الساعة ١٨:٣٠', anchor), startDue(anchor));
+  assert.equal(parseDue('أرسل التقرير الجمعة اليوم ٢ من الشهر القادم الساعة ١٨:٣٠ بتوقيت القاهرة', anchor).draft.zoneReview, true);
+});

@@ -269,12 +269,26 @@ function compactDateBounds(text, match) {
   return { start: prefix.index, end: end + (closing?.[0].length ?? 0), weekday: prefix.groups.weekday };
 }
 
+function numberedRelativeMonthDates([, days, next], anchor) {
+  // Choose the month first; validating the written day avoids rollover.
+  const month = new Date(anchor + 'T00:00:00Z');
+  month.setUTCMonth(month.getUTCMonth() + (next ? 1 : 0), 1);
+  return days.match(/\d+/gu).map(day => {
+    const resolved = `${month.toISOString().slice(0, 7)}-${day.padStart(2, '0')}`;
+    return validCalendarDay(resolved) ? resolved : null;
+  });
+}
+
 function calendarCandidates(text, anchor) {
   const compactNamed = [...text.matchAll(compactNamedCalendarDays)];
+  const numbered = [...text.matchAll(numberedMonthDay)];
   // Don't reinterpret the attached weekday, "today", or the last date as another option.
   let outside = text;
-  for (let index = compactNamed.length - 1; index >= 0; index--) {
-    const { start, end } = compactDateBounds(text, compactNamed[index]);
+  const obscured = [
+    ...compactNamed.map(match => compactDateBounds(text, match)),
+    ...numbered.map(match => compactDateBounds(text, match)).filter(bounds => bounds.weekday),
+  ].sort((a, b) => b.start - a.start);
+  for (const { start, end } of obscured) {
     outside = outside.slice(0, start) + ' ' + outside.slice(end);
   }
   const candidates = ordinaryCalendarCandidates(outside, anchor);
@@ -296,7 +310,6 @@ function calendarCandidates(text, anchor) {
   if (nonCivilMonthDay.test(text)) candidates.push(null);
   const last = lastDayOfThisMonth.test(text), first = firstDayOfNextMonth.test(text);
   const yearLast = lastDayOfThisYear.test(text), yearFirst = firstDayOfNextYear.test(text);
-  const numbered = Array.from(text.matchAll(numberedMonthDay));
   if (!last && !first && !yearLast && !yearFirst && !numbered.length) return candidates;
   // A cutoff or another event's date is not a delivery date.
   if (beforeCalendarBoundaryDay.test(text) || otherEventMention.test(text)) return [...candidates, null];
@@ -316,15 +329,7 @@ function calendarCandidates(text, anchor) {
     const resolved = `${String(year + 1).padStart(4, '0')}-01-01`;
     candidates.push(validCalendarDay(resolved) ? resolved : null);
   }
-  for (const [, days, next] of numbered) {
-    // Choose the month first; validating the written day avoids rollover.
-    const month = new Date(anchor + 'T00:00:00Z');
-    month.setUTCMonth(month.getUTCMonth() + (next ? 1 : 0), 1);
-    for (const day of days.match(/\d+/gu)) {
-      const resolved = `${month.toISOString().slice(0, 7)}-${day.padStart(2, '0')}`;
-      candidates.push(validCalendarDay(resolved) ? resolved : null);
-    }
-  }
+  for (const match of numbered) candidates.push(...numberedRelativeMonthDates(match, anchor));
   return candidates;
 }
 
@@ -620,11 +625,10 @@ const sharedNumberedDayClock = new RegExp(
   String.raw`^${inlineSpace}الساع[ةه]${inlineSpace}${exactClock}(?:${inlineSpace}(?:صباحا?|مساء))?\s*[.!؟?]*\s*$`, 'u');
 function hasSharedNumberedDayClock(text, dates) {
   if (dates.includes(null)) return false;
-  const relative = [...text.matchAll(numberedMonthDay)];
-  const [list, extra] = [...relative, ...text.matchAll(compactNamedCalendarDays)];
+  const [list, extra] = [...text.matchAll(numberedMonthDay), ...text.matchAll(compactNamedCalendarDays)];
   if (!list || extra || list[1].match(/\d+/gu)?.length !== dates.length) return false;
   // Only a single written clock immediately after the complete list is shared.
-  const bounds = relative.length ? { start: list.index, end: list.index + list[0].length } : compactDateBounds(text, list);
+  const bounds = compactDateBounds(text, list);
   return sharedNumberedDayClock.test(text.slice(bounds.end)) && !findClock(text.slice(0, bounds.start));
 }
 const inlineClockChoices = new RegExp(String.raw`(?<![\p{L}\p{M}\p{N}_])(?:قصدي|اقصد)(?![\p{L}\p{M}\p{N}_])|${clockSlash}`, 'u');
@@ -723,6 +727,11 @@ function hasWeekdayDateConflict(text, anchor) {
     const firstDate = `${year}-${month}-${first}`;
     if (validCalendarDay(firstDate) && new Date(firstDate + 'T00:00:00Z').getUTCDay() !== weekdayNames.indexOf(weekday)) return true;
   }
+  for (const list of text.matchAll(numberedMonthDay)) {
+    const { weekday } = compactDateBounds(text, list);
+    const firstDate = weekday && numberedRelativeMonthDates(list, anchor)[0];
+    if (firstDate && new Date(firstDate + 'T00:00:00Z').getUTCDay() !== weekdayNames.indexOf(weekday)) return true;
+  }
   return false;
 }
 
@@ -775,7 +784,7 @@ function parseDue(text, anchorIso) {
     return finish({ page: anchor, day: null, hour: null, minute: 0, period: null, zoneReview: true });
   }
   // Neither a meeting with a possible correction nor a calendar cutoff supplies a deadline.
-  if (delivery?.competingClauses || [...deadlineText.matchAll(compactNamedCalendarDays)]
+  if (delivery?.competingClauses || [...deadlineText.matchAll(compactNamedCalendarDays), ...deadlineText.matchAll(numberedMonthDay)]
     .some(match => cutoffBeforeCompactDate.test(deadlineText.slice(0, compactDateBounds(deadlineText, match).start)))) {
     return startDue(anchorIso);
   }
