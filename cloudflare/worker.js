@@ -433,7 +433,9 @@ export class TrainerTrackerDO extends DurableObject {
         }
         throw error;
       }
-      if (message && !message.forward_origin && text && /^(\/export|اكسل|إكسل|تصدير|excel)$/i.test(text)) {
+      // A forwarded command is archived content, not permission to send both files.
+      if (message && !message.forward_origin && message.forward_date == null &&
+          text && /^(\/export|اكسل|إكسل|تصدير|excel)$/i.test(text)) {
         const result = await this.sendExcelToTelegram(telegram, message, clock);
         telegram.finish();
         return result;

@@ -1555,3 +1555,39 @@ test('a deferred OneDrive upload offers a separate Excel download without bypass
   assert.deepEqual(files, ['أرشيف الرسائل.xlsx', 'متابعة التكليفات.xlsx']);
   assert.deepEqual(oneDrive(), waiting);
 });
+
+test('forwarded Excel lookalikes cannot create a document delivery receipt', async t => {
+  const { db, call } = workerTracker(t);
+  const files = [];
+  fixtureFetch = async (address, options) => {
+    const url = new URL(address);
+    assert.equal(url.hostname, 'api.telegram.org');
+    if (url.pathname.endsWith('/sendDocument')) {
+      const file = options.body.get('document');
+      files.push(file.name);
+      return documentReceipt(file, 201 + files.length);
+    }
+    assert.ok(url.pathname.endsWith('/sendMessage'));
+    return Response.json({ ok: true, result: { message_id: 101, chat: { id: 1 } } });
+  };
+  const command = (message_id, text, fields = {}) => call('/update', { message: {
+    message_id, text, date: 1797163200, from: { id: 1 }, chat: { id: 1, type: 'private' }, ...fields,
+  } });
+  const receipts = () => db.prepare("SELECT key,value FROM settings WHERE key GLOB 'telegram_export:*' ORDER BY key").all()
+    .map(row => ({ ...row }));
+  await command(41, '/export', { forward_date: 1797163000 });
+  await command(42, 'إكسل', { forward_date: 1797163000 });
+  await command(43, '/export', { forward_origin: { type: 'hidden_user', sender_user_name: 'Synthetic Trainer', date: 1797163000 } });
+  await command(44, '/export', { from: { id: 2 } });
+  await command(45, 'تصدير', { chat: { id: 1, type: 'group' } });
+  await command(0, '/export');
+  assert.deepEqual(files, []);
+  assert.deepEqual(receipts(), []);
+  const archived = db.prepare('SELECT original_text FROM messages WHERE id=43').get();
+  assert.equal(archived?.original_text, '/export', 'supported forwarded content still follows regular intake');
+
+  await command(46, '/export');
+  await command(46, '/export');
+  assert.deepEqual(files, ['أرشيف الرسائل.xlsx', 'متابعة التكليفات.xlsx']);
+  assert.deepEqual(receipts(), [{ key: 'telegram_export:1:46', value: '1' }]);
+});
