@@ -2004,24 +2004,53 @@ async function check(bundle, tooling) {
     assert.equal(reminderAttempts.length, reminderBaseline + 1);
     assert.equal(reminderAttempts.at(-1).reply_parameters?.message_id, keptCard);
     assert.match(reminderAttempts.at(-1).text, /الموعد: 2020-01-15 17:30 بتوقيت القدس/u);
+    const separateMeeting = { ...datedRequest, message_id: 2014,
+      text: 'أرسل الملخص: الاجتماع ١٦ يناير ٢٠٢٠ الساعة ١٨:٠٠ بتوقيت القاهرة؛ موعد التسليم ١٧ يناير ٢٠٢٠ الساعة ١٧:٠٠ بتوقيت القدس' };
+    const foreignDelivery = { ...datedRequest, message_id: 2015,
+      text: 'أرسل التقرير: الاجتماع ١٦ يناير ٢٠٢٠ الساعة ١٨:٠٠ بتوقيت القدس؛ موعد التسليم ١٧ يناير ٢٠٢٠ الساعة ١٧:٠٠ بتوقيت القاهرة' };
+    await webhook(separateMeeting);
+    const localCard = 100 + sends.length;
+    assert.match(sends.at(-1).text, /^الموعد: 2020-01-17 17:00$/mu);
+    await webhook(foreignDelivery);
+    const foreignCard = 100 + sends.length;
+    assert.match(sends.at(-1).text, /الموعد مكتوب بتوقيت آخر/u);
+    assert.match(sends.at(-1).text, /^الموعد: غير محدد$/mu);
+    assert.equal(reminderAttempts.length, reminderBaseline + 1);
+
     await restart();
     await press(keptCard, retiredRemoval);
     await tick(200);
-    assert.equal(reminderAttempts.length, reminderBaseline + 1);
+    await tick(200);
+    assert.deepEqual(reminderAttempts.slice(reminderBaseline).map(message => message.reply_parameters?.message_id),
+      [keptCard, localCard]);
+    assert.match(reminderAttempts.at(-1).text, /الموعد: 2020-01-17 17:00 بتوقيت القدس/u);
+    await webhook({ message_id: 2016, text: '/task 2015' });
+    assert.equal(edits.at(-1).message_id, foreignCard);
+    assert.match(edits.at(-1).text, /الموعد مكتوب بتوقيت آخر/u);
+    await webhook({ message_id: 2017, text: '١٨ يناير ٢٠٢٠ ١٩:١٥', reply_to_message: { message_id: foreignCard } });
+    assert.match(edits.at(-1).text, /^الموعد: 2020-01-18 19:15$/mu);
+    await tick(200);
+    await tick(200);
+    assert.deepEqual(reminderAttempts.slice(reminderBaseline).map(message => message.reply_parameters?.message_id),
+      [keptCard, localCard, foreignCard]);
+    assert.match(reminderAttempts.at(-1).text, /الموعد: 2020-01-18 19:15 بتوقيت القدس/u);
     assert.equal(downloads.length, downloadsBaseline);
     await runtime.dispose();
     runtime = undefined;
 
-    const keptStore = new DatabaseSync(findDisposableTracker(stateDir, [2011]), { readOnly: true });
+    const keptStore = new DatabaseSync(findDisposableTracker(stateDir, [2011, 2014, 2015]), { readOnly: true });
     try {
       const tasks = keptStore.prepare('SELECT id,status,due_at,last_reminder_for FROM tasks ORDER BY id').all();
       const originalDue = '2020-01-15T15:30:00.000Z';
       assert.deepEqual(tasks.map(task => ({ ...task })), [
         { id: 2011, status: 'waiting', due_at: originalDue, last_reminder_for: originalDue },
+        { id: 2014, status: 'waiting', due_at: '2020-01-17T15:00:00.000Z', last_reminder_for: '2020-01-17T15:00:00.000Z' },
+        { id: 2015, status: 'waiting', due_at: '2020-01-18T17:15:00.000Z', last_reminder_for: '2020-01-18T17:15:00.000Z' },
       ]);
       assert.equal(keptStore.prepare('SELECT card_id FROM messages WHERE id=2011').get().card_id, keptCard);
     } finally { keptStore.close(); }
     console.log('Local workerd ignored an old removal confirmation after keeping the deadline and delivered its original reminder once across restarts.');
+    console.log('Local workerd kept meeting and delivery zones separate across restart and reminded on a foreign deadline only after an exact Jerusalem reply.');
 
     stateDir = mkdtempSync(join(dataDir, 'schedule-result-probe-'));
     runtime = boot();
