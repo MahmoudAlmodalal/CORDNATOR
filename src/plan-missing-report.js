@@ -49,8 +49,12 @@ function buildReport(db, trainers, { month, alias, localId, after }, conflicts =
   catch { return 'تعذّر التحقّق من ربط ملفات الخطة. راجع /sync.'; }
   const matches = localId ? [directory.get(localId)].filter(Boolean) : trainersMatchingAlias([...directory.values()], alias);
   if (!matches.length) return 'لم أجد مدرّبًا مطابقًا في الإعدادات.';
-  if (matches.length > 1) return ['وجدت أكثر من مدرّب. اختر بالمعرّف المحلي:', ...matches.slice(0, 10)
-    .map(trainer => pageCommand(month, trainer.id, after))].join('\n');
+  if (matches.length > 1) {
+    // A cursor cannot identify the trainer's report until their scope is resolved.
+    const heading = after > 0 ? 'وجدت أكثر من مدرّب. اختر بالمعرّف المحلي لعرض قائمته من البداية:'
+      : 'وجدت أكثر من مدرّب. اختر بالمعرّف المحلي:';
+    return [heading, ...matches.slice(0, 10).map(trainer => pageCommand(month, trainer.id))].join('\n');
+  }
 
   const trainer = matches[0];
   if (conflicts) return buildConflicts(db, targets, trainer, month, after);

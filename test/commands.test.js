@@ -3619,6 +3619,55 @@ test('/planconflicts privately pages current unresolved weeks for a linked train
   assert.deepEqual(snapshot(), before);
 });
 
+test('ambiguous plan report choices preserve the month but restart each trainer at page one', async t => {
+  const { request, options } = fixture(t, db => {
+    db.exec("INSERT INTO trainers(id,name,alias) VALUES ('a','أحمد سالم','أحمد'),('b','أحمد مروان','أحمد')");
+    const task = db.prepare("INSERT INTO tasks(id,trainer_id,title,due_at) VALUES (?,?,'عنوان خاص',?)");
+    const archive = db.prepare(`INSERT INTO messages(id,message_key,original_text,received_at,type,review,trainer_id,task_id)
+      VALUES (?, ?, 'أرسل التقرير من الأسبوع ٢ إلى الأسبوع ٣', '2025-12-31T22:00:00Z', 'request', 'recorded', ?, ?)`);
+    for (const [month, pairs] of [['2026-01', [[41, 61], [42, 62]]], ['2026-02', [[43, 63], [44, 64]]]]) {
+      for (const [index, ids] of pairs.entries()) {
+        const trainer = ['a', 'b'][index];
+        for (const id of ids) {
+          task.run(id, trainer, `${month}-04T12:00:00Z`);
+          archive.run(id, `fixture:${id}`, trainer, id);
+        }
+      }
+    }
+  });
+  options.trainers = [
+    { id: 'a', name: 'أحمد سالم', alias: 'أحمد', google_sheets: { '2026-01': 'private-sheet-a' } },
+    { id: 'b', name: 'أحمد مروان', alias: 'أحمد', google_sheets: { '2026-01': 'private-sheet-b' } },
+  ];
+  let messageId = 300;
+  const sent = [];
+  const api = { async send(text) { sent.push(text); },
+    async card() { assert.fail('review cannot open a card'); },
+    async upload() { assert.fail('review cannot export'); },
+    get sheets() { assert.fail('review must not access Sheets'); } };
+  const previewIds = report => Array.from(report.matchAll(/\/planpreview (\d+)/gu), match => Number(match[1]));
+  for (const [command, month, pairs] of [
+    ['/planconflicts', '2026-01', [[41, 61], [42, 62]]],
+    ['/planmissing', '2026-02', [[43, 63], [44, 64]]],
+  ]) {
+    const ask = text => request(text, api, messageId++);
+    await ask(`${command} ${month} #أحمد بعد ٥٠`);
+    const menu = sent.at(-1);
+    assert.match(menu, /أكثر من مدرّب[^\n]+من البداية/u);
+    const choices = menu.split('\n').slice(1);
+    assert.deepEqual(choices, [`${command} ${month} id a`, `${command} ${month} id b`]);
+    for (const [index, choice] of choices.entries()) {
+      await ask(choice);
+      assert.deepEqual(previewIds(sent.at(-1)), pairs[index]);
+      assert.doesNotMatch(sent.at(-1), /عنوان خاص|private-sheet|fixture:/u);
+      await ask(choice + ' بعد ٥٠');
+      assert.deepEqual(previewIds(sent.at(-1)), [pairs[index][1]]);
+    }
+    await ask(`${command} ${month} #أحمد_سالم بعد ٥٠`);
+    assert.deepEqual(previewIds(sent.at(-1)), [pairs[0][1]]);
+  }
+});
+
 test('/pending تقييمات قديمة privately pages recorded fence-hidden scores without changing them', async t => {
   const first = 'تقييم جودة الشرح للأسبوع ٤ شهر ٢٠٢٦-١٢: ٨٠٪';
   const second = 'تقييم جودة التلاخيص للأسبوع ١ شهر ٢٠٢٧-٠١: ٩٠٪';
