@@ -1123,3 +1123,23 @@ test('an explicit delivery time range requires one exact hour, not its first end
     'راجع الصفحات من ١٦ إلى ١٧ وسلّم الخميس الساعة ١٦:٣٠',
   ]) assert.equal(parseDue(text, anchor).dueAt, '2026-12-17T14:30:00.000Z', text);
 });
+
+test('dash ranges and period-marked ranges ask for a single delivery time', () => {
+  const anchor = '2026-12-16T09:00:00Z';
+  for (const text of [
+    'أرسل التقرير الخميس ١٦:٠٠–١٧:٠٠',
+    'أرسل التقرير الخميس ١٦:٠٠ - ١٧:٠٠',
+    'أرسل التقرير الخميس من الساعة ٤ مساءً إلى الساعة ٥ مساءً',
+    'أرسل التقرير الخميس بين الساعة ٩ صباحًا والساعة ١١ صباحًا',
+  ]) {
+    const parsed = parseDue(text, anchor);
+    assert.equal(parsed.dueAt, null, text);
+    assert.equal(parsed.draft?.day, '2026-12-17', text);
+    assert.equal(parsed.draft?.hour, null, text);
+  }
+  for (const text of [
+    'أرسل التقرير ٢٠٢٦-١٢-١٧ الساعة ١٦:٣٠',
+    'راجع الصفحات ١٦–١٧ وأرسل الخميس الساعة ١٦:٣٠',
+    'الاجتماع الخميس ١٥:٠٠–١٦:٠٠، موعد التسليم الخميس الساعة ١٦:٣٠',
+  ]) assert.equal(parseDue(text, anchor).dueAt, '2026-12-17T14:30:00.000Z', text);
+});

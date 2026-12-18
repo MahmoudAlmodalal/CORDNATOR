@@ -395,14 +395,17 @@ const clockWithZoneName = /(?:(?<![\d:])\d{1,2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?|(
 // Only treat a slash as a separator between explicit clocks, never inside
 // a numeric date or alongside ordinary fractions in an assignment.
 const exactClock = String.raw`(?:[01]?\d|2[0-3]):[0-5]\d`;
-// An adjacent d/m can be a fraction. Without parentheses, require a deadline clock or the end of the text.
-const shortNumericDate = String.raw`(?:0?[1-9]|[12]\d|3[01])/(?:0?[1-9]|1[0-2])`;
 // A delivery window isn't a choice of either endpoint. Bare numbers only
 // count as times here when at least one endpoint has an explicit clock label.
-const rangeHour = String.raw`(?:${exactClock}|[01]?\d|2[0-3])`;
+const clockPeriodSuffix = String.raw`(?:\s+(?:${periodWords})(?![\p{L}\p{M}\p{N}_]))?`;
+const rangeHour = String.raw`(?:${exactClock}|[01]?\d|2[0-3])${clockPeriodSuffix}`;
+const rangeExactClock = String.raw`${exactClock}${clockPeriodSuffix}`;
 const clockLabel = String.raw`الساع[ةه]\s*`;
-const clockRange = separator => String.raw`(?:(?:${clockLabel})?${exactClock}${separator}(?:${clockLabel})?${exactClock}|${clockLabel}${rangeHour}${separator}(?:${clockLabel})?${rangeHour}|${exactClock}${separator}${clockLabel}${rangeHour})`;
-const deliveryClockRange = dayPhrase(String.raw`(?:بين\s+${clockRange(String.raw`\s*و\s*`)}|من\s+${clockRange(String.raw`\s+الى\s+`)})`);
+const clockRange = separator => String.raw`(?:(?:${clockLabel})?${rangeExactClock}${separator}(?:${clockLabel})?${rangeExactClock}|${clockLabel}${rangeHour}${separator}(?:${clockLabel})?${rangeHour}|${rangeExactClock}${separator}${clockLabel}${rangeHour})`;
+// Two fully written clocks can use a dash without marking dates or page ranges.
+const deliveryClockRange = dayPhrase(String.raw`(?:بين\s+${clockRange(String.raw`\s*و\s*`)}|من\s+${clockRange(String.raw`\s+الى\s+`)}|${rangeExactClock}\s*[-–—]\s*${rangeExactClock})`);
+// An adjacent d/m can be a fraction. Without parentheses, require a deadline clock or the end of the text.
+const shortNumericDate = String.raw`(?:0?[1-9]|[12]\d|3[01])/(?:0?[1-9]|1[0-2])`;
 const shortDateTail = String.raw`(?=${inlineSpace}(?:(?:عند${inlineSpace})?الساع[ةه](?![\p{L}\p{M}\p{N}_])|${exactClock}(?![\p{L}\p{M}\p{N}_:]))|[\s،,.;؛!?؟]*$)`;
 const weekdayWithShortDate = dayPhrase(String.raw`(?:${weekdayAlternation})(?:${weekdayDateSeparator}${shortNumericDate}${shortDateTail}|${wrappedDatePattern(shortNumericDate)})`);
 const clockSlash = String.raw`(?<=(?<![\d:])${exactClock})[^\S\r\n]*/[^\S\r\n]*(?=(?:الساع[ةه][^\S\r\n]*)?${exactClock}(?![\p{L}\p{M}\p{N}_:]))`;
