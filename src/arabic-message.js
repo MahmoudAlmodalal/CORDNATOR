@@ -113,9 +113,12 @@ const uncertainLead = new RegExp(String.raw`^(?:(?:تمام|حاضر|معلش|ع
 const plannedDelivery = new RegExp(String.raw`^(?:(?:تمام|حاضر|[إا]ن شاء الله)(?:\s*[،,:]\s*|\s+))?${leadingConjunction}(?:[أا]نا\s+)?(?:(?:رح|راح|سوف)\s+|س)(?:[أا](?:رسل|بع[تث]|رفع|سلم|نجز)(?:ها?|هم|لكم?)?|[أا]عيد\s+${repeatDelivery})(?=$|[^\p{L}])`, 'u');
 const explicitFuture = String.raw`(?:(?:رح|راح|سوف)\s+|س)`;
 const plannedPassiveDelivery = new RegExp(String.raw`^${leadingConjunction}(?:(?:${namedDeliverySubject}\s+)?${explicitFuture}[يت](?:نبعت|تبعت|نرفع|ترفع|نسلم|تسلم)|${namedDeliverySubject}\s+${explicitFuture}[يت]رفع)(?=$|[^\p{L}\p{M}\p{N}_])`, 'u');
+// Palestinian first-person promises can omit «رح». Require both a
+// named deliverable and an explicit future cue; a bare verb is ambiguous.
+const datedColloquialDelivery = new RegExp(String.raw`^(?:(?:تمام|حاضر)(?:\s*[،,:]\s*|\s+))?${leadingConjunction}(?:[أا]نا\s+)?(?:ببع[تث](?:لكم?)?|برفع(?:لكم?)?|بسلم(?:لكم?)?|برسل(?:لكم?)?)\s+(?:${namedDeliverySubject}|العرض|المحاضر[ةه]|الملخص)\s+(?:بكرا|بكرة|غدا?|بعدين|لاحقا?|(?:يوم\s+)?(?:ال[أا]حد|الاثنين|الثلاثاء|ال[أا]ربعاء|الخميس|الجمع[ةه]|السبت))(?![\p{L}\p{M}\p{N}_])`, 'u');
 const startsWithPlannedDelivery = normalized => {
   const words = normalized.replace(politeRequest, '');
-  return plannedDelivery.test(words) || plannedPassiveDelivery.test(words);
+  return plannedDelivery.test(words) || plannedPassiveDelivery.test(words) || datedColloquialDelivery.test(words);
 };
 const deliveryNoun = String.raw`(?:[اأإآ]رسال|تسليم|رفع)`;
 // A delivery noun can take a definite article or an attached pronoun, not both.

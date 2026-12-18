@@ -2309,3 +2309,24 @@ test('a self-correction that withdraws delivery is follow-up, not completion', t
   confirmReply(db, 3, 1);
   assert.equal(db.prepare('SELECT status FROM tasks WHERE id=1').get().status, 'done');
 });
+
+test('a dated Palestinian delivery promise stays a follow-up and not a new request', t => {
+  const { db, incoming } = fixture(t);
+  const promises = ['ببعتلك التقرير بكرا', 'برفع التقرير الخميس', 'بسلم الملف يوم الجمعة',
+    'تمام، وببعتلك تقرير الحضور بكرا', 'أنا برفع العرض السبت'];
+  for (const text of promises) {
+    assert.equal(classify(text), 'reply', text);
+    assert.equal(replyOutcome(text), 'followup', text);
+  }
+  for (const text of ['برفع التقرير', 'برفع التقرير يوميًا', 'ببعتلك رابط الاجتماع بكرا']) {
+    assert.equal(classify(text), 'unknown', text);
+  }
+  assert.equal(classify('ابعتلي التقرير بكرا'), 'request');
+  assert.equal(classify('بعثت التقرير'), 'reply');
+  assert.equal(replyOutcome('بعثت التقرير'), 'done');
+  const reply = prepareReply(db, incoming(2, promises[0]));
+  assert.equal(reply.candidate_id, 1);
+  assert.equal(db.prepare('SELECT status FROM tasks WHERE id=1').get().status, 'waiting');
+  confirmReply(db, 2, 1);
+  assert.equal(db.prepare('SELECT status FROM tasks WHERE id=1').get().status, 'following');
+});
