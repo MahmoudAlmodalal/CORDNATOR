@@ -556,7 +556,7 @@ function pendingCardReport(db, now, after, filter) {
       AND m.id>? ORDER BY m.id LIMIT ?`).all(after ?? 0, max + 1);
   const lines = [`${heading}: ${total}`];
   if (!rows.length) return `لا توجد بطاقات أخرى بعد هذا الرقم. للعودة إلى البداية، أرسل ${command}.\n${lines[0]}`;
-  let uncertain = false;
+  let uncertain = false, uncertainRetryable = false, blocked = 0, retryable = 0;
   for (const { id, card_id, card_creation_unconfirmed, lookup, reason } of rows.slice(0, max)) {
     const mayHaveArrived = card_id == null && card_creation_unconfirmed === 1;
     const state = card_id > 0 ? 'تحديث معلّق' : mayHaveArrived ? 'لم يتأكّد وصول البطاقة' : 'لم تُرسل بعد';
@@ -564,13 +564,24 @@ function pendingCardReport(db, now, after, filter) {
     const recovery = lookup === 'broken_request' ? 'رابط الطلب غير صالح' + detail : `/${lookup} ${id}`;
     lines.push(`• رسالة #${id} · ${state} · ${recovery}`);
     uncertain ||= mayHaveArrived;
+    if (lookup === 'broken_request') blocked++;
+    else {
+      retryable++;
+      uncertainRetryable ||= mayHaveArrived;
+    }
   }
-  if (uncertain) lines.push(onlyBlocked ? 'قد تكون بطاقة بلا تأكيد ظهرت سابقًا؛ راجع المحادثة الخاصة.'
-    : 'قد تكون البطاقة وصلت؛ راجع المحادثة قبل إعادة المحاولة يدويًا.');
-  lines.push(onlyBlocked ? 'للمراجعة فقط؛ لا تُرسل هذه البطاقات قبل تصحيح رابط الطلب.'
-    : 'هذه القائمة لا تعيد الإرسال؛ تحاول الجدولة تسليم البطاقات المعلّقة.');
-  const retryAt = onlyBlocked ? null : telegramRetryAt(db, now.getTime());
-  if (retryAt) lines.push(`إعادة محاولة البطاقات مؤجّلة حتى نحو ${formatDeadline(Math.ceil(retryAt / 60_000) * 60_000)} بتوقيت القدس.`);
+  if (uncertain) lines.push(uncertainRetryable ? 'قد تكون البطاقة وصلت؛ راجع المحادثة قبل إعادة المحاولة يدويًا.'
+    : 'قد تكون بطاقة بلا تأكيد ظهرت سابقًا؛ راجع المحادثة الخاصة.');
+  if (onlyBlocked) lines.push('للمراجعة فقط؛ لا تُرسل هذه البطاقات قبل تصحيح رابط الطلب.');
+  else {
+    if (blocked) lines.push(`البطاقات الموقوفة لا تُرسل قبل تصحيح رابط الطلب. للمراجعة: ${blockedCardCommand}`);
+    if (retryable) {
+      lines.push('هذه القائمة لا تعيد الإرسال؛ تحاول الجدولة تسليم البطاقات القابلة للإرسال.');
+      const retryAt = telegramRetryAt(db, now.getTime());
+      if (retryAt) lines.push(`إعادة محاولة البطاقات${blocked ? ' القابلة للإرسال' : ''} مؤجّلة حتى نحو ${formatDeadline(Math.ceil(retryAt / 60_000) * 60_000)} بتوقيت القدس.`);
+      else if (telegramRetryDelayUnreadable(db)) lines.push('تعذّر قراءة مهلة Telegram؛ لا يمكن تحديد وقت المحاولة التالية للبطاقات القابلة للإرسال.');
+    }
+  }
   if (rows.length > max) lines.push(`لبقية البطاقات: ${command} بعد ${rows[max - 1].id}`);
   return lines.join('\n');
 }

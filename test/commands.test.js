@@ -739,7 +739,7 @@ test('a broken request card stays pending without blocking valid card recovery o
 });
 
 test('/sync separates blocked request-card links from the delivery queue without changing receipts', async t => {
-  const { request, filename } = fixture(t, db => db.exec(`
+  const { request, filename, options } = fixture(t, db => db.exec(`
     INSERT INTO trainers(id,name) VALUES ('a','أحمد'),('b','باسل');
     INSERT INTO tasks(id,trainer_id,title) VALUES (1,'b','عنوان لا يظهر');
     INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,task_id,pending_view,card_creation_unconfirmed)
@@ -764,13 +764,41 @@ test('/sync separates blocked request-card links from the delivery queue without
   assert.match(reports[0], /بطاقات جديدة بلا تأكيد وصول: 1/u);
   assert.doesNotMatch(reports[0], /عنوان لا يظهر|طلب خاص|ملاحظة خاصة/u);
   assert.deepEqual(read(), before);
-  const db = openDb(filename);
-  try { db.prepare('UPDATE messages SET pending_view=NULL WHERE id=2').run(); }
-  finally { db.close(); }
+  const write = action => {
+    const db = openDb(filename);
+    try { return action(db); } finally { db.close(); }
+  };
+  const pause = JSON.stringify({ until: options.now.getTime() + 120_000, attempts: 1 });
+  write(db => db.prepare('INSERT INTO settings(key,value) VALUES (?,?)').run('scheduled_telegram_throttle', pause));
+  await request('/pending بطاقات', api, 54);
+  assert.match(reports.at(-1), /البطاقات الموقوفة لا تُرسل قبل تصحيح رابط الطلب[^\n]+\/pending بطاقات موقوفة/u);
+  assert.match(reports.at(-1), /إعادة محاولة البطاقات القابلة للإرسال مؤجّلة حتى نحو 2026-01-15 14:02 بتوقيت القدس/u);
+  assert.match(reports.at(-1), /رسالة #2[^\n]+\/card 2/u);
+  assert.deepEqual(read(), before);
+  for (const [index, command] of ['/pending بطاقات بلا تأكيد', '/pending بطاقات موقوفة'].entries()) {
+    await request(command, api, 55 + index);
+    assert.match(reports.at(-1), /لا تُرسل[^\n]+قبل تصحيح رابط الطلب/u);
+    assert.match(reports.at(-1), /راجع المحادثة الخاصة/u);
+    assert.doesNotMatch(reports.at(-1), /تحاول الجدولة|مؤجّلة|\/card 1|\/task 1|طلب خاص/u);
+  }
+  const setPause = value => write(db => db.prepare("UPDATE settings SET value=? WHERE key='scheduled_telegram_throttle'").run(value));
+  setPause('fixture unreadable pause');
+  await request('/pending بطاقات', api, 58);
+  assert.match(reports.at(-1), /تعذّر قراءة مهلة Telegram[^\n]+للبطاقات القابلة للإرسال/u);
+  assert.doesNotMatch(reports.at(-1), /fixture unreadable pause|أُوقف الإرسال/u);
+  assert.deepEqual(read(), before);
+  setPause(pause);
+  write(db => db.prepare('UPDATE messages SET pending_view=NULL WHERE id=2').run());
   await request('/sync', api, 53);
   assert.match(reports.at(-1), /بطاقات بانتظار الإرسال: 0 ·/u);
   assert.match(reports.at(-1), /بطاقات موقوفة بسبب رابط طلب غير صالح: 2/u);
   assert.doesNotMatch(reports.at(-1), /لعرض البطاقات بانتظار الإرسال أو التحديث/u);
+  const allBlocked = read();
+  await request('/pending بطاقات', api, 57);
+  assert.match(reports.at(-1), /البطاقات الموقوفة لا تُرسل قبل تصحيح رابط الطلب/u);
+  assert.doesNotMatch(reports.at(-1), /تحاول الجدولة|مؤجّلة|ملاحظة خاصة/u);
+  assert.deepEqual(read(), allBlocked);
+  assert.equal(write(db => db.prepare("SELECT value FROM settings WHERE key='scheduled_telegram_throttle'").get().value), pause);
 });
 
 test('blocked-card review skips healthy cards, pages only blocked IDs, and never sends them', async t => {
