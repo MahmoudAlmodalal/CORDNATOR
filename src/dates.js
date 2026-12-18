@@ -482,6 +482,33 @@ const relativeMeeting = dayPhrase(String.raw`(?:بعد|عقب)\s+(?:${eventHourO
 const relativeWorkStart = dayPhrase(String.raw`(?:بعد|عقب)\s+(?:${eventHourOffset})?(?:موعد\s+)?${workStartWords}`);
 const beforeEvent = dayPhrase(String.raw`قبل\s+(?:(?:يوم(?:ين)?|اسبوع(?:ين)?|ساع[ةه]|ساعتين|\d+\s+(?:ايام|يوما?|ساعات|ساع[ةه]))\s+من\s+)?(?:موعد\s+)?(?:${meetingWords}|${workStartWords})`);
 const clauseBreak = /[،,؛;\r\n]+/u;
+const compactAlternativeEnding = String.raw`${clockPeriodSuffix}\s*[.،,؛;!?؟)]*\s*$`;
+const compactClockTail = new RegExp('^' + compactAlternativeEnding, 'u');
+const compactRightHour = new RegExp(String.raw`^\s*([01]?\d|2[0-3])${compactAlternativeEnding}`, 'u');
+
+function compactClockAlternatives(clauses) {
+  // Allow a bare hour only immediately after an explicit clock followed by
+  // "or". A number with a unit, a date, or unrelated prose isn't a clock.
+  let previous = null;
+  const clocks = [];
+  for (const clause of clauses) {
+    const written = findClock(clause);
+    const bare = !written && previous ? compactRightHour.exec(clause) : null;
+    if (bare) {
+      const labeled = 'الساعه ' + clause.trim();
+      const clock = readClock(labeled, findClock(labeled));
+      if (!clock.period && !clock.nightBoundary && clock.hour >= 1 && clock.hour <= 12) {
+        clock.period = previous.period;
+      }
+      clocks.push(clock);
+      previous = clock;
+    } else {
+      previous = written && compactClockTail.test(clause.slice(written.index + written[0].length))
+        ? readClock(clause, written) : null;
+    }
+  }
+  return clocks;
+}
 
 function separateDeliveryClause(normalized) {
   // Keep a timed meeting or an explicitly labeled work start separate
@@ -591,7 +618,8 @@ function parseDue(text, anchorIso) {
     const match = findClock(clause);
     return match ? [readClock(clause, match)] : [];
   }) : [];
-  const ambiguousClock = new Set(clauseClocks.map(clockKey)).size > 1;
+  const compactClocks = clauses.length > 1 ? compactClockAlternatives(clauses) : [];
+  const ambiguousClock = new Set([...clauseClocks, ...compactClocks].map(clockKey)).size > 1;
   if (missingAnchor.includes(true) || ambiguousClock || (ambiguousDay && (!clockMatch || clauseClocks.length > 1
       || candidates.some(days => new Set(days).size > 1)))) {
     // Keep a known day without taking one of its competing clocks. For

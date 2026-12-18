@@ -1373,3 +1373,30 @@ test('colloquial from-till delivery windows keep the Jerusalem day but choose ne
     'الاجتماع بكرا من الساعة ١٤ للساعة ١٦، موعد التسليم بكرا الساعة ١٥:٠٠',
   ]) assert.equal(parseDue(text, anchor).dueAt, '2027-01-01T13:00:00.000Z', text);
 });
+
+test('a compact clock choice keeps the delivery day without confusing quantities for choices', () => {
+  const anchor = '2026-12-31T21:50:00Z';
+  for (const text of [
+    'أرسل التقرير بكرا الساعة ١٧ أو ١٨',
+    'أرسل التقرير بكرا 17:30 أو 18',
+    'أرسل التقرير بكرا الساعة ٥ أو ٦',
+    'أرسل التقرير بكرا الساعة ١٧ أو ١٧ أو ١٨',
+    'أرسل التقرير بكرا الساعة ٥ أو ٦ مساءً.',
+    'أرسل التقرير بكرا الساعة ١٧ أو الساعة ١٨',
+  ]) {
+    const parsed = parseDue(text, anchor);
+    assert.equal(parsed.dueAt, null, text);
+    assert.equal(parsed.draft?.day, '2027-01-01', text);
+    assert.equal(parsed.draft?.hour, null, text);
+    assert.equal(enterDueTime(parsed.draft, '١٧:٣٠')?.dueAt, '2027-01-01T15:30:00.000Z', text);
+  }
+  for (const text of [
+    'أرسل التقرير بكرا الساعة ١٧ أو ١٧',
+    'أرسل التقرير بكرا الساعة ١٧ أو ٥ مساءً',
+    'أرسل التقرير بكرا الساعة ٥ مساءً أو ٥',
+    'أرسل التقرير بكرا الساعة ١٧ أو ١٨ صفحة',
+    'أرسل التقرير بكرا الساعة ١٧ أو ١٨ دقيقة',
+    'أرسل التقرير بكرا الساعة ١٧ أو ١٨٠',
+    'الاجتماع بكرا الساعة ١٦ أو ١٨، موعد التسليم بكرا الساعة ١٧',
+  ]) assert.equal(parseDue(text, anchor).dueAt, '2027-01-01T15:00:00.000Z', text);
+});

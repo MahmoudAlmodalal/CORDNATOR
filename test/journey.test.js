@@ -3255,3 +3255,25 @@ test('a spoken delivery window at New Year starts no reminder until a precise ho
   assert.deepEqual(reminders.map(row => row.replyTo), [1000]);
   assert.match(reminders[0].text, /2027-01-01 15:00 بتوقيت القدس/u);
 });
+
+test('a compact pair of hours leaves the card unscheduled until the coordinator chooses', async t => {
+  const now = new Date('2026-12-31T21:50:00Z');
+  const { db, cards, forward, update, chat } = fixture(t, now);
+  const task = () => db.prepare('SELECT due_at,due_draft FROM tasks WHERE id=1').get();
+  await forward(1, 'أرسل التقرير بكرا الساعة ١٧ أو ١٨', 42, now.getTime() / 1000);
+  assert.equal(task().due_at, null);
+  assert.equal(JSON.parse(task().due_draft).day, '2027-01-01');
+  assert.match(cards.get(1000).text, /وقت دقيق/u);
+  const reminders = [];
+  const tick = at => sendReminders(db, new Date(at), async (text, replyTo) => { reminders.push({ text, replyTo }); });
+  await tick('2027-01-01T15:00:00Z');
+  assert.deepEqual(reminders, []);
+  const answer = { message_id: 2, text: '١٧:٣٠', chat, from: { id: 11 }, reply_to_message: { message_id: 1000 } };
+  await update({ message: answer });
+  await update({ message: answer });
+  assert.deepEqual({ ...task() }, { due_at: '2027-01-01T15:30:00.000Z', due_draft: null });
+  await tick('2027-01-01T15:30:00Z');
+  await tick('2027-01-01T16:00:00Z');
+  assert.deepEqual(reminders.map(row => row.replyTo), [1000]);
+  assert.match(reminders[0].text, /2027-01-01 17:30 بتوقيت القدس/u);
+});
