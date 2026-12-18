@@ -1439,10 +1439,25 @@ async function check(bundle, tooling) {
     await webhook(declinedReply);
     assert.equal(sends.length, beforeDeclinedReply + 1);
     assert.deepEqual([edits.length, reminderAttempts.length, downloads.length], heldEffects);
+    const legacyDeadline = { ...declinedReply, message_id: 1711, text: '٢٠:٣٠',
+      forward_date: Math.floor(Date.now() / 1000) - 60 };
+    const legacyTrainer = { ...legacyDeadline, message_id: 1712, text: '#مدرب آخر' };
+    const beforeLegacyDeadline = [sends.length, edits.length, reminderAttempts.length, downloads.length];
+    await webhook(legacyDeadline);
+    await webhook(legacyTrainer);
     await restart();
+    await webhook(legacyDeadline);
+    await webhook(legacyTrainer);
+    assert.deepEqual([sends.length, edits.length, reminderAttempts.length, downloads.length], beforeLegacyDeadline);
     await runtime.dispose();
     runtime = undefined;
-    assert.deepEqual(withDeadlineStore(true, deadlineState), repairedDeadline);
+    withDeadlineStore(true, db => {
+      assert.deepEqual(deadlineState(db), repairedDeadline, 'forwarded text cannot change the original deadline, draft, or trainer');
+      assert.equal(db.prepare('SELECT COUNT(*) AS n FROM messages WHERE id IN (1711,1712)').get().n, 0);
+      assert.equal(db.prepare(`SELECT COUNT(*) AS n FROM settings WHERE
+        key GLOB 'card_reply:*:171[12]' OR key GLOB 'hashtag:*:171[12]' OR key GLOB 'directory_held_deadline:*:171[12]'`).get().n, 0);
+    });
+    console.log('Local workerd ignored legacy forwarded clock and trainer edits before and after restart, preserving the saved deadline.');
     runtime = boot();
 
     const typedDateTime = { message_id: 1705, date: Math.floor(Date.now() / 1000),
@@ -1489,7 +1504,7 @@ async function check(bundle, tooling) {
         day: '2020-01-15', forwardDelay: 0, chosen: '١٧:٣٠', localTime: '17:30', utcTime: '15:30' },
       { name: 'labeled-numeric-clock-reply', anchor: '2020-01-14T09:00:00Z', when: 'بكرا عالظهر',
         day: '2020-01-15', forwardDelay: 0, chosen: 'الساعة ٤:٣٠ مساءً', localTime: '16:30', utcTime: '14:30',
-        rejected: ['الساعة ١٦:٣٠ صباحًا', 'الساعة ١٦:٣٠ بتوقيت القاهرة'] },
+        rejected: ['الساعة ١٦:٣٠ صباحًا', 'الساعة ١٦:٣٠ بتوقيت القاهرة'], replayForwardedClock: true },
       { name: 'jerusalem-zoned-clock-reply', anchor: '2020-01-14T09:00:00Z', when: 'بكرا الصبح',
         day: '2020-01-15', forwardDelay: 0, chosen: 'الساعة ٩:٣٠ صباحًا بتوقيت القدس', localTime: '09:30', utcTime: '07:30',
         rejected: ['الساعة ٩:٣٠ صباحًا بتوقيت القاهرة', '٠٩:٣٠+02:00 بتوقيت القدس'] },
@@ -1535,6 +1550,12 @@ async function check(bundle, tooling) {
         await tick(200);
         assert.deepEqual([edits.length, reminderAttempts.length, downloads.length], beforeRejected);
       }
+      const forwardedClock = { ...morningReply, message_id: 1755, text: '١٩:٠٠', forward_date: morningAnchor };
+      if (fixture.replayForwardedClock) {
+        const before = [sends.length, edits.length];
+        await webhook(forwardedClock);
+        assert.deepEqual([sends.length, edits.length], before, 'a legacy forward cannot choose the hour');
+      }
       await webhook(morningReply);
       assert.equal(edits.at(-1).message_id, morningCard);
       assert.ok(edits.at(-1).text.split('\n').includes(`الموعد: ${fixture.day} ${localTime}`));
@@ -1545,6 +1566,11 @@ async function check(bundle, tooling) {
       assert.equal(reminderAttempts.at(-1).reply_parameters?.message_id, morningCard);
       assert.ok(reminderAttempts.at(-1).text.includes(`الموعد: ${fixture.day} ${localTime} بتوقيت القدس`));
       await restart();
+      if (fixture.replayForwardedClock) {
+        const before = [sends.length, edits.length];
+        await webhook(forwardedClock);
+        assert.deepEqual([sends.length, edits.length], before);
+      }
       await webhook(morningReply);
       await tick(200);
       assert.deepEqual([reminderAttempts.length, downloads.length], [morningEffects[0] + 1, morningEffects[1]]);
