@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { parseDue, duePrompt, clarifyDue, startDue, enterDueDate, enterDueTime, changeDueDay, readDueDraft,
-  formatDeadline, formatSavedDeadline, validCalendarDay } = require('../src/dates');
+  formatDeadline, formatSavedDeadline, validCalendarDay, deadlineReplyRange } = require('../src/dates');
 
 test('calendar days reject year zero while retaining valid calendar boundaries', () => {
   assert.equal(validCalendarDay('0000-02-29'), false);
@@ -1882,4 +1882,29 @@ test('a range explanation survives draft navigation and clears after choosing an
     { zoneReview: true }, { weekdayReview: true }, { yearReview: true },
   ]) assert.equal(readDueDraft(JSON.stringify({ ...draft, ...invalid })), null);
   assert.deepEqual(readDueDraft(JSON.stringify(startDue(anchor).draft)), startDue(anchor).draft);
+});
+
+test('time ranges without a leading from never turn their first hour into a deadline', () => {
+  const anchor = '2026-12-31T14:00:00Z';
+  for (const range of [
+    '١٧:٠٠ إلى ١٨:٠٠', '١٧:٠٠ لحد ١٨:٠٠', '١٧:٠٠ حتى ١٨:٠٠',
+    '٤ مساءً إلى ٥ مساءً', 'الساعة الرابعة إلى الخامسة مساءً', 'الساعة ٤ للساعة ٥ مساءً',
+    'الساعة ١٧:٠٠–الساعة ١٨:٠٠',
+  ]) {
+    const text = `أرسل التقرير بكرا ${range}`;
+    const result = parseDue(text, anchor);
+    assert.equal(result.dueAt, null, text);
+    assert.equal(result.draft?.day, '2027-01-01', text);
+    assert.equal(result.draft?.hour, null, text);
+    assert.equal(result.draft?.period, null, text);
+    assert.equal(deadlineReplyRange(range), 'clock', range);
+    assert.equal(enterDueTime(result.draft, '١٨:٣٠').dueAt, '2027-01-01T16:30:00.000Z');
+  }
+  for (const text of ['٤ إلى ٥ صفحات', 'بكرا ٤ إلى ٥ صفحات', 'الساعة ٤ إلى ٥ صفحات', '١٧:٠٠ أو ١٨:٠٠']) {
+    assert.equal(deadlineReplyRange(text), null, text);
+  }
+  assert.equal(parseDue('أرسل التقرير بكرا الساعة ١٧:٠٠ بعد قراءة ٤ إلى ٥ صفحات', anchor).dueAt,
+    '2027-01-01T15:00:00.000Z');
+  assert.equal(parseDue('الاجتماع بكرا ١٧:٠٠ إلى ١٨:٠٠؛ موعد التسليم بكرا الساعة ١٩:٠٠', anchor).dueAt,
+    '2027-01-01T17:00:00.000Z');
 });

@@ -534,8 +534,11 @@ const colloquialTill = String.raw`\s+(?:لحد|لغاي[ةه]|حتى)\s+`;
 const markedTillClock = String.raw`(?:${colloquialTill}${markedRangeClock}|\s+للساع[ةه]\s*${markedHourValue})`;
 const compactRangeEnd = String.raw`(?=\s*(?:\.(?!\d)|[،,؛;!?؟)]|$))`;
 const colloquialFromClockRange = String.raw`(?:${markedRangeClock}${markedTillClock}${clockPhraseEnd}|${bareRangeHour}${markedTillClock}${compactRangeEnd}|${markedRangeClock}${colloquialTill}${bareRangeHour}${compactRangeEnd})`;
-// Two fully written clocks can use a dash without marking dates or page ranges.
-const deliveryClockRange = dayPhrase(String.raw`(?:بين\s+(?:${clockRange(betweenClockSeparator)}|${fractionalClockRange(betweenClockSeparator)})|من\s+(?:${clockRange(fromClockSeparator)}|${fractionalClockRange(fromClockSeparator)}|${colloquialFromClockRange})|${rangeExactClock}\s*[-–—]\s*${rangeExactClock})`);
+const periodMarkedHour = String.raw`(?:[01]?\d|2[0-3]|${namedHour})${inlineSpace}(?:${periodWords})`;
+const writtenRangeEndpoint = String.raw`(?:${markedRangeClock}|${periodMarkedHour})`;
+// Without "from", require two marked clocks rather than a bare quantity.
+const compactDeliveryClockRange = String.raw`${writtenRangeEndpoint}(?:${dateRangeConnector}${writtenRangeEndpoint}|${inlineSpace}للساع[ةه]\s*${markedHourValue})`;
+const deliveryClockRange = dayPhrase(String.raw`(?:بين\s+(?:${clockRange(betweenClockSeparator)}|${fractionalClockRange(betweenClockSeparator)})|من\s+(?:${clockRange(fromClockSeparator)}|${fractionalClockRange(fromClockSeparator)}|${colloquialFromClockRange})|${compactDeliveryClockRange})`);
 const rangeReplyEnd = String.raw`[^\S\r\n\u2028\u2029]*[.!؟?]*$`;
 const dateRangeReply = new RegExp(String.raw`^(?:${calendarDaySpan.source}|${numberedCalendarDaySpan.source}(?:${inlineSpace}(?:القادم[ةه]?|المقبل[ةه]?|\d{4}))?)${dayEndpointClock}${rangeReplyEnd}`, 'u');
 const clockRangeReply = new RegExp(String.raw`^${deliveryClockRange.source}${rangeReplyEnd}`, 'u');
