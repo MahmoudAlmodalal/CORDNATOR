@@ -526,6 +526,16 @@ function deliveryAlternatives(text) {
   clauses.push(text.slice(start));
   return clauses;
 }
+
+const sharedNumberedDayClock = new RegExp(String.raw`^${inlineSpace}الساع[ةه]${inlineSpace}${exactClock}\s*[.!؟?]*\s*$`, 'u');
+function hasSharedNumberedDayClock(text, dates) {
+  if (dates.includes(null)) return false;
+  const [list, extra] = text.matchAll(numberedMonthDay);
+  if (!list || extra || list[1].match(/\d+/gu)?.length !== dates.length) return false;
+  // Only a single written clock immediately after the complete list is shared.
+  return sharedNumberedDayClock.test(text.slice(list.index + list[0].length)) &&
+    !findClock(text.slice(0, list.index));
+}
 const inlineClockChoices = new RegExp(String.raw`(?<![\p{L}\p{M}\p{N}_])(?:قصدي|اقصد)(?![\p{L}\p{M}\p{N}_])|${clockSlash}`, 'u');
 const meetingWords = '(?:ال)?(?:اجتماع|لقاء)';
 const separateMeeting = new RegExp(String.raw`(?:^|:\s*)(?:(?:عندي|عندنا|لدينا|عنا|فيه)\s+)?${meetingWords}(?![\p{L}\p{M}\p{N}_])`, 'u');
@@ -678,8 +688,10 @@ function parseDue(text, anchorIso) {
   }) : [];
   const compactClocks = clauses.length > 1 ? compactClockAlternatives(clauses) : [];
   const ambiguousClock = new Set([...clauseClocks, ...compactClocks].map(clockKey)).size > 1;
+  const sameClauseDates = candidates.some(days => new Set(days).size > 1);
+  const sharedClock = sameClauseDates && clauses.length === 1 && hasSharedNumberedDayClock(deadlineText, dates);
   if (missingAnchor.includes(true) || ambiguousClock || (ambiguousDay && (!clockMatch || clauseClocks.length > 1
-      || candidates.some(days => new Set(days).size > 1)))) {
+      || (sameClauseDates && !sharedClock)))) {
     // Keep a known day without taking one of its competing clocks. For
     // competing dates, don't borrow a clock from the unchosen date either.
     return finish({ ...dateDraft, hour: null, minute: 0, period: null });

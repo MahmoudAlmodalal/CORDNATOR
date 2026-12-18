@@ -1063,6 +1063,25 @@ test('compact numbered day choices share their calendar month and never fall bac
   assert.equal(parseDue('أرسل التقرير اليوم الساعة ١٨:٣٠', anchor).dueAt, '2026-12-29T16:30:00.000Z');
 });
 
+test('one clock written after a clean compact date choice is kept until the date is chosen', () => {
+  const anchor = '2026-12-29T08:00:00Z';
+  const result = parseDue('أرسل التقرير اليوم ٢ أو ٣ من الشهر القادم الساعة ١٨:٣٠.', anchor);
+  assert.equal(result.dueAt, null);
+  assert.deepEqual(result.draft?.calendarChoices, ['2027-01-02', '2027-01-03']);
+  assert.equal(clarifyDue(result.draft, '2027-01-03').dueAt, '2027-01-03T16:30:00.000Z');
+  for (const text of [
+    'أرسل التقرير اليوم ٢ أو ٣ من الشهر القادم',
+    'أرسل التقرير اليوم ٢ أو ٣ من الشهر القادم الساعة ١٨:٣٠ أو الساعة ١٩:٠٠',
+    'أرسل التقرير الساعة ١٧:٣٠ اليوم ٢ أو ٣ من الشهر القادم الساعة ١٨:٣٠',
+    'أرسل التقرير اليوم ٢ أو ٣ من الشهر القادم أو بكرا الساعة ١٨:٣٠',
+    'أرسل التقرير اليوم ٢ أو ٣ من الشهر القادم الساعة ١٨:٣٠ بتوقيت القاهرة',
+  ]) {
+    const ambiguous = parseDue(text, anchor);
+    assert.equal(ambiguous.dueAt, null, text);
+    assert.equal(ambiguous.draft?.hour, null, text);
+  }
+});
+
 test('Arabic Gregorian month names resolve only with a valid explicit day and year', () => {
   const anchor = '2026-12-29T08:00:00Z';
   for (const [wording, expected] of [
