@@ -996,97 +996,113 @@ async function check(bundle, tooling) {
     assert.deepEqual(readScore(), recorded);
     console.log('Local workerd reopened a private, recorded KPI card after restart without changing the saved evaluation or exporting.');
 
-    stateDir = mkdtempSync(join(dataDir, 'request-card-link-probe-'));
-    runtime = boot();
-    const brokenText = 'يرجى إرسال ملف الاختبار الأول';
-    await webhook({ ...forward, message_id: 1401, text: brokenText });
-    await webhook({ ...forward, message_id: 1402, text: 'يرجى إرسال ملف الاختبار الثاني' });
-    await runtime.dispose();
-    runtime = undefined;
-    const cardFilename = findDisposableTracker(stateDir, [1401, 1402]);
-    const cardRows = db => db.prepare(`SELECT id,task_id,pending_view,card_id,card_creation_unconfirmed,revision
-      FROM messages ORDER BY id`).all();
-    const cardTasks = db => db.prepare('SELECT * FROM tasks ORDER BY id').all();
-    const seedCards = new DatabaseSync(cardFilename);
-    let queuedCards, unchangedTasks;
-    try {
-      // Stage two existing synthetic updates; one archived request no longer points to its own task.
-      seedCards.exec(`BEGIN;
-        UPDATE messages SET pending_view='{}' WHERE id IN (1401,1402);
-        UPDATE messages SET task_id=1402 WHERE id=1401;
-        COMMIT;`);
-      queuedCards = cardRows(seedCards);
-      unchangedTasks = cardTasks(seedCards);
-      assert.ok(queuedCards.every(row => row.card_id > 0));
-    } finally { seedCards.close(); }
+    for (const fixture of [
+      {
+        key: 'wrong-task',
+        breakLink: 'UPDATE messages SET task_id=1402 WHERE id=1401',
+        repair: 'UPDATE messages SET task_id=id WHERE id=1401 AND task_id=1402',
+        reason: 'الطلب مرتبط بتكليف آخر',
+      },
+      {
+        key: 'unrecorded-request',
+        breakLink: "UPDATE messages SET review='pending' WHERE id=1401",
+        repair: "UPDATE messages SET review='recorded' WHERE id=1401 AND review='pending'",
+        reason: 'الطلب غير مسجّل',
+      },
+    ]) {
+      stateDir = mkdtempSync(join(dataDir, `request-card-${fixture.key}-probe-`));
+      runtime = boot();
+      const brokenText = 'يرجى إرسال ملف الاختبار الأول';
+      await webhook({ ...forward, message_id: 1401, text: brokenText });
+      await webhook({ ...forward, message_id: 1402, text: 'يرجى إرسال ملف الاختبار الثاني' });
+      await runtime.dispose();
+      runtime = undefined;
+      const cardFilename = findDisposableTracker(stateDir, [1401, 1402]);
+      const cardRows = db => db.prepare(`SELECT id,task_id,review,pending_view,card_id,card_creation_unconfirmed,revision
+        FROM messages ORDER BY id`).all();
+      const cardTasks = db => db.prepare('SELECT * FROM tasks ORDER BY id').all();
+      const seedCards = new DatabaseSync(cardFilename);
+      let queuedCards, unchangedTasks;
+      try {
+        // Stage two synthetic updates, one with an inconsistent archived request.
+        seedCards.exec(`BEGIN;
+          UPDATE messages SET pending_view='{}' WHERE id IN (1401,1402);
+          ${fixture.breakLink};
+          COMMIT;`);
+        queuedCards = cardRows(seedCards);
+        unchangedTasks = cardTasks(seedCards);
+        assert.ok(queuedCards.every(row => row.card_id > 0));
+      } finally { seedCards.close(); }
 
-    runtime = boot();
-    const beforeCardEdits = edits.length, beforeCardDownloads = downloads.length;
-    const probeSync = async (message_id, retryable) => {
-      await webhook({ message_id, text: '/sync' });
-      const report = sends.at(-1).text;
-      assert.match(report, new RegExp(`بطاقات بانتظار الإرسال: ${retryable} ·`, 'u'));
-      assert.match(report, /بطاقات موقوفة بسبب رابط طلب غير صالح: 1[^\n]*\/pending بطاقات موقوفة/u);
-      assert.ok(!report.includes(brokenText));
-    };
-    await probeSync(1403, 1);
-    await webhook({ message_id: 1404, text: '/pending بطاقات' });
-    assert.match(sends.at(-1).text, /رسالة #1401[^\n]+رابط الطلب غير صالح/u);
-    assert.match(sends.at(-1).text, /رسالة #1402[^\n]+\/task 1402/u);
-    assert.doesNotMatch(sends.at(-1).text, /\/(?:task|card) 1401/u);
-    await webhook({ message_id: 1407, text: '/pending بطاقات موقوفة' });
-    assert.match(sends.at(-1).text, /رسالة #1401[^\n]+رابط الطلب غير صالح: الطلب مرتبط بتكليف آخر/u);
-    assert.doesNotMatch(sends.at(-1).text, /رسالة #1402/u);
-    await webhook({ message_id: 1405, text: '/card ١٤٠١' });
-    assert.match(sends.at(-1).text, /رابط الطلب المحفوظ للتكليف غير صالح/u);
-    assert.equal(edits.length, beforeCardEdits);
-    await tick(200);
-    assert.deepEqual(edits.slice(beforeCardEdits).map(edit => edit.message_id), [queuedCards[1].card_id]);
-    await restart();
-    await probeSync(1406, 0);
-    await tick(200);
-    assert.equal(edits.length, beforeCardEdits + 1);
-    assert.equal(downloads.length, beforeCardDownloads);
-    await runtime.dispose();
-    runtime = undefined;
-    const cardCheck = new DatabaseSync(cardFilename, { readOnly: true });
-    try {
-      const [blocked, delivered] = cardRows(cardCheck);
-      assert.deepEqual(blocked, queuedCards[0]);
-      assert.equal(delivered.pending_view, null);
-      assert.equal(delivered.card_id, queuedCards[1].card_id);
-      assert.deepEqual(cardTasks(cardCheck), unchangedTasks);
-    } finally { cardCheck.close(); }
-    // Model a corrected archive snapshot, not a production repair command.
-    const repairedArchive = new DatabaseSync(cardFilename);
-    try {
-      assert.equal(repairedArchive.prepare('UPDATE messages SET task_id=id WHERE id=1401 AND task_id=1402').run().changes, 1);
-    } finally { repairedArchive.close(); }
-    runtime = boot();
-    await webhook({ message_id: 1408, text: '/sync' });
-    assert.match(sends.at(-1).text, /بطاقات بانتظار الإرسال: 1 ·/u);
-    assert.doesNotMatch(sends.at(-1).text, /بطاقات موقوفة بسبب رابط طلب غير صالح/u);
-    await webhook({ message_id: 1409, text: '/pending بطاقات موقوفة' });
-    assert.match(sends.at(-1).text, /لا توجد بطاقات موقوفة/u);
-    const beforeRepairCards = sends.filter(message => message.reply_markup).length;
-    const beforeRepairReminders = reminderAttempts.length;
-    await tick(200);
-    await restart();
-    await tick(200);
-    assert.deepEqual(edits.slice(beforeCardEdits).map(edit => edit.message_id),
-      [queuedCards[1].card_id, queuedCards[0].card_id]);
-    assert.equal(sends.filter(message => message.reply_markup).length, beforeRepairCards);
-    assert.equal(reminderAttempts.length, beforeRepairReminders);
-    assert.equal(downloads.length, beforeCardDownloads);
-    await runtime.dispose();
-    runtime = undefined;
-    const repairedCheck = new DatabaseSync(cardFilename, { readOnly: true });
-    try {
-      assert.deepEqual(cardRows(repairedCheck).map(row => ({ ...row })), queuedCards.map(row => ({ ...row, task_id: row.id, pending_view: null })));
-      assert.deepEqual(cardTasks(repairedCheck), unchangedTasks);
-    } finally { repairedCheck.close(); }
-    console.log('Local workerd resumed a corrected queued card once without replacing it or changing its task.');
-    console.log('Local workerd retained a blocked request card after restart and delivered only the valid queued card.');
+      runtime = boot();
+      const beforeCardEdits = edits.length, beforeCardDownloads = downloads.length;
+      const probeSync = async (message_id, retryable) => {
+        await webhook({ message_id, text: '/sync' });
+        const report = sends.at(-1).text;
+        assert.match(report, new RegExp(`بطاقات بانتظار الإرسال: ${retryable} ·`, 'u'));
+        assert.match(report, /بطاقات موقوفة بسبب رابط طلب غير صالح: 1[^\n]*\/pending بطاقات موقوفة/u);
+        assert.ok(!report.includes(brokenText));
+      };
+      await probeSync(1403, 1);
+      await webhook({ message_id: 1404, text: '/pending بطاقات' });
+      assert.match(sends.at(-1).text, /رسالة #1401[^\n]+رابط الطلب غير صالح/u);
+      assert.match(sends.at(-1).text, /رسالة #1402[^\n]+\/task 1402/u);
+      assert.doesNotMatch(sends.at(-1).text, /\/(?:task|card) 1401/u);
+      await webhook({ message_id: 1407, text: '/pending بطاقات موقوفة' });
+      const blockedReport = sends.at(-1).text;
+      assert.match(blockedReport, new RegExp(`رسالة #1401[^\\n]+رابط الطلب غير صالح: ${fixture.reason}`, 'u'));
+      assert.doesNotMatch(blockedReport, /رسالة #1402|\/(?:task|card) 1401/u);
+      assert.ok(!blockedReport.includes(brokenText));
+      await webhook({ message_id: 1405, text: '/card ١٤٠١' });
+      assert.match(sends.at(-1).text, /رابط الطلب المحفوظ للتكليف غير صالح/u);
+      assert.equal(edits.length, beforeCardEdits);
+      await tick(200);
+      assert.deepEqual(edits.slice(beforeCardEdits).map(edit => edit.message_id), [queuedCards[1].card_id]);
+      await restart();
+      await probeSync(1406, 0);
+      await tick(200);
+      assert.equal(edits.length, beforeCardEdits + 1);
+      assert.equal(downloads.length, beforeCardDownloads);
+      await runtime.dispose();
+      runtime = undefined;
+      const cardCheck = new DatabaseSync(cardFilename, { readOnly: true });
+      try {
+        const [blocked, delivered] = cardRows(cardCheck);
+        assert.deepEqual(blocked, queuedCards[0]);
+        assert.equal(delivered.pending_view, null);
+        assert.equal(delivered.card_id, queuedCards[1].card_id);
+        assert.deepEqual(cardTasks(cardCheck), unchangedTasks);
+      } finally { cardCheck.close(); }
+      // Model a corrected archive snapshot, not a production repair command.
+      const repairedArchive = new DatabaseSync(cardFilename);
+      try {
+        assert.equal(repairedArchive.prepare(fixture.repair).run().changes, 1);
+      } finally { repairedArchive.close(); }
+      runtime = boot();
+      await webhook({ message_id: 1408, text: '/sync' });
+      assert.match(sends.at(-1).text, /بطاقات بانتظار الإرسال: 1 ·/u);
+      assert.doesNotMatch(sends.at(-1).text, /بطاقات موقوفة بسبب رابط طلب غير صالح/u);
+      await webhook({ message_id: 1409, text: '/pending بطاقات موقوفة' });
+      assert.match(sends.at(-1).text, /لا توجد بطاقات موقوفة/u);
+      const beforeRepairCards = sends.filter(message => message.reply_markup).length;
+      const beforeRepairReminders = reminderAttempts.length;
+      await tick(200);
+      await restart();
+      await tick(200);
+      assert.deepEqual(edits.slice(beforeCardEdits).map(edit => edit.message_id),
+        [queuedCards[1].card_id, queuedCards[0].card_id]);
+      assert.equal(sends.filter(message => message.reply_markup).length, beforeRepairCards);
+      assert.equal(reminderAttempts.length, beforeRepairReminders);
+      assert.equal(downloads.length, beforeCardDownloads);
+      await runtime.dispose();
+      runtime = undefined;
+      const repairedCheck = new DatabaseSync(cardFilename, { readOnly: true });
+      try {
+        assert.deepEqual(cardRows(repairedCheck).map(row => ({ ...row })), queuedCards.map(row => ({ ...row, task_id: row.id, review: 'recorded', pending_view: null })));
+        assert.deepEqual(cardTasks(repairedCheck), unchangedTasks);
+      } finally { repairedCheck.close(); }
+      console.log(`Local workerd kept the ${fixture.key} card blocked across restart and resumed it once after archive repair.`);
+    }
 
     stateDir = mkdtempSync(join(dataDir, 'courteous-request-probe-'));
     runtime = boot();
