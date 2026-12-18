@@ -454,6 +454,23 @@ test('an unusable deadline holds only its trainer’s Sheets and /sync points to
   assert.equal(savedIssue(), priorIssue, 'read-only diagnostics do not change the saved workbook failure');
   updateDate('2026-02-30T13:00:00Z');
 
+  const changeReview = review => {
+    const local = openDb(filename);
+    try { local.prepare('UPDATE messages SET review=? WHERE id=1').run(review); }
+    finally { local.close(); }
+  };
+  changeReview('pending');
+  await report(90);
+  assert.match(messages.at(-1), /تاريخ غير صالح للتكليف #1؛ الطلب غير مسجّل، راجع الأرشيف/u);
+  assert.doesNotMatch(messages.at(-1), /\/task 1\b|أرسل الحضور|fake-january/u);
+  updateDate('2026-01-16T14:40:00Z');
+  await report(93);
+  assert.match(messages.at(-1), /التاريخ صالح الآن محليًا[^\n]+لم يتأكّد تحديث الملف/u);
+  assert.doesNotMatch(messages.at(-1), /\/task 1\b|14:40|fake-january/u);
+  assert.equal(savedIssue(), priorIssue);
+  changeReview('recorded');
+  updateDate('2026-02-30T13:00:00Z');
+
   // The saved sync failure can outlive the archive relationship.
   const changeLink = (trainer, task) => {
     const repair = openDb(filename);

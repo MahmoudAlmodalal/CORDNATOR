@@ -615,16 +615,18 @@ function ineligiblePlanWeekChoiceCount(db) {
 // Read only the saved projection date and link. Do not inspect request text
 // or week choices when diagnosing a previous date failure.
 function currentPlanDate(db, trainerId, taskId) {
-  const row = db.prepare(`SELECT t.status, m.id IS NOT NULL AS linked, m.task_id IS t.id AS card_linked,
+  const row = db.prepare(`SELECT t.status, m.id IS NOT NULL AS linked, m.task_id IS t.id AS backlink,
+    ${planTaskCardLink} AS card_linked,
     ${planMonthInstant} AS instant
     FROM tasks t LEFT JOIN messages m ON m.id=t.id AND m.type='request' AND m.trainer_id=t.trainer_id
       AND (m.task_id=t.id OR m.task_id IS NULL)
     WHERE t.id=? AND t.trainer_id=?`).get(taskId, trainerId);
   if (!row) return { problem: 'out_of_scope' };
   const month = row.instant == null ? null : period(row.instant, 0).month;
-  // The plan accepts a legacy request with no backlink; /task still needs it.
-  const problem = !row.card_linked ? 'broken_link' : month == null ? 'invalid_date' : null;
-  return { problem, month, linked: Boolean(row.linked), taskStatus: row.status };
+  // The plan accepts a legacy request with no backlink. Even with a backlink,
+  // a request must be recorded before /task can open its card.
+  const problem = !row.backlink ? 'broken_link' : month == null ? 'invalid_date' : null;
+  return { problem, month, linked: Boolean(row.linked), cardLinked: Boolean(row.card_linked), taskStatus: row.status };
 }
 
 function planMonthBounds(month) {

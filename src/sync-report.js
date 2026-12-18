@@ -350,7 +350,10 @@ function taskDateIssueText(db, target, taskId) {
   const pending = 'لم يتأكّد تحديث الملف في فحص جديد';
   if (current.problem === 'out_of_scope') return `${history}؛ التكليف لم يعد ضمن نطاق الملف. ${pending}`;
   if (current.problem === 'broken_link') return `آخر فحص: تاريخ غير صالح للتكليف #${taskId}؛ رابط الطلب غير صالح الآن، راجع الأرشيف`;
-  if (current.problem === 'invalid_date') return `تاريخ غير صالح للتكليف #${taskId}؛ راجع البطاقة عبر /task ${taskId}`;
+  if (current.problem === 'invalid_date') {
+    const next = current.cardLinked ? `راجع البطاقة عبر /task ${taskId}` : 'الطلب غير مسجّل، راجع الأرشيف';
+    return `تاريخ غير صالح للتكليف #${taskId}؛ ${next}`;
+  }
   const detail = current.month === target.month ? 'التاريخ صالح الآن محليًا'
     : `أصبح التكليف ضمن خطة شهر ${current.month} محليًا`;
   return `${history}؛ ${detail}. ${pending}`;
