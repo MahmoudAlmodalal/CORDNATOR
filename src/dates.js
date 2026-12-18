@@ -135,16 +135,14 @@ const nonCivilMonthDay = dayPhrase(
   String.raw`(?:${firstCalendarDay}|${lastCalendarDay}|اليوم\s+${numberedDayChoices})\s+من\s+` +
   String.raw`(?:(?:${thisMonth}|${nextMonth})${nonCivilMonthSuffix}|(?:هذا\s+)?الشهر\s+${nonCivilCalendar})`);
 const currentMonthLastDay = String.raw`${lastCalendarDay}\s+من\s+${thisMonth}(?!${nonCivilMonthSuffix})`;
-const lastDayOfThisMonth = dayPhrase(currentMonthLastDay);
 const nextMonthFirstDay = String.raw`${firstCalendarDay}\s+من\s+${nextMonth}(?!${nonCivilMonthSuffix})`;
-const firstDayOfNextMonth = dayPhrase(nextMonthFirstDay);
 const currentYearLastDay = String.raw`${lastCalendarDay}\s+من\s+(?:هذه\s+السن[ةه]\s+الميلادي[ةه]|هذا\s+العام\s+الميلادي)`;
 const nextYearFirstDay = String.raw`${firstCalendarDay}\s+من\s+(?:السن[ةه]\s+الميلادي[ةه]\s+(?:القادم[ةه]|المقبل[ةه])|العام\s+الميلادي\s+(?:القادم|المقبل))`;
-const lastDayOfThisYear = dayPhrase(currentYearLastDay);
-const firstDayOfNextYear = dayPhrase(nextYearFirstDay);
+const civilBoundaryPatterns = [currentMonthLastDay, nextMonthFirstDay, currentYearLastDay, nextYearFirstDay];
+const civilBoundaries = civilBoundaryPatterns.map(pattern => dayPhrase(pattern, 'gu'));
 const numberedMonthDayPhrase = String.raw`اليوم\s+(${numberedDayChoices})\s+من\s+(?:${thisMonth}|(${nextMonth}))(?!${nonCivilMonthSuffix})`;
 const numberedMonthDay = dayPhrase(numberedMonthDayPhrase, 'gu');
-const calendarBoundaryPhrase = [currentMonthLastDay, nextMonthFirstDay, currentYearLastDay, nextYearFirstDay, numberedMonthDayPhrase].join('|');
+const calendarBoundaryPhrase = [...civilBoundaryPatterns, numberedMonthDayPhrase].join('|');
 const calendarBoundaryDay = dayPhrase(calendarBoundaryPhrase);
 const beforeCalendarBoundaryDay = dayPhrase(String.raw`قبل\s+(?:(?:حلول|بداي[ةه])\s+)?(?:${calendarBoundaryPhrase})`);
 const weekdayNames = ['الاحد', 'الاثنين', 'الثلاثاء', 'الاربعاء', 'الخميس', 'الجمعة', 'السبت'];
@@ -279,14 +277,33 @@ function numberedRelativeMonthDates([, days, next], anchor) {
   });
 }
 
+function civilBoundaryMatches(text, anchor) {
+  return civilBoundaries.flatMap((pattern, index) => {
+    const matches = [...text.matchAll(pattern)];
+    if (!matches.length) return [];
+    let date;
+    if (index < 2) {
+      const month = new Date(anchor + 'T00:00:00Z');
+      month.setUTCMonth(month.getUTCMonth() + 1, index);
+      date = month.toISOString().slice(0, 10);
+    } else {
+      const year = anchor.slice(0, 4);
+      date = index === 2 ? `${year}-12-31` : `${String(Number(year) + 1).padStart(4, '0')}-01-01`;
+    }
+    return matches.map(match => ({ match, date: validCalendarDay(date) ? date : null }));
+  });
+}
+
 function calendarCandidates(text, anchor) {
   const compactNamed = [...text.matchAll(compactNamedCalendarDays)];
   const numbered = [...text.matchAll(numberedMonthDay)];
+  const boundaries = civilBoundaryMatches(text, anchor);
   // Don't reinterpret the attached weekday, "today", or the last date as another option.
   let outside = text;
   const obscured = [
     ...compactNamed.map(match => compactDateBounds(text, match)),
     ...numbered.map(match => compactDateBounds(text, match)).filter(bounds => bounds.weekday),
+    ...boundaries.map(({ match }) => compactDateBounds(text, match)).filter(bounds => bounds.weekday),
   ].sort((a, b) => b.start - a.start);
   for (const { start, end } of obscured) {
     outside = outside.slice(0, start) + ' ' + outside.slice(end);
@@ -308,27 +325,10 @@ function calendarCandidates(text, anchor) {
   }
   // A different calendar is an unresolved date, not a Gregorian fallback.
   if (nonCivilMonthDay.test(text)) candidates.push(null);
-  const last = lastDayOfThisMonth.test(text), first = firstDayOfNextMonth.test(text);
-  const yearLast = lastDayOfThisYear.test(text), yearFirst = firstDayOfNextYear.test(text);
-  if (!last && !first && !yearLast && !yearFirst && !numbered.length) return candidates;
+  if (!boundaries.length && !numbered.length) return candidates;
   // A cutoff or another event's date is not a delivery date.
   if (beforeCalendarBoundaryDay.test(text) || otherEventMention.test(text)) return [...candidates, null];
-  for (const day of [last ? 0 : null, first ? 1 : null]) {
-    if (day == null) continue;
-    const date = new Date(anchor + 'T00:00:00Z');
-    date.setUTCMonth(date.getUTCMonth() + 1, day);
-    const resolved = date.toISOString().slice(0, 10);
-    candidates.push(validCalendarDay(resolved) ? resolved : null);
-  }
-  const year = Number(anchor.slice(0, 4));
-  if (yearLast) {
-    const resolved = `${anchor.slice(0, 4)}-12-31`;
-    candidates.push(validCalendarDay(resolved) ? resolved : null);
-  }
-  if (yearFirst) {
-    const resolved = `${String(year + 1).padStart(4, '0')}-01-01`;
-    candidates.push(validCalendarDay(resolved) ? resolved : null);
-  }
+  for (const { date } of boundaries) candidates.push(date);
   for (const match of numbered) candidates.push(...numberedRelativeMonthDates(match, anchor));
   return candidates;
 }
@@ -732,6 +732,10 @@ function hasWeekdayDateConflict(text, anchor) {
     const firstDate = weekday && numberedRelativeMonthDates(list, anchor)[0];
     if (firstDate && new Date(firstDate + 'T00:00:00Z').getUTCDay() !== weekdayNames.indexOf(weekday)) return true;
   }
+  for (const { match, date } of civilBoundaryMatches(text, anchor)) {
+    const { weekday } = compactDateBounds(text, match);
+    if (weekday && date && new Date(date + 'T00:00:00Z').getUTCDay() !== weekdayNames.indexOf(weekday)) return true;
+  }
   return false;
 }
 
@@ -784,7 +788,8 @@ function parseDue(text, anchorIso) {
     return finish({ page: anchor, day: null, hour: null, minute: 0, period: null, zoneReview: true });
   }
   // Neither a meeting with a possible correction nor a calendar cutoff supplies a deadline.
-  if (delivery?.competingClauses || [...deadlineText.matchAll(compactNamedCalendarDays), ...deadlineText.matchAll(numberedMonthDay)]
+  if (delivery?.competingClauses || [...deadlineText.matchAll(compactNamedCalendarDays), ...deadlineText.matchAll(numberedMonthDay),
+    ...civilBoundaryMatches(deadlineText, anchor).map(({ match }) => match)]
     .some(match => cutoffBeforeCompactDate.test(deadlineText.slice(0, compactDateBounds(deadlineText, match).start)))) {
     return startDue(anchorIso);
   }

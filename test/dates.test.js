@@ -2146,3 +2146,20 @@ test('an attached weekday is checked against a numbered day of the current or ne
   assert.deepEqual(parseDue('أرسل التقرير قبل السبت (اليوم ٢ أو ٣ من الشهر القادم) الساعة ١٨:٣٠', anchor), startDue(anchor));
   assert.equal(parseDue('أرسل التقرير الجمعة اليوم ٢ من الشهر القادم الساعة ١٨:٣٠ بتوقيت القاهرة', anchor).draft.zoneReview, true);
 });
+
+test('a weekday attached to a month or Gregorian year boundary is a consistency check', () => {
+  const anchor = '2026-12-31T14:00:00Z';
+  for (const phrase of [
+    'السبت أول يوم من الشهر القادم', 'السبت (أول يوم من الشهر القادم)',
+    'الجمعة آخر يوم من هذا الشهر', 'السبت أول يوم من السنة الميلادية القادمة',
+    'الجمعة آخر يوم من هذه السنة الميلادية',
+  ]) assert.deepEqual(parseDue(`أرسل التقرير ${phrase} الساعة ١٨:٣٠`, anchor),
+    { dueAt: null, draft: { ...startDue(anchor).draft, weekdayReview: true } }, phrase);
+  assert.equal(parseDue('أرسل التقرير الجمعة أول يوم من الشهر القادم الساعة ١٨:٣٠', anchor).dueAt, '2027-01-01T16:30:00.000Z');
+  assert.equal(parseDue('أرسل التقرير الخميس آخر يوم من هذا الشهر الساعة ١٨:٣٠', anchor).dueAt, '2026-12-31T16:30:00.000Z');
+  assert.equal(parseDue('أرسل التقرير الجمعة أول يوم من العام الميلادي القادم', anchor).draft?.day, '2027-01-01');
+  assert.deepEqual(parseDue('أرسل التقرير آخر يوم من هذا الشهر أو الجمعة الساعة ١٨:٣٠', anchor).draft.calendarChoices,
+    ['2026-12-31', '2027-01-01']);
+  assert.deepEqual(parseDue('أرسل التقرير قبل الجمعة (أول يوم من الشهر القادم) الساعة ١٨:٣٠', anchor), startDue(anchor));
+  assert.equal(parseDue('أرسل التقرير السبت أول يوم من الشهر القادم الهجري الساعة ١٨:٣٠', anchor).dueAt, null);
+});
