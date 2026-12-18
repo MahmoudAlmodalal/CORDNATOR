@@ -134,7 +134,7 @@ const namedDate = namedDatePattern(String.raw`\s+`);
 const inlineSpace = String.raw`[^\S\r\n\u2028\u2029]+`;
 const numericDate = String.raw`\d{4}-\d{1,2}-\d{1,2}|\d{1,2}/\d{1,2}/\d{4}`;
 const standaloneDate = String.raw`(?:${numericDate}|${namedDatePattern(inlineSpace)})`;
-const typedCalendarReply = new RegExp(String.raw`^(?<date>${standaloneDate})(?:${inlineSpace}(?<hour>[01]?\d|2[0-3]):(?<minute>[0-5]\d))?$`, 'u');
+const typedCalendarReply = new RegExp(String.raw`^(?<date>${standaloneDate})(?:${inlineSpace}(?:الساع[ةه]${inlineSpace})?(?<hour>[01]?\d|2[0-3]):(?<minute>[0-5]\d))?$`, 'u');
 const weekdayDateSeparator = String.raw`${inlineSpace}(?:الموافق${inlineSpace})?`;
 // Parentheses must wrap exactly one date, not an unrelated note.
 const wrappedDatePattern = date => String.raw`(?:${weekdayDateSeparator})?\((?:${inlineSpace})?${date}(?:${inlineSpace})?\)`;

@@ -1446,7 +1446,7 @@ async function check(bundle, tooling) {
     runtime = boot();
 
     const typedDateTime = { message_id: 1705, date: Math.floor(Date.now() / 1000),
-      text: '١٧ كانون الثاني ٢٠٢٧ ١٨:٣٠ بتوقيت القدس', reply_to_message: { message_id: draftCardId } };
+      text: '١٧ كانون الثاني ٢٠٢٧ الساعة ١٨:٣٠ بتوقيت القدس', reply_to_message: { message_id: draftCardId } };
     await webhook({ ...typedDateTime, message_id: 1707, text: '١٧ كانون الثاني ٢٠٢٧ ١٨:٣٠ بتوقيت القاهرة' });
     assert.deepEqual([edits.length, reminderAttempts.length, downloads.length], heldEffects);
     await webhook(typedDateTime);

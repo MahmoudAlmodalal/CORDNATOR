@@ -1234,6 +1234,28 @@ test('combined calendar replies accept an explicit Jerusalem zone only with a co
   assert.deepEqual(repeated.draft.alternatives, ['2025-10-25T22:30:00.000Z', '2025-10-25T23:30:00.000Z']);
 });
 
+test('a combined date and time reply accepts the optional clock label without accepting prose', () => {
+  const draft = startDue('2026-12-18T09:00:00Z').draft;
+  const selected = enterDueDate(draft, '2026-12-19').draft;
+  for (const text of [
+    '2026-12-20 الساعة ١٦:٣٠ بتوقيت القدس',
+    '٢٠ كانون الأول ٢٠٢٦ الساعة ١٦ : ٣٠',
+    '٢٠/١٢/٢٠٢٦ الساعة ١٦:٣٠ بتوقيت Asia/Jerusalem',
+  ]) {
+    assert.equal(enterDueDate(draft, text)?.dueAt, '2026-12-20T14:30:00.000Z', text);
+    assert.equal(enterDueDate(selected, text)?.dueAt, '2026-12-20T14:30:00.000Z', text);
+  }
+  for (const text of [
+    '2026-12-20 الساعة', '2026-12-20 الاجتماع الساعة ١٦:٣٠', '2026-12-20 الساعة ٢٤:٠٠',
+    '2026-12-20 الساعة ١٦:٣٠ بتوقيت القاهرة', '2026-12-20 الساعة ١٦:٣٠+02:00',
+    '2026-12-20 الساعة\n١٦:٣٠', '2026-02-30 الساعة ١٦:٣٠',
+  ]) assert.equal(enterDueDate(draft, text), null, text);
+  assert.equal(enterDueDate(draft, '2026-12-20')?.draft.day, '2026-12-20');
+  assert.equal(enterDueDate(selected, '2026-12-20'), null);
+  const repeated = enterDueDate(draft, '2025-10-26 الساعة ١:٣٠ بتوقيت القدس');
+  assert.equal(repeated?.draft.alternatives.length, 2);
+});
+
 test('colloquial noon deadlines retain the day instead of assuming end of day', () => {
   const parse = text => parseDue(text, '2026-12-18T10:00:00Z');
   for (const [when, day] of [
