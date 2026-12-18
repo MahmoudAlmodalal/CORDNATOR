@@ -1332,8 +1332,8 @@ test('/task retries a rejected pointer but not one with an uncertain outcome', a
   try {
     db.exec(`INSERT INTO trainers(id,name) VALUES ('a','أحمد');
       INSERT INTO tasks(id,trainer_id,title) VALUES(1,'a','الحضور');
-      INSERT INTO messages(id,message_key,received_at,original_text,type,trainer_id,task_id,card_id,revision)
-      VALUES(1,'fixture:1','2026-01-15T10:00:00Z','أرسل الحضور','request','a',1,101,1);`);
+      INSERT INTO messages(id,message_key,received_at,original_text,type,review,trainer_id,task_id,card_id,revision)
+      VALUES(1,'fixture:1','2026-01-15T10:00:00Z','أرسل الحضور','request','recorded','a',1,101,1);`);
   } finally { db.close(); }
   let failure = 'limited';
   let wall = Date.parse('2026-01-15T10:05:00Z');

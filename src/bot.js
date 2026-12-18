@@ -241,7 +241,7 @@ async function showCard(db, api, message, { kind, id }) {
         AND trainer_id IS NOT NULL AND draft IS NULL`
       : queued ? 'SELECT id, card_id FROM messages WHERE id=? AND pending_view IS NOT NULL'
       : `SELECT m.id, m.card_id
-      FROM tasks t JOIN messages m ON m.id=t.id AND m.type='request' AND m.task_id=t.id AND m.trainer_id=t.trainer_id
+      FROM tasks t JOIN messages m ON m.id=t.id AND m.type='request' AND m.review='recorded' AND m.task_id=t.id AND m.trainer_id=t.trainer_id
       WHERE t.id=?`).get(id);
     if ((!row && isTask && db.prepare('SELECT 1 FROM tasks WHERE id=?').get(id)) ||
         (row && !isTask && requestCardLinkIsBroken(db, row.id))) {

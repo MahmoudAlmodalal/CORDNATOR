@@ -2113,9 +2113,9 @@ test('/pending shows one Jerusalem calendar month and keeps the month when choos
 test('/task only opens the requested card, leaving other card and export retries queued', async t => {
   const { request, filename } = fixture(t, db => db.exec(`
     INSERT INTO trainers(id,name) VALUES ('a','أحمد');
-    INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,task_id,card_id,pending_view) VALUES
-      (1,'fixture:1','إرسال الحضور','2026-01-15T10:00:00.000Z','a','request',1,101,NULL),
-      (2,'fixture:2','إرسال التقرير','2026-01-15T10:00:00.000Z','a','request',2,102,'{}');
+    INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,task_id,card_id,pending_view) VALUES
+      (1,'fixture:1','إرسال الحضور','2026-01-15T10:00:00.000Z','a','request','recorded',1,101,NULL),
+      (2,'fixture:2','إرسال التقرير','2026-01-15T10:00:00.000Z','a','request','recorded',2,102,'{}');
     INSERT INTO tasks(id,trainer_id,title) VALUES (1,'a','إرسال الحضور'),(2,'a','إرسال التقرير');
     INSERT INTO settings(key,value) VALUES ('export_pending','1');`));
   const opened = [];
@@ -3517,9 +3517,9 @@ test('/task opens only an archive request that belongs to the saved trainer', as
       (61,'a','تكليف تجريبي','2026-01-15T15:00:00Z','2026-01-15T15:00:00Z'),
       (62,'a','تكليف تجريبي آخر','2026-01-15T15:00:00Z','2026-01-15T15:00:00Z'),
       (63,'a','تكليف بلا رابط','2026-01-15T15:00:00Z','2026-01-15T15:00:00Z');
-    INSERT INTO messages(id,message_key,original_text,received_at,type,trainer_id,task_id,card_id,revision)
-      VALUES (61,'fixture:61','طلب مطابق تجريبي','2026-01-15T12:00:00Z','request','a',61,161,3),
-             (62,'fixture:62','طلب تجريبي لمدرّب آخر','2026-01-15T12:00:00Z','request','b',62,162,5);
+    INSERT INTO messages(id,message_key,original_text,received_at,type,review,trainer_id,task_id,card_id,revision)
+      VALUES (61,'fixture:61','طلب مطابق تجريبي','2026-01-15T12:00:00Z','request','recorded','a',61,161,3),
+             (62,'fixture:62','طلب تجريبي لمدرّب آخر','2026-01-15T12:00:00Z','request','recorded','b',62,162,5);
     INSERT INTO settings(key,value) VALUES ('export_pending','1');
   `));
   const snapshot = () => {

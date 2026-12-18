@@ -3019,3 +3019,37 @@ test('a range typed during a deadline edit does not replace the saved hour', asy
   assert.deepEqual(sent.map(reminder => reminder.replyTo), [1000, 1000]);
   assert.match(sent[1].text, /16:30 بتوقيت القدس/u);
 });
+
+test('direct task lookup declines unrecorded request links without changing the deadline', async t => {
+  const now = new Date('2026-12-16T10:00:00Z');
+  const { db, cards, forward, update, chat, api } = fixture(t, now);
+  const date = now.getTime() / 1000;
+  const due = '2026-12-17T14:00:00.000Z';
+  await forward(1, 'أرسل تقريرًا خاصًا الخميس الساعة ١٦:٠٠', 42, date);
+  const oldCard = cards.get(1000);
+  const snapshot = () => [
+    db.prepare('SELECT * FROM tasks WHERE id=1').get(),
+    db.prepare('SELECT * FROM messages WHERE id=1').get(),
+  ];
+  const messages = [];
+  api.send = async text => messages.push(text);
+  const taskCommand = message_id => update({ message: { chat, from: { id: 11 }, message_id, text: '/task ١' } });
+  const reviewState = db.prepare('UPDATE messages SET review=? WHERE id=1');
+  for (const [id, review] of [[10, 'pending'], [11, 'excluded']]) {
+    reviewState.run(review);
+    const before = snapshot();
+    assert.equal(before[0].due_at, due);
+    await taskCommand(id);
+    assert.match(messages.at(-1), /رابط الطلب المحفوظ للتكليف غير صالح/u);
+    assert.doesNotMatch(messages.at(-1), /تقريرًا خاصًا/u);
+    assert.deepEqual(snapshot(), before);
+    assert.equal(cards.size, 1);
+    assert.equal(cards.get(1000), oldCard);
+    assert.equal(dueReminderCount(db, new Date(due)), 1);
+  }
+  reviewState.run('recorded');
+  await taskCommand(12);
+  assert.match(messages.at(-1), /بطاقة التكليف #1/u);
+  assert.match(cards.get(1000).text, /^الموعد: 2026-12-17 16:00$/mu);
+  assert.equal(cards.size, 1);
+});
