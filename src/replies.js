@@ -306,8 +306,11 @@ const restoredPair = String.raw`${bothOrders(signed, sealed)}|ب${requiredPair}`
 const requiredSupervisorApproval = String.raw`موافق[ةه]\s+المشرف\s+(?:ال)?مطلوب[ةه]`;
 const approvalRestored = String.raw`(?:ال)?معتمد(?:ا)?\s+من\s+المشرف|ب${requiredSupervisorApproval}`;
 
-function requiredDocumentFeature(required, restored, absent = String.raw`ناقص|مفقود|غير\s+موجود`) {
-  const missing = String.raw`${clauseConnector}?(?:(?:بدون|من\s+دون|الا|باستثناء)\s+${required}|(?:ناقص|ينقصه)\s+${required}|${required}\s+(?:${absent}))`;
+function requiredDocumentFeature(required, restored, {
+  preposition = String.raw`بدون|من\s+دون|الا|باستثناء|ناقص|ينقصه`,
+  absent = String.raw`ناقص|مفقود|غير\s+موجود`,
+} = {}) {
+  const missing = String.raw`${clauseConnector}?(?:(?:${preposition})\s+${required}|${required}\s+(?:${absent}))`;
   const tail = String.raw`${completenessPrefix}${missing}${deliveryCourtesy}\s*[.،,؛;!]*$`;
   return {
     document: new RegExp(String.raw`^(${pagedDocument})${immediatePageClause}${tail}`, 'u'),
@@ -319,8 +322,11 @@ const requiredFeatures = [
   requiredDocumentFeature(requiredSignature, String.raw`${signed}|بالتوقيع\s+المطلوب|${restoredPair}`),
   requiredDocumentFeature(requiredSeal, String.raw`${sealed}|بالختم\s+المطلوب|${restoredPair}`),
   requiredDocumentFeature(requiredPair, restoredPair),
-  requiredDocumentFeature(requiredSupervisorApproval, approvalRestored,
-    String.raw`ناقص[ةه]|مفقود[ةه]|غير\s+موجود[ةه]`),
+  requiredDocumentFeature(requiredSupervisorApproval, approvalRestored, {
+    // Require the explicit qualifier even for colloquial waiting reports.
+    preposition: String.raw`بدون|من\s+دون|الا|باستثناء|ناقص|ينقصه|بانتظار|ناطر|مستني`,
+    absent: String.raw`ناقص[ةه]|مفقود[ةه]|غير\s+موجود[ةه]|قيد\s+(?:المراجع[ةه]|الانتظار)`,
+  }),
 ];
 
 function reportsMissingRequiredFeature(delivery, leadingSubject) {

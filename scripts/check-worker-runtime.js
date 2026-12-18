@@ -1564,7 +1564,7 @@ async function check(bundle, tooling) {
         complete: 'بعثت التقرير المختوم', remindBeforeConfirmation: true },
       { name: 'required-signature-and-seal', incomplete: 'رفعت التقرير بدون التوقيع والختم المطلوبين، وبعدها بعثت التقرير الموقّع',
         complete: 'بعثت التقرير الموقّع والمختوم', remindBeforeConfirmation: true },
-      { name: 'required-supervisor-approval', incomplete: 'رفعت التقرير بس موافقة المشرف المطلوبة ناقصة',
+      { name: 'pending-supervisor-approval', incomplete: 'رفعت التقرير وموافقة المشرف المطلوبة قيد المراجعة',
         complete: 'رفعت التقرير بدون موافقة المشرف المطلوبة، وبعدها بعثت التقرير المعتمد من المشرف', remindBeforeConfirmation: true },
       { name: 'missing-pages', incomplete: 'أرسلت التقرير بدون أول صفحتين، وبعدين رح أرسلهم',
         complete: 'أرسلت التقرير بدون أول صفحتين، وبعدين أرسلت التقرير كامل' },

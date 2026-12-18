@@ -388,6 +388,24 @@ test('explicitly missing required supervisor approval keeps the delivered report
   ]) assert.equal(replyOutcome(text), 'done', text);
 });
 
+test('explicitly pending supervisor approval does not certify the report or a future resend', () => {
+  for (const text of [
+    'رفعت التقرير وموافقة المشرف المطلوبة قيد المراجعة',
+    'رفعت التقرير، بس موافقة المشرف المطلوبة قيد الانتظار',
+    'رفعت التقرير بس ناطر موافقة المشرف المطلوبة',
+    'التقرير انرفع، لكن بانتظار موافقة المشرف المطلوبة',
+    'رفعت تقرير الحضور، بس مستني موافقة المشرف المطلوبة، شكرًا!',
+    'رفعت التقرير بس ناطر موافقة المشرف المطلوبة، وبعدها رح أبعث التقرير المعتمد من المشرف',
+    'رفعت التقرير وموافقة المشرف المطلوبة قيد المراجعة، وبعدها بعثت الملف المعتمد من المشرف',
+  ]) assert.equal(replyOutcome(text), 'followup', text);
+  for (const text of [
+    'رفعت التقرير وموافقة المشرف على العرض قيد المراجعة',
+    'رفعت التقرير وموافقة المشرف المطلوبة محفوظة',
+    'رفعت التقرير، بس بانتظار اعتماد المشرف على العرض',
+    'رفعت التقرير وموافقة المشرف المطلوبة قيد المراجعة، وبعدها بعثت التقرير المعتمد من المشرف',
+  ]) assert.equal(replyOutcome(text), 'done', text);
+});
+
 test('a missing attachment of the delivered report keeps it open, unlike an unrelated attachment', () => {
   for (const text of [
     'رفعت التقرير، بس المرفق تبعه ناقص',
