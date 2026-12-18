@@ -6566,3 +6566,86 @@ test('a stale plan-week confirmation points to the exact current issue without a
   db.exec("UPDATE messages SET task_id=999 WHERE id=21");
   await verify(/لا يوجد طلب محفوظ برابط مطابق/u, /999/u);
 });
+
+test('confirming a trainer correction does not transfer an archived KPI hold to the new workbook', async t => {
+  const db = openDb();
+  t.after(() => db.close());
+  const { stageCorrection, commitCorrection } = require('../src/corrections');
+  const { transaction } = require('../src/db');
+  const { sendKpiHoldReply } = require('../src/kpi-hold-command');
+  const { staleKpiHoldCounts } = require('../src/trainer-sheet-data');
+  const trainers = [
+    { id: 'a', name: 'أحمد', google_sheets: { '2026-12': 'fixture-book-a' } },
+    { id: 'b', name: 'سارة', google_sheets: { '2026-12': 'fixture-book-b' } },
+  ];
+  loadTrainers(db, trainers);
+  const targets = sheetTargets(trainers);
+  const bookA = fakeWorkbook(trainers[0].name, 12, 2026);
+  const bookB = fakeWorkbook(trainers[1].name, 12, 2026);
+  const books = new Map([['fixture-book-a', bookA.workbook], ['fixture-book-b', bookB.workbook]]);
+  const archive = db.prepare(`INSERT INTO messages(id,message_key,trainer_id,type,review,original_text,original_at,received_at)
+    VALUES (?,?,?,'note','recorded',?,?,?)`);
+  const note = score => 'تقييم جودة الشرح للأسبوع ٤ شهر ٢٠٢٦-١٢: ' + score + '٪';
+  archive.run(41, 'fixture-hold-source', 'a', note('٩٩'), 'unreadable', '2026-12-32T10:00:00Z');
+  archive.run(42, 'fixture-score-a', 'a', note('٦٢'), null, '2026-12-29T12:00:00Z');
+  archive.run(43, 'fixture-score-b', 'b', note('٧٣'), null, '2026-12-29T12:00:00Z');
+  const now = new Date('2027-01-01T11:00:00Z'), read = [], writes = [];
+  const replies = [];
+  const reply = async text => { replies.push(text); };
+  const chat = { id: 7 };
+  const hold = (id, token) => sendKpiHoldReply(db, trainers, { message_id: id, chat }, { noteId: 41, action: 'hold', token }, reply);
+  const savedHold = () => db.prepare('SELECT value FROM settings WHERE key=?').get(kpiHoldKey(41))?.value;
+  const storedNote = () => db.prepare('SELECT trainer_id,original_text,draft,review FROM messages WHERE id=41').get();
+  const score = book => book.weeks[3].data[0].rowData[7].values[3]?.userEnteredValue?.numberValue;
+  const sync = () => syncTrainerSheets(db, targets, {
+    async read(id) { read.push(id); return structuredClone(books.get(id)); },
+    async write(id, requests) { writes.push(id); applyCellChanges(books.get(id), requests); },
+  }, now, () => now.getTime());
+  await hold(50);
+  const token = replies.at(-1).match(/\/kpihold 41 hold ([a-f0-9]{16})/u)?.[1];
+  assert.ok(token);
+  await hold(51, token);
+  assert.match(replies.at(-1), /استُثني التقييم #41/u);
+  const originalReceipt = savedHold();
+  const originalNote = storedNote();
+  assert.equal(JSON.parse(originalReceipt).held, true);
+
+  transaction(db, () => stageCorrection(db, 41, { trainer_id: 'b' }));
+  const draft = storedNote();
+  assert.equal(JSON.parse(draft.draft).trainer_id, 'b');
+  assert.deepEqual({ ...draft, draft: null }, { ...originalNote });
+  await hold(52, token);
+  assert.match(replies.at(-1), /لم يُحفظ التغيير[^]*\/pending تصحيح id a$/u);
+  assert.equal(savedHold(), originalReceipt);
+  await sync();
+  assert.deepEqual(writes.sort(), ['fixture-book-a', 'fixture-book-b']);
+  assert.deepEqual([score(bookA), score(bookB)], [0.62, 0.73]);
+  assert.deepEqual(storedNote(), draft);
+  const preservedB = structuredClone(bookB.workbook);
+
+  transaction(db, () => commitCorrection(db, 41));
+  assert.deepEqual({ ...storedNote() }, { ...originalNote, trainer_id: 'b' });
+  assert.equal(savedHold(), originalReceipt);
+  assert.deepEqual(staleKpiHoldCounts(db), { changed: 1, ineligible: 0 });
+  await hold(53, token);
+  assert.match(replies.at(-1), /لم يُحفظ التغيير[^]*\/kpicard 41$/u);
+  assert.equal(savedHold(), originalReceipt);
+
+  archive.run(44, 'fixture-new-score-a', 'a', note('٨٤'), null, '2026-12-30T12:00:00Z');
+  read.length = writes.length = 0;
+  await assert.rejects(sync(), error => {
+    assert.equal(error.errors.length, 1);
+    assert.match(error.errors[0].message, /trainer b \(2026-12\): Invalid date in recorded KPI note/u);
+    return true;
+  });
+  assert.deepEqual(read, ['fixture-book-a']);
+  assert.deepEqual(writes, ['fixture-book-a']);
+  assert.deepEqual([score(bookA), score(bookB)], [0.84, 0.73]);
+  assert.deepEqual(bookB.workbook, preservedB);
+  await sendSyncReport(db, trainers, { message_id: 54, chat }, { month: '2026-12', localId: 'b' }, reply, () => now.getTime());
+  assert.match(replies.at(-1), /سارة[^\n]+ملاحظة تقييم #41[^\n]+الاستثناء المحفوظ لا يطابق[^\n]+\/kpihold 41 hold/u);
+  assert.doesNotMatch(replies.at(-1), /أحمد|استثناءات تقييم فعّالة|٩٩٪|fixture-/u);
+  assert.equal(savedHold(), originalReceipt);
+  assert.deepEqual(read, ['fixture-book-a']);
+  assert.deepEqual(writes, ['fixture-book-a']);
+});
