@@ -2015,6 +2015,17 @@ async function check(bundle, tooling) {
     const foreignCard = 100 + sends.length;
     assert.match(sends.at(-1).text, /الموعد مكتوب بتوقيت آخر/u);
     assert.match(sends.at(-1).text, /^الموعد: غير محدد$/mu);
+    const namedChoice = { ...datedRequest, message_id: 2018, text: 'أرسل تقرير الخيارات ٢، ٣ أو ٤ شباط ٢٠٢٠ الساعة ١٨:٣٠' };
+    const noYearChoice = { ...datedRequest, message_id: 2019, text: 'أرسل تقرير الخيارات ٢ أو ٣ من شباط الساعة ١٨:٣٠' };
+    await webhook(namedChoice);
+    const choiceCard = 100 + sends.length;
+    const choiceOptions = sends.at(-1);
+    for (const day of ['2020-02-02', '2020-02-03', '2020-02-04']) assert.ok(deadlineButton(choiceOptions, day));
+    assert.match(choiceOptions.text, /الوقت المكتوب: 18:30 بتوقيت القدس/u);
+    assert.match(choiceOptions.text, /^الموعد: غير محدد$/mu);
+    await webhook(noYearChoice);
+    assert.match(sends.at(-1).text, /السنة غير واضحة في التاريخ المكتوب/u);
+    assert.doesNotMatch(sends.at(-1).text, /الوقت المكتوب|وجدت أكثر من تاريخ/u);
     assert.equal(reminderAttempts.length, reminderBaseline + 1);
 
     await restart();
@@ -2034,11 +2045,25 @@ async function check(bundle, tooling) {
     assert.deepEqual(reminderAttempts.slice(reminderBaseline).map(message => message.reply_parameters?.message_id),
       [keptCard, localCard, foreignCard]);
     assert.match(reminderAttempts.at(-1).text, /الموعد: 2020-01-18 19:15 بتوقيت القدس/u);
+    const namedDateTap = buttonTap(choiceCard, deadlineButton(choiceOptions, '2020-02-03'));
+    await update(namedDateTap);
+    assert.equal(edits.at(-1).message_id, choiceCard);
+    assert.match(edits.at(-1).text, /^الموعد: 2020-02-03 18:30$/mu);
+    await tick(200);
+    const namedDateStable = [sends.length, edits.length];
+    await webhook(namedChoice);
+    await webhook(noYearChoice);
+    await update(namedDateTap);
+    await tick(200);
+    assert.deepEqual([sends.length, edits.length], namedDateStable);
+    assert.deepEqual(reminderAttempts.slice(reminderBaseline).map(message => message.reply_parameters?.message_id),
+      [keptCard, localCard, foreignCard, choiceCard]);
+    assert.match(reminderAttempts.at(-1).text, /الموعد: 2020-02-03 18:30 بتوقيت القدس/u);
     assert.equal(downloads.length, downloadsBaseline);
     await runtime.dispose();
     runtime = undefined;
 
-    const keptStore = new DatabaseSync(findDisposableTracker(stateDir, [2011, 2014, 2015]), { readOnly: true });
+    const keptStore = new DatabaseSync(findDisposableTracker(stateDir, [2011, 2014, 2015, 2018, 2019]), { readOnly: true });
     try {
       const tasks = keptStore.prepare('SELECT id,status,due_at,last_reminder_for FROM tasks ORDER BY id').all();
       const originalDue = '2020-01-15T15:30:00.000Z';
@@ -2046,11 +2071,15 @@ async function check(bundle, tooling) {
         { id: 2011, status: 'waiting', due_at: originalDue, last_reminder_for: originalDue },
         { id: 2014, status: 'waiting', due_at: '2020-01-17T15:00:00.000Z', last_reminder_for: '2020-01-17T15:00:00.000Z' },
         { id: 2015, status: 'waiting', due_at: '2020-01-18T17:15:00.000Z', last_reminder_for: '2020-01-18T17:15:00.000Z' },
+        { id: 2018, status: 'waiting', due_at: '2020-02-03T16:30:00.000Z', last_reminder_for: '2020-02-03T16:30:00.000Z' },
+        { id: 2019, status: 'waiting', due_at: null, last_reminder_for: null },
       ]);
+      assert.equal(JSON.parse(keptStore.prepare('SELECT due_draft FROM tasks WHERE id=2019').get().due_draft).yearReview, true);
       assert.equal(keptStore.prepare('SELECT card_id FROM messages WHERE id=2011').get().card_id, keptCard);
     } finally { keptStore.close(); }
     console.log('Local workerd ignored an old removal confirmation after keeping the deadline and delivered its original reminder once across restarts.');
     console.log('Local workerd kept meeting and delivery zones separate across restart and reminded on a foreign deadline only after an exact Jerusalem reply.');
+    console.log('Local workerd preserved a shared clock across restart and sent one reminder for the selected written Gregorian date, leaving the missing year unresolved.');
 
     stateDir = mkdtempSync(join(dataDir, 'schedule-result-probe-'));
     runtime = boot();
