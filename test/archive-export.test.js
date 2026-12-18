@@ -90,6 +90,45 @@ test('the archive has the exact local message number to open a pending card with
   assert.notEqual(archiveSnapshot(db).hash, exported.hash, 'the numeric reference belongs to the archive fingerprint');
 });
 
+test('archive distinguishes an unrecorded request with an existing task from new intake', async t => {
+  const db = openDb();
+  t.after(() => db.close());
+  loadTrainers(db, [{ id: 'a', name: 'أحمد' }]);
+  db.exec(`INSERT INTO tasks(id,trainer_id,title) VALUES (10,'a','تقرير تجريبي');
+    INSERT INTO messages(id,message_key,original_text,received_at,type,review,trainer_id,task_id) VALUES
+      (10,'7:10','طلب مرتبط غير مسجّل','2027-01-01T10:00:00Z','request','pending','a',NULL),
+      (11,'7:11','طلب جديد','2027-01-01T10:00:00Z','request','pending','a',NULL);`);
+  const rows = () => ({
+    messages: db.prepare('SELECT * FROM messages ORDER BY id').all(),
+    tasks: db.prepare('SELECT * FROM tasks ORDER BY id').all(),
+  });
+  async function cells(snapshot) {
+    const book = new ExcelJS.Workbook();
+    await book.xlsx.load(await snapshot.workbook());
+    const sheet = book.getWorksheet('أرشيف الرسائل');
+    return [2, 3].map(row => [7, 8, 9].map(column => sheet.getCell(row, column).value));
+  }
+  const original = rows();
+  const snapshot = archiveSnapshot(db);
+  assert.deepEqual(await cells(snapshot), [
+    ['رابط التكليف يحتاج مراجعة', null, 10],
+    ['بانتظار المراجعة', null, 11],
+  ]);
+  assert.deepEqual(rows(), original);
+  assert.equal(archiveFingerprint(db), snapshot.hash);
+
+  db.exec("UPDATE messages SET review='recorded',task_id=id WHERE id=10");
+  const repaired = rows();
+  const corrected = archiveSnapshot(db);
+  assert.deepEqual(await cells(corrected), [
+    ['مسجّل', 10, 10],
+    ['بانتظار المراجعة', null, 11],
+  ]);
+  assert.notEqual(corrected.hash, snapshot.hash);
+  assert.deepEqual(rows(), repaired);
+  assert.deepEqual(repaired.tasks, original.tasks);
+});
+
 test('archive warns instead of exporting missing or mismatched saved task links', async t => {
   const db = openDb();
   t.after(() => db.close());
