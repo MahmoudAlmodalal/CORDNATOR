@@ -3053,3 +3053,28 @@ test('direct task lookup declines unrecorded request links without changing the 
   assert.match(cards.get(1000).text, /^الموعد: 2026-12-17 16:00$/mu);
   assert.equal(cards.size, 1);
 });
+
+test('a linked but unrecorded queued request waits without blocking valid cards or intake', async t => {
+  const { db, forward, api } = fixture(t);
+  await forward(1, 'أرسل تقريرًا تجريبيًا', 42);
+  await forward(2, 'أرسل ملخصًا تجريبيًا', 42);
+  db.exec(`UPDATE messages SET pending_view='{}', review='pending' WHERE id=1;
+    UPDATE messages SET pending_view='{}' WHERE id=2;
+    INSERT INTO messages(id,message_key,original_text,received_at,type,review,pending_view) VALUES
+      (3,'fixture:3','أرسل خطة تجريبية','2026-01-15T10:00:00Z','request','pending','{}');`);
+  const taskBefore = db.prepare('SELECT * FROM tasks WHERE id=1').get();
+  const blockedBefore = db.prepare('SELECT * FROM messages WHERE id=1').get();
+  const pages = [];
+  const now = new Date('2026-01-15T11:00:00Z');
+  const filter = { message_id: 4, chat: { id: 11 }, text: '/pending بطاقات موقوفة' };
+  await sendOpenTasks(db, now, filter, parsePendingRequest(filter), async text => pages.push(text));
+  assert.match(pages.join('\n'), /رسالة #1[^\n]+الطلب غير مسجّل/u);
+  assert.doesNotMatch(pages.join('\n'), /رسالة #[23]|تقريرًا تجريبيًا/u);
+  const delivered = [];
+  const send = { ...api, async card(id, card) { delivered.push(card.text); return id ?? 1005; } };
+  for (const id of [1, 2, 3]) await deliverCard(db, send, id);
+  assert.deepEqual(delivered.map(card => Number(card.match(/رسالة #(\d+)/u)[1])), [2, 3]);
+  assert.deepEqual(db.prepare('SELECT * FROM messages WHERE id=1').get(), blockedBefore);
+  assert.deepEqual(db.prepare('SELECT * FROM tasks WHERE id=1').get(), taskBefore);
+  assert.equal(db.prepare('SELECT count(*) AS total FROM tasks WHERE id=3').get().total, 0);
+});

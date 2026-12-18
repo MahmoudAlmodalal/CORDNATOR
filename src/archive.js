@@ -59,7 +59,7 @@ const awaitingIntake = (prefix = 'm.') => `${prefix}review='pending' AND ${prefi
 const brokenRequestCardLink = (alias = 'm') => `${alias}.type='request'
   AND (${alias}.review='recorded' OR ${alias}.task_id IS NOT NULL
     OR EXISTS (SELECT 1 FROM tasks t WHERE t.id=${alias}.id))
-  AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.id=${alias}.id AND t.id=${alias}.task_id
+  AND NOT EXISTS (SELECT 1 FROM tasks t WHERE ${alias}.review='recorded' AND t.id=${alias}.id AND t.id=${alias}.task_id
     AND t.trainer_id=${alias}.trainer_id)`;
 
 module.exports = { authorized, archive, usableMessageId, awaitingIntake, brokenRequestCardLink };

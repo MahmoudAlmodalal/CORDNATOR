@@ -500,6 +500,7 @@ function unresolvedMessageReport(db, after, correction, trainer, unassigned = fa
 const blockedCardCommand = '/pending بطاقات موقوفة';
 const blockedCardHeading = 'بطاقات موقوفة بسبب رابط طلب غير صالح';
 const blockedCardReasons = {
+  unrecorded_request: 'الطلب غير مسجّل',
   missing_task: 'سجلّ التكليف مفقود',
   missing_reference: 'الطلب بلا رقم تكليف مرتبط',
   wrong_task: 'الطلب مرتبط بتكليف آخر',
@@ -532,6 +533,7 @@ function pendingCardReport(db, now, after, filter) {
       WHEN NOT EXISTS (SELECT 1 FROM tasks t WHERE t.id=m.id) THEN 'missing_task'
       WHEN m.task_id IS NULL THEN 'missing_reference'
       WHEN m.task_id IS NOT m.id THEN 'wrong_task'
+      WHEN m.review IS NOT 'recorded' THEN 'unrecorded_request'
       ELSE 'wrong_trainer' END` : 'NULL';
   const max = 20;
   const rows = db.prepare(`SELECT m.id, m.card_id, m.card_creation_unconfirmed, ${reasonSql} AS reason, CASE
