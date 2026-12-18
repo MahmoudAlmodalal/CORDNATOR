@@ -3554,3 +3554,25 @@ test('a Cairo meeting does not suppress the independently labeled final Jerusale
   assert.deepEqual(sent.map(item => item.replyTo), [1000]);
   assert.match(sent[0].text, /17:00 بتوقيت القدس/u);
 });
+
+test('a third delivery clause waits for a coordinator deadline rather than the meeting date', async t => {
+  const now = new Date('2026-12-31T14:00:00Z');
+  const { db, cards, forward, update, chat } = fixture(t, now);
+  await forward(1, 'أرسل الملخص: الاجتماع بكرا؛ آخر موعد للتسليم السبت الساعة ١٧:٠٠؛ قصدي الأحد', 42, now.getTime() / 1000);
+  const task = () => db.prepare('SELECT due_at,due_draft FROM tasks WHERE id=1').get();
+  assert.equal(task().due_at, null);
+  assert.equal(JSON.parse(task().due_draft).day, null);
+  assert.equal(JSON.parse(task().due_draft).hour, null);
+  const sent = [];
+  const tick = iso => sendReminders(db, new Date(iso), async (text, replyTo) => sent.push({ text, replyTo }));
+  await tick('2027-01-01T15:00:00Z');
+  await tick('2027-01-02T15:00:00Z');
+  assert.deepEqual(sent, []);
+  await update({ message: { chat, from: { id: 11 }, message_id: 2, text: '٣ يناير ٢٠٢٧ ١٩:١٥',
+    reply_to_message: { message_id: 1000 } } });
+  assert.equal(task().due_at, '2027-01-03T17:15:00.000Z');
+  assert.match(cards.get(1000).text, /^الموعد: 2027-01-03 19:15$/mu);
+  await tick('2027-01-03T17:15:00Z');
+  await tick('2027-01-03T17:16:00Z');
+  assert.deepEqual(sent.map(item => item.replyTo), [1000]);
+});

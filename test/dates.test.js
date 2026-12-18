@@ -2043,3 +2043,19 @@ test('explicit final-delivery labels keep a separate meeting out of the deadline
     'الاجتماع الجمعة للسبت؛ آخر موعد للتسليم السبت الساعة ١٧:٠٠؛ أو الأحد',
   ]) assert.equal(parseDue(text, anchor).dueAt, null, text);
 });
+
+test('extra clauses cannot silently borrow the meeting day for a labeled delivery', () => {
+  const anchor = '2026-12-31T14:00:00Z';
+  for (const text of [
+    'الاجتماع بكرا؛ موعد التسليم السبت الساعة ١٧:٠٠؛ قصدي الأحد',
+    'الاجتماع بكرا؛ آخر موعد للتسليم السبت الساعة ١٧:٠٠؛ المرفق PDF',
+    'ملاحظة: للتنسيق؛ موعد التسليم السبت الساعة ١٧:٠٠؛ الاجتماع بكرا',
+    'الاجتماع بكرا؛ التسليم السبت الساعة ١٧:٠٠؛ أو الأحد',
+    'الاجتماع بكرا؛ التسليم السبت الساعة ١٧:٠٠؛ التسليم الأحد الساعة ١٨:٠٠',
+  ]) assert.deepEqual(parseDue(text, anchor), startDue(anchor), text);
+  const foreign = parseDue('الاجتماع بكرا؛ التسليم السبت الساعة ١٧:٠٠؛ بتوقيت القاهرة', anchor);
+  assert.equal(foreign.dueAt, null);
+  assert.equal(foreign.draft?.zoneReview, true);
+  assert.equal(parseDue('الاجتماع بكرا؛ موعد التسليم السبت الساعة ١٧:٠٠', anchor).dueAt, '2027-01-02T15:00:00.000Z');
+  assert.equal(parseDue('أرسل التقرير السبت الساعة ١٧:٠٠؛ المرفق PDF', anchor).dueAt, '2027-01-02T15:00:00.000Z');
+});

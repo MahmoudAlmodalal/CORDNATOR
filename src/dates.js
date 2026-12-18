@@ -633,12 +633,26 @@ function compactClockAlternatives(clauses) {
   return clocks;
 }
 
+function isSeparateEvent(clause, anchor) {
+  if (separateWorkStart.test(clause)) return true;
+  const meeting = separateMeeting.exec(clause);
+  if ((meeting || relativeMeeting.test(clause) || beforeEvent.exec(clause)?.index === 0) && findClock(clause)) return true;
+  if (!meeting) return false;
+  const details = clause.slice(meeting.index + meeting[0].length);
+  return numberedCalendarDaySpan.test(details) || calendarDaySpan.test(details)
+    || calendarCandidates(details, anchor).some(Boolean);
+}
+
 function separateDeliveryClause(normalized, anchor) {
-  // Keep a dated or timed meeting or an explicitly labeled work start
-  // separate from delivery. Do not strip references
-  // inside a deadline or discard a third clause that might correct it.
+  // Do not strip references inside a deadline or discard an extra clause
+  // that might correct it.
   const clauses = splitOutsideNumberedCalendarDays(normalized, clauseBreak).map(clause => clause.trim()).filter(Boolean);
-  if (clauses.length !== 2) return null;
+  if (clauses.length < 2) return null;
+  if (clauses.length > 2) {
+    const explicitDelivery = clauses.some(clause => deliveryLabel.test(clause) && !otherEventMention.test(clause));
+    const separateEvent = explicitDelivery && clauses.some(clause => !deliveryLabel.test(clause) && isSeparateEvent(clause, anchor));
+    return separateEvent ? { competingClauses: true } : null;
+  }
   const delivery = clauses.filter(clause => {
     if (deliveryLabel.test(clause)) return true;
     const offset = deliveryInstruction.test(clause) && calendarOffset.exec(clause);
@@ -649,12 +663,7 @@ function separateDeliveryClause(normalized, anchor) {
   });
   if (delivery.length !== 1 || otherEventMention.test(delivery[0])) return null;
   const other = clauses.find(clause => clause !== delivery[0]);
-  const meetingLabel = separateMeeting.exec(other);
-  const meetingDetails = meetingLabel ? other.slice(meetingLabel.index + meetingLabel[0].length) : '';
-  const datedMeeting = meetingLabel && (numberedCalendarDaySpan.test(meetingDetails) ||
-    calendarDaySpan.test(meetingDetails) || calendarCandidates(meetingDetails, anchor).some(Boolean));
-  const timedMeeting = (meetingLabel || relativeMeeting.test(other) || beforeEvent.exec(other)?.index === 0) && findClock(other);
-  return separateWorkStart.test(other) || timedMeeting || datedMeeting ? delivery[0] : null;
+  return isSeparateEvent(other, anchor) ? { text: delivery[0] } : null;
 }
 
 function hasWeekdayDateConflict(text, anchor) {
@@ -673,7 +682,8 @@ function parseDue(text, anchorIso) {
   if (!Number.isFinite(anchorTime)) return { dueAt: null, draft: null };
   const anchor = jerusalem.format(anchorTime).slice(0, 10);
   const normalized = normalize(text);
-  const labeledDelivery = separateDeliveryClause(normalized, anchor);
+  const delivery = separateDeliveryClause(normalized, anchor);
+  const labeledDelivery = delivery?.text;
   const wording = labeledDelivery ?? normalized;
   // An event start is a cutoff, not a time at which to remind about delivery.
   if (beforeEvent.test(wording)) return startDue(anchorIso);
@@ -715,6 +725,8 @@ function parseDue(text, anchorIso) {
     // fields instead of applying the configured zone to the written date.
     return finish({ page: anchor, day: null, hour: null, minute: 0, period: null, zoneReview: true });
   }
+  // Do not fall back to the meeting's date when the delivery wording may have changed.
+  if (delivery?.competingClauses) return startDue(anchorIso);
   // Neither endpoint nor a clock that may belong to one is a single deadline.
   if (numberedCalendarDaySpan.test(deadlineText) || calendarDaySpan.test(deadlineText)) {
     return finish({ page: anchor, day: null, hour: null, minute: 0, period: null, rangeReview: true });
