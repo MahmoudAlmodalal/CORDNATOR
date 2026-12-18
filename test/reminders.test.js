@@ -409,3 +409,50 @@ test('confirmed reminder delivery survives restart when the deadline spelling ch
   assert.equal(attempts.length, 2);
   assert.match(attempts[1], /الموعد: 2026-12-10 14:01 بتوقيت القدس/u);
 });
+
+test('due and unconfirmed reminder lists agree with retry eligibility after a deadline is rescheduled', async t => {
+  const { parsePendingRequest, sendOpenTasks } = require('../src/summary');
+  const { db, add } = fixture(t);
+  add('نص داخلي تجريبي 1');
+  add('نص داخلي تجريبي 2');
+  add('نص داخلي تجريبي 3');
+  add('نص داخلي تجريبي 4');
+  db.prepare("UPDATE tasks SET last_reminder_for='2026-12-10T14:00:00+02:00' WHERE id=1").run();
+  const idFromText = text => Number(text.match(/#(\d+)/u)[1]);
+  const attempts = [];
+  await assert.rejects(sendReminders(db, new Date(due), async text => {
+    const id = idFromText(text);
+    attempts.push(id);
+    if (id === 2) throw new TelegramSendUnconfirmedError('synthetic response lost');
+    if (id === 3) throw new ProviderRequestError('Telegram sendMessage', 400);
+  }), /تعذّر إرسال بعض التذكيرات/u);
+  assert.deepEqual(attempts, [2, 3, 4]);
+  assert.equal(dueReminderCount(db, new Date(due)), 2);
+  assert.equal(unconfirmedReminderCount(db), 1);
+  const show = async (id, text) => {
+    const pages = [];
+    const message = { message_id: id, text, chat: { id: 7 } };
+    await sendOpenTasks(db, new Date(due), message, parsePendingRequest(message), async body => pages.push(body));
+    return pages.join('\n');
+  };
+  const allDue = await show(70, '/pending تذكيرات');
+  assert.match(allDue, /#2.*رابط الطلب غير صالح/u);
+  assert.match(allDue, /#3.*رابط الطلب غير صالح/u);
+  assert.doesNotMatch(allDue, /#1\b|#4\b/u);
+  const uncertain = await show(71, '/pending محاولات التذكير id ahmad');
+  assert.match(uncertain, /#2.*رابط الطلب غير صالح/u);
+  assert.doesNotMatch(uncertain, /#1\b|#3\b|#4\b|نص داخلي|synthetic/u);
+  assert.deepEqual(attempts, [2, 3, 4]);
+
+  db.prepare('UPDATE tasks SET due_at=? WHERE id=2').run(later);
+  assert.match(await show(72, '/pending محاولات التذكير'), /لا توجد تكليفات لها محاولة تذكير/u);
+  const pending = await show(73, '/pending تذكيرات');
+  assert.match(pending, /#3\b/u);
+  assert.doesNotMatch(pending, /#2\b/u);
+  const retry = async text => attempts.push(idFromText(text));
+  await sendReminders(db, new Date(due), retry);
+  await sendReminders(db, new Date(later), retry);
+  await sendReminders(db, new Date(later), retry);
+  assert.deepEqual(attempts, [2, 3, 4, 3, 2]);
+  assert.equal(unconfirmedReminderCount(db), 0);
+});
