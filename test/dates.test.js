@@ -1103,6 +1103,27 @@ test('a prayer or iftar reference keeps the day but needs a delivery hour', () =
   assert.equal(parseDue('أرسل التقرير الخميس', anchor).dueAt, '2026-12-17T21:59:00.000Z');
 });
 
+test('a day followed by an approximate time of day keeps the day and asks for an hour', () => {
+  const anchor = '2026-12-16T09:00:00Z';
+  for (const when of [
+    'بكرا الصبح', 'بكرا المسا', 'غدًا صباحًا', 'الخميس صباحًا', 'الخميس بالليل',
+    'بكرا عند الظهر', 'الخميس قبل المغرب', 'بكرا بعد المغرب', '2026-12-17 مساءً',
+  ]) {
+    const parsed = parseDue('أرسل التقرير ' + when, anchor);
+    assert.equal(parsed.dueAt, null, when);
+    assert.equal(parsed.draft?.day, '2026-12-17', when);
+    assert.equal(parsed.draft?.hour, null, when);
+    assert.match(duePrompt(parsed.draft).text, /وقت دقيق/u);
+    assert.equal(enterDueTime(parsed.draft, '١٧:٣٠').dueAt, '2026-12-17T15:30:00.000Z');
+  }
+  for (const text of ['أرسل التقرير بكرا', 'أرسل تقرير الفترة الصباحية بكرا', 'أرسل بكرا تقرير الصبح']) {
+    assert.equal(parseDue(text, anchor).dueAt, '2026-12-17T21:59:00.000Z', text);
+  }
+  assert.equal(parseDue('أرسل التقرير بكرا المسا الساعة ١٨:٣٠', anchor).dueAt, '2026-12-17T16:30:00.000Z');
+  assert.equal(parseDue('أرسل التقرير الخميس عند الظهر، موعد التسليم الساعة ١٧:٣٠', anchor).dueAt,
+    '2026-12-17T15:30:00.000Z');
+});
+
 test('an explicit delivery time range requires one exact hour, not its first endpoint', () => {
   const anchor = '2026-12-16T09:00:00Z';
   for (const text of [

@@ -2920,6 +2920,7 @@ test('a forwarded date without its year cannot schedule a reminder for the next 
 for (const [label, text] of [
   ['work shift', 'أرسل التقرير بكرا بعد الدوام'],
   ['before-iftar', 'أرسل التقرير الخميس قبل الإفطار'],
+  ['approximate morning', 'أرسل التقرير بكرا الصبح'],
   ['time range', 'أرسل التقرير الخميس بين ١٦:٠٠ و١٧:٠٠'],
   ['evening range', 'أرسل التقرير الخميس من الساعة ٤ مساءً إلى الساعة ٥ مساءً'],
 ]) {
