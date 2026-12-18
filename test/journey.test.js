@@ -2921,6 +2921,7 @@ for (const [label, text] of [
   ['work shift', 'أرسل التقرير بكرا بعد الدوام'],
   ['before-iftar', 'أرسل التقرير الخميس قبل الإفطار'],
   ['time range', 'أرسل التقرير الخميس بين ١٦:٠٠ و١٧:٠٠'],
+  ['evening range', 'أرسل التقرير الخميس من الساعة ٤ مساءً إلى الساعة ٥ مساءً'],
 ]) {
   test(`a ${label} deadline sends one reminder on the original card at the selected time`, async t => {
     const now = new Date('2026-12-16T10:00:00Z');
@@ -2987,4 +2988,34 @@ test('forwarded documents without captions stay in intake and never infer delive
   assert.equal(status(), 'waiting');
   await press(1002, 'تأكيد الربط');
   assert.equal(status(), 'done');
+});
+
+test('a range typed during a deadline edit does not replace the saved hour', async t => {
+  const now = new Date('2026-12-16T10:00:00Z');
+  const { db, cards, forward, press, update, chat } = fixture(t, now);
+  const date = now.getTime() / 1000;
+  const old = '2026-12-17T13:00:00.000Z';
+  await forward(1, 'أرسل التقرير الخميس الساعة ١٥:٠٠', 42, date);
+  await press(1000, 'تعديل الموعد');
+  await press(1000, '2026-12-17');
+  const state = () => ({ ...db.prepare('SELECT due_at,due_draft,last_reminder_for FROM tasks WHERE id=1').get() });
+  const edited = state();
+  assert.equal(edited.due_at, old);
+  assert.equal(JSON.parse(edited.due_draft).day, '2026-12-17');
+  const reply = (message_id, text) => update({ message: { chat, from: { id: 11 }, message_id, date: date + message_id,
+    reply_to_message: { message_id: 1000 }, text } });
+  await reply(2, 'من الساعة ٤ مساءً إلى الساعة ٥ مساءً');
+  assert.deepEqual(state(), edited);
+  const sent = [];
+  const tick = iso => sendReminders(db, new Date(iso), async (text, replyTo) => sent.push({ text, replyTo }));
+  await tick(old);
+  assert.equal(sent.length, 1);
+  await reply(3, '١٦:٣٠');
+  assert.match(cards.get(1000).text, /^الموعد: 2026-12-17 16:30$/mu);
+  await tick('2026-12-17T14:00:00Z');
+  assert.equal(sent.length, 1);
+  await tick('2026-12-17T14:30:00Z');
+  await tick('2026-12-17T15:00:00Z');
+  assert.deepEqual(sent.map(reminder => reminder.replyTo), [1000, 1000]);
+  assert.match(sent[1].text, /16:30 بتوقيت القدس/u);
 });
