@@ -1497,8 +1497,20 @@ async function check(bundle, tooling) {
     await webhook(declinedReply);
     assert.equal(sends.length, beforeDeclinedReply + 1);
     assert.match(sends.at(-1).text, editRejected);
+    assert.equal(sends.at(-1).reply_parameters?.message_id, declinedReply.message_id);
+    const reviewShortcut = sends.at(-1).text.split('\n').at(-1);
+    assert.equal(reviewShortcut, '/pending روابط الطلبات بعد 1700');
+    const reviewCommand = { message_id: 1713, text: reviewShortcut };
+    await webhook(reviewCommand);
+    assert.equal(sends.length, beforeDeclinedReply + 2);
+    assert.match(sends.at(-1).text, /#1701 · الطلب غير مسجّل/u);
+    assert.match(sends.at(-1).text, /للمراجعة فقط/u);
+    assert.ok(!sends.at(-1).text.includes(draftTask.text));
+    assert.doesNotMatch(sends.at(-1).text, /\/task 1701|١٩:٠٠/u);
+    const afterReview = sends.length;
     await webhook(declinedReply);
-    assert.equal(sends.length, beforeDeclinedReply + 1);
+    await webhook(reviewCommand);
+    assert.equal(sends.length, afterReview);
     assert.deepEqual([edits.length, reminderAttempts.length, downloads.length], heldEffects);
     await runtime.dispose();
     runtime = undefined;
@@ -1508,7 +1520,11 @@ async function check(bundle, tooling) {
     await update(declinedTap);
     assert.match(answers.at(-1).text, editRejected);
     await webhook(declinedReply);
-    assert.equal(sends.length, beforeDeclinedReply + 1);
+    await webhook(reviewCommand);
+    assert.equal(sends.length, afterReview);
+    await webhook({ ...reviewCommand, message_id: 1714 });
+    assert.equal(sends.length, afterReview + 1);
+    assert.match(sends.at(-1).text, /لا توجد روابط طلبات أخرى تحتاج إلى مراجعة/u);
     assert.deepEqual([edits.length, reminderAttempts.length, downloads.length], heldEffects);
     const legacyDeadline = { ...declinedReply, message_id: 1711, text: '٢٠:٣٠',
       forward_date: Math.floor(Date.now() / 1000) - 60 };
