@@ -3677,3 +3677,38 @@ test('/sync summarizes open broken request links even without queued cards or de
   assert.match(sent.at(-1), /#702 · الطلب الأصلي غير موجود/u);
   assert.deepEqual(current(), before);
 });
+
+test('correction queue keeps blocked drafts visible without offering an unusable card shortcut', async t => {
+  const { request, filename } = fixture(t, db => db.exec(`
+    INSERT INTO trainers(id,name) VALUES ('a','أحمد'),('b','سامي');
+    INSERT INTO tasks(id,trainer_id,title) VALUES
+      (81,'a','عنوان خاص'),(82,'b','عنوان آخر');
+    INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,task_id,draft,card_id) VALUES
+      (81,'fixture:81','طلب خاص','2026-01-15T08:00:00Z','a','request','pending',81,'{synthetic private draft',181),
+      (82,'fixture:82','طلب آخر','2026-01-15T09:00:00Z','b','request','recorded',82,'{"type":"request","trainer_id":"b","task_id":null}',182),
+      (83,'fixture:83','رد خاص','2026-01-15T10:00:00Z','b','reply','pending',NULL,'{"type":"reply","trainer_id":"b","task_id":82}',183);
+  `));
+  const records = () => {
+    const db = openDb(filename);
+    try { return ['messages','tasks'].map(table => db.prepare(`SELECT * FROM ${table} ORDER BY id`).all()); }
+    finally { db.close(); }
+  };
+  const before = records(), sent = [];
+  const api = { async send(text) { sent.push(text); },
+    async card() { assert.fail('listing corrections must not open a card'); },
+    async upload() { assert.fail('listing corrections must not export'); } };
+  await request('/pending تصحيح', api, 244);
+  assert.match(sent[0], /مسودّات التصحيح المعلّقة: 3/u);
+  assert.deepEqual([...sent[0].matchAll(/^• رسالة #(\d+)/gmu)].map(([, id]) => Number(id)), [81, 82, 83]);
+  assert.match(sent[0], /#81[^\n]+مسودّة موقوفة: رابط الطلب غير صالح/u);
+  assert.match(sent[0], /#83[^\n]+تصحيح بانتظار المراجعة/u);
+  assert.match(sent[0], /\/correction 82\b/u);
+  assert.match(sent[0], /\/pending روابط الطلبات/u);
+  await request('/pending تصحيح id a', api, 245);
+  assert.match(sent[1], /مسودّات التصحيح المعلّقة: 1/u);
+  assert.doesNotMatch(sent[1], /\/correction\s|#82|#83/u);
+  for (const line of sent) {
+    assert.doesNotMatch(line, /\/correction 81|ألغِها من البطاقة|synthetic|fixture:|عنوان خاص|طلب خاص|رد خاص/u);
+  }
+  assert.deepEqual(records(), before);
+});

@@ -475,8 +475,8 @@ function unresolvedMessageReport(db, after, correction, trainer, unassigned = fa
   if (!total) return correction ? `لا توجد مسودّات تصحيح معلّقة${savedTrainer}.`
     : `لا توجد رسائل بانتظار الفرز${savedTrainer}.${unassignedHint}`;
   const max = 20;
-  // Only inspect active status for the visible intake rows. Do not load names or message bodies.
-  const detail = correction ? ', m.draft' : unassigned ? '' :
+  // Inspect only the page of drafts or intake rows, not their message bodies.
+  const detail = correction ? `, m.draft, (${brokenRequestCardLink()}) AS link_blocked` : unassigned ? '' :
     ', (SELECT active FROM trainers WHERE id=m.trainer_id) AS trainer_active';
   const nextRows = db.prepare(`SELECT m.id, m.type, m.trainer_id, m.card_id, m.card_creation_unconfirmed, ${received} AS received${detail}
     FROM messages m WHERE ${predicate} ${scope} ${cursor.sql}
@@ -487,13 +487,19 @@ function unresolvedMessageReport(db, after, correction, trainer, unassigned = fa
   if (after === undefined && nextRows.length > max) lines.push(`عرض أقدم ${max} رسالة.`);
   for (const row of rows) {
     const time = row.received == null ? 'وقت التحويل غير متاح' : formatDeadline(instantMillis(row.received));
-    const needs = correction ? readCorrectionDraft(row.draft, row.id) ? 'تصحيح بانتظار المراجعة' : 'مسودّة غير قابلة للقراءة؛ ألغِها من البطاقة'
+    const needs = correction ? row.link_blocked ? 'مسودّة موقوفة: رابط الطلب غير صالح'
+      : readCorrectionDraft(row.draft, row.id) ? 'تصحيح بانتظار المراجعة' : 'مسودّة غير قابلة للقراءة؛ ألغِها من البطاقة'
       : row.type === 'unknown' ? row.trainer_id == null ? 'تحديد النوع والمدرب' : 'تحديد النوع' : 'تحديد المدرب';
     const inactive = row.trainer_active === 0 ? ' · المدرّب المحفوظ غير نشط' : '';
-    const missing = missingCardHint(row);
+    const missing = row.link_blocked ? '' : missingCardHint(row);
     lines.push(`• رسالة #${row.id} · ${time} · ${needs}${inactive}${missing}`);
   }
-  lines.push(`أوقات التحويل بتوقيت القدس. لفتح بطاقة، أرسل /${correction ? 'correction' : 'intake'} ${rows[0].id} مع رقم الرسالة المطلوبة.`);
+  const available = correction ? rows.find(row => !row.link_blocked) : rows[0];
+  const shortcut = available ? ` لفتح بطاقة، أرسل /${correction ? 'correction' : 'intake'} ${available.id} مع رقم الرسالة المطلوبة.` : '';
+  lines.push(`أوقات التحويل بتوقيت القدس.${shortcut}`);
+  if (correction && rows.some(row => row.link_blocked)) {
+    lines.push(`للمسودّات الموقوفة، راجع الطلب المؤرشف؛ أسباب الروابط غير الصالحة للتكليفات المفتوحة في ${brokenRequestLinksCommand()}.`);
+  }
   if (unassignedHint) lines.push(unassignedHint.trim());
   if (nextRows.length > max) lines.push(`لبقية الرسائل: ${unresolvedCommand(correction, rows.at(-1).id, trainer?.id, unassigned)}`);
   return lines.join('\n');
