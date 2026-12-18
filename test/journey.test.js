@@ -2874,6 +2874,29 @@ test('a Gregorian New Year deadline stays on the source year across forwarding, 
   assert.match(reminders[0].text, /17:30 بتوقيت القدس/u);
 });
 
+test('an unsupported ordinal day does not create a reminder until the coordinator supplies the date', async t => {
+  const now = new Date('2026-12-29T08:00:00Z');
+  const { db, cards, forward, update, chat } = fixture(t, now);
+  await forward(1, 'أرسل تقرير الحضور في اليوم الخامس من الشهر القادم الساعة ١٨:٣٠', 42, now.getTime() / 1000);
+  const task = () => db.prepare('SELECT due_at,due_draft FROM tasks WHERE id=1').get();
+  assert.equal(task().due_at, null);
+  assert.equal(JSON.parse(task().due_draft).day, null);
+  assert.match(cards.get(1000).text, /في أي يوم يحين الموعد/u);
+  const sent = [];
+  const tick = iso => sendReminders(db, new Date(iso), async (text, replyTo) => sent.push({ text, replyTo }));
+  await tick('2026-12-29T16:30:00Z');
+  assert.deepEqual(sent, []);
+  await update({ message: { chat, from: { id: 11 }, message_id: 2, date: now.getTime() / 1000 + 300,
+    text: '٢٠٢٧-٠١-٠٥', reply_to_message: { message_id: 1000 } } });
+  assert.equal(task().due_at, '2027-01-05T16:30:00.000Z');
+  assert.match(cards.get(1000).text, /2027-01-05 18:30/u);
+  await tick('2027-01-05T16:29:59Z');
+  assert.deepEqual(sent, []);
+  await tick('2027-01-05T16:30:00Z');
+  await tick('2027-01-05T16:31:00Z');
+  assert.deepEqual(sent.map(reminder => reminder.replyTo), [1000]);
+});
+
 test('a date with a spelled Gregorian month saves and reminds on the stated Jerusalem day', async t => {
   const now = new Date('2026-12-29T08:00:00Z');
   const { db, cards, forward } = fixture(t, now);

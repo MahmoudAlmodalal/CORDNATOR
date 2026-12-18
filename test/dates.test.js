@@ -976,6 +976,25 @@ test('formal first and last day phrases are not mistaken for today', () => {
   }
 });
 
+test('unsupported ordinal day phrases retain the clock without guessing today', () => {
+  const anchor = '2026-12-29T08:00:00Z';
+  for (const wording of [
+    'اليوم الثاني من الشهر القادم', 'اليوم الخامس من السنة الهجرية',
+    'اليوم الحادي عشر من هذا الشهر', 'اليوم الثالث والعشرين من الشهر القادم',
+    'اليوم العشرين من هذه السنة الدراسية', 'اليوم الثلاثون من هذه السنة الدراسية',
+    'اليوم التالت من التدريب',
+  ]) {
+    const result = parseDue(`أرسل التقرير في ${wording} الساعة ١٨:٣٠`, anchor);
+    assert.equal(result.dueAt, null, wording);
+    assert.equal(result.draft?.day, null, wording);
+    assert.equal(result.draft?.hour, 18, wording);
+    assert.equal(result.draft?.minute, 30, wording);
+  }
+  assert.equal(parseDue('أرسل التقرير اليوم الساعة ١٨:٣٠', anchor).dueAt, '2026-12-29T16:30:00.000Z');
+  assert.equal(parseDue('أرسل التقرير في اليوم الثاني من الشهر القادم، ٢٠٢٧-٠١-٠٢ الساعة ١٨:٣٠', anchor).dueAt,
+    '2027-01-02T16:30:00.000Z');
+});
+
 test('Arabic Gregorian month names resolve only with a valid explicit day and year', () => {
   const anchor = '2026-12-29T08:00:00Z';
   for (const [wording, expected] of [

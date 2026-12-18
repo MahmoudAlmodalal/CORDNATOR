@@ -111,8 +111,9 @@ function dayPhrase(pattern, flags = 'u') {
 const tomorrowWords = 'بكرا|بكرة|غدا?';
 const afterTomorrow = dayPhrase(String.raw`بعد\s+(?:${tomorrowWords})`);
 const tomorrow = dayPhrase(tomorrowWords);
-// "The first/last day" qualifies an ordinal day, not "today".
-const today = dayPhrase(String.raw`اليوم(?!\s+(?:الاول|الاخير)(?![\p{L}\p{M}\p{N}_]))`);
+// "The second day" and compound ordinals qualify a day, not "today".
+const ordinalDayWord = 'الاول|الاخير|الثاني|التاني|الثالث|التالت|الرابع|الخامس|السادس|السابع|الثامن|التامن|التاسع|العاشر|الحادي|العشرون|العشرين|الثلاثون|الثلاثين';
+const today = dayPhrase(String.raw`اليوم(?!\s+(?:${ordinalDayWord})(?![\p{L}\p{M}\p{N}_]))`);
 const firstCalendarDay = String.raw`(?:اول\s+يوم|اليوم\s+الاول)`;
 const lastCalendarDay = String.raw`(?:اخر\s+يوم|اليوم\s+الاخير)`;
 const currentMonthLastDay = String.raw`${lastCalendarDay}\s+من\s+هذا\s+الشهر`;
