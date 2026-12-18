@@ -75,6 +75,7 @@ async function check(bundle, tooling) {
   let rejectNextArchive = false;
   let rejectNextCard = false;
   let rejectNextAnswer = false;
+  let rangeNoticeWithoutReceipt = null;
   let tapSequence = 0;
   const bindings = Object.fromEntries(Object.entries({
     TELEGRAM_BOT_TOKEN: 'synthetic',
@@ -150,6 +151,11 @@ async function check(bundle, tooling) {
             return Response.json({ ok: false, error_code: 503 }, { status: 503 });
           }
           sends.push(message);
+          if (rangeNoticeWithoutReceipt != null && message.reply_parameters?.message_id === rangeNoticeWithoutReceipt) {
+            assert.match(message.text, /ما انحفظ الموعد لأنه نطاق/u);
+            rangeNoticeWithoutReceipt = null;
+            return Response.json({ ok: true, result: { chat: { id: 7 } } });
+          }
           if (reportPageOutcomes.has(message.text)) {
             const outcome = reportPageOutcomes.get(message.text);
             reportPageOutcomes.delete(message.text);
@@ -1576,11 +1582,36 @@ async function check(bundle, tooling) {
     const typedDateTime = { message_id: 1705, date: Math.floor(Date.now() / 1000),
       text: '١٧ كانون الثاني ٢٠٢٧ الساعة ١٨:٣٠ بتوقيت القدس', reply_to_message: { message_id: draftCardId } };
     const zonedReply = { ...typedDateTime, message_id: 1707, text: '١٧ كانون الثاني ٢٠٢٧ ١٨:٣٠ بتوقيت القاهرة' };
+    const dateRangeReply = { ...typedDateTime, message_id: 1715, text: 'من ١٧ يناير ٢٠٢٧ إلى ١٨ يناير ٢٠٢٧' };
+    const hourRangeReply = { ...typedDateTime, message_id: 1716, text: 'من الساعة ١٧:٠٠ إلى الساعة ١٨:٠٠' };
     const beforeZoneNotice = sends.length;
     await webhook(zonedReply);
     assert.equal(sends.length, beforeZoneNotice + 1);
     assert.match(sends.at(-1).text, /ما انحفظ الموعد[^\n]+بتوقيت القدس/u);
     assert.equal(sends.at(-1).reply_parameters?.message_id, zonedReply.message_id);
+    const beforeRangeNotices = sends.length;
+    await webhook(dateRangeReply);
+    assert.match(sends.at(-1).text, /نطاق تواريخ[^\n]+تاريخًا واحدًا وساعة محدّدة/u);
+    assert.equal(sends.at(-1).reply_parameters?.message_id, dateRangeReply.message_id);
+    rangeNoticeWithoutReceipt = hourRangeReply.message_id;
+    await webhook(hourRangeReply);
+    assert.equal(rangeNoticeWithoutReceipt, null);
+    assert.equal(sends.length, beforeRangeNotices + 2);
+    assert.match(sends.at(-1).text, /نطاق ساعات[^\n]+ساعة واحدة/u);
+    assert.equal(sends.at(-1).reply_parameters?.message_id, hourRangeReply.message_id);
+    await runtime.dispose();
+    runtime = undefined;
+    withDeadlineStore(true, db => {
+      assert.deepEqual(deadlineState(db), repairedDeadline);
+      const receipt = db.prepare('SELECT value FROM settings WHERE key=?');
+      for (const reply of [dateRangeReply, hourRangeReply]) {
+        assert.equal(receipt.get(`card_reply:7:${reply.message_id}`).value, 'deadline-range');
+      }
+    });
+    runtime = boot();
+    await webhook(dateRangeReply);
+    await webhook(hourRangeReply);
+    assert.equal(sends.length, beforeRangeNotices + 2, 'restart cannot resend a range notice, even without its Telegram receipt');
     assert.deepEqual([edits.length, reminderAttempts.length, downloads.length], heldEffects);
     await webhook(typedDateTime);
     assert.equal(edits.at(-1).message_id, draftCardId);
@@ -1589,6 +1620,8 @@ async function check(bundle, tooling) {
     await restart();
     const afterSave = [sends.length, edits.length];
     await webhook(zonedReply);
+    await webhook(dateRangeReply);
+    await webhook(hourRangeReply);
     await webhook(typedDateTime);
     assert.deepEqual([sends.length, edits.length], afterSave, 'the same combined date and time reply must not apply twice');
     await webhook({ message_id: 1708, text: '/pending 2027-01-17' });
@@ -1606,6 +1639,7 @@ async function check(bundle, tooling) {
       assert.deepEqual({ ...task }, { due_at: '2027-01-17T16:30:00.000Z', due_draft: null, last_reminder_for: null });
     } finally { savedDraftStore.close(); }
     console.log('Local workerd retained rejected deadline edits across restart and archive repair, then applied only a fresh coordinator reply.');
+    console.log('Local workerd kept the saved deadline and did not repeat either range notice after restart, including a notice without a Telegram receipt.');
 
     for (const fixture of [
       { name: 'gregorian-new-year-with-written-hour-choice', anchor: '2020-12-31T21:50:00Z',
