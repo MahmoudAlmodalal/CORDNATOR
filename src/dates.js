@@ -155,6 +155,9 @@ const gregorianMonths = new Map([
   'سبتمبر|ايلول', 'اكتوبر|تشرين الاول', 'نوفمبر|تشرين الثاني', 'ديسمبر|كانون الاول',
 ].flatMap((names, index) => names.split('|').map(name => [name, String(index + 1)])));
 const namedCalendarMonths = space => [...gregorianMonths.keys()].map(name => name.replace(' ', space)).join('|');
+const compactNamedDayPhrase = String.raw`(?<![\d:/-])(?:اليوم${inlineSpace})?(\d{1,2}${additionalNumberedDays})${inlineSpace}(?:من${inlineSpace})?(${namedCalendarMonths(inlineSpace)})(?:${inlineSpace}(\d{4})(?![\p{L}\p{M}\p{N}_]))?`;
+const compactNamedCalendarDays = dayPhrase(compactNamedDayPhrase, 'gu');
+const beforeCompactNamedDay = dayPhrase(String.raw`قبل\s+(?:(?:حلول|بداي[ةه]|يوم|تاريخ)\s+)?${compactNamedDayPhrase}`);
 const dayMonthPattern = space => String.raw`(\d{1,2})${space}(${namedCalendarMonths(space)})`;
 const namedDatePattern = space => String.raw`${dayMonthPattern(space)}${space}(\d{4})`;
 const namedDate = namedDatePattern(String.raw`\s+`);
@@ -256,7 +259,23 @@ function needsOffsetAnchor(text) {
 }
 
 function calendarCandidates(text, anchor) {
-  const candidates = ordinaryCalendarCandidates(text, anchor);
+  const compactNamed = [...text.matchAll(compactNamedCalendarDays)];
+  // Don't reinterpret the word "today" or the last written date inside a list.
+  const candidates = ordinaryCalendarCandidates(compactNamed.length ? text.replace(compactNamedCalendarDays, ' ') : text, anchor);
+  for (const match of compactNamed) {
+    const [, days, name, year] = match;
+    const suffix = text.slice(match.index + match[0].length);
+    if (!year || beforeCompactNamedDay.test(text) || otherEventMention.test(text) ||
+        /^\s+(?:ه|هجري)(?![\p{L}\p{M}\p{N}_])/u.test(suffix)) {
+      candidates.push(null);
+      continue;
+    }
+    const month = gregorianMonths.get(name.replace(/\s+/gu, ' ')).padStart(2, '0');
+    for (const day of days.match(/\d+/gu)) {
+      const resolved = `${year}-${month}-${day.padStart(2, '0')}`;
+      candidates.push(validCalendarDay(resolved) ? resolved : null);
+    }
+  }
   // A different calendar is an unresolved date, not a Gregorian fallback.
   if (nonCivilMonthDay.test(text)) candidates.push(null);
   const last = lastDayOfThisMonth.test(text), first = firstDayOfNextMonth.test(text);
@@ -565,7 +584,8 @@ const weekdayWithShortDate = dayPhrase(String.raw`(?:${weekdayAlternation})(?:${
 const clockSlash = String.raw`(?<=(?<![\d:])${exactClock})[^\S\r\n]*/[^\S\r\n]*(?=(?:الساع[ةه][^\S\r\n]*)?${exactClock}(?![\p{L}\p{M}\p{N}_:]))`;
 const alternativeDays = /(?<![\p{L}\p{M}\p{N}_])او(?![\p{L}\p{M}\p{N}_])/u;
 function splitOutsideNumberedCalendarDays(text, splitOn) {
-  const compact = Array.from(text.matchAll(compactNumberedCalendarDays));
+  const compact = [...text.matchAll(compactNumberedCalendarDays), ...text.matchAll(compactNamedCalendarDays)]
+    .sort((a, b) => a.index - b.index);
   if (!compact.length) return text.split(splitOn);
   // Keep the shared qualifier and any preceding cutoff with the whole list.
   const clauses = [];
@@ -584,7 +604,7 @@ const sharedNumberedDayClock = new RegExp(
   String.raw`^${inlineSpace}الساع[ةه]${inlineSpace}${exactClock}(?:${inlineSpace}(?:صباحا?|مساء))?\s*[.!؟?]*\s*$`, 'u');
 function hasSharedNumberedDayClock(text, dates) {
   if (dates.includes(null)) return false;
-  const [list, extra] = text.matchAll(numberedMonthDay);
+  const [list, extra] = [...text.matchAll(numberedMonthDay), ...text.matchAll(compactNamedCalendarDays)];
   if (!list || extra || list[1].match(/\d+/gu)?.length !== dates.length) return false;
   // Only a single written clock immediately after the complete list is shared.
   return sharedNumberedDayClock.test(text.slice(list.index + list[0].length)) &&
@@ -727,8 +747,8 @@ function parseDue(text, anchorIso) {
     // fields instead of applying the configured zone to the written date.
     return finish({ page: anchor, day: null, hour: null, minute: 0, period: null, zoneReview: true });
   }
-  // Do not fall back to the meeting's date when the delivery wording may have changed.
-  if (delivery?.competingClauses) return startDue(anchorIso);
+  // Neither a meeting with a possible correction nor a calendar cutoff supplies a deadline.
+  if (delivery?.competingClauses || beforeCompactNamedDay.test(deadlineText)) return startDue(anchorIso);
   // Neither endpoint nor a clock that may belong to one is a single deadline.
   if (numberedCalendarDaySpan.test(deadlineText) || calendarDaySpan.test(deadlineText)) {
     return finish({ page: anchor, day: null, hour: null, minute: 0, period: null, rangeReview: true });
@@ -737,7 +757,8 @@ function parseDue(text, anchorIso) {
     return finish({ page: anchor, day: null, hour: null, minute: 0, period: null, weekdayReview: true });
   }
   // Don't pick the next Friday when the message also specifies a day and month without a year.
-  if (weekdayWithYearlessDate.test(deadlineText) || weekdayWithShortDate.test(deadlineText)) {
+  if (weekdayWithYearlessDate.test(deadlineText) || weekdayWithShortDate.test(deadlineText) ||
+      [...deadlineText.matchAll(compactNamedCalendarDays)].some(match => !match[3])) {
     return finish({ page: anchor, day: null, hour: null, minute: 0, period: null, yearReview: true });
   }
   if (!clockMatch && !ambiguousDay && (beforeDate.test(deadlineText) || beforeNamedDate.test(deadlineText))) {

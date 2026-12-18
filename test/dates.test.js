@@ -2077,3 +2077,33 @@ test('a standalone file-format note does not interfere with a separate delivery 
   assert.equal(timeMissing.draft?.day, '2027-01-02');
   assert.equal(timeMissing.draft?.hour, null);
 });
+
+test('compact written Gregorian months apply to every alternative date', () => {
+  const anchor = '2026-12-31T14:00:00Z';
+  for (const [phrase, days] of [
+    ['اليوم ٢ أو ٣ من يناير ٢٠٢٧', ['2027-01-02', '2027-01-03']],
+    ['٢ أو ٣ يناير ٢٠٢٧', ['2027-01-02', '2027-01-03']],
+    ['٢، ٣ أو ٤ كانون الثاني ٢٠٢٧', ['2027-01-02', '2027-01-03', '2027-01-04']],
+    ['اليوم ٢ أو اليوم ٣ من يناير ٢٠٢٧', ['2027-01-02', '2027-01-03']],
+  ]) {
+    const result = parseDue(`أرسل التقرير ${phrase} الساعة ١٨:٣٠`, anchor);
+    assert.equal(result.dueAt, null, phrase);
+    assert.deepEqual(result.draft.calendarChoices, days, phrase);
+    assert.equal(result.draft.hour, 18, phrase);
+    assert.equal(clarifyDue(result.draft, '2027-01-03').dueAt, '2027-01-03T16:30:00.000Z');
+  }
+  const invalid = parseDue('أرسل التقرير ٢٩ أو ٣٠ فبراير ٢٠٢٨ الساعة ١٨:٣٠', anchor);
+  assert.equal(invalid.dueAt, null);
+  assert.equal(invalid.draft.day, null);
+  assert.equal(invalid.draft.hour, null);
+  for (const phrase of ['اليوم ٢ أو ٣ يناير', '٢ أو ٣ من يناير', 'قبل ٢ أو ٣ يناير ٢٠٢٧']) {
+    const result = parseDue(`أرسل التقرير ${phrase} الساعة ١٨:٣٠`, anchor);
+    assert.equal(result.dueAt, null);
+    assert.equal(result.draft.day, null);
+    assert.equal(result.draft.hour, null);
+    if (!phrase.includes('٢٠٢٧')) assert.equal(result.draft.yearReview, true);
+  }
+  assert.equal(parseDue('أرسل التقرير اليوم ٢ أو ٣ صفحات الساعة ١٨:٣٠', anchor).dueAt, '2026-12-31T16:30:00.000Z');
+  assert.deepEqual(parseDue('أرسل التقرير ٢ يناير ٢٠٢٧ أو ٣ فبراير ٢٠٢٧ الساعة ١٨:٣٠', anchor).draft.calendarChoices,
+    ['2027-01-02', '2027-02-03']);
+});
