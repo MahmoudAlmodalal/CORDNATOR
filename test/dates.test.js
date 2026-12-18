@@ -1031,6 +1031,38 @@ test('a numbered day of this or next month uses the source calendar without roll
     '2026-12-30T15:00:00.000Z');
 });
 
+test('compact numbered day choices share their calendar month and never fall back to today', () => {
+  const anchor = '2026-12-29T08:00:00Z';
+  for (const [month, days] of [
+    ['الشهر القادم', ['2027-01-02', '2027-01-03']],
+    ['هذا الشهر', ['2026-12-02', '2026-12-03']],
+  ]) {
+    for (const clock of ['', ' الساعة ١٨:٣٠']) {
+      const result = parseDue(`أرسل التقرير اليوم ٢ أو ٣ من ${month}${clock}`, anchor);
+      assert.equal(result.dueAt, null);
+      assert.deepEqual(result.draft?.calendarChoices, days);
+    }
+  }
+  const invalid = parseDue('أرسل التقرير اليوم ٢٩ أو ٣٠ من الشهر القادم الساعة ١٨:٣٠', '2028-01-29T08:00:00Z');
+  assert.equal(invalid.dueAt, null);
+  assert.equal(invalid.draft?.day, null, 'an invalid alternative cannot force the other date');
+  const three = parseDue('أرسل التقرير اليوم ٢ أو ٣ من الشهر القادم أو بكرا الساعة ١٨:٣٠', anchor);
+  assert.equal(three.dueAt, null);
+  assert.deepEqual(three.draft?.calendarChoices, ['2026-12-30', '2027-01-02', '2027-01-03']);
+  for (const wording of [
+    'قبل اليوم ٢ أو ٣ من الشهر القادم', 'بعد الاجتماع اليوم ٢ أو ٣ من الشهر القادم',
+    'اليوم ٢ أو ٣ من الشهر الهجري القادم', 'اليوم ٢ أو ٣ من السنة الدراسية',
+  ]) {
+    const result = parseDue(`أرسل التقرير ${wording} الساعة ١٨:٣٠`, anchor);
+    assert.equal(result.dueAt, null, wording);
+    assert.equal(result.draft?.day, null, wording);
+    assert.equal(result.draft?.calendarChoices, undefined, wording);
+  }
+  assert.equal(parseDue('الاجتماع اليوم ٢ أو ٣ من الشهر القادم الساعة ١٨:٣٠؛ موعد التسليم بكرا الساعة ١٧:٠٠', anchor).dueAt,
+    '2026-12-30T15:00:00.000Z');
+  assert.equal(parseDue('أرسل التقرير اليوم الساعة ١٨:٣٠', anchor).dueAt, '2026-12-29T16:30:00.000Z');
+});
+
 test('Arabic Gregorian month names resolve only with a valid explicit day and year', () => {
   const anchor = '2026-12-29T08:00:00Z';
   for (const [wording, expected] of [

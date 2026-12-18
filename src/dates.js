@@ -113,7 +113,12 @@ const afterTomorrow = dayPhrase(String.raw`بعد\s+(?:${tomorrowWords})`);
 const tomorrow = dayPhrase(tomorrowWords);
 // "The second day" and compound ordinals qualify a day, not "today".
 const ordinalDayWord = 'الاول|الاخير|الثاني|التاني|الثالث|التالت|الرابع|الخامس|السادس|السابع|الثامن|التامن|التاسع|العاشر|الحادي|العشرون|العشرين|الثلاثون|الثلاثين';
-const numberedCalendarQualifier = String.raw`\d+\s+من\s+(?:(?:هذا|هذه)\s+)?(?:الشهر|السن[ةه]|العام)`;
+const inlineSpace = String.raw`[^\S\r\n\u2028\u2029]+`;
+const additionalNumberedDay = String.raw`(?:${inlineSpace}او${inlineSpace}\d+)`;
+const numberedDayChoices = String.raw`\d+${additionalNumberedDay}*`;
+const calendarUnit = String.raw`(?:(?:هذا|هذه)\s+)?(?:الشهر|السن[ةه]|العام)`;
+const numberedCalendarQualifier = String.raw`${numberedDayChoices}\s+من\s+${calendarUnit}`;
+const compactNumberedCalendarDays = dayPhrase(String.raw`اليوم${inlineSpace}\d+${additionalNumberedDay}+\s+من\s+${calendarUnit}`, 'gu');
 const today = dayPhrase(String.raw`اليوم(?!\s+(?:${ordinalDayWord}|${numberedCalendarQualifier})(?![\p{L}\p{M}\p{N}_]))`);
 const firstCalendarDay = String.raw`(?:اول\s+يوم|اليوم\s+الاول)`;
 const lastCalendarDay = String.raw`(?:اخر\s+يوم|اليوم\s+الاخير)`;
@@ -125,7 +130,7 @@ const currentYearLastDay = String.raw`${lastCalendarDay}\s+من\s+(?:هذه\s+ا
 const nextYearFirstDay = String.raw`${firstCalendarDay}\s+من\s+(?:السن[ةه]\s+الميلادي[ةه]\s+(?:القادم[ةه]|المقبل[ةه])|العام\s+الميلادي\s+(?:القادم|المقبل))`;
 const lastDayOfThisYear = dayPhrase(currentYearLastDay);
 const firstDayOfNextYear = dayPhrase(nextYearFirstDay);
-const numberedMonthDayPhrase = String.raw`اليوم\s+(\d+)\s+من\s+(?:هذا\s+الشهر|(الشهر\s+(?:القادم|المقبل)))(?!\s+(?:الهجري|الدراسي)(?![\p{L}\p{M}\p{N}_]))`;
+const numberedMonthDayPhrase = String.raw`اليوم\s+(${numberedDayChoices})\s+من\s+(?:هذا\s+الشهر|(الشهر\s+(?:القادم|المقبل)))(?!\s+(?:الهجري|الدراسي)(?![\p{L}\p{M}\p{N}_]))`;
 const numberedMonthDay = dayPhrase(numberedMonthDayPhrase, 'gu');
 const calendarBoundaryPhrase = [currentMonthLastDay, nextMonthFirstDay, currentYearLastDay, nextYearFirstDay, numberedMonthDayPhrase].join('|');
 const calendarBoundaryDay = dayPhrase(calendarBoundaryPhrase);
@@ -143,7 +148,6 @@ function dayMonthPattern(space) {
 }
 const namedDatePattern = space => String.raw`${dayMonthPattern(space)}${space}(\d{4})`;
 const namedDate = namedDatePattern(String.raw`\s+`);
-const inlineSpace = String.raw`[^\S\r\n\u2028\u2029]+`;
 const numericDate = String.raw`\d{4}-\d{1,2}-\d{1,2}|\d{1,2}/\d{1,2}/\d{4}`;
 const standaloneDate = String.raw`(?:${numericDate}|${namedDatePattern(inlineSpace)})`;
 const typedCalendarReply = new RegExp(String.raw`^(?<date>${standaloneDate})(?:${inlineSpace}(?:الساع[ةه]${inlineSpace})?(?<hour>[01]?\d|2[0-3]):(?<minute>[0-5]\d))?$`, 'u');
@@ -264,12 +268,14 @@ function calendarCandidates(text, anchor) {
     const resolved = `${String(year + 1).padStart(4, '0')}-01-01`;
     candidates.push(validCalendarDay(resolved) ? resolved : null);
   }
-  for (const [, day, next] of numbered) {
+  for (const [, days, next] of numbered) {
     // Choose the month first; validating the written day avoids rollover.
     const month = new Date(anchor + 'T00:00:00Z');
     month.setUTCMonth(month.getUTCMonth() + (next ? 1 : 0), 1);
-    const resolved = `${month.toISOString().slice(0, 7)}-${day.padStart(2, '0')}`;
-    candidates.push(validCalendarDay(resolved) ? resolved : null);
+    for (const day of days.match(/\d+/gu)) {
+      const resolved = `${month.toISOString().slice(0, 7)}-${day.padStart(2, '0')}`;
+      candidates.push(validCalendarDay(resolved) ? resolved : null);
+    }
   }
   return candidates;
 }
@@ -505,6 +511,21 @@ const shortDateTail = String.raw`(?=${inlineSpace}(?:(?:عند${inlineSpace})?ا
 const weekdayWithShortDate = dayPhrase(String.raw`(?:${weekdayAlternation})(?:${weekdayDateSeparator}${shortNumericDate}${shortDateTail}|${wrappedDatePattern(shortNumericDate)})`);
 const clockSlash = String.raw`(?<=(?<![\d:])${exactClock})[^\S\r\n]*/[^\S\r\n]*(?=(?:الساع[ةه][^\S\r\n]*)?${exactClock}(?![\p{L}\p{M}\p{N}_:]))`;
 const alternativeDays = /(?<![\p{L}\p{M}\p{N}_])او(?![\p{L}\p{M}\p{N}_])/u;
+function deliveryAlternatives(text) {
+  const compact = Array.from(text.matchAll(compactNumberedCalendarDays));
+  if (!compact.length) return text.split(alternativeDays);
+  // Keep the shared qualifier and any preceding cutoff with the whole list.
+  const clauses = [];
+  let start = 0, index = 0;
+  for (const separator of text.matchAll(new RegExp(alternativeDays.source, 'gu'))) {
+    while (compact[index] && compact[index].index + compact[index][0].length <= separator.index) index++;
+    if (compact[index]?.index < separator.index) continue;
+    clauses.push(text.slice(start, separator.index));
+    start = separator.index + separator[0].length;
+  }
+  clauses.push(text.slice(start));
+  return clauses;
+}
 const inlineClockChoices = new RegExp(String.raw`(?<![\p{L}\p{M}\p{N}_])(?:قصدي|اقصد)(?![\p{L}\p{M}\p{N}_])|${clockSlash}`, 'u');
 const meetingWords = '(?:ال)?(?:اجتماع|لقاء)';
 const separateMeeting = new RegExp(String.raw`(?:^|:\s*)(?:(?:عندي|عندنا|لدينا|عنا|فيه)\s+)?${meetingWords}(?![\p{L}\p{M}\p{N}_])`, 'u');
@@ -592,7 +613,7 @@ function parseDue(text, anchorIso) {
   // A clock or date after a relative event can belong to that event. Keep
   // only independent delivery details in the same clause before it.
   const deadlineText = reference ? wording.slice(0, reference.index).split(clauseBreak).at(-1)?.trim() ?? '' : wording;
-  const clauses = deadlineText.split(alternativeDays);
+  const clauses = deliveryAlternatives(deadlineText);
   // A date or time attached to a duration's reference may be the start of
   // the duration, not the deadline (e.g. "two days after a dated meeting").
   const missingAnchor = clauses.map((clause, i) => {
