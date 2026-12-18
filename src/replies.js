@@ -303,8 +303,11 @@ const signed = '(?:ال)?موقع(?:ا)?';
 const sealed = '(?:ال)?مختوم(?:ا)?';
 const restoredPair = String.raw`${bothOrders(signed, sealed)}|ب${requiredPair}`;
 
-function requiredDocumentFeature(required, restored) {
-  const missing = String.raw`${clauseConnector}?(?:(?:بدون|من\s+دون|الا|باستثناء)\s+${required}|(?:ناقص|ينقصه)\s+${required}|${required}\s+(?:ناقص|مفقود|غير\s+موجود))`;
+const requiredSupervisorApproval = String.raw`موافق[ةه]\s+المشرف\s+(?:ال)?مطلوب[ةه]`;
+const approvalRestored = String.raw`(?:ال)?معتمد(?:ا)?\s+من\s+المشرف|ب${requiredSupervisorApproval}`;
+
+function requiredDocumentFeature(required, restored, absent = String.raw`ناقص|مفقود|غير\s+موجود`) {
+  const missing = String.raw`${clauseConnector}?(?:(?:بدون|من\s+دون|الا|باستثناء)\s+${required}|(?:ناقص|ينقصه)\s+${required}|${required}\s+(?:${absent}))`;
   const tail = String.raw`${completenessPrefix}${missing}${deliveryCourtesy}\s*[.،,؛;!]*$`;
   return {
     document: new RegExp(String.raw`^(${pagedDocument})${immediatePageClause}${tail}`, 'u'),
@@ -316,6 +319,8 @@ const requiredFeatures = [
   requiredDocumentFeature(requiredSignature, String.raw`${signed}|بالتوقيع\s+المطلوب|${restoredPair}`),
   requiredDocumentFeature(requiredSeal, String.raw`${sealed}|بالختم\s+المطلوب|${restoredPair}`),
   requiredDocumentFeature(requiredPair, restoredPair),
+  requiredDocumentFeature(requiredSupervisorApproval, approvalRestored,
+    String.raw`ناقص[ةه]|مفقود[ةه]|غير\s+موجود[ةه]`),
 ];
 
 function reportsMissingRequiredFeature(delivery, leadingSubject) {
