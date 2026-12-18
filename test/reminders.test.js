@@ -370,3 +370,42 @@ test('an in-flight reminder records delivery for the same instant, not a replace
   assert.deepEqual(attempts, [1, 2, 2]);
   assert.equal(read(2).last_reminder_for, later);
 });
+
+test('confirmed reminder delivery survives restart when the deadline spelling changed during send', async t => {
+  const { parsePendingRequest, sendOpenTasks } = require('../src/summary');
+  const dir = mkdtempSync(join(tmpdir(), 'reminder-time-spelling-'));
+  const file = join(dir, 'tracker.sqlite');
+  let db = openDb(file);
+  t.after(() => { db.close(); rmSync(dir, { recursive: true, force: true }); });
+  const equivalent = '2026-12-10T14:00:00+02:00';
+  db.exec(`INSERT INTO trainers(id,name) VALUES ('a','أحمد');
+    INSERT INTO tasks(id,trainer_id,title,due_at) VALUES(1,'a','تقرير تجريبي','${due}');`);
+  const attempts = [];
+  await sendReminders(db, new Date(due), async text => {
+    attempts.push(text);
+    await Promise.resolve();
+    db.prepare('UPDATE tasks SET due_at=? WHERE id=1').run(equivalent);
+  });
+
+  db.close();
+  db = openDb(file);
+  assert.equal(dueReminderCount(db, new Date(due)), 0);
+  assert.equal(unconfirmedReminderCount(db), 0);
+  const read = () => db.prepare('SELECT due_at,last_reminder_for FROM tasks WHERE id=1').get();
+  assert.deepEqual({ ...read() }, { due_at: equivalent, last_reminder_for: equivalent });
+  const reports = [];
+  const message = { text: '/pending تذكيرات', message_id: 10, chat: { id: 11 } };
+  await sendOpenTasks(db, new Date(due), message,
+    parsePendingRequest(message), async body => reports.push(body));
+  assert.match(reports.join('\n'), /لا توجد تذكيرات مستحقة غير مؤكّدة/u);
+  const send = async body => attempts.push(body);
+  await sendReminders(db, new Date(due), send);
+  assert.equal(attempts.length, 1);
+
+  db.prepare('UPDATE tasks SET due_at=? WHERE id=1').run(later);
+  assert.equal(dueReminderCount(db, new Date(later)), 1);
+  await sendReminders(db, new Date(later), send);
+  await sendReminders(db, new Date(later), send);
+  assert.equal(attempts.length, 2);
+  assert.match(attempts[1], /الموعد: 2026-12-10 14:01 بتوقيت القدس/u);
+});
