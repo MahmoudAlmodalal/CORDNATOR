@@ -113,7 +113,8 @@ const afterTomorrow = dayPhrase(String.raw`بعد\s+(?:${tomorrowWords})`);
 const tomorrow = dayPhrase(tomorrowWords);
 // "The second day" and compound ordinals qualify a day, not "today".
 const ordinalDayWord = 'الاول|الاخير|الثاني|التاني|الثالث|التالت|الرابع|الخامس|السادس|السابع|الثامن|التامن|التاسع|العاشر|الحادي|العشرون|العشرين|الثلاثون|الثلاثين';
-const today = dayPhrase(String.raw`اليوم(?!\s+(?:${ordinalDayWord})(?![\p{L}\p{M}\p{N}_]))`);
+const numberedCalendarQualifier = String.raw`\d+\s+من\s+(?:(?:هذا|هذه)\s+)?(?:الشهر|السن[ةه]|العام)`;
+const today = dayPhrase(String.raw`اليوم(?!\s+(?:${ordinalDayWord}|${numberedCalendarQualifier})(?![\p{L}\p{M}\p{N}_]))`);
 const firstCalendarDay = String.raw`(?:اول\s+يوم|اليوم\s+الاول)`;
 const lastCalendarDay = String.raw`(?:اخر\s+يوم|اليوم\s+الاخير)`;
 const currentMonthLastDay = String.raw`${lastCalendarDay}\s+من\s+هذا\s+الشهر`;
@@ -124,7 +125,9 @@ const currentYearLastDay = String.raw`${lastCalendarDay}\s+من\s+(?:هذه\s+ا
 const nextYearFirstDay = String.raw`${firstCalendarDay}\s+من\s+(?:السن[ةه]\s+الميلادي[ةه]\s+(?:القادم[ةه]|المقبل[ةه])|العام\s+الميلادي\s+(?:القادم|المقبل))`;
 const lastDayOfThisYear = dayPhrase(currentYearLastDay);
 const firstDayOfNextYear = dayPhrase(nextYearFirstDay);
-const calendarBoundaryPhrase = [currentMonthLastDay, nextMonthFirstDay, currentYearLastDay, nextYearFirstDay].join('|');
+const numberedMonthDayPhrase = String.raw`اليوم\s+(\d+)\s+من\s+(?:هذا\s+الشهر|(الشهر\s+(?:القادم|المقبل)))(?!\s+(?:الهجري|الدراسي)(?![\p{L}\p{M}\p{N}_]))`;
+const numberedMonthDay = dayPhrase(numberedMonthDayPhrase, 'gu');
+const calendarBoundaryPhrase = [currentMonthLastDay, nextMonthFirstDay, currentYearLastDay, nextYearFirstDay, numberedMonthDayPhrase].join('|');
 const calendarBoundaryDay = dayPhrase(calendarBoundaryPhrase);
 const beforeCalendarBoundaryDay = dayPhrase(String.raw`قبل\s+(?:(?:حلول|بداي[ةه])\s+)?(?:${calendarBoundaryPhrase})`);
 const weekdayNames = ['الاحد', 'الاثنين', 'الثلاثاء', 'الاربعاء', 'الخميس', 'الجمعة', 'السبت'];
@@ -241,7 +244,8 @@ function calendarCandidates(text, anchor) {
   const candidates = ordinaryCalendarCandidates(text, anchor);
   const last = lastDayOfThisMonth.test(text), first = firstDayOfNextMonth.test(text);
   const yearLast = lastDayOfThisYear.test(text), yearFirst = firstDayOfNextYear.test(text);
-  if (!last && !first && !yearLast && !yearFirst) return candidates;
+  const numbered = Array.from(text.matchAll(numberedMonthDay));
+  if (!last && !first && !yearLast && !yearFirst && !numbered.length) return candidates;
   // A cutoff or another event's date is not a delivery date.
   if (beforeCalendarBoundaryDay.test(text) || otherEventMention.test(text)) return [...candidates, null];
   for (const day of [last ? 0 : null, first ? 1 : null]) {
@@ -258,6 +262,13 @@ function calendarCandidates(text, anchor) {
   }
   if (yearFirst) {
     const resolved = `${String(year + 1).padStart(4, '0')}-01-01`;
+    candidates.push(validCalendarDay(resolved) ? resolved : null);
+  }
+  for (const [, day, next] of numbered) {
+    // Choose the month first; validating the written day avoids rollover.
+    const month = new Date(anchor + 'T00:00:00Z');
+    month.setUTCMonth(month.getUTCMonth() + (next ? 1 : 0), 1);
+    const resolved = `${month.toISOString().slice(0, 7)}-${day.padStart(2, '0')}`;
     candidates.push(validCalendarDay(resolved) ? resolved : null);
   }
   return candidates;
