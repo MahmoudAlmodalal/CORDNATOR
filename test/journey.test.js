@@ -2845,7 +2845,9 @@ test('a named Gregorian date reply replaces an existing deadline only after a ne
   await reply(4, '١ كانون الثاني ٢٠٢٧');
   assert.equal(JSON.parse(task().due_draft).day, '2027-01-01');
   assert.equal(task().due_at, original);
-  await reply(5, '١ كانون الثاني ٢٠٢٧ ١٨:٠٠');
+  await reply(5, '١ كانون الثاني ٢٠٢٧ ١٨:٠٠ بتوقيت القاهرة');
+  assert.equal(task().due_at, original);
+  await reply(6, '١ كانون الثاني ٢٠٢٧ ١٨:٠٠ بتوقيت القدس');
   assert.equal(task().due_at, '2027-01-01T16:00:00.000Z');
   assert.equal(task().due_draft, null);
   assert.match(cards.get(1000).text, /2027-01-01 18:00/u);

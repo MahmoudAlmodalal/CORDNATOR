@@ -342,12 +342,13 @@ function finishExactClock(draft, hour, minute) {
 function enterDueDate(draft, text) {
   if (!draft || draft.alternatives || typeof text !== 'string') return null;
   const normalized = normalize(text.trim());
-  // Accept a standalone date, optionally followed by an exact local clock.
-  const choice = normalized.match(typedCalendarReply);
+  const withoutZone = normalized.replace(localReplyZone, '');
+  // A Jerusalem suffix is valid only when paired with an exact local clock.
+  const choice = withoutZone.match(typedCalendarReply);
   if (!choice?.groups) return null;
   const { date, hour, minute } = choice.groups;
   // A chosen day needs an explicit replacement clock as well as a new date.
-  if (draft.day && hour == null) return null;
+  if (hour == null && (draft.day || withoutZone !== normalized)) return null;
   const [day] = calendarCandidates(date, draft.page);
   if (!day || day.startsWith('0000-')) return null;
   const { calendarChoices, weekdayReview, yearReview, ...base } = draft;

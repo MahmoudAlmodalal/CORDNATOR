@@ -1212,6 +1212,28 @@ test('deadline replies permit an exact Jerusalem zone suffix without accepting o
   assert.ok(parseDue('أرسل التقرير بكرا الساعة ١٦:٣٠ بتوقيت القدسالجديدة', anchor).draft?.zoneReview);
 });
 
+test('combined calendar replies accept an explicit Jerusalem zone only with a complete clock', () => {
+  const anchor = '2026-12-18T09:00:00Z';
+  const open = startDue(anchor).draft;
+  const selected = enterDueDate(open, '2026-12-19').draft;
+  for (const text of [
+    '2026-12-20 16:30 بتوقيت القدس', '٢٠ كانون الأول ٢٠٢٦ ١٦:٣٠ بتوقيت القدس',
+    '2026-12-20 16:30 حسب توقيت Asia/Jerusalem',
+  ]) for (const draft of [open, selected]) {
+    assert.equal(enterDueDate(draft, text)?.dueAt, '2026-12-20T14:30:00.000Z', text);
+  }
+  for (const text of [
+    '2026-12-20 بتوقيت القدس', '2026-12-20 16:30 بتوقيت القاهرة',
+    '2026-12-20 16:30+02:00 بتوقيت القدس', '2026-12-20 16:30 بتوقيت القدس والقاهرة',
+    '2026-02-30 16:30 بتوقيت القدس', '2026-12-20 24:00 بتوقيت القدس', '2026-12-20 16:30 بتوقيت القدس للتذكير',
+  ]) assert.equal(enterDueDate(open, text), null, text);
+  assert.equal(enterDueDate(open, '2026-12-20').draft.day, '2026-12-20');
+  assert.equal(enterDueDate(selected, '2026-12-20'), null);
+  const repeated = enterDueDate(open, '2025-10-26 01:30 بتوقيت القدس');
+  assert.equal(repeated?.dueAt, null);
+  assert.deepEqual(repeated.draft.alternatives, ['2025-10-25T22:30:00.000Z', '2025-10-25T23:30:00.000Z']);
+});
+
 test('colloquial noon deadlines retain the day instead of assuming end of day', () => {
   const parse = text => parseDue(text, '2026-12-18T10:00:00Z');
   for (const [when, day] of [
