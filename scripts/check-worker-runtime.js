@@ -1096,9 +1096,27 @@ async function check(bundle, tooling) {
       assert.equal(edits.length, beforeCardEdits);
       await tick(200);
       assert.deepEqual(edits.slice(beforeCardEdits).map(edit => edit.message_id), [queuedCards[1].card_id]);
-      await restart();
+      const pause = fixture.key === 'wrong-task'
+        ? JSON.stringify({ until: Date.now() + 180_000, attempts: 1 }) : null;
+      const retryKey = 'scheduled_telegram_throttle';
+      if (pause) {
+        await runtime.dispose();
+        runtime = undefined;
+        const store = new DatabaseSync(cardFilename);
+        try { store.prepare('INSERT INTO settings(key,value) VALUES (?,?)').run(retryKey, pause); }
+        finally { store.close(); }
+        runtime = boot();
+      } else await restart();
       await probeSync(1406, 0);
       await probeDeadlineLists(1414, true);
+      if (pause) {
+        const beforeList = edits.length;
+        await webhook({ message_id: 1422, text: '/pending بطاقات' });
+        assert.match(sends.at(-1).text, /رسالة #1401[^\n]+رابط الطلب غير صالح/u);
+        assert.match(sends.at(-1).text, /البطاقات الموقوفة لا تُرسل قبل تصحيح رابط الطلب[^\n]+\/pending بطاقات موقوفة/u);
+        assert.doesNotMatch(sends.at(-1).text, /مؤجّلة|تحاول الجدولة|رسالة #1402/u);
+        assert.equal(edits.length, beforeList);
+      }
       await tick(200);
       assert.equal(edits.length, beforeCardEdits + 1);
       assert.equal(downloads.length, beforeCardDownloads);
@@ -1116,6 +1134,7 @@ async function check(bundle, tooling) {
       const repairedArchive = new DatabaseSync(cardFilename);
       try {
         assert.equal(repairedArchive.prepare(fixture.repair).run().changes, 1);
+        if (pause) assert.equal(repairedArchive.prepare('SELECT value FROM settings WHERE key=?').get(retryKey)?.value, pause);
       } finally { repairedArchive.close(); }
       runtime = boot();
       await webhook({ message_id: 1408, text: '/sync' });
@@ -1126,8 +1145,29 @@ async function check(bundle, tooling) {
       await probeDeadlineLists(1418, false);
       const beforeRepairCards = sends.filter(message => message.reply_markup).length;
       const beforeRepairReminders = reminderAttempts.length;
+      if (pause) {
+        await webhook({ message_id: 1423, text: '/pending بطاقات' });
+        assert.match(sends.at(-1).text, /رسالة #1401[^\n]+\/task 1401/u);
+        assert.match(sends.at(-1).text, /إعادة محاولة البطاقات مؤجّلة حتى نحو [^\n]+بتوقيت القدس/u);
+        assert.doesNotMatch(sends.at(-1).text, /لا تُرسل قبل تصحيح رابط الطلب|رابط الطلب غير صالح/u);
+        assert.equal(edits.length, beforeCardEdits + 1, 'the list does not send the repaired card');
+      }
       await tick(200);
-      await restart();
+      if (pause) {
+        assert.equal(edits.length, beforeCardEdits + 1, 'the scheduled tick respects the saved wait');
+        await runtime.dispose();
+        runtime = undefined;
+        const store = new DatabaseSync(cardFilename);
+        try {
+          // Move the synthetic delay into the past while retaining the same
+          // saved state shape. This avoids sleeping for a provider timeout.
+          const saved = store.prepare('SELECT value FROM settings WHERE key=?').get(retryKey);
+          assert.equal(saved?.value, pause);
+          store.prepare('UPDATE settings SET value=? WHERE key=?')
+            .run(JSON.stringify({ until: Date.now() - 1000, attempts: 1 }), retryKey);
+        } finally { store.close(); }
+        runtime = boot();
+      } else await restart();
       await tick(200);
       assert.deepEqual(edits.slice(beforeCardEdits).map(edit => edit.message_id),
         [queuedCards[1].card_id, queuedCards[0].card_id]);
@@ -1142,6 +1182,7 @@ async function check(bundle, tooling) {
         assert.deepEqual(cardTasks(repairedCheck), unchangedTasks);
       } finally { repairedCheck.close(); }
       console.log(`Local workerd kept the ${fixture.key} card blocked across restart and reopened its deadline shortcuts only after archive repair.`);
+      if (pause) console.log('Local workerd showed the Telegram wait only after card-link repair and delivered the pending card once after expiry.');
 
       if (fixture.key === 'unrecorded-request') {
         // Isolate the open-task diagnostic from queued cards, deadlines, and reminders.
