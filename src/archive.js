@@ -2,6 +2,9 @@
 
 // Telegram can report message_id=0 before an ephemeral message is usable.
 const usableMessageId = value => Number.isSafeInteger(value) && value > 0;
+// Legacy forward metadata is sufficient to reject control input, but not
+// enough to infer the sender or archive it as a modern forwarded message.
+const isForwarded = message => message?.forward_origin != null || message?.forward_date != null;
 
 function authorized(update, config) {
   const query = update?.callback_query;
@@ -62,4 +65,4 @@ const brokenRequestCardLink = (alias = 'm') => `${alias}.type='request'
   AND NOT EXISTS (SELECT 1 FROM tasks t WHERE ${alias}.review='recorded' AND t.id=${alias}.id AND t.id=${alias}.task_id
     AND t.trainer_id=${alias}.trainer_id)`;
 
-module.exports = { authorized, archive, usableMessageId, awaitingIntake, brokenRequestCardLink };
+module.exports = { authorized, archive, usableMessageId, isForwarded, awaitingIntake, brokenRequestCardLink };

@@ -2,7 +2,7 @@ import { DurableObject } from 'cloudflare:workers';
 import defaultTrainers from '../config/trainers.example.json';
 import { initSchema, loadTrainers, TrainerDirectoryError } from '../src/db.js';
 import { handleUpdate, deliverCard, cardLookupInput, isGroupedKpiCardAction, passiveCardUpdate, acknowledgeDirectoryHeldUpdate } from '../src/bot.js';
-import { authorized, usableMessageId } from '../src/archive.js';
+import { authorized, usableMessageId, isForwarded } from '../src/archive.js';
 import { sendSummary, parsePendingRequest, sendOpenTasks } from '../src/summary.js';
 import { sendReminders, remindDuringDirectoryFailure } from '../src/reminders.js';
 import { exportPending, trackingWorkbook } from '../src/exports.js';
@@ -434,8 +434,7 @@ export class TrainerTrackerDO extends DurableObject {
         throw error;
       }
       // A forwarded command is archived content, not permission to send both files.
-      if (message && !message.forward_origin && message.forward_date == null &&
-          text && /^(\/export|اكسل|إكسل|تصدير|excel)$/i.test(text)) {
+      if (message && !isForwarded(message) && text && /^(\/export|اكسل|إكسل|تصدير|excel)$/i.test(text)) {
         const result = await this.sendExcelToTelegram(telegram, message, clock);
         telegram.finish();
         return result;

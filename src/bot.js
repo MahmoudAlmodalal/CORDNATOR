@@ -1,5 +1,5 @@
 'use strict';
-const { archive, authorized, awaitingIntake, usableMessageId, brokenRequestCardLink } = require('./archive');
+const { archive, authorized, awaitingIntake, usableMessageId, isForwarded, brokenRequestCardLink } = require('./archive');
 const { trainerChoices, identify, formerTrainerReplySelection, canSelectTrainer } = require('./trainers');
 const { classify, ensureTask, noteReview } = require('./assignments');
 const { kpiEntry, groupedKpiCandidate, hasMultipleKpiScores, setGroupedKpiAcknowledged, invalidateGroupedKpiAcknowledgement } = require('./trainer-sheet-data');
@@ -331,7 +331,7 @@ function routeCallback(db, query, now) {
 
 function route(db, update, config, now) {
   const message = update.message;
-  if (!message.forward_origin && typeof message.text === 'string' && message.reply_to_message) {
+  if (!isForwarded(message) && typeof message.text === 'string' && message.reply_to_message) {
     const hashtag = /^#\S/u.test(message.text);
     const prefix = hashtag ? 'hashtag:' : 'card_reply:';
     const key = `${prefix}${message.chat.id}:${message.message_id}`;
@@ -447,7 +447,7 @@ async function acknowledgeDirectoryHeldTap(db, query, api, record) {
 async function acknowledgeDirectoryHeldUpdate(db, update, config, api, { record = false } = {}) {
   const query = update?.callback_query;
   const message = update?.message;
-  if (!query && (!usableMessageId(message?.reply_to_message?.message_id) || message.forward_origin ||
+  if (!query && (!usableMessageId(message?.reply_to_message?.message_id) || isForwarded(message) ||
       typeof message.text !== 'string' || /^#\S/u.test(message.text))) return false;
   if (!authorized(update, config)) return false;
   if (query) return acknowledgeDirectoryHeldTap(db, query, api, record);

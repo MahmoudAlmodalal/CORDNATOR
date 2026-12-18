@@ -3181,3 +3181,53 @@ test('a linked but unrecorded queued request waits without blocking valid cards 
   assert.deepEqual(db.prepare('SELECT * FROM tasks WHERE id=1').get(), taskBefore);
   assert.equal(db.prepare('SELECT count(*) AS total FROM tasks WHERE id=3').get().total, 0);
 });
+
+test('a forwarded clock or trainer tag cannot change a task card', async t => {
+  const now = new Date('2026-12-14T10:00:00Z');
+  const epoch = now.getTime() / 1000;
+  const { acknowledgeDirectoryHeldUpdate } = require('../src/bot');
+  const { db, cards, forward, press, update, chat, api } = fixture(t, now);
+  const sent = [];
+  api.send = async (text, replyTo) => { sent.push({ text, replyTo }); };
+  await forward(1, 'أرسل تقرير الحضور يوم ٢٠٢٦-١٢-١٥ الساعة ١٦', 42, epoch);
+  await press(1000, 'تعديل الموعد');
+  await press(1000, '2026-12-15');
+  const snapshot = () => [
+    db.prepare('SELECT * FROM tasks WHERE id=1').get(),
+    db.prepare('SELECT * FROM messages WHERE id=1').get(),
+    db.prepare('SELECT * FROM settings ORDER BY key').all(),
+  ];
+  const saved = snapshot(), card = cards.get(1000);
+  const reply = (message_id, text, extra = {}) => ({ message: {
+    message_id, text, date: epoch, from: { id: 11 }, chat,
+    reply_to_message: { message_id: 1000 }, ...extra,
+  } });
+  const forwardedTime = reply(2, '١٨:٣٠', { forward_date: epoch - 60 });
+  await update(forwardedTime);
+  await update(reply(3, '#سامي', { forward_date: epoch - 60 }));
+  assert.deepEqual(snapshot(), saved, 'a forward cannot consume the saved edit or change the trainer');
+  assert.equal(cards.get(1000), card);
+  assert.deepEqual(sent, []);
+
+  const config = { chatId: 11, coordinatorId: 11 };
+  assert.equal(await acknowledgeDirectoryHeldUpdate(db, forwardedTime, config, api, { record: true }), false);
+  assert.deepEqual(snapshot(), saved, 'a legacy forward does not create a held-deadline receipt');
+  assert.deepEqual(sent, []);
+
+  const delivery = [];
+  await sendReminders(db, new Date(saved[0].due_at), async (text, replyTo) => { delivery.push({ text, replyTo }); });
+  assert.equal(delivery.length, 1);
+  assert.equal(delivery[0].replyTo, 1000);
+  assert.match(delivery[0].text, /الموعد: 2026-12-15 16:00 بتوقيت القدس/u);
+
+  await update(reply(4, '١٨:٣٠'));
+  await update(reply(5, '١٩:٠٠', { forward_origin: { type: 'user', sender_user: { id: 43 }, date: epoch - 30 } }));
+  const [task] = snapshot();
+  assert.equal(task.due_at, '2026-12-15T16:30:00.000Z');
+  assert.equal(task.due_draft, null);
+  assert.equal(task.trainer_id, 'a');
+  assert.equal(db.prepare('SELECT original_text FROM messages WHERE id=5').get()?.original_text, '١٩:٠٠');
+  await sendReminders(db, new Date(task.due_at), async (text, replyTo) => { delivery.push({ text, replyTo }); });
+  assert.equal(delivery.length, 2);
+  assert.match(delivery[1].text, /الموعد: 2026-12-15 18:30 بتوقيت القدس/u);
+});
