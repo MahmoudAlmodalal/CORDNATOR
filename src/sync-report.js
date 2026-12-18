@@ -116,6 +116,12 @@ function describeIssue(issue) {
   }
 }
 
+function telegramExcelDownloadHint(db, asOf) {
+  const wait = telegramRetryAt(db, asOf) ? ' بعد انتهاء مهلة Telegram'
+    : telegramRetryDelayUnreadable(db) ? ' بعد التحقّق من حالة الإرسال في Telegram' : '';
+  return `لطلب ملفّي Excel الحاليّين في محادثة Telegram الخاصة${wait}: /export`;
+}
+
 function oneDriveStatusText(db, asOf, configured, telegramExportAvailable) {
   const { pending, pendingUnreadable, archiveUploaded, archiveMatchesEarlier, archiveNeedsRefresh, archiveReceiptUnreadable,
     lastSuccess, lastSuccessUnreadable, issue, issueUnreadable, retryAt, retryDelayUnreadable } = exportStatus(db, asOf);
@@ -123,7 +129,8 @@ function oneDriveStatusText(db, asOf, configured, telegramExportAvailable) {
     ? `آخر رفع مؤكّد للملفّين: ${formatDeadline(lastSuccess)}`
     : lastSuccessUnreadable ? 'وقت آخر رفع محفوظ غير صالح؛ سيظهر الوقت بعد رفع ناجح.' : 'لا يوجد رفع مؤكّد للملفّين بعد'];
   if (!configured) {
-    lines.push('الرفع إلى OneDrive غير مفعّل في نسخة Cloudflare. استخدم /export للحصول على ملفّي Excel.');
+    const disabled = 'الرفع إلى OneDrive غير مفعّل في نسخة Cloudflare.';
+    lines.push(telegramExportAvailable ? `${disabled} ${telegramExcelDownloadHint(db, asOf)}.` : disabled);
     return lines.join('\n');
   }
   if (pendingUnreadable) lines.push('تعذّر قراءة سجلّ انتظار الرفع في OneDrive؛ أُوقف الرفع التلقائي. راجع سجلّ التشغيل والنسخة الاحتياطية.');
@@ -153,9 +160,7 @@ function oneDriveStatusText(db, asOf, configured, telegramExportAvailable) {
   if (retryAt) lines.push(`${pendingUnreadable ? 'مهلة الرفع المحفوظة حتى نحو' : 'الرفع مؤجّل حتى نحو'} ${formatDeadline(Math.ceil(retryAt / 60_000) * 60_000)}.`);
   if (retryDelayUnreadable) lines.push('تعذّر قراءة مهلة إعادة الرفع المحفوظة في OneDrive؛ أُوقف الرفع التلقائي حتى يمكن التحقّق من المهلة. راجع سجلّ التشغيل.');
   if (telegramExportAvailable && pending && (pendingUnreadable || retryDelayUnreadable || retryAt)) {
-    const wait = telegramRetryAt(db, asOf) ? ' بعد انتهاء مهلة Telegram'
-      : telegramRetryDelayUnreadable(db) ? ' بعد التحقّق من حالة الإرسال في Telegram' : '';
-    lines.push(`لطلب ملفّي Excel الحاليّين في محادثة Telegram الخاصة${wait}: /export (لا يغيّر حالة رفع OneDrive).`);
+    lines.push(`${telegramExcelDownloadHint(db, asOf)} (لا يغيّر حالة رفع OneDrive).`);
   }
   return lines.join('\n');
 }

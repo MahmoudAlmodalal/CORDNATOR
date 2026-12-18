@@ -1015,7 +1015,7 @@ for (const [env, configured] of [
 ]) {
   test(`Worker /sync distinguishes OneDrive setup from queued work (${Object.keys(env).length}, ${configured})`, async t => {
     t.mock.method(Date, 'now', () => Date.parse('2026-12-13T12:00:00Z'));
-    const { db, call } = workerTracker(t, env);
+    const { db, call, tracker } = workerTracker(t, env);
     markDirty(db);
     const pending = db.prepare("SELECT value FROM settings WHERE key='export_pending'");
     db.exec("INSERT INTO settings(key,value) VALUES('export_last_success','2026-12-12T10:00:00Z')");
@@ -1028,7 +1028,8 @@ for (const [env, configured] of [
       report = JSON.parse(options.body).text;
       return Response.json({ ok: true, result: { message_id: 101, chat: { id: 1 } } });
     };
-    await call('/update', { message: { message_id: 2, text: '/sync', from: { id: 1 }, chat: { id: 1, type: 'private' } } });
+    const sync = message_id => call('/update', { message: { message_id, text: '/sync', from: { id: 1 }, chat: { id: 1, type: 'private' } } });
+    await sync(2);
     assert.match(report, /آخر رفع مؤكّد للملفّين: 2026-12-12 12:00/u);
     if (configured) {
       assert.match(report, /ملفّا الأرشيف والمتابعة بانتظار الرفع/u);
@@ -1036,6 +1037,19 @@ for (const [env, configured] of [
     } else {
       assert.match(report, /الرفع إلى OneDrive غير مفعّل[^\n]+\/export/u);
       assert.doesNotMatch(report, /بانتظار الرفع|مؤجّل حتى/u);
+      const throttle = db.prepare("INSERT OR REPLACE INTO settings(key,value) VALUES ('scheduled_telegram_throttle',?)");
+      throttle.run(JSON.stringify({ until: Date.now() + 60_000, attempts: 1 }));
+      await sync(3);
+      assert.match(report, /الرفع إلى OneDrive غير مفعّل[^\n]+بعد انتهاء مهلة Telegram: \/export/u);
+      throttle.run('synthetic unreadable retry delay');
+      await sync(4);
+      assert.match(report, /الرفع إلى OneDrive غير مفعّل[^\n]+بعد التحقّق من حالة الإرسال في Telegram: \/export/u);
+      assert.doesNotMatch(report, /synthetic unreadable/u);
+      tracker.env.TRAINERS_JSON = '{synthetic-invalid';
+      await sync(5);
+      assert.match(report, /الرفع إلى OneDrive غير مفعّل/u);
+      assert.match(report, /دليل المدربين في Cloudflare غير صالح/u);
+      assert.doesNotMatch(report, /\/export/u);
     }
     assert.equal(pending.get().value, before);
   });
