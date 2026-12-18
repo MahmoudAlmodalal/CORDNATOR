@@ -16,11 +16,14 @@ const { unconfirmedCardCommand } = require('./summary');
 const passiveCardUpdate = Symbol('passiveCardUpdate');
 const notifyStaleDeadline = Symbol('notifyStaleDeadline');
 const staleDeadlineReceipt = 'stale-deadline';
+const notifyBrokenRequest = Symbol('notifyBrokenRequest');
+const brokenRequestReceipt = 'broken-request';
 const staleDeadlineNotice = 'ردّك انبعت قبل فتح تعديل الموعد الحالي. ما انحفظ الموعد؛ ابعته من جديد على البطاقة.';
 const reviewDeliveryTarget = 'ما انحفظ الربط. الردّ يشير إلى عمل غير المقترح. اضغط «اختيار تكليف آخر» وراجع الاختيار.';
 const useLatestCard = 'ما انحفظ اختيارك. افتح أحدث بطاقة وحاول من جديد.';
 const directoryHeldTap = 'ما انحفظ اختيارك بسبب دليل المدرّبين. راجع /sync واضغط من جديد بعد ما ينصلح.';
 const brokenRequestCardNotice = 'تعذّر فتح البطاقة: رابط الطلب المحفوظ للتكليف غير صالح. راجع الأرشيف.';
+const brokenRequestEditNotice = 'ما انحفظ التعديل. رابط الطلب المحفوظ غير صالح. راجع /pending روابط الطلبات.';
 const requestCardLinkIsBroken = (db, id) => db.prepare(`SELECT 1 FROM messages m
   WHERE m.id=? AND (${brokenRequestCardLink()})`).get(id) != null;
 const directoryHeldDeadline = 'ما انحفظ الموعد بسبب دليل المدرّبين. راجع /sync وابعت الموعد من جديد بعد ما ينصلح.';
@@ -283,10 +286,19 @@ function isGroupedKpiCardAction(update) {
 }
 
 function routeCallback(db, query, now) {
+  const heldKey = typeof query.id === 'string' && query.id ? `broken_request_tap:${query.id}` : null;
+  if (heldKey && db.prepare('SELECT 1 FROM settings WHERE key=?').get(heldKey)) {
+    return { notice: brokenRequestEditNotice };
+  }
   const card = db.prepare(`SELECT *, ${sqlCalendarInstant('original_at')} AS original_instant
     FROM messages WHERE card_id=?`).get(query.message.message_id);
   const [id, rev, action, value] = String(query.data).split(':');
   if (card && String(card.id) === id && String(card.revision) === rev) {
+    if (card.type === 'request' && requestCardLinkIsBroken(db, card.id)) {
+      // This exact tap must not apply later when the archive has been repaired.
+      if (heldKey) db.prepare("INSERT OR IGNORE INTO settings(key,value) VALUES (?,'1')").run(heldKey);
+      return { notice: brokenRequestEditNotice };
+    }
     if (action === 'groupAcknowledge' || action === 'groupRestore') {
       if (!isGroupedKpiCardAction({ callback_query: query }) ||
           !setGroupedKpiAcknowledged(db, card, action === 'groupAcknowledge')) return { notice: useLatestCard };
@@ -320,11 +332,15 @@ function route(db, update, config, now) {
     const hashtag = /^#\S/u.test(message.text);
     const prefix = hashtag ? 'hashtag:' : 'card_reply:';
     const key = `${prefix}${message.chat.id}:${message.message_id}`;
-    if (!hashtag && db.prepare('SELECT value FROM settings WHERE key=?').get(key)?.value === staleDeadlineReceipt) {
-      return passiveCardUpdate;
-    }
+    const prior = db.prepare('SELECT value FROM settings WHERE key=?').get(key)?.value;
+    if (prior === brokenRequestReceipt || (!hashtag && prior === staleDeadlineReceipt)) return passiveCardUpdate;
     const m = db.prepare('SELECT * FROM messages WHERE card_id=?').get(message.reply_to_message.message_id);
-    if (!m || m.review === 'excluded') return;
+    if (!m) return;
+    if (m.type === 'request' && requestCardLinkIsBroken(db, m.id)) {
+      const held = db.prepare('INSERT OR IGNORE INTO settings(key,value) VALUES (?,?)').run(key, brokenRequestReceipt);
+      return held.changes ? notifyBrokenRequest : passiveCardUpdate;
+    }
+    if (m.review === 'excluded') return;
     const taskCard = m.type === 'request' && m.task_id === m.id;
     if (hashtag ? m.draft != null && !readCorrectionDraft(m.draft, m.id) : !taskCard) return;
     // Remember the delivery even if a task-card reply cannot be used now.
@@ -459,9 +475,10 @@ async function handleUpdate(db, update, config, api, now = new Date()) {
   const { id, notice, passive } = transaction(db, () => query
     ? routeCallback(db, query, now) : { id: route(db, update, config, now) });
   if (id === passiveCardUpdate) return passiveCardUpdate;
-  if (id === notifyStaleDeadline) {
+  if (id === notifyStaleDeadline || id === notifyBrokenRequest) {
     if (api.ready?.() !== false) {
-      try { await api.send(staleDeadlineNotice, update.message.message_id); } catch (error) {
+      const text = id === notifyBrokenRequest ? brokenRequestEditNotice : staleDeadlineNotice;
+      try { await api.send(text, update.message.message_id); } catch (error) {
         // The change was already rejected. A failed notice must not start unrelated retries.
         if (!(error instanceof ProviderRequestError || error instanceof TelegramSendUnconfirmedError ||
             error instanceof TelegramCredentialUnavailableError)) throw error;

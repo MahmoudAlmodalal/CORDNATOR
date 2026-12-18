@@ -3054,6 +3054,62 @@ test('direct task lookup declines unrecorded request links without changing the 
   assert.equal(cards.size, 1);
 });
 
+test('an outdated request card cannot change a deadline before the archive link is repaired', async t => {
+  const now = new Date('2026-12-16T10:00:00Z');
+  const { db, cards, forward, update, chat, api } = fixture(t, now);
+  await forward(1, 'أرسل التقرير الخميس الساعة ١٦:٠٠', 42, now.getTime() / 1000);
+  const editStart = cards.get(1000).reply_markup.inline_keyboard.flat().find(button =>
+    button.callback_data.includes(':startDue:'));
+  assert.ok(editStart);
+  const tap = (id, button) => ({ callback_query: { id, from: { id: 11 },
+    message: { chat, message_id: 1000 }, data: button.callback_data } });
+  await update(tap('open-edit', editStart));
+  const day = cards.get(1000).reply_markup.inline_keyboard.flat().find(button => button.text.includes('2026-12-17'));
+  assert.ok(day);
+  await update(tap('pick-day', day));
+  const existing = cards.get(1000);
+  const cancel = existing.reply_markup.inline_keyboard.flat().find(button => button.callback_data.includes(':cancelDue:'));
+  assert.ok(cancel);
+  const task = () => db.prepare('SELECT * FROM tasks WHERE id=1').get();
+  assert.ok(task().due_draft);
+  const notice = /ما انحفظ التعديل[^\n]+رابط الطلب المحفوظ غير صالح/u;
+  const sent = [], answers = [];
+  api.send = async text => sent.push(text);
+  api.answer = async (_id, text) => answers.push(text);
+  const snapshot = () => [
+    task(),
+    db.prepare('SELECT * FROM messages WHERE id=1').get(),
+    db.prepare("SELECT value FROM settings WHERE key='export_pending'").get(),
+  ];
+  const reply = message_id => ({ message: { chat, from: { id: 11 }, message_id,
+    date: now.getTime() / 1000 + 30, text: '١٧:٠٠', reply_to_message: { message_id: 1000 } } });
+  const heldTap = tap('cancel-before-repair', cancel), heldReply = reply(10);
+  const setReview = db.prepare('UPDATE messages SET review=? WHERE id=1');
+  setReview.run('pending');
+  const before = snapshot();
+  await update(heldTap);
+  await update(heldReply);
+  await update(heldReply);
+  assert.match(answers[0], notice);
+  assert.equal(sent.length, 1);
+  assert.match(sent[0], notice);
+  assert.deepEqual(snapshot(), before);
+  assert.equal(cards.get(1000), existing);
+
+  setReview.run('recorded');
+  const repaired = snapshot();
+  await update(heldTap);
+  await update(heldReply);
+  assert.match(answers[1], notice);
+  assert.equal(sent.length, 1);
+  assert.deepEqual(snapshot(), repaired);
+  assert.equal(cards.get(1000), existing);
+  await update(reply(11));
+  assert.equal(task().due_at, '2026-12-17T15:00:00.000Z');
+  assert.equal(task().due_draft, null);
+  assert.match(cards.get(1000).text, /^الموعد: 2026-12-17 17:00$/mu);
+});
+
 test('a linked but unrecorded queued request waits without blocking valid cards or intake', async t => {
   const { db, forward, api } = fixture(t);
   await forward(1, 'أرسل تقريرًا تجريبيًا', 42);
