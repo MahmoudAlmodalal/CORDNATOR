@@ -1151,6 +1151,30 @@ test('relative dates keep the Jerusalem day when followed by an approximate peri
   assert.deepEqual(choices.draft?.calendarChoices, ['2026-12-20', '2026-12-24']);
 });
 
+test('colloquial noon deadlines retain the day instead of assuming end of day', () => {
+  const parse = text => parseDue(text, '2026-12-18T10:00:00Z');
+  for (const [when, day] of [
+    ['بكرا على الظهر', '2026-12-19'],
+    ['بكرا عالظهر', '2026-12-19'],
+    ['بكرا ع الظهر', '2026-12-19'],
+    ['بكرا وقت الظهر', '2026-12-19'],
+    ['بعد يومين عالظهر', '2026-12-20'],
+    ['الخميس الجاي وقت الظهر', '2026-12-24'],
+  ]) {
+    const parsed = parse('أرسل التقرير ' + when);
+    assert.equal(parsed.dueAt, null, when);
+    assert.equal(parsed.draft?.day, day, when);
+    assert.equal(parsed.draft?.hour, null, when);
+    assert.match(duePrompt(parsed.draft).text, /وقت دقيق/u);
+    assert.equal(enterDueTime(parsed.draft, '١٢:٣٠').dueAt, day + 'T10:30:00.000Z');
+  }
+  for (const text of ['أرسل التقرير بكرا', 'بكرا أرسل تقرير وقت الظهر', 'أرسل تقرير وقت الظهر بكرا']) {
+    assert.equal(parse(text).dueAt, '2026-12-19T21:59:00.000Z', text);
+  }
+  assert.equal(parse('أرسل التقرير بكرا عالظهر الساعة ١٣:٠٠').dueAt, '2026-12-19T11:00:00.000Z');
+  assert.equal(parse('أرسل التقرير بكرا وقت الظهر، موعد التسليم الساعة ١٦:٣٠').dueAt, '2026-12-19T14:30:00.000Z');
+});
+
 test('an explicit delivery time range requires one exact hour, not its first endpoint', () => {
   const anchor = '2026-12-16T09:00:00Z';
   for (const text of [
