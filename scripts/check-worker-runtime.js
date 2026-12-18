@@ -1261,6 +1261,8 @@ async function check(bundle, tooling) {
         complete: 'رفعت التقرير، الرفع وقف بالنص، وبعدين أعدت رفع التقرير', remindBeforeConfirmation: true },
       { name: 'withdrawn-delivery', incomplete: 'رفعت التقرير، قصدي جهزته بس',
         complete: 'رفعت التقرير', remindBeforeConfirmation: true },
+      { name: 'dated-colloquial-promise', incomplete: 'ببعتلك التقرير بكرا',
+        complete: 'بعثت التقرير', remindBeforeConfirmation: true },
     ]) {
       stateDir = mkdtempSync(join(dataDir, scenario.name + '-resend-probe-'));
       runtime = boot();
