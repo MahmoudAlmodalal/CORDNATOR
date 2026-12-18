@@ -1,6 +1,9 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { mkdtempSync, rmSync } = require('node:fs');
+const { tmpdir } = require('node:os');
+const { join } = require('node:path');
 const { openDb, loadTrainers } = require('../src/db');
 const { handleUpdate, deliverCard } = require('../src/bot');
 const { dueReminderCount, sendReminders } = require('../src/reminders');
@@ -2816,6 +2819,59 @@ test('a first-day-next-month task uses the December source date even when forwar
   await tick('2027-01-01T16:01:00Z');
   assert.equal(sent.length, 1);
   assert.equal(sent[0].replyTo, 1000);
+});
+
+test('a Gregorian New Year deadline stays on the source year across forwarding, restart and replay', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'trainer-year-boundary-'));
+  const filename = join(dir, 'tracker.sqlite');
+  let db = openDb(filename);
+  t.after(() => { db?.close(); rmSync(dir, { recursive: true, force: true }); });
+  loadTrainers(db, [{ id: 'a', name: 'أحمد', telegram_id: 42 }]);
+  const reopen = () => { db.close(); db = undefined; db = openDb(filename); };
+  const now = new Date('2027-01-01T07:00:00Z');
+  const chat = { type: 'private', id: 11 }, config = { chatId: '11', coordinatorId: '11' };
+  const cards = [], reminders = [];
+  const api = { async card(id, card) { cards.push({ id, card }); return id ?? 1000; } };
+  const request = { message: { chat, from: { id: 11 }, message_id: 1, date: now.getTime() / 1000,
+    text: 'أرسل تقرير الحضور أول يوم من السنة الميلادية القادمة',
+    forward_origin: { type: 'user', sender_user: { id: 42 }, date: Date.parse('2026-12-31T21:50:00Z') / 1000 },
+  } };
+  const reply = { message: { chat, from: { id: 11 }, message_id: 2, date: now.getTime() / 1000 + 30,
+    text: '١٧:٣٠', reply_to_message: { message_id: 1000 },
+  } };
+  const update = message => handleUpdate(db, message, config, api, now);
+  const tick = instant => sendReminders(db, new Date(instant), async (text, replyTo) => reminders.push({ text, replyTo }));
+  const task = () => db.prepare('SELECT due_at,due_draft,last_reminder_for FROM tasks WHERE id=1').get();
+  const due = '2027-01-01T15:30:00.000Z';
+
+  await update(request);
+  const draft = task();
+  assert.equal(draft.due_at, null);
+  assert.equal(JSON.parse(draft.due_draft).day, '2027-01-01');
+  assert.equal(JSON.parse(draft.due_draft).hour, null);
+  assert.match(cards[0].card.text, /وقت دقيق/u);
+  reopen();
+  await update(request);
+  assert.deepEqual(task(), draft);
+  assert.equal(cards.length, 1);
+  await tick('2027-01-01T07:01:00Z');
+  assert.deepEqual(reminders, []);
+
+  await update(reply);
+  assert.equal(task().due_at, due);
+  assert.equal(task().due_draft, null);
+  assert.equal(cards.at(-1).id, 1000);
+  assert.match(cards.at(-1).card.text, /2027-01-01 17:30/u);
+  await tick('2027-01-01T15:29:59Z');
+  assert.deepEqual(reminders, []);
+  await tick(due);
+  assert.equal(task().last_reminder_for, due);
+  reopen();
+  await update(reply);
+  await tick('2027-01-01T15:31:00Z');
+  assert.equal(cards.length, 2);
+  assert.deepEqual(reminders.map(reminder => reminder.replyTo), [1000]);
+  assert.match(reminders[0].text, /17:30 بتوقيت القدس/u);
 });
 
 test('a date with a spelled Gregorian month saves and reminds on the stated Jerusalem day', async t => {
