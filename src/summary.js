@@ -9,7 +9,7 @@ const { awaitingReview, excludedFromReview } = require('./replies');
 const { awaitingIntake, brokenRequestCardLink, isForwarded } = require('./archive');
 const { groupedKpiIds, legacyFenceKpiIds } = require('./trainer-sheet-data');
 const { awaitingCorrection, readCorrectionDraft } = require('./corrections');
-const { telegramRetryAt } = require('./telegram-delivery');
+const { telegramRetryAt, telegramRetryDelayUnreadable } = require('./telegram-delivery');
 const { telegramDeliveryUncertain } = require('./provider-errors');
 const timeZone = 'Asia/Jerusalem';
 const localClock = new Intl.DateTimeFormat('en-CA', {
@@ -586,7 +586,7 @@ const reminderReviewViews = {
   reminder_attempts: {
     command: unconfirmedReminderCommand, heading: 'تكليفات لها محاولة تذكير بلا تأكيد وصول',
     empty: 'لا توجد تكليفات لها محاولة تذكير بلا تأكيد وصول.',
-    count: unconfirmedReminderCountSql, page: unconfirmedReminderPageSql,
+    count: unconfirmedReminderCountSql, page: unconfirmedReminderPageSql, showRetry: true,
   },
 };
 
@@ -594,7 +594,7 @@ function reminderReviewCommand(view, after, trainerId) {
   return `${view.command}${after === undefined ? '' : ` بعد ${after}`}${trainerId == null ? '' : ` id ${trainerId}`}`;
 }
 
-function reminderReviewReport(db, view, after, trainer) {
+function reminderReviewReport(db, now, view, after, trainer) {
   const scoped = trainer != null;
   const params = trainer ? [trainer.id] : [];
   const { total } = db.prepare(view.count(scoped)).get(...params);
@@ -608,6 +608,11 @@ function reminderReviewReport(db, view, after, trainer) {
     lines.push(`• ${link} · ${preview(row.name, 80)} · ${formatSavedDeadline(instantMillis(row.due_instant))}`);
   }
   lines.push('راجع المحادثة للتأكد من الإرسال السابق. عرض هذه القائمة لا يعيد إرسال أي تذكير.');
+  if (view.showRetry) {
+    const retryAt = telegramRetryAt(db, now.getTime());
+    if (retryAt) lines.push(`وقت إعداد القائمة، كانت مهلة Telegram حتى نحو ${formatDeadline(Math.ceil(retryAt / 60_000) * 60_000)} بتوقيت القدس.`);
+    else if (telegramRetryDelayUnreadable(db)) lines.push('تعذّر قراءة مهلة Telegram؛ لا يمكن تحديد وقت المحاولة التالية من السجلّ المحفوظ.');
+  }
   if (next.length > max) lines.push(`للمتابعة: ${reminderReviewCommand(view, next[max - 1].id, trainer?.id)}`);
   return lines.join('\n');
 }
@@ -733,7 +738,7 @@ function pendingPages(db, now, { filter, alias, localId, after, day, month, revi
   if (filter === 'grouped_kpi') return [groupedKpiReport(db, after, trainer)];
   if (correction || intake) return [unresolvedMessageReport(db, after, correction, trainer)];
   if (replyView) return [reviewReport(db, replyView, after, trainer, reviewKind)];
-  if (reminderView) return [reminderReviewReport(db, reminderView, after, trainer)];
+  if (reminderView) return [reminderReviewReport(db, now, reminderView, after, trainer)];
   const scopeText = trainer ? ` لهذا المدرب: ${preview(trainer.name, 100)}` : '';
   const dayRange = reportDayRange(now, { filter, day, month });
   const span = dayRange && (dayRange.first === dayRange.last ? dayRange.first : `${dayRange.first} إلى ${dayRange.last}`);

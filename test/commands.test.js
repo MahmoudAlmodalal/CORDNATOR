@@ -192,8 +192,9 @@ test('n8n /sync reports a reminder that lacked a usable Telegram confirmation', 
 });
 
 test('/pending محاولات التذكير matches the private sync count and pages only current attempts', async t => {
-  t.mock.method(Date, 'now', () => Date.parse('2026-01-15T12:00:00Z'));
-  const { request, filename } = fixture(t, db => {
+  let now = Date.parse('2026-01-15T12:00:00Z');
+  t.mock.method(Date, 'now', () => now);
+  const { options, request, filename } = fixture(t, db => {
     db.exec("INSERT INTO trainers(id,name,alias,active) VALUES ('a','أحمد','أحمد',0),('b','سمير','سمير',1)");
     const due = '2026-01-15T10:00:00.000Z';
     const insert = db.prepare('INSERT INTO tasks(id,trainer_id,title,status,due_at,last_reminder_for) VALUES (?,?,?,?,?,?)');
@@ -238,6 +239,29 @@ test('/pending محاولات التذكير matches the private sync count and 
   try {
     assert.equal(db.prepare('SELECT count(*) AS total FROM reminder_unconfirmed').get().total, 26);
     assert.equal(db.prepare('SELECT last_reminder_for FROM tasks WHERE id=1').get().last_reminder_for, 'hidden invalid receipt');
+    const rows = () => [db.prepare('SELECT * FROM tasks ORDER BY id').all(), db.prepare('SELECT * FROM reminder_unconfirmed ORDER BY task_id').all()];
+    const baseline = rows();
+    const pause = db.prepare("INSERT OR REPLACE INTO settings(key,value) VALUES ('scheduled_telegram_throttle',?)");
+    const until = now + 61_000;
+    const sendAt = (instant, text, id) => {
+      options.now = new Date(now = instant);
+      return request(text, api, id);
+    };
+    pause.run(JSON.stringify({ until, attempts: 1 }));
+    await sendAt(until - 1, command + ' id a', 105);
+    assert.match(reports.at(-1), /وقت إعداد القائمة، كانت مهلة Telegram حتى نحو 2026-01-15 14:02 بتوقيت القدس/u);
+    assert.doesNotMatch(reports.at(-1), /سمير|hidden/u);
+    await sendAt(until - 1, command + ' بعد 23 id a', 106);
+    assert.match(reports.at(-1), /لا توجد تكليفات أخرى/u);
+    assert.doesNotMatch(reports.at(-1), /مهلة Telegram/u);
+    await sendAt(until, command + ' id a', 107);
+    assert.doesNotMatch(reports.at(-1), /مهلة Telegram/u);
+    pause.run('hidden malformed pause');
+    await sendAt(until, command + ' id b', 108);
+    assert.match(reports.at(-1), /تعذّر قراءة مهلة Telegram[^\n]+لا يمكن تحديد وقت المحاولة التالية/u);
+    assert.doesNotMatch(reports.at(-1), /أُوقف|أحمد|hidden/u);
+    assert.deepEqual(rows(), baseline);
+    assert.equal(db.prepare("SELECT value FROM settings WHERE key='scheduled_telegram_throttle'").get().value, 'hidden malformed pause');
   } finally { db.close(); }
 });
 
