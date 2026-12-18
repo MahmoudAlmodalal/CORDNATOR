@@ -1608,7 +1608,8 @@ async function check(bundle, tooling) {
     console.log('Local workerd retained rejected deadline edits across restart and archive repair, then applied only a fresh coordinator reply.');
 
     for (const fixture of [
-      { name: 'written-hour-choice-across-new-year', anchor: '2020-12-31T21:50:00Z', when: 'بكرا الساعة الخامسة أو السادسة مساءً',
+      { name: 'gregorian-new-year-with-written-hour-choice', anchor: '2020-12-31T21:50:00Z',
+        when: 'أول يوم من السنة الميلادية القادمة الساعة الخامسة أو السادسة مساءً',
         day: '2021-01-01', forwardDelay: 21600, chosen: '١٧:٣٠', localTime: '17:30', utcTime: '15:30', replayOriginal: true },
       // The original message was already on Dec 30 in Jerusalem, even though UTC was still Dec 29.
       { name: 'morning-across-new-year', anchor: '2020-12-29T22:30:00Z', when: 'بعد يومين الصبح', day: '2021-01-01', forwardDelay: 172800 },
@@ -1642,6 +1643,14 @@ async function check(bundle, tooling) {
       runtime = undefined;
       assert.deepEqual([reminderAttempts.length, downloads.length], morningEffects);
       const morningFile = findDisposableTracker(stateDir, [1751]);
+      if (fixture.forwardDelay) {
+        const db = new DatabaseSync(morningFile, { readOnly: true });
+        try {
+          const archived = db.prepare('SELECT original_at,received_at FROM messages WHERE id=1751').get();
+          assert.equal(Date.parse(archived.original_at), morningAnchor * 1000);
+          assert.equal(Date.parse(archived.received_at), morning.date * 1000);
+        } finally { db.close(); }
+      }
       const readMorning = () => {
         const db = new DatabaseSync(morningFile, { readOnly: true });
         try {
