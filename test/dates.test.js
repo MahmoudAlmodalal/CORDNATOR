@@ -1124,6 +1124,33 @@ test('a day followed by an approximate time of day keeps the day and asks for an
     '2026-12-17T15:30:00.000Z');
 });
 
+test('relative dates keep the Jerusalem day when followed by an approximate period', () => {
+  const parse = when => parseDue('أرسل التقرير ' + when, '2026-12-18T10:00:00Z');
+  for (const [when, day] of [
+    ['بعد يومين الصبح', '2026-12-20'],
+    ['بعد يومين من اليوم الصبح', '2026-12-20'],
+    ['بعد يومين عند الظهر', '2026-12-20'],
+    ['بعد يومين قبل المغرب', '2026-12-20'],
+    ['الخميس الجاي الصبح', '2026-12-24'],
+    ['الخميس اللي جاي المسا', '2026-12-24'],
+  ]) {
+    const parsed = parse(when);
+    assert.equal(parsed.dueAt, null, when);
+    assert.equal(parsed.draft?.day, day, when);
+    assert.equal(parsed.draft?.hour, null, when);
+    assert.equal(enterDueTime(parsed.draft, '٠٩:٣٠').dueAt, day + 'T07:30:00.000Z', when);
+  }
+  assert.equal(parse('بعد يومين الساعة ١٧:٣٠').dueAt, '2026-12-20T15:30:00.000Z');
+  assert.equal(parse('بعد يومين المسا الساعة ١٧:٣٠').dueAt, '2026-12-20T15:30:00.000Z');
+  const meeting = parse('بعد يومين من الاجتماع الصبح');
+  assert.equal(meeting.dueAt, null);
+  assert.equal(meeting.draft?.day, null);
+  assert.equal(parse('بعد يومين تقرير الصبح').dueAt, null);
+  const choices = parse('بعد يومين الصبح أو الخميس المسا');
+  assert.equal(choices.dueAt, null);
+  assert.deepEqual(choices.draft?.calendarChoices, ['2026-12-20', '2026-12-24']);
+});
+
 test('an explicit delivery time range requires one exact hour, not its first endpoint', () => {
   const anchor = '2026-12-16T09:00:00Z';
   for (const text of [

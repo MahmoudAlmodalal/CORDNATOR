@@ -145,7 +145,8 @@ const weekdayWithYearlessDate = dayPhrase(String.raw`(?:${weekdayAlternation})(?
 const explicitNamedDate = dayPhrase(namedDate, 'gu');
 const beforeNamedDate = dayPhrase(String.raw`قبل\s+(?:(?:حلول|بداي[ةه])\s+)?(?:(?:يوم|تاريخ)\s+)?${namedDate}`);
 const beforeDate = dayPhrase(String.raw`قبل\s+(?:(?:حلول|بداي[ةه])\s+)?(?:(?:يوم|تاريخ)\s+)?(?:${tomorrowWords}|اليوم|${weekdayNames.join('|')}|\d{4}-\d{1,2}-\d{1,2}|\d{1,2}/\d{1,2}/\d{4})`);
-const nextWeekday = /^\s+(?:(?:اللي|الي)\s+)?(?:الجاي|جاي|القادم|المقبل)(?![\p{L}\p{M}\p{N}_])/u;
+const nextWeekdayWords = String.raw`(?:(?:اللي|الي)\s+)?(?:الجاي|جاي|القادم|المقبل)`;
+const nextWeekday = new RegExp(String.raw`^\s+${nextWeekdayWords}(?![\p{L}\p{M}\p{N}_])`, 'u');
 const pastWeekday = /^\s+(?:(?:اللي|الي)\s+)?(?:الماضي|السابق|فات)(?![\p{L}\p{M}\p{N}_])/u;
 const morningWords = 'صباحا?|فجرا?';
 const eveningWords = 'مساء|عصرا?|ظهرا?|ليلا?';
@@ -157,10 +158,12 @@ const boundaryWithoutClock = dayPhrase(deadlineBoundary);
 // Match a day followed immediately by a time-of-day phrase, not a task
 // subject like "تقرير الصبح" mentioning a period elsewhere in the request.
 const approximateHourWords = String.raw`(?:عند|قبل|بعد)\s+(?:الفجر|الظهر|العصر|المغرب|العشاء)|الصبح|الصباح|المسا(?:ء)?|بالليل`;
-const dayWithApproximateHour = dayPhrase(String.raw`(?:${tomorrowWords}|اليوم|${weekdayAlternation}|${standaloneDate})\s+(?:${approximateHourWords})`);
+const dayWithApproximateHour = dayPhrase(String.raw`(?:${tomorrowWords}|اليوم|(?:${weekdayAlternation})(?:\s+${nextWeekdayWords})?|${standaloneDate})\s+(?:${approximateHourWords})`);
 const calendarOffset = dayPhrase(String.raw`بعد\s+(?:يومين|(\d+)\s+(?:ايام|يوما?)|(اسبوع(?:ين)?))`);
 const withinCalendarWeeks = dayPhrase(String.raw`خلال\s+اسبوع(?:ين)?`);
-const calendarOffsetTail = new RegExp(String.raw`^(?:\s+من\s+(?:الان|اليوم)(?![\p{L}\p{M}\p{N}_]))?[\s،,.;؛!?؟]*(?:$|(?:عند\s+)?الساع[ةه](?![\p{L}\p{M}\p{N}_])|\d{1,2}:|(?:${periodWords}|${deadlineBoundary})(?![\p{L}\p{M}\p{N}_]))`, 'u');
+const offsetAnchorPrefix = String.raw`^(?:\s+من\s+(?:الان|اليوم)(?![\p{L}\p{M}\p{N}_]))?[\s،,.;؛!?؟]*`;
+const approximateOffsetTail = new RegExp(String.raw`${offsetAnchorPrefix}(?:${approximateHourWords})(?![\p{L}\p{M}\p{N}_])`, 'u');
+const calendarOffsetTail = new RegExp(String.raw`${offsetAnchorPrefix}(?:$|(?:عند\s+)?الساع[ةه](?![\p{L}\p{M}\p{N}_])|\d{1,2}:|(?:${periodWords}|${deadlineBoundary}|${approximateHourWords})(?![\p{L}\p{M}\p{N}_]))`, 'u');
 
 const writtenHours = new Map([
   'الواحدة|واحدة|واحد', 'الثانية|اثنين|ثنتين|تنتين', 'الثالثة|ثلاثة|تلاتة',
@@ -519,7 +522,9 @@ function parseDue(text, anchorIso) {
   if (reference && (!clockMatch || findClock(wording.slice(reference.index + reference[0].length)))) {
     return finish({ ...dateDraft, hour: null, minute: 0, period: null });
   }
+  const offset = !clockMatch && calendarOffset.exec(deadlineText);
   if (!clockMatch && (labeledDelivery || boundaryWithoutClock.test(deadlineText) || dayWithApproximateHour.test(deadlineText)
+      || (offset && approximateOffsetTail.test(deadlineText.slice(offset.index + offset[0].length)))
       || monthBoundaryDay.test(deadlineText))) {
     // Another event's time cannot fill an unspecified delivery hour. A
     // workday or noon cutoff likewise is not the end of the calendar day.
