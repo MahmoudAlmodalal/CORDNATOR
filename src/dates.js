@@ -188,6 +188,7 @@ const clockFraction = String.raw`${otherClockFractions}|${thirdHourWords}${clock
 const hourName = word => writtenHours.get(word?.replace(/\s+/gu, ' '));
 const labeledClock = new RegExp(String.raw`الساع[ةه]\s*(\d[\d:]*|${namedHour})(?:\s*(${clockFraction})(?![\p{L}\p{M}\p{N}_]))?`, 'u');
 const standaloneClock = new RegExp(String.raw`^(?:(الساع[ةه])\s*)?(\d{1,2}|${namedHour})(?:\s*(${clockFraction}))?(?:\s*(${periodWords}))?$`, 'u');
+const standaloneNumericClock = new RegExp(String.raw`^(?:الساع[ةه]\s*)?([01]?\d|2[0-3]):([0-5]\d)(?:\s*(${periodWords}))?$`, 'u');
 const clockPeriodBefore = new RegExp(String.raw`(?<![\p{L}\p{M}\p{N}_])(${periodWords})\s+(?:عند\s+)?$`, 'u');
 const clockPeriodAfter = new RegExp(String.raw`^\s*(${periodWords})(?![\p{L}\p{M}\p{N}_])`, 'u');
 const morningPhrase = dayPhrase(morningWords);
@@ -358,8 +359,19 @@ function enterDueTime(draft, text) {
   if (!draft?.day || draft.alternatives || typeof text !== 'string') return null;
   if (draft.hour !== null && !draft.nightBoundary) return null;
   const normalized = normalize(text.trim());
-  const clock = normalized.match(/^([01]?\d|2[0-3]):([0-5]\d)$/u);
-  if (clock) return finishExactClock(draft, clock[1], clock[2]);
+  const clock = normalized.match(standaloneNumericClock);
+  if (clock) {
+    const [, rawHour, rawMinute, qualifier] = clock;
+    if (!qualifier) return finishExactClock(draft, rawHour, rawMinute);
+    const hour = Number(rawHour), minute = Number(rawMinute), period = periodOf(qualifier);
+    if (incompatiblePeriod(hour, period)) return null;
+    if (isNightBoundary(qualifier, hour)) {
+      const { beforeHour, ...base } = draft;
+      return finish({ ...base, hour, minute, period: null, nightBoundary: true });
+    }
+    const wallHour = hour === 0 || hour > 12 ? hour : hour % 12 + (period === 'pm' ? 12 : 0);
+    return finishExactClock(draft, wallHour, minute);
+  }
   if (draft.nightBoundary) return null;
   // Accept only a standalone time in a reply; don't treat other messages as a deadline.
   const spoken = normalized.match(standaloneClock);

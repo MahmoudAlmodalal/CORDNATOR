@@ -1174,6 +1174,27 @@ test('a spoken third of an hour works in assignments and time replies, not in ta
   assert.equal(ambiguous.draft?.period, null);
 });
 
+test('numeric card replies accept a clock label and compatible Arabic period', () => {
+  const draft = parseDue('أرسل التقرير بكرا عالظهر', '2026-12-18T09:00:00Z').draft;
+  for (const [text, expected] of [
+    ['١٦:٣٠', '2026-12-19T14:30:00.000Z'],
+    ['الساعة ١٦:٣٠', '2026-12-19T14:30:00.000Z'],
+    ['الساعة ١٦ : ٣٠', '2026-12-19T14:30:00.000Z'],
+    ['الساعة ٤:٣٠ مساءً', '2026-12-19T14:30:00.000Z'],
+    ['٩:٣٠ صباحًا', '2026-12-19T07:30:00.000Z'],
+    ['الساعة ١٢:٣٠ صباحًا', '2026-12-18T22:30:00.000Z'],
+  ]) assert.equal(enterDueTime(draft, text)?.dueAt, expected, text);
+  for (const text of ['الساعة ٢٤:٠٠', 'الساعة ١٦:٦٠', 'الساعة ١٦:٣٠ صباحًا', 'الساعة ٠٠:٣٠ مساءً',
+    'الساعة ١٦:٣٠ بتوقيت القاهرة', 'اجتماع الساعة ١٦:٣٠', 'الساعة ١٦:٣٠ أو ١٧:٣٠']) {
+    assert.equal(enterDueTime(draft, text), null, text);
+  }
+  const night = enterDueTime(draft, 'الساعة ١٢:٣٠ ليلًا');
+  assert.equal(night?.dueAt, null);
+  assert.deepEqual(duePrompt(night.draft).options.map(({ label }) => label.match(/2026-12-\d{2} 00:30/u)?.[0]),
+    ['2026-12-19 00:30', '2026-12-20 00:30']);
+  assert.equal(enterDueTime(night.draft, 'الساعة ٠٠:٣٠').dueAt, '2026-12-18T22:30:00.000Z');
+});
+
 test('colloquial noon deadlines retain the day instead of assuming end of day', () => {
   const parse = text => parseDue(text, '2026-12-18T10:00:00Z');
   for (const [when, day] of [

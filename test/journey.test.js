@@ -2917,11 +2917,11 @@ test('a forwarded date without its year cannot schedule a reminder for the next 
   assert.equal(sent[0].replyTo, 1000);
 });
 
-for (const [label, text] of [
+for (const [label, text, selectedText = '١٦:٣٠'] of [
   ['work shift', 'أرسل التقرير بكرا بعد الدوام'],
   ['before-iftar', 'أرسل التقرير الخميس قبل الإفطار'],
   ['approximate morning', 'أرسل التقرير بكرا الصبح'],
-  ['colloquial noon', 'أرسل التقرير بكرا عالظهر'],
+  ['colloquial noon', 'أرسل التقرير بكرا عالظهر', 'الساعة ٤:٣٠ مساءً'],
   ['time range', 'أرسل التقرير الخميس بين ١٦:٠٠ و١٧:٠٠'],
   ['evening range', 'أرسل التقرير الخميس من الساعة ٤ مساءً إلى الساعة ٥ مساءً'],
   ['fractional time range', 'أرسل التقرير الخميس بين الساعة ١٧ إلا ثلث والساعة ١٨'],
@@ -2942,7 +2942,7 @@ for (const [label, text] of [
     assert.deepEqual(reminders, []);
 
     const choice = { message: { chat, from: { id: 11 }, message_id: 2, date: date + 60,
-      reply_to_message: { message_id: 1000 }, text: '١٦:٣٠' } };
+      reply_to_message: { message_id: 1000 }, text: selectedText } };
     const selected = '2026-12-17T14:30:00.000Z';
     await update(choice);
     await forward(1, text, 42, date);
