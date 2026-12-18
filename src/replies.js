@@ -291,24 +291,30 @@ const pageFollowupSeparator = /[،,؛;.!]+\s*(?=(?:و\s*)?(?:بعدين|بعده
 const firstPagedDocument = new RegExp(String.raw`^(?:كل\s+)?(${pagedDocument})${deliverableEnd}`, 'u');
 const completedSameDocument = /^(?:و\s*)?(?:بعدين|بعدها|ثم)\s+(?:رفعته|ارسلته|بعثته)\s+كامل(?:ا)?$/u;
 
-// Only an explicitly required signature on this delivery counts here.
-const requiredSignature = String.raw`(?:ال)?توقيع(?:\s+تبعه)?\s+(?:ال)?مطلوب`;
-const missingRequiredSignature = String.raw`${clauseConnector}?(?:(?:بدون|من\s+دون|الا|باستثناء)\s+${requiredSignature}|(?:ناقص|ينقصه)\s+${requiredSignature}|${requiredSignature}\s+(?:ناقص|مفقود|غير\s+موجود))`;
-const requiredSignatureTail = String.raw`${completenessPrefix}${missingRequiredSignature}${deliveryCourtesy}\s*[.،,؛;!]*$`;
-const documentMissingSignature = new RegExp(String.raw`^(${pagedDocument})${immediatePageClause}${requiredSignatureTail}`, 'u');
-const frontedMissingSignature = new RegExp(String.raw`^(?:[،,؛;]\s*)?${requiredSignatureTail}`, 'u');
-const signedDocument = new RegExp(String.raw`^(${pagedDocument})\s+(?:(?:ال)?موقع(?:ا)?|بالتوقيع\s+المطلوب)$`, 'u');
+// An explicitly required feature must be present in the same report's
+// replacement. A signed copy does not supply a missing seal, or vice versa.
+function requiredDocumentFeature(name, restored) {
+  const required = String.raw`(?:ال)?${name}(?:\s+تبعه)?\s+(?:ال)?مطلوب`;
+  const missing = String.raw`${clauseConnector}?(?:(?:بدون|من\s+دون|الا|باستثناء)\s+${required}|(?:ناقص|ينقصه)\s+${required}|${required}\s+(?:ناقص|مفقود|غير\s+موجود))`;
+  const tail = String.raw`${completenessPrefix}${missing}${deliveryCourtesy}\s*[.،,؛;!]*$`;
+  return {
+    document: new RegExp(String.raw`^(${pagedDocument})${immediatePageClause}${tail}`, 'u'),
+    fronted: new RegExp(String.raw`^(?:[،,؛;]\s*)?${tail}`, 'u'),
+    restored: new RegExp(String.raw`^(${pagedDocument})\s+(?:(?:ال)?${restored}(?:ا)?|بال${name}\s+المطلوب)$`, 'u'),
+  };
+}
+const requiredFeatures = [requiredDocumentFeature('توقيع', 'موقع'), requiredDocumentFeature('ختم', 'مختوم')];
 
-function reportsMissingRequiredSignature(delivery, leadingSubject) {
+function reportsMissingRequiredFeature(delivery, leadingSubject) {
   const separator = pageFollowupSeparator.exec(delivery);
   const first = separator ? delivery.slice(0, separator.index).trim() : delivery;
-  const subject = documentMissingSignature.exec(first)?.[1] ??
-    (leadingSubject && frontedDocument.test(leadingSubject) && frontedMissingSignature.test(first) ? leadingSubject : null);
-  if (!subject) return false;
-  if (!separator) return true;
-  const later = delivery.slice(separator.index + separator[0].length).replace(/[.!]+$/u, '').trim();
-  const resent = completedAttachmentResend.exec(later)?.[1];
-  return !resent || signedDocument.exec(resent)?.[1] !== subject;
+  const later = separator && delivery.slice(separator.index + separator[0].length).replace(/[.!]+$/u, '').trim();
+  const resent = later && completedAttachmentResend.exec(later)?.[1];
+  return requiredFeatures.some(({ document, fronted, restored }) => {
+    const subject = document.exec(first)?.[1] ??
+      (leadingSubject && frontedDocument.test(leadingSubject) && fronted.test(first) ? leadingSubject : null);
+    return subject != null && (!resent || restored.exec(resent)?.[1] !== subject);
+  });
 }
 
 function reportsMissingPages(delivery, leadingSubject) {
@@ -381,7 +387,7 @@ function replyOutcome(text) {
   const detail = delivery.split(/[.،,؛;!]/u, 1)[0].trim();
   if (withdrawnDelivery.test(delivery) || reportsFailedUpload(completion, delivery) || formalHalfDelivery.test(delivery) || reportsMissingPages(delivery, completion.groups?.leadingSubject)
       || reportsMissingAttachment(delivery, completion.groups?.leadingSubject)
-      || reportsMissingRequiredSignature(delivery, completion.groups?.leadingSubject)
+      || reportsMissingRequiredFeature(delivery, completion.groups?.leadingSubject)
       || /^(?:فقط\s+)?جزءا?\s+(?:من|منها?)(?:\s|$)/u.test(detail)
       || /(?:^|[^\p{L}])جزئيا(?=$|[^\p{L}])/u.test(detail)
       || /^(?:ال)?نسخ[ةه]\s+غير\s+(?:كامل|مكتمل)[ةه]?(?:\s|$)/u.test(detail)
