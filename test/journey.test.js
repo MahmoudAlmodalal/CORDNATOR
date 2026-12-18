@@ -3534,3 +3534,23 @@ test('a meeting on Friday does not move the clearly labeled Saturday delivery re
   await tick('2027-01-02T15:01:00Z');
   assert.deepEqual(sent.map(item => item.replyTo), [1000]);
 });
+
+test('a Cairo meeting does not suppress the independently labeled Jerusalem delivery reminder', async t => {
+  const now = new Date('2026-12-31T14:00:00Z');
+  const { db, cards, forward } = fixture(t, now);
+  await forward(1, 'أرسل الملخص: الاجتماع الجمعة الساعة ١٨:٠٠ بتوقيت القاهرة؛ موعد التسليم السبت الساعة ١٧:٠٠ بتوقيت القدس',
+    42, now.getTime() / 1000);
+  const task = db.prepare('SELECT due_at,due_draft FROM tasks WHERE id=1').get();
+  assert.equal(task.due_at, '2027-01-02T15:00:00.000Z');
+  assert.equal(task.due_draft, null);
+  assert.match(cards.get(1000).text, /^الموعد: 2027-01-02 17:00$/mu);
+  const sent = [];
+  const tick = iso => sendReminders(db, new Date(iso), async (text, replyTo) => sent.push({ text, replyTo }));
+  await tick('2027-01-01T17:00:00Z');
+  await tick('2027-01-02T14:59:59Z');
+  assert.deepEqual(sent, []);
+  await tick('2027-01-02T15:00:00Z');
+  await tick('2027-01-02T15:00:01Z');
+  assert.deepEqual(sent.map(item => item.replyTo), [1000]);
+  assert.match(sent[0].text, /17:00 بتوقيت القدس/u);
+});

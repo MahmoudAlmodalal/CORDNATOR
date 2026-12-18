@@ -705,9 +705,11 @@ function parseDue(text, anchorIso) {
   const dateDraft = { page, day, ...(alternatives.length > 1
     ? { calendarChoices: alternatives.slice(0, maxCalendarChoices) } : {}) };
   const clockMatch = findClock(deadlineText);
-  const otherZone = [...normalized.matchAll(statedZone)]
+  // A safely separated meeting can have its own clock and zone. When the
+  // clauses aren't independent, keep checking the entire original wording.
+  const otherZone = [...wording.matchAll(statedZone)]
     .some(([, name]) => !isJerusalemZone.test(name));
-  if (clockWithOffset.test(normalized) || clockWithZoneName.test(normalized) || (otherZone && (findClock(wording) || dates.length))) {
+  if (clockWithOffset.test(wording) || clockWithZoneName.test(wording) || (otherZone && (findClock(wording) || dates.length))) {
     // A non-local clock can cross midnight during conversion. Ask for both
     // fields instead of applying the configured zone to the written date.
     return finish({ page: anchor, day: null, hour: null, minute: 0, period: null, zoneReview: true });

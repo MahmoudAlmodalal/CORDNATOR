@@ -1989,3 +1989,30 @@ test('a separately labeled meeting without a clock does not set the delivery day
     'الاجتماع من الجمعة للسبت؛ موعد التسليم السبت الساعة ١٧:٠٠؛ أو الأحد',
   ]) assert.equal(parseDue(text, anchor).dueAt, null, text);
 });
+
+test('a different time zone on a separately labeled meeting does not change a Jerusalem deadline', () => {
+  const anchor = '2026-12-31T14:00:00Z';
+  for (const text of [
+    'الاجتماع الجمعة الساعة ١٨:٠٠ بتوقيت القاهرة؛ التسليم السبت الساعة ١٧:٠٠ بتوقيت القدس',
+    'الاجتماع الجمعة الساعة ١٨:٠٠ بتوقيت القاهرة؛ التسليم السبت الساعة ١٧:٠٠',
+    'الاجتماع الجمعة الساعة ١٨:٠٠+03:00؛ التسليم السبت الساعة ١٧:٠٠ بتوقيت القدس',
+    'الاجتماع الجمعة الساعة ١٨:٠٠ UTC؛ التسليم السبت الساعة ١٧:٠٠',
+    'التسليم السبت الساعة ١٧:٠٠ بتوقيت القدس؛ الاجتماع الجمعة بتوقيت القاهرة',
+    'بداية العمل الجمعة الساعة ١٨:٠٠ بتوقيت القاهرة؛ موعد التسليم السبت الساعة ١٧:٠٠',
+  ]) assert.equal(parseDue(text, anchor).dueAt, '2027-01-02T15:00:00.000Z', text);
+  const noClock = parseDue('الاجتماع الجمعة بتوقيت القاهرة؛ التسليم السبت', anchor);
+  assert.equal(noClock.dueAt, null);
+  assert.equal(noClock.draft?.day, '2027-01-02');
+  assert.equal(noClock.draft?.hour, null);
+  assert.equal(noClock.draft?.zoneReview, undefined);
+  for (const text of [
+    'الاجتماع الجمعة بتوقيت القدس؛ التسليم السبت الساعة ١٧:٠٠ بتوقيت القاهرة',
+    'الاجتماع الجمعة بتوقيت القدس؛ التسليم السبت الساعة ١٧:٠٠+02:00',
+    'الاجتماع الجمعة بتوقيت القاهرة؛ التسليم السبت الساعة ١٧:٠٠؛ بتوقيت الرياض',
+    'التسليم بعد الاجتماع الجمعة الساعة ١٨:٠٠ بتوقيت القاهرة',
+  ]) {
+    const result = parseDue(text, anchor);
+    assert.equal(result.dueAt, null, text);
+    assert.equal(result.draft?.zoneReview, true, text);
+  }
+});
