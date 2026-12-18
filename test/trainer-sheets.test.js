@@ -5761,9 +5761,25 @@ test('a private coordinator can preview, confirm and undo a hold for one invalid
   assert.deepEqual(archive(), original);
   assert.ok(messages.every(text => !/٨٠٪|٨٢٪|fixture-kpi-month|bad date/u.test(text)));
 
+  const detached = { ...trainer, google_sheets: {} };
+  const another = { id: 'b', name: 'مدرّب آخر', google_sheets: { '2026-12': 'fixture-other-month' } };
+  await command(54, hold, { trainers: [detached, another] });
+  const unavailable = messages.at(-1);
+  assert.match(unavailable, /لم يُحفظ التغيير؛ لا يوجد ملف مرتبط بهذا الشهر/u);
+  assert.match(unavailable, /بطاقة التقييم: \/kpicard 41$/u);
+  assert.doesNotMatch(unavailable, /٨٠٪|٨٢٪|fixture-|[a-f0-9]{16}|\/kpihold/u);
+  const toSync = unavailable.match(/حالة الشهر والمدرّب: (\/sync 2026-12 id a)$/mu)?.[1];
+  assert.ok(toSync);
+  await command(55, toSync, { trainers: [detached, another] });
+  assert.match(messages.at(-1), /لا توجد ملفات Google Sheets مرتبطة لشهر 2026-12 للمدرّب مدرب تجريبي/u);
+  assert.doesNotMatch(messages.at(-1), /مدرّب آخر|٨٠٪|٨٢٪|fixture-/u);
+  assert.equal(receipt(), undefined);
+  assert.deepEqual(archive(), original);
+  assert.deepEqual(events, []);
   const remapped = { ...trainer, google_sheets: { '2026-12': 'fixture-remap' } };
   await command(14, hold, { trainers: [remapped] });
-  assert.match(messages.at(-1), /لم يُحفظ التغيير/u);
+  assert.match(messages.at(-1), /لم يُحفظ التغيير[^]*بطاقة التقييم: \/kpicard 41$/u);
+  assert.doesNotMatch(messages.at(-1), /٨٠٪|٨٢٪|fixture-|[a-f0-9]{16}/u);
   assert.equal(receipt(), undefined);
   await command(15, hold);
   assert.match(messages.at(-1), /استُثني التقييم #41/u);
@@ -5795,14 +5811,13 @@ test('a private coordinator can preview, confirm and undo a hold for one invalid
   assert.doesNotMatch(messages.at(-1), /استثناءات تقييم فعّالة|\/kpicard 41|\/kpihold 41 clear/u);
 
   assert.match(card(41), heldCard);
-  const detached = { ...trainer, google_sheets: {} };
   await command(29, '/sync 2026-12 id a', { trainers: [detached] });
   assert.match(messages.at(-1), /2026-12: 1(?:\n|$)/u);
   assert.match(messages.at(-1), /استثناءات تقييم فعّالة: 1[^]*الملف غير مرتبط/u);
   assert.doesNotMatch(messages.at(-1), /تواريخ محفوظة تحتاج مراجعة|٨٠٪|٨٢٪/u);
   assert.equal(receipt(), saved);
   await command(26, '/kpihold 41 hold', { trainers: [detached] });
-  assert.match(messages.at(-1), /لا يوجد ملف مرتبط/u);
+  assert.match(messages.at(-1), /لا يوجد ملف مرتبط[^]*\/sync 2026-12 id a[^]*\/kpicard 41/u);
   assert.equal(receipt(), saved);
   await command(16, '/kpihold 41 clear', { trainers: [detached] });
   assert.match(messages.at(-1), /لا يوجد ملف مرتبط حاليًا/u);

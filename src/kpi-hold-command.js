@@ -23,7 +23,9 @@ function resolveKpiHold(db, trainers, { noteId, action, token }) {
   const saved = parseKpiHold(existing);
   const held = Boolean(saved?.held && saved.binding === context.binding);
   const desired = action === 'hold';
-  if (desired && mappedFile === null) return 'لا يوجد ملف مرتبط بهذا الشهر؛ لا يمكن إنشاء استثناء جديد.';
+  if (desired && mappedFile === null) {
+    return `لم يُحفظ التغيير؛ لا يوجد ملف مرتبط بهذا الشهر.\nحالة الشهر والمدرّب: /sync ${context.month} id ${trainer.id}\nبطاقة التقييم: /kpicard ${noteId}`;
+  }
   if (desired === held) return held ? 'هذه الرسالة مستثناة بالفعل من مزامنة التقييم.' : 'لا يوجد استثناء فعّال لإلغائه لهذه الرسالة.';
 
   const code = createHash('sha256').update(JSON.stringify([
@@ -36,7 +38,9 @@ function resolveKpiHold(db, trainers, { noteId, action, token }) {
         : 'إلغاء الاستثناء؛ قد يتوقّف تحديث الملف بسبب التاريخ القديم';
     return `راجع: ${effect} · التقييم #${noteId} · ${name} · ${context.month}.\nللتأكيد أرسل: /kpihold ${noteId} ${action} ${code}\nتبقى الرسالة الأصلية في الأرشيف.`;
   }
-  if (token !== code) return 'لم يُحفظ التغيير؛ تغيّر السجل أو الربط أو تأكيد سابق. أرسل الأمر من جديد للمراجعة.';
+  if (token !== code) {
+    return `لم يُحفظ التغيير؛ تغيّر السجل أو الربط أو تأكيد سابق. راجع البطاقة ثم أرسل أمر المعاينة من جديد.\nبطاقة التقييم: /kpicard ${noteId}`;
+  }
   db.prepare(`INSERT INTO settings(key,value) VALUES(?,?)
     ON CONFLICT(key) DO UPDATE SET value=excluded.value`).run(key, JSON.stringify({
     binding: context.binding, held: desired, version: randomBytes(8).toString('hex'),
