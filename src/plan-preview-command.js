@@ -50,6 +50,8 @@ function buildPreview(db, trainers, taskId) {
     const next = otherMonthMapped
       ? ` لعرض التكليفات التي تنتظر ربط هذا الشهر: ${planMissingCommand(info.month, info.trainerId)}` : '';
     lines.push('لا يوجد ملف خطة مرتبط لهذا المدرّب والشهر.' + next);
+  } else {
+    lines.push(`ملف الخطة مرتبط في الإعدادات. لمعرفة نتيجة آخر مزامنة لهذا المدرّب والشهر: /sync ${info.month} id ${info.trainerId}.`);
   }
   lines.push('هذه معاينة من السجل المحلي، وليست تأكيدًا للكتابة في Google Sheets.');
   return lines.join('\n');

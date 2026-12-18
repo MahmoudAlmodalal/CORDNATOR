@@ -4362,7 +4362,8 @@ test('moving a deadline to an unlinked month reports the missing plan until the 
   assert.deepEqual({ ...db.prepare('SELECT id,due_at FROM tasks').get() }, { id: 1, due_at: '2025-12-31T22:15:00.000Z' });
   const savedPreview = await report(88, '/planpreview ١');
   assert.match(savedPreview, /معاينة خطة التكليف #1 · 2026-01 · الأسبوع 1/u);
-  assert.doesNotMatch(savedPreview, /تعديل الموعد لم يُحفظ بعد/u);
+  assert.doesNotMatch(savedPreview, /تعديل الموعد لم يُحفظ بعد|مرتبط في الإعدادات/u);
+  assert.match(savedPreview, /لا يوجد ملف خطة مرتبط لهذا المدرّب والشهر/u);
   const readCount = reads.length;
   const waiting = await report(90, '/sync ٢٠٢٦-٠١ id trainer');
   assert.match(waiting, /تكليفات محفوظة بلا ملف خطة للشهر[\s\S]+مدرب تجريبي · 2026-01: 1/u);
@@ -4393,6 +4394,12 @@ test('moving a deadline to an unlinked month reports the missing plan until the 
   assert.deepEqual(batches, ['fake-december', 'fake-december']);
 
   trainer.google_sheets['2026-01'] = 'fake-january';
+  const linkedPreview = await report(95, '/planpreview ١');
+  assert.match(linkedPreview, /ملف الخطة مرتبط في الإعدادات[^\n]+\/sync 2026-01 id trainer/u);
+  assert.match(linkedPreview, /ليست تأكيدًا للكتابة/u);
+  assert.doesNotMatch(linkedPreview, /لا يوجد ملف خطة|fake-|تقرير الحضور/u);
+  assert.equal(reads.length, readCount, 'preview does not verify or sync a newly configured workbook');
+  assert.equal(batches.length, 2);
   await sync();
   await sync();
   assert.deepEqual(batches, ['fake-december', 'fake-december', 'fake-january']);
