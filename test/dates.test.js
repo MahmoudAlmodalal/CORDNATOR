@@ -1809,3 +1809,29 @@ test('fully written calendar ranges never present endpoints as alternative deadl
   const choice = parseDue('أرسل التقرير ٢ يناير ٢٠٢٧ أو ٣ فبراير ٢٠٢٧ الساعة ١٨:٣٠', anchor);
   assert.deepEqual(choice.draft?.calendarChoices, ['2027-01-02', '2027-02-03']);
 });
+
+test('relative and weekday delivery windows do not save an endpoint', () => {
+  const anchor = '2026-12-31T14:00:00Z';
+  for (const range of [
+    'من اليوم إلى بكرا', 'من بكرا إلى بعد بكرا', 'بين الجمعة والسبت',
+    'من الجمعة للسبت', 'من يوم الجمعة إلى الاثنين',
+    'من الجمعة إلى ٣ يناير ٢٠٢٧', 'من ٢ يناير ٢٠٢٧ إلى الاثنين',
+    'من بكرا الساعة ١٧:٠٠ إلى بعد بكرا', 'من اليوم لبكرا',
+    'من اليوم للجمعة الجاية', 'من الجمعة الجاي لغايه يوم الاثنين',
+  ]) {
+    const text = `أرسل التقرير ${range} الساعة ١٨:٣٠`;
+    assert.deepEqual(parseDue(text, anchor), startDue(anchor), text);
+  }
+  assert.deepEqual(parseDue('أرسل التقرير من اليوم لبكرا', anchor), startDue(anchor));
+  assert.deepEqual(parseDue('أرسل التقرير من اليوم لبكرا الساعة ١٨:٣٠ بتوقيت القاهرة', anchor).draft,
+    { ...startDue(anchor).draft, zoneReview: true });
+  for (const [text, dueAt] of [
+    ['أرسل ٢ إلى ٣ صفحات اليوم الساعة ١٨:٣٠', '2026-12-31T16:30:00.000Z'],
+    ['أرسل من صفحتين إلى ثلاث صفحات يوم الجمعة الساعة ١٨:٣٠', '2027-01-01T16:30:00.000Z'],
+    ['أرسل التقرير يوم الجمعة الساعة ١٨:٣٠', '2027-01-01T16:30:00.000Z'],
+    ['أرسل التقرير بعد بكرا الساعة ١٨:٣٠', '2027-01-02T16:30:00.000Z'],
+    ['الاجتماع من اليوم لبكرا الساعة ١٨:٣٠؛ موعد التسليم يوم الجمعة الساعة ١٧:٠٠', '2027-01-01T15:00:00.000Z'],
+  ]) assert.equal(parseDue(text, anchor).dueAt, dueAt, text);
+  assert.deepEqual(parseDue('أرسل التقرير اليوم أو بكرا الساعة ١٨:٣٠', anchor).draft?.calendarChoices,
+    ['2026-12-31', '2027-01-01']);
+});

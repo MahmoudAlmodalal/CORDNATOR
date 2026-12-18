@@ -521,6 +521,15 @@ const fullDateEndpoint = String.raw`(?:يوم${inlineSpace})?${standaloneDate}`;
 // "And" needs an explicit range opener; it can otherwise join separate clauses.
 const fullCalendarDaySpan = dayPhrase(
   String.raw`(?:(?:من|بين)${inlineSpace}${fullDateEndpoint}${dayEndpointClock}${numberedDaySpanSeparator}|${fullDateEndpoint}${dayEndpointClock}${dateRangeConnector})${fullDateEndpoint}`);
+const weekdayEndpointSuffix = String.raw`(?:${inlineSpace}(?:${nextWeekdayWords})[ةه]?)?`;
+const relativeDayEndpoint = String.raw`(?:اليوم|(?:بعد${inlineSpace})?(?:${tomorrowWords})|(?:يوم${inlineSpace})?(?:${weekdayAlternation})${weekdayEndpointSuffix})`;
+const mixedDateEndpoint = String.raw`(?:${fullDateEndpoint}|${relativeDayEndpoint})`;
+const weekdayStems = weekdayNames.map(name => name.slice(2)).join('|');
+const colloquialDaySpanEnd = String.raw`ل(?:[^\S\r\n\u2028\u2029]*${mixedDateEndpoint}|ل(?:${weekdayStems})${weekdayEndpointSuffix})`;
+// With relative days, require "from/between" before the first endpoint.
+// An attached colloquial "لـ" is a separator only before a known day or date.
+const relativeCalendarDaySpan = dayPhrase(
+  String.raw`(?:من|بين)${inlineSpace}${mixedDateEndpoint}${dayEndpointClock}(?:${numberedDaySpanSeparator}${mixedDateEndpoint}|${inlineSpace}${colloquialDaySpanEnd})`);
 const bareRangeHour = String.raw`(?:[01]?\d|2[0-3])${clockPeriodSuffix}`;
 const colloquialTill = String.raw`\s+(?:لحد|لغاي[ةه]|حتى)\s+`;
 const markedTillClock = String.raw`(?:${colloquialTill}${markedRangeClock}|\s+للساع[ةه]\s*${markedHourValue})`;
@@ -679,7 +688,8 @@ function parseDue(text, anchorIso) {
     return finish({ page: anchor, day: null, hour: null, minute: 0, period: null, zoneReview: true });
   }
   // Neither endpoint nor a clock that may belong to one is a single deadline.
-  if (numberedCalendarDaySpan.test(deadlineText) || fullCalendarDaySpan.test(deadlineText)) return startDue(anchorIso);
+  if (numberedCalendarDaySpan.test(deadlineText) || fullCalendarDaySpan.test(deadlineText)
+      || relativeCalendarDaySpan.test(deadlineText)) return startDue(anchorIso);
   if (hasWeekdayDateConflict(deadlineText, anchor)) {
     return finish({ page: anchor, day: null, hour: null, minute: 0, period: null, weekdayReview: true });
   }
