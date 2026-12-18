@@ -295,6 +295,72 @@ test('a repaired task reference refreshes the confirmed archive before retrying 
   assert.equal(exportStatus(db, now).pending, false);
 });
 
+test('a corrected unrecorded request refreshes the archive during a tracking retry after restart', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'trainer-archive-request-retry-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const filename = join(dir, 'tracker.sqlite');
+  const now = Date.parse('2027-01-02T10:00:00Z');
+  const withDb = async action => {
+    const db = openDb(filename);
+    try { return await action(db); } finally { db.close(); }
+  };
+  const taskRows = db => db.prepare('SELECT * FROM tasks ORDER BY id').all();
+  const generation = db => db.prepare("SELECT value FROM settings WHERE key='export_pending'").get()?.value;
+  const attempts = [];
+  const published = new Map();
+  let rejectTracking = true;
+  const upload = async (name, data) => {
+    attempts.push(name);
+    if (name === tracking && rejectTracking) throw Error('synthetic tracking rejection');
+    published.set(name, data);
+  };
+  let originalTasks, pendingGeneration;
+  await withDb(async db => {
+    loadTrainers(db, [{ id: 'a', name: 'مدرب تجريبي' }]);
+    db.exec(`INSERT INTO tasks(id,trainer_id,title,due_at,last_reminder_for) VALUES
+      (42,'a','تقرير تجريبي','2027-01-01T15:00:00Z','2027-01-01T15:00:00Z');
+      INSERT INTO messages(id,message_key,trainer_id,original_text,type,review,task_id,received_at) VALUES
+      (42,'synthetic:42','a','أرسل التقرير','request','pending',NULL,'2027-01-01T09:00:00Z'),
+      (43,'synthetic:43','a','طلب جديد','request','pending',NULL,'2027-01-01T10:00:00Z');`);
+    originalTasks = taskRows(db);
+    markDirty(db);
+    pendingGeneration = generation(db);
+    assert.ok(pendingGeneration);
+    await assert.rejects(exportPending(db, upload, () => now), /synthetic tracking rejection/u);
+    assert.equal(exportStatus(db, now).archiveUploaded, true);
+  });
+  assert.deepEqual(attempts, [archive, tracking]);
+  const before = await rows(published.get(archive));
+  assert.deepEqual([...before[1].slice(6)], ['رابط التكليف يحتاج مراجعة', undefined, 42]);
+  assert.deepEqual([...before[2].slice(6)], ['بانتظار المراجعة', undefined, 43]);
+
+  await withDb(db => {
+    assert.equal(exportStatus(db, now).archiveUploaded, true);
+    // Only the synthetic source row is corrected, with no new export generation.
+    db.exec("UPDATE messages SET review='recorded',task_id=id WHERE id=42");
+    assert.equal(generation(db), pendingGeneration);
+    assert.equal(exportStatus(db, now).archiveNeedsRefresh, true);
+    assert.deepEqual(attempts, [archive, tracking]);
+  });
+
+  rejectTracking = false;
+  await withDb(async db => {
+    assert.equal(exportStatus(db, now).archiveNeedsRefresh, true);
+    await exportPending(db, upload, () => now);
+    assert.equal(exportStatus(db, now).pending, false);
+    assert.deepEqual(taskRows(db), originalTasks);
+  });
+  await withDb(db => exportPending(db, upload, () => now));
+  assert.deepEqual(attempts, [archive, tracking, archive, tracking]);
+  const after = await rows(published.get(archive));
+  assert.deepEqual([after[0], after[2]], [before[0], before[2]]);
+  assert.deepEqual(after[1].slice(0, 6), before[1].slice(0, 6));
+  assert.deepEqual(after[1].slice(6), ['مسجّل', 42, 42]);
+  const tracked = await rows(published.get(tracking));
+  assert.equal(tracked.length, 2);
+  assert.ok(tracked[1].includes('2027-01-01 17:00:00'));
+});
+
 test('the same export resumes after restart without uploading the successful archive again', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'trainer-export-retry-'));
   const filename = join(dir, 'tracker.sqlite');
