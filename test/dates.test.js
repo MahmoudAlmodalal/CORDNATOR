@@ -1424,3 +1424,27 @@ test('a colloquial delivery window can mark just one endpoint as a clock', () =>
     'راجع من ١٤ لحد ١٦ في الدليل وأرسل بكرا الساعة ١٤',
   ]) assert.equal(parseDue(text, anchor).dueAt, '2027-01-01T12:00:00.000Z', text);
 });
+
+test('written-out hours form delivery windows only when they are marked as clocks', () => {
+  const anchor = '2026-12-31T21:50:00Z';
+  for (const range of [
+    'من الساعة الرابعة مساءً إلى الساعة الخامسة مساءً',
+    'من الساعة الرابعة مساءً للساعة الخامسة مساءً',
+    'من الساعة الرابعة لحد الساعة الخامسة',
+    'من الساعة الرابعة لحد ٥',
+    'من ١٦:٠٠ لغاية الساعة الخامسة مساءً',
+    'بين الساعة الرابعة والساعة الخامسة مساءً',
+    'من الساعة الرابعة إلا تلت إلى الساعة الخامسة مساءً',
+  ]) {
+    const parsed = parseDue('أرسل التقرير بكرا ' + range, anchor);
+    assert.equal(parsed.dueAt, null, range);
+    assert.equal(parsed.draft?.day, '2027-01-01', range);
+    assert.equal(parsed.draft?.hour, null, range);
+    assert.equal(enterDueTime(parsed.draft, '١٦:٣٠')?.dueAt, '2027-01-01T14:30:00.000Z', range);
+  }
+  for (const text of [
+    'أرسل التقرير بكرا الساعة الخامسة مساءً',
+    'راجع من الصفحة الرابعة لحد الخامسة، وأرسل التقرير بكرا الساعة الخامسة مساءً',
+    'الاجتماع بكرا من الساعة الثالثة إلى الساعة الرابعة، موعد التسليم بكرا الساعة الخامسة مساءً',
+  ]) assert.equal(parseDue(text, anchor).dueAt, '2027-01-01T15:00:00.000Z', text);
+});

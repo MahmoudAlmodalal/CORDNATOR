@@ -449,19 +449,22 @@ const clockPeriodSuffix = String.raw`(?:\s+(?:${periodWords})(?![\p{L}\p{M}\p{N}
 const rangeHour = String.raw`(?:${exactClock}|[01]?\d|2[0-3])${clockPeriodSuffix}`;
 const rangeExactClock = String.raw`${exactClock}${clockPeriodSuffix}`;
 const clockLabel = String.raw`الساع[ةه]\s*`;
-const clockRange = separator => String.raw`(?:(?:${clockLabel})?${rangeExactClock}${separator}(?:${clockLabel})?${rangeExactClock}|${clockLabel}${rangeHour}${separator}(?:${clockLabel})?${rangeHour}|${rangeExactClock}${separator}${clockLabel}${rangeHour})`;
+// Accept a written-out hour only after a label, not a standalone ordinal.
+const markedHourValue = String.raw`(?:${exactClock}|[01]?\d|2[0-3]|${namedHour})${clockPeriodSuffix}`;
+const labeledRangeClock = String.raw`${clockLabel}${markedHourValue}`;
+const clockRange = separator => String.raw`(?:(?:${clockLabel})?${rangeExactClock}${separator}(?:${clockLabel})?${rangeExactClock}|${labeledRangeClock}${separator}(?:${labeledRangeClock}|${rangeHour})|${rangeExactClock}${separator}${labeledRangeClock})`;
 // The range separator itself can end a fraction. Require a marked clock
 // at the other endpoint, so fractions of a report don't become time ranges.
 const rangeSpokenClock = String.raw`(?:[01]?\d|2[0-3]|${namedHour})\s*(?:${otherClockFractions}|${thirdHourWords})(?![\p{L}\p{M}\p{N}_])${clockPeriodSuffix}`;
-const fractionalClockRange = separator => String.raw`(?:(?:${clockLabel})?${rangeSpokenClock}${separator}(?:${clockLabel}${rangeHour}|${rangeExactClock}|(?:ال)?(?:[01]?\d|2[0-3])${clockPeriodSuffix}${clockPhraseEnd})|(?:${clockLabel}${rangeHour}|${rangeExactClock})${separator}(?:${clockLabel})?${rangeSpokenClock}${clockPhraseEnd})`;
+const fractionalClockRange = separator => String.raw`(?:(?:${clockLabel})?${rangeSpokenClock}${separator}(?:${labeledRangeClock}|${rangeExactClock}|(?:ال)?(?:[01]?\d|2[0-3])${clockPeriodSuffix}${clockPhraseEnd})|(?:${labeledRangeClock}|${rangeExactClock})${separator}(?:${clockLabel})?${rangeSpokenClock}${clockPhraseEnd})`;
 const betweenClockSeparator = String.raw`\s*و\s*`;
 const fromClockSeparator = String.raw`\s+الى\s+`;
 // Trust one unmarked endpoint only next to a written clock and an
 // explicit range connector. A unit or decimal is not a closing hour.
-const markedRangeClock = String.raw`(?:${clockLabel}${rangeHour}|${rangeExactClock})`;
+const markedRangeClock = String.raw`(?:${labeledRangeClock}|${rangeExactClock})`;
 const bareRangeHour = String.raw`(?:[01]?\d|2[0-3])${clockPeriodSuffix}`;
 const colloquialTill = String.raw`\s+(?:لحد|لغاي[ةه]|حتى)\s+`;
-const markedTillClock = String.raw`(?:${colloquialTill}${markedRangeClock}|\s+للساع[ةه]\s*${rangeHour})`;
+const markedTillClock = String.raw`(?:${colloquialTill}${markedRangeClock}|\s+للساع[ةه]\s*${markedHourValue})`;
 const compactRangeEnd = String.raw`(?=\s*(?:\.(?!\d)|[،,؛;!?؟)]|$))`;
 const colloquialFromClockRange = String.raw`(?:${markedRangeClock}${markedTillClock}${clockPhraseEnd}|${bareRangeHour}${markedTillClock}${compactRangeEnd}|${markedRangeClock}${colloquialTill}${bareRangeHour}${compactRangeEnd})`;
 // Two fully written clocks can use a dash without marking dates or page ranges.
