@@ -2904,6 +2904,7 @@ test('choosing one of two numbered dates keeps their explicitly shared hour and 
   const task = () => db.prepare('SELECT due_at,due_draft FROM tasks WHERE id=1').get();
   assert.equal(task().due_at, null);
   assert.deepEqual(JSON.parse(task().due_draft).calendarChoices, ['2027-01-02', '2027-01-03']);
+  assert.match(cards.get(1000).text, /الوقت المكتوب: 18:30 بتوقيت القدس/u);
   const sent = [];
   const tick = iso => sendReminders(db, new Date(iso), async (text, replyTo) => sent.push({ text, replyTo }));
   await tick('2027-01-02T16:30:00Z');

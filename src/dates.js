@@ -724,7 +724,11 @@ function duePrompt(draft) {
     if (draft.calendarChoices) {
       const options = draft.calendarChoices.map(day => ({ label: day, value: day }));
       options.push({ label: 'اختيار تاريخ آخر من التقويم', value: 'calendar' });
-      return { text: `وجدت أكثر من تاريخ. اختر الموعد المقصود أو افتح التقويم، ${typedDate}`, options };
+      const { hour, minute, period, beforeHour, nightBoundary } = draft;
+      const exact = period === '24h' && !beforeHour && !nightBoundary &&
+        Number.isInteger(hour) && hour >= 0 && hour <= 23 && Number.isInteger(minute) && minute >= 0 && minute <= 59;
+      const clock = exact ? `\nالوقت المكتوب: ${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')} بتوقيت القدس.` : '';
+      return { text: `وجدت أكثر من تاريخ. اختر الموعد المقصود أو افتح التقويم، ${typedDate}${clock}`, options };
     }
     const options = Array.from({ length: 7 }, (_, i) => {
       const day = shiftDay(draft.page, i);

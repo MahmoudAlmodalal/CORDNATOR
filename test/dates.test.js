@@ -1068,7 +1068,12 @@ test('one clock written after a clean compact date choice is kept until the date
   const result = parseDue('أرسل التقرير اليوم ٢ أو ٣ من الشهر القادم الساعة ١٨:٣٠.', anchor);
   assert.equal(result.dueAt, null);
   assert.deepEqual(result.draft?.calendarChoices, ['2027-01-02', '2027-01-03']);
+  assert.match(duePrompt(result.draft).text, /الوقت المكتوب: 18:30 بتوقيت القدس/u);
   assert.equal(clarifyDue(result.draft, '2027-01-03').dueAt, '2027-01-03T16:30:00.000Z');
+  for (const draft of [
+    { ...result.draft, beforeHour: true }, { ...result.draft, nightBoundary: true },
+    { ...result.draft, period: null }, { ...result.draft, hour: 25 },
+  ]) assert.doesNotMatch(duePrompt(draft).text, /الوقت المكتوب:/u);
   for (const text of [
     'أرسل التقرير اليوم ٢ أو ٣ من الشهر القادم',
     'أرسل التقرير اليوم ٢ أو ٣ من الشهر القادم الساعة ١٨:٣٠ أو الساعة ١٩:٠٠',
@@ -1079,6 +1084,7 @@ test('one clock written after a clean compact date choice is kept until the date
     const ambiguous = parseDue(text, anchor);
     assert.equal(ambiguous.dueAt, null, text);
     assert.equal(ambiguous.draft?.hour, null, text);
+    assert.doesNotMatch(duePrompt(ambiguous.draft).text, /الوقت المكتوب:/u);
   }
 });
 
