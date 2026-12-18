@@ -11,7 +11,7 @@ const { handleUpdate } = require('../src/bot');
 const { classify } = require('../src/assignments');
 const { prepareReply, confirmReply } = require('../src/replies');
 const { run } = require('../src/runtime');
-const { dueReminderCount } = require('../src/reminders');
+const { dueReminderCount, sendReminders } = require('../src/reminders');
 const { ProviderRequestError } = require('../src/provider-errors');
 const { sheetTargets, syncTrainerSheets, sheetSyncStatus } = require('../src/trainer-sheets');
 const { explicitKpiMonth, kpiEntry, hasMultipleKpiScores, sheetRecordsByMonth, unlinkedPlanMonths, kpiHoldContext } = require('../src/trainer-sheet-data');
@@ -4377,6 +4377,21 @@ test('moving a deadline to an unlinked month reports the missing plan until the 
   assert.deepEqual(old.slice(5), decemberManual);
   assert.deepEqual(januaryPlan[5], januaryManual);
 
+  // The missing plan file affects export only, not the saved local reminder.
+  const reminders = [];
+  const nextDue = '2025-12-31T22:15:00.000Z';
+  const tick = instant => sendReminders(db, new Date(instant), async (text, replyTo) => reminders.push({ text, replyTo }));
+  await tick('2025-12-30T15:00:00.000Z');
+  await tick('2025-12-31T22:14:59.999Z');
+  assert.deepEqual(reminders, [], 'the original time no longer applies');
+  await tick(nextDue);
+  await tick(nextDue);
+  assert.deepEqual(reminders.map(reminder => reminder.replyTo), [300]);
+  assert.match(reminders[0].text, /الموعد: 2026-01-01 00:15 بتوقيت القدس/u);
+  assert.equal(provisional().last_reminder_for, nextDue);
+  assert.equal(reads.length, readCount);
+  assert.deepEqual(batches, ['fake-december', 'fake-december']);
+
   trainer.google_sheets['2026-01'] = 'fake-january';
   await sync();
   await sync();
@@ -4385,6 +4400,9 @@ test('moving a deadline to an unlinked month reports the missing plan until the 
   assert.deepEqual(old[2], {});
   assert.deepEqual(old.slice(5), decemberManual);
   assert.deepEqual(januaryPlan[5], januaryManual);
+  await tick(nextDue);
+  assert.equal(reminders.length, 1, 'linking the workbook does not repeat the local reminder');
+  assert.equal(provisional().last_reminder_for, nextDue);
   const moved = januaryPlan[6].values;
   assert.equal(moved[1].userEnteredValue.stringValue, originalTitle);
   assert.equal(moved[2].userEnteredValue.stringValue, '2026-01-01 00:15');
