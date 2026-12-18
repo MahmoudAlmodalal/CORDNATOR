@@ -1469,6 +1469,8 @@ async function check(bundle, tooling) {
       { name: 'morning-across-new-year', anchor: '2020-12-29T22:30:00Z', when: 'بعد يومين الصبح', day: '2021-01-01', forwardDelay: 172800 },
       { name: 'spoken-third-hour', anchor: '2020-01-14T09:00:00Z', when: 'بكرا المسا', day: '2020-01-15',
         forwardDelay: 0, chosen: 'الساعة ٥ إلا تلت مساءً', localTime: '16:40', utcTime: '14:40' },
+      { name: 'fractional-delivery-range', anchor: '2020-01-14T09:00:00Z', when: 'بكرا بين ٥ إلا تلت والـ٦ مساءً',
+        day: '2020-01-15', forwardDelay: 0, chosen: '١٧:٣٠', localTime: '17:30', utcTime: '15:30' },
     ]) {
       stateDir = mkdtempSync(join(dataDir, `approximate-hour-${fixture.name}-probe-`));
       runtime = boot();
@@ -1495,7 +1497,9 @@ async function check(bundle, tooling) {
       };
       const beforeMorning = readMorning();
       assert.equal(beforeMorning.due_at, null);
-      assert.equal(JSON.parse(beforeMorning.due_draft).day, fixture.day);
+      const savedHourDraft = JSON.parse(beforeMorning.due_draft);
+      assert.equal(savedHourDraft.day, fixture.day);
+      assert.equal(savedHourDraft.hour, null);
       assert.equal(beforeMorning.last_reminder_for, null);
 
       runtime = boot();
