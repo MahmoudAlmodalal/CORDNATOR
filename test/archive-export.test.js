@@ -234,3 +234,51 @@ test('captionless forwarded photos and videos are kept in intake without media d
   assert.doesNotMatch(JSON.stringify(sheet.getSheetValues()), /synthetic-|تم التسليم\.mp4/u);
   assert.equal(db.prepare('SELECT count(*) AS total FROM tasks').get().total, 0);
 });
+
+test('a mixed forwarded album keeps separate cards and never borrows a sibling caption', async t => {
+  const db = openDb();
+  t.after(() => db.close());
+  loadTrainers(db, [{ id: 'a', name: 'مدرّب تجريبي', telegram_id: 42 }]);
+  const chat = { id: 7, type: 'private' };
+  const date = Date.UTC(2026, 11, 18, 8) / 1000;
+  const base = { chat, from: { id: 7 }, date, media_group_id: 'synthetic-album',
+    forward_origin: { type: 'user', sender_user: { id: 42 }, date } };
+  const sent = new Map();
+  let created = 0;
+  const api = {
+    async card(id, card) { const key = id ?? 800 + ++created; sent.set(key, card); return key; },
+    async answer() {},
+  };
+  const visit = update => handleUpdate(db, update, { chatId: 7, coordinatorId: 7 }, api, new Date(date * 1000));
+  await visit({ message: { ...base, media_group_id: undefined, message_id: 1,
+    text: 'أرسل تقرير الحضور بتاريخ 2026-12-19 الساعة ١٦:٠٠' } });
+  const caption = 'تم إرسال التقرير';
+  const withCaption = { ...base, message_id: 41, caption, photo: [{ file_id: 'synthetic-photo' }] };
+  const blank = { ...base, message_id: 42, video: { file_id: 'synthetic-video' } };
+  await visit({ message: blank });
+  await visit({ message: withCaption });
+  await visit({ message: withCaption });
+  await visit({ message: blank });
+  assert.equal(created, 3);
+  const status = () => db.prepare('SELECT status FROM tasks WHERE id=1').get().status;
+  assert.equal(status(), 'waiting');
+  assert.match(sent.get(802).text, /لا يوجد نصّ أو تعليق محفوظ/u);
+  assert.doesNotMatch(sent.get(802).text, /تم إرسال التقرير|تأكيد الربط/u);
+  const captionedCard = sent.get(803);
+  assert.match(captionedCard.text, /بانتظار التأكيد/u);
+
+  const book = new ExcelJS.Workbook();
+  await book.xlsx.load(await archiveWorkbook(db));
+  const sheet = book.getWorksheet('أرشيف الرسائل');
+  assert.deepEqual([2, 3, 4].map(row => sheet.getCell(row, 9).value), [1, 41, 42]);
+  assert.equal(sheet.getCell('B3').value, caption);
+  assert.equal(sheet.getCell('B4').value ?? '', '');
+  assert.doesNotMatch(JSON.stringify(sheet.getSheetValues()), /synthetic-/u);
+  const button = captionedCard.reply_markup.inline_keyboard.flat().find(option => option.text.includes('تأكيد الربط'));
+  assert.ok(button);
+  await visit({ callback_query: { id: 'synthetic-confirmation', from: { id: 7 },
+    data: button.callback_data, message: { chat, message_id: 803 } } });
+  assert.equal(status(), 'done');
+  assert.deepEqual({ ...db.prepare('SELECT type,review,task_id FROM messages WHERE id=42').get() },
+    { type: 'unknown', review: 'pending', task_id: null });
+});
