@@ -1740,3 +1740,30 @@ test('written-out compact clock alternatives wait for a time, not merely an AM o
     'الاجتماع بكرا الساعة الخامسة أو السادسة، موعد التسليم بكرا الساعة ١٧',
   ]) assert.equal(parseDue(text, anchor).dueAt, '2027-01-01T15:00:00.000Z', text);
 });
+
+test('shared-month day ranges and conjunctions require one exact deadline', () => {
+  const anchor = '2026-12-31T14:00:00Z';
+  for (const wording of [
+    'اليوم ٢ إلى ٣ من الشهر القادم',
+    'من اليوم ٢ إلى اليوم ٣ من الشهر القادم',
+    'بين اليوم ٢ واليوم ٣ من الشهر القادم',
+    'اليوم ٢ و٣ من الشهر القادم',
+    'اليوم ٢ و اليوم ٣ من الشهر القادم',
+    'اليوم ٢–٣ من الشهر القادم',
+    'من ٢ حتى ٣ من الشهر القادم',
+    'اليوم ٢ و٣ من هذا الشهر',
+    'اليوم ٢ و٣ من الشهر القادم الهجري',
+    'اليوم ٢ إلى ٣ من الشهر القادم أو بكرا',
+  ]) {
+    const text = `أرسل التقرير ${wording} الساعة ١٨:٣٠`;
+    assert.deepEqual(parseDue(text, anchor), startDue(anchor), text);
+  }
+  assert.deepEqual(parseDue('أرسل التقرير من اليوم ٢ إلى ٣ من الشهر القادم', anchor), startDue(anchor));
+  assert.equal(parseDue('أرسل التقرير اليوم ٢ و٣ صفحات الساعة ١٨:٣٠', anchor).dueAt,
+    '2026-12-31T16:30:00.000Z');
+  assert.equal(parseDue('الاجتماع من اليوم ٢ إلى ٣ من الشهر القادم الساعة ١٨:٣٠؛ موعد التسليم بكرا الساعة ١٧:٠٠', anchor).dueAt,
+    '2027-01-01T15:00:00.000Z');
+  const alternative = parseDue('أرسل التقرير اليوم ٢ أو ٣ من الشهر القادم الساعة ١٨:٣٠', anchor);
+  assert.deepEqual(alternative.draft?.calendarChoices, ['2027-01-02', '2027-01-03']);
+  assert.equal(clarifyDue(alternative.draft, '2027-01-03').dueAt, '2027-01-03T16:30:00.000Z');
+});

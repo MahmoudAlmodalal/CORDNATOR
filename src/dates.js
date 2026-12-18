@@ -127,6 +127,11 @@ const firstCalendarDay = String.raw`(?:اول\s+يوم|اليوم\s+الاول)`
 const lastCalendarDay = String.raw`(?:اخر\s+يوم|اليوم\s+الاخير)`;
 const thisMonth = String.raw`هذا\s+الشهر`;
 const nextMonth = String.raw`الشهر\s+(?:القادم|المقبل)`;
+const numberedDaySpanSeparator = String.raw`(?:${inlineSpace}و[^\S\r\n\u2028\u2029]*|${inlineSpace}(?:الى|حتى|لحد|لغاي[ةه])${inlineSpace}|[^\S\r\n\u2028\u2029]*[-–—][^\S\r\n\u2028\u2029]*)`;
+// Require an explicit shared month after both numbers. A range or "and"
+// isn't a list of selectable deadlines, and "today, 2 and 3 pages" isn't a range.
+const numberedMonthDaySpan = dayPhrase(
+  String.raw`(?:اليوم${inlineSpace}\d+|(?:من|بين)${inlineSpace}${nextListDay})${numberedDaySpanSeparator}${nextListDay}${inlineSpace}من${inlineSpace}(?:هذا${inlineSpace})?الشهر`);
 const nonCivilCalendar = '(?:الهجري|القمري|الهلالي|الدراسي|الاكاديمي)';
 const nonCivilMonthSuffix = String.raw`(?:${inlineSpace}${nonCivilCalendar}(?![\p{L}\p{M}\p{N}_])|[^\S\r\n\u2028\u2029]*\(\s*${nonCivilCalendar}\s*\))`;
 const nonCivilMonthDay = dayPhrase(
@@ -667,6 +672,8 @@ function parseDue(text, anchorIso) {
     // fields instead of applying the configured zone to the written date.
     return finish({ page: anchor, day: null, hour: null, minute: 0, period: null, zoneReview: true });
   }
+  // Neither endpoint nor a clock that may belong to one is a single deadline.
+  if (numberedMonthDaySpan.test(deadlineText)) return startDue(anchorIso);
   if (hasWeekdayDateConflict(deadlineText, anchor)) {
     return finish({ page: anchor, day: null, hour: null, minute: 0, period: null, weekdayReview: true });
   }
