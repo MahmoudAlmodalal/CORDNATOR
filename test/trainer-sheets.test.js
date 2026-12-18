@@ -3182,6 +3182,10 @@ test('/sync distinguishes a missing plan tab from a wrong trainer in B2', async 
       VALUES(?,'تقييم جودة الشرح للأسبوع ٢: ٨٠٪','2026-01-15T08:00:00Z',?,'note','recorded')`);
     insert.run('fixture:plan-a', 'a');
     insert.run('fixture:plan-b', 'b');
+    db.exec(`INSERT INTO tasks(id,trainer_id,title,due_at) VALUES
+      (42,'a','عنوان تكليف خاص تجريبي','2026-01-20T14:00:00.000Z');
+      INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,task_id) VALUES
+      (42,'fixture:request-42','أرسل تقريرًا خاصًا','2026-01-15T08:00:00Z','a','request','recorded',42);`);
   } finally { db.close(); }
 
   const { workbook, weeks } = fakeWorkbook(trainers[0].name, 1, 2026);
@@ -3191,14 +3195,14 @@ test('/sync distinguishes a missing plan tab from a wrong trainer in B2', async 
   const name = trainerCell[1];
   plan.properties.title = 'عنوان تبويب خاص تجريبي';
   const books = new Map([[first, workbook], [second, fakeWorkbook(trainers[1].name, 1, 2026).workbook]]);
-  const writes = [], messages = [];
+  const reads = [], writes = [], messages = [];
   const now = new Date('2026-01-15T10:00:00Z');
   const options = { filename, trainers, config: { chatId: 7, coordinatorId: 7 }, now, clock: () => now.getTime(),
     api: { async send(text) { messages.push(text); }, async upload() { assert.fail('must not upload'); },
-      sheets: { async read(id) { return structuredClone(books.get(id)); },
+      sheets: { async read(id) { reads.push(id); return structuredClone(books.get(id)); },
         async write(id, requests) { writes.push(id); applyCellChanges(books.get(id), requests); } } } };
-  const report = async message_id => {
-    await run({ ...options, update: { message: { message_id, text: '/sync ٢٠٢٦-٠١ id a',
+  const report = async (message_id, text = '/sync ٢٠٢٦-٠١ id a') => {
+    await run({ ...options, update: { message: { message_id, text,
       chat: { id: 7, type: 'private' }, from: { id: 7 } } } });
     return messages.at(-1);
   };
@@ -3217,6 +3221,21 @@ test('/sync distinguishes a missing plan tab from a wrong trainer in B2', async 
   assert.doesNotMatch(mismatch, /غير موجود لهذا الشهر|خاص تجريبي|fixture-plan|٨٠٪/u);
   assert.deepEqual(writes, [second]);
   assert.equal(weeks[1].data[0].rowData[7].values[3].userEnteredValue, undefined);
+  const readCount = reads.length;
+  const preview = await report(89, '/planpreview ٤٢');
+  assert.match(preview, /ملف الخطة مرتبط في الإعدادات[^\n]+\/sync 2026-01 id a/u);
+  assert.match(preview, /ليست تأكيدًا للكتابة/u);
+  assert.doesNotMatch(preview, /آخر نجاح مؤكّد|fixture-plan|عنوان تكليف|تقريرًا خاصًا|خاص تجريبي/u);
+  assert.doesNotMatch(mismatch, /آخر نجاح مؤكّد|عنوان تكليف|تقريرًا خاصًا/u);
+  assert.equal(reads.length, readCount, 'preview is local even after the workbook is rejected');
+  assert.deepEqual(writes, [second]);
+  const local = openDb(filename);
+  try {
+    const task = local.prepare('SELECT status,due_at,last_reminder_for FROM tasks WHERE id=42').get();
+    assert.deepEqual({ ...task }, { status: 'waiting', due_at: '2026-01-20T14:00:00.000Z', last_reminder_for: null });
+    assert.equal(dueReminderCount(local, new Date(task.due_at)), 1, 'the local deadline still applies');
+  } finally { local.close(); }
+
 
   trainerCell[1] = name;
   await run(options);
