@@ -2163,3 +2163,24 @@ test('a weekday attached to a month or Gregorian year boundary is a consistency 
   assert.deepEqual(parseDue('أرسل التقرير قبل الجمعة (أول يوم من الشهر القادم) الساعة ١٨:٣٠', anchor), startDue(anchor));
   assert.equal(parseDue('أرسل التقرير السبت أول يوم من الشهر القادم الهجري الساعة ١٨:٣٠', anchor).dueAt, null);
 });
+
+test('the last day of next month uses the original Jerusalem month and its actual length', () => {
+  for (const [anchor, wording, expected] of [
+    ['2028-01-31T14:00:00Z', 'آخر يوم من الشهر القادم', '2028-02-29T16:30:00.000Z'],
+    ['2027-01-31T14:00:00Z', 'اليوم الأخير من الشهر المقبل', '2027-02-28T16:30:00.000Z'],
+    ['2026-12-31T15:00:00Z', 'آخر يوم من الشهر القادم', '2027-01-31T16:30:00.000Z'],
+    ['2028-01-31T22:10:00Z', 'آخر يوم من الشهر القادم', '2028-03-31T15:30:00.000Z'],
+    ['2028-01-31T14:00:00Z', 'الثلاثاء آخر يوم من الشهر القادم', '2028-02-29T16:30:00.000Z'],
+  ]) assert.equal(parseDue(`أرسل التقرير ${wording} الساعة ١٨:٣٠`, anchor).dueAt, expected, wording);
+  const anchor = '2028-01-31T14:00:00Z';
+  const missingTime = parseDue('أرسل التقرير آخر يوم من الشهر القادم', anchor);
+  assert.equal(missingTime.dueAt, null);
+  assert.equal(missingTime.draft?.day, '2028-02-29');
+  assert.equal(missingTime.draft?.hour, null);
+  assert.equal(parseDue('أرسل التقرير الجمعة آخر يوم من الشهر القادم الساعة ١٨:٣٠', anchor).draft?.weekdayReview, true);
+  for (const text of [
+    'أرسل التقرير قبل آخر يوم من الشهر القادم الساعة ١٨:٣٠',
+    'أرسل التقرير الجمعة آخر يوم من الشهر القادم الهجري الساعة ١٨:٣٠',
+    'أرسل التقرير آخر يوم من الشهر القادم الدراسي الساعة ١٨:٣٠',
+  ]) assert.equal(parseDue(text, anchor).dueAt, null, text);
+});

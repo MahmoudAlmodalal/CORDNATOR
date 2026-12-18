@@ -136,13 +136,20 @@ const nonCivilMonthDay = dayPhrase(
   String.raw`(?:(?:${thisMonth}|${nextMonth})${nonCivilMonthSuffix}|(?:هذا\s+)?الشهر\s+${nonCivilCalendar})`);
 const currentMonthLastDay = String.raw`${lastCalendarDay}\s+من\s+${thisMonth}(?!${nonCivilMonthSuffix})`;
 const nextMonthFirstDay = String.raw`${firstCalendarDay}\s+من\s+${nextMonth}(?!${nonCivilMonthSuffix})`;
+const nextMonthLastDay = String.raw`${lastCalendarDay}\s+من\s+${nextMonth}(?!${nonCivilMonthSuffix})`;
 const currentYearLastDay = String.raw`${lastCalendarDay}\s+من\s+(?:هذه\s+السن[ةه]\s+الميلادي[ةه]|هذا\s+العام\s+الميلادي)`;
 const nextYearFirstDay = String.raw`${firstCalendarDay}\s+من\s+(?:السن[ةه]\s+الميلادي[ةه]\s+(?:القادم[ةه]|المقبل[ةه])|العام\s+الميلادي\s+(?:القادم|المقبل))`;
-const civilBoundaryPatterns = [currentMonthLastDay, nextMonthFirstDay, currentYearLastDay, nextYearFirstDay];
-const civilBoundaries = civilBoundaryPatterns.map(pattern => dayPhrase(pattern, 'gu'));
+const civilBoundaryRules = [
+  { phrase: currentMonthLastDay, resolve: anchor => civilMonthEdge(anchor, 1, 0) },
+  { phrase: nextMonthFirstDay, resolve: anchor => civilMonthEdge(anchor, 1, 1) },
+  { phrase: nextMonthLastDay, resolve: anchor => civilMonthEdge(anchor, 2, 0) },
+  { phrase: currentYearLastDay, resolve: anchor => `${anchor.slice(0, 4)}-12-31` },
+  { phrase: nextYearFirstDay, resolve: anchor => `${String(Number(anchor.slice(0, 4)) + 1).padStart(4, '0')}-01-01` },
+];
+const civilBoundaries = civilBoundaryRules.map(({ phrase, resolve }) => ({ pattern: dayPhrase(phrase, 'gu'), resolve }));
 const numberedMonthDayPhrase = String.raw`اليوم\s+(${numberedDayChoices})\s+من\s+(?:${thisMonth}|(${nextMonth}))(?!${nonCivilMonthSuffix})`;
 const numberedMonthDay = dayPhrase(numberedMonthDayPhrase, 'gu');
-const calendarBoundaryPhrase = [...civilBoundaryPatterns, numberedMonthDayPhrase].join('|');
+const calendarBoundaryPhrase = [...civilBoundaryRules.map(({ phrase }) => phrase), numberedMonthDayPhrase].join('|');
 const calendarBoundaryDay = dayPhrase(calendarBoundaryPhrase);
 const beforeCalendarBoundaryDay = dayPhrase(String.raw`قبل\s+(?:(?:حلول|بداي[ةه])\s+)?(?:${calendarBoundaryPhrase})`);
 const weekdayNames = ['الاحد', 'الاثنين', 'الثلاثاء', 'الاربعاء', 'الخميس', 'الجمعة', 'السبت'];
@@ -277,19 +284,18 @@ function numberedRelativeMonthDates([, days, next], anchor) {
   });
 }
 
+function civilMonthEdge(anchor, monthsAhead, day) {
+  // Day zero is the last day of the preceding month, including leap February.
+  const month = new Date(anchor + 'T00:00:00Z');
+  month.setUTCMonth(month.getUTCMonth() + monthsAhead, day);
+  return month.toISOString().slice(0, 10);
+}
+
 function civilBoundaryMatches(text, anchor) {
-  return civilBoundaries.flatMap((pattern, index) => {
+  return civilBoundaries.flatMap(({ pattern, resolve }) => {
     const matches = [...text.matchAll(pattern)];
     if (!matches.length) return [];
-    let date;
-    if (index < 2) {
-      const month = new Date(anchor + 'T00:00:00Z');
-      month.setUTCMonth(month.getUTCMonth() + 1, index);
-      date = month.toISOString().slice(0, 10);
-    } else {
-      const year = anchor.slice(0, 4);
-      date = index === 2 ? `${year}-12-31` : `${String(Number(year) + 1).padStart(4, '0')}-01-01`;
-    }
+    const date = resolve(anchor);
     return matches.map(match => ({ match, date: validCalendarDay(date) ? date : null }));
   });
 }
