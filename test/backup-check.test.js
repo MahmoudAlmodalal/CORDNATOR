@@ -1218,7 +1218,7 @@ test('backup check separates stale active KPI holds from unreadable or cleared h
     assert.equal(result.status, 0, result.stderr);
     assert.match(result.stdout, /passed its local integrity check/u);
     assert.doesNotMatch(result.stdout + result.stderr,
-      /private-held|private-note|fixture unreadable|70030[1-7]|جودة الشرح|٧٣٪|[a-f0-9]{16}|sheets_kpi_hold/u);
+      /private-held|private-note|fixture unreadable|70030[1-7]|جودة الشرح|مدرب (?:تجريبي|بديل)|٧[٣٤]٪|[a-f0-9]{16}|sheets_kpi_hold/u);
     assert.deepEqual(readFileSync(file), before);
     assert.deepEqual(readdirSync(dir), files);
     return result.stderr;
@@ -1253,5 +1253,29 @@ test('backup check separates stale active KPI holds from unreadable or cleared h
   } finally { db.close(); }
   const after = verify();
   for (const warning of [mismatched, ineligible, unreadable]) assert.match(after, warning);
+
+  const { transaction } = require('../src/db');
+  const { stageCorrection, commitCorrection } = require('../src/corrections');
+  const withTracker = action => {
+    const tracker = openDb(file);
+    try { return transaction(tracker, () => action(tracker)); } finally { tracker.close(); }
+  };
+  const receipt = tracker => tracker.prepare('SELECT value FROM settings WHERE key=?').get(kpiHoldKey(700301)).value;
+  const beforeDraft = withTracker(receipt);
+  const draft = withTracker(tracker => stageCorrection(tracker, 700301, { trainer_id: 'b' }));
+  assert.deepEqual(draft, { trainer_id: 'b', type: 'note', task_id: null });
+  const staged = verify();
+  for (const warning of [mismatched, ineligible, unreadable]) assert.match(staged, warning);
+  assert.equal(withTracker(receipt), beforeDraft);
+
+  const applied = withTracker(tracker => commitCorrection(tracker, 700301));
+  assert.equal(applied.trainer_id, 'b');
+  assert.equal(applied.draft, null);
+  const corrected = verify();
+  assert.match(corrected, /Saved active Google Sheets KPI holds with a changed evaluation: 3\./u);
+  assert.match(corrected, /Stale holds are not applied; existing evaluation records remain unchanged. Review \/sync after restoring\./u);
+  assert.doesNotMatch(corrected, mismatched);
+  for (const warning of [ineligible, unreadable]) assert.match(corrected, warning);
+  assert.equal(withTracker(receipt), beforeDraft);
   assert.match(after, /Stale holds are not applied[^\n]+Review \/sync after restoring/u);
 });
