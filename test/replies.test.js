@@ -312,6 +312,25 @@ test('direct missing-page reports apply only to the delivered document', () => {
   ]) assert.equal(replyOutcome(text), 'done', text);
 });
 
+test('an explicitly required signature missing from the delivery keeps it open', () => {
+  for (const text of [
+    'رفعت التقرير بس التوقيع المطلوب ناقص',
+    'رفعت التقرير بدون التوقيع المطلوب',
+    'رفعت تقرير الحضور ناقص التوقيع المطلوب',
+    'التقرير انرفع، بس التوقيع المطلوب مفقود، شكرًا!',
+    'رفعت التقرير والتوقيع المطلوب لسه ما انضاف',
+    'رفعت التقرير بدون التوقيع المطلوب، وبعدها رح أبعث التقرير الموقّع',
+    'رفعت التقرير بدون التوقيع المطلوب، وبعدها بعثت الملف الموقّع',
+    'رفعت التقرير بدون التوقيع المطلوب، وبعدها بعثت التقرير كامل',
+  ]) assert.equal(replyOutcome(text), 'followup', text);
+  for (const text of [
+    'رفعت التقرير، بس ناقص توقيع العرض', 'بعثت التقرير الموقّع', 'تم إرسال التقرير بالتوقيع المطلوب',
+    'رفعت التقرير والتوقيع المطلوب موجود',
+    'رفعت التقرير بدون التوقيع المطلوب، وبعدها بعثت التقرير الموقّع',
+    'رفعت التقرير بدون التوقيع المطلوب، وبعدها بعثت التقرير بالتوقيع المطلوب',
+  ]) assert.equal(replyOutcome(text), 'done', text);
+});
+
 test('a missing attachment of the delivered report keeps it open, unlike an unrelated attachment', () => {
   for (const text of [
     'رفعت التقرير، بس المرفق تبعه ناقص',

@@ -1558,6 +1558,8 @@ async function check(bundle, tooling) {
     for (const scenario of [
       { name: 'missing-attachment', incomplete: 'بعثت التقرير، بس مرفق التقرير ما وصل',
         complete: 'بعثت التقرير، بس مرفق التقرير ما وصل، وبعدين أعدت إرسال مرفق التقرير' },
+      { name: 'required-signature', incomplete: 'رفعت التقرير بدون التوقيع المطلوب',
+        complete: 'بعثت التقرير الموقّع', remindBeforeConfirmation: true },
       { name: 'missing-pages', incomplete: 'أرسلت التقرير بدون أول صفحتين، وبعدين رح أرسلهم',
         complete: 'أرسلت التقرير بدون أول صفحتين، وبعدين أرسلت التقرير كامل' },
       { name: 'interrupted-upload', incomplete: 'رفعت التقرير لكن الرفع وقف بالنص',
