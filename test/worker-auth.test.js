@@ -1501,3 +1501,57 @@ for (const firstFails of [false, true]) {
     assert.equal(setting.get('scheduled_check_started').value, String(wall));
   });
 }
+
+test('a deferred OneDrive upload offers a separate Excel download without bypassing Telegram wait', async t => {
+  let now = Date.parse('2026-12-13T12:00:00Z');
+  t.mock.method(Date, 'now', () => now);
+  const { db, call, tracker } = workerTracker(t,
+    { MS_CLIENT_ID: 'fixture', MS_CLIENT_SECRET: 'fixture', MS_REFRESH_TOKEN: 'fixture' });
+  markDirty(db);
+  const set = db.prepare('INSERT OR REPLACE INTO settings(key,value) VALUES (?,?)');
+  const oneDrive = () => db.prepare("SELECT key,value FROM settings WHERE key GLOB 'export_*' ORDER BY key").all();
+  const replies = [], files = [];
+  let messageId = 700;
+  const command = text => call('/update', { message: {
+    message_id: ++messageId, text, from: { id: 1 }, chat: { id: 1, type: 'private' },
+  } });
+  fixtureFetch = async (address, options) => {
+    const url = new URL(address);
+    assert.equal(url.hostname, 'api.telegram.org', 'the preview and download must not touch OneDrive');
+    if (url.pathname.endsWith('/sendDocument')) {
+      const file = options.body.get('document');
+      files.push(file.name);
+      return documentReceipt(file, 201 + files.length, 1);
+    }
+    assert.ok(url.pathname.endsWith('/sendMessage'));
+    replies.push(JSON.parse(options.body).text);
+    return Response.json({ ok: true, result: { message_id: 101 + replies.length, chat: { id: 1 } } });
+  };
+  await command('/sync');
+  assert.match(replies.at(-1), /بانتظار الرفع/u);
+  assert.doesNotMatch(replies.at(-1), /\/export/u);
+  set.run('export_throttle', JSON.stringify({ until: now + 120_000, attempts: 1 }));
+  const waiting = oneDrive();
+  set.run('scheduled_telegram_throttle', JSON.stringify({ until: now + 60_000, attempts: 1 }));
+  await command('/sync');
+  assert.match(replies.at(-1), /لطلب ملفّي Excel الحاليّين[^\n]+بعد انتهاء مهلة Telegram: \/export/u);
+  await command('/export');
+  assert.deepEqual(files, []);
+  assert.deepEqual(oneDrive(), waiting);
+  now += 60_000;
+
+  tracker.env.TRAINERS_JSON = '{fixture-invalid';
+  await command('/sync');
+  assert.match(replies.at(-1), /دليل المدربين في Cloudflare غير صالح/u);
+  assert.doesNotMatch(replies.at(-1), /\/export/u);
+  tracker.env.TRAINERS_JSON = '[]';
+  await command('/sync');
+  const ready = replies.at(-1);
+  assert.match(ready, /الرفع مؤجّل حتى نحو 2026-12-13 14:02/u);
+  const download = ready.match(/الخاصة: (\/export) \(لا يغيّر حالة رفع OneDrive\)/u)?.[1];
+  assert.ok(download);
+  assert.doesNotMatch(ready, /بعد انتهاء مهلة Telegram/u);
+  await command(download);
+  assert.deepEqual(files, ['أرشيف الرسائل.xlsx', 'متابعة التكليفات.xlsx']);
+  assert.deepEqual(oneDrive(), waiting);
+});

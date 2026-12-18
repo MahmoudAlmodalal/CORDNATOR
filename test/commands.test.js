@@ -1682,11 +1682,13 @@ test('/sync reports an unreadable OneDrive retry delay only when a configured up
     assert.doesNotMatch(await report('n8n', true), warning);
     save.run('export_pending', '1');
     assert.doesNotMatch(await report('Cloudflare', false), warning);
-    assert.match(await report('Cloudflare', true), warning);
+    const cloudPending = await report('Cloudflare', true);
+    assert.match(cloudPending, warning);
+    assert.match(cloudPending, /لطلب ملفّي Excel الحاليّين في محادثة Telegram الخاصة: \/export/u);
     const pending = await report('n8n', true);
     assert.match(pending, warning);
     assert.match(pending, /ملفّا الأرشيف والمتابعة بانتظار الرفع/u);
-    assert.doesNotMatch(pending, /الرفع مؤجّل حتى/u);
+    assert.doesNotMatch(pending, /الرفع مؤجّل حتى|\/export/u);
     assert.equal(read(), 'private invalid OneDrive delay');
     save.run('export_throttle', JSON.stringify({ until: now + 120_000, attempts: 1 }));
     const deferred = await report('n8n', true);

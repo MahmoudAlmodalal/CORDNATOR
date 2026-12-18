@@ -116,7 +116,7 @@ function describeIssue(issue) {
   }
 }
 
-function oneDriveStatusText(db, asOf, configured) {
+function oneDriveStatusText(db, asOf, configured, telegramExportAvailable) {
   const { pending, pendingUnreadable, archiveUploaded, archiveMatchesEarlier, archiveNeedsRefresh, archiveReceiptUnreadable,
     lastSuccess, lastSuccessUnreadable, issue, issueUnreadable, retryAt, retryDelayUnreadable } = exportStatus(db, asOf);
   const lines = ['OneDrive (بتوقيت القدس)', lastSuccess != null
@@ -152,6 +152,11 @@ function oneDriveStatusText(db, asOf, configured) {
   }
   if (retryAt) lines.push(`${pendingUnreadable ? 'مهلة الرفع المحفوظة حتى نحو' : 'الرفع مؤجّل حتى نحو'} ${formatDeadline(Math.ceil(retryAt / 60_000) * 60_000)}.`);
   if (retryDelayUnreadable) lines.push('تعذّر قراءة مهلة إعادة الرفع المحفوظة في OneDrive؛ أُوقف الرفع التلقائي حتى يمكن التحقّق من المهلة. راجع سجلّ التشغيل.');
+  if (telegramExportAvailable && pending && (pendingUnreadable || retryDelayUnreadable || retryAt)) {
+    const wait = telegramRetryAt(db, asOf) ? ' بعد انتهاء مهلة Telegram'
+      : telegramRetryDelayUnreadable(db) ? ' بعد التحقّق من حالة الإرسال في Telegram' : '';
+    lines.push(`لطلب ملفّي Excel الحاليّين في محادثة Telegram الخاصة${wait}: /export (لا يغيّر حالة رفع OneDrive).`);
+  }
   return lines.join('\n');
 }
 
@@ -530,16 +535,18 @@ function groupedKpiStatusText(db, trainerId) {
 
 function buildReport(db, trainers, { month, alias, localId }, asOf, { runtime = 'n8n', oneDriveConfigured = true, chatId }) {
   if (month === null && runtime !== 'Cloudflare') return 'اكتب الشهر بصيغة السنة-الشهر مثل /sync 2026-01، أو اختر مدرّبًا مثل /sync #أحمد. استخدم /sync لعرض الكل.';
-  const status = [oneDriveStatusText(db, asOf, oneDriveConfigured), telegramStatusText(db, asOf),
+  let directoryIssue = '';
+  if (runtime === 'Cloudflare') {
+    try { readDirectory(trainers); } catch {
+      directoryIssue = '\n\nدليل المدربين في Cloudflare غير صالح أو تعذّر قراءته. افحص إعداد TRAINERS_JSON قبل استئناف المعالجة أو التصدير.\nيمكنك عرض القوائم وفتح البطاقات المحفوظة، وتظلّ تذكيرات المواعيد متاحة في المحادثة الخاصة.';
+    }
+  }
+  const status = [oneDriveStatusText(db, asOf, oneDriveConfigured, runtime === 'Cloudflare' && !directoryIssue), telegramStatusText(db, asOf),
     runtime === 'Cloudflare' ? telegramExcelText(db, chatId, asOf) : '',
     coordinatorQueueText(db, Boolean(month || alias || localId)), !month && month !== null && !alias && !localId ? groupedKpiStatusText(db) : '',
     scheduleStatusText(db, asOf, runtime)]
     .filter(Boolean).join('\n\n');
   if (runtime === 'Cloudflare') {
-    let directoryIssue = '';
-    try { readDirectory(trainers); } catch {
-      directoryIssue = '\n\nدليل المدربين في Cloudflare غير صالح أو تعذّر قراءته. افحص إعداد TRAINERS_JSON قبل استئناف المعالجة أو التصدير.\nيمكنك عرض القوائم وفتح البطاقات المحفوظة، وتظلّ تذكيرات المواعيد متاحة في المحادثة الخاصة.';
-    }
     return `${status}${directoryIssue}\n\nمزامنة Google Sheets غير متاحة في نسخة Cloudflare.`;
   }
   let directory;
