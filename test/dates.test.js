@@ -1400,3 +1400,27 @@ test('a compact clock choice keeps the delivery day without confusing quantities
     'الاجتماع بكرا الساعة ١٦ أو ١٨، موعد التسليم بكرا الساعة ١٧',
   ]) assert.equal(parseDue(text, anchor).dueAt, '2027-01-01T15:00:00.000Z', text);
 });
+
+test('a colloquial delivery window can mark just one endpoint as a clock', () => {
+  const anchor = '2026-12-31T21:50:00Z';
+  for (const range of [
+    'من الساعة ١٤ لحد ١٦',
+    'من الساعة ١٤ لغاية ١٦',
+    'من 14:00 حتى 16',
+    'من ١٤ للساعة ١٦',
+    'من ١٤ لحد الساعة ١٦',
+    'من الساعة ٢ مساءً لحد ٤ مساءً',
+  ]) {
+    const parsed = parseDue('أرسل التقرير بكرا ' + range, anchor);
+    assert.equal(parsed.dueAt, null, range);
+    assert.equal(parsed.draft?.day, '2027-01-01', range);
+    assert.equal(parsed.draft?.hour, null, range);
+    assert.equal(enterDueTime(parsed.draft, '١٥:٠٠')?.dueAt, '2027-01-01T13:00:00.000Z');
+  }
+  for (const text of [
+    'راجع من ١٤ لحد ١٦ صفحة وأرسل التقرير بكرا الساعة ١٤',
+    'أرسل التقرير بكرا من الساعة ١٤ حتى ١٦ صفحة',
+    'أرسل التقرير بكرا من الساعة ١٤ لحد ١٦.٥ صفحة',
+    'راجع من ١٤ لحد ١٦ في الدليل وأرسل بكرا الساعة ١٤',
+  ]) assert.equal(parseDue(text, anchor).dueAt, '2027-01-01T12:00:00.000Z', text);
+});

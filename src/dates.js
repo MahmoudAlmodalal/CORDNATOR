@@ -456,10 +456,14 @@ const rangeSpokenClock = String.raw`(?:[01]?\d|2[0-3]|${namedHour})\s*(?:${other
 const fractionalClockRange = separator => String.raw`(?:(?:${clockLabel})?${rangeSpokenClock}${separator}(?:${clockLabel}${rangeHour}|${rangeExactClock}|(?:ال)?(?:[01]?\d|2[0-3])${clockPeriodSuffix}${clockPhraseEnd})|(?:${clockLabel}${rangeHour}|${rangeExactClock})${separator}(?:${clockLabel})?${rangeSpokenClock}${clockPhraseEnd})`;
 const betweenClockSeparator = String.raw`\s*و\s*`;
 const fromClockSeparator = String.raw`\s+الى\s+`;
-// Colloquial "till" is also common in quantities, so require a written
-// clock at each endpoint rather than treating bare numbers as hours.
+// Trust one unmarked endpoint only next to a written clock and an
+// explicit range connector. A unit or decimal is not a closing hour.
 const markedRangeClock = String.raw`(?:${clockLabel}${rangeHour}|${rangeExactClock})`;
-const colloquialFromClockRange = String.raw`${markedRangeClock}\s+(?:(?:لحد|لغاي[ةه]|حتى)\s+${markedRangeClock}|للساع[ةه]\s*${rangeHour})${clockPhraseEnd}`;
+const bareRangeHour = String.raw`(?:[01]?\d|2[0-3])${clockPeriodSuffix}`;
+const colloquialTill = String.raw`\s+(?:لحد|لغاي[ةه]|حتى)\s+`;
+const markedTillClock = String.raw`(?:${colloquialTill}${markedRangeClock}|\s+للساع[ةه]\s*${rangeHour})`;
+const compactRangeEnd = String.raw`(?=\s*(?:\.(?!\d)|[،,؛;!?؟)]|$))`;
+const colloquialFromClockRange = String.raw`(?:${markedRangeClock}${markedTillClock}${clockPhraseEnd}|${bareRangeHour}${markedTillClock}${compactRangeEnd}|${markedRangeClock}${colloquialTill}${bareRangeHour}${compactRangeEnd})`;
 // Two fully written clocks can use a dash without marking dates or page ranges.
 const deliveryClockRange = dayPhrase(String.raw`(?:بين\s+(?:${clockRange(betweenClockSeparator)}|${fractionalClockRange(betweenClockSeparator)})|من\s+(?:${clockRange(fromClockSeparator)}|${fractionalClockRange(fromClockSeparator)}|${colloquialFromClockRange})|${rangeExactClock}\s*[-–—]\s*${rangeExactClock})`);
 // An adjacent d/m can be a fraction. Without parentheses, require a deadline clock or the end of the text.
