@@ -6397,3 +6397,65 @@ test('copied plan report continuations stay on the same trainer and month withou
   assert.match(fresh, new RegExp('التالي: /planconflicts 2027-01 id a بعد ' + ids[10], 'u'));
   assert.deepEqual(snapshot(), before, 'the confirmed week is separate from the task, deadline and reminder records');
 });
+
+test('a stale plan-week confirmation points to the exact current issue without applying changes', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'cordnator-stale-week-help-'));
+  const filename = join(dir, 'tracker.sqlite'), db = openDb(filename);
+  t.after(() => { db.close(); rmSync(dir, { recursive: true, force: true }); });
+  const trainers = [{ id: 'a', name: 'مدرّب تجريبي', google_sheets: { '2026-01': 'synthetic-plan-a' } }];
+  loadTrainers(db, trainers);
+  db.exec(`INSERT INTO tasks(id,trainer_id,title,due_at,last_reminder_for) VALUES
+     (21,'a','عنوان خاص تجريبي','2026-01-15T16:00:00Z','2026-01-15T16:00:00Z');
+    INSERT INTO messages(id,message_key,trainer_id,type,review,task_id,original_text,received_at) VALUES
+     (21,'fixture-key','a','request','recorded',NULL,'طلب خاص من الأسبوع ٢ إلى الأسبوع ٣','2026-01-01T11:00:00Z')`);
+  let message_id = 700;
+  const now = new Date('2026-01-15T16:01:00Z');
+  const send = async (text, directory = trainers) => {
+    const replies = [];
+    await run({ filename, trainers: directory, now, clock: () => now.getTime(),
+      config: { chatId: 7, coordinatorId: 7 },
+      update: { message: { message_id: ++message_id, text, from: { id: 7 }, chat: { id: 7, type: 'private' } } },
+      api: {
+        async send(text) { replies.push(text); },
+        async card() { assert.fail('the hint must not open a card'); },
+        async upload() { assert.fail('the hint must not start an export'); },
+        get sheets() { assert.fail('the hint must not open a workbook'); },
+      },
+    });
+    assert.equal(replies.length, 1);
+    assert.doesNotMatch(replies[0], /عنوان خاص|طلب خاص|fixture-key|synthetic-plan|private correction/u);
+    return replies[0];
+  };
+  const action = response => response.match(/للتأكيد أرسل: (\/planweek [^\n]+)/u)?.[1];
+  const original = action(await send('/planweek 21 2'));
+  assert.ok(original);
+  assert.match(await send(original), /حُفظ الأسبوع 2/u);
+  const confirm = action(await send('/planweek 21 3'));
+  assert.ok(confirm);
+  const snapshot = () => [
+    db.prepare('SELECT * FROM tasks WHERE id=21').get(),
+    db.prepare('SELECT * FROM messages WHERE id=21').get(),
+    db.prepare("SELECT value FROM settings WHERE key='sheets_plan_week:v1:21'").get(),
+  ];
+  const verify = async (expected, excluded, directory) => {
+    const before = snapshot();
+    const reply = await send(confirm, directory);
+    assert.match(reply, /لم يُحفظ الاختيار/u);
+    assert.match(reply, expected);
+    assert.match(reply, /\/planpreview 21\b/u);
+    assert.doesNotMatch(reply, /[a-f0-9]{16}|\/task\b|للتأكيد أرسل/u);
+    if (excluded) assert.doesNotMatch(reply, excluded);
+    assert.deepEqual(snapshot(), before);
+  };
+  db.prepare('UPDATE messages SET draft=? WHERE id=21').run('{"fixture":"private correction"}');
+  await verify(/مسودّة تصحيح[^\n]+\/pending تصحيح id a/u);
+  db.exec("UPDATE messages SET draft=NULL WHERE id=21; UPDATE tasks SET due_at='2026-02-15T16:00:00Z' WHERE id=21");
+  await verify(/لا يوجد ملف خطة مرتبط لشهر 2026-02[^]*\/planmissing 2026-02 id a$/u);
+  await verify(/لا يوجد ملف خطة مرتبط لشهر 2026-02/u, /\/planmissing/u, [{ id: 'a', name: 'مدرّب تجريبي' }]);
+  db.exec("UPDATE tasks SET due_at='2026-02-30T16:00:00Z' WHERE id=21");
+  await verify(/الموعد المحفوظ غير صالح/u, /2026-02-30|\/planmissing/u);
+  db.exec("UPDATE tasks SET due_at='2026-01-15T16:00:00Z' WHERE id=21; UPDATE messages SET original_text='طلب خاص للأسبوع الثاني' WHERE id=21");
+  await verify(/أسبوع الخطة الحالي محدّد محليًا/u);
+  db.exec("UPDATE messages SET task_id=999 WHERE id=21");
+  await verify(/لا يوجد طلب محفوظ برابط مطابق/u, /999/u);
+});
