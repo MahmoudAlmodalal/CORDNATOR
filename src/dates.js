@@ -127,11 +127,6 @@ const firstCalendarDay = String.raw`(?:اول\s+يوم|اليوم\s+الاول)`
 const lastCalendarDay = String.raw`(?:اخر\s+يوم|اليوم\s+الاخير)`;
 const thisMonth = String.raw`هذا\s+الشهر`;
 const nextMonth = String.raw`الشهر\s+(?:القادم|المقبل)`;
-const numberedDaySpanSeparator = String.raw`(?:${inlineSpace}و[^\S\r\n\u2028\u2029]*|${inlineSpace}(?:الى|حتى|لحد|لغاي[ةه])${inlineSpace}|[^\S\r\n\u2028\u2029]*[-–—][^\S\r\n\u2028\u2029]*)`;
-// Require an explicit shared month after both numbers. A range or "and"
-// isn't a list of selectable deadlines, and "today, 2 and 3 pages" isn't a range.
-const numberedMonthDaySpan = dayPhrase(
-  String.raw`(?:اليوم${inlineSpace}\d+|(?:من|بين)${inlineSpace}${nextListDay})${numberedDaySpanSeparator}${nextListDay}${inlineSpace}من${inlineSpace}(?:هذا${inlineSpace})?الشهر`);
 const nonCivilCalendar = '(?:الهجري|القمري|الهلالي|الدراسي|الاكاديمي)';
 const nonCivilMonthSuffix = String.raw`(?:${inlineSpace}${nonCivilCalendar}(?![\p{L}\p{M}\p{N}_])|[^\S\r\n\u2028\u2029]*\(\s*${nonCivilCalendar}\s*\))`;
 const nonCivilMonthDay = dayPhrase(
@@ -157,10 +152,8 @@ const gregorianMonths = new Map([
   'مايو|ايار', 'يونيو|حزيران', 'يوليو|تموز', 'اغسطس|اب',
   'سبتمبر|ايلول', 'اكتوبر|تشرين الاول', 'نوفمبر|تشرين الثاني', 'ديسمبر|كانون الاول',
 ].flatMap((names, index) => names.split('|').map(name => [name, String(index + 1)])));
-function dayMonthPattern(space) {
-  const namedMonth = [...gregorianMonths.keys()].map(name => name.replace(' ', space)).join('|');
-  return String.raw`(\d{1,2})${space}(${namedMonth})`;
-}
+const namedCalendarMonths = space => [...gregorianMonths.keys()].map(name => name.replace(' ', space)).join('|');
+const dayMonthPattern = space => String.raw`(\d{1,2})${space}(${namedCalendarMonths(space)})`;
 const namedDatePattern = space => String.raw`${dayMonthPattern(space)}${space}(\d{4})`;
 const namedDate = namedDatePattern(String.raw`\s+`);
 const numericDate = String.raw`\d{4}-\d{1,2}-\d{1,2}|\d{1,2}/\d{1,2}/\d{4}`;
@@ -515,6 +508,13 @@ const fromClockSeparator = String.raw`\s+الى\s+`;
 // Trust one unmarked endpoint only next to a written clock and an
 // explicit range connector. A unit or decimal is not a closing hour.
 const markedRangeClock = String.raw`(?:${labeledRangeClock}|${rangeExactClock})`;
+const numberedDaySpanSeparator = String.raw`(?:${inlineSpace}و[^\S\r\n\u2028\u2029]*|${inlineSpace}(?:الى|حتى|لحد|لغاي[ةه])${inlineSpace}|[^\S\r\n\u2028\u2029]*[-–—][^\S\r\n\u2028\u2029]*)`;
+const dayEndpointClock = String.raw`(?:${inlineSpace}${markedRangeClock})?`;
+const daySpanQualifier = String.raw`(?:من${inlineSpace}${calendarUnit}|(?:من${inlineSpace})?(?:${namedCalendarMonths(inlineSpace)}))`;
+// A calendar-qualified range or conjunction isn't a list of selectable
+// deadlines. Only a written clock may sit between an endpoint and its qualifier.
+const numberedCalendarDaySpan = dayPhrase(
+  String.raw`(?:اليوم${inlineSpace}\d+|(?:من|بين)${inlineSpace}${nextListDay})${dayEndpointClock}${numberedDaySpanSeparator}${nextListDay}${dayEndpointClock}${inlineSpace}${daySpanQualifier}`);
 const bareRangeHour = String.raw`(?:[01]?\d|2[0-3])${clockPeriodSuffix}`;
 const colloquialTill = String.raw`\s+(?:لحد|لغاي[ةه]|حتى)\s+`;
 const markedTillClock = String.raw`(?:${colloquialTill}${markedRangeClock}|\s+للساع[ةه]\s*${markedHourValue})`;
@@ -673,7 +673,7 @@ function parseDue(text, anchorIso) {
     return finish({ page: anchor, day: null, hour: null, minute: 0, period: null, zoneReview: true });
   }
   // Neither endpoint nor a clock that may belong to one is a single deadline.
-  if (numberedMonthDaySpan.test(deadlineText)) return startDue(anchorIso);
+  if (numberedCalendarDaySpan.test(deadlineText)) return startDue(anchorIso);
   if (hasWeekdayDateConflict(deadlineText, anchor)) {
     return finish({ page: anchor, day: null, hour: null, minute: 0, period: null, weekdayReview: true });
   }

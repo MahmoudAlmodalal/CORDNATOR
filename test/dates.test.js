@@ -1767,3 +1767,25 @@ test('shared-month day ranges and conjunctions require one exact deadline', () =
   assert.deepEqual(alternative.draft?.calendarChoices, ['2027-01-02', '2027-01-03']);
   assert.equal(clarifyDue(alternative.draft, '2027-01-03').dueAt, '2027-01-03T16:30:00.000Z');
 });
+
+test('named month and year day spans never inherit an endpoint clock', () => {
+  const anchor = '2026-12-31T14:00:00Z';
+  for (const wording of [
+    'اليوم ٢ إلى ٣ من يناير الساعة ١٨:٣٠',
+    'من ٢ إلى ٣ يناير الساعة ١٨:٣٠',
+    'من اليوم ٢ إلى اليوم ٣ من يناير ٢٠٢٧ الساعة ١٨:٣٠',
+    'بين ٢ و٣ كانون الثاني الساعة ١٨:٣٠',
+    'اليوم ٢ و٣ من السنة القادمة الساعة ١٨:٣٠',
+    'من اليوم ٢ الساعة ١٧:٠٠ إلى اليوم ٣ من الشهر القادم الساعة ١٨:٣٠',
+    'من اليوم ٢ الساعة ١٧:٠٠ إلى اليوم ٣ الساعة ١٨:٣٠ من الشهر القادم',
+  ]) {
+    const text = `تسليم التقرير ${wording}`;
+    assert.deepEqual(parseDue(text, anchor), startDue(anchor), text);
+  }
+  assert.equal(parseDue('تسليم التقرير ٣ يناير ٢٠٢٧ الساعة ١٨:٣٠', anchor).dueAt, '2027-01-03T16:30:00.000Z');
+  assert.equal(parseDue('تسليم التقرير اليوم، المطلوب من ٢ إلى ٣ صفحات الساعة ١٨:٣٠', anchor).dueAt,
+    '2026-12-31T16:30:00.000Z');
+  const selected = enterDueDate(parseDue('تسليم التقرير من ٢ إلى ٣ يناير الساعة ١٨:٣٠', anchor).draft, '٣ يناير ٢٠٢٧');
+  assert.equal(selected.dueAt, null);
+  assert.equal(enterDueTime(selected.draft, '١٩:١٥').dueAt, '2027-01-03T17:15:00.000Z');
+});
