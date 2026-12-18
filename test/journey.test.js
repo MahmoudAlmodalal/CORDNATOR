@@ -2920,6 +2920,7 @@ test('a forwarded date without its year cannot schedule a reminder for the next 
 for (const [label, text] of [
   ['work shift', 'أرسل التقرير بكرا بعد الدوام'],
   ['before-iftar', 'أرسل التقرير الخميس قبل الإفطار'],
+  ['time range', 'أرسل التقرير الخميس بين ١٦:٠٠ و١٧:٠٠'],
 ]) {
   test(`a ${label} deadline sends one reminder on the original card at the selected time`, async t => {
     const now = new Date('2026-12-16T10:00:00Z');
