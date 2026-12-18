@@ -2,7 +2,7 @@
 const { formatSavedDeadline } = require('./dates');
 const { telegramShouldDefer, telegramDefinitelyNotDelivered } = require('./provider-errors');
 const { dueRemindersSql, currentReminderSql, dueReminderCountSql, unreadableReminderReceiptCountSql,
-  markUnconfirmedReminderSql, unconfirmedReminderCountSql } = require('./reminder-query');
+  markUnconfirmedReminderSql, markReminderSentSql, unconfirmedReminderCountSql } = require('./reminder-query');
 
 function clip(text, limit) {
   return text.length <= limit ? text : text.slice(0, limit - 1).replace(/[\uD800-\uDBFF]$/u, '') + '…';
@@ -23,7 +23,7 @@ function unconfirmedReminderCount(db) {
 async function sendReminders(db, now, send) {
   const due = db.prepare(dueRemindersSql).all(now.getTime() / 1000);
   const currentReminder = db.prepare(currentReminderSql);
-  const markSent = db.prepare('UPDATE tasks SET last_reminder_for = ? WHERE id = ? AND due_at = ?');
+  const markSent = db.prepare(markReminderSentSql);
   const markUnconfirmed = db.prepare(markUnconfirmedReminderSql);
   const clearUnconfirmed = db.prepare('DELETE FROM reminder_unconfirmed WHERE task_id=? AND deadline=?');
   const failures = [];
@@ -57,7 +57,7 @@ async function sendReminders(db, now, send) {
       if (telegramShouldDefer(error)) break;
       continue;
     }
-    markSent.run(task.due_at, task.id, task.due_at);
+    markSent.run(task.id, task.due_instant);
   }
   if (failures.length) throw new AggregateError(failures, 'تعذّر إرسال بعض التذكيرات');
 }

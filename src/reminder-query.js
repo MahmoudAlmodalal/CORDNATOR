@@ -31,6 +31,9 @@ const markUnconfirmedReminderSql = `INSERT INTO reminder_unconfirmed(task_id,dea
   SELECT t.id,? FROM tasks t WHERE t.id=? AND ${due}=? AND ${unsent}
   ON CONFLICT(task_id) DO UPDATE SET deadline=excluded.deadline
     WHERE reminder_unconfirmed.deadline IS NOT excluded.deadline`;
+// A receipt belongs to the delivered instant, not its original date spelling.
+const markReminderSentSql = `UPDATE tasks SET last_reminder_for=due_at
+  WHERE id=? AND ${sqlDeadline('due_at')}=?`;
 function unconfirmedReminderSource(scoped) {
   // Start with the sparse record of attempts, not all assignments.
   return `FROM reminder_unconfirmed u CROSS JOIN tasks t JOIN trainers r ON r.id=t.trainer_id
@@ -73,4 +76,4 @@ function unreadableReminderReceiptPageSql(scoped = false) {
 
 module.exports = { reminderQueue, dueRemindersSql, currentReminderSql, dueReminderCountSql, unreadableReminderReceipt,
   unreadableReminderReceiptCountSql, unreadableReminderReceiptPageSql, reminderReceiptIndex, scopedReminderReceiptIndex,
-  markUnconfirmedReminderSql, unconfirmedReminderCountSql, unconfirmedReminderPageSql };
+  markUnconfirmedReminderSql, markReminderSentSql, unconfirmedReminderCountSql, unconfirmedReminderPageSql };

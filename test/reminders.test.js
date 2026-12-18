@@ -344,3 +344,29 @@ test('a still-due queued reminder uses the latest title, trainer and card', asyn
   assert.match(sent[1].text, /العنوان الجديد/u);
   assert.doesNotMatch(sent[1].text, /أحمد|العنوان القديم/u);
 });
+
+test('an in-flight reminder records delivery for the same instant, not a replacement time', async t => {
+  const { db, add } = fixture(t);
+  add('صيغة مختلفة لنفس الموعد');
+  add('موعد جديد');
+  const sameInstant = '2026-12-10T14:00:00+02:00';
+  const replace = db.prepare('UPDATE tasks SET due_at=? WHERE id=?');
+  const read = id => db.prepare('SELECT due_at,last_reminder_for FROM tasks WHERE id=?').get(id);
+  const attempts = [];
+  const send = async text => {
+    const id = Number(text.match(/#(\d+)/u)[1]);
+    attempts.push(id);
+    if (attempts.length > 2) return;
+    await Promise.resolve();
+    replace.run(id === 1 ? sameInstant : later, id);
+  };
+  await sendReminders(db, new Date(due), send);
+  assert.deepEqual({ ...read(1) }, { due_at: sameInstant, last_reminder_for: sameInstant });
+  assert.deepEqual({ ...read(2) }, { due_at: later, last_reminder_for: null });
+  assert.equal(unconfirmedReminderCount(db), 0);
+  await sendReminders(db, new Date(due), send);
+  await sendReminders(db, new Date(later), send);
+  await sendReminders(db, new Date(later), send);
+  assert.deepEqual(attempts, [1, 2, 2]);
+  assert.equal(read(2).last_reminder_for, later);
+});
