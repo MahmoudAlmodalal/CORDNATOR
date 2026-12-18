@@ -497,8 +497,15 @@ function unresolvedMessageReport(db, after, correction, trainer, unassigned = fa
   const available = correction ? rows.find(row => !row.link_blocked) : rows[0];
   const shortcut = available ? ` لفتح بطاقة، أرسل /${correction ? 'correction' : 'intake'} ${available.id} مع رقم الرسالة المطلوبة.` : '';
   lines.push(`أوقات التحويل بتوقيت القدس.${shortcut}`);
-  if (correction && rows.some(row => row.link_blocked)) {
-    lines.push(`للمسودّات الموقوفة، راجع الطلب المؤرشف؛ أسباب الروابط غير الصالحة للتكليفات المفتوحة في ${brokenRequestLinksCommand()}.`);
+  const blockedRows = correction ? rows.filter(row => row.link_blocked) : [];
+  if (blockedRows.length) {
+    lines.push('للمسودّات الموقوفة، راجع الطلب المؤرشف.');
+    for (const { id } of blockedRows) {
+      const review = brokenRequestReviewCommand(db, id);
+      if (!review) continue;
+      lines.push(`لمراجعة سبب إيقاف #${id}، أرسل:`, review);
+      break;
+    }
   }
   if (unassignedHint) lines.push(unassignedHint.trim());
   if (nextRows.length > max) lines.push(`لبقية الرسائل: ${unresolvedCommand(correction, rows.at(-1).id, trainer?.id, unassigned)}`);

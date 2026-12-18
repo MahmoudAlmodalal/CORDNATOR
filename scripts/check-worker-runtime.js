@@ -1286,7 +1286,8 @@ async function check(bundle, tooling) {
         assert.match(heldDraftReport, /رسالة #1401[^\n]+مسودّة موقوفة: رابط الطلب غير صالح/u);
         assert.match(heldDraftReport, /رسالة #1402[^\n]+تصحيح بانتظار المراجعة/u);
         assert.match(heldDraftReport, /\/correction 1402\b/u);
-        assert.match(heldDraftReport, /\/pending روابط الطلبات/u);
+        assert.match(heldDraftReport, /لمراجعة سبب إيقاف #1401/u);
+        assert.equal(heldDraftReport.split('\n').at(-1), '/pending روابط الطلبات بعد 1400');
         assert.doesNotMatch(heldDraftReport, /\/correction 1401\b|trainer_id/u);
         assert.ok(!heldDraftReport.includes(brokenText));
         assert.deepEqual(effects(), beforeCorrection);

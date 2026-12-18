@@ -3800,13 +3800,16 @@ test('/sync summarizes open broken request links even without queued cards or de
 
 test('correction queue keeps blocked drafts visible without offering an unusable card shortcut', async t => {
   const { request, filename } = fixture(t, db => db.exec(`
-    INSERT INTO trainers(id,name) VALUES ('a','أحمد'),('b','سامي');
-    INSERT INTO tasks(id,trainer_id,title) VALUES
-      (81,'a','عنوان خاص'),(82,'b','عنوان آخر');
-    INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,task_id,draft,card_id) VALUES
-      (81,'fixture:81','طلب خاص','2026-01-15T08:00:00Z','a','request','pending',81,'{synthetic private draft',181),
-      (82,'fixture:82','طلب آخر','2026-01-15T09:00:00Z','b','request','recorded',82,'{"type":"request","trainer_id":"b","task_id":null}',182),
-      (83,'fixture:83','رد خاص','2026-01-15T10:00:00Z','b','reply','pending',NULL,'{"type":"reply","trainer_id":"b","task_id":82}',183);
+    INSERT INTO trainers(id,name) VALUES ('a','أحمد'),('b','سامي'),('c','باسل'),('d','رامي');
+    INSERT INTO tasks(id,trainer_id,title,status) VALUES
+      (81,'a','عنوان خاص','waiting'),(82,'b','عنوان آخر','waiting'),
+      (84,'c','عنوان خاص','done'),(85,'d','عنوان خاص','done');
+    INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,task_id,draft,card_id,pending_view) VALUES
+      (81,'fixture:81','طلب خاص','2026-01-15T08:00:00Z','a','request','pending',81,'{synthetic private draft',181,NULL),
+      (82,'fixture:82','طلب آخر','2026-01-15T09:00:00Z','b','request','recorded',82,'{"type":"request","trainer_id":"b","task_id":null}',182,NULL),
+      (83,'fixture:83','رد خاص','2026-01-15T10:00:00Z','b','reply','pending',NULL,'{"type":"reply","trainer_id":"b","task_id":82}',183,NULL),
+      (84,'fixture:84','طلب خاص','2026-01-15T07:00:00Z','c','request','pending',84,'{synthetic private draft',184,NULL),
+      (85,'fixture:85','طلب خاص','2026-01-15T11:00:00Z','d','request','pending',85,'{synthetic private draft',185,'{}');
   `));
   const records = () => {
     const db = openDb(filename);
@@ -3818,15 +3821,26 @@ test('correction queue keeps blocked drafts visible without offering an unusable
     async card() { assert.fail('listing corrections must not open a card'); },
     async upload() { assert.fail('listing corrections must not export'); } };
   await request('/pending تصحيح', api, 244);
-  assert.match(sent[0], /مسودّات التصحيح المعلّقة: 3/u);
-  assert.deepEqual([...sent[0].matchAll(/^• رسالة #(\d+)/gmu)].map(([, id]) => Number(id)), [81, 82, 83]);
+  assert.match(sent[0], /مسودّات التصحيح المعلّقة: 5/u);
+  assert.deepEqual([...sent[0].matchAll(/^• رسالة #(\d+)/gmu)].map(([, id]) => Number(id)), [84, 81, 82, 83, 85]);
   assert.match(sent[0], /#81[^\n]+مسودّة موقوفة: رابط الطلب غير صالح/u);
   assert.match(sent[0], /#83[^\n]+تصحيح بانتظار المراجعة/u);
   assert.match(sent[0], /\/correction 82\b/u);
-  assert.match(sent[0], /\/pending روابط الطلبات/u);
+  assert.match(sent[0], /#81[^\n]+أرسل:\n\/pending روابط الطلبات بعد 80$/u);
   await request('/pending تصحيح id a', api, 245);
   assert.match(sent[1], /مسودّات التصحيح المعلّقة: 1/u);
-  assert.doesNotMatch(sent[1], /\/correction\s|#82|#83/u);
+  assert.doesNotMatch(sent[1], /\/correction\s|#8[2-5]/u);
+  await request(sent[1].split('\n').at(-1), api, 246);
+  assert.match(sent.at(-1), /#81 · الطلب غير مسجّل/u);
+  await request('/pending تصحيح id c', api, 247);
+  assert.match(sent.at(-1), /للمسودّات الموقوفة، راجع الطلب المؤرشف/u);
+  assert.doesNotMatch(sent.at(-1), /\/pending روابط|\/pending بطاقات|\/correction/u);
+  await request('/pending تصحيح id d', api, 248);
+  const blockedShortcut = sent.at(-1).split('\n').at(-1);
+  assert.equal(blockedShortcut, '/pending بطاقات موقوفة بعد 84');
+  await request(blockedShortcut, api, 249);
+  assert.match(sent.at(-1), /رسالة #85[^\n]+الطلب غير مسجّل/u);
+  assert.doesNotMatch(sent.at(-1), /#8[1-4]/u);
   for (const line of sent) {
     assert.doesNotMatch(line, /\/correction 81|ألغِها من البطاقة|synthetic|fixture:|عنوان خاص|طلب خاص|رد خاص/u);
   }
