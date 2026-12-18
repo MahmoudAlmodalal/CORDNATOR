@@ -605,6 +605,7 @@ const relativeMeeting = dayPhrase(String.raw`(?:بعد|عقب)\s+(?:${eventHourO
 const relativeWorkStart = dayPhrase(String.raw`(?:بعد|عقب)\s+(?:${eventHourOffset})?(?:موعد\s+)?${workStartWords}`);
 const beforeEvent = dayPhrase(String.raw`قبل\s+(?:(?:يوم(?:ين)?|اسبوع(?:ين)?|ساع[ةه]|ساعتين|\d+\s+(?:ايام|يوما?|ساعات|ساع[ةه]))\s+من\s+)?(?:موعد\s+)?(?:${meetingWords}|${workStartWords})`);
 const clauseBreak = /[،,؛;\r\n]+/u;
+const fileFormatOnly = /^(?:المرفق|صيغ[ةه]\s+(?:الملف|المرفق))(?:\s*:\s*|\s+)\.?(?:pdf|docx|xlsx|pptx)\.?$/iu;
 const compactAlternativeEnding = String.raw`${clockPeriodSuffix}\s*[.،,؛;!?؟)]*\s*$`;
 const compactClockTail = new RegExp('^' + compactAlternativeEnding, 'u');
 const compactRightHour = new RegExp(String.raw`^\s*(?:[01]?\d|2[0-3]|${namedHour})${compactAlternativeEnding}`, 'u');
@@ -645,8 +646,9 @@ function isSeparateEvent(clause, anchor) {
 
 function separateDeliveryClause(normalized, anchor) {
   // Do not strip references inside a deadline or discard an extra clause
-  // that might correct it.
-  const clauses = splitOutsideNumberedCalendarDays(normalized, clauseBreak).map(clause => clause.trim()).filter(Boolean);
+  // that might correct it. Only a complete format label has no timing content.
+  const clauses = splitOutsideNumberedCalendarDays(normalized, clauseBreak)
+    .map(clause => clause.trim()).filter(clause => clause && !fileFormatOnly.test(clause));
   if (clauses.length < 2) return null;
   if (clauses.length > 2) {
     const explicitDelivery = clauses.some(clause => deliveryLabel.test(clause) && !otherEventMention.test(clause));

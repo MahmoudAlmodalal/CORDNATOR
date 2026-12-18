@@ -2048,7 +2048,7 @@ test('extra clauses cannot silently borrow the meeting day for a labeled deliver
   const anchor = '2026-12-31T14:00:00Z';
   for (const text of [
     'الاجتماع بكرا؛ موعد التسليم السبت الساعة ١٧:٠٠؛ قصدي الأحد',
-    'الاجتماع بكرا؛ آخر موعد للتسليم السبت الساعة ١٧:٠٠؛ المرفق PDF',
+    'الاجتماع بكرا؛ آخر موعد للتسليم السبت الساعة ١٧:٠٠؛ المرفق PDF بس قصدي الأحد',
     'ملاحظة: للتنسيق؛ موعد التسليم السبت الساعة ١٧:٠٠؛ الاجتماع بكرا',
     'الاجتماع بكرا؛ التسليم السبت الساعة ١٧:٠٠؛ أو الأحد',
     'الاجتماع بكرا؛ التسليم السبت الساعة ١٧:٠٠؛ التسليم الأحد الساعة ١٨:٠٠',
@@ -2058,4 +2058,22 @@ test('extra clauses cannot silently borrow the meeting day for a labeled deliver
   assert.equal(foreign.draft?.zoneReview, true);
   assert.equal(parseDue('الاجتماع بكرا؛ موعد التسليم السبت الساعة ١٧:٠٠', anchor).dueAt, '2027-01-02T15:00:00.000Z');
   assert.equal(parseDue('أرسل التقرير السبت الساعة ١٧:٠٠؛ المرفق PDF', anchor).dueAt, '2027-01-02T15:00:00.000Z');
+});
+
+test('a standalone file-format note does not interfere with a separate delivery clause', () => {
+  const anchor = '2026-12-31T14:00:00Z';
+  const other = 'الاجتماع بكرا بتوقيت القاهرة';
+  const deadline = 'آخر موعد للتسليم السبت الساعة ١٧:٠٠ بتوقيت القدس';
+  for (const format of ['المرفق PDF', 'صيغة الملف: pdf.', 'صيغة المرفق: .DOCX', 'المرفق: XLSX']) {
+    assert.equal(parseDue(`${other}؛ ${deadline}؛ ${format}`, anchor).dueAt, '2027-01-02T15:00:00.000Z', format);
+    assert.equal(parseDue(`${format}\n${deadline}\n${other}`, anchor).dueAt, '2027-01-02T15:00:00.000Z', format);
+  }
+  for (const note of ['المرفق PDF قصدي الأحد', 'المرفق PDF أو الأحد', 'صيغة الملف: الملخص ١٧:٣٠', 'ملاحظة: راجع الأحد',
+    'المرفق PDF؛ قصدي الأحد', 'المرفق PDF؛ تسليم الأحد الساعة ١٨:٠٠']) {
+    assert.equal(parseDue(`الاجتماع بكرا؛ ${deadline}؛ ${note}`, anchor).dueAt, null, note);
+  }
+  assert.equal(parseDue(`الاجتماع بكرا؛ ${deadline}؛ المرفق PDF؛ بتوقيت القاهرة`, anchor).draft?.zoneReview, true);
+  const timeMissing = parseDue('الاجتماع بكرا؛ التسليم السبت؛ صيغة الملف: PDF', anchor);
+  assert.equal(timeMissing.draft?.day, '2027-01-02');
+  assert.equal(timeMissing.draft?.hour, null);
 });

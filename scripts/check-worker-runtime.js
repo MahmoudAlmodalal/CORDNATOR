@@ -2005,7 +2005,7 @@ async function check(bundle, tooling) {
     assert.equal(reminderAttempts.at(-1).reply_parameters?.message_id, keptCard);
     assert.match(reminderAttempts.at(-1).text, /الموعد: 2020-01-15 17:30 بتوقيت القدس/u);
     const separateMeeting = { ...datedRequest, message_id: 2014,
-      text: 'أرسل الملخص: الاجتماع ١٦ يناير ٢٠٢٠ الساعة ١٨:٠٠ بتوقيت القاهرة؛ موعد التسليم ١٧ يناير ٢٠٢٠ الساعة ١٧:٠٠ بتوقيت القدس' };
+      text: 'أرسل الملخص: الاجتماع ١٦ يناير ٢٠٢٠ الساعة ١٨:٠٠ بتوقيت القاهرة؛ آخر موعد للتسليم ١٧ يناير ٢٠٢٠ الساعة ١٧:٠٠ بتوقيت القدس؛ صيغة الملف: PDF' };
     const foreignDelivery = { ...datedRequest, message_id: 2015,
       text: 'أرسل التقرير: الاجتماع ١٦ يناير ٢٠٢٠ الساعة ١٨:٠٠ بتوقيت القدس؛ موعد التسليم ١٧ يناير ٢٠٢٠ الساعة ١٧:٠٠ بتوقيت القاهرة' };
     await webhook(separateMeeting);
