@@ -1063,6 +1063,38 @@ test('compact numbered day choices share their calendar month and never fall bac
   assert.equal(parseDue('أرسل التقرير اليوم الساعة ١٨:٣٠', anchor).dueAt, '2026-12-29T16:30:00.000Z');
 });
 
+test('comma lists and repeated day markers do not add today to numbered choices', () => {
+  const anchor = '2026-12-31T14:00:00Z';
+  for (const [list, dates] of [
+    ['٢، ٣ أو ٤', ['2027-01-02', '2027-01-03', '2027-01-04']],
+    ['٢, ٣، أو ٤', ['2027-01-02', '2027-01-03', '2027-01-04']],
+    ['٢ أو اليوم ٣', ['2027-01-02', '2027-01-03']],
+    ['٢، اليوم ٣ أو اليوم ٤', ['2027-01-02', '2027-01-03', '2027-01-04']],
+  ]) {
+    const result = parseDue(`أرسل التقرير اليوم ${list} من الشهر القادم الساعة ١٨:٣٠`, anchor);
+    assert.equal(result.dueAt, null, list);
+    assert.deepEqual(result.draft?.calendarChoices, dates);
+    assert.equal(clarifyDue(result.draft, '2027-01-03').dueAt, '2027-01-03T16:30:00.000Z');
+  }
+  const invalid = parseDue('أرسل التقرير اليوم ٢، ٣ أو ٣٢ من الشهر القادم الساعة ١٨:٣٠', anchor);
+  assert.equal(invalid.dueAt, null);
+  assert.deepEqual(invalid.draft?.calendarChoices, ['2027-01-02', '2027-01-03']);
+  assert.equal(invalid.draft?.hour, null);
+  for (const text of [
+    'أرسل التقرير قبل اليوم ٢، ٣ أو ٤ من الشهر القادم الساعة ١٨:٣٠',
+    'أرسل التقرير اليوم ٢ أو اليوم ٣ من الشهر الهجري القادم الساعة ١٨:٣٠',
+    'أرسل التقرير اليوم ٢، ٣ أو ٤ من الشهر الهجري القادم الساعة ١٨:٣٠',
+  ]) {
+    const result = parseDue(text, anchor);
+    assert.equal(result.dueAt, null, text);
+    assert.equal(result.draft?.calendarChoices, undefined, text);
+  }
+  const labeled = parseDue('الاجتماع اليوم الساعة ١٣:٠٠؛ موعد التسليم اليوم ٢، ٣ أو ٤ من الشهر القادم الساعة ١٨:٣٠', anchor);
+  assert.deepEqual(labeled.draft?.calendarChoices, ['2027-01-02', '2027-01-03', '2027-01-04']);
+  assert.equal(clarifyDue(labeled.draft, '2027-01-03').dueAt, '2027-01-03T16:30:00.000Z');
+  assert.equal(parseDue('أرسل التقرير اليوم ٢٠ صفحة الساعة ١٨:٣٠', anchor).dueAt, '2026-12-31T16:30:00.000Z');
+});
+
 test('one clock written after a clean compact date choice is kept until the date is chosen', () => {
   const anchor = '2026-12-29T08:00:00Z';
   const result = parseDue('أرسل التقرير اليوم ٢ أو ٣ من الشهر القادم الساعة ١٨:٣٠.', anchor);

@@ -114,11 +114,14 @@ const tomorrow = dayPhrase(tomorrowWords);
 // "The second day" and compound ordinals qualify a day, not "today".
 const ordinalDayWord = 'الاول|الاخير|الثاني|التاني|الثالث|التالت|الرابع|الخامس|السادس|السابع|الثامن|التامن|التاسع|العاشر|الحادي|العشرون|العشرين|الثلاثون|الثلاثين';
 const inlineSpace = String.raw`[^\S\r\n\u2028\u2029]+`;
-const additionalNumberedDay = String.raw`(?:${inlineSpace}او${inlineSpace}\d+)`;
-const numberedDayChoices = String.raw`\d+${additionalNumberedDay}*`;
+const comma = String.raw`[^\S\r\n\u2028\u2029]*[،,][^\S\r\n\u2028\u2029]*`;
+const nextListDay = String.raw`(?:اليوم${inlineSpace})?\d+`;
+const orNumberedDay = String.raw`(?:(?:${inlineSpace}|${comma})او${inlineSpace}${nextListDay})`;
+const additionalNumberedDays = String.raw`(?:${orNumberedDay}+|(?:${comma}${nextListDay})+${orNumberedDay})`;
+const numberedDayChoices = String.raw`\d+${additionalNumberedDays}?`;
 const calendarUnit = String.raw`(?:(?:هذا|هذه)\s+)?(?:الشهر|السن[ةه]|العام)`;
 const numberedCalendarQualifier = String.raw`${numberedDayChoices}\s+من\s+${calendarUnit}`;
-const compactNumberedCalendarDays = dayPhrase(String.raw`اليوم${inlineSpace}\d+${additionalNumberedDay}+\s+من\s+${calendarUnit}`, 'gu');
+const compactNumberedCalendarDays = dayPhrase(String.raw`اليوم${inlineSpace}\d+${additionalNumberedDays}\s+من\s+${calendarUnit}`, 'gu');
 const today = dayPhrase(String.raw`اليوم(?!\s+(?:${ordinalDayWord}|${numberedCalendarQualifier})(?![\p{L}\p{M}\p{N}_]))`);
 const firstCalendarDay = String.raw`(?:اول\s+يوم|اليوم\s+الاول)`;
 const lastCalendarDay = String.raw`(?:اخر\s+يوم|اليوم\s+الاخير)`;
@@ -511,13 +514,13 @@ const shortDateTail = String.raw`(?=${inlineSpace}(?:(?:عند${inlineSpace})?ا
 const weekdayWithShortDate = dayPhrase(String.raw`(?:${weekdayAlternation})(?:${weekdayDateSeparator}${shortNumericDate}${shortDateTail}|${wrappedDatePattern(shortNumericDate)})`);
 const clockSlash = String.raw`(?<=(?<![\d:])${exactClock})[^\S\r\n]*/[^\S\r\n]*(?=(?:الساع[ةه][^\S\r\n]*)?${exactClock}(?![\p{L}\p{M}\p{N}_:]))`;
 const alternativeDays = /(?<![\p{L}\p{M}\p{N}_])او(?![\p{L}\p{M}\p{N}_])/u;
-function deliveryAlternatives(text) {
+function splitOutsideNumberedCalendarDays(text, splitOn) {
   const compact = Array.from(text.matchAll(compactNumberedCalendarDays));
-  if (!compact.length) return text.split(alternativeDays);
+  if (!compact.length) return text.split(splitOn);
   // Keep the shared qualifier and any preceding cutoff with the whole list.
   const clauses = [];
   let start = 0, index = 0;
-  for (const separator of text.matchAll(new RegExp(alternativeDays.source, 'gu'))) {
+  for (const separator of text.matchAll(new RegExp(splitOn.source, splitOn.flags + 'g'))) {
     while (compact[index] && compact[index].index + compact[index][0].length <= separator.index) index++;
     if (compact[index]?.index < separator.index) continue;
     clauses.push(text.slice(start, separator.index));
@@ -582,7 +585,7 @@ function separateDeliveryClause(normalized) {
   // Keep a timed meeting or an explicitly labeled work start separate
   // from delivery. A start date may have no clock. Do not strip references
   // inside a deadline or discard a third clause that might correct it.
-  const clauses = normalized.split(clauseBreak).map(clause => clause.trim()).filter(Boolean);
+  const clauses = splitOutsideNumberedCalendarDays(normalized, clauseBreak).map(clause => clause.trim()).filter(Boolean);
   if (clauses.length !== 2) return null;
   const delivery = clauses.filter(clause => {
     if (deliveryLabel.test(clause)) return true;
@@ -622,8 +625,9 @@ function parseDue(text, anchorIso) {
     .filter(Boolean).sort((a, b) => a.index - b.index)[0];
   // A clock or date after a relative event can belong to that event. Keep
   // only independent delivery details in the same clause before it.
-  const deadlineText = reference ? wording.slice(0, reference.index).split(clauseBreak).at(-1)?.trim() ?? '' : wording;
-  const clauses = deliveryAlternatives(deadlineText);
+  const deadlineText = reference
+    ? splitOutsideNumberedCalendarDays(wording.slice(0, reference.index), clauseBreak).at(-1)?.trim() ?? '' : wording;
+  const clauses = splitOutsideNumberedCalendarDays(deadlineText, alternativeDays);
   // A date or time attached to a duration's reference may be the start of
   // the duration, not the deadline (e.g. "two days after a dated meeting").
   const missingAnchor = clauses.map((clause, i) => {

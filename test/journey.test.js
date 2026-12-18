@@ -2897,16 +2897,17 @@ test('an unsupported ordinal day does not create a reminder until the coordinato
   assert.deepEqual(sent.map(reminder => reminder.replyTo), [1000]);
 });
 
-test('choosing one of two numbered dates keeps their explicitly shared hour and starts one reminder', async t => {
-  const now = new Date('2026-12-29T08:00:00Z');
+test('choosing from a comma-separated date list keeps its shared hour and starts one reminder', async t => {
+  const now = new Date('2026-12-31T14:00:00Z');
   const { db, cards, forward, press } = fixture(t, now);
-  await forward(1, 'أرسل تقرير الحضور اليوم ٢ أو ٣ من الشهر القادم الساعة ١٨:٣٠', 42, now.getTime() / 1000);
+  await forward(1, 'أرسل تقرير الحضور اليوم ٢، ٣ أو ٤ من الشهر القادم الساعة ١٨:٣٠', 42, now.getTime() / 1000);
   const task = () => db.prepare('SELECT due_at,due_draft FROM tasks WHERE id=1').get();
   assert.equal(task().due_at, null);
-  assert.deepEqual(JSON.parse(task().due_draft).calendarChoices, ['2027-01-02', '2027-01-03']);
+  assert.deepEqual(JSON.parse(task().due_draft).calendarChoices, ['2027-01-02', '2027-01-03', '2027-01-04']);
   assert.match(cards.get(1000).text, /الوقت المكتوب: 18:30 بتوقيت القدس/u);
   const sent = [];
   const tick = iso => sendReminders(db, new Date(iso), async (text, replyTo) => sent.push({ text, replyTo }));
+  await tick('2026-12-31T16:30:00Z');
   await tick('2027-01-02T16:30:00Z');
   assert.deepEqual(sent, []);
   await press(1000, '2027-01-03');
