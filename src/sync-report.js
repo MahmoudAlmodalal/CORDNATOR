@@ -325,6 +325,11 @@ function coordinatorQueueText(db, scoped) {
 const trainerName = name => name.replace(/\s+/gu, ' ').trim().slice(0, 160).replace(/[\uD800-\uDBFF]$/u, '');
 const monthIndex = month => Number(month.slice(0, 4)) * 12 + Number(month.slice(5, 7));
 
+function withBrokenRequestReview(db, trainerId, taskId, detail) {
+  const review = brokenRequestReviewCommand(db, taskId, trainerId);
+  return review ? `${detail}؛ قائمة المراجعة: ${review}` : detail;
+}
+
 function archivedRequestIssueText(db, target, issue) {
   const taskId = issue.taskId;
   if (!Number.isSafeInteger(taskId) || taskId <= 0) return describeIssue(issue);
@@ -339,9 +344,7 @@ function archivedRequestIssueText(db, target, issue) {
     const date = current.month == null ? ' لكن تاريخ الخطة الحالي غير صالح، و' : ' لكن ';
     return `${prior}؛ رابط الطلب مطابق الآن في الأرشيف،${date}${pending}`;
   }
-  const detail = describeIssue(issue);
-  const review = brokenRequestReviewCommand(db, taskId, target.trainer.id);
-  return review ? `${detail}؛ قائمة المراجعة: ${review}` : detail;
+  return withBrokenRequestReview(db, target.trainer.id, taskId, describeIssue(issue));
 }
 
 function taskDateIssueText(db, target, taskId) {
@@ -349,10 +352,12 @@ function taskDateIssueText(db, target, taskId) {
   const history = 'آخر فحص وجد تاريخًا غير صالح';
   const pending = 'لم يتأكّد تحديث الملف في فحص جديد';
   if (current.problem === 'out_of_scope') return `${history}؛ التكليف لم يعد ضمن نطاق الملف. ${pending}`;
-  if (current.problem === 'broken_link') return `آخر فحص: تاريخ غير صالح للتكليف #${taskId}؛ رابط الطلب غير صالح الآن، راجع الأرشيف`;
+  if (current.problem === 'broken_link') return withBrokenRequestReview(db, target.trainer.id, taskId,
+    `آخر فحص: تاريخ غير صالح للتكليف #${taskId}؛ رابط الطلب غير صالح الآن، راجع الأرشيف`);
   if (current.problem === 'invalid_date') {
-    const next = current.cardLinked ? `راجع البطاقة عبر /task ${taskId}` : 'الطلب غير مسجّل، راجع الأرشيف';
-    return `تاريخ غير صالح للتكليف #${taskId}؛ ${next}`;
+    const detail = `تاريخ غير صالح للتكليف #${taskId}`;
+    return current.cardLinked ? `${detail}؛ راجع البطاقة عبر /task ${taskId}`
+      : withBrokenRequestReview(db, target.trainer.id, taskId, `${detail}؛ الطلب غير مسجّل، راجع الأرشيف`);
   }
   const detail = current.month === target.month ? 'التاريخ صالح الآن محليًا'
     : `أصبح التكليف ضمن خطة شهر ${current.month} محليًا`;

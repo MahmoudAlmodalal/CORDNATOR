@@ -464,10 +464,35 @@ test('an unusable deadline holds only its trainer’s Sheets and /sync points to
   await report(90);
   assert.match(messages.at(-1), /تاريخ غير صالح للتكليف #1؛ الطلب غير مسجّل، راجع الأرشيف/u);
   assert.doesNotMatch(messages.at(-1), /\/task 1\b|أرسل الحضور|fake-january/u);
+  const followReview = async (pattern, message_id, expected) => {
+    const command = messages.at(-1).match(pattern)?.[1];
+    assert.ok(command);
+    await run({ ...options, update: { message: {
+      message_id, chat: { id: 7, type: 'private' }, from: { id: 7 }, text: command,
+    } } });
+    assert.match(messages.at(-1), expected);
+    assert.doesNotMatch(messages.at(-1), /أرسل الحضور|fake-january/u);
+  };
+  await followReview(/قائمة المراجعة: (\/pending روابط الطلبات id a)/u, 94, /#1 · الطلب غير مسجّل/u);
+  const setCardQueue = (status, pending) => {
+    const local = openDb(filename);
+    try {
+      local.prepare('UPDATE tasks SET status=? WHERE id=1').run(status);
+      local.prepare('UPDATE messages SET pending_view=? WHERE id=1').run(pending);
+    } finally { local.close(); }
+  };
+  setCardQueue('done', '{}');
+  await report(95);
+  await followReview(/قائمة المراجعة: (\/pending بطاقات موقوفة)/u, 96, /رسالة #1[^\n]+الطلب غير مسجّل/u);
+  setCardQueue('done', null);
+  await report(97);
+  assert.match(messages.at(-1), /الطلب غير مسجّل، راجع الأرشيف/u);
+  assert.doesNotMatch(messages.at(-1), /قائمة المراجعة:|\/task 1\b/u);
+  setCardQueue('waiting', null);
   updateDate('2026-01-16T14:40:00Z');
   await report(93);
   assert.match(messages.at(-1), /التاريخ صالح الآن محليًا[^\n]+لم يتأكّد تحديث الملف/u);
-  assert.doesNotMatch(messages.at(-1), /\/task 1\b|14:40|fake-january/u);
+  assert.doesNotMatch(messages.at(-1), /قائمة المراجعة:|\/task 1\b|14:40|fake-january/u);
   assert.equal(savedIssue(), priorIssue);
   changeReview('recorded');
   updateDate('2026-02-30T13:00:00Z');
@@ -483,6 +508,8 @@ test('an unusable deadline holds only its trainer’s Sheets and /sync points to
     await report(91 + i);
     assert.match(messages.at(-1), /تاريخ غير صالح للتكليف #1؛ رابط الطلب غير صالح/u);
     assert.doesNotMatch(messages.at(-1), /\/task 1\b|أرسل الحضور|fake-january/u);
+    await followReview(/قائمة المراجعة: (\/pending روابط الطلبات id a)/u, 98 + i,
+      i === 0 ? /#1 · المدرّب في الأرشيف لا يطابق التكليف/u : /#1 · الطلب القديم بلا رقم تكليف مرتبط/u);
   }
   changeLink('a', 1);
   assert.deepEqual(reads, ['fake-january-b']);
