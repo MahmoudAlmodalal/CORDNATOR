@@ -23,9 +23,13 @@ function timestamp(seconds) {
 
 function archive(db, message) {
   const origin = message?.forward_origin;
-  const text = message?.text ?? message?.caption;
+  // Keep a captionless forwarded document discoverable for manual intake.
+  // Its filename and Telegram file ID are not message content.
+  const fileId = message?.document?.file_id;
+  const hasDocument = typeof fileId === 'string' && fileId.trim().length > 0;
+  const text = message?.text ?? message?.caption ?? (hasDocument ? '' : undefined);
   const receivedAt = timestamp(message?.date);
-  if (!origin || typeof text !== 'string' || !text.length || !receivedAt
+  if (!origin || typeof text !== 'string' || (!text.length && !hasDocument) || !receivedAt
       || !usableMessageId(message.message_id) || !Number.isSafeInteger(message.chat?.id)) {
     return undefined;
   }

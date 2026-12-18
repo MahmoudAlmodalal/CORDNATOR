@@ -2954,3 +2954,36 @@ for (const [label, text] of [
     assert.deepEqual({ ...task() }, { due_at: selected, due_draft: null, last_reminder_for: selected });
   });
 }
+
+test('forwarded documents without captions stay in intake and never infer delivery from the filename', async t => {
+  const { db, cards, forward, press, update, chat, api } = fixture(t);
+  await forward(1, 'أرسل تقرير الحضور بتاريخ 2025-01-10 الساعة ١٦', 42);
+  const base = { chat, from: { id: 11 }, date: 1736334000,
+    document: { file_id: 'synthetic-file-id', file_name: 'تم إرسال التقرير.pdf' },
+    forward_origin: { type: 'user', sender_user: { id: 42 }, date: 1736157600 } };
+  const message = { ...base, message_id: 2 };
+  await update({ message });
+  await update({ message });
+  assert.equal(cards.size, 2);
+  assert.match(cards.get(1001).text, /لا يوجد نصّ أو تعليق محفوظ/u);
+  assert.doesNotMatch(cards.get(1001).text, /synthetic-file-id|تم إرسال التقرير\.pdf|تأكيد الربط/u);
+  const stored = db.prepare('SELECT original_text,type,review,task_id,candidate_id FROM messages WHERE id=2').get();
+  assert.deepEqual({ ...stored }, { original_text: '', type: 'unknown', review: 'pending', task_id: null, candidate_id: null });
+
+  const notices = [];
+  api.send = async text => notices.push(text);
+  const command = async (message_id, text) => update({ message: { chat, from: { id: 11 }, message_id, text } });
+  const intakeList = { chat, message_id: 3, text: '/pending فرز' };
+  await sendOpenTasks(db, new Date('2025-01-08T10:00:00Z'), intakeList, parsePendingRequest(intakeList), api.send);
+  assert.match(notices.join('\n'), /\/intake 2/u);
+  await command(4, '/intake 2');
+  assert.match(cards.get(1001).text, /لا يوجد نصّ أو تعليق محفوظ/u);
+
+  const status = () => db.prepare('SELECT status FROM tasks WHERE id=1').get().status;
+  assert.equal(status(), 'waiting');
+  await update({ message: { ...base, message_id: 5, caption: 'تم إرسال التقرير' } });
+  assert.match(cards.get(1002).text, /بانتظار التأكيد/u);
+  assert.equal(status(), 'waiting');
+  await press(1002, 'تأكيد الربط');
+  assert.equal(status(), 'done');
+});

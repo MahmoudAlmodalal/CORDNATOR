@@ -53,7 +53,7 @@ function renderCard(db, m, view = {}) {
   const retiredIntake = !draft && !damagedDraft && type === 'unknown' && m.review === 'pending'
     && m.task_id == null && person?.active === 0;
   const trainerBadge = (retiredIntake || (type === 'reply' && person?.active === 0)) ? ' · سابق' : '';
-  const lines = [`رسالة #${m.id} · ${types[type]}`, pages[textPage],
+  const lines = [`رسالة #${m.id} · ${types[type]}`, m.original_text.trim() ? pages[textPage] : 'لا يوجد نصّ أو تعليق محفوظ لهذه الرسالة.',
     'المدرب: ' + displayName(person?.name ?? 'غير محدد', 160 - trainerBadge.length) + trainerBadge];
   const rows = [];
   const button = (label, action, value = '') => ({
