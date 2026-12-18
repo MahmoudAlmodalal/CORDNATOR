@@ -6,7 +6,7 @@ const { sqlInstant, sqlDeadline, instantMillis } = require('./sql-timestamps');
 const { reminderQueue, unreadableReminderReceiptCountSql, unreadableReminderReceiptPageSql,
   unconfirmedReminderCountSql, unconfirmedReminderPageSql } = require('./reminder-query');
 const { awaitingReview, excludedFromReview } = require('./replies');
-const { awaitingIntake, brokenRequestCardLink } = require('./archive');
+const { awaitingIntake, brokenRequestCardLink, isForwarded } = require('./archive');
 const { groupedKpiIds, legacyFenceKpiIds } = require('./trainer-sheet-data');
 const { awaitingCorrection, readCorrectionDraft } = require('./corrections');
 const { telegramRetryAt } = require('./telegram-delivery');
@@ -280,7 +280,7 @@ function parseTaskFilter(argument) {
 }
 
 function parsePendingRequest(message) {
-  if (!Number.isSafeInteger(message?.message_id) || message.forward_origin || typeof message.text !== 'string') return null;
+  if (!Number.isSafeInteger(message?.message_id) || isForwarded(message) || typeof message.text !== 'string') return null;
   const input = message.text.trim();
   if (input === '/pending') return { filter: 'all' };
   const argument = input.match(/^\/pending\s+([\s\S]+)$/u)?.[1];

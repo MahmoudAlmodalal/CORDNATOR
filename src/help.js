@@ -1,5 +1,6 @@
 'use strict';
 
+const { isForwarded } = require('./archive');
 const { sendCommandReply } = require('./command-reply');
 
 const guide = [
@@ -63,7 +64,7 @@ const cloudflareGuide = [
 ].join('\n');
 
 function isHelpRequest(message) {
-  return Number.isSafeInteger(message?.message_id) && !message.forward_origin &&
+  return Number.isSafeInteger(message?.message_id) && !isForwarded(message) &&
     typeof message.text === 'string' && message.text.trim() === '/help';
 }
 

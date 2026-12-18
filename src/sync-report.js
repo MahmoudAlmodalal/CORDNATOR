@@ -13,7 +13,7 @@ const { summaryDeliveryStatus, deadlineDecisionStatus, pendingCardCounts, blocke
 const { scheduledCheckTimestamp, scheduledExecutionStart, scheduledResult } = require('./schedule-status');
 const { readDirectory } = require('./db');
 const { parseTrainerScope, trainersMatchingAlias } = require('./trainers');
-const { awaitingIntake } = require('./archive');
+const { awaitingIntake, isForwarded } = require('./archive');
 const { awaitingReview } = require('./replies');
 const { awaitingCorrection } = require('./corrections');
 const { kpiLabels, unlinkedKpiGroups, unlinkedPlanMonths, planPlacementPreview, currentPlanDate, currentKpiDate, archivedKpiHoldContext, groupedKpiIds } = require('./trainer-sheet-data');
@@ -21,7 +21,7 @@ const { planMissingCommand, planConflictsCommand } = require('./plan-missing-rep
 const { kpiHoldRecordStatus, kpiHoldRecordWarning, activeKpiHoldReceipts } = require('./kpi-hold-receipt');
 
 function parseSyncRequest(message) {
-  if (!Number.isSafeInteger(message?.message_id) || message.forward_origin || typeof message.text !== 'string') return null;
+  if (!Number.isSafeInteger(message?.message_id) || isForwarded(message) || typeof message.text !== 'string') return null;
   const input = message.text.trim();
   if (input === '/sync') return { month: '' };
   const argument = input.match(/^\/sync\s+([\s\S]+)$/u)?.[1];
@@ -41,7 +41,7 @@ function parseReportScope(argument) {
 }
 
 function parseKpiHoldsRequest(message) {
-  if (!Number.isSafeInteger(message?.message_id) || message.forward_origin || typeof message.text !== 'string') return null;
+  if (!Number.isSafeInteger(message?.message_id) || isForwarded(message) || typeof message.text !== 'string') return null;
   const input = message.text.trim();
   if (!/^\/kpiholds(?=\s|$)/u.test(input)) return null;
   const argument = input.slice('/kpiholds'.length).trim();

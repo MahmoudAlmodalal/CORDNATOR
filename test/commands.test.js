@@ -3734,3 +3734,49 @@ test('correction queue keeps blocked drafts visible without offering an unusable
   }
   assert.deepEqual(records(), before);
 });
+
+test('private reports treat forwarded command text as content, not a new request', async t => {
+  const { options, filename } = fixture(t);
+  const { isHelpRequest } = require('../src/help');
+  const { parsePendingRequest } = require('../src/summary');
+  const { parseSyncRequest, parseKpiHoldsRequest } = require('../src/sync-report');
+  const cases = [
+    ['/help', isHelpRequest, /\/pending متأخر/u],
+    ['/pending ٧ أيام', parsePendingRequest, /تكليفات/u],
+    ['/sync ٢٠٢٦-٠١', parseSyncRequest, /OneDrive/u],
+    ['/kpiholds ٢٠٢٦-٠١', parseKpiHoldsRequest, /لا توجد استثناءات تقييم فعّالة/u],
+  ];
+  const output = [];
+  const api = {
+    async send(text, replyTo) { output.push({ text, replyTo }); },
+    async card() { assert.fail('these reports must not open cards'); },
+    async upload() { assert.fail('these reports must not start uploads'); },
+    sheets: { async read() { assert.fail('these reports must not read Sheets'); },
+      async write() { assert.fail('these reports must not write Sheets'); } },
+  };
+  const dispatch = message => run({ ...options, api, update: { message } });
+  const direct = (text, message_id) => ({ text, message_id, from: { id: 7 },
+    chat: { id: 7, type: 'private' }, date: 1768478400 });
+  for (const [index, [command, parse]] of cases.entries()) {
+    const message = direct(command, 70 + index);
+    assert.ok(parse(message));
+    assert.ok(!parse({ ...message, forward_origin: { type: 'hidden_user', date: 1768478300 } }));
+    // Test actual delivery with legacy metadata, not merely the parser.
+    await dispatch({ ...message, forward_date: 1768478300 });
+  }
+  assert.deepEqual(output, [], 'no private report was requested directly');
+  const db = openDb(filename);
+  try {
+    assert.deepEqual(db.prepare(`SELECT key FROM settings WHERE key GLOB 'help:7:7[0-3]'
+      OR key GLOB 'pending_report:7:7[0-3]' OR key GLOB 'sync_report:7:7[0-3]'
+      OR key GLOB 'kpi_holds_report:7:7[0-3]'`).all(), []);
+  } finally { db.close(); }
+
+  for (const [index, [command, , heading]] of cases.entries()) {
+    const message = direct(command, 80 + index);
+    await dispatch(message);
+    assert.equal(output.length, index + 1);
+    assert.equal(output.at(-1).replyTo, message.message_id);
+    assert.match(output.at(-1).text, heading);
+  }
+});
