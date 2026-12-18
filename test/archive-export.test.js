@@ -3,6 +3,9 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const ExcelJS = require('exceljs');
+const { mkdtempSync, rmSync } = require('node:fs');
+const { tmpdir } = require('node:os');
+const { join } = require('node:path');
 const { openDb, loadTrainers } = require('../src/db');
 const { archive } = require('../src/archive');
 const { archiveWorkbook, archiveFingerprint, archiveSnapshot } = require('../src/archive-export');
@@ -161,4 +164,40 @@ test('archive ordering uses actual forwarding time and keeps unreadable dates bl
   ]);
   assert.equal(sheet.getCell(2, 4).value, null);
   assert.equal(sheet.getCell(5, 2).value, 'لا يُسقط من الأرشيف');
+});
+
+test('a captionless forwarded document keeps its archive row and intake number after restart', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'captionless-archive-'));
+  const filename = join(dir, 'tracker.sqlite');
+  let db = openDb(filename);
+  t.after(() => { db.close(); rmSync(dir, { recursive: true, force: true }); });
+  loadTrainers(db, [{ id: 'a', name: 'مدرّب تجريبي', telegram_id: 42 }]);
+  const chat = { id: 7, type: 'private' };
+  const forwarded = { chat, from: { id: 7 }, message_id: 41, date: Date.UTC(2026, 11, 18, 8) / 1000,
+    document: { file_id: 'synthetic-private-file', file_name: 'synthetic-private-name.pdf' },
+    forward_origin: { type: 'user', sender_user: { id: 42 }, date: Date.UTC(2026, 11, 18, 7) / 1000 } };
+  const cards = [];
+  const api = { async card(id, value) { cards.push(value.text); return id ?? cards.length + 500; }, async send() {} };
+  const visit = message => handleUpdate(db, { message }, { chatId: 7, coordinatorId: 7 }, api);
+  const caption = '  ملاحظة كما وردت\nبدون تعديل  ';
+  await visit(forwarded);
+  await visit({ ...forwarded, message_id: 42, date: forwarded.date + 60, caption });
+  db.close();
+  db = openDb(filename);
+  const book = new ExcelJS.Workbook();
+  await book.xlsx.load(await archiveWorkbook(db));
+  const sheet = book.getWorksheet('أرشيف الرسائل');
+  assert.equal(sheet.rowCount, 3);
+  assert.equal(sheet.getCell('A2').value, '7:41');
+  assert.equal(sheet.getCell('B2').value ?? '', '');
+  assert.equal(sheet.getCell('C2').value, '2026-12-18 10:00:00');
+  assert.equal(sheet.getCell('H2').value, null);
+  assert.equal(sheet.getCell('I2').value, 41);
+  assert.equal(sheet.getCell('B3').value, caption);
+  assert.doesNotMatch(JSON.stringify(sheet.getSheetValues()), /synthetic-private/u);
+  await visit({ chat, from: { id: 7 }, message_id: 51, text: `/intake ${sheet.getCell('I2').value}` });
+  assert.match(cards.at(-1), /رسالة #41[^\n]+\nلا يوجد نصّ أو تعليق محفوظ/u);
+  assert.equal(db.prepare('SELECT count(*) AS total FROM tasks').get().total, 0);
+  assert.deepEqual({ ...db.prepare('SELECT type,review,task_id,original_text FROM messages WHERE id=41').get() },
+    { type: 'unknown', review: 'pending', task_id: null, original_text: '' });
 });
