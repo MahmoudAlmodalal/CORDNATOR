@@ -1741,6 +1741,8 @@ test('written-out compact clock alternatives wait for a time, not merely an AM o
   ]) assert.equal(parseDue(text, anchor).dueAt, '2027-01-01T15:00:00.000Z', text);
 });
 
+const rangeDue = anchor => ({ dueAt: null, draft: { ...startDue(anchor).draft, rangeReview: true } });
+
 test('shared-month day ranges and conjunctions require one exact deadline', () => {
   const anchor = '2026-12-31T14:00:00Z';
   for (const wording of [
@@ -1756,9 +1758,9 @@ test('shared-month day ranges and conjunctions require one exact deadline', () =
     'اليوم ٢ إلى ٣ من الشهر القادم أو بكرا',
   ]) {
     const text = `أرسل التقرير ${wording} الساعة ١٨:٣٠`;
-    assert.deepEqual(parseDue(text, anchor), startDue(anchor), text);
+    assert.deepEqual(parseDue(text, anchor), rangeDue(anchor), text);
   }
-  assert.deepEqual(parseDue('أرسل التقرير من اليوم ٢ إلى ٣ من الشهر القادم', anchor), startDue(anchor));
+  assert.deepEqual(parseDue('أرسل التقرير من اليوم ٢ إلى ٣ من الشهر القادم', anchor), rangeDue(anchor));
   assert.equal(parseDue('أرسل التقرير اليوم ٢ و٣ صفحات الساعة ١٨:٣٠', anchor).dueAt,
     '2026-12-31T16:30:00.000Z');
   assert.equal(parseDue('الاجتماع من اليوم ٢ إلى ٣ من الشهر القادم الساعة ١٨:٣٠؛ موعد التسليم بكرا الساعة ١٧:٠٠', anchor).dueAt,
@@ -1780,7 +1782,7 @@ test('named month and year day spans never inherit an endpoint clock', () => {
     'من اليوم ٢ الساعة ١٧:٠٠ إلى اليوم ٣ الساعة ١٨:٣٠ من الشهر القادم',
   ]) {
     const text = `تسليم التقرير ${wording}`;
-    assert.deepEqual(parseDue(text, anchor), startDue(anchor), text);
+    assert.deepEqual(parseDue(text, anchor), rangeDue(anchor), text);
   }
   assert.equal(parseDue('تسليم التقرير ٣ يناير ٢٠٢٧ الساعة ١٨:٣٠', anchor).dueAt, '2027-01-03T16:30:00.000Z');
   assert.equal(parseDue('تسليم التقرير اليوم، المطلوب من ٢ إلى ٣ صفحات الساعة ١٨:٣٠', anchor).dueAt,
@@ -1802,7 +1804,7 @@ test('fully written calendar ranges never present endpoints as alternative deadl
     'من ٢ يناير ٢٠٢٧ الساعة ١٧:٠٠ إلى ٣ يناير ٢٠٢٧',
   ]) {
     const text = `أرسل التقرير ${range} الساعة ١٨:٣٠`;
-    assert.deepEqual(parseDue(text, anchor), startDue(anchor), text);
+    assert.deepEqual(parseDue(text, anchor), rangeDue(anchor), text);
   }
   assert.equal(parseDue('الاجتماع من ٢ يناير ٢٠٢٧ حتى ٣ يناير ٢٠٢٧ الساعة ١٨:٣٠؛ التسليم بكرا الساعة ١٧:٠٠', anchor).dueAt,
     '2027-01-01T15:00:00.000Z');
@@ -1820,9 +1822,9 @@ test('relative and weekday delivery windows do not save an endpoint', () => {
     'من اليوم للجمعة الجاية', 'من الجمعة الجاي لغايه يوم الاثنين',
   ]) {
     const text = `أرسل التقرير ${range} الساعة ١٨:٣٠`;
-    assert.deepEqual(parseDue(text, anchor), startDue(anchor), text);
+    assert.deepEqual(parseDue(text, anchor), rangeDue(anchor), text);
   }
-  assert.deepEqual(parseDue('أرسل التقرير من اليوم لبكرا', anchor), startDue(anchor));
+  assert.deepEqual(parseDue('أرسل التقرير من اليوم لبكرا', anchor), rangeDue(anchor));
   assert.deepEqual(parseDue('أرسل التقرير من اليوم لبكرا الساعة ١٨:٣٠ بتوقيت القاهرة', anchor).draft,
     { ...startDue(anchor).draft, zoneReview: true });
   for (const [text, dueAt] of [
@@ -1846,7 +1848,7 @@ test('compact and boundary date ranges still require one independent deadline', 
     'آخر يوم من هذا الشهر إلى أول يوم من الشهر القادم',
   ]) {
     const text = `أرسل التقرير ${range} الساعة ١٨:٣٠`;
-    assert.deepEqual(parseDue(text, anchor), startDue(anchor), text);
+    assert.deepEqual(parseDue(text, anchor), rangeDue(anchor), text);
   }
   assert.equal(parseDue('أرسل من ٢ إلى ٣ صفحات اليوم الساعة ١٨:٣٠', anchor).dueAt, '2026-12-31T16:30:00.000Z');
   assert.equal(parseDue('أرسل التقرير بعد يومين الساعة ١٨:٣٠', anchor).dueAt, '2027-01-02T16:30:00.000Z');
@@ -1855,4 +1857,29 @@ test('compact and boundary date ranges still require one independent deadline', 
     '2027-01-01T15:00:00.000Z');
   const alternatives = parseDue('أرسل التقرير الجمعة أو السبت الساعة ١٨:٣٠', anchor);
   assert.deepEqual(alternatives.draft?.calendarChoices, ['2027-01-01', '2027-01-02']);
+});
+
+test('a range explanation survives draft navigation and clears after choosing an exact date', () => {
+  const anchor = '2026-12-31T14:00:00Z';
+  const draft = parseDue('أرسل التقرير الجمعة للسبت الساعة ١٨:٣٠', anchor).draft;
+  assert.match(duePrompt(draft).text, /المذكور نطاق تواريخ.*يومًا وساعة محدّدين/u);
+  assert.deepEqual(readDueDraft(JSON.stringify(draft)), draft);
+  const next = duePrompt(draft).options.find(option => option.label === 'الأسبوع التالي');
+  const paged = clarifyDue(draft, next.value).draft;
+  assert.equal(paged.rangeReview, true);
+  assert.match(duePrompt(readDueDraft(JSON.stringify(paged))).text, /نطاق تواريخ/u);
+  const chosen = clarifyDue(paged, paged.page).draft;
+  assert.equal(Object.hasOwn(chosen, 'rangeReview'), false);
+  assert.equal(chosen.day, paged.page);
+  const dateOnly = enterDueDate(draft, '٣ يناير ٢٠٢٧');
+  assert.equal(dateOnly.dueAt, null);
+  assert.equal(Object.hasOwn(dateOnly.draft, 'rangeReview'), false);
+  assert.equal(enterDueDate(draft, '٣ يناير ٢٠٢٧ ١٩:١٥').dueAt, '2027-01-03T17:15:00.000Z');
+  for (const invalid of [
+    { rangeReview: false }, { rangeReview: null }, { rangeReview: 'true' },
+    { day: '2027-01-01' }, { hour: 18 }, { minute: 30 }, { period: 'pm' },
+    { calendarChoices: ['2027-01-01', '2027-01-02'] },
+    { zoneReview: true }, { weekdayReview: true }, { yearReview: true },
+  ]) assert.equal(readDueDraft(JSON.stringify({ ...draft, ...invalid })), null);
+  assert.deepEqual(readDueDraft(JSON.stringify(startDue(anchor).draft)), startDue(anchor).draft);
 });

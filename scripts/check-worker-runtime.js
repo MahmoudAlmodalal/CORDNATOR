@@ -1641,7 +1641,7 @@ async function check(bundle, tooling) {
       await webhook(morning);
       const morningCard = 100 + sends.length;
       if (fixture.dateRange) {
-        assert.match(sends.at(-1).text, /في أي يوم يحين الموعد/u);
+        assert.match(sends.at(-1).text, /المذكور نطاق تواريخ/u);
         assert.doesNotMatch(sends.at(-1).text, /وجدت أكثر من تاريخ|الوقت المكتوب/u);
       } else {
         assert.match(sends.at(-1).text, /وقت دقيق/u);
@@ -1671,10 +1671,17 @@ async function check(bundle, tooling) {
       const savedHourDraft = JSON.parse(beforeMorning.due_draft);
       assert.equal(savedHourDraft.day, fixture.dateRange ? null : fixture.day);
       assert.equal(savedHourDraft.hour, null);
-      if (fixture.dateRange) assert.equal(savedHourDraft.calendarChoices, undefined);
+      if (fixture.dateRange) {
+        assert.equal(savedHourDraft.calendarChoices, undefined);
+        assert.equal(savedHourDraft.rangeReview, true);
+      }
       assert.equal(beforeMorning.last_reminder_for, null);
 
       runtime = boot();
+      if (fixture.dateRange) {
+        await webhook({ message_id: 1756, text: '/pending توضيح الموعد' });
+        assert.match(sends.at(-1).text, / · موعد بانتظار التحديد · نطاق تواريخ يحتاج موعدًا محددًا · \/task 1751$/u);
+      }
       if (fixture.replayOriginal) {
         const beforeReplay = [sends.length, edits.length];
         await webhook(morning);
