@@ -367,15 +367,27 @@ function kpiHoldBinding(message, month) {
   ])).digest('hex');
 }
 
-function kpiHoldContext(db, id) {
+function readKpiHoldCandidate(db, id, editing) {
   if (!Number.isSafeInteger(id) || id <= 0) return null;
   const message = db.prepare(`SELECT id,message_key,trainer_id,original_text,original_at,received_at,revision,
     ${messageInstant()} AS sent_instant
-    FROM messages WHERE id=? AND type='note' AND review='recorded' AND trainer_id IS NOT NULL AND draft IS NULL`).get(id);
+    FROM messages WHERE id=? AND type='note' AND review='recorded' AND trainer_id IS NOT NULL
+      AND (draft IS NOT NULL)=?`).get(id, Number(editing));
   if (!message || message.sent_instant != null) return null;
   const month = explicitKpiMonth(message.original_text);
-  if (!month) return null;
+  return month ? { message, month } : null;
+}
+
+function kpiHoldContext(db, id) {
+  const candidate = readKpiHoldCandidate(db, id, false);
+  if (!candidate) return null;
+  const { message, month } = candidate;
   return { month, trainerId: message.trainer_id, revision: message.revision, binding: kpiHoldBinding(message, month) };
+}
+
+// A draft can supply a navigation hint, never a hold confirmation or binding.
+function kpiHoldCorrectionTrainer(db, id) {
+  return readKpiHoldCandidate(db, id, true)?.message.trainer_id ?? null;
 }
 
 
@@ -784,4 +796,4 @@ function sheetRecordsByMonth(db, trainerId, months, now, targetsByMonth = new Ma
 }
 
 module.exports = { RecordDateError, RecordLinkError, PlanWeekConflictError, kpiEntry, inspectKpi, explicitKpiMonth, inspectKpiGroup, hasMultipleKpiScores, hasLegacyFenceHiddenKpi, legacyFenceKpiIds, hasNumberedKpiHeading, groupedKpiCandidate, groupedKpiIds, groupedKpiAcknowledged, setGroupedKpiAcknowledged, invalidateGroupedKpiAcknowledgement, invalidGroupedKpiAcknowledgementCount, staleKpiHoldCounts, kpiLabels, kpiRow, explicitKpiArchiveDateStatus, implicitKpiPeriod, sheetRecordsByMonth,
-  sheetText, sheetWeek, unlinkedPlanMonths, unlinkedPlanTasks, unresolvedPlanWeeks, unlinkedKpiGroups, planPlacementPreview, currentPlanDate, currentKpiDate, ineligiblePlanWeekChoiceCount, planWeekConflictContext, kpiHoldContext };
+  sheetText, sheetWeek, unlinkedPlanMonths, unlinkedPlanTasks, unresolvedPlanWeeks, unlinkedKpiGroups, planPlacementPreview, currentPlanDate, currentKpiDate, ineligiblePlanWeekChoiceCount, planWeekConflictContext, kpiHoldContext, kpiHoldCorrectionTrainer };

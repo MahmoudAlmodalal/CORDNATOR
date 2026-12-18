@@ -5781,7 +5781,34 @@ test('a private coordinator can preview, confirm and undo a hold for one invalid
   assert.match(messages.at(-1), /لم يُحفظ التغيير[^]*بطاقة التقييم: \/kpicard 41$/u);
   assert.doesNotMatch(messages.at(-1), /٨٠٪|٨٢٪|fixture-|[a-f0-9]{16}/u);
   assert.equal(receipt(), undefined);
-  await command(15, hold);
+  const editNote = db.prepare('UPDATE messages SET draft=? WHERE id=?');
+  const correction = '{"type":"note","trainer_id":"a","task_id":null,"fixture":"private edit"}';
+  editNote.run(correction, 41);
+  editNote.run(correction, 42); // A valid date still cannot qualify for this hint.
+  const duringDraft = archive();
+  for (const [id, text] of [[56, hold], [57, '/kpihold 41 clear']]) {
+    await command(id, text);
+    assert.match(messages.at(-1), /لم يُحفظ التغيير؛ ملاحظة التقييم قيد التصحيح[^]*\/pending تصحيح id a$/u);
+    assert.doesNotMatch(messages.at(-1), /\/kpihold|\/kpicard|٨٠٪|private edit|[a-f0-9]{16}|fixture-/u);
+    assert.equal(receipt(), undefined);
+  }
+  await command(58, '/kpihold 42 hold');
+  assert.match(messages.at(-1), /لا توجد بهذا الرقم/u);
+  assert.doesNotMatch(messages.at(-1), /\/pending تصحيح/u);
+  await command(59, hold, { trainers: [] });
+  assert.match(messages.at(-1), /لا توجد بهذا الرقم/u);
+  assert.doesNotMatch(messages.at(-1), /\/pending تصحيح/u);
+  assert.deepEqual(archive(), duringDraft);
+  await command(60, '/pending تصحيح id a');
+  assert.match(messages.at(-1), /\/correction 41\b/u);
+  assert.doesNotMatch(messages.at(-1), /٨٠٪|private edit/u);
+  assert.deepEqual(archive(), duringDraft);
+  editNote.run(null, 41);
+  editNote.run(null, 42);
+  await command(61, '/kpihold 41 hold');
+  const returned = messages.at(-1).match(/\/kpihold 41 hold [a-f0-9]{16}/u)?.[0];
+  assert.ok(returned);
+  await command(15, returned);
   assert.match(messages.at(-1), /استُثني التقييم #41/u);
   const saved = receipt();
   assert.equal(JSON.parse(saved).held, true);

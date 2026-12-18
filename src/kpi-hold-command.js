@@ -3,7 +3,7 @@
 const { createHash, randomBytes } = require('node:crypto');
 const { readDirectory, transaction } = require('./db');
 const { sheetTargets } = require('./trainer-sheets');
-const { kpiHoldContext } = require('./trainer-sheet-data');
+const { kpiHoldContext, kpiHoldCorrectionTrainer } = require('./trainer-sheet-data');
 const { kpiHoldKey, parseKpiHold } = require('./kpi-hold-receipt');
 const { sendCommandReply } = require('./command-reply');
 
@@ -15,7 +15,13 @@ function resolveKpiHold(db, trainers, { noteId, action, token }) {
 
   const context = kpiHoldContext(db, noteId);
   const trainer = context && directory.get(context.trainerId);
-  if (!trainer) return 'لا توجد بهذا الرقم ملاحظة تقييم مسجّلة ذات تاريخ غير صالح وشهر محدّد لمدرّب في الدليل. راجع /sync.';
+  if (!trainer) {
+    const editingTrainer = context ? null : kpiHoldCorrectionTrainer(db, noteId);
+    if (editingTrainer && directory.has(editingTrainer)) {
+      return `لم يُحفظ التغيير؛ ملاحظة التقييم قيد التصحيح.\nمسودّات المدرّب: /pending تصحيح id ${editingTrainer}`;
+    }
+    return 'لا توجد بهذا الرقم ملاحظة تقييم مسجّلة ذات تاريخ غير صالح وشهر محدّد لمدرّب في الدليل. راجع /sync.';
+  }
   const target = targets.find(item => item.trainer.id === trainer.id && item.month === context.month);
   const mappedFile = target?.spreadsheetId ?? null;
   const key = kpiHoldKey(noteId);
