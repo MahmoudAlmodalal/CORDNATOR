@@ -1471,6 +1471,9 @@ async function check(bundle, tooling) {
         forwardDelay: 0, chosen: 'الساعة ٥ إلا تلت مساءً', localTime: '16:40', utcTime: '14:40' },
       { name: 'fractional-delivery-range', anchor: '2020-01-14T09:00:00Z', when: 'بكرا بين ٥ إلا تلت والـ٦ مساءً',
         day: '2020-01-15', forwardDelay: 0, chosen: '١٧:٣٠', localTime: '17:30', utcTime: '15:30' },
+      { name: 'labeled-numeric-clock-reply', anchor: '2020-01-14T09:00:00Z', when: 'بكرا عالظهر',
+        day: '2020-01-15', forwardDelay: 0, chosen: 'الساعة ٤:٣٠ مساءً', localTime: '16:30', utcTime: '14:30',
+        rejected: ['الساعة ١٦:٣٠ صباحًا', 'الساعة ١٦:٣٠ بتوقيت القاهرة'] },
     ]) {
       stateDir = mkdtempSync(join(dataDir, `approximate-hour-${fixture.name}-probe-`));
       runtime = boot();
@@ -1505,6 +1508,14 @@ async function check(bundle, tooling) {
       runtime = boot();
       const morningReply = { message_id: 1752, date: Math.floor(Date.now() / 1000), text: chosen,
         reply_to_message: { message_id: morningCard } };
+      if (fixture.rejected) {
+        const beforeRejected = [edits.length, reminderAttempts.length, downloads.length];
+        for (const [index, text] of fixture.rejected.entries()) {
+          await webhook({ ...morningReply, message_id: 1753 + index, text });
+        }
+        await tick(200);
+        assert.deepEqual([edits.length, reminderAttempts.length, downloads.length], beforeRejected);
+      }
       await webhook(morningReply);
       assert.equal(edits.at(-1).message_id, morningCard);
       assert.ok(edits.at(-1).text.split('\n').includes(`الموعد: ${fixture.day} ${localTime}`));
