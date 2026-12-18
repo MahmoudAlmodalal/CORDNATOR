@@ -2016,3 +2016,30 @@ test('a different time zone on a separately labeled meeting does not change a Je
     assert.equal(result.draft?.zoneReview, true, text);
   }
 });
+
+test('explicit final-delivery labels keep a separate meeting out of the deadline', () => {
+  const anchor = '2026-12-31T14:00:00Z';
+  for (const label of [
+    'آخر موعد للتسليم', 'آخر موعد تسليم', 'آخر وقت للتسليم',
+    'الموعد النهائي للتسليم', 'الموعد النهائي لتسليم الملخص', 'موعد التسليم',
+  ]) {
+    const delivery = `${label} السبت الساعة ١٧:٠٠ بتوقيت القدس`;
+    assert.equal(parseDue(`الاجتماع بكرا بتوقيت القاهرة؛ ${delivery}`, anchor).dueAt, '2027-01-02T15:00:00.000Z', label);
+    assert.equal(parseDue(`${delivery}؛ الاجتماع بكرا`, anchor).dueAt, '2027-01-02T15:00:00.000Z', label);
+  }
+  const missingTime = parseDue('الاجتماع بكرا؛ آخر موعد للتسليم السبت', anchor);
+  assert.equal(missingTime.dueAt, null);
+  assert.equal(missingTime.draft?.day, '2027-01-02');
+  assert.equal(missingTime.draft?.hour, null);
+  const missingDay = parseDue('اجتماع بكرا؛ الموعد النهائي للتسليم الساعة ١٧:٠٠', anchor);
+  assert.equal(missingDay.draft?.day, null);
+  assert.equal(missingDay.draft?.hour, 17);
+  const generic = parseDue('الاجتماع ١ يناير ٢٠٢٧؛ آخر موعد ٢ يناير ٢٠٢٧ الساعة ١٧:٠٠', anchor);
+  assert.equal(generic.dueAt, null);
+  assert.equal(generic.draft?.day, null);
+  for (const text of [
+    'الاجتماع بكرا؛ آخر موعد للتسليم قبل الاجتماع الساعة ١٧:٠٠',
+    'الاجتماع بكرا؛ الموعد النهائي للتسليم بعد الاجتماع الساعة ١٧:٠٠',
+    'الاجتماع الجمعة للسبت؛ آخر موعد للتسليم السبت الساعة ١٧:٠٠؛ أو الأحد',
+  ]) assert.equal(parseDue(text, anchor).dueAt, null, text);
+});

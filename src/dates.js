@@ -595,7 +595,8 @@ const meetingWords = '(?:ال)?(?:اجتماع|لقاء)';
 const separateMeeting = new RegExp(String.raw`(?:^|:\s*)(?:(?:عندي|عندنا|لدينا|عنا|فيه)\s+)?${meetingWords}(?![\p{L}\p{M}\p{N}_])`, 'u');
 const workStartWords = String.raw`(?:بدء|بداي[ةه])\s+العمل`;
 const separateWorkStart = new RegExp(String.raw`(?:^|:\s*)(?:موعد\s+)?${workStartWords}(?![\p{L}\p{M}\p{N}_])`, 'u');
-const deliveryLabel = /^[وف]?(?:موعد\s+)?(?:ال)?تسليم(?![\p{L}\p{M}\p{N}_])/u;
+// A final deadline is independently labeled only when it explicitly says delivery.
+const deliveryLabel = /^[وف]?(?:(?:موعد\s+)?(?:ال)?تسليم|(?:اخر\s+(?:موعد|وقت)|(?:الموعد|الوقت)\s+النهائي)\s+(?:لل|ل|ال)?تسليم)(?![\p{L}\p{M}\p{N}_])/u;
 // Recognize an independently phrased delivery instruction, not every mention of an offset.
 const deliveryInstruction = /^(?:(?:يرجى|الرجاء|برجاء|نرجو|من فضلك|لو سمحت)\s+)?(?:ارسل|ارسال|ابعت(?:لي|لنا)?|ابعث(?:لي|لنا)?|ارفع|رفع|سلم|تسليم)\s+/u;
 const otherEventMention = dayPhrase(String.raw`(?:${meetingWords}|${workStartWords})`);
