@@ -1495,7 +1495,8 @@ async function check(bundle, tooling) {
     console.log('Local workerd retained rejected deadline edits across restart and archive repair, then applied only a fresh coordinator reply.');
 
     for (const fixture of [
-      { name: 'tomorrow-morning', anchor: '2020-01-14T09:00:00Z', when: 'بكرا الصبح', day: '2020-01-15', forwardDelay: 0 },
+      { name: 'compact-clock-choice-across-new-year', anchor: '2020-12-31T21:50:00Z', when: 'بكرا الساعة ١٧ أو ١٨',
+        day: '2021-01-01', forwardDelay: 21600, chosen: '١٧:٣٠', localTime: '17:30', utcTime: '15:30', replayOriginal: true },
       // The original message was already on Dec 30 in Jerusalem, even though UTC was still Dec 29.
       { name: 'morning-across-new-year', anchor: '2020-12-29T22:30:00Z', when: 'بعد يومين الصبح', day: '2021-01-01', forwardDelay: 172800 },
       { name: 'spoken-third-hour', anchor: '2020-01-14T09:00:00Z', when: 'بكرا المسا', day: '2020-01-15',
@@ -1542,6 +1543,14 @@ async function check(bundle, tooling) {
       assert.equal(beforeMorning.last_reminder_for, null);
 
       runtime = boot();
+      if (fixture.replayOriginal) {
+        const beforeReplay = [sends.length, edits.length];
+        await webhook(morning);
+        // Both alternative times are already past in this synthetic scenario.
+        await tick(200);
+        assert.deepEqual([sends.length, edits.length], beforeReplay);
+        assert.deepEqual([reminderAttempts.length, downloads.length], morningEffects);
+      }
       const morningReply = { message_id: 1752, date: Math.floor(Date.now() / 1000), text: chosen,
         reply_to_message: { message_id: morningCard } };
       if (fixture.rejected) {
@@ -1572,6 +1581,11 @@ async function check(bundle, tooling) {
         const before = [sends.length, edits.length];
         await webhook(forwardedClock);
         assert.deepEqual([sends.length, edits.length], before);
+      }
+      if (fixture.replayOriginal) {
+        const beforeReplay = [sends.length, edits.length];
+        await webhook(morning);
+        assert.deepEqual([sends.length, edits.length], beforeReplay);
       }
       await webhook(morningReply);
       await tick(200);
