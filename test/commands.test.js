@@ -3883,6 +3883,45 @@ test('/sync summarizes open broken request links even without queued cards or de
   assert.deepEqual(current(), before);
 });
 
+test('choosing among matching trainers restarts correction review without losing a valid continuation', async t => {
+  const { request, filename } = fixture(t, db => db.exec(`
+    INSERT INTO trainers(id,name,alias) VALUES ('a','أحمد سالم','أحمد'),('b','أحمد مروان','أحمد');
+    INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,draft) VALUES
+      (401,'fixture:401','محتوى خاص','2026-01-15T07:00:00Z','a','note','recorded','{"type":"note","trainer_id":"a","task_id":null}'),
+      (302,'fixture:302','محتوى خاص','2026-01-15T10:00:00Z','a','note','recorded',NULL),
+      (201,'fixture:201','محتوى خاص','2026-01-15T11:00:00Z','a','note','recorded','{"type":"note","trainer_id":"a","task_id":null}'),
+      (402,'fixture:402','محتوى خاص','2026-01-15T08:00:00Z','b','note','recorded','{"type":"note","trainer_id":"b","task_id":null}'),
+      (202,'fixture:202','محتوى خاص','2026-01-15T12:00:00Z','b','note','recorded','{"type":"note","trainer_id":"b","task_id":null}');
+    INSERT INTO settings(key,value) VALUES ('export_pending','1');`));
+  const snapshot = () => {
+    const db = openDb(filename);
+    try {
+      return [db.prepare('SELECT * FROM messages ORDER BY id').all(),
+        db.prepare("SELECT * FROM settings WHERE key NOT GLOB 'pending_report:*' ORDER BY key").all()];
+    } finally { db.close(); }
+  };
+  const before = snapshot(), reports = [], command = '/pending تصحيح';
+  const api = { async send(text) { reports.push(text); },
+    async card() { assert.fail('review must not open or edit a card'); },
+    async upload() { assert.fail('review must not export'); } };
+  const rows = report => Array.from(report.matchAll(/^• رسالة #(\d+)/gmu), match => Number(match[1]));
+  await request(command + ' بعد ٣٠٢ #أحمد', api, 320);
+  assert.match(reports[0], /أكثر من مدرب[^\n]+من البداية/u);
+  const choices = [...reports[0].matchAll(/\/pending تصحيح id ([ab])$/gmu)];
+  assert.deepEqual(choices.map(([, id]) => id).sort(), ['a', 'b']);
+  for (const [index, [choice, id]] of choices.entries()) {
+    await request(choice, api, 321 + index);
+    assert.deepEqual(rows(reports.at(-1)), id === 'a' ? [401, 201] : [402, 202]);
+  }
+  // The previous page's draft was resolved, but its saved position still works.
+  await request(command + ' بعد ٣٠٢ id a', api, 323);
+  assert.deepEqual(rows(reports.at(-1)), [201]);
+  await request(command + ' بعد ٣٠٢ #أحمد_مروان', api, 324);
+  assert.deepEqual(rows(reports.at(-1)), [202]);
+  for (const report of reports) assert.doesNotMatch(report, /محتوى خاص|fixture:|trainer_id/u);
+  assert.deepEqual(snapshot(), before);
+});
+
 test('correction queue keeps blocked drafts visible without offering an unusable card shortcut', async t => {
   const { request, filename } = fixture(t, db => db.exec(`
     INSERT INTO trainers(id,name) VALUES ('a','أحمد'),('b','سامي'),('c','باسل'),('d','رامي');
