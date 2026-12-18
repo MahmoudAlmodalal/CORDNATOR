@@ -19,6 +19,8 @@ const localClock = new Intl.DateTimeFormat('en-CA', {
 const limit = 4096;
 const taskSources = `tasks JOIN trainers ON trainers.id=tasks.trainer_id
   LEFT JOIN messages request ON request.id=tasks.id AND request.type='request' AND request.task_id=tasks.id AND request.trainer_id=tasks.trainer_id`;
+// The source join also inspects correction drafts. Keep card eligibility separate.
+const taskCardAvailable = "(request.id IS NOT NULL AND request.review IS 'recorded')";
 const openTask = "tasks.status IN ('waiting', 'following')";
 const invalidDeadlineLabel = 'مواعيد غير صالحة';
 const invalidDeadlineCommand = `/pending ${invalidDeadlineLabel}`;
@@ -37,7 +39,7 @@ function invalidDeadlineCount(db) {
 function deadlineDecisionStatus(db) {
   let actionable = 0, unreadable = 0;
   const recoveryCards = [];
-  const query = db.prepare(`SELECT tasks.id, tasks.due_draft, request.id IS NOT NULL AS has_task_card FROM ${taskSources}
+  const query = db.prepare(`SELECT tasks.id, tasks.due_draft, ${taskCardAvailable} AS has_task_card FROM ${taskSources}
     WHERE ${openTask} AND ${unlockedDeadlineDraft} ORDER BY tasks.id`);
   for (const { id, due_draft: raw, has_task_card } of readRows(query)) {
     if (readDueDraft(raw)) actionable++;
@@ -71,7 +73,8 @@ function summaryPages(db, now, {
   const invalidDeadlines = filter === 'invalid_deadline';
   const proposedReplies = filter === 'proposed_reply';
   const dueReminders = filter === 'due_reminders';
-  const linkHint = dueReminders ? `\n\nلمراجعة روابط الطلبات: ${brokenRequestLinksCommand(undefined, onlyTrainer ?? undefined)}` : '';
+  const offersCard = deadlineChoices || damagedDrafts || invalidDeadlines || dueReminders;
+  const linkHint = offersCard ? `\n\nلمراجعة روابط الطلبات: ${brokenRequestLinksCommand(undefined, onlyTrainer ?? undefined)}` : '';
   const overdue = filter === 'overdue';
   const undated = filter === 'undated';
   const asOf = now.getTime();
@@ -86,7 +89,7 @@ function summaryPages(db, now, {
     SELECT tasks.id, tasks.trainer_id, trainers.name, tasks.title, tasks.status, tasks.due_at, tasks.due_draft,
       ${dueInstant} AS due_instant,
       request.draft IS NOT NULL AS correction_pending,
-      (request.id IS NOT NULL ${dueReminders ? "AND request.review='recorded'" : ''}) AS has_task_card,
+      ${taskCardAvailable} AS has_task_card,
       ${proposedReplies ? '1' : hasProposedReply} AS review_pending
     FROM ${taskSources}
     WHERE ${openTask} ${onlyTrainer == null ? '' : 'AND tasks.trainer_id = ?'}
@@ -131,7 +134,6 @@ function summaryPages(db, now, {
     const trainer = `\n\n${preview(row.name, 250)}`;
     const prefix = '\n• ';
     const review = !deadlineChoices && row.review_pending ? ' · ردّ مقترح بانتظار التأكيد' : '';
-    const offersCard = deadlineChoices || damagedDrafts || invalidDeadlines || dueReminders;
     const reference = (offersCard && row.has_task_card ? '/task ' : '#') + row.id
       + (offersCard && !row.has_task_card ? ' · رابط الطلب غير صالح' : '');
     const suffix = ` — ${statuses[row.status]} · ${when}${review} · ${reference}`;
@@ -139,7 +141,7 @@ function summaryPages(db, now, {
     const maxTitle = limit - continuation.length - trainer.length - prefix.length - suffix.length - linkHint.length;
     const item = prefix + preview(row.title, maxTitle) + suffix;
     let group = trainerId === row.trainer_id ? '' : trainer;
-    const broken = dueReminders && !row.has_task_card;
+    const broken = offersCard && !row.has_task_card;
     if (body.length + group.length + item.length + (pageHasBroken || broken ? linkHint.length : 0) > limit) {
       finishPage();
       body = continuation;

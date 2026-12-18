@@ -916,8 +916,8 @@ test('/sync counts first dates and replacements that /pending توضيح الم�
     insert.run(4, 'a', 'مسودة خاصة تالفة', null, '{synthetic-corrupt', 'waiting', null);
     insert.run(5, 'a', 'تكليف مغلق', null, draft, 'done', null);
     insert.run(6, 'b', 'تكليف المدرب السابق', null, draft, 'waiting', null);
-    const link = db.prepare(`INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,task_id)
-      VALUES (?,?, 'نص تجريبي خاص','2026-01-15T11:00:00Z',?,'request',?)`);
+    const link = db.prepare(`INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,task_id)
+      VALUES (?,?, 'نص تجريبي خاص','2026-01-15T11:00:00Z',?,'request','recorded',?)`);
     for (const [id, trainer] of [[1,'a'],[2,'a'],[4,'a'],[6,'b']]) link.run(id, 'fixture:' + id, trainer, id);
     db.exec("INSERT INTO settings(key,value) VALUES ('export_pending','1')");
   });
@@ -947,6 +947,52 @@ test('/sync counts first dates and replacements that /pending توضيح الم�
   assert.match(inbox[3], /مواعيد بانتظار الاختيار: 3 · \/pending توضيح الموعد/u);
   assert.match(inbox[3], /مسودّات موعد غير قابلة للقراءة: 1 · \/task 4/u);
   assert.doesNotMatch(inbox[3], /موعد أول|موعد بديل|تكليف المدرب السابق|synthetic-corrupt|مسودة خاصة تالفة|\/task [12356]/u);
+  assert.deepEqual(snapshot(), before);
+});
+
+test('deadline reports offer card shortcuts only for recorded requests', async t => {
+  const draft = JSON.stringify(parseDue('اليوم الساعة ١٢ ليلًا', '2026-01-15T12:00:00Z').draft);
+  const { request, filename } = fixture(t, db => {
+    db.exec("INSERT INTO trainers(id,name) VALUES ('a','مدرب تجريبي')");
+    const task = db.prepare("INSERT INTO tasks(id,trainer_id,title,due_at,due_draft,last_reminder_for) VALUES (?,'a',?,?,?,?)");
+    const archived = db.prepare(`INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,task_id)
+      VALUES (?,?,'نص أرشيف خاص','2026-01-15T11:00:00Z','a','request',?,?)`);
+    for (const [id, title, due, value, review, receipt] of [
+      [41, 'موعد يحتاج إصلاحًا', '2026-02-30T14:00:00Z', '{synthetic damaged', 'pending', null],
+      [42, 'موعد قابل للإصلاح', '2026-02-30T14:00:00Z', '{synthetic damaged', 'recorded', null],
+      [43, 'اختيار موعد محجوب', '2026-01-15T14:30:00Z', draft, 'pending', null],
+      [44, 'اختيار موعد متاح', '2026-01-15T14:30:00Z', draft, 'recorded', '2026-01-15T14:30:00Z'],
+    ]) {
+      task.run(id, title, due, value, receipt);
+      archived.run(id, 'fixture:' + id, review, id);
+    }
+  });
+  const snapshot = () => {
+    const db = openDb(filename, { readOnly: true });
+    try { return ['tasks', 'messages'].map(table => db.prepare(`SELECT * FROM ${table} ORDER BY id`).all()); }
+    finally { db.close(); }
+  };
+  const before = snapshot(), sent = [];
+  const api = { async send(text) { sent.push(text); },
+    async card() { assert.fail('a report must not send cards'); },
+    async upload() { assert.fail('a report must not export'); } };
+  await request('/sync', api, 70);
+  assert.match(sent[0], /مسودّات موعد غير قابلة للقراءة: 2 · \/task 42/u);
+  assert.match(sent[0], /مواعيد بانتظار الاختيار: 2/u);
+  assert.doesNotMatch(sent[0], /\/task 41|نص أرشيف خاص|synthetic/u);
+  for (const [index, [command, blocked, available]] of [
+    ['/pending مسودات موعد تالفة', 41, 42],
+    ['/pending مواعيد غير صالحة', 41, 42],
+    ['/pending توضيح الموعد', 43, 44],
+  ].entries()) {
+    await request(command, api, 71 + index);
+    const page = sent.at(-1);
+    assert.ok(page.includes(`#${blocked} · رابط الطلب غير صالح`));
+    assert.ok(page.includes(`/task ${available}`));
+    assert.ok(!page.includes(`/task ${blocked}`));
+    assert.match(page, /\/pending روابط الطلبات/u);
+    assert.doesNotMatch(page, /نص أرشيف خاص|synthetic/u);
+  }
   assert.deepEqual(snapshot(), before);
 });
 

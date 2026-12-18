@@ -327,14 +327,15 @@ test('deadline diagnostics stream drafts while keeping counts and recovery links
       (2002,'a','تصحيح معلّق','waiting','synthetic locked draft');
     INSERT INTO messages(id,message_key,trainer_id,type,original_text,received_at,task_id,draft)
     VALUES (2002,'fixture:locked','a','request','محتوى تجريبي خاص','2026-01-15T10:00:00Z',2002,'synthetic correction');`);
-  db.exec(`INSERT INTO messages(id,message_key,trainer_id,type,original_text,received_at,task_id)
-    SELECT id, 'fixture:'||id, 'a', 'request', 'محتوى تجريبي خاص', '2026-01-15T10:00:00Z', id
-    FROM tasks WHERE id IN (1,3,5)`);
+  db.exec(`INSERT INTO messages(id,message_key,trainer_id,type,original_text,received_at,task_id,review)
+    SELECT id, 'fixture:'||id, 'a', 'request', 'محتوى تجريبي خاص', '2026-01-15T10:00:00Z', id,
+      CASE WHEN id=1 THEN 'pending' ELSE 'recorded' END
+    FROM tasks WHERE id IN (1,3,5,7,9)`);
   db.prepare('UPDATE tasks SET due_draft=? WHERE id<=2000 AND id%2=0').run(raw);
   const counts = { streamed: 0, bulk: 0 };
   const adapter = streaming => ({ prepare(sql) {
     const statement = db.prepare(sql);
-    if (!sql.includes('SELECT tasks.id, tasks.due_draft, request.id IS NOT NULL')) return statement;
+    if (!sql.startsWith('SELECT tasks.id, tasks.due_draft,')) return statement;
     return {
       all() {
         const rows = statement.all();
@@ -346,7 +347,7 @@ test('deadline diagnostics stream drafts while keeping counts and recovery links
       } } : {}),
     };
   } });
-  const expected = { actionable: 1000, unreadable: 1000, recoveryCards: [1,3,5] };
+  const expected = { actionable: 1000, unreadable: 1000, recoveryCards: [3,5,7] };
   assert.deepEqual(deadlineDecisionStatus(adapter(false)), expected);
   assert.deepEqual(deadlineDecisionStatus(adapter(true)), expected);
   assert.deepEqual(counts, { streamed: 2000, bulk: 0 });
@@ -354,8 +355,8 @@ test('deadline diagnostics stream drafts while keeping counts and recovery links
   await sendSyncReport(db, [], { message_id: 205, chat: { id: 7 } }, { month: '' },
     async text => { reply = text; }, () => Date.parse(now));
   assert.match(reply, /مواعيد بانتظار الاختيار: 1000/u);
-  assert.match(reply, /مسودّات موعد غير قابلة للقراءة: 1000 · \/task 1، \/task 3، \/task 5/u);
-  assert.doesNotMatch(reply, /synthetic|تجريبي خاص|\/task 7|\/task 200[12]/u);
+  assert.match(reply, /مسودّات موعد غير قابلة للقراءة: 1000 · \/task 3، \/task 5، \/task 7/u);
+  assert.doesNotMatch(reply, /synthetic|تجريبي خاص|\/task [19]\b|\/task 200[12]/u);
   assert.equal(db.prepare('SELECT due_draft FROM tasks WHERE id=1').get().due_draft, 'synthetic raw draft 1');
 });
 
