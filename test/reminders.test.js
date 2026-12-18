@@ -458,3 +458,34 @@ test('due and unconfirmed reminder lists agree with retry eligibility after a de
   assert.deepEqual(attempts, [2, 3, 4, 3, 2]);
   assert.equal(unconfirmedReminderCount(db), 0);
 });
+
+test('reminder reports do not offer links to matching but unrecorded requests', async t => {
+  const { parsePendingRequest, sendOpenTasks } = require('../src/summary');
+  const { db, add } = fixture(t);
+  const addRequest = db.prepare(`INSERT INTO messages
+    (id,message_key,original_text,received_at,type,review,trainer_id,task_id,card_id)
+    VALUES(?,?,'نص خاص تجريبي',?,'request',?,'ahmad',?,?)`);
+  for (const [id, review] of [[1, 'recorded'], [2, 'pending'], [3, 'excluded']]) {
+    add('تكليف تجريبي ' + id);
+    addRequest.run(id, 'fixture:' + id, due, review, id, 100 + id);
+    db.prepare('INSERT INTO reminder_unconfirmed(task_id,deadline) VALUES(?,?)').run(id, due);
+  }
+  const show = async (message_id, text) => {
+    const pages = [];
+    const message = { message_id, text, chat: { id: 7 } };
+    await sendOpenTasks(db, new Date(due), message, parsePendingRequest(message), async body => pages.push(body));
+    return pages.join('\n');
+  };
+  for (const [id, command] of [[91, '/pending تذكيرات'], [92, '/pending محاولات التذكير']]) {
+    const output = await show(id, command);
+    assert.match(output, /\/task 1\b/u);
+    assert.match(output, /#2 · رابط الطلب غير صالح/u);
+    assert.match(output, /#3 · رابط الطلب غير صالح/u);
+    assert.doesNotMatch(output, /\/task [23]\b|نص خاص تجريبي/u);
+  }
+  const diagnostics = await show(93, '/pending روابط الطلبات');
+  for (const id of [2, 3]) assert.ok(diagnostics.includes(`#${id} · الطلب غير مسجّل`));
+  assert.doesNotMatch(diagnostics, /#1\b|نص خاص تجريبي/u);
+  assert.equal(dueReminderCount(db, new Date(due)), 3);
+  assert.equal(unconfirmedReminderCount(db), 3);
+});

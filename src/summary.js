@@ -85,7 +85,8 @@ function summaryPages(db, now, {
   const query = db.prepare(`
     SELECT tasks.id, tasks.trainer_id, trainers.name, tasks.title, tasks.status, tasks.due_at, tasks.due_draft,
       ${dueInstant} AS due_instant,
-      request.draft IS NOT NULL AS correction_pending, request.id IS NOT NULL AS has_task_card,
+      request.draft IS NOT NULL AS correction_pending,
+      (request.id IS NOT NULL ${dueReminders ? "AND request.review='recorded'" : ''}) AS has_task_card,
       ${proposedReplies ? '1' : hasProposedReply} AS review_pending
     FROM ${taskSources}
     WHERE ${openTask} ${onlyTrainer == null ? '' : 'AND tasks.trainer_id = ?'}
@@ -648,16 +649,17 @@ function brokenRequestLinksReport(db, after, trainer) {
       WHEN request.trainer_id IS NOT tasks.trainer_id THEN 'trainer'
       WHEN request.task_id IS NULL THEN 'legacy'
       WHEN request.task_id IS NOT tasks.id THEN 'task'
+      WHEN request.review IS NOT 'recorded' THEN 'review'
       ELSE NULL END AS issue
     FROM tasks LEFT JOIN messages request ON request.id=tasks.id
     WHERE ${openTask} AND tasks.id>? ${trainer ? 'AND tasks.trainer_id=?' : ''}
     AND (request.id IS NULL OR request.type IS NOT 'request' OR request.trainer_id IS NOT tasks.trainer_id
-         OR request.task_id IS NOT tasks.id)
+         OR request.task_id IS NOT tasks.id OR request.review IS NOT 'recorded')
     ORDER BY tasks.id LIMIT 21`).all(after ?? 0, ...(trainer ? [trainer.id] : []));
   if (!rows.length) return 'لا توجد روابط طلبات أخرى تحتاج إلى مراجعة ضمن هذا العرض.';
   const labels = { missing: 'الطلب الأصلي غير موجود', type: 'السجل ليس طلبًا',
     trainer: 'المدرّب في الأرشيف لا يطابق التكليف', legacy: 'الطلب القديم بلا رقم تكليف مرتبط',
-    task: 'الطلب مرتبط برقم تكليف مختلف' };
+    task: 'الطلب مرتبط برقم تكليف مختلف', review: 'الطلب غير مسجّل' };
   const lines = ['تكليفات مفتوحة لا يمكن فتح بطاقاتها من رابط الطلب:',
     ...rows.slice(0, 20).map(({ id, issue }) => `• #${id} · ${labels[issue]}`),
     'هذه القائمة للمراجعة فقط؛ لم يتغيّر أي تكليف أو تذكير.'];

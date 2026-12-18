@@ -249,10 +249,10 @@ test('private reminder review distinguishes the repeated hour without revealing 
       (9,'a','hidden task two','2025-10-26T01:30:00+02:00','hidden receipt 2'),
       (10,'a','hidden normal task','2025-10-27T01:30:00+02:00','hidden receipt 3'),
       (11,'b','hidden other trainer','2025-10-26T01:30:00+02:00','hidden receipt 4');
-    INSERT INTO messages(id,message_key,original_text,received_at,type,trainer_id,task_id) VALUES
-      (3,'fixture:3','hidden archived text','2025-10-25T12:00:00Z','request','a',3),
-      (9,'fixture:9','hidden archived text','2025-10-25T12:00:00Z','request','a',9),
-      (10,'fixture:10','hidden archived text','2025-10-25T12:00:00Z','request','a',10);
+    INSERT INTO messages(id,message_key,original_text,received_at,type,review,trainer_id,task_id) VALUES
+      (3,'fixture:3','hidden archived text','2025-10-25T12:00:00Z','request','recorded','a',3),
+      (9,'fixture:9','hidden archived text','2025-10-25T12:00:00Z','request','recorded','a',9),
+      (10,'fixture:10','hidden archived text','2025-10-25T12:00:00Z','request','recorded','a',10);
     INSERT INTO reminder_unconfirmed(task_id,deadline) VALUES
       (3,'2025-10-25T22:30:00Z'),(9,'2025-10-25T23:30:00Z'),
       (10,'2025-10-26T23:30:00Z'),(11,'2025-10-25T23:30:00Z');
@@ -338,8 +338,8 @@ test('/pending تأكيد التذكيرات shows a private paged list without 
     insert.run(25, 'a', 'rescheduled fixture', 'waiting', '2026-01-15T10:00:00Z', '2026-01-14T10:00:00Z');
     insert.run(26, 'a', 'bad deadline fixture', 'waiting', '2026-02-30T10:00:00Z', 'hidden receipt');
     insert.run(27, 'a', 'untouched fixture', 'waiting', '2026-01-15T10:00:00Z', null);
-    const link = db.prepare(`INSERT INTO messages(id,message_key,original_text,received_at,type,trainer_id,task_id)
-      VALUES (?,?,'hidden archived text','2026-01-14T09:00:00Z','request',?,?)`);
+    const link = db.prepare(`INSERT INTO messages(id,message_key,original_text,received_at,type,review,trainer_id,task_id)
+      VALUES (?,?,'hidden archived text','2026-01-14T09:00:00Z','request','recorded',?,?)`);
     for (let id = 1; id <= 23; id++) if (id !== 21) link.run(id, 'fixture:' + id, id === 22 || id === 23 ? 'b' : 'a', id);
   });
   const replies = [];
@@ -3556,7 +3556,7 @@ test('/pending روابط الطلبات privately pages broken request links wi
   const { request, filename } = fixture(t, db => {
     db.exec("INSERT INTO trainers(id,name,alias,active) VALUES ('a','أحمد','أحمد',0),('b','سارة','سارة',1)");
     const put = db.prepare("INSERT INTO tasks(id,trainer_id,title,status,due_at,last_reminder_for) VALUES (?,?,'عنوان خاص تجريبي',?,'2026-01-15T15:00:00Z','2026-01-15T15:00:00Z')");
-    const link = db.prepare("INSERT INTO messages(id,message_key,original_text,received_at,type,trainer_id,task_id) VALUES (?,?,'نص خاص تجريبي','2026-01-15T10:00:00Z',?,?,?)");
+    const link = db.prepare("INSERT INTO messages(id,message_key,original_text,received_at,type,review,trainer_id,task_id) VALUES (?,?,'نص خاص تجريبي','2026-01-15T10:00:00Z',?,'recorded',?,?)");
     for (let id = 1; id <= 27; id++) put.run(id, id === 26 ? 'b' : 'a', id === 27 ? 'done' : 'waiting');
     link.run(1,'fixture:1','request','a',1);
     link.run(2,'fixture:2','note','a',2);
