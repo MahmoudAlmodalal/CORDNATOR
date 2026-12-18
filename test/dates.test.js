@@ -1083,3 +1083,22 @@ test('the missing-year prompt stays on the calendar until the coordinator enters
     { zoneReview: true }, { day: '2027-01-15' }, { hour: 17, period: '24h' },
   ]) assert.equal(readDueDraft(JSON.stringify({ ...draft, ...extra })), null);
 });
+
+test('a prayer or iftar reference keeps the day but needs a delivery hour', () => {
+  const anchor = '2026-12-16T09:00:00Z';
+  for (const text of [
+    'أرسل التقرير الخميس بعد صلاة العصر',
+    'أرسل التقرير الخميس قبل الإفطار',
+    'أرسل التقرير بكرا بعد صلاة المغرب',
+  ]) {
+    const parsed = parseDue(text, anchor);
+    assert.equal(parsed.dueAt, null, text);
+    assert.equal(parsed.draft?.day, '2026-12-17', text);
+    assert.equal(parsed.draft?.hour, null, text);
+    assert.match(duePrompt(parsed.draft).text, /وقت دقيق/u);
+    assert.equal(enterDueTime(parsed.draft, '١٧:٣٠').dueAt, '2026-12-17T15:30:00.000Z');
+  }
+  const explicit = parseDue('أرسل التقرير الخميس بعد صلاة العصر، موعد التسليم الساعة ١٧:٣٠', anchor);
+  assert.equal(explicit.dueAt, '2026-12-17T15:30:00.000Z');
+  assert.equal(parseDue('أرسل التقرير الخميس', anchor).dueAt, '2026-12-17T21:59:00.000Z');
+});
