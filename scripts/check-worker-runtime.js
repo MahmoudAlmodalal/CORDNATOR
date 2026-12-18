@@ -1445,21 +1445,31 @@ async function check(bundle, tooling) {
     assert.deepEqual(withDeadlineStore(true, deadlineState), repairedDeadline);
     runtime = boot();
 
-    const typedTime = { message_id: 1705, date: Math.floor(Date.now() / 1000), text: '١٨:٣٠',
-      reply_to_message: { message_id: draftCardId } };
-    await webhook(typedTime);
-    assert.match(edits.at(-1).text, /^الموعد: 2027-01-16 18:30$/mu);
+    const typedDateTime = { message_id: 1705, date: Math.floor(Date.now() / 1000),
+      text: '١٧ كانون الثاني ٢٠٢٧ ١٨:٣٠ بتوقيت القدس', reply_to_message: { message_id: draftCardId } };
+    await webhook({ ...typedDateTime, message_id: 1707, text: '١٧ كانون الثاني ٢٠٢٧ ١٨:٣٠ بتوقيت القاهرة' });
+    assert.deepEqual([edits.length, reminderAttempts.length, downloads.length], heldEffects);
+    await webhook(typedDateTime);
+    assert.equal(edits.at(-1).message_id, draftCardId);
+    assert.match(edits.at(-1).text, /^الموعد: 2027-01-17 18:30$/mu);
     assert.doesNotMatch(edits.at(-1).text, /اليوم المختار/u);
+    await restart();
     const afterSave = [sends.length, edits.length];
-    await webhook(typedTime);
-    assert.deepEqual([sends.length, edits.length], afterSave, 'the same time reply must not apply twice');
+    await webhook(typedDateTime);
+    assert.deepEqual([sends.length, edits.length], afterSave, 'the same combined date and time reply must not apply twice');
+    await webhook({ message_id: 1708, text: '/pending 2027-01-17' });
+    assert.match(sends.at(-1).text, /2027-01-17 18:30[^\n]*#1701/u);
+    for (const [index, oldDay] of ['2027-01-15', '2027-01-16'].entries()) {
+      await webhook({ message_id: 1709 + index, text: `/pending ${oldDay}` });
+      assert.doesNotMatch(sends.at(-1).text, /#1701/u);
+    }
     assert.deepEqual([reminderAttempts.length, downloads.length], beforeDeadlineProbe.slice(2));
     await runtime.dispose();
     runtime = undefined;
     const savedDraftStore = new DatabaseSync(findDisposableTracker(stateDir, [1701]), { readOnly: true });
     try {
       const task = savedDraftStore.prepare('SELECT due_at,due_draft,last_reminder_for FROM tasks WHERE id=1701').get();
-      assert.deepEqual({ ...task }, { due_at: '2027-01-16T16:30:00.000Z', due_draft: null, last_reminder_for: null });
+      assert.deepEqual({ ...task }, { due_at: '2027-01-17T16:30:00.000Z', due_draft: null, last_reminder_for: null });
     } finally { savedDraftStore.close(); }
     console.log('Local workerd retained rejected deadline edits across restart and archive repair, then applied only a fresh coordinator reply.');
 
