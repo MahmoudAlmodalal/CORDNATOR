@@ -1835,3 +1835,24 @@ test('relative and weekday delivery windows do not save an endpoint', () => {
   assert.deepEqual(parseDue('أرسل التقرير اليوم أو بكرا الساعة ١٨:٣٠', anchor).draft?.calendarChoices,
     ['2026-12-31', '2027-01-01']);
 });
+
+test('compact and boundary date ranges still require one independent deadline', () => {
+  const anchor = '2026-12-31T14:00:00Z';
+  for (const range of [
+    'الجمعة للسبت', 'اليوم لبكرا', 'اليوم إلى بكرا', 'الجمعة–السبت',
+    'من بكرا إلى بعد أسبوع', 'من بعد يومين إلى بعد ٣ أيام',
+    'بين بعد يومين وبعد أسبوع', 'من بعد يومين إلى بكرا',
+    'من اليوم إلى نهاية الأسبوع', 'من اليوم إلى أول يوم من الشهر القادم',
+    'آخر يوم من هذا الشهر إلى أول يوم من الشهر القادم',
+  ]) {
+    const text = `أرسل التقرير ${range} الساعة ١٨:٣٠`;
+    assert.deepEqual(parseDue(text, anchor), startDue(anchor), text);
+  }
+  assert.equal(parseDue('أرسل من ٢ إلى ٣ صفحات اليوم الساعة ١٨:٣٠', anchor).dueAt, '2026-12-31T16:30:00.000Z');
+  assert.equal(parseDue('أرسل التقرير بعد يومين الساعة ١٨:٣٠', anchor).dueAt, '2027-01-02T16:30:00.000Z');
+  assert.equal(parseDue('أرسل التقرير أول يوم من الشهر القادم الساعة ١٨:٣٠', anchor).dueAt, '2027-01-01T16:30:00.000Z');
+  assert.equal(parseDue('الاجتماع الجمعة للسبت الساعة ١٨:٣٠؛ موعد التسليم يوم الجمعة الساعة ١٧:٠٠', anchor).dueAt,
+    '2027-01-01T15:00:00.000Z');
+  const alternatives = parseDue('أرسل التقرير الجمعة أو السبت الساعة ١٨:٣٠', anchor);
+  assert.deepEqual(alternatives.draft?.calendarChoices, ['2027-01-01', '2027-01-02']);
+});
