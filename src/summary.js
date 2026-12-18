@@ -646,6 +646,14 @@ function brokenRequestLinksCommand(after, trainerId) {
   return '/pending روابط الطلبات' + (after == null ? '' : ` بعد ${after}`) + (trainerId == null ? '' : ` id ${trainerId}`);
 }
 
+const brokenRequestLinksSource = `FROM tasks LEFT JOIN messages request ON request.id=tasks.id
+  WHERE ${openTask} AND (request.id IS NULL OR request.type IS NOT 'request' OR request.trainer_id IS NOT tasks.trainer_id
+    OR request.task_id IS NOT tasks.id OR request.review IS NOT 'recorded')`;
+
+function brokenRequestLinkCount(db) {
+  return db.prepare(`SELECT count(*) AS total ${brokenRequestLinksSource} AND tasks.id>0`).get().total;
+}
+
 function brokenRequestLinksReport(db, after, trainer) {
   const rows = db.prepare(`SELECT tasks.id, CASE
       WHEN request.id IS NULL THEN 'missing'
@@ -655,10 +663,7 @@ function brokenRequestLinksReport(db, after, trainer) {
       WHEN request.task_id IS NOT tasks.id THEN 'task'
       WHEN request.review IS NOT 'recorded' THEN 'review'
       ELSE NULL END AS issue
-    FROM tasks LEFT JOIN messages request ON request.id=tasks.id
-    WHERE ${openTask} AND tasks.id>? ${trainer ? 'AND tasks.trainer_id=?' : ''}
-    AND (request.id IS NULL OR request.type IS NOT 'request' OR request.trainer_id IS NOT tasks.trainer_id
-         OR request.task_id IS NOT tasks.id OR request.review IS NOT 'recorded')
+    ${brokenRequestLinksSource} AND tasks.id>? ${trainer ? 'AND tasks.trainer_id=?' : ''}
     ORDER BY tasks.id LIMIT 21`).all(after ?? 0, ...(trainer ? [trainer.id] : []));
   if (!rows.length) return 'لا توجد روابط طلبات أخرى تحتاج إلى مراجعة ضمن هذا العرض.';
   const labels = { missing: 'الطلب الأصلي غير موجود', type: 'السجل ليس طلبًا',
@@ -824,4 +829,4 @@ async function sendOpenTasks(db, now, message, request, send, clock = () => now.
 
 module.exports = { sendSummary, dailySummaryProgress, summaryDeliveryStatus, deadlineDecisionStatus,
   parsePendingRequest, sendOpenTasks, groupedKpiCommand, pendingReportBackupWarnings, pendingCardCounts, blockedCardCommand, blockedCardHeading, unconfirmedCardCommand, reminderReceiptCommand, unconfirmedReminderCommand,
-  invalidDeadlineCount, invalidDeadlineCommand, damagedDraftCommand, brokenRequestLinksCommand, unassignedIntakeCommand };
+  invalidDeadlineCount, invalidDeadlineCommand, damagedDraftCommand, brokenRequestLinksCommand, brokenRequestLinkCount, unassignedIntakeCommand };

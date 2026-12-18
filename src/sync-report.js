@@ -9,7 +9,7 @@ const { sendCommandReply } = require('./command-reply');
 const { telegramRetryAt, telegramRetryDelayUnreadable } = require('./telegram-delivery');
 const { dueReminderCount, unreadableReminderReceiptCount, unconfirmedReminderCount } = require('./reminders');
 const { summaryDeliveryStatus, deadlineDecisionStatus, pendingCardCounts, blockedCardCommand, blockedCardHeading, unconfirmedCardCommand, groupedKpiCommand,
-  reminderReceiptCommand, unconfirmedReminderCommand, invalidDeadlineCount, invalidDeadlineCommand, damagedDraftCommand, brokenRequestLinksCommand, unassignedIntakeCommand } = require('./summary');
+  reminderReceiptCommand, unconfirmedReminderCommand, invalidDeadlineCount, invalidDeadlineCommand, damagedDraftCommand, brokenRequestLinksCommand, brokenRequestLinkCount, unassignedIntakeCommand } = require('./summary');
 const { scheduledCheckTimestamp, scheduledExecutionStart, scheduledResult } = require('./schedule-status');
 const { readDirectory } = require('./db');
 const { parseTrainerScope, trainersMatchingAlias } = require('./trainers');
@@ -292,7 +292,8 @@ function coordinatorQueueText(db, scoped) {
     (SELECT count(*) FROM messages m WHERE ${awaitingCorrection()}) AS correction`).get();
   const { actionable, unreadable, recoveryCards } = deadlineDecisionStatus(db);
   const invalidDeadlines = invalidDeadlineCount(db);
-  if (!intake && !review && !correction && !actionable && !unreadable && !invalidDeadlines) return '';
+  const brokenLinks = brokenRequestLinkCount(db);
+  if (!intake && !review && !correction && !actionable && !unreadable && !invalidDeadlines && !brokenLinks) return '';
   const lines = [scoped ? 'بانتظار قرار المنسّق (كلّ المدرّبين)' : 'بانتظار قرار المنسّق'];
   if (intake) lines.push(`رسائل بانتظار الفرز: ${intake} · /pending فرز`);
   if (unassigned) lines.push(`منها بلا مدرّب: ${unassigned} · ${unassignedIntakeCommand}`);
@@ -300,6 +301,7 @@ function coordinatorQueueText(db, scoped) {
   if (correction) lines.push(`مسودّات تصحيح معلّقة: ${correction} · /pending تصحيح`);
   if (actionable) lines.push(`مواعيد بانتظار الاختيار: ${actionable} · /pending توضيح الموعد`);
   if (invalidDeadlines) lines.push(`مواعيد محفوظة غير صالحة لكلّ المدرّبين: ${invalidDeadlines} · ${invalidDeadlineCommand}`);
+  if (brokenLinks) lines.push(`تكليفات مفتوحة بروابط طلبات غير صالحة: ${brokenLinks} · ${brokenRequestLinksCommand()}`);
   if (unreadable) {
     const shortcuts = recoveryCards.length ? ' · ' + recoveryCards.map(id => '/task ' + id).join('، ') : '';
     lines.push(`مسودّات موعد غير قابلة للقراءة: ${unreadable}${shortcuts}`);

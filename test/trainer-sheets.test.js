@@ -1484,17 +1484,19 @@ test('an invalid archived request link holds only the known affected Sheets mont
   deadline.run('2026-02-10T13:00:00Z');
   const moved = await report(8);
   assert.match(moved, /آخر فحص[^\n]+لم يعد التكليف ضمن نطاق الملف/u);
-  assert.doesNotMatch(moved, /روابط الطلبات|\/task 1|2026-02-10/u);
+  assert.match(moved, /تكليفات مفتوحة بروابط طلبات غير صالحة: 1 · \/pending روابط الطلبات\n/u);
+  assert.doesNotMatch(moved, /روابط الطلبات id a|\/task 1|2026-02-10/u);
   deadline.run('2026-01-15T15:00:00Z');
 
   db.exec(`INSERT INTO messages(id,message_key,trainer_id,type,review,task_id,original_text,received_at) VALUES
     (1,'fixture:restored','a','request','recorded',1,'أرسل التقرير','2026-01-15T08:00:00Z')`);
   // A legacy NULL back-reference is acceptable to the plan writer but is
-  // not a verified card link. Don't send it back to the repair list.
+  // not a verified card link. Keep the local warning, not the Sheets-specific shortcut.
   db.exec('UPDATE messages SET task_id=NULL WHERE id=1');
   const restored = await report(9);
   assert.match(restored, /آخر فحص[^\n]+رابط الطلب مطابق الآن[^\n]+لم يتأكّد تحديث الملف/u);
-  assert.doesNotMatch(restored, /روابط الطلبات|\/task 1/u);
+  assert.match(restored, /تكليفات مفتوحة بروابط طلبات غير صالحة: 1 · \/pending روابط الطلبات\n/u);
+  assert.doesNotMatch(restored, /روابط الطلبات id a|\/task 1/u);
 
   const statusKey = 'google_sheets_status:fake-january-a';
   const failure = db.prepare('SELECT value FROM settings WHERE key=?').get(statusKey).value;
@@ -1506,7 +1508,7 @@ test('an invalid archived request link holds only the known affected Sheets mont
   timestamps.run('2026-01-32T09:00:00Z', '2026-01-31T22:30:00Z');
   const byReceipt = await report(11);
   assert.match(byReceipt, /آخر فحص[^\n]+أصبح التكليف ضمن خطة شهر 2026-02 محليًا[^\n]+لم يتأكّد تحديث الملف/u);
-  assert.doesNotMatch(byReceipt, /رابط الطلب مطابق الآن|روابط الطلبات|\/task 1|22:30|00:30|أرسل التقرير/u);
+  assert.doesNotMatch(byReceipt, /رابط الطلب مطابق الآن|روابط الطلبات id a|\/task 1|22:30|00:30|أرسل التقرير/u);
   deadline.run('2026-02-30T13:00:00Z');
   assert.match(await report(12), /رابط الطلب مطابق الآن[^\n]+تاريخ الخطة الحالي غير صالح/u);
   assert.equal(db.prepare('SELECT value FROM settings WHERE key=?').get(statusKey).value, failure);

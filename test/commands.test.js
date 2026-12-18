@@ -3642,3 +3642,38 @@ test('/pending روابط الطلبات privately pages broken request links wi
   for (const line of sent) assert.doesNotMatch(line, /نص خاص|عنوان خاص|\/task |fixture:|2026-01-15/u);
   assert.deepEqual(snapshot(), before);
 });
+
+test('/sync summarizes open broken request links even without queued cards or deadlines', async t => {
+  const { request, filename } = fixture(t, db => db.exec(`
+    INSERT INTO trainers(id,name) VALUES ('a','مدرّب تجريبي أول'),('b','مدرّب تجريبي ثان');
+    INSERT INTO tasks(id,trainer_id,title,status) VALUES
+      (701,'a','عنوان خاص','waiting'),(702,'b','عنوان آخر','following'),
+      (703,'a','تكليف سليم','waiting'),(704,'a','تكليف مغلق','done');
+    INSERT INTO messages(id,message_key,original_text,received_at,type,review,trainer_id,task_id) VALUES
+      (701,'fixture:701','نص خاص','2026-01-15T09:00:00Z','request','pending','a',701),
+      (703,'fixture:703','طلب سليم','2026-01-15T09:00:00Z','request','recorded','a',703);
+  `));
+  const current = () => {
+    const db = openDb(filename);
+    try { return ['tasks', 'messages'].map(table => db.prepare(`SELECT * FROM ${table} ORDER BY id`).all()); }
+    finally { db.close(); }
+  };
+  const before = current(), sent = [];
+  const api = { async send(text) { sent.push(text); },
+    async card() { assert.fail('status must not open cards'); },
+    async upload() { assert.fail('status must not export'); } };
+  const count = /تكليفات مفتوحة بروابط طلبات غير صالحة: 2 · \/pending روابط الطلبات(?:\n|$)/u;
+  await request('/sync', api, 240, 99);
+  await request('/sync', api, 240, 7, 'group');
+  assert.deepEqual(sent, []);
+  for (const [i, command] of ['/sync', '/sync 2026-01 id a'].entries()) {
+    await request(command, api, 240 + i);
+    assert.match(sent.at(-1), count);
+    assert.doesNotMatch(sent.at(-1), /#70[1-4]\b|عنوان خاص|عنوان آخر|نص خاص|fixture:|بطاقات موقوفة بسبب رابط طلب/u);
+  }
+  await request('/pending روابط الطلبات', api, 242);
+  assert.deepEqual([...sent.at(-1).matchAll(/^• #(\d+)/gmu)].map(([, id]) => Number(id)), [701, 702]);
+  assert.match(sent.at(-1), /#701 · الطلب غير مسجّل/u);
+  assert.match(sent.at(-1), /#702 · الطلب الأصلي غير موجود/u);
+  assert.deepEqual(current(), before);
+});
