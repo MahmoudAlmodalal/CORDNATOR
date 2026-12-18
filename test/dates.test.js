@@ -1448,3 +1448,29 @@ test('written-out hours form delivery windows only when they are marked as clock
     'الاجتماع بكرا من الساعة الثالثة إلى الساعة الرابعة، موعد التسليم بكرا الساعة الخامسة مساءً',
   ]) assert.equal(parseDue(text, anchor).dueAt, '2027-01-01T15:00:00.000Z', text);
 });
+
+test('written-out compact clock alternatives wait for a time, not merely an AM or PM choice', () => {
+  const anchor = '2026-12-31T21:50:00Z';
+  for (const text of [
+    'أرسل التقرير بكرا الساعة الخامسة أو السادسة مساءً',
+    'أرسل التقرير بكرا الساعة الخامسة مساءً أو السادسة',
+    'أرسل التقرير بكرا الساعة ٥ أو السادسة',
+    'أرسل التقرير بكرا الساعة الخامسة أو ٦',
+    'أرسل التقرير بكرا 17:30 أو السادسة مساءً',
+    'أرسل التقرير بكرا الساعة الخامسة أو الخامسة أو السادسة مساءً',
+  ]) {
+    const parsed = parseDue(text, anchor);
+    assert.equal(parsed.dueAt, null, text);
+    assert.equal(parsed.draft?.day, '2027-01-01', text);
+    assert.equal(parsed.draft?.hour, null, text);
+    assert.match(duePrompt(parsed.draft).text, /وقت دقيق/u);
+    assert.equal(enterDueTime(parsed.draft, '١٧:٣٠')?.dueAt, '2027-01-01T15:30:00.000Z');
+  }
+  for (const text of [
+    'أرسل التقرير بكرا الساعة الخامسة مساءً أو الخامسة',
+    'أرسل التقرير بكرا الساعة الخامسة مساءً أو ٥',
+    'أرسل التقرير بكرا الساعة ١٧ أو الصفحة السادسة',
+    'أرسل التقرير بكرا الساعة ١٧ أو السادسة صفحة',
+    'الاجتماع بكرا الساعة الخامسة أو السادسة، موعد التسليم بكرا الساعة ١٧',
+  ]) assert.equal(parseDue(text, anchor).dueAt, '2027-01-01T15:00:00.000Z', text);
+});

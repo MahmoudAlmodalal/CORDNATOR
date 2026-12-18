@@ -491,7 +491,7 @@ const beforeEvent = dayPhrase(String.raw`قبل\s+(?:(?:يوم(?:ين)?|اسبو
 const clauseBreak = /[،,؛;\r\n]+/u;
 const compactAlternativeEnding = String.raw`${clockPeriodSuffix}\s*[.،,؛;!?؟)]*\s*$`;
 const compactClockTail = new RegExp('^' + compactAlternativeEnding, 'u');
-const compactRightHour = new RegExp(String.raw`^\s*([01]?\d|2[0-3])${compactAlternativeEnding}`, 'u');
+const compactRightHour = new RegExp(String.raw`^\s*(?:[01]?\d|2[0-3]|${namedHour})${compactAlternativeEnding}`, 'u');
 
 function compactClockAlternatives(clauses) {
   // Allow a bare hour only immediately after an explicit clock followed by
