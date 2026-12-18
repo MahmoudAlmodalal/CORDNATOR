@@ -21,7 +21,7 @@ function unreadableReminderReceipt(alias = '') {
 const { due, unsent } = reminderQueue('t');
 const reminderRows = `SELECT t.id, t.title, t.due_at, ${due} AS due_instant, r.name AS trainer, m.card_id
   FROM tasks t JOIN trainers r ON r.id = t.trainer_id
-  LEFT JOIN messages m ON m.id = t.id AND m.type = 'request' AND m.task_id = t.id AND m.trainer_id = t.trainer_id
+  LEFT JOIN messages m ON m.id = t.id AND m.type = 'request' AND m.task_id = t.id AND m.trainer_id = t.trainer_id AND m.review = 'recorded'
   WHERE ${unsent}`;
 const dueRemindersSql = `${reminderRows} AND ${due} <= ? ORDER BY ${due}, t.id`;
 const currentReminderSql = `${reminderRows} AND t.id=? AND ${due}=?`;

@@ -206,8 +206,8 @@ test('a due reminder points to the existing card, but tasks without cards still 
   const { db, add } = fixture(t);
   const taskId = add('الحضور').lastInsertRowid;
   add('النفقات');
-  db.prepare(`INSERT INTO messages(id,message_key,original_text,received_at,type,card_id,trainer_id,task_id)
-    VALUES (?,'test:request','أرسل الحضور',?,'request',321,'ahmad',?)`).run(taskId, due, taskId);
+  db.prepare(`INSERT INTO messages(id,message_key,original_text,received_at,type,review,card_id,trainer_id,task_id)
+    VALUES (?,'test:request','أرسل الحضور',?,'request','recorded',321,'ahmad',?)`).run(taskId, due, taskId);
   const messages = [];
   const send = async (text, replyTo) => messages.push({ text, replyTo });
   await sendReminders(db, new Date(due), send);
@@ -222,26 +222,28 @@ test('a due reminder points to the existing card, but tasks without cards still 
 test('a reminder still sends once without linking to a stale or mismatched request card', async t => {
   const { db, add } = fixture(t);
   db.exec("INSERT INTO trainers(id,name) VALUES ('other','مدرب آخر')");
-  const insert = db.prepare(`INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,card_id,task_id)
-    VALUES (?,?,'رسالة تجريبية',?,?,?,?,?)`);
-  for (const [id, title, trainer, type, linked] of [
+  const insert = db.prepare(`INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,card_id,task_id)
+    VALUES (?,?,'رسالة تجريبية',?,?,?,?,?,?)`);
+  for (const [id, title, trainer, type, linked, review = 'recorded'] of [
     [1, 'بطاقة مطابقة', 'ahmad', 'request', 1],
     [2, 'بطاقة لمدرب آخر', 'other', 'request', 2],
     [3, 'بطاقة لتكليف آخر', 'ahmad', 'request', 1],
     [4, 'بطاقة بلا رابط', 'ahmad', 'request', null],
     [5, 'بطاقة ملاحظة', 'ahmad', 'note', 5],
+    [6, 'بطاقة معلّقة', 'ahmad', 'request', 6, 'pending'],
+    [7, 'بطاقة مستثناة', 'ahmad', 'request', 7, 'excluded'],
   ]) {
     assert.equal(add(title).lastInsertRowid, id);
-    insert.run(id, `fixture:${id}`, due, trainer, type, 100 + id, linked);
+    insert.run(id, `fixture:${id}`, due, trainer, type, review, 100 + id, linked);
   }
   const now = new Date(due);
   const received = [];
   const send = async (text, replyTo) => received.push({ text, replyTo });
-  assert.equal(dueReminderCount(db, now), 5);
+  assert.equal(dueReminderCount(db, now), 7);
   await sendReminders(db, now, send);
   assert.equal(dueReminderCount(db, now), 0);
   await sendReminders(db, new Date(later), send);
-  assert.deepEqual(received.map(row => row.replyTo), [101, undefined, undefined, undefined, undefined]);
+  assert.deepEqual(received.map(row => row.replyTo), [101, undefined, undefined, undefined, undefined, undefined, undefined]);
   for (const [index, row] of received.entries()) assert.match(row.text, new RegExp(`تكليف أحمد \\(#${index + 1}\\)`, 'u'));
 });
 
@@ -276,8 +278,8 @@ test('long reminder text keeps its task number, deadline and card reference inta
   const title = 'تقرير الحضور ' + '🗂️'.repeat(2500);
   db.prepare('UPDATE trainers SET name=? WHERE id=?').run(name, 'ahmad');
   const id = add(title).lastInsertRowid;
-  db.prepare(`INSERT INTO messages(id,message_key,original_text,received_at,type,card_id,trainer_id,task_id)
-    VALUES (?,'fixture:request','أرسل الحضور',?,'request',321,'ahmad',?)`).run(id, due, id);
+  db.prepare(`INSERT INTO messages(id,message_key,original_text,received_at,type,review,card_id,trainer_id,task_id)
+    VALUES (?,'fixture:request','أرسل الحضور',?,'request','recorded',321,'ahmad',?)`).run(id, due, id);
   const inbox = [];
   const send = async (text, replyTo) => inbox.push({ text, replyTo });
   await sendReminders(db, new Date(due), send);
