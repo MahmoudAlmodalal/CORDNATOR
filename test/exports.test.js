@@ -1020,8 +1020,10 @@ test('tracking Excel shows a confirmed broken-link follow-up until the replaceme
 
 for (const archiveChanged of [true, false]) {
   test(`a confirmed tracking retry preserves newer edits during its send (archive ${archiveChanged ? 'changed' : 'unchanged'})`, async t => {
-    const db = openDb();
-    t.after(() => db.close());
+    const dir = mkdtempSync(join(tmpdir(), 'superseded-export-'));
+    const filename = join(dir, 'tracker.sqlite');
+    let db = openDb(filename);
+    t.after(() => { db.close(); rmSync(dir, { recursive: true, force: true }); });
     const now = Date.parse('2026-12-17T10:00:00Z');
     loadTrainers(db, [{ id: 'a', name: 'أحمد' }]);
     db.exec(`INSERT INTO tasks(id,trainer_id,title,due_at) VALUES
@@ -1046,6 +1048,17 @@ for (const archiveChanged of [true, false]) {
       markDirty(db);
       await upload(file, data);
     }, () => now);
+    db.close();
+    db = openDb(filename);
+    const { sendSyncReport } = require('../src/sync-report');
+    const reports = [];
+    const command = async message_id => sendSyncReport(db, [], { message_id, chat: { id: 7 } }, { month: '' },
+      async text => reports.push(text), () => now + 60_000);
+    await command(901);
+    if (archiveChanged) assert.match(reports.at(-1), /تغيّر الأرشيف المحلي بعد آخر رفع مؤكّد للأرشيف/u);
+    else assert.match(reports.at(-1), /الأرشيف المرفوع مطابق؛ ملف المتابعة بانتظار الرفع/u);
+    assert.doesNotMatch(reports.at(-1), /آخر رفع مؤكّد للملفّين:|تقرير تجريبي|أرسل التقرير|[a-f0-9]{64}/u);
+    assert.deepEqual(sent.map(([file]) => file), [archive, tracking], 'status is a local read only');
     assert.equal(status().pending, true);
     assert.equal(status().archiveUploaded, !archiveChanged);
     assert.equal(status().archiveNeedsRefresh, archiveChanged);
@@ -1064,5 +1077,8 @@ for (const archiveChanged of [true, false]) {
     assert.ok((await rows(sent.at(-1)[1]))[1].includes('2026-12-19 17:00:00'));
     assert.equal(db.prepare("SELECT count(*) AS total FROM settings WHERE key IN ('export_archive_uploaded','export_archive_snapshot')").get().total, 0);
     assert.equal(status().pending, false);
+    await command(902);
+    assert.match(reports.at(-1), /آخر رفع مؤكّد للملفّين: 2026-12-17 12:01/u);
+    assert.doesNotMatch(reports.at(-1), /ملف المتابعة بانتظار الرفع|تغيّر الأرشيف المحلي/u);
   });
 }
