@@ -3523,6 +3523,46 @@ test('/planpreview explains the expected local month and week without reading a 
   assert.deepEqual(snapshot(), before);
 });
 
+test('local plan views do not offer cards for archived requests that were not recorded', async t => {
+  const { request, options, filename } = fixture(t, db => db.exec(`
+    INSERT INTO trainers(id,name) VALUES ('a','أحمد');
+    INSERT INTO tasks(id,trainer_id,title,due_at,due_draft) VALUES
+      (41,'a','عنوان خاص','2026-02-02T12:00:00Z','{draft'),
+      (42,'a','عنوان خاص','2026-02-03T12:00:00Z','{draft'),
+      (43,'a','عنوان خاص','2026-02-30T12:00:00Z',NULL),
+      (44,'a','عنوان خاص','2026-02-04T12:00:00Z','{draft');
+    INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,task_id) VALUES
+      (41,'fixture:41','طلب خاص','2026-01-15T08:00:00Z','a','request','recorded',41),
+      (42,'fixture:42','طلب خاص','2026-01-15T08:00:00Z','a','request','pending',42),
+      (43,'fixture:43','طلب خاص','2026-01-15T08:00:00Z','a','request','pending',43),
+      (44,'fixture:44','طلب خاص','2026-01-15T08:00:00Z','a','request','recorded',NULL);`));
+  options.trainers = [{ id: 'a', name: 'أحمد', google_sheets: { '2026-01': 'private-workbook' } }];
+  const rows = () => {
+    const db = openDb(filename);
+    try { return ['tasks','messages'].map(table => db.prepare(`SELECT * FROM ${table} ORDER BY id`).all()); }
+    finally { db.close(); }
+  };
+  const before = rows(), sent = [];
+  const api = { async send(text) { sent.push(text); },
+    async card() { assert.fail('plan reports must not open a card'); },
+    async upload() { assert.fail('plan reports must not export'); },
+    get sheets() { assert.fail('plan reports must not access Sheets'); } };
+  await request('/planmissing 2026-02 id a', api, 195);
+  assert.match(sent[0], /\/task 41[^\n]+\/planpreview 41/u);
+  assert.match(sent[0], /#42[^\n]+الطلب غير مسجّل[^\n]+\/planpreview 42/u);
+  assert.match(sent[0], /#44[^\n]+ربط قديم[^\n]+\/planpreview 44/u);
+  assert.doesNotMatch(sent[0], /\/task (?:42|44)\b|#43/u);
+  await request('/planpreview 41', api, 196);
+  assert.match(sent.at(-1), /لمتابعة التعديل: \/task 41/u);
+  for (const [index, id] of [42, 43, 44].entries()) {
+    await request('/planpreview ' + id, api, 197 + index);
+    assert.match(sent.at(-1), /راجع رابط الطلب في الأرشيف/u);
+    assert.doesNotMatch(sent.at(-1), /\/task|\{draft|طلب خاص|عنوان خاص|private-workbook/u);
+    if (id !== 43) assert.match(sent.at(-1), /2026-02[^\n]+الأسبوع/u);
+  }
+  assert.deepEqual(rows(), before);
+});
+
 test('/planconflicts privately pages current unresolved weeks for a linked trainer and month', async t => {
   const { planWeekConflictContext } = require('../src/trainer-sheet-data');
   const { sheetTargets } = require('../src/trainer-sheets');

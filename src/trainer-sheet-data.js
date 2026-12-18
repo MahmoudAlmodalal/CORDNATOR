@@ -540,6 +540,8 @@ function taskStatus(task, now, completedInstant) {
 
 const planRequestJoin = `JOIN messages m ON m.id=t.id AND m.type='request' AND m.trainer_id=t.trainer_id
   AND (m.task_id=t.id OR m.task_id IS NULL)`;
+// A request accepted for local plan reporting isn't necessarily openable by /task.
+const planTaskCardLink = "(m.task_id IS t.id AND m.review IS 'recorded')";
 const planInstant = task => task.due_at ? task.due_instant : task.requested_at;
 
 const planWeekBinding = (task, target) => createHash('sha256').update(JSON.stringify([
@@ -560,7 +562,7 @@ function resolvedPlanWeek(task, destination, target, readDecision) {
 function planPlacementPreview(db, targets, taskId) {
   if (!Number.isSafeInteger(taskId) || taskId <= 0) return null;
   const task = db.prepare(`SELECT t.id,t.trainer_id,t.due_at,m.original_text,m.message_key AS request_key,m.draft,
-    t.due_draft IS NOT NULL AS has_due_draft,m.task_id IS t.id AS has_task_card,
+    t.due_draft IS NOT NULL AS has_due_draft,${planTaskCardLink} AS has_task_card,
     ${planMonthInstant} AS instant,${planDateSource} AS date_source
     FROM tasks t ${planRequestJoin} WHERE t.id=?`).get(taskId);
   if (!task) return null;
@@ -662,14 +664,15 @@ function unresolvedPlanWeeks(db, target, after, limit) {
 function unlinkedPlanTasks(db, trainerId, linked, month, after, limit) {
   if (!validCalendarMonth(month) || !linked.size || linked.has(month)) return [];
   // A malformed saved deadline must not fall back to the request date.
-  const match = `SELECT t.id,m.task_id IS t.id AS can_open,${planMonthInstant} AS instant,t.due_at,m.original_at
+  const match = `SELECT t.id,${planTaskCardLink} AS can_open,m.review IS NOT 'recorded' AS unrecorded,
+    ${planMonthInstant} AS instant,t.due_at,m.original_at
     FROM tasks t ${planRequestJoin} WHERE t.trainer_id=? AND t.id>?`;
   // Only classify the source for returned rows, not the whole trainer history.
   const source = `CASE WHEN due_at IS NOT NULL AND due_at<>'' THEN 'deadline'
     WHEN ${sqlInstant('original_at', { validateDay: true })} IS NOT NULL THEN 'original' ELSE 'receipt' END`;
-  const display = ({ id, can_open, instant, source }) => ({ id, can_open, day: localDay.format(localDate(instant)), source });
+  const display = ({ id, can_open, unrecorded, instant, source }) => ({ id, can_open, unrecorded, day: localDay.format(localDate(instant)), source });
   const bounds = planMonthBounds(month);
-  if (bounds) return db.prepare(`SELECT id,can_open,instant,${source} AS source FROM (
+  if (bounds) return db.prepare(`SELECT id,can_open,unrecorded,instant,${source} AS source FROM (
     SELECT * FROM (${match}) WHERE instant>=? AND instant<? ORDER BY id LIMIT ?
   ) ORDER BY id`).all(trainerId, after, ...bounds, limit).map(display);
   const rows = [];

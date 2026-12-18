@@ -25,7 +25,7 @@ function buildPreview(db, trainers, taskId) {
   if (!info) return 'لم أجد تكليفًا محفوظًا برابط طلب مطابق لهذا الرقم.';
   const pendingDeadline = info.hasDueDraft
     ? 'تعديل الموعد لم يُحفظ بعد؛ لا تُستخدم المسودّة لتحديد شهر الخطة.' +
-      (info.hasTaskCard ? ` لمتابعة التعديل: /task ${taskId}.` : '') : '';
+      (info.hasTaskCard ? ` لمتابعة التعديل: /task ${taskId}.` : ' راجع رابط الطلب في الأرشيف.') : '';
   if (!('month' in info)) return (info.problem === 'deadline'
     ? 'الموعد المحفوظ غير صالح؛ لا يمكن تحديد شهر الخطة من تاريخ الطلب بدلًا منه.'
     : 'تاريخ الطلب ووقت التحويل غير صالحين؛ لا يمكن تحديد شهر الخطة.') +
