@@ -1656,7 +1656,7 @@ async function check(bundle, tooling) {
       { name: 'fractional-delivery-range', anchor: '2020-01-14T09:00:00Z', when: 'بكرا بين ٥ إلا تلت والـ٦ مساءً',
         day: '2020-01-15', forwardDelay: 0, chosen: '١٧:٣٠', localTime: '17:30', utcTime: '15:30' },
       { name: 'written-hour-window-across-new-year', anchor: '2020-12-31T21:50:00Z', when: 'بكرا من الساعة الرابعة مساءً للساعة الخامسة مساءً',
-        day: '2021-01-01', forwardDelay: 21600, chosen: '١٦:٣٠', localTime: '16:30', utcTime: '14:30' },
+        day: '2021-01-01', forwardDelay: 21600, chosen: '١٦:٣٠', localTime: '16:30', utcTime: '14:30', clockRange: true },
       { name: 'labeled-numeric-clock-reply', anchor: '2020-01-14T09:00:00Z', when: 'بكرا عالظهر',
         day: '2020-01-15', forwardDelay: 0, chosen: 'الساعة ٤:٣٠ مساءً', localTime: '16:30', utcTime: '14:30',
         rejected: ['الساعة ١٦:٣٠ صباحًا', 'الساعة ١٦:٣٠ بتوقيت القاهرة'], replayForwardedClock: true },
@@ -1679,6 +1679,10 @@ async function check(bundle, tooling) {
         assert.doesNotMatch(sends.at(-1).text, /وجدت أكثر من تاريخ|الوقت المكتوب/u);
       } else {
         assert.match(sends.at(-1).text, /وقت دقيق/u);
+      }
+      if (fixture.clockRange) {
+        assert.match(sends.at(-1).text, /اليوم المختار \(لم يُحفظ\): 2021-01-01 بتوقيت القدس/u);
+        assert.match(sends.at(-1).text, /المذكور نطاق ساعات/u);
       }
       assert.doesNotMatch(sends.at(-1).text, /23:59/u);
       await tick(200);
@@ -1709,12 +1713,17 @@ async function check(bundle, tooling) {
         assert.equal(savedHourDraft.calendarChoices, undefined);
         assert.equal(savedHourDraft.rangeReview, true);
       }
+      if (fixture.clockRange) assert.equal(savedHourDraft.clockRangeReview, true);
       assert.equal(beforeMorning.last_reminder_for, null);
 
       runtime = boot();
       if (fixture.dateRange) {
         await webhook({ message_id: 1756, text: '/pending توضيح الموعد' });
         assert.match(sends.at(-1).text, / · موعد بانتظار التحديد · نطاق تواريخ يحتاج موعدًا محددًا · \/task 1751$/u);
+      }
+      if (fixture.clockRange) {
+        await webhook({ message_id: 1756, text: '/pending توضيح الموعد' });
+        assert.match(sends.at(-1).text, / · موعد بانتظار التحديد · نطاق ساعات يحتاج وقتًا محددًا · \/task 1751$/u);
       }
       if (fixture.replayOriginal) {
         const beforeReplay = [sends.length, edits.length];

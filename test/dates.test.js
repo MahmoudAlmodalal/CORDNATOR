@@ -1934,3 +1934,33 @@ test('one bare endpoint can complete a marked clock range but not a quantity', (
   ]) assert.equal(parseDue(text, anchor).dueAt, '2027-01-01T15:00:00.000Z', text);
   assert.equal(parseDue('أرسل التقرير بكرا ١٧:٠٠ إلى ١٨ بتوقيت القاهرة', anchor).draft?.zoneReview, true);
 });
+
+test('a clock window keeps its explanation until the coordinator starts choosing a time', () => {
+  const anchor = '2026-12-31T14:00:00Z';
+  const known = parseDue('أرسل التقرير بكرا ١٧:٠٠ إلى ١٨', anchor).draft;
+  assert.deepEqual(known, { ...startDue(anchor).draft, day: '2027-01-01', clockRangeReview: true });
+  assert.match(duePrompt(known).text, /نطاق ساعات.*وقت دقيق واحد/u);
+  assert.deepEqual(readDueDraft(JSON.stringify(known)), known);
+  const period = clarifyDue(known, 'pm').draft;
+  assert.equal(period.clockRangeReview, undefined);
+  assert.deepEqual(readDueDraft(JSON.stringify(period)), period);
+  assert.equal(clarifyDue(period, 'h18').dueAt, '2027-01-01T16:00:00.000Z');
+  assert.equal(enterDueTime(known, '١٨:٣٠').dueAt, '2027-01-01T16:30:00.000Z');
+  assert.equal(enterDueTime(known, 'الساعة ٦').draft.clockRangeReview, undefined);
+  const unknown = parseDue('أرسل التقرير ١٧:٠٠ إلى ١٨', anchor).draft;
+  assert.equal(unknown.day, null);
+  assert.match(duePrompt(unknown).text, /نطاق ساعات.*اختر يومًا/u);
+  assert.match(duePrompt(clarifyDue(unknown, '2027-01-01').draft).text, /نطاق ساعات/u);
+  assert.equal(enterDueDate(unknown, '٣ يناير ٢٠٢٧').draft.clockRangeReview, true);
+  assert.equal(enterDueDate(unknown, '٣ يناير ٢٠٢٧ ١٩:١٥').dueAt, '2027-01-03T17:15:00.000Z');
+  const repeated = parseDue('أرسل التقرير اليوم من ٠١:٠٠ إلى ٠٢:٠٠', '2025-10-26T01:00:00Z').draft;
+  const dst = enterDueTime(repeated, '٠١:٣٠').draft;
+  assert.equal(dst.clockRangeReview, undefined);
+  assert.equal(dst.alternatives.length, 2);
+  assert.deepEqual(readDueDraft(JSON.stringify(dst)), dst);
+  for (const invalid of [
+    { clockRangeReview: false }, { clockRangeReview: null }, { clockRangeReview: 'true' },
+    { hour: 18 }, { period: 'pm' }, { minute: 1 }, { alternatives: [] },
+    { zoneReview: true }, { rangeReview: true }, { yearReview: true }, { beforeHour: false },
+  ]) assert.equal(readDueDraft(JSON.stringify({ ...known, ...invalid })), null);
+});

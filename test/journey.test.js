@@ -3087,6 +3087,10 @@ for (const [label, text, selectedText = '١٦:٣٠'] of [
     assert.equal(task().due_at, null);
     assert.equal(JSON.parse(task().due_draft).day, '2026-12-17');
     assert.match(cards.get(1000).text, /وقت دقيق/u);
+    if (label === 'compact time range') {
+      assert.match(cards.get(1000).text, /اليوم المختار \(لم يُحفظ\): 2026-12-17 بتوقيت القدس/u);
+      assert.match(cards.get(1000).text, /المذكور نطاق ساعات/u);
+    }
     assert.equal(dueReminderCount(db, new Date('2026-12-17T21:59:00Z')), 0, 'a draft is not a 23:59 deadline');
     await tick('2026-12-17T14:00:00Z');
     assert.deepEqual(reminders, []);
