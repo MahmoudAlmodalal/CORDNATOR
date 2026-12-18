@@ -1324,7 +1324,11 @@ async function check(bundle, tooling) {
     }
 
     stateDir = mkdtempSync(join(dataDir, 'courteous-request-probe-'));
-    runtime = boot();
+    const sharedAliasDirectory = { TRAINERS_JSON: { type: 'json', value: JSON.stringify([
+      { id: 'a', name: 'أحمد', alias: 'أحمد', telegram_id: '22' },
+      { id: 'b', name: 'أحمد مروان', alias: 'أحمد', telegram_id: '23' },
+    ]) } };
+    runtime = boot(sharedAliasDirectory);
     const politeText = 'لو سمحت، إذا بتقدر، ابعتلي تقرير التجربة بتاريخ 2027-01-15 الساعة ١٧:٣٠؟';
     const questionText = 'لو سمحت، هل ممكن أعرف إذا وصل التقرير؟';
     const politeForward = { ...forward, message_id: 1501, text: politeText };
@@ -1339,16 +1343,18 @@ async function check(bundle, tooling) {
       'لو سمحت لا تبعته اليوم',
     ].map((text, index) => ({ ...forward, message_id: 1514 + index, text }));
     const scopedWaiters = [doNotSend, cancellation, ...deliveryProhibitions];
-    const allWaiters = [doNotSend, cancellation, unassigned, ...deliveryProhibitions];
+    const otherWaiter = { ...doNotSend, message_id: 1517, text: 'لو سمحت لا تبعتلي ملخص الورشة هسا',
+      forward_origin: { ...forward.forward_origin, sender_user: { id: 23 } } };
+    const allWaiters = [doNotSend, cancellation, unassigned, ...deliveryProhibitions, otherWaiter];
     const forwarded = [politeForward, questionForward, ...allWaiters];
     const scopedIntake = '/pending فرز id a';
     const beforePolite = [sends.length, edits.length, reminderAttempts.length, downloads.length];
     for (const message of forwarded) await webhook(message);
     assert.deepEqual([sends.length, edits.length], [beforePolite[0] + forwarded.length, beforePolite[1]]);
-    const showIntake = async (message_id, text, waiters) => {
+    const showIntake = async (message_id, text, waiters, total = waiters.length) => {
       await webhook({ message_id, text });
       const page = sends.at(-1);
-      assert.ok(page.text.includes(`الرسائل بانتظار الفرز: ${waiters.length}`));
+      assert.ok(page.text.includes(`الرسائل بانتظار الفرز: ${total}`));
       const listed = [...page.text.matchAll(/^• رسالة #(\d+)/gmu)].map(([, id]) => Number(id));
       assert.deepEqual(listed, waiters.map(waiter => waiter.message_id));
       for (const message of forwarded) assert.ok(!page.text.includes(message.text));
@@ -1359,7 +1365,7 @@ async function check(bundle, tooling) {
     const firstScopedIntake = await showIntake(1510, scopedIntake, scopedWaiters);
     assert.match(firstScopedIntake, /المدرب المحفوظ: أحمد/u);
     assert.match(firstScopedIntake, /لعرض الرسائل غير المسندة، استخدم \/pending فرز بلا مدرب/u);
-    await restart();
+    await restart(sharedAliasDirectory);
     for (const message of forwarded) await webhook(message);
     assert.deepEqual([sends.length, edits.length], [beforePolite[0] + forwarded.length + 2, beforePolite[1]]);
     const beforeUnauthorized = sends.length;
@@ -1368,8 +1374,23 @@ async function check(bundle, tooling) {
     assert.equal(await showIntake(1508, '/pending فرز', allWaiters), firstIntake);
     assert.equal(await showIntake(1511, scopedIntake, scopedWaiters), firstScopedIntake);
     assert.match(await showIntake(1512, '/pending فرز بلا مدرب', [unassigned]), / · بلا مدرّب/u);
+    const beforeChoice = [edits.length, reminderAttempts.length, downloads.length];
+    const sharedIntake = { message_id: 1520, text: '/pending فرز بعد ١٥١٧ #أحمد' };
+    await webhook(sharedIntake);
+    const choice = sends.at(-1).text;
+    assert.match(choice, /أكثر من مدرب[^\n]+من البداية/u);
+    assert.doesNotMatch(choice, /1517|رسالة #/u);
+    const routes = [...choice.matchAll(/\/pending فرز id ([ab])$/gmu)].sort((a, b) => a[1].localeCompare(b[1]));
+    assert.deepEqual(routes.map(match => match[1]), ['a', 'b']);
+    await showIntake(1521, routes[0][0], scopedWaiters);
+    await showIntake(1522, routes[1][0], [otherWaiter]);
+    await showIntake(1523, '/pending فرز بعد 1504 id a', scopedWaiters.slice(1), scopedWaiters.length);
+    const afterChoice = sends.length;
+    await webhook(sharedIntake);
+    assert.equal(sends.length, afterChoice);
+    assert.deepEqual([edits.length, reminderAttempts.length, downloads.length], beforeChoice);
     const intakeSync = await status(1513);
-    assert.match(intakeSync, /رسائل بانتظار الفرز: 6 · \/pending فرز\nمنها بلا مدرّب: 1 · \/pending فرز بلا مدرب/u);
+    assert.match(intakeSync, /رسائل بانتظار الفرز: 7 · \/pending فرز\nمنها بلا مدرّب: 1 · \/pending فرز بلا مدرب/u);
     assert.ok(forwarded.every(message => !intakeSync.includes(message.text)));
     await webhook({ message_id: 1503, text: '/pending ٢٠٢٧-٠١-١٥ id a' });
     assert.match(sends.at(-1).text, /تقرير التجربة[^\n]+2027-01-15 17:30[^\n]+#1501/u);
@@ -1395,6 +1416,8 @@ async function check(bundle, tooling) {
       }
       assert.deepEqual({ ...intakeRow.get(unassigned.message_id) },
         { type: 'request', review: 'pending', task_id: null, trainer_id: null });
+      assert.deepEqual({ ...intakeRow.get(otherWaiter.message_id) },
+        { type: 'unknown', review: 'pending', task_id: null, trainer_id: 'b' });
     } finally { politeStore.close(); }
     console.log('Local workerd kept the trainer-scoped intake private across restart and replay, and unassigned work stayed in the general queue.');
 
