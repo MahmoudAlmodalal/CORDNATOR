@@ -1447,7 +1447,12 @@ async function check(bundle, tooling) {
 
     const typedDateTime = { message_id: 1705, date: Math.floor(Date.now() / 1000),
       text: '١٧ كانون الثاني ٢٠٢٧ الساعة ١٨:٣٠ بتوقيت القدس', reply_to_message: { message_id: draftCardId } };
-    await webhook({ ...typedDateTime, message_id: 1707, text: '١٧ كانون الثاني ٢٠٢٧ ١٨:٣٠ بتوقيت القاهرة' });
+    const zonedReply = { ...typedDateTime, message_id: 1707, text: '١٧ كانون الثاني ٢٠٢٧ ١٨:٣٠ بتوقيت القاهرة' };
+    const beforeZoneNotice = sends.length;
+    await webhook(zonedReply);
+    assert.equal(sends.length, beforeZoneNotice + 1);
+    assert.match(sends.at(-1).text, /ما انحفظ الموعد[^\n]+بتوقيت القدس/u);
+    assert.equal(sends.at(-1).reply_parameters?.message_id, zonedReply.message_id);
     assert.deepEqual([edits.length, reminderAttempts.length, downloads.length], heldEffects);
     await webhook(typedDateTime);
     assert.equal(edits.at(-1).message_id, draftCardId);
@@ -1455,6 +1460,7 @@ async function check(bundle, tooling) {
     assert.doesNotMatch(edits.at(-1).text, /اليوم المختار/u);
     await restart();
     const afterSave = [sends.length, edits.length];
+    await webhook(zonedReply);
     await webhook(typedDateTime);
     assert.deepEqual([sends.length, edits.length], afterSave, 'the same combined date and time reply must not apply twice');
     await webhook({ message_id: 1708, text: '/pending 2027-01-17' });

@@ -3,7 +3,7 @@ const { archive, authorized, awaitingIntake, usableMessageId, brokenRequestCardL
 const { trainerChoices, identify, formerTrainerReplySelection, canSelectTrainer } = require('./trainers');
 const { classify, ensureTask, noteReview } = require('./assignments');
 const { kpiEntry, groupedKpiCandidate, hasMultipleKpiScores, setGroupedKpiAcknowledged, invalidateGroupedKpiAcknowledgement } = require('./trainer-sheet-data');
-const { parseDue, clarifyDue, startDue, enterDueDate, enterDueTime, changeDueDay, readDueDraft } = require('./dates');
+const { parseDue, clarifyDue, startDue, enterDueDate, enterDueTime, deadlineReplyHasForeignZone, changeDueDay, readDueDraft } = require('./dates');
 const { renderCard } = require('./cards');
 const { confirmReply, prepareReply, replyOutcome, deliveryProposalConflict, awaitingReview, excludedFromReview } = require('./replies');
 const { stageCorrection, commitCorrection, readCorrectionDraft, awaitingCorrection } = require('./corrections');
@@ -16,6 +16,9 @@ const { unconfirmedCardCommand } = require('./summary');
 const passiveCardUpdate = Symbol('passiveCardUpdate');
 const notifyStaleDeadline = Symbol('notifyStaleDeadline');
 const staleDeadlineReceipt = 'stale-deadline';
+const notifyForeignDeadlineZone = Symbol('notifyForeignDeadlineZone');
+const foreignDeadlineZoneReceipt = 'foreign-deadline-zone';
+const foreignDeadlineZoneNotice = 'ما انحفظ الموعد لأنه مكتوب بتوقيت مختلف. ابعت التاريخ والساعة بتوقيت القدس.';
 const notifyBrokenRequest = Symbol('notifyBrokenRequest');
 const brokenRequestReceipt = 'broken-request';
 const staleDeadlineNotice = 'ردّك انبعت قبل فتح تعديل الموعد الحالي. ما انحفظ الموعد؛ ابعته من جديد على البطاقة.';
@@ -333,7 +336,7 @@ function route(db, update, config, now) {
     const prefix = hashtag ? 'hashtag:' : 'card_reply:';
     const key = `${prefix}${message.chat.id}:${message.message_id}`;
     const prior = db.prepare('SELECT value FROM settings WHERE key=?').get(key)?.value;
-    if (prior === brokenRequestReceipt || (!hashtag && prior === staleDeadlineReceipt)) return passiveCardUpdate;
+    if (prior === brokenRequestReceipt || (!hashtag && (prior === staleDeadlineReceipt || prior === foreignDeadlineZoneReceipt))) return passiveCardUpdate;
     const m = db.prepare('SELECT * FROM messages WHERE card_id=?').get(message.reply_to_message.message_id);
     if (!m) return;
     if (m.type === 'request' && requestCardLinkIsBroken(db, m.id)) {
@@ -353,7 +356,8 @@ function route(db, update, config, now) {
       const dueDraft = readDueDraft(task?.due_draft);
       if (!dueDraft) return;
       const due = enterDueDate(dueDraft, message.text) ?? enterDueTime(dueDraft, message.text);
-      if (!due) return;
+      const foreignZone = !due && deadlineReplyHasForeignZone(dueDraft, message.text);
+      if (!due && !foreignZone) return;
       const opened = dueDraft.openedAtSecond, sent = message.date;
       // Telegram timestamps only have second precision. A matching second,
       // legacy draft, or missing sent time is not proof that the reply is old.
@@ -362,6 +366,10 @@ function route(db, update, config, now) {
         // Save before requesting the one-off notice, including when the receipt is lost.
         db.prepare('UPDATE settings SET value=? WHERE key=?').run(staleDeadlineReceipt, key);
         return notifyStaleDeadline;
+      }
+      if (foreignZone) {
+        db.prepare('UPDATE settings SET value=? WHERE key=?').run(foreignDeadlineZoneReceipt, key);
+        return notifyForeignDeadlineZone;
       }
       saveDueEdit(db, m.id, task.due_instant, due);
       return queueCard(db, m.id);
@@ -475,9 +483,10 @@ async function handleUpdate(db, update, config, api, now = new Date()) {
   const { id, notice, passive } = transaction(db, () => query
     ? routeCallback(db, query, now) : { id: route(db, update, config, now) });
   if (id === passiveCardUpdate) return passiveCardUpdate;
-  if (id === notifyStaleDeadline || id === notifyBrokenRequest) {
+  if (id === notifyStaleDeadline || id === notifyBrokenRequest || id === notifyForeignDeadlineZone) {
     if (api.ready?.() !== false) {
-      const text = id === notifyBrokenRequest ? brokenRequestEditNotice : staleDeadlineNotice;
+      const text = id === notifyBrokenRequest ? brokenRequestEditNotice
+        : id === notifyForeignDeadlineZone ? foreignDeadlineZoneNotice : staleDeadlineNotice;
       try { await api.send(text, update.message.message_id); } catch (error) {
         // The change was already rejected. A failed notice must not start unrelated retries.
         if (!(error instanceof ProviderRequestError || error instanceof TelegramSendUnconfirmedError ||

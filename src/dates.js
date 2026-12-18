@@ -420,6 +420,23 @@ const statedZonePrefix = String.raw`(?:بتوقيت|بالتوقيت|حسب\s+ت
 const statedZone = new RegExp(String.raw`(?<![\p{L}\p{M}\p{N}_])${statedZonePrefix}(${jerusalemIanaName}|[\p{L}\p{M}]+)`, 'giu');
 const localReplyZone = new RegExp(String.raw`[^\S\r\n]+${statedZonePrefix}(?:${jerusalemZoneNames})$`, 'iu');
 const isJerusalemZone = new RegExp(String.raw`^(?:${jerusalemZoneNames})$`, 'iu');
+const replyNamedZone = new RegExp(String.raw`[^\S\r\n]+${statedZonePrefix}([\p{L}\p{M}]+(?:/[\p{L}\p{M}_]+)?)$`, 'iu');
+const replyZoneOffset = /(?<=\d:\d{2})[^\S\r\n]*(?:Z|UTC|GMT|[+−-](?:0\d|1[0-4]):?[0-5]\d)$/iu;
+
+// Only diagnose an otherwise valid deadline reply; never use the stripped
+// value to save a time whose original timezone was different or ambiguous.
+function deadlineReplyHasForeignZone(draft, text) {
+  const normalized = normalize(text.trim());
+  const named = replyNamedZone.exec(normalized);
+  if (named && isJerusalemZone.test(named[1])) return false;
+  const zone = named ?? replyZoneOffset.exec(normalized);
+  if (!zone) return false;
+  const localLookingText = normalized.slice(0, zone.index);
+  if (typedCalendarReply.exec(localLookingText)?.groups?.hour != null) {
+    return Boolean(enterDueDate(draft, localLookingText));
+  }
+  return Boolean(enterDueTime(draft, localLookingText));
+}
 const clockWithOffset = /(?<![\d:])\d{1,2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?[^\S\r\n]*(?:Z|[+−-]\d{2}:?\d{2})(?![\p{L}\p{M}\p{N}_])/iu;
 // A standalone zone abbreviation only qualifies a neighboring written clock.
 const clockWithZoneName = /(?:(?<![\d:])\d{1,2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?|(?<![\p{L}\p{M}\p{N}_])الساع[ةه][^\S\r\n]*\d{1,2})[^\S\r\n]*(?:UTC|GMT)(?![\p{L}\p{M}\p{N}_])/iu;
@@ -669,5 +686,5 @@ function changeDueDay(draft) {
   return { dueAt: null, draft: { ...fields, page: day, day: null } };
 }
 
-module.exports = { parseDue, duePrompt, clarifyDue, startDue, enterDueDate, enterDueTime, changeDueDay, formatDeadline, formatSavedDeadline, readDueDraft, shiftDay,
+module.exports = { parseDue, duePrompt, clarifyDue, startDue, enterDueDate, enterDueTime, deadlineReplyHasForeignZone, changeDueDay, formatDeadline, formatSavedDeadline, readDueDraft, shiftDay,
   validCalendarMonth, validCalendarDay, calendarMidnight };
