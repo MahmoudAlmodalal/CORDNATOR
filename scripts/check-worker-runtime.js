@@ -1502,6 +1502,8 @@ async function check(bundle, tooling) {
         forwardDelay: 0, chosen: 'الساعة ٥ إلا تلت مساءً', localTime: '16:40', utcTime: '14:40' },
       { name: 'fractional-delivery-range', anchor: '2020-01-14T09:00:00Z', when: 'بكرا بين ٥ إلا تلت والـ٦ مساءً',
         day: '2020-01-15', forwardDelay: 0, chosen: '١٧:٣٠', localTime: '17:30', utcTime: '15:30' },
+      { name: 'colloquial-window-across-new-year', anchor: '2020-12-31T21:50:00Z', when: 'بكرا من الساعة ١٤ للساعة ١٦',
+        day: '2021-01-01', forwardDelay: 21600, chosen: '١٥:٠٠', localTime: '15:00', utcTime: '13:00' },
       { name: 'labeled-numeric-clock-reply', anchor: '2020-01-14T09:00:00Z', when: 'بكرا عالظهر',
         day: '2020-01-15', forwardDelay: 0, chosen: 'الساعة ٤:٣٠ مساءً', localTime: '16:30', utcTime: '14:30',
         rejected: ['الساعة ١٦:٣٠ صباحًا', 'الساعة ١٦:٣٠ بتوقيت القاهرة'], replayForwardedClock: true },

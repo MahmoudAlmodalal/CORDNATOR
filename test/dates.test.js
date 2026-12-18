@@ -1346,3 +1346,30 @@ test('dash ranges and period-marked ranges ask for a single delivery time', () =
     'الاجتماع الخميس ١٥:٠٠–١٦:٠٠، موعد التسليم الخميس الساعة ١٦:٣٠',
   ]) assert.equal(parseDue(text, anchor).dueAt, '2026-12-17T14:30:00.000Z', text);
 });
+
+test('colloquial from-till delivery windows keep the Jerusalem day but choose neither clock', () => {
+  const anchor = '2026-12-31T21:50:00Z';
+  for (const range of [
+    'من الساعة ١٤ للساعة ١٦',
+    'من الساعة ١٤ لحد الساعة ١٦',
+    'من الساعة ١٤ لغاية الساعة ١٦',
+    'من الساعة ١٤ حتى الساعة ١٦',
+    'من 14:00 لحد 16:00',
+    'من ١٤:٠٠ للساعة ١٦',
+    'من الساعة ٢ مساءً للساعة ٤ مساءً',
+    'من الساعة ١٤ إلى الساعة ١٦',
+  ]) {
+    const parsed = parseDue('أرسل التقرير بكرا ' + range, anchor);
+    assert.equal(parsed.dueAt, null, range);
+    assert.equal(parsed.draft?.day, '2027-01-01', range);
+    assert.equal(parsed.draft?.hour, null, range);
+    assert.match(duePrompt(parsed.draft).text, /وقت دقيق/u);
+    assert.equal(enterDueTime(parsed.draft, '١٥:٠٠')?.dueAt, '2027-01-01T13:00:00.000Z');
+  }
+  for (const text of [
+    'أرسل التقرير بكرا الساعة ١٥:٠٠',
+    'راجع من ١٤ لحد ١٦ صفحة وأرسل التقرير بكرا الساعة ١٥:٠٠',
+    'راجع من ١٤ لغاية ١٦ صفحة، أرسل التقرير بكرا الساعة ١٥:٠٠',
+    'الاجتماع بكرا من الساعة ١٤ للساعة ١٦، موعد التسليم بكرا الساعة ١٥:٠٠',
+  ]) assert.equal(parseDue(text, anchor).dueAt, '2027-01-01T13:00:00.000Z', text);
+});

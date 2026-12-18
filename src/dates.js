@@ -456,8 +456,12 @@ const rangeSpokenClock = String.raw`(?:[01]?\d|2[0-3]|${namedHour})\s*(?:${other
 const fractionalClockRange = separator => String.raw`(?:(?:${clockLabel})?${rangeSpokenClock}${separator}(?:${clockLabel}${rangeHour}|${rangeExactClock}|(?:ال)?(?:[01]?\d|2[0-3])${clockPeriodSuffix}${clockPhraseEnd})|(?:${clockLabel}${rangeHour}|${rangeExactClock})${separator}(?:${clockLabel})?${rangeSpokenClock}${clockPhraseEnd})`;
 const betweenClockSeparator = String.raw`\s*و\s*`;
 const fromClockSeparator = String.raw`\s+الى\s+`;
+// Colloquial "till" is also common in quantities, so require a written
+// clock at each endpoint rather than treating bare numbers as hours.
+const markedRangeClock = String.raw`(?:${clockLabel}${rangeHour}|${rangeExactClock})`;
+const colloquialFromClockRange = String.raw`${markedRangeClock}\s+(?:(?:لحد|لغاي[ةه]|حتى)\s+${markedRangeClock}|للساع[ةه]\s*${rangeHour})${clockPhraseEnd}`;
 // Two fully written clocks can use a dash without marking dates or page ranges.
-const deliveryClockRange = dayPhrase(String.raw`(?:بين\s+(?:${clockRange(betweenClockSeparator)}|${fractionalClockRange(betweenClockSeparator)})|من\s+(?:${clockRange(fromClockSeparator)}|${fractionalClockRange(fromClockSeparator)})|${rangeExactClock}\s*[-–—]\s*${rangeExactClock})`);
+const deliveryClockRange = dayPhrase(String.raw`(?:بين\s+(?:${clockRange(betweenClockSeparator)}|${fractionalClockRange(betweenClockSeparator)})|من\s+(?:${clockRange(fromClockSeparator)}|${fractionalClockRange(fromClockSeparator)}|${colloquialFromClockRange})|${rangeExactClock}\s*[-–—]\s*${rangeExactClock})`);
 // An adjacent d/m can be a fraction. Without parentheses, require a deadline clock or the end of the text.
 const shortNumericDate = String.raw`(?:0?[1-9]|[12]\d|3[01])/(?:0?[1-9]|1[0-2])`;
 const shortDateTail = String.raw`(?=${inlineSpace}(?:(?:عند${inlineSpace})?الساع[ةه](?![\p{L}\p{M}\p{N}_])|${exactClock}(?![\p{L}\p{M}\p{N}_:]))|[\s،,.;؛!?؟]*$)`;
