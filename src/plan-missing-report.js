@@ -40,6 +40,11 @@ function reportCommand(prefix, month, trainerId, after) {
   return `${prefix} ${month} id ${trainerId}${after > 0 ? ' بعد ' + after : ''}`;
 }
 
+function displayTrainerName(trainer) {
+  const name = trainer.name.replace(/\p{Bidi_Control}/gu, '').replace(/[\s\p{Cc}]+/gu, ' ').trim();
+  return name.length > 100 ? name.slice(0, 99).replace(/[\uD800-\uDBFF]$/u, '') + '…' : name;
+}
+
 function buildReport(db, trainers, { month, alias, localId, after }, conflicts = false) {
   const prefix = conflicts ? conflictsCommand : command;
   const pageCommand = conflicts ? planConflictsCommand : planMissingCommand;
@@ -53,7 +58,13 @@ function buildReport(db, trainers, { month, alias, localId, after }, conflicts =
     // A cursor cannot identify the trainer's report until their scope is resolved.
     const heading = after > 0 ? 'وجدت أكثر من مدرّب. اختر بالمعرّف المحلي لعرض قائمته من البداية:'
       : 'وجدت أكثر من مدرّب. اختر بالمعرّف المحلي:';
-    return [heading, ...matches.slice(0, 10).map(trainer => pageCommand(month, trainer.id))].join('\n');
+    const choices = matches.slice(0, 10);
+    const lines = [heading];
+    for (const trainer of choices) {
+      lines.push(`• ${displayTrainerName(trainer)} · id ${trainer.id}`, pageCommand(month, trainer.id));
+    }
+    if (matches.length > choices.length) lines.push(`عُرض أول ${choices.length} مدرّبين. استخدم الاسم الكامل أو المعرّف المحلي لتضييق النتائج.`);
+    return lines.join('\n');
   }
 
   const trainer = matches[0];
@@ -63,7 +74,7 @@ function buildReport(db, trainers, { month, alias, localId, after }, conflicts =
   if (linkedMonths.has(month)) return `لهذا الشهر ملف خطة مرتبط بالفعل. لمعرفة حالته: ${planSyncCommand(month, trainer.id)}`;
   const rows = unlinkedPlanTasks(db, trainer.id, linkedMonths, month, after, 11);
   if (!rows.length) return 'لا توجد تكليفات أخرى تنتظر ربط ملف الخطة لهذا المدرّب والشهر.';
-  const name = trainer.name.replace(/\s+/gu, ' ').trim().slice(0, 100).replace(/[\uD800-\uDBFF]$/u, '');
+  const name = displayTrainerName(trainer);
   const sourceLabels = { deadline: 'الموعد المحفوظ', original: 'تاريخ الطلب', receipt: 'وقت التحويل' };
   const lines = [`تكليفات محفوظة بلا ملف خطة · ${name} · ${month} (بتوقيت القدس)`,
     ...rows.slice(0, 10).map(({ id, can_open, day, source }) => {
@@ -88,7 +99,7 @@ function buildConflicts(db, targets, trainer, month, after) {
     return lines.join('\n');
   }
   const rows = unresolvedPlanWeeks(db, target, after, 11);
-  const name = trainer.name.replace(/\s+/gu, ' ').trim().slice(0, 100).replace(/[\uD800-\uDBFF]$/u, '');
+  const name = displayTrainerName(trainer);
   const labels = { conflict: 'أسابيع متعارضة في الطلب', unsupported: 'الأسبوع خارج نطاق القالب',
     unreadable: 'اختيار الأسبوع المحفوظ غير قابل للقراءة', stale: 'اختيار الأسبوع المحفوظ لا يطابق الربط الحالي' };
   const page = rows.slice(0, 10);

@@ -3654,8 +3654,10 @@ test('ambiguous plan report choices preserve the month but restart each trainer 
     await ask(`${command} ${month} #أحمد بعد ٥٠`);
     const menu = sent.at(-1);
     assert.match(menu, /أكثر من مدرّب[^\n]+من البداية/u);
-    const choices = menu.split('\n').slice(1);
-    assert.deepEqual(choices, [`${command} ${month} id a`, `${command} ${month} id b`]);
+    const choices = [`${command} ${month} id a`, `${command} ${month} id b`];
+    assert.deepEqual(menu.split('\n').slice(1), [
+      '• أحمد سالم · id a', choices[0], '• أحمد مروان · id b', choices[1],
+    ]);
     for (const [index, choice] of choices.entries()) {
       await ask(choice);
       assert.deepEqual(previewIds(sent.at(-1)), pairs[index]);
@@ -3666,6 +3668,26 @@ test('ambiguous plan report choices preserve the month but restart each trainer 
     await ask(`${command} ${month} #أحمد_سالم بعد ٥٠`);
     assert.deepEqual(previewIds(sent.at(-1)), [pairs[0][1]]);
   }
+});
+
+test('a crowded plan report menu keeps display names on one line and explains the result limit', async t => {
+  const { request, options } = fixture(t);
+  options.trainers = Array.from({ length: 11 }, (_, index) => ({
+    id: `t${index + 1}`, alias: 'أحمد',
+    name: index === 0 ? 'أحمد\nسالم\u202E' : index === 1 ? 'أحمد ' + 'أ'.repeat(200) : 'أحمد ' + (index + 1),
+  }));
+  const sent = [];
+  const api = { async send(text) { sent.push(text); },
+    get sheets() { assert.fail('choosing a trainer must not access Sheets'); } };
+  await request('/planmissing ٢٠٢٦-٠٢ #أحمد بعد ٥٠', api, 316);
+  assert.equal(sent.length, 1);
+  const lines = sent[0].split('\n');
+  assert.deepEqual(lines.slice(1, 3), ['• أحمد سالم · id t1', '/planmissing 2026-02 id t1']);
+  assert.ok(lines[3].length < 130);
+  assert.match(lines[3], /id t2$/u);
+  assert.deepEqual(lines.filter(line => line.startsWith('/planmissing')), options.trainers.slice(0, 10)
+    .map(trainer => `/planmissing 2026-02 id ${trainer.id}`));
+  assert.match(lines.at(-1), /عُرض أول 10[^\n]+الاسم الكامل/u);
 });
 
 test('/pending تقييمات قديمة privately pages recorded fence-hidden scores without changing them', async t => {
