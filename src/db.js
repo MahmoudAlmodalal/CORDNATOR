@@ -13,7 +13,7 @@ const markDirtySql = `INSERT INTO settings(key, value) VALUES ('export_pending',
   ON CONFLICT(key) DO UPDATE SET value = CASE
     WHEN CAST(value AS INTEGER) = ${maxExportGeneration} THEN 'exhausted' ELSE CAST(value AS INTEGER) + 1 END
   WHERE CAST(value AS INTEGER) > 0 AND value = CAST(CAST(value AS INTEGER) AS TEXT) COLLATE BINARY`;
-const lastReplyMigrationKey = 'last_reply_same_trainer_v4';
+const lastReplyMigrationKey = 'last_reply_same_trainer_v5';
 // Bump when a classifier release changes the outcome of existing proposals.
 const pendingOutcomeMigrationKey = 'pending_reply_outcome_v28';
 

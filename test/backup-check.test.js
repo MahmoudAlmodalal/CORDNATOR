@@ -606,7 +606,7 @@ test('backup validation agrees with confirmed reply outcomes and the recorded la
   assert.equal(check().status, 0, 'the same stored outcomes are valid on an older supported schema');
 
   edit(`UPDATE tasks SET last_reply_id=21 WHERE id=2;
-    DELETE FROM settings WHERE key='last_reply_same_trainer_v4';`);
+    DELETE FROM settings WHERE key='last_reply_same_trainer_v5';`);
   assert.equal(check().status, 0, 'a backup before the last-reply migration can still be restored');
   const restored = join(dir, 'upgraded.sqlite');
   copyFileSync(filename, restored);
@@ -653,7 +653,7 @@ test('backup validation rejects a missing or invalid stored outcome only on a co
   edit(db => db.exec(`UPDATE messages SET outcome='done' WHERE id=2;
     UPDATE tasks SET status='done' WHERE id=1;
     ALTER TABLE messages DROP COLUMN card_view;
-    DELETE FROM settings WHERE key='last_reply_same_trainer_v4';`));
+    DELETE FROM settings WHERE key='last_reply_same_trainer_v5';`));
   assert.equal(check().status, 0, 'a valid outcome is accepted on the older supported schema');
 });
 

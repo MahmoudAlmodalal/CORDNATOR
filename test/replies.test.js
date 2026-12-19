@@ -829,7 +829,7 @@ test('an older database refreshes stale last-reply pointers once without changin
   db.exec(`UPDATE messages SET task_id=1, review='confirmed';
     UPDATE tasks SET status='done', last_reply_id=3 WHERE id=1;
     INSERT OR REPLACE INTO settings(key,value) VALUES('last_reply_original_time_v1','1');
-    DELETE FROM settings WHERE key='last_reply_same_trainer_v4';`);
+    DELETE FROM settings WHERE key='last_reply_same_trainer_v5';`);
   const pending = () => db.prepare("SELECT value FROM settings WHERE key='export_pending'").get()?.value;
   initSchema(db);
   assert.equal(candidates(db, 'a')[0].last_reply_id, 2);
@@ -860,7 +860,7 @@ test('impossible reply dates use valid forwarding times both on confirmation and
 
   db.exec(`UPDATE tasks SET last_reply_id=3 WHERE id=1;
     INSERT OR REPLACE INTO settings(key,value) VALUES('last_reply_absolute_time_v2','1');
-    DELETE FROM settings WHERE key='last_reply_same_trainer_v4';`);
+    DELETE FROM settings WHERE key='last_reply_same_trainer_v5';`);
   initSchema(db);
   assert.equal(current().last_reply_id, 2);
   assert.equal(current().status, 'done');
@@ -893,7 +893,7 @@ test('a wrong-trainer confirmation never completes a task or repopulates its las
   assert.equal(task().last_reply_id, 3);
   db.exec(`UPDATE tasks SET last_reply_id=2 WHERE id=1;
     INSERT OR REPLACE INTO settings(key,value) VALUES('last_reply_calendar_time_v3','1');
-    DELETE FROM settings WHERE key='last_reply_same_trainer_v4';`);
+    DELETE FROM settings WHERE key='last_reply_same_trainer_v5';`);
   initSchema(db);
   assert.equal(task().last_reply_id, 3);
   assert.equal(task().status, 'following');
@@ -2423,4 +2423,26 @@ test('a dated Palestinian delivery promise stays a follow-up and not a new reque
   assert.equal(db.prepare('SELECT status FROM tasks WHERE id=1').get().status, 'waiting');
   confirmReply(db, 2, 1);
   assert.equal(db.prepare('SELECT status FROM tasks WHERE id=1').get().status, 'following');
+});
+
+test('last confirmed reply uses forwarding time when the original has no clock or zone', t => {
+  const { db, incoming } = fixture(t);
+  incoming(2, 'تم إرسال التقرير', 'a', '2026-05-10T09:00:00Z', '2026-05-10T10:00:00Z');
+  incoming(3, 'سؤال قديم', 'a', '2026-05-10T18:00:00', '2026-05-10T08:00:00Z');
+  incoming(4, 'أرسلت المرفق أيضًا', 'a', '2026-05-10', '2026-05-10T12:00:00Z');
+  for (const id of [2, 3, 4]) confirmReply(db, id, 1);
+  const task = () => db.prepare('SELECT last_reply_id,status FROM tasks WHERE id=1').get();
+  assert.deepEqual({ ...task() }, { last_reply_id: 4, status: 'done' });
+  db.exec(`UPDATE tasks SET last_reply_id=3 WHERE id=1;
+    INSERT OR REPLACE INTO settings(key,value) VALUES('last_reply_same_trainer_v4','1');
+    DELETE FROM settings WHERE key IN ('last_reply_same_trainer_v5','export_pending');`);
+  const read = () => db.prepare("SELECT task_id,review FROM messages WHERE id IN (2,3,4) ORDER BY id").all();
+  const before = read();
+  initSchema(db);
+  assert.deepEqual({ ...task() }, { last_reply_id: 4, status: 'done' });
+  assert.deepEqual(read(), before);
+  const pending = () => db.prepare("SELECT value FROM settings WHERE key='export_pending'").get()?.value;
+  assert.equal(pending(), '1');
+  initSchema(db);
+  assert.equal(pending(), '1');
 });

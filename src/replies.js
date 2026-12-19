@@ -1,6 +1,6 @@
 'use strict';
 
-const { sqlCalendarInstant, sqlExactInstant, sqlDeadline } = require('./sql-timestamps');
+const { sqlExactInstant, sqlDeadline } = require('./sql-timestamps');
 const { validCalendarDay } = require('./dates');
 const { analysisText, messageBodyForIntent, startsWithQuestion, completionReport, findReportedDelivery, startsWithConditionalCompletion,
   startsWithUncertainCompletion, startsWithPlannedDelivery, startsWithInProgressDelivery,
@@ -8,8 +8,8 @@ const { analysisText, messageBodyForIntent, startsWithQuestion, completionReport
   startsWithAccessFailure, isAttachmentAccessFollowup, deliveryAfterAccessUpdate, normalizePermissionScreenPunctuation } = require('./arabic-message');
 
 function confirmedReplyOrder(alias) {
-  const received = sqlCalendarInstant(`${alias}.received_at`);
-  return `COALESCE(${sqlCalendarInstant(`${alias}.original_at`)}, ${received}) DESC, ${received} DESC, ${alias}.id DESC`;
+  const received = sqlExactInstant(`${alias}.received_at`);
+  return `COALESCE(${sqlExactInstant(`${alias}.original_at`)}, ${received}) DESC, ${received} DESC, ${alias}.id DESC`;
 }
 const awaitingReview = (prefix = 'm.') => `${prefix}type='reply' AND ${prefix}review='pending' AND ${prefix}draft IS NULL`;
 const excludedFromReview = (prefix = 'm.') => `${prefix}type='reply' AND ${prefix}review='excluded'
