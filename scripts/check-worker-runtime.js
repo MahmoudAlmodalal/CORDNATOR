@@ -2041,7 +2041,7 @@ async function check(bundle, tooling) {
     const correctedCard = 100 + sends.length;
     assert.match(sends.at(-1).text, /^الموعد: غير محدد$/mu);
     const inlineCorrection = { ...datedRequest, message_id: 2023,
-      text: 'أرسل تقرير نهاية السنة المالية: موعد التسليم السبت الساعة ١٧:٠٠ (أقصد موعد التسليم: الأحد مساءً) (قصدي الاثنين)' };
+      text: 'أرسل تقرير نهاية السنة المالية: موعد التسليم السبت الساعة ١٧:٠٠ (أقصد الأحد مساءً، قصدي الاثنين)' };
     await webhook(inlineCorrection);
     const inlineCard = 100 + sends.length;
     const assertInlineChoices = message => {
@@ -2134,9 +2134,11 @@ async function check(bundle, tooling) {
       assert.equal(JSON.parse(keptStore.prepare('SELECT due_draft FROM tasks WHERE id=2019').get().due_draft).yearReview, true);
       const archivedTitle = keptStore.prepare('SELECT card_id, original_text FROM messages WHERE id=2011').get();
       assert.deepEqual({ ...archivedTitle }, { card_id: keptCard, original_text: keptTask.text });
+      const archivedCorrections = keptStore.prepare('SELECT card_id, original_text FROM messages WHERE id=2023').get();
+      assert.deepEqual({ ...archivedCorrections }, { card_id: inlineCard, original_text: inlineCorrection.text });
     } finally { keptStore.close(); }
     console.log('Local workerd preserved the archived format note and the explicit deadline after a report-title colon and sent its reminder once across restarts; a conflicting correction stayed unscheduled until an exact reply.');
-    console.log('Local workerd kept all three inline correction dates across restart, sent no reminder after choosing the day alone, and sent one after saving a new clock.');
+    console.log('Local workerd kept the archived punctuation and all three grouped correction dates across restart, sent no reminder after choosing the day alone, and sent one after saving a new clock.');
     console.log('Local workerd kept meeting and delivery zones separate across restart and reminded on a foreign deadline only after an exact Jerusalem reply.');
     console.log('Local workerd preserved a shared clock across restart and sent one reminder for the selected written Gregorian date, leaving the missing year unresolved.');
 
