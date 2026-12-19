@@ -4284,6 +4284,43 @@ test('a named report resend is not invalidated by a second named report’s atta
   assert.deepEqual(reminders, [1000]);
 });
 
+test('colloquial remaining-page counts keep the same report open until an exact resend', async t => {
+  const { replyOutcome } = require('../src/replies');
+  const partial = 'رفعت تقرير الحضور بس ناقص منه صفحتين';
+  const complete = partial + ' وبعدين أرسلت تقرير الحضور كامل';
+  for (const text of [
+    partial, 'رفعت التقرير بس ناقص منه صفحتين', 'رفعت تقرير الحضور بس بقيت صفحتين',
+    'رفعت التقرير بس بعد في صفحتين', 'رفعت تقرير الحضور بس بينقصه صفحتين من تقرير الحضور',
+    'التقرير انرفع، بس بعد في آخر صفحتين', 'رفعت التقرير بس باقي صفحتين',
+    partial + ' وبعدين رح أرسل تقرير الحضور كامل', partial + '، وبعدين أرسلت تقرير المتابعة كامل',
+  ]) assert.equal(replyOutcome(text), 'followup', text);
+  for (const text of [
+    'رفعت التقرير بس بعد في صفحتين من العرض',
+    'رفعت تقرير الحضور بس بقيت صفحتين من تقرير المتابعة',
+    'رفعت التقرير، كل الصفحات موجودة', 'رفعت التقرير بس بعد في ٠ صفحات',
+    complete, 'رفعت التقرير بس بعد في صفحتين، وبعدين أرسلت التقرير كامل',
+  ]) assert.equal(replyOutcome(text), 'done', text);
+
+  const now = new Date('2027-01-01T10:00:00Z');
+  const { db, forward, press } = fixture(t, now);
+  const at = now.getTime() / 1000, due = '2027-01-02T15:00:00.000Z';
+  const status = () => db.prepare('SELECT status FROM tasks WHERE id=1').get().status;
+  await forward(1, 'أرسل تقرير الحضور بكرا الساعة ١٧', 42, at);
+  await forward(2, partial, 42, at + 60);
+  await press(1001, 'تأكيد الربط');
+  assert.equal(status(), 'following');
+  const reminders = [];
+  const remind = () => sendReminders(db, new Date(due), async (_text, replyTo) => reminders.push(replyTo));
+  await remind();
+  assert.deepEqual(reminders, [1000]);
+  await forward(3, complete, 42, at + 120);
+  assert.equal(status(), 'following');
+  await press(1002, 'تأكيد الربط');
+  assert.equal(status(), 'done');
+  await remind();
+  assert.deepEqual(reminders, [1000]);
+});
+
 test('a restored link leaves a task and reminder open until an explicit resend is confirmed', async t => {
   const now = new Date('2026-12-15T14:01:00Z');
   const { db, cards, forward, press } = fixture(t, now);

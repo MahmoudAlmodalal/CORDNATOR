@@ -63,7 +63,7 @@ const pageShortage = String.raw`(?:(?:بس|و?لكن(?:ه)?)\s+)?(?:ناقص|ي�
 // document. An explicit "of the presentation" is not part of that count.
 const pageAbsent = String.raw`(?:ناقص|مفقود)(?:[ةه]|تين|تان|ين|ان|ات)?`;
 // Recognize a positive statement of pages remaining, not "ما ضل ولا صفحة".
-const pageNotSent = String.raw`(?:نسيت\s+(?:ارفق|ارفاق|ارسل|ارسال|اضيف|اضاف[ةه])|ضلت?|باقي[ةه]?|متبقي[ةه]?|تبق[يىت])`;
+const pageNotSent = String.raw`(?:نسيت\s+(?:ارفق|ارفاق|ارسل|ارسال|اضيف|اضاف[ةه])|ضلت?|باقي[ةه]?|بقيت?|بعد\s+في|ناقص\s+منه|بينقصه|متبقي[ةه]?|تبق[يىت])`;
 const pageShortageLead = String.raw`(?:(?:كاملا?|بالكامل)(?:\s+|\s*[،,؛;]\s*))?${clauseConnector}?`;
 const markedPageShortage = String.raw`${pageShortageLead}(?:${missingPages}\s+${pageAbsent}|${pageNotSent}\s+${missingPages})`;
 const incompletePageTail = String.raw`(?:(?:${pageException}|${pageShortage})\s+${missingPages}|${markedPageShortage})${deliveryCourtesy}\s*[.،,؛;!]*$`;
@@ -375,7 +375,9 @@ function reportsMissingRequiredFeature(delivery, leadingSubject) {
 const deliveredPageSubset = new RegExp(String.raw`^(?:(?:بس|فقط)\s+)?${missingPages}\s+من\s+(${pagedDocument})(?:\s+(?:بس|فقط))?${deliveryCourtesy}\s*[.،,؛;!]*$`, 'u');
 
 function reportsIncompletePages(delivery, leadingSubject) {
-  const separator = pageFollowupSeparator.exec(delivery);
+  // Colloquial page counts and their later resend may share a chat line
+  // without punctuation. Still require an exact count clause before it.
+  const separator = attachmentFollowupSeparator.exec(delivery);
   const first = separator ? delivery.slice(0, separator.index).trim() : delivery;
   const subset = leadingSubject == null ? deliveredPageSubset.exec(first)?.[1] : null;
   if (!subset && !missingPagesInClause(first, leadingSubject)) return false;
