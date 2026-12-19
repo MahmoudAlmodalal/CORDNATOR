@@ -6906,3 +6906,44 @@ test('KPI notes at year-end use exact timestamps and retain explicit reporting m
   assert.deepEqual(records.get('2027-01').evaluations.map(e => e.score), [0.8]);
   assert.equal(db.prepare('SELECT original_at FROM messages WHERE id=1').get().original_at, '2026-12-31');
 });
+
+test('year-end KPI writer keeps the named month and holds only its workbook if time becomes unusable', async t => {
+  const db = openDb();
+  t.after(() => db.close());
+  const trainer = { id: 'a', name: 'مدرّب تجريبي',
+    google_sheets: { '2026-12': 'fake-december', '2027-01': 'fake-january' } };
+  loadTrainers(db, [trainer]);
+  db.exec(`INSERT INTO messages(id,message_key,original_text,original_at,received_at,trainer_id,type,review) VALUES
+    (1,'fixture:1','تقييم جودة الشرح للأسبوع ١: ٨٠٪','2026-12-31','2026-12-31T22:10:00Z','a','note','recorded'),
+    (2,'fixture:2','تقييم جودة الشرح للأسبوع ٢ شهر ٢٠٢٦-١٢: ٦٠٪','2026-12-31T19:00:00','2026-12-31T22:20:00Z','a','note','recorded');`);
+  const dec = fakeWorkbook(trainer.name, 12, 2026), jan = fakeWorkbook(trainer.name, 1, 2027);
+  const books = new Map([['fake-december', dec.workbook], ['fake-january', jan.workbook]]);
+  const scoreRow = (book, index) => book.weeks[index].data[0].rowData[7].values;
+  const writes = [];
+  const api = { async read(id) { return structuredClone(books.get(id)); },
+    async write(id, requests) { writes.push(id); applyCellChanges(books.get(id), requests); } };
+  const now = new Date('2027-01-02T12:00:00Z');
+  const sync = () => syncTrainerSheets(db, sheetTargets([trainer]), api, now, () => now.getTime());
+  await sync();
+  assert.deepEqual(writes.sort(), ['fake-december', 'fake-january']);
+  assert.equal(scoreRow(dec, 1)[3].userEnteredValue.numberValue, 0.6);
+  assert.equal(scoreRow(jan, 0)[3].userEnteredValue.numberValue, 0.8);
+  assert.equal(scoreRow(dec, 0)[3].userEnteredValue, undefined);
+  assert.equal(scoreRow(jan, 1)[3].userEnteredValue, undefined);
+  const decemberBefore = structuredClone(dec.workbook);
+  writes.length = 0;
+  db.exec(`UPDATE messages SET received_at='2027-01-01' WHERE id=2;
+    UPDATE messages SET original_text='تقييم جودة الشرح للأسبوع ١: ٩٠٪' WHERE id=1;`);
+  markDirty(db);
+  await assert.rejects(sync(), error => {
+    assert.equal(error.errors.length, 1);
+    assert.match(error.errors[0].message, /\(2026-12\): Invalid date in recorded KPI note/u);
+    return true;
+  });
+  assert.deepEqual(writes, ['fake-january']);
+  assert.deepEqual(dec.workbook, decemberBefore);
+  const januaryScore = scoreRow(jan, 0);
+  assert.equal(januaryScore[3].userEnteredValue.numberValue, 0.9);
+  assert.deepEqual(januaryScore[4], jan.formula);
+  assert.deepEqual(januaryScore[5], jan.manual);
+});
