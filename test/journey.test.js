@@ -1068,6 +1068,39 @@ test('pages named before their shortage keep the document open until a complete 
   assert.deepEqual(alerts, [1000]);
 });
 
+test('forgetting to attach a report page keeps the task open until a complete resend', async t => {
+  const { replyOutcome } = require('../src/replies');
+  const omitted = 'رفعت تقرير الحضور، بس نسيت أرفق الصفحة الأخيرة';
+  const complete = omitted + '، وبعدين أرسلت تقرير الحضور كامل';
+  for (const text of [
+    omitted, 'رفعت التقرير ونسيت أرفق الصفحة الأخيرة',
+    'رفعت التقرير بالكامل، بس نسيت إرسال أول صفحتين',
+    'تقرير الحضور انرفع، بس نسيت أضيف صفحة رقم ٢',
+    omitted + '، وبعدين رح أرسل تقرير الحضور كامل',
+    omitted + '، وبعدين أرسلت تقرير المتابعة كامل',
+  ]) assert.equal(replyOutcome(text), 'followup', text);
+  for (const text of [complete, 'رفعت التقرير ونسيت أرفق العرض',
+    'رفعت تقرير الحضور، بس نسيت أرفق الصفحة الأخيرة من العرض']) {
+    assert.equal(replyOutcome(text), 'done', text);
+  }
+
+  const now = new Date('2027-01-01T10:00:00Z');
+  const { db, forward, press } = fixture(t, now);
+  const at = now.getTime() / 1000, due = '2027-01-02T15:00:00.000Z';
+  const task = () => ({ ...db.prepare('SELECT status,due_at,last_reminder_for FROM tasks WHERE id=1').get() });
+  await forward(1, 'أرسل تقرير الحضور بكرا الساعة ١٧', 42, at);
+  await forward(2, omitted, 42, at + 60);
+  await press(1001, 'تأكيد الربط');
+  assert.deepEqual(task(), { status: 'following', due_at: due, last_reminder_for: null });
+  const alerts = [];
+  await sendReminders(db, new Date(due), async (_text, replyTo) => alerts.push(replyTo));
+  assert.deepEqual(alerts, [1000]);
+  await forward(3, complete, 42, at + 120);
+  assert.deepEqual(task(), { status: 'following', due_at: due, last_reminder_for: due });
+  await press(1002, 'تأكيد الربط');
+  assert.deepEqual(task(), { status: 'done', due_at: due, last_reminder_for: due });
+});
+
 test('sending numbered pages from a report is a follow-up until the full report is confirmed', async t => {
   const { replyOutcome } = require('../src/replies');
   const partial = 'رفعت أول صفحتين من تقرير الحضور';

@@ -1865,6 +1865,8 @@ async function check(bundle, tooling) {
         complete: 'أرسلت التقرير بدون أول صفحتين، وبعدين أرسلت التقرير كامل' },
       { name: 'only-first-pages-delivered', incomplete: 'رفعت أول صفحتين من التقرير',
         complete: 'رفعت أول صفحتين من التقرير، وبعدين أرسلت التقرير كامل', remindBeforeConfirmation: true },
+      { name: 'forgotten-last-page', incomplete: 'رفعت التقرير ونسيت أرفق الصفحة الأخيرة',
+        complete: 'رفعت التقرير ونسيت أرفق الصفحة الأخيرة، وبعدين أرسلت التقرير كامل', remindBeforeConfirmation: true },
       { name: 'first-pages-missing', incomplete: 'رفعت التقرير بالكامل، بس أول صفحتين ناقصين',
         complete: 'رفعت التقرير بالكامل، بس أول صفحتين ناقصين، وبعدين أرسلت التقرير كامل', remindBeforeConfirmation: true },
       { name: 'interrupted-upload', incomplete: 'رفعت التقرير لكن الرفع وقف بالنص',

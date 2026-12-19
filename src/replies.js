@@ -58,8 +58,11 @@ const pageException = String.raw`(?:كامل(?:ا|[ةه])?\s+)?(?:الا|عدا|
 const pageShortage = String.raw`(?:(?:بس|و?لكن(?:ه)?)\s+)?(?:ناقص|ينقصه)`;
 // A status after an unqualified page count still refers to the delivered
 // document. An explicit "of the presentation" is not part of that count.
-const pageCountBeforeShortage = String.raw`(?:(?:كاملا?|بالكامل)(?:\s+|\s*[،,؛;]\s*))?${clauseConnector}?${missingPages}\s+(?:ناقص|مفقود)(?:[ةه]|تين|تان|ين|ان)?`;
-const incompletePageTail = String.raw`(?:(?:${pageException}|${pageShortage})\s+${missingPages}|${pageCountBeforeShortage})${deliveryCourtesy}\s*[.،,؛;!]*$`;
+const pageCountBeforeShortage = String.raw`${missingPages}\s+(?:ناقص|مفقود)(?:[ةه]|تين|تان|ين|ان)?`;
+// An omission must explicitly name a page, not another attachment/artifact.
+const omittedPage = String.raw`نسيت\s+(?:ارفق|ارفاق|ارسل|ارسال|اضيف|اضاف[ةه])\s+${missingPages}`;
+const markedPageShortage = String.raw`(?:(?:كاملا?|بالكامل)(?:\s+|\s*[،,؛;]\s*))?${clauseConnector}?(?:${pageCountBeforeShortage}|${omittedPage})`;
+const incompletePageTail = String.raw`(?:(?:${pageException}|${pageShortage})\s+${missingPages}|${markedPageShortage})${deliveryCourtesy}\s*[.،,؛;!]*$`;
 const immediatePageClause = String.raw`(?:\s+|\s*[،,؛;]\s*)`;
 const documentMissingPages = new RegExp(String.raw`^(?:كل\s+)?${pagedDocument}${immediatePageClause}${incompletePageTail}`, 'u');
 const frontedDocument = new RegExp(String.raw`^${pagedDocument}$`, 'u');
