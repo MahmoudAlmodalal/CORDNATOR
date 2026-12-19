@@ -30,7 +30,7 @@ function findDisposableTracker(disposableDir, taskIds) {
 }
 
 function seedLegacyDeadlines(disposableDir) {
-  const filename = findDisposableTracker(disposableDir, [501, 502]);
+  const filename = findDisposableTracker(disposableDir, [501, 502, 508]);
   const db = new DatabaseSync(filename);
   const previousDeadline = column => `CASE WHEN substr(${column}, 1, 5) <> '0000-' THEN ${sqlCalendarInstant(column)} END`;
   const due = previousDeadline('due_at'), last = previousDeadline('last_reminder_for');
@@ -45,7 +45,7 @@ function seedLegacyDeadlines(disposableDir) {
       CREATE INDEX reminder_receipts_by_id_v2 ON tasks(id,trainer_id) WHERE ${unreadable};
       CREATE INDEX reminder_receipts_by_trainer_v2 ON tasks(trainer_id,id) WHERE ${unreadable};
       CREATE INDEX open_tasks_by_deadline_v2 ON tasks(${due},id) WHERE ${open};
-      UPDATE tasks SET due_at='${probeBadDate}' WHERE id=501;
+      UPDATE tasks SET due_at='${probeBadDate}' WHERE id IN (501,508);
       UPDATE tasks SET due_draft='${probeBadDraft}' WHERE id IN (501,502);
       UPDATE messages SET draft='{}' WHERE id=501;
       COMMIT;`);
@@ -441,6 +441,8 @@ async function check(bundle, tooling) {
     await restart();
     await webhook({ ...datedRequest, message_id: 501, text: 'يرجى إرسال تقرير الموعد القديم بتاريخ 2020-01-15 الساعة ١٧:٣٠' });
     await webhook({ ...datedRequest, message_id: 502, text: 'يرجى إرسال تقرير الموعد السليم بتاريخ 2020-01-15 الساعة ١٧:٣٠' });
+    await webhook({ ...datedRequest, message_id: 508, text: 'يرجى إرسال تقرير الموعد القابل للتصحيح بتاريخ 2020-01-15 الساعة ١٧:٣٠' });
+    const repairCard = 100 + sends.length;
     await runtime.dispose();
     runtime = undefined;
     const trackerFile = seedLegacyDeadlines(stateDir);
@@ -450,7 +452,7 @@ async function check(bundle, tooling) {
     assert.match(sends.at(-1).text, /تقرير الموعد القديم[^\n]+\/task 501/u);
     assert.doesNotMatch(sends.at(-1).text, /0000|تقرير الموعد السليم/u);
     const draftStatus = await status(504);
-    assert.match(draftStatus, /مواعيد محفوظة غير صالحة لكلّ المدرّبين: 1/u);
+    assert.match(draftStatus, /مواعيد محفوظة غير صالحة لكلّ المدرّبين: 2/u);
     assert.match(draftStatus, /مسودّات موعد غير قابلة للقراءة: 1 · \/task 502/u);
     const draftList = async message_id => {
       await webhook({ message_id, text: '/pending مسودات موعد تالفة id a' });
@@ -466,22 +468,40 @@ async function check(bundle, tooling) {
     assert.equal(reminderAttempts.length, beforeUpgradeTick + 1);
     assert.match(reminderAttempts.at(-1).text, /تقرير الموعد السليم/u);
     await restart();
-    assert.match(await status(505), /مواعيد محفوظة غير صالحة لكلّ المدرّبين: 1/u);
+    assert.match(await status(505), /مواعيد محفوظة غير صالحة لكلّ المدرّبين: 2/u);
     assert.equal(await draftList(507), firstDraftList);
     assert.equal(reminderAttempts.length, beforeUpgradeTick + 1, 'restart and listing must not resend the reminder');
     await tick(200);
     assert.equal(reminderAttempts.length, beforeUpgradeTick + 1, 'neither restart nor another tick should repeat a reminder');
+    await webhook({ message_id: 509, text: '/task 508' });
+    assert.equal(edits.at(-1).message_id, repairCard);
+    assert.match(edits.at(-1).text, /تاريخ غير صالح/u);
+    const editDate = edits.at(-1).reply_markup.inline_keyboard.flat().find(item => item.text === 'تعديل الموعد');
+    assert.ok(editDate);
+    await press(repairCard, editDate.callback_data);
+    assert.match(await status(510), /مواعيد محفوظة غير صالحة لكلّ المدرّبين: 2/u);
+    await tick(200);
+    assert.equal(reminderAttempts.length, beforeUpgradeTick + 1);
+    await webhook({ message_id: 511, text: '٢٠٢٠-٠١-١٦ ١٨:٣٠', reply_to_message: { message_id: repairCard } });
+    assert.match(edits.at(-1).text, /^الموعد: 2020-01-16 18:30$/mu);
+    await tick(200);
+    await tick(200);
+    assert.equal(reminderAttempts.length, beforeUpgradeTick + 2);
+    assert.equal(reminderAttempts.at(-1).reply_parameters?.message_id, repairCard);
+    assert.match(await status(512), /مواعيد محفوظة غير صالحة لكلّ المدرّبين: 1/u);
     await runtime.dispose();
     runtime = undefined;
     const migrated = new DatabaseSync(trackerFile, { readOnly: true });
     try {
       assert.equal(migrated.prepare('SELECT due_at FROM tasks WHERE id=501').get().due_at, probeBadDate);
       assert.deepEqual(migrated.prepare('SELECT due_draft FROM tasks ORDER BY id').all().map(row => row.due_draft),
-        [probeBadDraft, probeBadDraft]);
+        [probeBadDraft, probeBadDraft, null]);
+      const repaired = migrated.prepare('SELECT due_at,last_reminder_for FROM tasks WHERE id=508').get();
+      assert.deepEqual({ ...repaired }, { due_at: '2020-01-16T16:30:00.000Z', last_reminder_for: '2020-01-16T16:30:00.000Z' });
       const indexNames = new Set(migrated.prepare("SELECT name FROM sqlite_schema WHERE type='index'").all().map(row => row.name));
       assert.ok(legacyDeadlineIndexes.every(index => !indexNames.has(`${index}_v2`) && indexNames.has(`${index}_v3`)));
     } finally { migrated.close(); }
-    console.log('Local workerd retained the damaged-draft list through restart, excluded a locked card, and sent only the valid reminder.');
+    console.log('Local workerd retained the damaged-draft list, left the locked card untouched, and reminded once after repairing another date-only deadline.');
 
     stateDir = mkdtempSync(join(dataDir, 'export-timeout-probe-'));
     runtime = boot();
