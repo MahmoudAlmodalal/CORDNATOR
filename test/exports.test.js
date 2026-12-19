@@ -101,11 +101,15 @@ test('tracking leaves an impossible deadline blank instead of rolling it into th
   loadTrainers(db, [{ id: 'a', name: 'أحمد' }]);
   db.exec(`INSERT INTO tasks(id,trainer_id,title,due_at) VALUES
     (1,'a','تاريخ يحتاج تصحيحًا','2026-02-30T10:00:00Z'),
-    (2,'a','تاريخ كبيس','2024-02-29T10:00:00+02:00');`);
+    (2,'a','تاريخ كبيس','2024-02-29T10:00:00+02:00'),
+    (3,'a','تاريخ بلا ساعة','2026-01-04'),
+    (4,'a','ساعة بلا توقيت','2026-01-04T14:00:00'),
+    (5,'a','منتصف ليل غير معيّن','2026-01-04T24:00:00Z');`);
   const sheet = await rows(await trackingWorkbook(db));
   const due = sheet[0].indexOf('الموعد (القدس)');
   assert.equal(sheet[1][due] ?? null, null);
   assert.equal(sheet[2][due], '2024-02-29 10:00:00');
+  for (const row of sheet.slice(3)) assert.equal(row[due] ?? null, null);
 });
 
 test('deadline edits update Excel only when the confirmed instant changes', async t => {

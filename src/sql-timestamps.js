@@ -13,7 +13,11 @@ function sqlInstant(column, { validateDay = false } = {}) {
 
 const sqlCalendarInstant = column => sqlInstant(column, { validateDay: true });
 // Match the coordinator calendar's nonzero year requirement for saved deadlines.
-const sqlDeadline = column => `CASE WHEN substr(${column}, 1, 5) <> '0000-' THEN ${sqlCalendarInstant(column)} END`;
+const sqlDeadline = column => `CASE WHEN substr(${column}, 1, 5) <> '0000-'
+  AND substr(${column}, 11, 6) GLOB '[T ][0-2][0-9]:[0-5][0-9]'
+  AND substr(${column}, 12, 2) < '24'
+  AND (substr(${column}, -1) IN ('Z','z') OR substr(${column}, -6) GLOB '[+-][0-9][0-9]:[0-5][0-9]')
+  THEN ${sqlCalendarInstant(column)} END`;
 const instantMillis = seconds => seconds == null ? NaN : Math.round(seconds * 1000);
 
 function confirmedAtMillis(value, asOf) {

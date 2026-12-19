@@ -165,6 +165,9 @@ test('reminders and queue counts agree across legacy time formats and ignore unu
   const old = add('تذكير سابق', 'waiting', '2026-12-10T14:00:00.000+02:00');
   db.prepare('UPDATE tasks SET last_reminder_for=? WHERE id=?').run('2026-12-10T12:00:00Z', old.lastInsertRowid);
   add('يوم غير موجود', 'waiting', '2026-02-30T10:00:00Z');
+  add('تاريخ بلا ساعة', 'waiting', '2026-12-10');
+  add('ساعة بلا توقيت', 'waiting', '2026-12-10T10:00:00');
+  add('منتصف ليل غير معيّن', 'waiting', '2026-12-09T24:00:00Z');
   const leap = add('يوم كبيس صحيح', 'waiting', '2024-02-29T10:00:00Z');
 
   const inbox = [];

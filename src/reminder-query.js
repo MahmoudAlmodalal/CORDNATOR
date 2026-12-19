@@ -54,8 +54,8 @@ function unconfirmedReminderPageSql(scoped = false) {
   return `SELECT t.id, r.name, ${due} AS due_instant, ${hasTaskCard} AS has_task_card ${unconfirmedReminderSource(scoped)}
     AND u.task_id>? ORDER BY u.task_id LIMIT ?`;
 }
-const reminderReceiptIndex = 'reminder_receipts_by_id_v2';
-const scopedReminderReceiptIndex = 'reminder_receipts_by_trainer_v2';
+const reminderReceiptIndex = 'reminder_receipts_by_id_v3';
+const scopedReminderReceiptIndex = 'reminder_receipts_by_trainer_v3';
 
 function unreadableReceiptSource(scoped) {
   // A newly upgraded archive may have no SQLite statistics. Use the matching

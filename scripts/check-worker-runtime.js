@@ -11,7 +11,7 @@ const { pendingOutcomeMigrationKey } = require('../src/db');
 
 const legacyDeadlineIndexes = ['unsent_reminders_calendar', 'reminder_receipts_by_id',
   'reminder_receipts_by_trainer', 'open_tasks_by_deadline'];
-const probeBadDate = '0000-02-29T12:00:00Z';
+const probeBadDate = '2020-01-15';
 const probeBadDraft = '{synthetic-private-due-draft';
 
 function findDisposableTracker(disposableDir, taskIds) {
@@ -32,18 +32,19 @@ function findDisposableTracker(disposableDir, taskIds) {
 function seedLegacyDeadlines(disposableDir) {
   const filename = findDisposableTracker(disposableDir, [501, 502]);
   const db = new DatabaseSync(filename);
-  const due = sqlCalendarInstant('due_at'), last = sqlCalendarInstant('last_reminder_for');
+  const previousDeadline = column => `CASE WHEN substr(${column}, 1, 5) <> '0000-' THEN ${sqlCalendarInstant(column)} END`;
+  const due = previousDeadline('due_at'), last = previousDeadline('last_reminder_for');
   const open = "status IN ('waiting', 'following')";
   const unsent = `${open} AND ${last} IS NOT ${due}`;
   const unreadable = `${unsent} AND ${due} IS NOT NULL AND last_reminder_for IS NOT NULL AND ${last} IS NULL`;
   try {
     // Reproduce the previous index expressions on this synthetic archive only.
     db.exec(`BEGIN;
-      ${legacyDeadlineIndexes.map(index => `DROP INDEX ${index}_v2;`).join('\n')}
-      CREATE INDEX unsent_reminders_calendar ON tasks(${due},id) WHERE ${unsent};
-      CREATE INDEX reminder_receipts_by_id ON tasks(id,trainer_id) WHERE ${unreadable};
-      CREATE INDEX reminder_receipts_by_trainer ON tasks(trainer_id,id) WHERE ${unreadable};
-      CREATE INDEX open_tasks_by_deadline ON tasks(${due},id) WHERE ${open};
+      ${legacyDeadlineIndexes.map(index => `DROP INDEX ${index}_v3;`).join('\n')}
+      CREATE INDEX unsent_reminders_calendar_v2 ON tasks(${due},id) WHERE ${unsent};
+      CREATE INDEX reminder_receipts_by_id_v2 ON tasks(id,trainer_id) WHERE ${unreadable};
+      CREATE INDEX reminder_receipts_by_trainer_v2 ON tasks(trainer_id,id) WHERE ${unreadable};
+      CREATE INDEX open_tasks_by_deadline_v2 ON tasks(${due},id) WHERE ${open};
       UPDATE tasks SET due_at='${probeBadDate}' WHERE id=501;
       UPDATE tasks SET due_draft='${probeBadDraft}' WHERE id IN (501,502);
       UPDATE messages SET draft='{}' WHERE id=501;
@@ -478,7 +479,7 @@ async function check(bundle, tooling) {
       assert.deepEqual(migrated.prepare('SELECT due_draft FROM tasks ORDER BY id').all().map(row => row.due_draft),
         [probeBadDraft, probeBadDraft]);
       const indexNames = new Set(migrated.prepare("SELECT name FROM sqlite_schema WHERE type='index'").all().map(row => row.name));
-      assert.ok(legacyDeadlineIndexes.every(index => !indexNames.has(index) && indexNames.has(`${index}_v2`)));
+      assert.ok(legacyDeadlineIndexes.every(index => !indexNames.has(`${index}_v2`) && indexNames.has(`${index}_v3`)));
     } finally { migrated.close(); }
     console.log('Local workerd retained the damaged-draft list through restart, excluded a locked card, and sent only the valid reminder.');
 

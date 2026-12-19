@@ -794,7 +794,7 @@ test('backup validation separately warns about current unconfirmed reminders and
   edit("UPDATE tasks SET last_reminder_for='2026-01-15T12:00:00Z' WHERE id=1");
   assert.doesNotMatch(check(), /reminder attempts|reminders with unconfirmed delivery/u);
   // Earlier schema versions do not have this optional attempt table.
-  edit('DROP TRIGGER clear_unconfirmed_reminder_v2; DROP TRIGGER delete_unconfirmed_reminder; DROP TABLE reminder_unconfirmed;');
+  edit('DROP TRIGGER clear_unconfirmed_reminder_v3; DROP TRIGGER delete_unconfirmed_reminder; DROP TABLE reminder_unconfirmed;');
   assert.doesNotMatch(check(), /reminder attempts|reminders with unconfirmed delivery/u);
 });
 
