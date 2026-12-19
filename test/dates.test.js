@@ -1579,6 +1579,31 @@ test('colloquial noon deadlines retain the day instead of assuming end of day', 
   assert.equal(parse('أرسل التقرير بكرا وقت الظهر، موعد التسليم الساعة ١٦:٣٠').dueAt, '2026-12-19T14:30:00.000Z');
 });
 
+test('spoken noon, afternoon and sunset are not exact delivery hours', () => {
+  const anchor = '2026-12-31T14:00:00Z';
+  for (const [phrase, day] of [
+    ['بكرا عالضهر', '2027-01-01'],
+    ['بكرا الضهر', '2027-01-01'],
+    ['بكرا العصر', '2027-01-01'],
+    ['بكرا قبل الغروب', '2027-01-01'],
+    ['الجمعة بعد الغروب', '2027-01-01'],
+    ['بعد يومين العصر', '2027-01-02'],
+    ['بعد يومين من اليوم قبل الغروب', '2027-01-02'],
+  ]) {
+    const parsed = parseDue('أرسل التقرير ' + phrase, anchor);
+    assert.equal(parsed.dueAt, null, phrase);
+    assert.equal(parsed.draft?.day, day, phrase);
+    assert.equal(parsed.draft?.hour, null, phrase);
+    assert.match(duePrompt(parsed.draft).text, /وقت دقيق/u);
+    assert.equal(enterDueTime(parsed.draft, '١٧:٣٠').dueAt, day + 'T15:30:00.000Z');
+  }
+  for (const text of ['أرسل التقرير بكرا', 'سلّم بكرا تقرير العصر', 'سلّم بكرا تقرير الضهر',
+    'أرسل تقرير الغروب بكرا']) {
+    assert.equal(parseDue(text, anchor).dueAt, '2027-01-01T21:59:00.000Z', text);
+  }
+  assert.equal(parseDue('أرسل التقرير بكرا العصر الساعة ١٧', anchor).dueAt, '2027-01-01T15:00:00.000Z');
+});
+
 test('an explicit delivery time range requires one exact hour, not its first endpoint', () => {
   const anchor = '2026-12-16T09:00:00Z';
   for (const text of [

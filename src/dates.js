@@ -213,7 +213,7 @@ const deadlineBoundary = String.raw`قبل\s+(?:الظهر|وقت\s+الظهر|�
 const boundaryWithoutClock = dayPhrase(deadlineBoundary);
 // Match a day followed immediately by a time-of-day phrase, not a task
 // subject like "تقرير الصبح" mentioning a period elsewhere in the request.
-const approximateHourWords = String.raw`(?:عند|قبل|بعد)\s+(?:الفجر|الظهر|العصر|المغرب|العشاء)|(?:(?:على|وقت)\s+|ع\s*)الظهر|الصبح|الصباح|المسا(?:ء)?|بالليل`;
+const approximateHourWords = String.raw`(?:عند|قبل|بعد)\s+(?:الفجر|ال[ظض]هر|العصر|المغرب|العشاء)|(?:(?:على|وقت)\s+|ع\s*)?ال[ظض]هر|العصر|(?:قبل|بعد)\s+الغروب|الصبح|الصباح|المسا(?:ء)?|بالليل`;
 const dayWithApproximateHour = dayPhrase(String.raw`(?:${tomorrowWords}|اليوم|(?:${weekdayAlternation})(?:\s+${nextWeekdayWords})?|${standaloneDate})\s+(?:${approximateHourWords})`);
 const calendarOffsetPhrase = String.raw`بعد\s+(?:يومين|(\d+)\s+(?:ايام|يوما?)|(اسبوع(?:ين)?))`;
 const calendarOffset = dayPhrase(calendarOffsetPhrase);
