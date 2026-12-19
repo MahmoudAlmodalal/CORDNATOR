@@ -81,6 +81,8 @@ async function check(bundle, tooling) {
   let rejectNextEdit = false;
   let unexpectedPreviewUploads = 0;
   let throttleMicrosoftToken = false;
+  let oneDriveProbe = null;
+  const graphFixtureToken = 'synthetic-graph-probe';
   let rangeNoticeWithoutReceipt = null;
   let tapSequence = 0;
   const bindings = Object.fromEntries(Object.entries({
@@ -106,6 +108,33 @@ async function check(bundle, tooling) {
         dev: { outboundService: { type: 'fetcher', async handler(request) {
           // Never pass an outbound request through to a provider.
           const url = new URL(request.url);
+          // Only the isolated restart probe may reach these synthetic Graph branches.
+          if (url.hostname === 'login.microsoftonline.com' && oneDriveProbe) {
+            assert.equal(request.method, 'POST');
+            return Response.json({ access_token: graphFixtureToken });
+          }
+          if (url.hostname === 'graph.microsoft.com' && oneDriveProbe) {
+            assert.equal(request.headers.get('authorization'), 'Bearer ' + graphFixtureToken);
+            const path = decodeURIComponent(url.pathname);
+            if (request.method === 'GET') {
+              assert.equal(path, '/v1.0/me/drive/root:/متابعة المدربين');
+              oneDriveProbe.lookups++;
+              return Response.json({ id: 'fixture-folder', folder: {}, parentReference: { driveId: oneDriveProbe.drive } });
+            }
+            assert.equal(request.method, 'PUT');
+            assert.match(path, /^\/v1\.0\/drives\/fixture-original-drive\/items\/fixture-folder:\//u);
+            const file = path.split('/').at(-2).replace(/:$/u, '');
+            const bytes = Buffer.from(await request.arrayBuffer());
+            assert.equal(bytes.readUInt32LE(0), 0x04034b50);
+            assert.match(request.headers.get('content-type'), /^application\/vnd\.openxmlformats-officedocument\.spreadsheetml\.sheet/u);
+            oneDriveProbe.puts.push(file);
+            if (file === 'متابعة التكليفات.xlsx' && oneDriveProbe.rejectTracking) {
+              return new Response('synthetic tracking refusal', { status: 403 });
+            }
+            return Response.json({ id: 'synthetic-drive-item', name: file, size: bytes.length,
+              parentReference: { driveId: 'fixture-original-drive',
+                id: oneDriveProbe.wrongReceipt ? 'fixture-wrong-folder' : 'fixture-folder' } });
+          }
           if (url.hostname === 'login.microsoftonline.com') {
             unexpectedPreviewUploads++;
             return Response.json({ error: 'synthetic upload must remain queued' }, throttleMicrosoftToken
@@ -2247,6 +2276,51 @@ async function check(bundle, tooling) {
         { generation: '41', file: 'archive', status: 429, unconfirmed: false, stage: 'auth' });
     } finally { tokenStore.close(); }
     console.log('Local workerd kept the upload queued without repeating a Microsoft token request during its retry delay.');
+
+    stateDir = mkdtempSync(join(dataDir, 'onedrive-destination-restart-probe-'));
+    const exportTaskId = 1840;
+    runtime = boot();
+    await webhook({ ...forward, message_id: exportTaskId, text: 'يرجى إرسال تقرير اختبار OneDrive بتاريخ 2096-01-15 الساعة ١٧ : ٣٠' });
+    oneDriveProbe = { drive: 'fixture-original-drive', rejectTracking: true, puts: [], lookups: 0 };
+    await restart(localMicrosoft);
+    await tick(500);
+    assert.deepEqual(oneDriveProbe.puts, bothFiles);
+    assert.equal(oneDriveProbe.lookups, 1);
+
+    oneDriveProbe.drive = 'fixture-reconnected-drive';
+    oneDriveProbe.rejectTracking = false;
+    await restart(localMicrosoft);
+    await tick(500);
+    assert.deepEqual(oneDriveProbe.puts, bothFiles, 'a different drive must not receive the pending tracking workbook');
+    assert.equal(oneDriveProbe.lookups, 2);
+    const heldOneDrive = await status(1846);
+    assert.match(heldOneDrive, /تغيّر حساب OneDrive أو مجلد الرفع/u);
+    assert.doesNotMatch(heldOneDrive, /fixture-reconnected-drive|fixture-folder|آخر رفع مؤكّد للملفّين:/u);
+    assert.equal(oneDriveProbe.lookups, 2, '/sync does not read Graph');
+
+    oneDriveProbe.drive = 'fixture-original-drive';
+    oneDriveProbe.wrongReceipt = true;
+    await restart(localMicrosoft);
+    await tick(500);
+    assert.deepEqual(oneDriveProbe.puts, [...bothFiles, bothFiles[1]]);
+    assert.match(await status(1847), /ملف المتابعة: لم يصل تأكيد الرفع/u);
+    oneDriveProbe.wrongReceipt = false;
+    await tick(200);
+    assert.deepEqual(oneDriveProbe.puts, [...bothFiles, bothFiles[1], bothFiles[1]]);
+    assert.match(await status(1848), /آخر رفع مؤكّد للملفّين:/u);
+    await runtime.dispose();
+    runtime = undefined;
+    oneDriveProbe = null;
+    const finalOneDrive = new DatabaseSync(findDisposableTracker(stateDir, [exportTaskId]), { readOnly: true });
+    try {
+      const setting = finalOneDrive.prepare('SELECT value FROM settings WHERE key=?');
+      for (const key of ['export_pending', 'export_archive_uploaded', 'export_archive_snapshot',
+        'export_onedrive_destination', 'export_onedrive_destination_issue', 'export_last_issue']) {
+        assert.equal(setting.get(key), undefined, key);
+      }
+      assert.ok(setting.get('export_last_success')?.value);
+    } finally { finalOneDrive.close(); }
+    console.log('Local workerd retained the pinned OneDrive folder across restart, refused a different drive, and finished only the previously unconfirmed workbook.');
 
     stateDir = mkdtempSync(join(dataDir, 'legacy-confirmed-reply-outcome-probe-'));
     runtime = boot();

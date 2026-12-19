@@ -1977,16 +1977,20 @@ test('a Worker leaves a workbook unconfirmed if Graph names a different parent f
   tracker.db = db;
   const writes = [], notices = [];
   const archive = 'أرشيف الرسائل.xlsx', tracking = 'متابعة التكليفات.xlsx';
-  let parentReference;
+  let parentReference, redirectTracking = false;
   fixtureFetch = async (address, options) => {
     const url = new URL(address);
     if (url.hostname === 'login.microsoftonline.com') return Response.json({ access_token: 'fixture' });
     if (url.hostname === 'graph.microsoft.com') {
       if (options.method === 'GET') return oneDriveMetadata(url);
       assert.equal(options.method, 'PUT');
+      assert.equal(options.redirect, 'manual');
       assert.match(decodeURIComponent(url.pathname), /^\/v1\.0\/drives\/synthetic-drive\/items\/synthetic-folder:\//u);
       const name = decodeURIComponent(url.pathname).split('/').at(-2).replace(/:$/u, '');
       writes.push(name);
+      if (redirectTracking && name === tracking) {
+        return new Response(null, { status: 307, headers: { Location: 'https://synthetic-redirect.invalid/unused' } });
+      }
       return Response.json(name === archive ? { id: 'fixture-archive' } :
         { id: 'fixture-tracking', name, parentReference });
     }
@@ -2013,9 +2017,13 @@ test('a Worker leaves a workbook unconfirmed if Graph names a different parent f
   assert.match(notices.at(-1), /ملف المتابعة: لم يصل تأكيد الرفع/u);
   assert.doesNotMatch(notices.at(-1), /different-private-folder|private raw parent|آخر رفع مؤكّد للملفّين:/u);
   assert.deepEqual(writes, [archive, tracking, tracking, tracking, tracking]);
+  redirectTracking = true;
+  await assert.rejects(tick(), /OneDrive upload: missing or invalid confirmation/u);
+  assert.equal(db.prepare("SELECT value FROM settings WHERE key='export_last_success'").get(), undefined);
+  redirectTracking = false;
   parentReference = { id: 'synthetic-folder' };
   assert.equal((await tick()).status, 200);
-  assert.deepEqual(writes, [archive, tracking, tracking, tracking, tracking, tracking]);
+  assert.deepEqual(writes, [archive, tracking, tracking, tracking, tracking, tracking, tracking]);
   assert.ok(db.prepare("SELECT value FROM settings WHERE key='export_last_success'").get()?.value);
 });
 

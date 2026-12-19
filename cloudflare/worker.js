@@ -224,7 +224,9 @@ function createUploader(env) {
         res = await fetch(url, {
           ...options,
           headers: { ...options.headers, Authorization: `Bearer ${cachedToken}` },
-          redirect: 'error',
+          // Workerd supports manual mode with the deployed compatibility flags.
+          // Keep authenticated Graph requests from following redirects.
+          redirect: 'manual',
           signal: AbortSignal.timeout(30000),
         });
       } catch {
@@ -233,6 +235,7 @@ function createUploader(env) {
         if (options.method === 'PUT') throw new MissingUploadConfirmationError();
         throw new ProviderRequestError(action, null);
       }
+      if (res.status >= 300 && res.status < 400 && options.method === 'PUT') throw new MissingUploadConfirmationError();
       if (!res.ok) throw new ProviderRequestError(action, res.status, res.headers.get('Retry-After'));
       return res.json().catch(() => null);
     };
