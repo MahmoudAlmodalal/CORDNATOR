@@ -161,6 +161,80 @@ async function reportReview({ cards, forward, update, press, command, tick, mess
   ];
 }
 
+async function oneDriveRetry({ options, forward, update, command, tick, workbooks, originalSecond }) {
+  const { oneDriveUpload } = require('../nodes/TrainerTracking.node');
+  const archive = 'أرشيف الرسائل.xlsx', tracking = 'متابعة التكليفات.xlsx';
+  const originalDrive = 'demo-drive-original', alternateDrive = 'demo-drive-other', folder = 'demo-folder';
+  let drive = originalDrive, rejectTracking = true, lookups = 0;
+  const puts = [];
+  // The real n8n adapter talks only to this fake helper. No credentials,
+  // network client, or live tracker database are used by the demonstration.
+  options.api.upload = oneDriveUpload({ helpers: { async httpRequestWithAuthentication(credential, request) {
+    assert.equal(credential, 'microsoftOAuth2Api');
+    const url = new URL(request.url);
+    assert.equal(url.hostname, 'graph.microsoft.com');
+    const path = decodeURIComponent(url.pathname);
+    if (request.method === 'GET') {
+      lookups++;
+      assert.equal(path, '/v1.0/me/drive/root:/متابعة المدربين');
+      return { id: folder, parentReference: { driveId: drive }, folder: {} };
+    }
+    assert.equal(request.method, 'PUT');
+    assert.equal(drive, originalDrive, 'no upload may reach the alternate destination');
+    assert.ok(path.startsWith(`/v1.0/drives/${originalDrive}/items/${folder}:/`));
+    const name = path.split('/').at(-2).replace(/:$/u, '');
+    assert.ok(name === archive || name === tracking);
+    puts.push(name);
+    if (name === tracking && rejectTracking) throw { statusCode: 403 };
+    workbooks.set(name, request.body);
+    return { id: 'demo-item', name, size: request.body.byteLength, parentReference: { driveId: drive, id: folder } };
+  } } });
+  const status = async id => {
+    const beforeLookups = lookups, beforePuts = puts.length;
+    const report = await command(id, '/sync');
+    assert.equal(lookups, beforeLookups);
+    assert.equal(puts.length, beforePuts);
+    return report.split('\n\n')[0];
+  };
+
+  await assert.rejects(update(forward(1, 'يرجى إرسال تقرير الحضور التجريبي بتاريخ ٢٠٢٦-١٢-١٤ الساعة ١٧:٣٠', originalSecond)),
+    /OneDrive upload: HTTP 403/u);
+  assert.deepEqual(puts, [archive, tracking]);
+  assert.deepEqual([...workbooks.keys()], [archive]);
+  const partial = await status(2);
+  assert.match(partial, /رُفع الأرشيف؛ ملف المتابعة بانتظار الرفع/u);
+
+  drive = alternateDrive;
+  await assert.rejects(tick('2026-12-13T14:56:00Z'), /OneDrive destination changed/u);
+  assert.deepEqual(puts, [archive, tracking]);
+  const held = await status(3);
+  assert.match(held, /تغيّر حساب OneDrive أو مجلد الرفع/u);
+
+  drive = originalDrive;
+  rejectTracking = false;
+  await tick('2026-12-13T14:57:00Z');
+  assert.deepEqual(puts, [archive, tracking, tracking]);
+  assert.deepEqual([...workbooks.keys()], [archive, tracking]);
+  const done = await status(4);
+  assert.match(done, /آخر رفع مؤكّد للملفّين:/u);
+
+  return [
+    'تجربة CORDNATOR | استئناف رفع OneDrive | بيانات تجريبية فقط',
+    'هذه محاكاة محلية: لا اتصال بـOneDrive أو Telegram أو Google Sheets. الأوقات بتوقيت القدس.',
+    '',
+    '١. استلمت الوجهة التجريبية الأرشيف ورفضت ملف المتابعة:',
+    partial,
+    '',
+    '٢. أُعيد الربط بوجهة مختلفة. لم يُرسل أي ملف إلى الوجهة البديلة:',
+    held,
+    '',
+    '٣. بعد الرجوع للوجهة الأصلية، أعيد رفع ملف المتابعة وحده:',
+    done,
+    '',
+    'ملفّا Excel نموذجان محليّان من هذه التجربة فقط. إذا ظهر التحذير في تشغيل فعلي، راجع الوجهة الأصلية قبل استئناف الرفع.',
+  ];
+}
+
 function writeExample(output, lines, workbooks) {
   mkdirSync(output); // Require a fresh directory; never overwrite existing sample files.
   writeFileSync(join(output, 'اقرأني.txt'), lines.join('\n') + '\n', { flag: 'wx' });
@@ -210,6 +284,12 @@ async function demo(output, mode) {
         message: { message_id: id, chat } } });
     };
 
+    if (mode === '--onedrive-retry') {
+      const transcript = await oneDriveRetry({ options, forward, update, command, tick, workbooks,
+        originalSecond: wall / 1000 - 60 });
+      writeExample(output, transcript, workbooks);
+      return;
+    }
     if (mode === '--legacy-review') {
       const transcript = await legacyReview({ filename: options.filename, cards, command, press, uploads });
       writeExample(output, transcript, workbooks);
@@ -326,10 +406,10 @@ async function demo(output, mode) {
 }
 
 const args = process.argv.slice(2);
-const mode = ['--legacy-review', '--report-review'].includes(args[0]) ? args[0] : undefined;
+const mode = ['--legacy-review', '--report-review', '--onedrive-retry'].includes(args[0]) ? args[0] : undefined;
 const [target] = mode ? args.slice(1) : args;
 if (!target || target.startsWith('--') || args.length !== (mode ? 2 : 1)) {
-  console.error('الاستخدام: npm run demo:local -- [--legacy-review | --report-review] <مجلد-جديد>');
+  console.error('الاستخدام: npm run demo:local -- [--legacy-review | --report-review | --onedrive-retry] <مجلد-جديد>');
   process.exitCode = 1;
 } else {
   const output = resolve(target);

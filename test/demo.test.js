@@ -135,3 +135,35 @@ test('the report review demo only completes the correct report and reminds for t
   assert.equal(run().status, 1);
   assert.equal(readFileSync(join(output, 'اقرأني.txt'), 'utf8'), transcript);
 });
+
+test('the offline OneDrive demo holds a changed destination and resumes only the missing workbook', async t => {
+  const work = mkdtempSync(join(tmpdir(), 'cordnator-drive-demo-test-'));
+  t.after(() => rmSync(work, { recursive: true, force: true }));
+  const output = join(work, 'onedrive');
+  const run = () => spawnSync(process.execPath, [resolve(__dirname, '../scripts/demo-local.js'), '--onedrive-retry', output], {
+    cwd: work, env: {}, encoding: 'utf8',
+  });
+  const result = run();
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(readdirSync(output).sort(), ['أرشيف الرسائل.xlsx', 'اقرأني.txt', 'متابعة التكليفات.xlsx'].sort());
+  const transcript = readFileSync(join(output, 'اقرأني.txt'), 'utf8');
+  assert.match(transcript, /بيانات تجريبية فقط/u);
+  assert.match(transcript, /رُفع الأرشيف؛ ملف المتابعة بانتظار الرفع/u);
+  assert.match(transcript, /تغيّر حساب OneDrive أو مجلد الرفع/u);
+  assert.match(transcript, /لم يُرسل أي ملف إلى الوجهة البديلة/u);
+  assert.match(transcript, /أعيد رفع ملف المتابعة وحده/u);
+  assert.match(transcript, /آخر رفع مؤكّد للملفّين:/u);
+  assert.doesNotMatch(transcript, /fixture-|demo-drive|access_token/u);
+  const book = new ExcelJS.Workbook();
+  await book.xlsx.readFile(join(output, 'متابعة التكليفات.xlsx'));
+  const tracking = book.getWorksheet('متابعة التكليفات');
+  assert.equal(tracking.rowCount, 2);
+  assert.equal(tracking.getCell('B2').value, 'تقرير الحضور التجريبي بتاريخ ٢٠٢٦-١٢-١٤ الساعة ١٧:٣٠');
+  assert.equal(tracking.getCell('D2').value, '2026-12-14 17:30:00');
+  await book.xlsx.readFile(join(output, 'أرشيف الرسائل.xlsx'));
+  const archive = book.getWorksheet('أرشيف الرسائل');
+  assert.equal(archive.rowCount, 2);
+  assert.match(archive.getRow(2).values.join(' '), /تقرير الحضور التجريبي/u);
+  assert.equal(run().status, 1, 'an existing output directory must not be overwritten');
+  assert.equal(readFileSync(join(output, 'اقرأني.txt'), 'utf8'), transcript);
+});
