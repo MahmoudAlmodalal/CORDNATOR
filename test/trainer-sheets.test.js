@@ -6793,3 +6793,39 @@ test('confirming a trainer correction does not transfer an archived KPI hold to 
   assert.deepEqual(read, beforeReports);
   assert.deepEqual(writes, ['fixture-book-b']);
 });
+
+test('the Sheets writer puts an incomplete original in the forwarding month without touching December', async t => {
+  const db = openDb();
+  t.after(() => db.close());
+  const trainer = { id: 'a', name: 'مدرّب تجريبي',
+    google_sheets: { '2025-12': 'fake-december', '2026-01': 'fake-january' } };
+  loadTrainers(db, [trainer]);
+  db.exec(`INSERT INTO tasks(id,trainer_id,title) VALUES(1,'a','تقرير عابر للسنة');
+    INSERT INTO messages(id,message_key,trainer_id,type,review,original_text,original_at,received_at,task_id,card_id)
+    VALUES(1,'fixture:1','a','request','recorded','أرسل تقرير عابر للسنة','2025-12-31','2025-12-31T22:30:00Z',1,101);`);
+  const december = fakeWorkbook(trainer.name, 12, 2025).workbook;
+  const january = fakeWorkbook(trainer.name, 1, 2026).workbook;
+  const planRows = workbook => workbook.sheets[0].data[0].rowData;
+  planRows(december)[5] = row({}, cell('تقرير عابر للسنة'), {}, {}, cell('خانة ديسمبر اليدوية'));
+  const originalDecember = structuredClone(december);
+  const manualJan = planRows(january)[5] = row({}, {}, {}, {}, {}, { note: 'ملاحظة يناير اليدوية' });
+  const originalManualJan = structuredClone(manualJan);
+  const books = new Map([['fake-december', december], ['fake-january', january]]);
+  const writes = [];
+  const api = { async read(id) { return structuredClone(books.get(id)); },
+    async write(id, requests) { writes.push(id); applyCellChanges(books.get(id), requests); } };
+  const now = new Date('2026-01-02T14:00:00Z');
+  const targets = sheetTargets([trainer]);
+  const { planPlacementPreview } = require('../src/trainer-sheet-data');
+  const placement = planPlacementPreview(db, targets, 1);
+  assert.equal(placement.month, '2026-01');
+  assert.equal(placement.dateSource, 'receipt');
+  for (let i = 0; i < 2; i++) await syncTrainerSheets(db, targets, api, now, () => now.getTime());
+  assert.deepEqual(writes, ['fake-january']);
+  assert.deepEqual(december, originalDecember);
+  assert.deepEqual(planRows(january)[5], originalManualJan);
+  const ownedRows = planRows(january).filter(r => r.values?.some(value => value?.note?.includes('|plan:1|')));
+  assert.equal(ownedRows.length, 1);
+  assert.equal(ownedRows[0].values[1].userEnteredValue.stringValue, 'تقرير عابر للسنة');
+  assert.equal(db.prepare('SELECT original_at FROM messages WHERE id=1').get().original_at, '2025-12-31');
+});
