@@ -2806,7 +2806,7 @@ async function check(bundle, tooling) {
 
     stateDir = mkdtempSync(join(dataDir, 'elapsed-deadline-probe-'));
     runtime = boot();
-    const elapsed = { ...datedRequest, message_id: 2040, text: 'أرسل التقرير خلال ٣٠ دقيقة من الاجتماع بكرا الساعة ١٧' };
+    const elapsed = { ...datedRequest, message_id: 2040, text: 'أرسل التقرير قبل نص ساعة من الاجتماع بكرا الساعة ١٧' };
     const beforeElapsed = reminderAttempts.length;
     await webhook(elapsed);
     const elapsedCard = 100 + sends.length;
@@ -2823,7 +2823,7 @@ async function check(bundle, tooling) {
     assert.match(reminderAttempts.at(-1).text, /الموعد: 2020-01-18 16:50 بتوقيت القدس/u);
     await runtime.dispose();
     runtime = undefined;
-    console.log('Local workerd did not use the meeting clock as the elapsed-time deadline and reminded once after coordinator confirmation.');
+    console.log('Local workerd did not use the meeting clock as the deadline for a before-meeting offset and reminded once after coordinator confirmation.');
 
     stateDir = mkdtempSync(join(dataDir, 'schedule-result-probe-'));
     runtime = boot();

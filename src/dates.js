@@ -715,12 +715,15 @@ const minuteAmount = String.raw`(?:0*[1-9]\d*|ثلاث|تلات|اربع|خمس|
 const elapsedMinuteAmount = String.raw`(?:دقيق[ةه]|دقيقت(?:ين|ان)|${minuteAmount}${inlineSpace}(?:دقيق[ةه]|دقائق|دقايق))`;
 const elapsedAmount = String.raw`(?:${elapsedHourAmount}|${elapsedMinuteAmount})`;
 const eventElapsedOffset = String.raw`${elapsedAmount}\s+من\s+`;
-const elapsedDeadline = dayPhrase(String.raw`(?:خلال|بعد|عقب)${inlineSpace}${elapsedAmount}`);
+const elapsedDeadline = dayPhrase(String.raw`(?:خلال|بعد|عقب|قبل)${inlineSpace}${elapsedAmount}`);
 const withinElapsedEvent = new RegExp(String.raw`^خلال${inlineSpace}${eventElapsedOffset}(?:موعد\s+)?(?:${sessionWords}|${workStartWords})(?![\p{L}\p{M}\p{N}_])`, 'u');
 const sessionEnding = String.raw`(?:ما\s+)?(?:يخلص|تخلص|ينتهي|تنتهي|انتهاء|نهاي[ةه])\s+`;
 const relativeSession = dayPhrase(String.raw`(?:بعد|عقب)\s+(?:${eventElapsedOffset})?(?:${sessionEnding}|موعد\s+)?${sessionWords}`);
 const relativeWorkStart = dayPhrase(String.raw`(?:بعد|عقب)\s+(?:${eventElapsedOffset})?(?:موعد\s+)?${workStartWords}`);
-const beforeEvent = dayPhrase(String.raw`قبل\s+(?:(?:يوم(?:ين)?|اسبوع(?:ين)?|ساع[ةه]|ساعتين|\d+\s+(?:ايام|يوما?|ساعات|ساع[ةه]))\s+من\s+)?(?:موعد\s+)?(?:${sessionWords}|${workStartWords})`);
+// Keep existing numeric hour cutoffs recognized, even when the written
+// amount is zero or wraps a line: neither case authorizes the event clock.
+const legacyBeforeOffset = String.raw`(?:يوم(?:ين)?|اسبوع(?:ين)?|\d+\s+(?:ايام|يوما?|ساعات|ساع[ةه]))\s+من\s+`;
+const beforeEvent = dayPhrase(String.raw`قبل\s+(?:${eventElapsedOffset}|${legacyBeforeOffset})?(?:موعد\s+)?(?:${sessionWords}|${workStartWords})`);
 // Event names can also be part of a deliverable title. Only a reference
 // such as "after the lecture" makes the training event part of the timing.
 function hasOtherEventMention(text) {

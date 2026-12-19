@@ -2628,3 +2628,23 @@ test('minute and fractional-hour durations do not supply a deadline clock', () =
   assert.equal(parseDue('خلال ٣٠ دقيقة من بدء العمل بكرا الساعة ١٧، موعد التسليم الخميس الساعة ١٦', at).dueAt,
     '2026-12-17T14:00:00.000Z');
 });
+
+test('a deadline before an event does not borrow its clock for a minute or fractional-hour offset', () => {
+  const at = '2026-12-13T10:00:00.000Z';
+  for (const wording of [
+    'أرسل التقرير قبل نص ساعة من الاجتماع بكرا الساعة ١٧',
+    'أرسل التقرير قبل ٣٠ دقيقة من بدء العمل بكرا الساعة ١٧',
+    'أرسل التقرير قبل دقيقة بكرا الساعة ١٧',
+    'أرسل التقرير قبل ٣ ساعات من الاجتماع بكرا الساعة ١٧',
+    'أرسل التقرير قبل ٠ ساعات من الاجتماع بكرا الساعة ١٧',
+    'أرسل التقرير قبل ٣\nساعات من الاجتماع بكرا الساعة ١٧',
+  ]) {
+    const { dueAt, draft } = parseDue(wording, at);
+    assert.equal(dueAt, null, wording);
+    assert.deepEqual([draft?.day, draft?.hour], [null, null], wording);
+    assert.equal(enterDueDate(draft, '١٥ ديسمبر ٢٠٢٦ ١٦:٣٠').dueAt, '2026-12-15T14:30:00.000Z', wording);
+  }
+  assert.equal(parseDue('قبل ٣٠ دقيقة من الاجتماع بكرا الساعة ١٧، موعد التسليم الخميس الساعة ١٦', at).dueAt,
+    '2026-12-17T14:00:00.000Z');
+  assert.equal(parseDue('أرسل تقرير الاجتماع ومدته ٣٠ دقيقة بكرا الساعة ١٧', at).dueAt, '2026-12-14T15:00:00.000Z');
+});
