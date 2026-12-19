@@ -1535,12 +1535,18 @@ test('relative deadlines use the valid forwarding date when original archive dat
   await forward(2, 'يرجى إرسال تقرير الغياب بكرا الساعة ١٧');
   db.exec(`UPDATE messages SET original_at='2025-02-30T10:00:00Z',received_at='2025-01-08T22:30:00Z' WHERE id=1;
     UPDATE messages SET original_at='invalid original date',received_at='invalid forwarding date' WHERE id=2;`);
-  await press(1000, 'أحمد');
-  await press(1001, 'أحمد');
+  await forward(3, 'يرجى إرسال تقرير الحضور بكرا الساعة ١٧');
+  await forward(4, 'يرجى إرسال تقرير الغياب بكرا الساعة ١٧');
+  db.exec(`UPDATE messages SET original_at='2025-01-08',received_at='2025-01-08T22:30:00Z' WHERE id=3;
+    UPDATE messages SET original_at='2025-01-08T19:00:00',received_at='2025-01-09' WHERE id=4;`);
+  for (const id of [1000, 1001, 1002, 1003]) await press(id, 'أحمد');
   const get = id => ({ ...db.prepare('SELECT due_at,due_draft FROM tasks WHERE id=?').get(id) });
   assert.deepEqual(get(1), { due_at: '2025-01-10T15:00:00.000Z', due_draft: null });
   assert.deepEqual(get(2), { due_at: null, due_draft: null });
+  assert.deepEqual(get(3), { due_at: '2025-01-10T15:00:00.000Z', due_draft: null });
+  assert.deepEqual(get(4), { due_at: null, due_draft: null });
   assert.equal(db.prepare('SELECT original_at FROM messages WHERE id=1').get().original_at, '2025-02-30T10:00:00Z');
+  assert.equal(db.prepare('SELECT original_at FROM messages WHERE id=3').get().original_at, '2025-01-08');
 });
 
 test('an older forwarded reply does not preselect a request sent after it', async t => {

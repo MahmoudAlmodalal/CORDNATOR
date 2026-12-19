@@ -12,12 +12,13 @@ function sqlInstant(column, { validateDay = false } = {}) {
 }
 
 const sqlCalendarInstant = column => sqlInstant(column, { validateDay: true });
-// Match the coordinator calendar's nonzero year requirement for saved deadlines.
-const sqlDeadline = column => `CASE WHEN substr(${column}, 1, 5) <> '0000-'
+// A time used for scheduling must be an absolute, nonzero civil instant.
+const sqlExactInstant = column => `CASE WHEN substr(${column}, 1, 5) <> '0000-'
   AND substr(${column}, 11, 6) GLOB '[T ][0-2][0-9]:[0-5][0-9]'
   AND substr(${column}, 12, 2) < '24'
   AND (substr(${column}, -1) IN ('Z','z') OR substr(${column}, -6) GLOB '[+-][0-9][0-9]:[0-5][0-9]')
   THEN ${sqlCalendarInstant(column)} END`;
+const sqlDeadline = sqlExactInstant;
 const instantMillis = seconds => seconds == null ? NaN : Math.round(seconds * 1000);
 
 function confirmedAtMillis(value, asOf) {
@@ -30,4 +31,4 @@ function confirmedAtMillis(value, asOf) {
   return Number.isFinite(time) && time <= asOf && new Date(time).toISOString() === canonical ? time : null;
 }
 
-module.exports = { sqlInstant, sqlCalendarInstant, sqlDeadline, instantMillis, confirmedAtMillis };
+module.exports = { sqlInstant, sqlCalendarInstant, sqlExactInstant, sqlDeadline, instantMillis, confirmedAtMillis };

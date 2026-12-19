@@ -10,7 +10,7 @@ const { stageCorrection, commitCorrection, readCorrectionDraft, awaitingCorrecti
 const { transaction, markDirty } = require('./db');
 const { isRateLimit, telegramDefinitelyNotDelivered, ProviderRequestError,
   TelegramCredentialUnavailableError, TelegramSendUnconfirmedError } = require('./provider-errors');
-const { sqlCalendarInstant, sqlDeadline, instantMillis } = require('./sql-timestamps');
+const { sqlCalendarInstant, sqlExactInstant, sqlDeadline, instantMillis } = require('./sql-timestamps');
 const { unconfirmedCardCommand, brokenRequestReviewCommand } = require('./summary');
 
 const passiveCardUpdate = Symbol('passiveCardUpdate');
@@ -89,7 +89,7 @@ function resolve(db, m, alreadyRecordedNote = false) {
   if (m.type === 'request' && m.trainer_id) {
     ensureTask(db, m);
     const task = db.prepare(`SELECT t.due_at,t.due_draft,t.due_cleared,
-      COALESCE(${sqlCalendarInstant('m.original_at')}, ${sqlCalendarInstant('m.received_at')}) AS anchor_instant
+      COALESCE(${sqlExactInstant('m.original_at')}, ${sqlExactInstant('m.received_at')}) AS anchor_instant
       FROM tasks t JOIN messages m ON m.id=t.id WHERE t.id=?`).get(m.id);
     if (!task.due_at && !task.due_draft && !task.due_cleared && task.anchor_instant != null) {
       const anchor = new Date(instantMillis(task.anchor_instant)).toISOString();
