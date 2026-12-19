@@ -1031,6 +1031,43 @@ test('a repeated missing-page report keeps the linked assignment and reminder op
   assert.equal(task().last_reminder_for, due);
 });
 
+test('pages named before their shortage keep the document open until a complete resend is confirmed', async t => {
+  const { replyOutcome } = require('../src/replies');
+  for (const text of [
+    'رفعت تقرير الحضور لكن أول صفحتين ناقصين',
+    'رفعت تقرير الحضور بالكامل لكن أول صفحتين ناقصين',
+    'أرسلت تقرير الحضور كاملًا، بس آخر ٣ صفحات مفقودة. شكرًا',
+    'تقرير الحضور انرفع، أول صفحتين ناقصين',
+    'رفعت تقرير الحضور لكن أول صفحتين ناقصين، وبعدين رح أرسل التقرير كامل',
+  ]) assert.equal(replyOutcome(text), 'followup', text);
+  const complete = 'رفعت تقرير الحضور لكن أول صفحتين ناقصين، وبعدين أرسلت تقرير الحضور كامل';
+  for (const text of [
+    'رفعت تقرير الحضور، بس أول صفحتين من العرض ناقصين',
+    'رفعت تقرير الحضور بالكامل بس أول صفحتين من العرض ناقصين',
+    'رفعت تقرير الحضور، بس ٠ صفحات ناقصة',
+    complete,
+  ]) assert.equal(replyOutcome(text), 'done', text);
+
+  const now = new Date('2027-01-01T10:00:00Z');
+  const { db, forward, press } = fixture(t, now);
+  const at = now.getTime() / 1000;
+  const due = '2027-01-02T15:00:00.000Z';
+  await forward(1, 'أرسل تقرير الحضور بكرا الساعة ١٧', 42, at);
+  await forward(2, 'رفعت تقرير الحضور لكن أول صفحتين ناقصين', 42, at + 60);
+  await press(1001, 'تأكيد الربط');
+  const task = () => ({ ...db.prepare('SELECT status,due_at,last_reminder_for FROM tasks WHERE id=1').get() });
+  assert.deepEqual(task(), { status: 'following', due_at: due, last_reminder_for: null });
+  const alerts = [];
+  await sendReminders(db, new Date(due), async (_text, replyTo) => alerts.push(replyTo));
+  assert.deepEqual(alerts, [1000]);
+  await forward(3, complete, 42, at + 120);
+  assert.deepEqual(task(), { status: 'following', due_at: due, last_reminder_for: due });
+  await press(1002, 'تأكيد الربط');
+  await sendReminders(db, new Date('2027-01-02T15:01:00Z'), async (_text, replyTo) => alerts.push(replyTo));
+  assert.deepEqual(task(), { status: 'done', due_at: due, last_reminder_for: due });
+  assert.deepEqual(alerts, [1000]);
+});
+
 test('explicitly leaving out the first or last pages does not complete a document', async t => {
   const { replyOutcome } = require('../src/replies');
   for (const reply of ['أرسلت التقرير بدون أول صفحتين', 'رفعت تقرير الحضور عدا آخر صفحتين',

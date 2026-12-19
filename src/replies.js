@@ -56,7 +56,10 @@ const positivePageCount = String.raw`(?=[0٠۰]*[1-9١-٩۱-۹])${pageNumber}`;
 const missingPages = String.raw`(?:(?:ال)?صفح[ةه](?:\s+(?:واحد[ةه]|وحد[ةه]|(?:ال)?(?:اولى|اخير[ةه])|(?:رقم\s+)?${pageNumber}))?|(?:(?:اول|اخر)\s+)?(?:صفحت(?:ين|ان)|${positivePageCount}\s+(?:صفح[ةه]|صفحات)))`;
 const pageException = String.raw`(?:كامل(?:ا|[ةه])?\s+)?(?:الا|عدا|باستثناء|بدون|من\s+دون)`;
 const pageShortage = String.raw`(?:(?:بس|و?لكن(?:ه)?)\s+)?(?:ناقص|ينقصه)`;
-const incompletePageTail = String.raw`(?:${pageException}|${pageShortage})\s+${missingPages}${deliveryCourtesy}\s*[.،,؛;!]*$`;
+// A status after an unqualified page count still refers to the delivered
+// document. An explicit "of the presentation" is not part of that count.
+const pageCountBeforeShortage = String.raw`(?:(?:كاملا?|بالكامل)(?:\s+|\s*[،,؛;]\s*))?${clauseConnector}?${missingPages}\s+(?:ناقص|مفقود)(?:[ةه]|تين|تان|ين|ان)?`;
+const incompletePageTail = String.raw`(?:(?:${pageException}|${pageShortage})\s+${missingPages}|${pageCountBeforeShortage})${deliveryCourtesy}\s*[.،,؛;!]*$`;
 const immediatePageClause = String.raw`(?:\s+|\s*[،,؛;]\s*)`;
 const documentMissingPages = new RegExp(String.raw`^(?:كل\s+)?${pagedDocument}${immediatePageClause}${incompletePageTail}`, 'u');
 const frontedDocument = new RegExp(String.raw`^${pagedDocument}$`, 'u');

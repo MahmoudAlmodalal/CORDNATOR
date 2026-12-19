@@ -1863,6 +1863,8 @@ async function check(bundle, tooling) {
         complete: 'رفعت التقرير بدون موافقة المشرف المطلوبة، وبعدها بعثت التقرير المعتمد من المشرف', remindBeforeConfirmation: true },
       { name: 'missing-pages', incomplete: 'أرسلت التقرير بدون أول صفحتين، وبعدين رح أرسلهم',
         complete: 'أرسلت التقرير بدون أول صفحتين، وبعدين أرسلت التقرير كامل' },
+      { name: 'first-pages-missing', incomplete: 'رفعت التقرير بالكامل، بس أول صفحتين ناقصين',
+        complete: 'رفعت التقرير بالكامل، بس أول صفحتين ناقصين، وبعدين أرسلت التقرير كامل', remindBeforeConfirmation: true },
       { name: 'interrupted-upload', incomplete: 'رفعت التقرير لكن الرفع وقف بالنص',
         complete: 'رفعت التقرير، الرفع وقف بالنص، وبعدين أعدت رفع التقرير', remindBeforeConfirmation: true },
       { name: 'withdrawn-delivery', incomplete: 'رفعت التقرير، قصدي جهزته بس',
