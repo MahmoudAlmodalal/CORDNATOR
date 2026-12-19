@@ -9,6 +9,7 @@ const { sqlCalendarInstant } = require('../src/sql-timestamps');
 const { formatDeadline } = require('../src/dates');
 const { pendingOutcomeMigrationKey } = require('../src/db');
 const { awaitingIntake } = require('../src/archive');
+const { archiveFingerprint } = require('../src/archive-export');
 
 const legacyDeadlineIndexes = ['unsent_reminders_calendar', 'reminder_receipts_by_id',
   'reminder_receipts_by_trainer', 'open_tasks_by_deadline'];
@@ -2211,7 +2212,15 @@ async function check(bundle, tooling) {
 
     // Reuse the isolated queue after the card assertions; it has no live data.
     const tokenSeed = new DatabaseSync(unchangedFile);
-    try { tokenSeed.exec('UPDATE messages SET pending_view=NULL'); } finally { tokenSeed.close(); }
+    let previousArchive;
+    try {
+      tokenSeed.exec('UPDATE messages SET pending_view=NULL');
+      previousArchive = '40:' + archiveFingerprint(tokenSeed);
+      const save = tokenSeed.prepare('INSERT INTO settings(key,value) VALUES(?,?)');
+      save.run('export_archive_uploaded', '40');
+      save.run('export_archive_snapshot', previousArchive);
+      tokenSeed.prepare('UPDATE messages SET original_text=? WHERE id=1834').run('ملاحظة تجريبية معدّلة');
+    } finally { tokenSeed.close(); }
     throttleMicrosoftToken = true;
     runtime = boot(localMicrosoft);
     await tick(500);
@@ -2221,6 +2230,7 @@ async function check(bundle, tooling) {
     const throttledStatus = await status(1836);
     assert.match(throttledStatus, /تعذّر تجديد اتصال Microsoft مؤقّتًا قبل بدء رفع الملف.+HTTP 429/u);
     assert.match(throttledStatus, /الرفع مؤجّل حتى نحو/u);
+    assert.match(throttledStatus, /تغيّر الأرشيف المحلي بعد آخر رفع مؤكّد للأرشيف/u);
     await tick(200);
     assert.equal(unexpectedPreviewUploads, 1, 'a restarted Worker must not refresh a throttled token early');
     await runtime.dispose();
@@ -2228,8 +2238,11 @@ async function check(bundle, tooling) {
     throttleMicrosoftToken = false;
     const tokenStore = new DatabaseSync(unchangedFile, { readOnly: true });
     try {
-      assert.equal(tokenStore.prepare("SELECT value FROM settings WHERE key='export_pending'").get().value, '41');
-      assert.deepEqual(JSON.parse(tokenStore.prepare("SELECT value FROM settings WHERE key='export_last_issue'").get().value),
+      const receipt = tokenStore.prepare('SELECT value FROM settings WHERE key=?');
+      assert.equal(receipt.get('export_pending').value, '41');
+      assert.equal(receipt.get('export_archive_uploaded').value, '40');
+      assert.equal(receipt.get('export_archive_snapshot').value, previousArchive);
+      assert.deepEqual(JSON.parse(receipt.get('export_last_issue').value),
         { generation: '41', file: 'archive', status: 429, unconfirmed: false, stage: 'auth' });
     } finally { tokenStore.close(); }
     console.log('Local workerd kept the upload queued without repeating a Microsoft token request during its retry delay.');

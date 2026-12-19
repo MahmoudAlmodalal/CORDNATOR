@@ -117,10 +117,22 @@ async function exportPending(db, upload, clock = Date.now) {
   async function uploadWorkbook(file, name, data) {
     try { await upload(name, data); } catch (error) {
       const status = error instanceof ProviderRequestError ? error.status : null;
+      const failedBeforeWrite = error instanceof MicrosoftTokenRefreshError;
       transaction(db, () => {
+        // A token rejection proves this replacement never reached the file
+        // endpoint. Restore only a validated prior receipt, without replacing
+        // any new receipt or treating the current local snapshot as uploaded.
+        if (file === 'archive' && failedBeforeWrite && savedHash != null && archiveGeneration != null &&
+            !select.get(archiveCheckpoint) && !select.get(archiveSnapshotCheckpoint)) {
+          const queued = select.get('export_pending')?.value;
+          if (validExportGeneration(queued) && BigInt(queued) >= BigInt(archiveGeneration)) {
+            save.run(archiveCheckpoint, archiveGeneration);
+            save.run(archiveSnapshotCheckpoint, `${archiveGeneration}:${savedHash}`);
+          }
+        }
         save.run(lastExportIssue, JSON.stringify({
           generation: pending.value, file, status, unconfirmed: error instanceof MissingUploadConfirmationError,
-          ...(error instanceof MicrosoftTokenRefreshError ? { stage: 'auth' } : {}),
+          ...(failedBeforeWrite ? { stage: 'auth' } : {}),
         }));
         if (status === 429 || status === 503) {
           save.run(exportThrottle, JSON.stringify(nextThrottle(throttle, error.retryAfterSeconds, clock(), error.retryAfterAt)));

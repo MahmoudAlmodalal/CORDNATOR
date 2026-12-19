@@ -10,7 +10,7 @@ const { prepareReply, confirmReply } = require('../src/replies');
 const { stageCorrection, commitCorrection } = require('../src/corrections');
 const { exportPending, exportStatus, trackingWorkbook } = require('../src/exports');
 const { archiveSnapshot } = require('../src/archive-export');
-const { MissingUploadConfirmationError, ProviderRequestError } = require('../src/provider-errors');
+const { MissingUploadConfirmationError, ProviderRequestError, MicrosoftTokenRefreshError } = require('../src/provider-errors');
 const { run } = require('../src/runtime');
 
 const archive = 'أرشيف الرسائل.xlsx';
@@ -214,6 +214,58 @@ test('deadline edits update Excel only when the confirmed instant changes', asyn
       due_at: '2026-12-16T15:30:00.000Z', due_draft: null, last_reminder_for: '2026-12-16T15:30:00.000Z',
     });
   } finally { saved.close(); }
+});
+
+for (const authBeforeWrite of [true, false]) test(`a failed archive replacement preserves its previous receipt only before a write (auth: ${authBeforeWrite})`, async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'cordnator-confirmed-archive-auth-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const filename = join(dir, 'tracker.sqlite');
+  let db = openDb(filename);
+  t.after(() => db.close());
+  loadTrainers(db, [{ id: 'a', name: 'مدرّب تجريبي' }]);
+  const original = 'ملاحظة اصطناعية';
+  db.prepare(`INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review)
+    VALUES(1,'fixture:1',?,'2026-12-13T10:00:00Z','a','note','recorded')`).run(original);
+  markDirty(db);
+  const files = [], archive = 'أرشيف الرسائل.xlsx', tracking = 'متابعة التكليفات.xlsx';
+  const state = () => Object.fromEntries(db.prepare(`SELECT key,value FROM settings WHERE key IN
+    ('export_pending','export_archive_uploaded','export_archive_snapshot')`).all().map(({ key, value }) => [key, value]));
+  const upload = async name => {
+    files.push(name);
+    if (name === tracking) throw new Error('synthetic tracking write failed');
+  };
+  await assert.rejects(exportPending(db, upload), /synthetic tracking write failed/u);
+  assert.deepEqual(files, [archive, tracking]);
+  const prior = state();
+  assert.equal(prior.export_archive_uploaded, prior.export_pending);
+  assert.ok(prior.export_archive_snapshot);
+  db.prepare('UPDATE messages SET original_text=? WHERE id=1').run('ملاحظة اصطناعية معدّلة');
+  markDirty(db);
+  const newer = state().export_pending;
+  const failure = authBeforeWrite ? new MicrosoftTokenRefreshError(401, null) : new MissingUploadConfirmationError();
+  await assert.rejects(exportPending(db, async name => {
+    assert.equal(name, archive);
+    const during = state();
+    assert.equal(during.export_archive_snapshot, undefined, 'invalidated before any possible write');
+    throw failure;
+  }), error => error === failure);
+  db.close();
+  db = openDb(filename);
+  assert.equal(state().export_pending, newer);
+  if (authBeforeWrite) {
+    assert.deepEqual(state(), { ...prior, export_pending: newer });
+    assert.equal(exportStatus(db).archiveNeedsRefresh, true, 'changed local data still needs a replacement');
+    assert.equal(exportStatus(db).issue.stage, 'auth');
+  } else {
+    assert.equal(state().export_archive_uploaded, undefined);
+    assert.equal(state().export_archive_snapshot, undefined);
+  }
+  db.prepare('UPDATE messages SET original_text=? WHERE id=1').run(original);
+  markDirty(db);
+  const retry = [];
+  await exportPending(db, async name => retry.push(name));
+  assert.deepEqual(retry, authBeforeWrite ? [tracking] : [archive, tracking]);
+  assert.deepEqual(state(), {});
 });
 
 test('retry replaces both OneDrive workbooks with the latest confirmed links', async t => {
