@@ -1331,6 +1331,43 @@ test('an explicit same-attachment resend supersedes a prior no-upload or no-arri
   assert.deepEqual(state(), { status: 'done', due_at: due, last_reminder_for: due });
 });
 
+test('an attachment retry needs no comma but still requires a completed resend', async t => {
+  const { replyOutcome } = require('../src/replies');
+  const failed = 'رفعت التقرير بس المرفق ما انرفع';
+  const resent = failed + ' وبعدين رفعته';
+  for (const text of [
+    resent, 'رفعت التقرير والمرفق ما وصل وبعدين بعثته',
+    'رفعت تقرير الحضور بس مرفق تقرير الحضور ما انرفع وبعدها رفعت مرفق تقرير الحضور',
+    'رفعت التقرير بس المرفق قيد الرفع ثم أرسلت المرفق',
+    'رفعت التقرير بس المرفق بعدين وبعدين أرسلت المرفق',
+    'رفعت التقرير بس فشل رفع المرفق وبعدين رفعته',
+  ]) assert.equal(replyOutcome(text), 'done', text);
+  for (const text of [
+    failed + ' وبعدين رح أرفعه', failed + ' وبعدين رفعت العرض',
+    failed + ' وبعدين رفعته بس ما وصل',
+    'رفعت التقرير بس المرفق قيد الرفع وبعدين رح أرسله',
+    'رفعت التقرير بس فشل رفع المرفق وبعدين أرسلت مرفق العرض',
+    'رفعت التقرير بس فشل رفع المرفق وبعدين ما زبط الإرسال',
+    'رفعت التقرير بس المرفق بعدين وبعدين رح أبعثه',
+  ]) assert.equal(replyOutcome(text), 'followup', text);
+
+  const now = new Date('2027-01-01T10:00:00Z');
+  const { db, forward, press } = fixture(t, now);
+  const at = now.getTime() / 1000, due = '2027-01-02T15:00:00.000Z';
+  const state = () => ({ ...db.prepare('SELECT status,due_at,last_reminder_for FROM tasks WHERE id=1').get() });
+  await forward(1, 'أرسل التقرير بكرا الساعة ١٧', 42, at);
+  await forward(2, failed + ' وبعدين رح أرفعه', 42, at + 60);
+  await press(1001, 'تأكيد الربط');
+  assert.deepEqual(state(), { status: 'following', due_at: due, last_reminder_for: null });
+  const sent = [];
+  await sendReminders(db, new Date(due), async (_text, replyTo) => sent.push(replyTo));
+  assert.deepEqual(sent, [1000]);
+  await forward(3, resent, 42, at + 120);
+  assert.deepEqual(state(), { status: 'following', due_at: due, last_reminder_for: due });
+  await press(1002, 'تأكيد الربط');
+  assert.deepEqual(state(), { status: 'done', due_at: due, last_reminder_for: due });
+});
+
 test('a failed attachment from another named report does not block the delivered report', async t => {
   const { replyOutcome } = require('../src/replies');
   const separate = 'رفعت تقرير الحضور ومرفق تقرير المتابعة ما انرفع';

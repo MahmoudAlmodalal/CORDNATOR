@@ -399,8 +399,20 @@ const pendingAttachmentParts = [
 ];
 const pendingAttachmentTail = new RegExp(String.raw`^(?:[،,؛;]\s*)?${pageShortageLead}(?:${pendingAttachmentParts.join('|')})${deliveryCourtesy}\s*[.،,؛;!]*$`, 'u');
 
+// In attachment updates, a connected "وبعدين" (or "ثم") can separate
+// an exact status from an exact resend even when the chat omits a comma.
+const attachmentFollowupSeparator = /[،,؛;.!]+\s*(?=(?:و\s*)?(?:بعدين|بعدها|ثم)\s+)|\s+(?=(?:و\s*(?:بعدين|بعدها)|ثم)\s+)/u;
+const sameAttachmentPronoun = /^(?:و\s*)?(?:بعدين|بعدها|ثم)\s+(?:رفعته|ارسلته|بعثته|بعته)$/u;
+
+function confirmsSameAttachment(correction, subject) {
+  const clause = correction.replace(/\s*[.!]+$/u, '').trim();
+  const sent = completedAttachmentResend.exec(clause)?.[1];
+  return sameAttachmentPronoun.test(clause) || sent === 'المرفق' || sent === 'مرفقه' ||
+    sent === `مرفق ${subject}` || (sent != null && completedDocumentWithAttachment.exec(sent)?.[1] === subject);
+}
+
 function reportsPendingAttachment(delivery, leadingSubject) {
-  const separator = pageFollowupSeparator.exec(delivery);
+  const separator = attachmentFollowupSeparator.exec(delivery);
   const first = separator ? delivery.slice(0, separator.index).trim() : delivery;
   const initial = leadingSubject == null ? scopedPageDocument.exec(first) : null;
   const subject = leadingSubject ?? initial?.[1];
@@ -409,14 +421,10 @@ function reportsPendingAttachment(delivery, leadingSubject) {
   const mentioned = match?.slice(1).find(Boolean);
   if (!match || (mentioned != null && mentioned !== subject)) return false;
   if (!separator) return true;
-  const later = delivery.slice(separator.index + separator[0].length).replace(/[.!]+$/u, '').trim();
-  const sent = completedAttachmentResend.exec(later)?.[1];
-  return !(sent === 'المرفق' || sent === 'مرفقه' || sent === `مرفق ${subject}` ||
-    (sent != null && completedDocumentWithAttachment.exec(sent)?.[1] === subject));
+  return !confirmsSameAttachment(delivery.slice(separator.index + separator[0].length), subject);
 }
 
 const correctedAttachmentLead = new RegExp(String.raw`^(${pagedDocument})(?:\s*[.،,؛;!]\s*|\s+(?=${clauseConnector}))`, 'u');
-const sameAttachmentPronoun = /^(?:و\s*)?(?:بعدين|بعدها|ثم)\s+(?:رفعته|ارسلته|بعثته|بعته)$/u;
 
 function attachmentFailureInDelivery(first, fronted) {
   const direct = fronted == null ? correctedAttachmentLead.exec(first) : null;
@@ -433,14 +441,11 @@ function hasCorrectedMissingAttachment(words) {
   const completion = findReportedDelivery(words);
   if (completion?.index !== 0) return false;
   const delivery = words.slice(completion[0].length).trim().replace(/\s*[.!]+$/u, '');
-  const [first, correction, ...more] = delivery.split(pageFollowupSeparator);
+  const [first, correction, ...more] = delivery.split(attachmentFollowupSeparator);
   if (!correction || more.length) return false;
   const failure = attachmentFailureInDelivery(first, completion.groups?.leadingSubject);
   if (!failure || (failure.failed && failure.failed !== failure.subject)) return false;
-  const { subject } = failure;
-  const sent = completedAttachmentResend.exec(correction.trim())?.[1];
-  return sameAttachmentPronoun.test(correction.trim()) || sent === 'المرفق' || sent === 'مرفقه' ||
-    sent === `مرفق ${subject}` || (sent != null && completedDocumentWithAttachment.exec(sent)?.[1] === subject);
+  return confirmsSameAttachment(correction, failure.subject);
 }
 
 const specificReportTitle = new RegExp(String.raw`^${namedReportTitle}$`, 'u');
