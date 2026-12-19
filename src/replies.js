@@ -403,17 +403,23 @@ function reportsMissingRequiredFeature(delivery, leadingSubject) {
 // claim delivery of the whole document. Require that explicit relationship.
 const deliveredPageSubset = new RegExp(String.raw`^(?:(?:بس|فقط)\s+)?${missingPages}\s+من\s+(${pagedDocument})(?:\s+(?:بس|فقط))?${deliveryCourtesy}\s*[.،,؛;!]*$`, 'u');
 
-function reportsIncompletePages(delivery, leadingSubject) {
+function reportedPageShortage(delivery, leadingSubject) {
   // Colloquial page counts and their later resend may share a chat line
   // without punctuation. Still require an exact count clause before it.
   const separator = attachmentFollowupSeparator.exec(delivery);
   const first = separator ? delivery.slice(0, separator.index).trim() : delivery;
   const subset = leadingSubject == null ? deliveredPageSubset.exec(first)?.[1] : null;
-  if (!subset && !missingPagesInClause(first, leadingSubject)) return false;
-  if (!separator) return true;
+  if (!subset && !missingPagesInClause(first, leadingSubject)) return null;
   const subject = subset ?? leadingSubject ?? firstPagedDocument.exec(first)?.[1];
-  const later = delivery.slice(separator.index + separator[0].length).replace(/[.!]+$/u, '').trim();
-  if (!subject) return true;
+  const later = separator ? delivery.slice(separator.index + separator[0].length).replace(/[.!]+$/u, '').trim() : null;
+  return { subject, later };
+}
+
+function reportsIncompletePages(delivery, leadingSubject) {
+  const shortage = reportedPageShortage(delivery, leadingSubject);
+  if (!shortage) return false;
+  const { subject, later } = shortage;
+  if (!subject || !later) return true;
   // A promise or a different delivery does not supply the missing pages.
   const replacement = completedAttachmentResend.exec(later)?.[1];
   return !completedSameDocument.test(later) &&
@@ -765,12 +771,15 @@ function deliverySubjectForReply(reply) {
   const completion = findReportedDelivery(words);
   if (completion?.index !== 0) return null;
   const delivery = words.slice(completion[0].length).trim();
-  // A recognized required-section notice already identifies the report.
-  // Keep that exact target even when the same report was fully resent.
-  for (const { subject } of reportedRequiredFeatures(delivery, completion.groups?.leadingSubject, requiredSectionFeatures)) {
+  const leadingSubject = completion.groups?.leadingSubject;
+  // A bounded shortage already names the report. Keep that exact target
+  // for a status update or a genuine resend without changing the outcome.
+  const pages = reportedPageShortage(delivery, leadingSubject)?.subject;
+  if (pages && specificReportTitle.test(pages)) return { names: [pages], standalone: true, requireMatch: true };
+  for (const { subject } of reportedRequiredFeatures(delivery, leadingSubject, requiredSectionFeatures)) {
     if (specificReportTitle.test(subject)) return { names: [subject], standalone: true, requireMatch: true };
   }
-  if (completion.groups?.leadingSubject) return null;
+  if (leadingSubject) return null;
   const tail = delivery.replace(/[.!]+$/u, '').trim();
   if (!namedDeliveryTail.test(tail) || replyOutcome(reply.original_text) !== 'done') return null;
   const shortened = tail.replace(completeDeliverySuffix, '');
