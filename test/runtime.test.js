@@ -987,7 +987,8 @@ test('/sync reports when the current check ended and rejects a superseded result
   try { recordScheduledResult(completed, current, true, wall + 60_000); }
   finally { completed.close(); }
   await report(3);
-  assert.doesNotMatch(replies[2], /وقت انتهاء الفحص/u, 'a future end time is not displayed');
+  assert.match(replies[2], /تعذّر التحقّق من نتيجة الفحص المحفوظة/u);
+  assert.doesNotMatch(replies[2], /وقت انتهاء الفحص|انتهى الفحص دون أخطاء/u, 'a future end time cannot verify success');
 });
 
 test('/sync distinguishes an unfinished check from an unreadable or superseded result', async t => {
@@ -1011,7 +1012,8 @@ test('/sync distinguishes an unfinished check from an unreadable or superseded r
 
   let id = 2;
   for (const value of ['fixture private result', `${trigger - 1000}:ok`, `${trigger}:ok`,
-    `${trigger}:failed:${wall - 1000}:${wall}:3`]) {
+    `${trigger}:failed:${wall - 1000}:${wall}:3`, `${trigger}:ok:${wall}:${wall - 1000}`,
+    `${trigger}:ok:${wall}:0`]) {
     const snapshot = openDb(filename);
     try {
       snapshot.prepare("UPDATE settings SET value=? WHERE key='scheduled_check_result'").run(value);
