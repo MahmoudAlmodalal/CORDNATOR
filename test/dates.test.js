@@ -2542,3 +2542,25 @@ test('negative calendar and time phrases do not authorize a reminder at the reje
     assert.equal(parseDue(wording, at).dueAt, '2026-12-14T15:00:00.000Z', wording);
   }
 });
+
+test('a rejected deadline retains its clarification reason across navigation and discards it once a positive date is supplied', () => {
+  const at = '2026-12-13T10:00:00.000Z';
+  const parsed = parseDue('أرسل التقرير مش بكرا الساعة ١٧', at);
+  assert.equal(parsed.dueAt, null);
+  const stored = readDueDraft(JSON.stringify(parsed.draft));
+  assert.equal(stored.negatedReview, true);
+  assert.match(duePrompt(stored).text, /ورد موعد منفي/u);
+  assert.equal(stored.hour, null);
+  assert.equal(stored.day, null);
+  assert.equal(stored.calendarChoices, undefined);
+  const moved = clarifyDue(stored, 'w2026-12-20').draft;
+  assert.equal(readDueDraft(JSON.stringify(moved)).negatedReview, true);
+  assert.match(duePrompt(moved).text, /ورد موعد منفي/u);
+  assert.equal(readDueDraft(JSON.stringify({ ...stored, negatedReview: 'synthetic-private-note' })), null);
+  assert.equal(readDueDraft(JSON.stringify({ ...stored, day: '2026-12-14' })), null);
+  const chosen = clarifyDue(stored, '2026-12-15');
+  assert.equal(chosen.dueAt, null);
+  assert.equal(chosen.draft.negatedReview, undefined);
+  assert.doesNotMatch(duePrompt(chosen.draft).text, /ورد موعد منفي/u);
+  assert.equal(enterDueDate(stored, '١٥ ديسمبر ٢٠٢٦ ١٦:٣٠').dueAt, '2026-12-15T14:30:00.000Z');
+});

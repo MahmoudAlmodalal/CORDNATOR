@@ -142,7 +142,8 @@ function summaryPages(db, now, {
       if (!draft) when += ' · مسودّة الموعد بحاجة إلى مراجعة';
       else if (row.due_at) when += ' · تعديل الموعد بانتظار الاختيار';
       else when = 'موعد بانتظار التحديد';
-      if (deadlineChoices && draft?.weekdayReview) when += ' · اسم اليوم لا يطابق التاريخ';
+      if (deadlineChoices && draft?.negatedReview) when += ' · ورد موعد منفيّ';
+      else if (deadlineChoices && draft?.weekdayReview) when += ' · اسم اليوم لا يطابق التاريخ';
       else if (deadlineChoices && draft?.yearReview) when += ' · السنة غير واضحة';
       else if (deadlineChoices && draft?.rangeReview) when += ' · نطاق تواريخ يحتاج موعدًا محددًا';
       else if (deadlineChoices && draft?.calendarReview) when += ' · بداية السنة أو نهايتها تحتاج موعدًا محددًا';

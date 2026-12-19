@@ -2785,12 +2785,17 @@ async function check(bundle, tooling) {
     await webhook(negated);
     const negatedCard = 100 + sends.length;
     assert.match(sends.at(-1).text, /^الموعد: غير محدد$/mu);
-    assert.match(sends.at(-1).text, /في أي يوم يحين الموعد/u);
+    assert.match(sends.at(-1).text, /ورد موعد منفيّ/u);
     await tick(200);
     assert.equal(reminderAttempts.length, beforeNegated);
     await restart();
+    await webhook({ message_id: 2032, text: '/pending توضيح الموعد' });
+    assert.match(sends.at(-1).text, /ورد موعد منفيّ/u);
+    assert.equal(reminderAttempts.length, beforeNegated);
     await webhook({ message_id: 2031, text: '١٨ يناير ٢٠٢٠ ١٦:٤٥', reply_to_message: { message_id: negatedCard } });
     assert.match(edits.at(-1).text, /^الموعد: 2020-01-18 16:45$/mu);
+    await webhook({ message_id: 2033, text: '/pending توضيح الموعد' });
+    assert.doesNotMatch(sends.at(-1).text, /ورد موعد منفيّ/u);
     await tick(200);
     await tick(200);
     assert.deepEqual(reminderAttempts.slice(beforeNegated).map(message => message.reply_parameters?.message_id), [negatedCard]);
