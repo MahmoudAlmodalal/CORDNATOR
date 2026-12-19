@@ -644,6 +644,7 @@ async function check(bundle, tooling) {
     stateDir = mkdtempSync(join(dataDir, 'pending-outcome-upgrade-probe-'));
     await restart();
     await webhook({ ...accessRequest, message_id: 901 });
+    const upgradedTaskCard = 100 + sends.length;
     await forwardReply(902, 'رفعت التقرير', 60);
     await press(100 + sends.length, confirmationButton(sends.at(-1)));
     await forwardReply(903, 'رفعت التقرير، بس ناقص صفحتين', 120);
@@ -655,7 +656,11 @@ async function check(bundle, tooling) {
     const savedReplies = db => db.prepare(`SELECT id,review,outcome,task_id,candidate_id,card_id,revision FROM messages
       WHERE id BETWEEN 902 AND 904 ORDER BY id`).all();
     const seed = new DatabaseSync(replyStore);
-    let originalTask, originalReplies;
+    const orderingMarker = 'last_reply_same_trainer_v5';
+    const oldOrderingMarker = 'last_reply_same_trainer_v4';
+    const readGeneration = db => db.prepare("SELECT value FROM settings WHERE key='export_pending'").get()?.value;
+    const readLegacyReply = db => db.prepare('SELECT original_at,received_at,task_id,review FROM messages WHERE id=909').get();
+    let originalTask, originalReplies, legacyReply, initialGeneration;
     try {
       originalTask = savedTask(seed);
       originalReplies = savedReplies(seed);
@@ -665,7 +670,15 @@ async function check(bundle, tooling) {
         DELETE FROM settings WHERE key='${pendingOutcomeMigrationKey}';
         INSERT OR IGNORE INTO settings(key,value) VALUES('pending_reply_outcome_v27','1');
         UPDATE messages SET outcome='done' WHERE id=903 AND review='pending';
+        INSERT INTO messages(id,message_key,original_text,received_at,original_at,trainer_id,type,review,outcome,task_id)
+          SELECT 909,'synthetic:909','سؤال سابق عن التقرير','2020-01-15T10:00:00Z','2020-01-16T20:00:00',
+            trainer_id,'reply','confirmed','followup',901 FROM messages WHERE id=902;
+        UPDATE tasks SET last_reply_id=909 WHERE id=901;
+        DELETE FROM settings WHERE key='${orderingMarker}';
+        INSERT OR REPLACE INTO settings(key,value) VALUES('${oldOrderingMarker}','1');
         COMMIT;`);
+      legacyReply = readLegacyReply(seed);
+      initialGeneration = Number(readGeneration(seed) ?? 0);
     } finally { seed.close(); }
 
     runtime = boot();
@@ -685,7 +698,10 @@ async function check(bundle, tooling) {
     await webhook({ message_id: 908, text: '/pending' });
     assert.match(sends.at(-1).text, /لا توجد تكليفات مفتوحة/u);
     await tick(200);
-    assert.deepEqual([edits.length, reminderAttempts.length, downloads.length], beforeUpgradeReview);
+    const [cardEditsBefore, remindersBefore, downloadsBefore] = beforeUpgradeReview;
+    assert.deepEqual([reminderAttempts.length, downloads.length], [remindersBefore, downloadsBefore]);
+    assert.deepEqual(edits.slice(cardEditsBefore).map(edit => edit.message_id), [upgradedTaskCard],
+      'only the affected task card refreshes after its last reply changes');
     await runtime.dispose();
     runtime = undefined;
     const upgraded = new DatabaseSync(replyStore, { readOnly: true });
@@ -695,8 +711,12 @@ async function check(bundle, tooling) {
       assert.equal(marker.get('pending_reply_outcome_v27').value, '1');
       assert.deepEqual(savedReplies(upgraded), originalReplies);
       assert.deepEqual(savedTask(upgraded), originalTask);
+      assert.equal(marker.get(orderingMarker).value, '1');
+      assert.equal(marker.get(oldOrderingMarker).value, '1');
+      assert.deepEqual(readLegacyReply(upgraded), legacyReply);
+      assert.equal(readGeneration(upgraded), String(initialGeneration + 1));
     } finally { upgraded.close(); }
-    console.log('Local workerd migrated pending outcomes across restart without changing saved cards, links or reminders.');
+    console.log('Local workerd migrated pending outcomes and corrected the legacy last-reply pointer once, without changing saved cards, links or reminders.');
 
     stateDir = mkdtempSync(join(dataDir, 'overdue-report-probe-'));
     runtime = boot();
