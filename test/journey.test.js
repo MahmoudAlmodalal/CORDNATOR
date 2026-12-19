@@ -4636,6 +4636,50 @@ test('mandatory signature, seal and approval followups never name an unrelated t
   assert.equal(row(17).candidate_id, null, 'identical eligible titles require manual choice');
 });
 
+test('a report missing a required signature and conclusion must be resent with both', async t => {
+  const { replyOutcome } = require('../src/replies');
+  const missing = 'رفعت تقرير الحضور بدون التوقيع المطلوب والخاتمة المطلوبة';
+  const reversed = 'رفعت تقرير الحضور بدون فقرة الخاتمة المطلوبة والتوقيع المطلوب';
+  const dual = 'رفعت تقرير الحضور بدون التوقيع والخاتمة المطلوبين';
+  const signatureOnly = missing + ' وبعدين أرسلت تقرير الحضور الموقّع';
+  const conclusionOnly = reversed + '، وبعدين أرسلت تقرير الحضور كامل مع الخاتمة';
+  const complete = missing + ' وبعدين أرسلت تقرير الحضور الموقّع مع الخاتمة';
+  for (const text of [
+    missing, reversed, dual, signatureOnly, conclusionOnly,
+    missing + ' وبعدين أرسلت تقرير المتابعة الموقّع مع الخاتمة',
+    missing + ' وبعدين رح أرسل تقرير الحضور الموقّع مع الخاتمة',
+    complete + ' بس الخاتمة لسه ناقصة',
+  ]) assert.equal(replyOutcome(text), 'followup', text);
+  for (const text of [
+    complete, reversed + ' ثم أرسلت تقرير الحضور كامل مع الخاتمة والتوقيع',
+    dual + '، وبعدها أرسلت تقرير الحضور بالتوقيع المطلوب وفقرة الخاتمة المطلوبة',
+    'رفعت تقرير الحضور بدون توقيع اختياري وخاتمة اختيارية',
+    'رفعت تقرير الحضور بدون التوقيع المطلوب والخاتمة المطلوبة لتقرير المتابعة',
+  ]) assert.equal(replyOutcome(text), 'done', text);
+
+  const now = new Date('2027-01-01T10:00:00Z');
+  const { db, forward, press } = fixture(t, now);
+  const at = now.getTime() / 1000, due = '2027-01-02T15:00:00.000Z';
+  const row = id => ({ ...db.prepare('SELECT candidate_id,task_id FROM messages WHERE id=?').get(id) });
+  const status = () => db.prepare('SELECT status FROM tasks ORDER BY id').all().map(task => task.status);
+  await forward(1, 'أرسل تقرير الحضور بكرا الساعة ١٧', 42, at);
+  await forward(2, 'أرسل تقرير المتابعة بكرا الساعة ١٧', 42, at + 60);
+  for (const [index, reply] of [signatureOnly, conclusionOnly, complete].entries()) {
+    const id = 3 + index;
+    await forward(id, reply, 42, at + 120 + index * 60);
+    assert.deepEqual(row(id), { candidate_id: 1, task_id: null });
+  }
+  await press(1002, 'تأكيد الربط');
+  await press(1003, 'تأكيد الربط');
+  assert.deepEqual(status(), ['following', 'waiting']);
+  assert.equal(dueReminderCount(db, new Date(due)), 2);
+  await press(1004, 'تأكيد الربط');
+  assert.deepEqual(status(), ['done', 'waiting']);
+  const reminders = [];
+  await sendReminders(db, new Date(due), async (_text, replyTo) => reminders.push(replyTo));
+  assert.deepEqual(reminders, [1001]);
+});
+
 test('a restored link leaves a task and reminder open until an explicit resend is confirmed', async t => {
   const now = new Date('2026-12-15T14:01:00Z');
   const { db, cards, forward, press } = fixture(t, now);

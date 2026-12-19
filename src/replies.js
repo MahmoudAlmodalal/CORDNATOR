@@ -361,6 +361,13 @@ function requiredReportSection(section) {
 const requiredReportSectionPair = String.raw`(?:${bothOrders(conclusionSection + sectionQualifier, referenceSection + sectionQualifier)}|${bothOrders(conclusionSection, referenceSection)}\s+(?:ال)?مطلوبت(?:ين|ان))`;
 const reportSectionPairReplacement = String.raw`${sectionReplacementLead}${bothOrders(conclusionSection + sectionQualifier + '?', referenceSection + sectionQualifier + '?')}`;
 
+// A signature and a conclusion are separate requirements; a signed
+// copy or a conclusion by itself cannot satisfy this combined notice.
+const requiredSignatureAndConclusion = String.raw`(?:${bothOrders(requiredSignature, conclusionSection + sectionQualifier)}|${bothOrders(signatureName, conclusionSection)}\s+(?:ال)?مطلوب(?:ين|ان))`;
+const namedSignature = String.raw`${signatureName}(?:\s+(?:ال)?مطلوب)?`;
+const namedConclusion = conclusionSection + sectionQualifier + '?';
+const restoredSignatureAndConclusion = String.raw`(?:${sectionReplacementLead}${bothOrders(namedSignature, namedConclusion)}|${signed}\s+(?:مع\s+|ب)${namedConclusion})`;
+
 const requiredSectionFeatures = [
   requiredDocumentFeature(requiredReportSectionPair, reportSectionPairReplacement, {
     absent: String.raw`(?:ناقص|مفقود|غير\s+موجود)ت(?:ين|ان)`,
@@ -370,6 +377,9 @@ const requiredSectionFeatures = [
 ];
 const requiredFeatures = [
   ...requiredSectionFeatures,
+  requiredDocumentFeature(requiredSignatureAndConclusion, restoredSignatureAndConclusion, {
+    absent: String.raw`(?:ناقص|مفقود|غير\s+موجود)(?:ين|ان)`,
+  }),
   requiredDocumentFeature(requiredSignature, String.raw`${signed}|بالتوقيع\s+المطلوب|${restoredPair}`),
   requiredDocumentFeature(requiredSeal, String.raw`${sealed}|بالختم\s+المطلوب|${restoredPair}`),
   requiredDocumentFeature(requiredPair, restoredPair),
