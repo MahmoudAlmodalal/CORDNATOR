@@ -2040,6 +2040,16 @@ async function check(bundle, tooling) {
     await webhook(correctedTitle);
     const correctedCard = 100 + sends.length;
     assert.match(sends.at(-1).text, /^الموعد: غير محدد$/mu);
+    const inlineCorrection = { ...datedRequest, message_id: 2023,
+      text: 'أرسل تقرير نهاية السنة المالية: موعد التسليم السبت الساعة ١٧:٠٠ (قصدي الأحد)' };
+    await webhook(inlineCorrection);
+    const inlineCard = 100 + sends.length;
+    const assertInlineChoices = message => {
+      for (const day of ['2020-01-18', '2020-01-19']) assert.ok(deadlineButton(message, day));
+      assert.match(message.text, /^الموعد: غير محدد$/mu);
+      assert.doesNotMatch(message.text, /الوقت المكتوب/u);
+    };
+    assertInlineChoices(sends.at(-1));
     assert.equal(reminderAttempts.length, reminderBaseline + 1);
 
     await restart();
@@ -2083,11 +2093,32 @@ async function check(bundle, tooling) {
     assert.deepEqual(reminderAttempts.slice(reminderBaseline).map(message => message.reply_parameters?.message_id),
       [keptCard, localCard, foreignCard, choiceCard, correctedCard]);
     assert.match(reminderAttempts.at(-1).text, /الموعد: 2020-01-19 17:15 بتوقيت القدس/u);
+    await webhook({ message_id: 2024, text: '/task 2023' });
+    assert.equal(edits.at(-1).message_id, inlineCard);
+    assertInlineChoices(edits.at(-1));
+    const inlineDateTap = buttonTap(inlineCard, deadlineButton(edits.at(-1), '2020-01-19'));
+    await update(inlineDateTap);
+    assert.match(edits.at(-1).text, /^الموعد: غير محدد$/mu);
+    await tick(200);
+    assert.equal(reminderAttempts.length, reminderBaseline + 5);
+    const confirmInlineClock = { message_id: 2025, text: '١٨:٤٥', reply_to_message: { message_id: inlineCard } };
+    await webhook(confirmInlineClock);
+    assert.match(edits.at(-1).text, /^الموعد: 2020-01-19 18:45$/mu);
+    await tick(200);
+    const inlineStable = [sends.length, edits.length];
+    await webhook(inlineCorrection);
+    await update(inlineDateTap);
+    await webhook(confirmInlineClock);
+    await tick(200);
+    assert.deepEqual([sends.length, edits.length], inlineStable);
+    assert.deepEqual(reminderAttempts.slice(reminderBaseline).map(message => message.reply_parameters?.message_id),
+      [keptCard, localCard, foreignCard, choiceCard, correctedCard, inlineCard]);
+    assert.match(reminderAttempts.at(-1).text, /الموعد: 2020-01-19 18:45 بتوقيت القدس/u);
     assert.equal(downloads.length, downloadsBaseline);
     await runtime.dispose();
     runtime = undefined;
 
-    const keptStore = new DatabaseSync(findDisposableTracker(stateDir, [2011, 2014, 2015, 2018, 2019, 2020]), { readOnly: true });
+    const keptStore = new DatabaseSync(findDisposableTracker(stateDir, [2011, 2014, 2015, 2018, 2019, 2020, 2023]), { readOnly: true });
     try {
       const tasks = keptStore.prepare('SELECT id,status,due_at,last_reminder_for FROM tasks ORDER BY id').all();
       const originalDue = '2020-01-15T15:30:00.000Z';
@@ -2098,11 +2129,13 @@ async function check(bundle, tooling) {
         { id: 2018, status: 'waiting', due_at: '2020-02-03T16:30:00.000Z', last_reminder_for: '2020-02-03T16:30:00.000Z' },
         { id: 2019, status: 'waiting', due_at: null, last_reminder_for: null },
         { id: 2020, status: 'waiting', due_at: '2020-01-19T15:15:00.000Z', last_reminder_for: '2020-01-19T15:15:00.000Z' },
+        { id: 2023, status: 'waiting', due_at: '2020-01-19T16:45:00.000Z', last_reminder_for: '2020-01-19T16:45:00.000Z' },
       ]);
       assert.equal(JSON.parse(keptStore.prepare('SELECT due_draft FROM tasks WHERE id=2019').get().due_draft).yearReview, true);
       assert.equal(keptStore.prepare('SELECT card_id FROM messages WHERE id=2011').get().card_id, keptCard);
     } finally { keptStore.close(); }
     console.log('Local workerd preserved the explicit deadline after a report-title colon and sent its reminder once across restarts; a conflicting correction stayed unscheduled until an exact reply.');
+    console.log('Local workerd kept both inline correction dates across restart, sent no reminder after choosing the day alone, and sent one after saving a new clock.');
     console.log('Local workerd kept meeting and delivery zones separate across restart and reminded on a foreign deadline only after an exact Jerusalem reply.');
     console.log('Local workerd preserved a shared clock across restart and sent one reminder for the selected written Gregorian date, leaving the missing year unresolved.');
 
