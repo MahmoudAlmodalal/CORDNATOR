@@ -121,7 +121,11 @@ function googleSheetsApi(context) {
 
 function oneDriveUpload(context) {
   const request = async (action, options) => {
-    const receipt = await providerRequest(context, 'microsoftOAuth2Api', action, { ...options, timeout: 30000 });
+    // Keep the authenticated folder check and workbook upload on their
+    // verified Graph URLs; a redirect is not a confirmation.
+    const receipt = await providerRequest(context, 'microsoftOAuth2Api', action, {
+      ...options, timeout: 30000, disableFollowRedirect: true,
+    });
     if (typeof receipt === 'string' || Buffer.isBuffer(receipt)) {
       try { return JSON.parse(receipt.toString()); } catch { return null; }
     }

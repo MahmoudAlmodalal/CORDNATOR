@@ -508,3 +508,48 @@ for (const lostFile of ['أرشيف الرسائل.xlsx', 'متابعة التك
   assert.deepEqual(writes, lostFile === archive ? [archive, archive, tracking] : [archive, tracking, tracking]);
   assert.match(await report(612), /آخر رفع مؤكّد للملفّين:/u);
 });
+
+test('the n8n OneDrive adapter opts out of redirects for folder lookup and upload', async t => {
+  const archive = 'أرشيف الرسائل.xlsx', tracking = 'متابعة التكليفات.xlsx';
+  const writes = [], requestOptions = [];
+  let redirectLookup = true, redirectTracking = true, lookupCount = 0;
+  const { filename, tick, report } = setup(t, [], {
+    upload: oneDriveUpload({ helpers: { async httpRequestWithAuthentication(credential, options) {
+      assert.equal(credential, 'microsoftOAuth2Api');
+      requestOptions.push([options.method, options.disableFollowRedirect]);
+      const url = new URL(options.url);
+      assert.equal(url.hostname, 'graph.microsoft.com');
+      const redirected = () => {
+        throw { response: { status: 307, headers: { location: 'https://synthetic-one-drive-redirect.invalid/never-used' } } };
+      };
+      if (options.method === 'GET') {
+        lookupCount++;
+        if (redirectLookup) return redirected();
+        return oneDriveFolder;
+      }
+      assert.equal(options.method, 'PUT');
+      const name = decodeURIComponent(url.pathname).split('/').at(-2).replace(/:$/u, '');
+      writes.push(name);
+      if (redirectTracking && name === tracking) return redirected();
+      return { id: 'synthetic-uploaded-item' };
+    } } }),
+  });
+  const db = openDb(filename);
+  try { markDirty(db); } finally { db.close(); }
+  await assert.rejects(tick(), /OneDrive folder lookup: request failed/u);
+  assert.deepEqual(writes, []);
+  assert.deepEqual(requestOptions, [['GET', true]]);
+  assert.match(await report(801), /تعذّر التحقّق من وجهة OneDrive/u);
+  redirectLookup = false;
+  await assert.rejects(tick(), /OneDrive upload: missing or invalid confirmation/u);
+  assert.deepEqual(writes, [archive, tracking]);
+  const held = await report(802);
+  assert.match(held, /ملف المتابعة: لم يصل تأكيد الرفع/u);
+  assert.doesNotMatch(held, /synthetic-one-drive-redirect|آخر رفع مؤكّد للملفّين:/u);
+  assert.equal(lookupCount, 2, '/sync must not repeat the lookup');
+  redirectTracking = false;
+  await tick();
+  assert.deepEqual(writes, [archive, tracking, tracking]);
+  assert.deepEqual(requestOptions, [['GET', true], ['GET', true], ['PUT', true], ['PUT', true], ['GET', true], ['PUT', true]]);
+  assert.match(await report(803), /آخر رفع مؤكّد للملفّين:/u);
+});
