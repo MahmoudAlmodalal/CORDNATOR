@@ -6947,3 +6947,28 @@ test('year-end KPI writer keeps the named month and holds only its workbook if t
   assert.deepEqual(januaryScore[4], jan.formula);
   assert.deepEqual(januaryScore[5], jan.manual);
 });
+
+test('/sync explains a genuinely unplaced KPI note without suggesting a workbook-specific hold', async t => {
+  const db = openDb();
+  t.after(() => db.close());
+  const trainer = { id: 'a', name: 'مدرّب تجريبي',
+    google_sheets: { '2026-12': 'fake-december', '2027-01': 'fake-january' } };
+  loadTrainers(db, [trainer]);
+  db.exec(`INSERT INTO messages(id,message_key,trainer_id,original_text,original_at,received_at,type,review)
+    VALUES (41,'synthetic-private-kpi','a','تقييم جودة الشرح للأسبوع ١: ٨٧٪','2026-12-15','2026-12-16T10:00:00','note','recorded');`);
+  const now = new Date('2027-01-02T12:00:00Z');
+  const look = () => db.prepare('SELECT * FROM messages WHERE id=41').get();
+  const before = look();
+  const api = { async read() { assert.fail('no workbook can be selected'); },
+    async write() { assert.fail('no workbook can be selected'); } };
+  await assert.rejects(syncTrainerSheets(db, sheetTargets([trainer]), api, now, () => now.getTime()),
+    /Invalid date in recorded KPI note/u);
+  for (const [index, month] of ['2026-12', '2027-01'].entries()) {
+    const out = [];
+    await sendSyncReport(db, [trainer], { message_id: 910 + index, chat: { id: 7 } }, { month },
+      async text => out.push(text), () => now.getTime());
+    assert.match(out.join('\n'), /تعذّر تحديد شهر ملاحظة التقييم #41؛ أُوقف تحديث ملفات هذا المدرّب/u);
+    assert.doesNotMatch(out.join('\n'), /٨٧٪|synthetic-private-kpi|2026-12-15|2026-12-16|\/kpihold/u);
+  }
+  assert.deepEqual(look(), before);
+});

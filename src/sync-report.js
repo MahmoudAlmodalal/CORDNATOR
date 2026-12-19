@@ -375,7 +375,12 @@ function kpiDateIssueText(db, target, issue) {
   const pending = 'لم يتأكّد تحديث الملف في فحص جديد';
   if (current.status === 'out_of_scope') return `${history}؛ التقييم لم يعد ضمن نطاق الملف. ${pending}`;
   if (current.status === 'valid') return `${history}؛ تاريخ التقييم صالح الآن محليًا. ${pending}`;
-  if (current.status === 'no_period') return `${history}؛ لا يمكن تحديد الشهر من تاريخ الملاحظة الحالي. راجع أرشيف المدرب`;
+  if (current.status === 'no_period') {
+    if (issue.monthUnknown === true) {
+      return `تعذّر تحديد شهر ملاحظة التقييم #${noteId}؛ أُوقف تحديث ملفات هذا المدرّب حتى تُراجع الملاحظة بدل تخمين شهرها. راجع عمود «رقم الرسالة في البوت» في الأرشيف`;
+    }
+    return `${history}؛ لا يمكن تحديد الشهر من تاريخ الملاحظة الحالي. راجع أرشيف المدرب`;
+  }
   const holdStatus = kpiHoldRecordStatus(db, noteId, current.binding);
   if (current.status === 'editing') {
     const state = holdStatus === 'held' ? '؛ الاستثناء المحفوظ ما زال فعّالًا' : '';

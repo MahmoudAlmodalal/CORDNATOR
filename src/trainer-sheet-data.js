@@ -502,9 +502,10 @@ function* unlinkedKpiGroups(db, trainers, targets, month, includeDateCards = fal
 }
 
 class RecordDateError extends Error {
-  constructor(taskId = null, noteId = null) {
+  constructor(taskId = null, noteId = null, monthUnknown = false) {
     super(taskId == null ? 'Invalid date in recorded KPI note' : `Invalid date for task #${taskId}`);
-    this.issue = { code: 'record_date', taskId, ...(noteId == null ? {} : { noteId }) };
+    this.issue = { code: 'record_date', taskId, ...(noteId == null ? {} : { noteId }),
+      ...(monthUnknown ? { monthUnknown: true } : {}) };
   }
 }
 
@@ -786,7 +787,7 @@ function sheetRecordsByMonth(db, trainerId, months, now, targetsByMonth = new Ma
     if (message.sent_instant == null) {
       // A named month still needs a valid timestamp to order its evaluations,
       // but an unreadable timestamp cannot affect the other workbooks.
-      if (!entry.month) throw new RecordDateError(null, message.id);
+      if (!entry.month) throw new RecordDateError(null, message.id, true);
       const records = byMonth.get(entry.month);
       if (records) {
         // An unapplied correction never changes the archived note used here.
