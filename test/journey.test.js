@@ -1402,6 +1402,51 @@ test('a failed attachment from another named report does not block the delivered
   assert.deepEqual(alerts, [1001]);
 });
 
+test('a legacy confirmed outcome is shown beside the current interpretation without rewriting the task', async t => {
+  const now = new Date('2027-01-01T10:00:00Z');
+  const { db, cards, forward, press, update, chat, api } = fixture(t, now);
+  api.send = async () => {};
+  const at = now.getTime() / 1000;
+  await forward(1, 'أرسل التقرير بكرا الساعة ١٧', 42, at);
+  await forward(2, 'رفعت التقرير إلا الصفحتين الأخيرتين', 42, at + 60);
+  await press(1001, 'تأكيد الربط');
+  // Emulate the confirmed decision from an earlier version without
+  // changing the message text or linking it to a different task.
+  db.exec("UPDATE messages SET outcome='done' WHERE id=2; UPDATE tasks SET status='done' WHERE id=1");
+  const snapshot = () => ({
+    task: { ...db.prepare('SELECT status,last_reply_id,due_at,last_reminder_for FROM tasks WHERE id=1').get() },
+    reply: { ...db.prepare('SELECT review,outcome,task_id FROM messages WHERE id=2').get() },
+    exportVersion: db.prepare("SELECT value FROM settings WHERE key='export_pending'").get()?.value,
+  });
+  const prior = snapshot();
+  const due = '2027-01-02T15:00:00.000Z';
+  assert.deepEqual(prior.task, { status: 'done', last_reply_id: 2, due_at: due, last_reminder_for: null });
+  const open = message_id => update({ message: { chat, from: { id: 11 }, message_id, text: '/task 1' } });
+  const warning = /مراجعة الردّ #2: المحفوظ «تسليم»، والتصنيف الحالي «متابعة»\. لم تتغيّر حالة التكليف\./u;
+  await open(3);
+  assert.match(cards.get(1000).text, warning);
+  assert.deepEqual(snapshot(), prior);
+
+  const alerts = [];
+  const tick = () => sendReminders(db, new Date(due), async (_text, replyTo) => alerts.push(replyTo));
+  await tick();
+  assert.deepEqual(alerts, []);
+  await press(1001, 'اختيار تكليف آخر');
+  assert.match(cards.get(1001).text, warning);
+  await press(1001, '#1');
+  assert.match(cards.get(1001).text, /التصنيف المقترح بعد تأكيد التعديل: متابعة/u);
+  assert.deepEqual(snapshot(), prior);
+  await press(1001, 'تأكيد الربط والتعديل');
+  assert.deepEqual(snapshot().task, { ...prior.task, status: 'following' });
+  assert.deepEqual(snapshot().reply, { ...prior.reply, outcome: 'followup' });
+  assert.notEqual(snapshot().exportVersion, prior.exportVersion);
+  await open(4);
+  assert.doesNotMatch(cards.get(1000).text, warning);
+  await tick();
+  await tick();
+  assert.deepEqual(alerts, [1000]);
+});
+
 test('sending numbered pages from a report is a follow-up until the full report is confirmed', async t => {
   const { replyOutcome } = require('../src/replies');
   const partial = 'رفعت أول صفحتين من تقرير الحضور';

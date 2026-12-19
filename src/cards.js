@@ -32,6 +32,15 @@ function taskOptionLabel(task) {
   return prefix + displayName(task.title, 64 - prefix.length);
 }
 
+const replyOutcomeLabel = outcome => outcome === 'done' ? 'تسليم' : 'متابعة';
+
+function confirmedOutcomeWarning(id, text, saved) {
+  if (typeof text !== 'string' || (saved !== 'done' && saved !== 'followup')) return null;
+  const current = replyOutcome(text);
+  if (current === saved) return null;
+  return `مراجعة الردّ #${id}: المحفوظ «${replyOutcomeLabel(saved)}»، والتصنيف الحالي «${replyOutcomeLabel(current)}». لم تتغيّر حالة التكليف.`;
+}
+
 function renderCard(db, m, view = {}) {
   const draft = readCorrectionDraft(m.draft, m.id);
   const damagedDraft = m.draft != null && !draft;
@@ -83,6 +92,11 @@ function renderCard(db, m, view = {}) {
       lines.push('تنبيه: هذا التكليف أُرسل بعد هذا الرد. تأكّد من الاختيار قبل الربط.');
     }
     if (task.last_reply_text != null) lines.push('آخر ردّ مؤكّد: ' + clipText(task.last_reply_text, 300));
+    if (!draft && !damagedDraft && type === 'request' && m.id === task.id) {
+      // Inspect only the already-joined latest reply; never rewrite a prior decision on view.
+      const warning = confirmedOutcomeWarning(task.last_reply_id, task.last_reply_text, task.last_reply_outcome);
+      if (warning) lines.push(warning);
+    }
     if (!draft && !damagedDraft && type === 'request' && m.id === task.id && task.status === 'done'
         && task.last_reply_outcome === 'followup' && task.last_reply_text != null
         && reportsDeliveryAccessFailure(task.last_reply_text)) {
@@ -103,7 +117,15 @@ function renderCard(db, m, view = {}) {
   const previewOutcome = type === 'reply' && (pendingReply || (draft && !unavailableTrainer))
     ? replyOutcome(m.original_text) : null;
   if (pendingReply && previewOutcome !== m.outcome) {
-    lines.push('التصنيف الحالي قبل التأكيد: ' + (previewOutcome === 'done' ? 'تسليم' : 'متابعة'));
+    lines.push('التصنيف الحالي قبل التأكيد: ' + replyOutcomeLabel(previewOutcome));
+  }
+  if (type === 'reply' && m.review === 'confirmed' && task) {
+    if (!draft && m.task_id === task.id) {
+      const warning = confirmedOutcomeWarning(m.id, m.original_text, m.outcome);
+      if (warning) lines.push(warning);
+    } else if (draft && previewOutcome != null && previewOutcome !== m.outcome) {
+      lines.push('التصنيف المقترح بعد تأكيد التعديل: ' + replyOutcomeLabel(previewOutcome));
+    }
   }
   const deliveryConflict = pendingReply && task ? deliveryProposalConflict(db, m) : null;
   if (deliveryConflict) {

@@ -1954,6 +1954,43 @@ async function check(bundle, tooling) {
       console.log('Local workerd kept the ' + scenario.name + ' task open until the coordinator confirmed its resend, without replaying reminders.');
     }
 
+    stateDir = mkdtempSync(join(dataDir, 'legacy-confirmed-reply-outcome-probe-'));
+    runtime = boot();
+    await webhook({ ...datedRequest, message_id: 1841, text: 'أرسل التقرير بتاريخ 2020-01-15 الساعة ١٧:٣٠' });
+    const legacyOutcomeCard = 100 + sends.length;
+    await webhook({ ...datedRequest, message_id: 1842, text: 'رفعت التقرير إلا الصفحتين الأخيرتين',
+      date: datedRequest.date + 60, forward_origin: { ...datedRequest.forward_origin, date: datedRequest.date + 60 } });
+    await press(100 + sends.length, confirmationButton(sends.at(-1)));
+    await runtime.dispose();
+    runtime = undefined;
+    const legacyOutcomePath = findDisposableTracker(stateDir, [1841]);
+    const legacyOutcomeSeed = new DatabaseSync(legacyOutcomePath);
+    try {
+      legacyOutcomeSeed.exec("UPDATE messages SET outcome='done' WHERE id=1842; UPDATE tasks SET status='done' WHERE id=1841;");
+    } finally { legacyOutcomeSeed.close(); }
+    const readLegacyOutcome = () => {
+      const db = new DatabaseSync(legacyOutcomePath, { readOnly: true });
+      try {
+        return {
+          task: { ...db.prepare('SELECT status,due_at,last_reply_id,last_reminder_for FROM tasks WHERE id=1841').get() },
+          reply: { ...db.prepare('SELECT review,task_id,outcome FROM messages WHERE id=1842').get() },
+          exportVersion: db.prepare("SELECT value FROM settings WHERE key='export_pending'").get()?.value,
+        };
+      } finally { db.close(); }
+    };
+    const legacyOutcomeBefore = readLegacyOutcome();
+    assert.equal(legacyOutcomeBefore.task.status, 'done');
+    const legacyOutcomeEffects = [reminderAttempts.length, downloads.length];
+    runtime = boot();
+    await webhook({ message_id: 1843, text: '/task 1841' });
+    assert.equal(edits.at(-1).message_id, legacyOutcomeCard);
+    assert.match(edits.at(-1).text, /مراجعة الردّ #1842: المحفوظ «تسليم»، والتصنيف الحالي «متابعة»/u);
+    assert.deepEqual([reminderAttempts.length, downloads.length], legacyOutcomeEffects);
+    await runtime.dispose();
+    runtime = undefined;
+    assert.deepEqual(readLegacyOutcome(), legacyOutcomeBefore);
+    console.log('Local workerd displayed the differing interpretation of a legacy confirmed reply after restart without changing tasks, reminders or exports.');
+
     stateDir = mkdtempSync(join(dataDir, 'relative-deadline-title-probe-'));
     runtime = boot();
     const relativeMessage = (message_id, text, offset = 0) => ({
