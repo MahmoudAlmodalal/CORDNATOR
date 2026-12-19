@@ -765,11 +765,16 @@ function isSeparateEvent(clause, anchor) {
 function separateDeliveryClause(normalized, anchor) {
   // Do not strip references inside a deadline or discard an extra clause
   // that might correct it. Only a complete format label has no timing content.
-  const titleTail = afterAnnualReportTitle(normalized.trim());
-  // A colon is a separator only directly after a recognized title and
-  // before an explicit delivery label; leave clock colons alone.
-  const clausesText = titleTail?.startsWith(':') && deliveryLabel.test(titleTail.slice(1).trim())
-    ? normalized.replace(':', '؛') : normalized;
+  const trimmed = normalized.trim();
+  const titleTail = afterAnnualReportTitle(trimmed);
+  const annotation = titleTail && /^\(([^()\r\n]+)\)\s*(?=:)/u.exec(titleTail);
+  const format = annotation?.[1].trim();
+  const tail = format && (bareFileFormat.test(format) || fileFormatOnly.test(format))
+    ? titleTail.slice(annotation[0].length) : titleTail;
+  // Split only at the title boundary before an explicit delivery label.
+  // A verified format note (even one with a colon) carries no timing.
+  const clausesText = tail?.startsWith(':') && deliveryLabel.test(tail.slice(1).trim())
+    ? trimmed.slice(0, trimmed.length - titleTail.length) + '؛' + tail.slice(1) : normalized;
   const clauses = splitOutsideNumberedCalendarDays(clausesText, clauseBreak)
     .map(clause => clause.trim()).filter(clause => clause && !fileFormatOnly.test(clause));
   if (clauses.length < 2) return null;

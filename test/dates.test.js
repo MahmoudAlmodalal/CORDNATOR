@@ -2430,3 +2430,19 @@ test('only a format-only parenthesis is ignored after a written delivery-day cor
   assert.deepEqual(title.draft.calendarChoices, ['2027-01-02', '2027-01-03']);
   assert.equal(title.draft.hour, null);
 });
+
+test('a file format in a verified annual report title is not part of the explicit deadline', () => {
+  const anchor = '2026-12-31T14:00:00Z';
+  const title = 'أرسل تقرير نهاية السنة المالية';
+  for (const note of ['(PDF)', '(صيغة الملف: DOCX)', '(المرفق: xlsx)']) {
+    assert.equal(parseDue(`${title} ${note}: موعد التسليم السبت الساعة ١٧:٠٠`, anchor).dueAt,
+      '2027-01-02T15:00:00.000Z', note);
+  }
+  for (const note of ['(قصدي الأحد)', '(PDF ١٨:٠٠)', '(PDF بتوقيت القاهرة)']) {
+    assert.equal(parseDue(`${title} ${note}: موعد التسليم السبت الساعة ١٧:٠٠`, anchor).dueAt, null, note);
+  }
+  assert.equal(parseDue(`${title} (PDF): السبت الساعة ١٧:٠٠`, anchor).dueAt, null);
+  assert.equal(parseDue(`${title} (PDF): موعد التسليم السبت الساعة ١٧:٠٠؛ قصدي الأحد`, anchor).dueAt, null);
+  assert.equal(parseDue(`${title} (PDF): موعد التسليم السبت الساعة ١٧:٠٠ بتوقيت القاهرة`, anchor).draft.zoneReview, true);
+  assert.equal(parseDue(`${title} (PDF): موعد التسليم السبت`, anchor).draft.hour, null);
+});

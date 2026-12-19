@@ -3623,7 +3623,7 @@ test('a forwarded next-year end schedules one reminder only after an exact hour'
 test('a deadline after a year-end report title and colon schedules one reminder', async t => {
   const now = new Date('2026-12-31T14:00:00Z');
   const { db, cards, forward } = fixture(t, now);
-  const request = 'أرسل تقرير نهاية السنة المالية: موعد التسليم السبت الساعة ١٧:٠٠';
+  const request = 'أرسل تقرير نهاية السنة المالية (صيغة الملف: PDF): موعد التسليم السبت الساعة ١٧:٠٠';
   await forward(1, request, 42, now.getTime() / 1000);
   await forward(1, request, 42, now.getTime() / 1000);
   assert.equal(cards.size, 1);
