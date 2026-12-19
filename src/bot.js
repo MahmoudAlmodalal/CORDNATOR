@@ -14,6 +14,9 @@ const { sqlExactInstant, sqlDeadline, instantMillis } = require('./sql-timestamp
 const { unconfirmedCardCommand, brokenRequestReviewCommand } = require('./summary');
 
 const passiveCardUpdate = Symbol('passiveCardUpdate');
+class PassiveCardDeliveryFailure {
+  constructor(error) { this.error = error; }
+}
 const unchangedCorrection = Symbol('unchangedCorrection');
 const passivePreviewActions = new Set(['text', 'trainers', 'tasks', 'types', 'trainersPage', 'tasksPage', 'target', 'cancel']);
 const notifyStaleDeadline = Symbol('notifyStaleDeadline');
@@ -507,7 +510,7 @@ async function acknowledgeDirectoryHeldUpdate(db, update, config, api, { record 
   return true;
 }
 
-async function handleUpdate(db, update, config, api, now = new Date()) {
+async function settleUpdate(db, update, config, api, now = new Date()) {
   if (!authorized(update, config)) return false;
   const input = cardLookupInput(update.message);
   if (input) {
@@ -534,13 +537,27 @@ async function handleUpdate(db, update, config, api, now = new Date()) {
   // Acknowledging the button press and displaying the committed state are
   // independent. A timeout from one Telegram request must not block the other.
   const requests = [];
-  if (query) requests.push(api.answer(query.id, notice));
+  if (query) requests.push((async () => api.answer(query.id, notice))());
   if (id != null) requests.push(deliverCard(db, api, id));
   const results = await Promise.allSettled(requests);
   const errors = results.flatMap(result => result.status === 'rejected' ? [result.reason] : []);
-  if (errors.length === 1) throw errors[0];
-  if (errors.length) throw new AggregateError(errors, 'Telegram acknowledgement and card delivery failed');
-  return notice || passive ? passiveCardUpdate : true;
+  const isolated = Boolean(notice || passive);
+  if (errors.length) {
+    const error = errors.length === 1 ? errors[0]
+      : new AggregateError(errors, 'Telegram acknowledgement and card delivery failed');
+    // The runtime still surfaces the Telegram error, but must not flush the
+    // unrelated provider queues just because this view could not be shown.
+    if (isolated) return new PassiveCardDeliveryFailure(error);
+    throw error;
+  }
+  return isolated ? passiveCardUpdate : true;
 }
 
-module.exports = { handleUpdate, deliverCard, cardLookupInput, isGroupedKpiCardAction, passiveCardUpdate, acknowledgeDirectoryHeldUpdate };
+async function handleUpdate(...args) {
+  const result = await settleUpdate(...args);
+  if (result instanceof PassiveCardDeliveryFailure) throw result.error;
+  return result;
+}
+
+module.exports = { handleUpdate, settleUpdate, deliverCard, cardLookupInput, isGroupedKpiCardAction, passiveCardUpdate,
+  PassiveCardDeliveryFailure, acknowledgeDirectoryHeldUpdate };

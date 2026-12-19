@@ -1,7 +1,7 @@
 import { DurableObject } from 'cloudflare:workers';
 import defaultTrainers from '../config/trainers.example.json';
 import { initSchema, loadTrainers, TrainerDirectoryError } from '../src/db.js';
-import { handleUpdate, deliverCard, cardLookupInput, isGroupedKpiCardAction, passiveCardUpdate, acknowledgeDirectoryHeldUpdate } from '../src/bot.js';
+import { handleUpdate, settleUpdate, deliverCard, cardLookupInput, isGroupedKpiCardAction, passiveCardUpdate, PassiveCardDeliveryFailure, acknowledgeDirectoryHeldUpdate } from '../src/bot.js';
 import { authorized, usableMessageId, isForwarded } from '../src/archive.js';
 import { sendSummary, parsePendingRequest, sendOpenTasks } from '../src/summary.js';
 import { sendReminders, remindDuringDirectoryFailure } from '../src/reminders.js';
@@ -448,8 +448,12 @@ export class TrainerTrackerDO extends DurableObject {
         }
       };
       if (!scheduled) {
-        const result = await attempt('telegram', () => handleUpdate(this.db, update, config, telegram, now));
-        if (result === passiveCardUpdate) { telegram.finish(); return { ok: true }; }
+        const result = await attempt('telegram', () => settleUpdate(this.db, update, config, telegram, now));
+        if (result === passiveCardUpdate || result instanceof PassiveCardDeliveryFailure) {
+          telegram.finish();
+          if (result instanceof PassiveCardDeliveryFailure) throw result.error;
+          return { ok: true };
+        }
       } else if (telegram.ready()) {
         await attempt('telegram', () => sendSummary(this.db, now, telegram.send, clock));
         if (telegram.ready()) await attempt('telegram', () => sendReminders(this.db, now, telegram.send));

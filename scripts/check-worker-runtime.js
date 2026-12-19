@@ -77,6 +77,8 @@ async function check(bundle, tooling) {
   let rejectNextArchive = false;
   let rejectNextCard = false;
   let rejectNextAnswer = false;
+  let rejectNextEdit = false;
+  let unexpectedPreviewUploads = 0;
   let rangeNoticeWithoutReceipt = null;
   let tapSequence = 0;
   const bindings = Object.fromEntries(Object.entries({
@@ -102,6 +104,10 @@ async function check(bundle, tooling) {
         dev: { outboundService: { type: 'fetcher', async handler(request) {
           // Never pass an outbound request through to a provider.
           const url = new URL(request.url);
+          if (url.hostname === 'login.microsoftonline.com') {
+            unexpectedPreviewUploads++;
+            return Response.json({ error: 'synthetic upload must remain queued' }, { status: 503 });
+          }
           assert.equal(url.hostname, 'api.telegram.org');
           if (url.pathname === '/botsynthetic/sendDocument') {
             const form = await request.formData();
@@ -145,6 +151,10 @@ async function check(bundle, tooling) {
           assert.equal(String(message.chat_id), '7');
           if (url.pathname === '/botsynthetic/editMessageText') {
             edits.push(message);
+            if (rejectNextEdit) {
+              rejectNextEdit = false;
+              return Response.json({ ok: false, error_code: 503 }, { status: 503 });
+            }
             return Response.json({ ok: true, result: { message_id: message.message_id, chat: { id: 7 } } });
           }
           assert.equal(url.pathname, '/botsynthetic/sendMessage');
@@ -2006,7 +2016,8 @@ async function check(bundle, tooling) {
       passiveSeed.prepare(`INSERT INTO messages(id,message_key,original_text,received_at,type,review,card_id,pending_view)
         VALUES(1834,'preview-queue-fixture','ملاحظة اختبارية','2020-01-15T15:30:00Z','note','recorded',987654,'{}')`).run();
     } finally { passiveSeed.close(); }
-    runtime = boot();
+    runtime = boot(Object.fromEntries(['MS_CLIENT_ID', 'MS_CLIENT_SECRET', 'MS_REFRESH_TOKEN']
+      .map(key => [key, { type: 'json', value: 'synthetic' }])));
     const passiveEditsStart = edits.length;
     await press(unchangedReplyCard, deadlineButton(unchangedCard(), 'اختيار تكليف آخر'));
     const passiveChoice = unchangedCard().reply_markup.inline_keyboard.flat().find(button => button.text.startsWith('#1831 '));
@@ -2014,15 +2025,21 @@ async function check(bundle, tooling) {
     await press(unchangedReplyCard, passiveChoice.callback_data);
     await press(unchangedReplyCard, deadlineButton(unchangedCard(), 'إلغاء'));
     assert.deepEqual(edits.slice(passiveEditsStart).map(card => card.message_id), Array(3).fill(unchangedReplyCard));
+    rejectNextAnswer = true;
+    await press(unchangedReplyCard, deadlineButton(unchangedCard(), 'اختيار تكليف آخر'), null);
+    rejectNextEdit = true;
+    await press(unchangedReplyCard, deadlineButton(unchangedCard(), 'تعديل المدرب'), null);
+    assert.equal(unexpectedPreviewUploads, 0);
     await runtime.dispose();
     runtime = undefined;
     const passiveStore = new DatabaseSync(unchangedFile, { readOnly: true });
     try {
       assert.equal(passiveStore.prepare("SELECT value FROM settings WHERE key='export_pending'").get().value, '41');
       assert.equal(passiveStore.prepare('SELECT pending_view FROM messages WHERE id=1834').get().pending_view, '{}');
+      assert.ok(passiveStore.prepare('SELECT pending_view FROM messages WHERE id=1832').get().pending_view);
       assert.equal(passiveStore.prepare('SELECT draft FROM messages WHERE id=1832').get().draft, null);
     } finally { passiveStore.close(); }
-    console.log('Local workerd previewed and canceled a correction after restart without flushing an unrelated card or Excel queue.');
+    console.log('Local workerd isolated correction previews across restart and Telegram failures without flushing unrelated work.');
 
     stateDir = mkdtempSync(join(dataDir, 'legacy-confirmed-reply-outcome-probe-'));
     runtime = boot();

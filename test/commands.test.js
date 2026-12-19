@@ -2497,6 +2497,73 @@ test('opening, selecting and canceling a correction preview never flushes unrela
   assert.equal(state().other, null);
 });
 
+test('failed passive card delivery keeps unrelated OneDrive and Sheets work queued', async t => {
+  const { filename, options } = fixture(t, db => db.exec(`
+    INSERT INTO trainers(id,name) VALUES ('a','أحمد');
+    INSERT INTO tasks(id,trainer_id,title,status,last_reply_id) VALUES (10,'a','تقرير أول','done',20);
+    INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,task_id,candidate_id,card_id,pending_view,outcome) VALUES
+      (10,'fixture:10','أرسل التقرير الأول','2026-01-15T10:00:00Z','a','request','recorded',10,NULL,100,'{}',NULL),
+      (20,'fixture:20','رفعت التقرير','2026-01-15T10:01:00Z','a','reply','confirmed',10,10,120,NULL,'done');
+    INSERT INTO settings(key,value) VALUES ('export_pending','41');`));
+  const chat = { id: 7, type: 'private' };
+  const from = { id: 7 };
+  const editError = new Error('synthetic edit interrupted');
+  const answerError = new Error('synthetic acknowledgement interrupted');
+  let card, editFailure, answerFailure, acknowledgements = 0, sheetsReads = 0;
+  const edited = [], uploads = [];
+  const api = {
+    async card(id, value) { edited.push(id); if (editFailure) throw editFailure; card = value; return id; },
+    async send() {},
+    async answer() { acknowledgements++; if (answerFailure) throw answerFailure; },
+    async upload(name) { uploads.push(name); },
+    get sheets() { sheetsReads++; return undefined; },
+  };
+  const execute = update => run({ ...options, trainers: [{ id: 'a', name: 'أحمد' }], api, update });
+  await execute({ message: { chat, from, message_id: 191, text: '/reply 20' } });
+  const data = card.reply_markup.inline_keyboard.flat().find(item => item.text.includes('اختيار تكليف آخر'))?.callback_data;
+  assert.ok(data);
+  const press = (id, callbackData = data) => execute({ callback_query: {
+    from, id, data: callbackData, message: { chat, message_id: 120 },
+  } });
+  const state = () => {
+    const db = openDb(filename);
+    try {
+      return {
+        generation: db.prepare("SELECT value FROM settings WHERE key='export_pending'").get()?.value,
+        other: db.prepare('SELECT pending_view FROM messages WHERE id=10').get().pending_view,
+        reply: { ...db.prepare('SELECT task_id,review,outcome,draft,pending_view FROM messages WHERE id=20').get() },
+      };
+    } finally { db.close(); }
+  };
+  const before = state();
+  editFailure = editError;
+  await assert.rejects(press('preview-edit-failed'), error => error === editError);
+  assert.equal(acknowledgements, 1);
+  const failedEdit = state();
+  assert.ok(failedEdit.reply.pending_view);
+  assert.deepEqual({ ...failedEdit, reply: { ...failedEdit.reply, pending_view: null } }, before);
+
+  editFailure = null;
+  await execute({ message: { chat, from, message_id: 192, text: '/card 20' } });
+  const reopen = card.reply_markup.inline_keyboard.flat().find(item => item.text.includes('اختيار تكليف آخر'))?.callback_data;
+  assert.ok(reopen);
+  answerFailure = answerError;
+  await assert.rejects(press('preview-answer-failed', reopen), error => error === answerError);
+  assert.deepEqual(state(), before);
+
+  const trainers = card.reply_markup.inline_keyboard.flat().find(item => item.text.includes('تعديل المدرب'))?.callback_data;
+  assert.ok(trainers);
+  editFailure = editError;
+  await assert.rejects(press('preview-both-failed', trainers), error =>
+    error instanceof AggregateError && error.errors[0] === answerError && error.errors[1] === editError);
+  assert.equal(acknowledgements, 3);
+  assert.deepEqual(edited, Array(5).fill(120));
+  assert.deepEqual(uploads, []);
+  assert.equal(sheetsReads, 0);
+  assert.equal(state().generation, '41');
+  assert.equal(state().other, '{}');
+});
+
 test('/reply opens only the requested confirmed reply without touching the task or queues', async t => {
   const { request, filename } = fixture(t, db => db.exec(`
     INSERT INTO trainers(id,name) VALUES ('a','أحمد'),('b','سارة');
