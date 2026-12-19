@@ -2000,6 +2000,30 @@ async function check(bundle, tooling) {
     } finally { unchangedStore.close(); }
     console.log('Local workerd dismissed unchanged confirmed-link and trainer previews after restart without queuing Excel or sending a reminder.');
 
+    const passiveSeed = new DatabaseSync(unchangedFile);
+    try {
+      passiveSeed.prepare("INSERT INTO settings(key,value) VALUES('export_pending','41')").run();
+      passiveSeed.prepare(`INSERT INTO messages(id,message_key,original_text,received_at,type,review,card_id,pending_view)
+        VALUES(1834,'preview-queue-fixture','ملاحظة اختبارية','2020-01-15T15:30:00Z','note','recorded',987654,'{}')`).run();
+    } finally { passiveSeed.close(); }
+    runtime = boot();
+    const passiveEditsStart = edits.length;
+    await press(unchangedReplyCard, deadlineButton(unchangedCard(), 'اختيار تكليف آخر'));
+    const passiveChoice = unchangedCard().reply_markup.inline_keyboard.flat().find(button => button.text.startsWith('#1831 '));
+    assert.ok(passiveChoice);
+    await press(unchangedReplyCard, passiveChoice.callback_data);
+    await press(unchangedReplyCard, deadlineButton(unchangedCard(), 'إلغاء'));
+    assert.deepEqual(edits.slice(passiveEditsStart).map(card => card.message_id), Array(3).fill(unchangedReplyCard));
+    await runtime.dispose();
+    runtime = undefined;
+    const passiveStore = new DatabaseSync(unchangedFile, { readOnly: true });
+    try {
+      assert.equal(passiveStore.prepare("SELECT value FROM settings WHERE key='export_pending'").get().value, '41');
+      assert.equal(passiveStore.prepare('SELECT pending_view FROM messages WHERE id=1834').get().pending_view, '{}');
+      assert.equal(passiveStore.prepare('SELECT draft FROM messages WHERE id=1832').get().draft, null);
+    } finally { passiveStore.close(); }
+    console.log('Local workerd previewed and canceled a correction after restart without flushing an unrelated card or Excel queue.');
+
     stateDir = mkdtempSync(join(dataDir, 'legacy-confirmed-reply-outcome-probe-'));
     runtime = boot();
     await webhook({ ...datedRequest, message_id: 1841, text: 'أرسل التقرير بتاريخ 2020-01-15 الساعة ١٧:٣٠' });

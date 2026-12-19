@@ -15,6 +15,7 @@ const { unconfirmedCardCommand, brokenRequestReviewCommand } = require('./summar
 
 const passiveCardUpdate = Symbol('passiveCardUpdate');
 const unchangedCorrection = Symbol('unchangedCorrection');
+const passivePreviewActions = new Set(['text', 'trainers', 'tasks', 'types', 'trainersPage', 'tasksPage', 'target', 'cancel']);
 const notifyStaleDeadline = Symbol('notifyStaleDeadline');
 const staleDeadlineReceipt = 'stale-deadline';
 const notifyForeignDeadlineZone = Symbol('notifyForeignDeadlineZone');
@@ -110,10 +111,10 @@ function change(db, m, field, value) {
   if ((field === 'type' && value === 'note' && isIntakeScore(m)) ||
       m.draft || m.task_id != null || (m.type === 'reply' && m.candidate_id != null)) {
     stageCorrection(db, m.id, { [field]: value });
-    return;
+    return passiveCardUpdate;
   }
   const column = field === 'type' ? 'type' : 'trainer_id';
-  if (m[column] === value) return;
+  if (m[column] === value) return passiveCardUpdate;
   if (m.type === 'note') invalidateGroupedKpiAcknowledgement(db, m.id);
   db.prepare(`UPDATE messages SET ${column}=? WHERE id=?`).run(value, m.id);
   resolve(db, byId(db, m.id), m.type === 'note' && m.review === 'recorded');
@@ -137,15 +138,16 @@ function act(db, m, action, value, now) {
   if (['trainers', 'tasks', 'types'].includes(action)) return { menu: action, page: Number(value) || 0 };
   switch (action) {
     case 'person':
-      if (canSelectTrainer(db, m, value)) change(db, m, 'trainer_id', value);
-      break;
+      return !canSelectTrainer(db, m, value) || change(db, m, 'trainer_id', value) === passiveCardUpdate
+        ? passiveCardUpdate : {};
+
     case 'type':
       if (value === 'request' && m.type !== 'request' && m.trainer_id != null
           && !canSelectTrainer(db, m, m.trainer_id)) {
         return { notice: 'لا يمكن إنشاء تكليف جديد لمدرّب سابق. اختر مدرّبًا نشطًا أولًا.' };
       }
-      if (['request', 'reply', 'note'].includes(value)) change(db, m, 'type', value);
-      break;
+      return !['request', 'reply', 'note'].includes(value) || change(db, m, 'type', value) === passiveCardUpdate
+        ? passiveCardUpdate : {};
     case 'target':
       stageCorrection(db, m.id, { task_id: Number(value) });
       break;
@@ -333,7 +335,10 @@ function routeCallback(db, query, now) {
       id: queueCard(db, card.id), passive: true,
       notice: 'البيانات المؤكّدة كما هي. لم يُطلب رفع ملفات جديدة.',
     };
-    return { id: queueCard(db, card.id, view) };
+    // Browsing or staging the displayed card is not a request to flush
+    // other queued cards or provider writes from an earlier update.
+    if (view === passiveCardUpdate) return { id: queueCard(db, card.id), passive: true };
+    return { id: queueCard(db, card.id, view), passive: passivePreviewActions.has(action) };
   }
   // Keep the existing binding check: the following lookup is only for a
   // private acknowledgement. Never attach or apply a button to a lost card.

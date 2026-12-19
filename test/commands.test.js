@@ -2439,6 +2439,64 @@ test('classification audit resumes after the last displayed reply even when that
   } finally { saved.close(); }
 });
 
+test('opening, selecting and canceling a correction preview never flushes unrelated queued work', async t => {
+  const { request, filename, options } = fixture(t, db => db.exec(`
+    INSERT INTO trainers(id,name) VALUES ('a','أحمد'),('b','سارة');
+    INSERT INTO tasks(id,trainer_id,title,status,last_reply_id) VALUES (10,'a','تقرير أول','done',20),(11,'a','تقرير ثان','waiting',NULL);
+    INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,task_id,candidate_id,card_id,pending_view,outcome) VALUES
+      (10,'fixture:10','أرسل التقرير الأول','2026-01-15T10:00:00Z','a','request','recorded',10,NULL,100,NULL,NULL),
+      (11,'fixture:11','أرسل التقرير الثاني','2026-01-15T10:00:00Z','a','request','recorded',11,NULL,111,'{}',NULL),
+      (20,'fixture:20','رفعت التقرير','2026-01-15T10:01:00Z','a','reply','confirmed',10,10,120,NULL,'done');
+    INSERT INTO settings(key,value) VALUES ('export_pending','41');`));
+  const edited = [], uploads = [], byCard = new Map();
+  const api = {
+    async card(id, card) { edited.push(id); byCard.set(id, card); return id; },
+    async send() {}, async answer() {},
+    async upload(name) { uploads.push(name); },
+  };
+  const chat = { id: 7, type: 'private' };
+  await request('/reply 20', api, 190);
+  const press = async (index, label) => {
+    const button = byCard.get(120).reply_markup.inline_keyboard.flat().find(item => item.text.includes(label));
+    assert.ok(button);
+    await run({ ...options, trainers: [{ id: 'a', name: 'أحمد' }, { id: 'b', name: 'سارة' }], api,
+      update: { callback_query: { id: 'preview-' + index, data: button.callback_data,
+        message: { chat, message_id: 120 }, from: { id: 7 } } } });
+  };
+  const state = () => {
+    const db = openDb(filename);
+    try {
+      return {
+        pending: db.prepare("SELECT value FROM settings WHERE key='export_pending'").get()?.value,
+        other: db.prepare('SELECT pending_view FROM messages WHERE id=11').get()?.pending_view,
+        reply: { ...db.prepare('SELECT task_id,review,outcome,draft FROM messages WHERE id=20').get() },
+      };
+    } finally { db.close(); }
+  };
+  const before = state();
+  await press(1, 'اختيار تكليف آخر');
+  await press(2, '#11');
+  assert.match(state().reply.draft, /"task_id":11/u);
+  assert.equal(state().pending, '41');
+  await press(3, 'إلغاء');
+  await press(4, 'تعديل المدرب');
+  await press(5, 'سارة');
+  assert.match(state().reply.draft, /"trainer_id":"b"/u);
+  await press(6, 'إلغاء');
+  assert.deepEqual(state(), before);
+  assert.deepEqual(uploads, []);
+  assert.deepEqual(edited, Array(7).fill(120));
+
+  await press(7, 'اختيار تكليف آخر');
+  await press(8, '#11');
+  assert.deepEqual(uploads, []);
+  await press(9, 'تأكيد الربط والتعديل');
+  assert.deepEqual(state().reply, { task_id: 11, review: 'confirmed', outcome: 'done', draft: null });
+  assert.deepEqual(uploads, ['أرشيف الرسائل.xlsx', 'متابعة التكليفات.xlsx']);
+  assert.equal(state().pending, undefined);
+  assert.equal(state().other, null);
+});
+
 test('/reply opens only the requested confirmed reply without touching the task or queues', async t => {
   const { request, filename } = fixture(t, db => db.exec(`
     INSERT INTO trainers(id,name) VALUES ('a','أحمد'),('b','سارة');
