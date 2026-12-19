@@ -689,11 +689,11 @@ function prioritizeDeliveryChoices(options, reply) {
   return [...first, ...options.filter(task => !ids.has(task.id))];
 }
 
-function deliveryProposalConflict(db, reply) {
+function deliveryProposalConflict(db, reply, getCandidates = trainerId => candidates(db, trainerId)) {
   const subject = deliverySubjectForReply(reply);
   if (!subject || (!subject.requireMatch && replyOutcome(reply.original_text) !== 'done')) return null;
   let firstId = null, multiple = false, includesSaved = false;
-  for (const match of matchingDeliveryTasks(candidates(db, reply.trainer_id), reply, subject)) {
+  for (const match of matchingDeliveryTasks(getCandidates(reply.trainer_id), reply, subject)) {
     if (match.id === reply.candidate_id) includesSaved = true;
     if (firstId == null) firstId = match.id;
     else multiple = true;

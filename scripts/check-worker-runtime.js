@@ -2006,6 +2006,9 @@ async function check(bundle, tooling) {
     } finally { namedLinkSeed.close(); }
     const beforeStaleReminder = reminderAttempts.length;
     runtime = boot();
+    await webhook({ message_id: 1828, text: '/pending مراجعة تسليم #أحمد' });
+    assert.match(sends.at(-1).text, /رسالة #1827[^\n]+لا يوجد تكليف مطابق/u);
+    assert.doesNotMatch(sends.at(-1).text, /التكليف المقترح #1826|انحذف/u);
     const legacyTap = buttonTap(staleNamedLinkReplyCard, staleChoice);
     await update(legacyTap);
     assert.match(answers.at(-1).text, /ما انحفظ الربط/u);

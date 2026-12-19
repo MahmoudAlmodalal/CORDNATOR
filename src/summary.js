@@ -5,7 +5,7 @@ const { trainerChoices, parseTrainerScope } = require('./trainers');
 const { sqlExactInstant, sqlDeadline, instantMillis } = require('./sql-timestamps');
 const { reminderQueue, unreadableReminderReceiptCountSql, unreadableReminderReceiptPageSql,
   unconfirmedReminderCountSql, unconfirmedReminderPageSql } = require('./reminder-query');
-const { awaitingReview, excludedFromReview, confirmedLink, replyOutcome } = require('./replies');
+const { awaitingReview, excludedFromReview, confirmedLink, replyOutcome, candidates, deliveryProposalConflict } = require('./replies');
 const { awaitingIntake, brokenRequestCardLink, isForwarded } = require('./archive');
 const { groupedKpiIds, legacyFenceKpiIds } = require('./trainer-sheet-data');
 const { awaitingCorrection, readCorrectionDraft } = require('./corrections');
@@ -400,7 +400,8 @@ function reviewReport(db, view, after, trainer, kind) {
   if (!total) return `لا توجد ردود ${label}${trainerName ? ` لهذا المدرّب: ${trainerName}` : ''}.`;
   const maxRows = 20;
   const nextRows = db.prepare(`
-    SELECT m.id, m.card_id, m.card_creation_unconfirmed, tr.name, tr.active, t.id AS candidate, m.outcome,
+    SELECT m.id, m.card_id, m.card_creation_unconfirmed, tr.name, tr.active, t.id AS candidate_id, m.outcome,
+      m.original_text, m.trainer_id, m.draft, ${sqlExactInstant('m.original_at')} AS original_instant,
       ${received} AS received
     FROM messages m
     LEFT JOIN trainers tr ON tr.id=m.trainer_id
@@ -409,11 +410,22 @@ function reviewReport(db, view, after, trainer, kind) {
     ORDER BY received IS NULL, received, m.id LIMIT ?
   `).all(...scopeParams, ...cursor.params, maxRows + 1);
   if (!nextRows.length) return `لا توجد ردود أخرى بعد هذا الرقم. للعودة إلى البداية، أرسل ${restart}.\n${heading}`;
+  // Reuse the card's read-only rule. Load task candidates lazily at most
+  // once per trainer on the visible page, never for look-ahead/excluded rows.
+  const candidatesByTrainer = new Map();
+  function pageCandidates(trainerId) {
+    if (!candidatesByTrainer.has(trainerId)) candidatesByTrainer.set(trainerId, candidates(db, trainerId));
+    return candidatesByTrainer.get(trainerId);
+  }
   const rows = nextRows.slice(0, maxRows).map(row => {
     const trainerName = reviewTrainerLabel(row.name, row.active, 60);
     const time = row.received == null ? 'وقت التحويل غير متاح' : formatDeadline(instantMillis(row.received));
-    const candidate = view === replyViews.excluded ? 'محفوظ دون ربط' : row.candidate == null
-      ? 'يحتاج اختيار تكليف' : `التكليف المقترح #${row.candidate}`;
+    const conflict = view === replyViews.review && row.candidate_id != null && row.draft == null
+      ? deliveryProposalConflict(db, row, pageCandidates) : null;
+    const candidate = view === replyViews.excluded ? 'محفوظ دون ربط' : row.candidate_id == null
+      ? 'يحتاج اختيار تكليف' : conflict?.noMatch
+        ? 'لا يوجد تكليف مطابق؛ راجع الردّ' : conflict
+          ? 'الاقتراح المحفوظ يحتاج مراجعة' : `التكليف المقترح #${row.candidate_id}`;
     const outcome = view === replyViews.review && (row.outcome === 'done' ? 'تسليم'
       : row.outcome === 'followup' ? 'متابعة' : '');
     const proposal = outcome ? ` · اقتراح: ${outcome}` : '';

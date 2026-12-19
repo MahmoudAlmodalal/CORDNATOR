@@ -3105,6 +3105,52 @@ test('opening a legacy tracker refreshes only pending proposals for the review f
   assert.match(inbox[2], /رسالة #3[^\n]+اقتراح: تسليم/u);
 });
 
+test('review lists flag stale matching proposals privately without changing saved replies or pagination', async t => {
+  const { request, filename } = fixture(t, db => {
+    db.exec(`
+      INSERT INTO trainers(id,name) VALUES ('a','أحمد'),('b','سارة');
+      INSERT INTO tasks(id,trainer_id,title,status) VALUES (1,'a','تقرير المتابعة','waiting'),
+        (2,'b','تقرير الحضور','waiting');
+      INSERT INTO settings(key,value) VALUES ('export_pending','41');
+    `);
+    const insert = db.prepare(`INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,outcome,candidate_id)
+      VALUES(?,?,?,?,?,'reply','pending','done',?)`);
+    const stale = 'رابط تقرير الحضور انحذف بعدين أرسلت رابط تقرير الحضور الجديد';
+    for (let i = 0; i < 21; i++) insert.run(10 + i, 'fixture:' + i, i % 2 === 0 ? stale : 'رفعت التقرير كامل',
+      '2026-01-15T08:00:00Z', 'a', 1);
+    insert.run(80, 'fixture:80', stale, '2026-01-15T09:00:00Z', 'b', 2);
+  });
+  const before = () => {
+    const db = openDb(filename);
+    try {
+      return [
+        db.prepare('SELECT id,candidate_id,review,outcome FROM messages ORDER BY id').all(),
+        db.prepare('SELECT * FROM tasks ORDER BY id').all(),
+        db.prepare("SELECT value FROM settings WHERE key='export_pending'").get(),
+      ];
+    } finally { db.close(); }
+  };
+  const saved = before(), reports = [];
+  const api = { async send(text) { reports.push(text); },
+    async upload() { assert.fail('review must not upload'); },
+    async card() { assert.fail('review must not open a card'); } };
+  const command = '/pending مراجعة تسليم id a';
+  await request(command, api, 910);
+  assert.match(reports[0], /رسالة #10[^\n]+لا يوجد تكليف مطابق/u);
+  assert.doesNotMatch(reports[0], /رسالة #10[^\n]+التكليف المقترح #1/u);
+  assert.match(reports[0], /رسالة #11[^\n]+التكليف المقترح #1/u);
+  assert.doesNotMatch(reports[0], /رسالة #80|رابط تقرير الحضور|انحذف/u);
+  const next = reports[0].match(/لبقية الردود: (.+)$/mu)?.[1];
+  assert.equal(next, '/pending مراجعة تسليم بعد 29 id a');
+  await request(next, api, 911);
+  assert.match(reports[1], /رسالة #30[^\n]+لا يوجد تكليف مطابق/u);
+  assert.doesNotMatch(reports[1], /رسالة #29/u);
+  await request('/pending مراجعة تسليم id b', api, 912);
+  assert.match(reports[2], /رسالة #80[^\n]+التكليف المقترح #2/u);
+  assert.doesNotMatch(reports[2], /رسالة #10|انحذف/u);
+  assert.deepEqual(before(), saved);
+});
+
 test('/pending does not repeat a malformed-report notice if its Telegram receipt is lost', async t => {
   const { TelegramSendUnconfirmedError } = require('../src/provider-errors');
   const { filename, request } = fixture(t, db => {
