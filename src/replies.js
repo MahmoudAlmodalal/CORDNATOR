@@ -384,16 +384,25 @@ function reportsIncompletePages(delivery, leadingSubject) {
 // A promise about this report's attachment is not a delivery. Keep
 // separate attachments, ambiguous timing and already completed sends distinct.
 const deferredAttachmentTime = String.raw`(?:بكرا|بكر[ةه]|غدا?|بعدين|لاحقا)`;
-const deferredAttachmentVerb = String.raw`(?:ب(?:بعت|بعث|رسل|رفع)|رح\s+(?:ابعت|ابعث|ارسل|ارفع))(?:لك)?`;
-const deferredAttachmentTail = new RegExp(String.raw`^(?:[،,؛;]\s*)?${clauseConnector}?(?:${attachmentName}\s+(?:${deferredAttachmentVerb}ه\s+)?${deferredAttachmentTime}|${deferredAttachmentVerb}\s+${attachmentName}\s+${deferredAttachmentTime})${deliveryCourtesy}\s*[.،,؛;!]*$`, 'u');
+const explicitFutureAttachmentVerb = String.raw`رح\s+(?:ابعت|ابعث|ارسل|ارفع)(?:لك)?`;
+const deferredAttachmentVerb = String.raw`(?:ب(?:بعت|بعث|رسل|رفع)(?:لك)?|${explicitFutureAttachmentVerb})`;
+const deferredAttachmentName = String.raw`(?:${attachmentName}|مرفق\s+(${pagedDocument}))`;
+const attachmentFutureParts = [
+  String.raw`${deferredAttachmentName}\s+(?:(?:${deferredAttachmentVerb}ه\s+)?${deferredAttachmentTime}|${explicitFutureAttachmentVerb}ه)`,
+  String.raw`${deferredAttachmentVerb}\s+${deferredAttachmentName}\s+${deferredAttachmentTime}`,
+  String.raw`${explicitFutureAttachmentVerb}\s+${deferredAttachmentName}`,
+];
+const deferredAttachmentTail = new RegExp(String.raw`^(?:[،,؛;]\s*)?${pageShortageLead}(?:${attachmentFutureParts.join('|')})${deliveryCourtesy}\s*[.،,؛;!]*$`, 'u');
 
 function reportsDeferredAttachment(delivery, leadingSubject) {
   const separator = pageFollowupSeparator.exec(delivery);
   const first = separator ? delivery.slice(0, separator.index).trim() : delivery;
   const initial = leadingSubject == null ? scopedPageDocument.exec(first) : null;
   const subject = leadingSubject ?? initial?.[1];
-  if (!subject || !frontedDocument.test(subject) ||
-      !deferredAttachmentTail.test(first.slice(initial?.[0].length ?? 0).trim())) return false;
+  if (!subject || !frontedDocument.test(subject)) return false;
+  const match = deferredAttachmentTail.exec(first.slice(initial?.[0].length ?? 0).trim());
+  const mentioned = match?.slice(1).find(Boolean);
+  if (!match || (mentioned != null && mentioned !== subject)) return false;
   if (!separator) return true;
   const later = delivery.slice(separator.index + separator[0].length).replace(/[.!]+$/u, '').trim();
   const sent = completedAttachmentResend.exec(later)?.[1];

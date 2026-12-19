@@ -1195,6 +1195,41 @@ test('deferring this report attachment does not deliver the report until a confi
   assert.deepEqual(state(), { status: 'done', due_at: due, last_reminder_for: due });
 });
 
+test('a planned attachment is scoped to the exact named report', async t => {
+  const { replyOutcome } = require('../src/replies');
+  const pending = 'رفعت تقرير الحضور بس مرفق تقرير الحضور بكرا';
+  const complete = pending + '، وبعدين أرسلت مرفق تقرير الحضور';
+  for (const text of [
+    pending, 'رفعت تقرير الحضور بالكامل، بس مرفق تقرير الحضور بكرا',
+    'رفعت تقرير الحضور بس مرفق تقرير الحضور رح أبعثه',
+    'رفعت تقرير الحضور والمرفق رح أرفعه',
+    'رفعت تقرير الحضور لكن رح أبعث مرفق تقرير الحضور',
+    'تقرير الحضور انرفع، بس رح أبعث مرفق تقرير الحضور بكرا',
+    pending + '، وبعدين أرسلت مرفق تقرير المتابعة',
+  ]) assert.equal(replyOutcome(text), 'followup', text);
+  for (const text of [
+    'رفعت تقرير الحضور بس مرفق تقرير المتابعة بكرا',
+    'رفعت تقرير الحضور لكن رح أبعث مرفق تقرير المتابعة',
+    'رفعت تقرير الحضور ومرفق تقرير الحضور الساعة ١٧', complete,
+  ]) assert.equal(replyOutcome(text), 'done', text);
+
+  const now = new Date('2027-01-01T10:00:00Z');
+  const { db, forward, press } = fixture(t, now);
+  const at = now.getTime() / 1000, due = '2027-01-02T15:00:00.000Z';
+  const state = () => ({ ...db.prepare('SELECT status,due_at,last_reminder_for FROM tasks WHERE id=1').get() });
+  await forward(1, 'أرسل تقرير الحضور بكرا الساعة ١٧', 42, at);
+  await forward(2, pending, 42, at + 60);
+  await press(1001, 'تأكيد الربط');
+  assert.deepEqual(state(), { status: 'following', due_at: due, last_reminder_for: null });
+  const sent = [];
+  await sendReminders(db, new Date(due), async (_text, replyTo) => sent.push(replyTo));
+  assert.deepEqual(sent, [1000]);
+  await forward(3, complete, 42, at + 120);
+  assert.deepEqual(state(), { status: 'following', due_at: due, last_reminder_for: due });
+  await press(1002, 'تأكيد الربط');
+  assert.deepEqual(state(), { status: 'done', due_at: due, last_reminder_for: due });
+});
+
 test('sending numbered pages from a report is a follow-up until the full report is confirmed', async t => {
   const { replyOutcome } = require('../src/replies');
   const partial = 'رفعت أول صفحتين من تقرير الحضور';
