@@ -53,12 +53,13 @@ const formalHalfDelivery = new RegExp(String.raw`^(?:فقط\s+)?(?:نصف\s+|ا�
 const pagedDocument = String.raw`(?:التقرير|${namedReportTitle}|الملف)`;
 const pageNumber = String.raw`[0-9٠-٩۰-۹]+`;
 const positivePageCount = String.raw`(?=[0٠۰]*[1-9١-٩۱-۹])${pageNumber}`;
-const missingPages = String.raw`(?:(?:اول|اخر)\s+صفح[ةه]|(?:ال)?صفح[ةه](?:\s+(?:واحد[ةه]|وحد[ةه]|(?:ال)?(?:اولى|اخير[ةه])|(?:رقم\s+)?${pageNumber}))?|(?:(?:اول|اخر)\s+)?(?:صفحت(?:ين|ان)|${positivePageCount}\s+(?:صفح[ةه]|صفحات)))`;
+const qualifiedPagePair = String.raw`الصفحت(?:ان|ين)\s+ال(?:اول(?:ي|ت|يت)|اخيرت)(?:ان|ين)`;
+const missingPages = String.raw`(?:${qualifiedPagePair}|(?:اول|اخر)\s+صفح[ةه]|(?:ال)?صفح[ةه](?:\s+(?:واحد[ةه]|وحد[ةه]|(?:ال)?(?:اولى|اخير[ةه])|(?:رقم\s+)?${pageNumber}))?|(?:(?:اول|اخر)\s+)?(?:صفحت(?:ين|ان)|${positivePageCount}\s+(?:صفح[ةه]|صفحات)))`;
 const pageException = String.raw`(?:كامل(?:ا|[ةه])?\s+)?(?:الا|عدا|باستثناء|بدون|من\s+دون)`;
 const pageShortage = String.raw`(?:(?:بس|و?لكن(?:ه)?)\s+)?(?:ناقص|ينقصه)`;
 // A status after an unqualified page count still refers to the delivered
 // document. An explicit "of the presentation" is not part of that count.
-const pageAbsent = String.raw`(?:ناقص|مفقود)(?:[ةه]|تين|تان|ين|ان)?`;
+const pageAbsent = String.raw`(?:ناقص|مفقود)(?:[ةه]|تين|تان|ين|ان|ات)?`;
 const forgotPage = String.raw`نسيت\s+(?:ارفق|ارفاق|ارسل|ارسال|اضيف|اضاف[ةه])`;
 const pageShortageLead = String.raw`(?:(?:كاملا?|بالكامل)(?:\s+|\s*[،,؛;]\s*))?${clauseConnector}?`;
 const markedPageShortage = String.raw`${pageShortageLead}(?:${missingPages}\s+${pageAbsent}|${forgotPage}\s+${missingPages})`;

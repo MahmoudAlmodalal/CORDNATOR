@@ -1165,6 +1165,36 @@ test('sending numbered pages from a report is a follow-up until the full report 
   assert.deepEqual(task(), { status: 'done', due_at: due, last_reminder_for: due });
 });
 
+test('excepting the last two pages or sending the first two is not a complete report', async t => {
+  const { replyOutcome } = require('../src/replies');
+  const exception = 'رفعت التقرير إلا الصفحتين الأخيرتين';
+  const complete = exception + '، وبعدين أرسلت التقرير كامل';
+  for (const text of [exception, 'أرسلت الصفحتين الأوليين من تقرير الحضور فقط',
+    'أرسلت الصفحتين الأولتين من التقرير فقط', 'رفعت التقرير لكن الصفحتان الأخيرتان ناقصتان',
+    'رفعت التقرير لكن آخر صفحتين ناقصات', 'رفعت تقرير الحضور، الصفحتان الأخيرتان من تقرير الحضور مفقودتان',
+    exception + '، وبعدين رح أرسل التقرير كامل']) assert.equal(replyOutcome(text), 'followup', text);
+  for (const text of ['أرسلت التقرير من صفحتين', 'رفعت تقرير الحضور رقم ٢',
+    'رفعت تقرير الحضور، الصفحتان الأخيرتان من التقرير الآخر ناقصتان', complete]) {
+    assert.equal(replyOutcome(text), 'done', text);
+  }
+
+  const now = new Date('2027-01-01T10:00:00Z');
+  const { db, forward, press } = fixture(t, now);
+  const at = now.getTime() / 1000, due = '2027-01-02T15:00:00.000Z';
+  const task = () => ({ ...db.prepare('SELECT status,due_at,last_reminder_for FROM tasks WHERE id=1').get() });
+  await forward(1, 'أرسل التقرير بكرا الساعة ١٧', 42, at);
+  await forward(2, exception, 42, at + 60);
+  await press(1001, 'تأكيد الربط');
+  assert.deepEqual(task(), { status: 'following', due_at: due, last_reminder_for: null });
+  const alerts = [];
+  await sendReminders(db, new Date(due), async (_text, replyTo) => alerts.push(replyTo));
+  assert.deepEqual(alerts, [1000]);
+  await forward(3, complete, 42, at + 120);
+  assert.deepEqual(task(), { status: 'following', due_at: due, last_reminder_for: due });
+  await press(1002, 'تأكيد الربط');
+  assert.deepEqual(task(), { status: 'done', due_at: due, last_reminder_for: due });
+});
+
 test('explicitly leaving out the first or last pages does not complete a document', async t => {
   const { replyOutcome } = require('../src/replies');
   for (const reply of ['أرسلت التقرير بدون أول صفحتين', 'رفعت تقرير الحضور عدا آخر صفحتين',
