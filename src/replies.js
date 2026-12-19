@@ -6,7 +6,7 @@ const { analysisText, messageBodyForIntent, startsWithQuestion, completionReport
   startsWithUncertainCompletion, startsWithPlannedDelivery, startsWithInProgressDelivery,
   startsWithNegatedDelivery, passiveDeliveryHasFutureTiming, attachmentAccessIssue, definiteLink, linkNoun, linkExpiry, brokenOrDeletedLink,
   sentAttachmentReference, namedReportTitle, ordinalVideo,
-  startsWithAccessFailure, isAttachmentAccessFollowup, parseLinkIssueContinuation, parseLinkProblemNotice, parseReportAttachmentNotice, attachmentNotReceived,
+  startsWithAccessFailure, isAttachmentAccessFollowup, namedReportWithAccessFault, parseLinkIssueContinuation, parseLinkProblemNotice, parseReportAttachmentNotice, attachmentNotReceived,
   attachmentUploadFailure, attachmentTransferNoun, deliveryAfterAccessUpdate, normalizePermissionScreenPunctuation } = require('./arabic-message');
 
 function confirmedReplyOrder(alias) {
@@ -679,9 +679,9 @@ function deliverySubjectForReply(reply) {
   const words = messageBodyForIntent(reply.original_text).replace(/[أإآ]/gu, 'ا');
   const attachment = parseReportAttachmentNotice(words);
   if (attachment?.subject) return { names: [attachment.subject], standalone: true, requireMatch: true };
-  const link = parseLinkProblemNotice(words);
-  if (link?.subject && specificReportTitle.test(link.subject)) {
-    return { names: [link.subject], standalone: true, requireMatch: true };
+  const accessTitle = parseLinkProblemNotice(words)?.subject ?? namedReportWithAccessFault(words);
+  if (accessTitle && specificReportTitle.test(accessTitle)) {
+    return { names: [accessTitle], standalone: true, requireMatch: true };
   }
   const separate = distinctDeliveredSubject(words);
   if (separate) return { names: [separate], standalone: false };

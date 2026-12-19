@@ -1996,16 +1996,24 @@ async function check(bundle, tooling) {
       date: datedRequest.date + 60, forward_origin: { ...datedRequest.forward_origin, date: datedRequest.date + 60 } });
     const staleNamedLinkReplyCard = 100 + sends.length;
     assert.ok(!sends.at(-1).reply_markup.inline_keyboard.flat().some(button => button.text === 'تأكيد الربط'));
+    await webhook({ ...datedRequest, message_id: 1825, text: 'لينك تقرير الحضور بيطلب صلاحية',
+      date: datedRequest.date + 120, forward_origin: { ...datedRequest.forward_origin, date: datedRequest.date + 120 } });
+    const deniedLinkCard = 100 + sends.length;
+    assert.ok(!sends.at(-1).reply_markup.inline_keyboard.flat().some(button => button.text === 'تأكيد الربط'));
     await runtime.dispose();
     runtime = undefined;
     const namedLinkPath = findDisposableTracker(stateDir, [1826]);
     const namedLinkSeed = new DatabaseSync(namedLinkPath);
-    let staleChoice;
+    let staleChoice, staleDeniedChoice;
     try {
       const row = namedLinkSeed.prepare('SELECT candidate_id,revision FROM messages WHERE id=1827').get();
       assert.equal(row.candidate_id, null);
       namedLinkSeed.prepare('UPDATE messages SET candidate_id=1826 WHERE id=1827').run();
       staleChoice = ['1827', row.revision, 'confirm', '1826'].join(':');
+      const denied = namedLinkSeed.prepare('SELECT candidate_id,revision FROM messages WHERE id=1825').get();
+      assert.equal(denied.candidate_id, null);
+      namedLinkSeed.prepare('UPDATE messages SET candidate_id=1826 WHERE id=1825').run();
+      staleDeniedChoice = ['1825', denied.revision, 'confirm', '1826'].join(':');
     } finally { namedLinkSeed.close(); }
     const beforeStaleReminder = reminderAttempts.length;
     runtime = boot();
@@ -2022,6 +2030,9 @@ async function check(bundle, tooling) {
     assert.match(answers.at(-1).text, /ما انحفظ الربط/u);
     assert.match(edits.at(-1).text, /لا يوجد تكليف مطابق/u);
     assert.ok(!edits.at(-1).reply_markup.inline_keyboard.flat().some(button => button.text === 'تأكيد الربط'));
+    await press(deniedLinkCard, staleDeniedChoice);
+    assert.match(answers.at(-1).text, /ما انحفظ الربط/u);
+    assert.match(edits.at(-1).text, /لا يوجد تكليف مطابق/u);
     await tick(200);
     assert.equal(reminderAttempts.length, beforeStaleReminder + 1);
     assert.equal(reminderAttempts.at(-1).reply_parameters?.message_id, unrelatedTaskCard);
@@ -2035,8 +2046,8 @@ async function check(bundle, tooling) {
     try {
       assert.deepEqual({ ...linkCheck.prepare('SELECT status,last_reminder_for FROM tasks WHERE id=1826').get() },
         { status: 'waiting', last_reminder_for: '2020-01-15T15:30:00.000Z' });
-      assert.deepEqual({ ...linkCheck.prepare('SELECT task_id,review FROM messages WHERE id=1827').get() },
-        { task_id: null, review: 'pending' });
+      assert.deepEqual(linkCheck.prepare('SELECT task_id,review FROM messages WHERE id IN (1825,1827) ORDER BY id').all()
+        .map(row => ({ ...row })), [{ task_id: null, review: 'pending' }, { task_id: null, review: 'pending' }]);
     } finally { linkCheck.close(); }
     console.log('Local workerd blocked a stale named-link suggestion and preserved the unrelated reminder after restart.');
 

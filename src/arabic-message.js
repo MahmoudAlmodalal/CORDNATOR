@@ -91,6 +91,9 @@ const attachmentReferenceTail = String.raw`(?:\s+${sentAttachmentReference})?\s*
 const attachmentReference = String.raw`(?:${definiteLink}|الملف|${namedAttachmentObject})${attachmentReferenceTail}`;
 const linkReference = String.raw`(?:${definiteLink}|${linkNoun}\s+${linkOwner})${attachmentReferenceTail}`;
 const standaloneAccessReport = new RegExp(String.raw`^${leadingConjunction}(?:${attachmentReference}${attachmentAccessIssue}|${linkReference}${brokenOrDeletedLink})(?=$|[.!،,؛;؟?])`, 'u');
+// Expose only the exact title of a standalone access fault for routing.
+const namedReportAccessFault = new RegExp(String.raw`^${leadingConjunction}(?:${linkNoun}|ملف)\s+(${namedReportTitle})${attachmentReferenceTail}${attachmentAccessIssue}(?=$|[.!،,؛;؟?])`, 'u');
+const namedReportWithAccessFault = words => namedReportAccessFault.exec(normalizePermissionScreenPunctuation(words))?.[1];
 const restoredAccess = String.raw`${attachmentReference}(?:(?:صار|[اأ]صبح)\s+(?:يفتح|بيفتح|شغال|متاح)|اشتغل|عاد\s+يعمل)`;
 const standaloneAccessRepair = new RegExp(String.raw`^${leadingConjunction}${restoredAccess}[.!؟?]*$`, 'u');
 const permissionUpdateAction = String.raw`(?:عدلت|فعلت|فتحت|رجعت|تم\s+تعديل)\s+`;
@@ -176,5 +179,5 @@ module.exports = { analysisText, messageBodyForIntent, stripOpeningGreeting, pol
   startsWithConditionalCompletion, startsWithUncertainCompletion, startsWithPlannedDelivery,
   startsWithInProgressDelivery, startsWithDeliveryReply, startsWithNegatedDelivery, passiveDeliveryHasFutureTiming,
   attachmentAccessIssue, definiteLink, linkNoun, linkExpiry, brokenOrDeletedLink, sentAttachmentReference, namedReportTitle, ordinalVideo,
-  startsWithAccessFailure, isAttachmentAccessFollowup, parseLinkIssueContinuation, parseLinkProblemNotice, parseReportAttachmentNotice, attachmentNotReceived, attachmentUploadFailure, attachmentTransferNoun,
+  startsWithAccessFailure, isAttachmentAccessFollowup, namedReportWithAccessFault, parseLinkIssueContinuation, parseLinkProblemNotice, parseReportAttachmentNotice, attachmentNotReceived, attachmentUploadFailure, attachmentTransferNoun,
   deliveryAfterAccessUpdate, normalizePermissionScreenPunctuation };

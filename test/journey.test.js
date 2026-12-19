@@ -3983,6 +3983,54 @@ test('an explicit standalone upload failure only allows a confirmed resend of it
   assert.deepEqual(reminders, [1000, 1002]);
 });
 
+test('named access faults prefer the exact report and refuse fallback or stale confirmation', async t => {
+  const now = new Date('2027-01-01T10:00:00Z');
+  const { db, cards, forward, press, update, chat, api } = fixture(t, now);
+  const { replyOutcome, reportsDeliveryAccessFailure } = require('../src/replies');
+  const at = now.getTime() / 1000, due = '2027-01-02T15:00:00.000Z';
+  const notices = [];
+  api.answer = async (_id, notice) => notices.push(notice);
+  const row = id => ({ ...db.prepare('SELECT candidate_id,task_id,review,revision FROM messages WHERE id=?').get(id) });
+  const tasks = () => db.prepare('SELECT status FROM tasks ORDER BY id').all().map(task => task.status);
+  const problem = 'رابط تقرير الحضور ما بيفتح';
+  await forward(1, 'أرسل تقرير المتابعة بكرا الساعة ١٧', 42, at);
+  await forward(2, problem, 42, at + 60);
+  assert.equal(row(2).candidate_id, null);
+  await forward(3, 'أرسل تقرير الحضور بكرا الساعة ١٧', 42, at + 120);
+  await forward(4, 'أرسل تقرير المتابعة بكرا الساعة ١٧', 42, at + 180);
+
+  // An exact title whose original request is later than the reply does
+  // not make a formerly invalid proposal into a valid one.
+  db.prepare('UPDATE messages SET candidate_id=1 WHERE id=2').run();
+  await update({ callback_query: { id: 'old-access-choice', from: { id: 11 },
+    data: `2:${row(2).revision}:confirm:1`, message: { chat, message_id: 1001 } } });
+  assert.match(notices.at(-1), /ما انحفظ الربط/u);
+  assert.equal(row(2).task_id, null);
+  assert.match(cards.get(1001).text, /لا يوجد تكليف مطابق/u);
+  assert.deepEqual(tasks(), ['waiting', 'waiting', 'waiting']);
+
+  for (const [index, text] of [
+    problem, 'لينك تقرير الحضور بيطلب صلاحية', 'ملف تقرير الحضور تالف',
+    'رابط تقرير الحضور معطل، وبعدين أصلحت الصلاحية', 'رابط تقرير الحضور بيظهر «طلب وصول.»',
+  ].entries()) {
+    assert.equal(replyOutcome(text), 'followup', text);
+    assert.equal(reportsDeliveryAccessFailure(text), true, text);
+    await forward(5 + index, text, 42, at + 240 + index * 60);
+    assert.equal(row(5 + index).candidate_id, 3);
+    assert.equal(row(5 + index).task_id, null);
+  }
+  await press(1004, 'تأكيد الربط');
+  assert.deepEqual(tasks(), ['waiting', 'following', 'waiting']);
+  const reminders = [];
+  await sendReminders(db, new Date(due), async (_text, replyTo) => reminders.push(replyTo));
+  assert.deepEqual(reminders.sort(), [1000, 1002, 1003]);
+  await forward(10, 'الرابط ما بيفتح', 42, at + 600);
+  assert.equal(row(10).candidate_id, 4);
+  await forward(11, 'أرسل تقرير الحضور بكرا الساعة ١٧', 42, at + 660);
+  await forward(12, problem, 42, at + 720);
+  assert.equal(row(12).candidate_id, null, 'identical eligible titles still require manual review');
+});
+
 test('a restored link leaves a task and reminder open until an explicit resend is confirmed', async t => {
   const now = new Date('2026-12-15T14:01:00Z');
   const { db, cards, forward, press } = fixture(t, now);
