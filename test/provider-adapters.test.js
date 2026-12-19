@@ -438,3 +438,34 @@ test('/sync reports actual folder permission and missing-folder errors without c
   }
   assert.equal(lookups, 3);
 });
+
+for (const mismatch of ['archive drive', 'tracking folder']) test(`rejects a Graph receipt identifying a different ${mismatch}`, async t => {
+  const archive = 'أرشيف الرسائل.xlsx', tracking = 'متابعة التكليفات.xlsx';
+  const writes = [];
+  let contradict = true;
+  const { filename, report, tick } = setup(t, [], {
+    upload: oneDriveUpload({ helpers: { async httpRequestWithAuthentication(_, { url, method }) {
+      if (method === 'GET') return oneDriveFolder;
+      assert.equal(method, 'PUT');
+      assert.match(decodeURIComponent(new URL(url).pathname), /^\/v1\.0\/drives\/synthetic-drive\/items\/synthetic-folder:\//u);
+      const name = decodeURIComponent(url.split('/').at(-2).replace(/:$/u, ''));
+      writes.push(name);
+      let parentReference = { driveId: 'synthetic-drive', id: 'synthetic-folder' };
+      if (contradict && mismatch === 'archive drive' && name === archive) parentReference.driveId = 'other-private-drive';
+      if (contradict && mismatch === 'tracking folder' && name === tracking) parentReference.id = 'other-private-folder';
+      return { id: 'synthetic-uploaded-item', name, parentReference };
+    } } }),
+  });
+  const db = openDb(filename);
+  try { markDirty(db); } finally { db.close(); }
+  await assert.rejects(tick(), /OneDrive upload: missing or invalid confirmation/u);
+  const text = await report(701);
+  assert.match(text, /لا يوجد رفع مؤكّد للملفّين بعد/u);
+  assert.match(text, new RegExp(`ملف ${mismatch.startsWith('archive') ? 'الأرشيف' : 'المتابعة'}: لم يصل تأكيد الرفع`, 'u'));
+  assert.doesNotMatch(text, /other-private|synthetic-drive|synthetic-folder/u);
+  assert.deepEqual(writes, mismatch.startsWith('archive') ? [archive] : [archive, tracking]);
+  contradict = false;
+  await tick();
+  assert.deepEqual(writes, mismatch.startsWith('archive') ? [archive, archive, tracking] : [archive, tracking, tracking]);
+  assert.match(await report(702), /آخر رفع مؤكّد للملفّين:/u);
+});

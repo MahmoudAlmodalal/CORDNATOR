@@ -72,13 +72,22 @@ class MissingUploadConfirmationError extends Error {
   constructor() { super('OneDrive upload: missing or invalid confirmation'); }
 }
 
-function requireUploadConfirmation(receipt, filename, byteLength) {
+function uploadParentMatches(receipt, destination) {
+  if (!Object.hasOwn(receipt, 'parentReference')) return true;
+  const parent = receipt.parentReference;
+  return parent != null && typeof parent === 'object' && !Array.isArray(parent) &&
+    (!Object.hasOwn(parent, 'driveId') || parent.driveId === destination.driveId) &&
+    (!Object.hasOwn(parent, 'id') || parent.id === destination.folderId);
+}
+
+function requireUploadConfirmation(receipt, filename, byteLength, destination) {
   const normalizedFilename = value => typeof value === 'string' ? value.normalize('NFC').toLowerCase() : null;
-  // A driveItem ID is the minimum receipt. If Graph supplies file metadata,
-  // don't accept a receipt that contradicts what this request uploaded.
+  // A driveItem ID is the minimum receipt. If Graph supplies file or parent
+  // metadata, it must not contradict what this request uploaded or where.
   if (typeof receipt?.id !== 'string' || !receipt.id.trim() ||
       (Object.hasOwn(receipt, 'name') && normalizedFilename(receipt.name) !== normalizedFilename(filename)) ||
-      (Object.hasOwn(receipt, 'size') && receipt.size !== byteLength)) throw new MissingUploadConfirmationError();
+      (Object.hasOwn(receipt, 'size') && receipt.size !== byteLength) ||
+      !uploadParentMatches(receipt, destination)) throw new MissingUploadConfirmationError();
 }
 
 class MissingSheetsConfirmationError extends Error {

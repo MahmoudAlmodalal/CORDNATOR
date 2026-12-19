@@ -1947,3 +1947,57 @@ test('the Worker reports a new auth failure after a folder lookup wait, not a st
   await tick();
   assert.deepEqual([tokenCalls, lookups, writes.length], [3, 2, 2]);
 });
+
+test('a Worker leaves a workbook unconfirmed if Graph names a different parent folder', async t => {
+  const wall = Date.parse('2026-12-13T09:00:00Z');
+  t.mock.method(Date, 'now', () => wall);
+  const db = openDb();
+  t.after(() => { fixtureFetch = undefined; db.close(); });
+  markDirty(db);
+  const env = { ...ready, MS_CLIENT_ID: 'fixture', MS_CLIENT_SECRET: 'fixture', MS_REFRESH_TOKEN: 'fixture' };
+  const tracker = new Tracker({ storage: {} }, env);
+  tracker.initialized = true;
+  tracker.db = db;
+  const writes = [], notices = [];
+  const archive = 'أرشيف الرسائل.xlsx', tracking = 'متابعة التكليفات.xlsx';
+  let parentReference;
+  fixtureFetch = async (address, options) => {
+    const url = new URL(address);
+    if (url.hostname === 'login.microsoftonline.com') return Response.json({ access_token: 'fixture' });
+    if (url.hostname === 'graph.microsoft.com') {
+      if (options.method === 'GET') return oneDriveMetadata(url);
+      assert.equal(options.method, 'PUT');
+      assert.match(decodeURIComponent(url.pathname), /^\/v1\.0\/drives\/synthetic-drive\/items\/synthetic-folder:\//u);
+      const name = decodeURIComponent(url.pathname).split('/').at(-2).replace(/:$/u, '');
+      writes.push(name);
+      return Response.json(name === archive ? { id: 'fixture-archive' } :
+        { id: 'fixture-tracking', name, parentReference });
+    }
+    assert.equal(url.hostname, 'api.telegram.org');
+    notices.push(JSON.parse(options.body).text);
+    return Response.json({ ok: true, result: { message_id: 2600 + notices.length, chat: { id: 1 } } });
+  };
+  const post = (path, body) => tracker.fetch(new Request('https://tracker.invalid' + path, {
+    method: 'POST', body: JSON.stringify(body),
+  }));
+  const tick = () => post('/tick', { scheduledTime: wall });
+  for (const invalid of [{ driveId: 'synthetic-drive', id: 'different-private-folder' },
+    { id: 42 }, 'private raw parent', null]) {
+    parentReference = invalid;
+    await assert.rejects(tick(), error => {
+      assert.equal(error.message, 'OneDrive upload: missing or invalid confirmation');
+      assert.doesNotMatch(error.stack, /different-private-folder|private raw parent/u);
+      return true;
+    });
+  }
+  await post('/update', { message: {
+    message_id: 2601, text: '/sync', from: { id: 1 }, chat: { id: 1, type: 'private' },
+  } });
+  assert.match(notices.at(-1), /ملف المتابعة: لم يصل تأكيد الرفع/u);
+  assert.doesNotMatch(notices.at(-1), /different-private-folder|private raw parent|آخر رفع مؤكّد للملفّين:/u);
+  assert.deepEqual(writes, [archive, tracking, tracking, tracking, tracking]);
+  parentReference = { id: 'synthetic-folder' };
+  assert.equal((await tick()).status, 200);
+  assert.deepEqual(writes, [archive, tracking, tracking, tracking, tracking, tracking]);
+  assert.ok(db.prepare("SELECT value FROM settings WHERE key='export_last_success'").get()?.value);
+});

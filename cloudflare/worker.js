@@ -234,7 +234,7 @@ function createUploader(env) {
         headers: { 'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' },
         body: buffer,
       });
-      requireUploadConfirmation(receipt, filename, buffer.byteLength);
+      requireUploadConfirmation(receipt, filename, buffer.byteLength, destination);
     }, {
       async resolveDestination() {
         return readFolderMetadata(await request('OneDrive folder lookup', folderMetadataUrl, { method: 'GET' }));
