@@ -16,6 +16,7 @@ const { inconsistentCardCount } = require('../src/card-delivery-status');
 const { dailySummaryProgress, pendingCardCounts, unconfirmedCardCommand, unconfirmedReminderCommand,
   invalidDeadlineCount, invalidDeadlineCommand, damagedDraftCommand, pendingReportBackupWarnings } = require('../src/summary');
 const { validExportGeneration, readArchiveSnapshotReceipt, readExportAttemptResult, pendingExportRetryDelay } = require('../src/export-receipts');
+const { readDestinationBinding } = require('../src/onedrive-destination');
 const { scheduledCheckTimestamp, scheduledExecutionStart, scheduledResult } = require('../src/schedule-status');
 const { sheetSyncBackupWarnings } = require('../src/trainer-sheets');
 const { unreadablePlanWeekDecisionCount } = require('../src/plan-week-receipt');
@@ -240,6 +241,14 @@ function checkExportProgress(db) {
   const issue = setting.get('export_last_issue')?.value;
   if (pending != null && issue !== undefined && !readExportAttemptResult(issue)) {
     console.warn('The saved OneDrive upload attempt result could not be read. The upload queue remains pending; review /sync after the next scheduled check.');
+  }
+  const { issue: destinationIssue } = readDestinationBinding(setting);
+  if (destinationIssue === 'unverified') {
+    console.warn('The saved OneDrive destination could not be read. Automatic retries stay paused; review the original folder before resuming uploads.');
+  } else if (destinationIssue === 'legacy') {
+    console.warn('A prior OneDrive attempt has no saved destination. Automatic retries stay paused; review the prior files and original folder.');
+  } else if (destinationIssue === 'orphan') {
+    console.warn('The saved OneDrive destination has no pending upload. Review the isolated record before resuming uploads.');
   }
   const lastSuccess = setting.get('export_last_success')?.value;
   if (lastSuccess != null && confirmedAtMillis(lastSuccess, Date.now()) == null) {

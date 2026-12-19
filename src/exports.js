@@ -1,7 +1,7 @@
 'use strict';
 const { archiveFingerprint, archiveSnapshot, writeWorkbook, localTimestamp } = require('./archive-export');
 const { transaction } = require('./db');
-const { validDestination, parseSavedDestination, sameDestination } = require('./onedrive-destination');
+const { validDestination, readDestinationBinding, destinationKey, sameDestination } = require('./onedrive-destination');
 const { ProviderRequestError, MicrosoftTokenRefreshError, MissingUploadConfirmationError } = require('./provider-errors');
 const { readThrottle, nextThrottle } = require('./provider-throttle');
 const { sqlExactInstant, sqlDeadline, instantMillis, confirmedAtMillis } = require('./sql-timestamps');
@@ -44,7 +44,6 @@ const archiveCheckpoint = 'export_archive_uploaded';
 const archiveSnapshotCheckpoint = 'export_archive_snapshot';
 const lastExportSuccess = 'export_last_success';
 const lastExportIssue = 'export_last_issue';
-const destinationKey = 'export_onedrive_destination';
 const destinationIssueKey = 'export_onedrive_destination_issue';
 const destinationIssues = {
   changed: 'OneDrive destination changed',
@@ -157,11 +156,8 @@ async function exportPending(db, upload, clock = Date.now) {
   // Both production adapters resolve the folder before any file request.
   // The pin survives a crash or an updated generation until the pair completes.
   if (typeof upload.resolveDestination === 'function' || savedDestination != null) {
-    const pinned = savedDestination == null ? null : parseSavedDestination(savedDestination);
-    if (savedDestination != null && !pinned) holdDestination('unverified');
-    const previousIssue = select.get(lastExportIssue)?.value;
-    if (!pinned && (archiveGeneration != null || select.get(archiveSnapshotCheckpoint)?.value != null ||
-        (previousIssue != null && readExportAttemptResult(previousIssue)?.stage !== 'auth'))) holdDestination('legacy');
+    const { destination: pinned, issue } = readDestinationBinding(select);
+    if (issue) holdDestination(issue === 'legacy' ? 'legacy' : 'unverified');
     if (typeof upload.resolveDestination !== 'function') holdDestination('unverified');
     try { destination = await upload.resolveDestination(); } catch (error) {
       // No file request began; preserve any previous archive receipt.

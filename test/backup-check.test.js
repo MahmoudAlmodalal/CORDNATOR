@@ -1295,3 +1295,80 @@ test('backup check separates stale active KPI holds from unreadable or cleared h
   assert.equal(withTracker(receipt), beforeDraft);
   assert.match(after, /Stale holds are not applied[^\n]+Review \/sync after restoring/u);
 });
+
+test('backup validation quietly distinguishes unreadable, missing and orphan OneDrive destinations', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'cordnator-backup-destination-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const filename = join(dir, 'private-destination.sqlite');
+  const script = resolve(__dirname, '../scripts/check-backup.js');
+  const pin = JSON.stringify({ driveId: 'private-test-drive', folderId: 'private-test-folder' });
+  const check = values => {
+    const db = openDb(filename);
+    try {
+      db.exec("DELETE FROM settings WHERE key LIKE 'export_%'");
+      const save = db.prepare('INSERT INTO settings(key,value) VALUES(?,?)');
+      for (const [key, value] of Object.entries(values)) save.run('export_' + key, value);
+    } finally { db.close(); }
+    const original = readFileSync(filename), files = readdirSync(dir);
+    const result = spawnSync(process.execPath, [script, filename], { cwd: dir, env: {}, encoding: 'utf8' });
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /passed its local integrity check/u);
+    assert.doesNotMatch(result.stdout + result.stderr, /private-destination|private-test|private raw value/u);
+    assert.deepEqual(readFileSync(filename), original, 'the backup is read-only');
+    assert.deepEqual(readdirSync(dir), files);
+    return result.stderr;
+  };
+  assert.match(check({ pending: '2', onedrive_destination: 'private raw value' }), /destination could not be read/u);
+  assert.match(check({ pending: '2', archive_uploaded: '1' }), /prior OneDrive attempt has no saved destination/u);
+  assert.match(check({ pending: '2', last_issue: '{"generation":"2","file":"archive","status":503}' }),
+    /prior OneDrive attempt has no saved destination/u);
+  assert.match(check({ onedrive_destination: pin }), /destination has no pending upload/u);
+  for (const values of [{ pending: '2' }, { pending: '2', onedrive_destination: pin },
+    { pending: '2', archive_uploaded: '1', onedrive_destination: pin },
+    { pending: '2', last_issue: '{"generation":"2","file":"archive","status":503,"stage":"auth"}' }]) {
+    assert.doesNotMatch(check(values), /OneDrive.+destination/u);
+  }
+});
+
+test('a checked OneDrive backup keeps its confirmed archive tied to the same folder on restore', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'cordnator-backup-folder-restore-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const filename = join(dir, 'private-destination-source.sqlite'), restoredFile = join(dir, 'restored.sqlite');
+  const { markDirty } = require('../src/db');
+  const { exportPending, exportStatus } = require('../src/exports');
+  const { ProviderRequestError } = require('../src/provider-errors');
+  const originalDestination = { driveId: 'private-test-drive', folderId: 'private-test-folder' };
+  const archive = 'أرشيف الرسائل.xlsx', tracking = 'متابعة التكليفات.xlsx';
+  let destination = originalDestination, rejected = true;
+  const writes = [];
+  const upload = Object.assign(async (name, data, resolved) => {
+    writes.push([name, resolved]);
+    if (rejected && name === tracking) throw new ProviderRequestError('OneDrive upload', 403);
+  }, { resolveDestination: async () => destination });
+  const db = openDb(filename);
+  try {
+    markDirty(db);
+    await assert.rejects(exportPending(db, upload), /HTTP 403/u);
+  } finally { db.close(); }
+
+  const original = readFileSync(filename);
+  const check = spawnSync(process.execPath, [resolve(__dirname, '../scripts/check-backup.js'), filename],
+    { cwd: dir, env: {}, encoding: 'utf8' });
+  assert.equal(check.status, 0, check.stderr);
+  assert.doesNotMatch(check.stdout + check.stderr, /private-test|private-destination-source|OneDrive.+destination/u);
+  copyFileSync(filename, restoredFile);
+  const restored = openDb(restoredFile);
+  try {
+    rejected = false;
+    destination = { ...originalDestination, driveId: 'other-private-drive' };
+    await assert.rejects(exportPending(restored, upload), /OneDrive destination changed/u);
+    assert.deepEqual(writes, [[archive, originalDestination], [tracking, originalDestination]]);
+    assert.equal(exportStatus(restored).pending, true);
+    assert.equal(exportStatus(restored).lastSuccess, null);
+    destination = originalDestination;
+    await exportPending(restored, upload);
+    assert.deepEqual(writes, [[archive, originalDestination], [tracking, originalDestination], [tracking, originalDestination]]);
+    assert.equal(exportStatus(restored).pending, false);
+  } finally { restored.close(); }
+  assert.deepEqual(readFileSync(filename), original);
+});
