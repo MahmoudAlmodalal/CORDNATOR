@@ -22,10 +22,12 @@ function readExportAttemptResult(raw) {
   try {
     const result = JSON.parse(raw);
     if (!result || !validExportGeneration(result.generation) || !['archive', 'tracking'].includes(result.file)) return null;
-    const { status, unconfirmed } = result;
+    const { status, unconfirmed, stage } = result;
     if (status != null && (!Number.isInteger(status) || status < 400 || status > 599)) return null;
     if (unconfirmed !== undefined && typeof unconfirmed !== 'boolean') return null;
-    return { generation: result.generation, file: result.file, status: status ?? null, unconfirmed: unconfirmed === true };
+    if (stage !== undefined && (stage !== 'auth' || unconfirmed === true)) return null;
+    return { generation: result.generation, file: result.file, status: status ?? null, unconfirmed: unconfirmed === true,
+      ...(stage === 'auth' ? { stage } : {}) };
   } catch { return null; }
 }
 

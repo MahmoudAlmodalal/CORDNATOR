@@ -104,6 +104,9 @@ test('backup check warns about malformed OneDrive attempt details without alteri
   assert.match(verify(JSON.stringify({ generation: '3', file: 'fixture private file', status: 503 })), warning);
   assert.doesNotMatch(verify(JSON.stringify({ generation: '2', file: 'tracking', status: 503 })), warning);
   assert.doesNotMatch(verify(JSON.stringify({ generation: '3', file: 'archive', status: null, unconfirmed: true })), warning);
+  assert.doesNotMatch(verify(JSON.stringify({ generation: '3', file: 'archive', status: 401, stage: 'auth' })), warning);
+  assert.match(verify(JSON.stringify({ generation: '3', file: 'archive', status: 401, stage: 'fixture private file' })), warning);
+  assert.match(verify(JSON.stringify({ generation: '3', file: 'archive', status: null, stage: 'auth', unconfirmed: true })), warning);
 });
 
 test('backup validation warns only for an unreadable stored Telegram retry delay', t => {

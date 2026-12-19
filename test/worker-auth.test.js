@@ -284,6 +284,72 @@ for (const status of [429, 503]) test(`Worker respects a Microsoft token refresh
   assert.equal(saved('export_throttle'), undefined);
 });
 
+test('Worker sync distinguishes a rejected Microsoft connection from a refused folder upload', async t => {
+  const wall = Date.parse('2026-12-13T12:00:00Z');
+  t.mock.method(Date, 'now', () => wall);
+  const env = { ...ready, MS_CLIENT_ID: 'fixture', MS_CLIENT_SECRET: 'fixture', MS_REFRESH_TOKEN: 'fixture' };
+  const db = openDb();
+  t.after(() => { fixtureFetch = undefined; db.close(); });
+  markDirty(db);
+  const get = key => db.prepare('SELECT value FROM settings WHERE key=?').get(key)?.value;
+  const generation = get('export_pending');
+  const makeTracker = () => {
+    const tracker = new Tracker({ storage: {} }, env);
+    tracker.initialized = true;
+    tracker.db = db;
+    return tracker;
+  };
+  let tracker = makeTracker();
+  let credentialRejected = true, authCalls = 0, writeCalls = 0;
+  const notices = [];
+  fixtureFetch = async (address, options) => {
+    const url = new URL(address);
+    if (url.hostname === 'login.microsoftonline.com') {
+      authCalls++;
+      return credentialRejected ? new Response('synthetic private credential response', { status: 401 })
+        : Response.json({ access_token: 'synthetic' });
+    }
+    if (url.hostname === 'graph.microsoft.com') {
+      writeCalls++;
+      return new Response('synthetic private provider response', { status: 403 });
+    }
+    assert.equal(url.hostname, 'api.telegram.org');
+    assert.match(url.pathname, /\/sendMessage$/u);
+    const body = JSON.parse(options.body);
+    notices.push(body.text);
+    return Response.json({ ok: true, result: { message_id: 400 + notices.length, chat: { id: 1 } } });
+  };
+  const post = (path, body) => tracker.fetch(new Request('https://tracker.invalid' + path, {
+    method: 'POST', body: JSON.stringify(body),
+  }));
+  const tick = () => post('/tick', { scheduledTime: wall });
+  const sync = message_id => post('/update', { message: {
+    message_id, text: '/sync', from: { id: 1 }, chat: { id: 1, type: 'private' },
+  } });
+  await assert.rejects(tick(), error => /Microsoft OAuth.+HTTP 401/u.test(error.message) && !/synthetic private/u.test(error.message));
+  const issue = get('export_last_issue');
+  assert.deepEqual(JSON.parse(issue), { generation, file: 'archive', status: 401, unconfirmed: false, stage: 'auth' });
+  assert.equal(get('export_pending'), generation);
+  assert.equal(writeCalls, 0);
+
+  tracker = makeTracker();
+  await sync(501);
+  assert.match(notices.at(-1), /تعذّر تجديد اتصال Microsoft.+راجع ربط حساب Microsoft.+HTTP 401/u);
+  assert.match(notices.at(-1), /\/export/u);
+  assert.doesNotMatch(notices.at(-1), /صلاحية حساب Microsoft للكتابة|synthetic private|refresh_token/u);
+  assert.deepEqual([authCalls, writeCalls, get('export_last_issue')], [1, 0, issue]);
+
+  credentialRejected = false;
+  await assert.rejects(tick(), /OneDrive upload: HTTP 403/u);
+  assert.deepEqual(JSON.parse(get('export_last_issue')), { generation, file: 'archive', status: 403, unconfirmed: false });
+  await sync(502);
+  assert.match(notices.at(-1), /راجع صلاحية حساب Microsoft للكتابة.+HTTP 403/u);
+  assert.match(notices.at(-1), /\/export/u);
+  assert.doesNotMatch(notices.at(-1), /تعذّر تجديد اتصال Microsoft|synthetic private/u);
+  assert.deepEqual([authCalls, writeCalls], [2, 1]);
+  assert.equal(get('export_pending'), generation);
+});
+
 test('Worker resumes only the unconfirmed OneDrive file after the retry delay', async t => {
   let wall = Date.parse('2026-12-13T12:00:00Z');
   t.mock.method(Date, 'now', () => wall);

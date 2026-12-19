@@ -17,7 +17,7 @@ import { parsePlanMissingRequest, sendPlanMissingReport, parsePlanConflictsReque
 import { parseSyncRequest, sendSyncReport, parseKpiHoldsRequest, sendKpiHoldsReport } from '../src/sync-report.js';
 import { telegramDelivery, telegramRetryAt } from '../src/telegram-delivery.js';
 import { recordScheduledCheck, recordScheduledResult } from '../src/schedule-status.js';
-import { ProviderRequestError, TelegramSendUnconfirmedError, telegramErrorStatus, requireUploadConfirmation } from '../src/provider-errors.js';
+import { ProviderRequestError, MicrosoftTokenRefreshError, TelegramSendUnconfirmedError, telegramErrorStatus, requireUploadConfirmation } from '../src/provider-errors.js';
 import { coordinatorConfig } from '../src/coordinator-config.js';
 
 const deletedCard = Symbol('deleted Telegram card');
@@ -194,14 +194,13 @@ async function getMicrosoftAccessToken(env) {
     body,
     signal: AbortSignal.timeout(15000),
   });
-  if (res.status === 429 || res.status === 503) {
-    // Apply the same saved OneDrive pause when Microsoft throttles
-    // authentication before an upload can even start.
-    throw new ProviderRequestError('Microsoft OAuth token refresh failed', res.status, res.headers.get('Retry-After'));
+  if (!res.ok) {
+    // Retain only the status and throttle hint, not the provider's body.
+    throw new MicrosoftTokenRefreshError(res.status, res.headers.get('Retry-After'));
   }
   const data = await res.json().catch(() => null);
-  if (!res.ok || !data?.access_token) {
-    throw new Error(`Microsoft OAuth token refresh failed: HTTP ${res.status}`);
+  if (typeof data?.access_token !== 'string' || !data.access_token.trim()) {
+    throw new MicrosoftTokenRefreshError(null, null);
   }
   return data.access_token;
 }

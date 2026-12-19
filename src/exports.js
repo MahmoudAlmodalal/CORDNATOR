@@ -1,7 +1,7 @@
 'use strict';
 const { archiveFingerprint, archiveSnapshot, writeWorkbook, localTimestamp } = require('./archive-export');
 const { transaction } = require('./db');
-const { ProviderRequestError, MissingUploadConfirmationError } = require('./provider-errors');
+const { ProviderRequestError, MicrosoftTokenRefreshError, MissingUploadConfirmationError } = require('./provider-errors');
 const { readThrottle, nextThrottle } = require('./provider-throttle');
 const { sqlExactInstant, sqlDeadline, instantMillis, confirmedAtMillis } = require('./sql-timestamps');
 const { confirmedLink } = require('./replies');
@@ -74,7 +74,8 @@ function exportStatus(db, asOf = Date.now()) {
   const rawIssue = pending != null && !pendingUnreadable ? select.get(lastExportIssue)?.value : undefined;
   const savedIssue = readExportAttemptResult(rawIssue);
   const matchingIssue = savedIssue?.generation === pending && savedIssue?.file === (archiveUploaded ? 'tracking' : 'archive')
-    ? { file: savedIssue.file, status: savedIssue.status, unconfirmed: savedIssue.unconfirmed } : null;
+    ? { file: savedIssue.file, status: savedIssue.status, unconfirmed: savedIssue.unconfirmed,
+      ...(savedIssue.stage === 'auth' ? { stage: savedIssue.stage } : {}) } : null;
   return {
     pending: pending != null,
     pendingUnreadable,
@@ -119,6 +120,7 @@ async function exportPending(db, upload, clock = Date.now) {
       transaction(db, () => {
         save.run(lastExportIssue, JSON.stringify({
           generation: pending.value, file, status, unconfirmed: error instanceof MissingUploadConfirmationError,
+          ...(error instanceof MicrosoftTokenRefreshError ? { stage: 'auth' } : {}),
         }));
         if (status === 429 || status === 503) {
           save.run(exportThrottle, JSON.stringify(nextThrottle(throttle, error.retryAfterSeconds, clock(), error.retryAfterAt)));

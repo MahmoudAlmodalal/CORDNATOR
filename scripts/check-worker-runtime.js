@@ -2219,7 +2219,7 @@ async function check(bundle, tooling) {
     await runtime.dispose();
     runtime = boot(localMicrosoft);
     const throttledStatus = await status(1836);
-    assert.match(throttledStatus, /HTTP 429/u);
+    assert.match(throttledStatus, /تعذّر تجديد اتصال Microsoft مؤقّتًا قبل بدء رفع الملف.+HTTP 429/u);
     assert.match(throttledStatus, /الرفع مؤجّل حتى نحو/u);
     await tick(200);
     assert.equal(unexpectedPreviewUploads, 1, 'a restarted Worker must not refresh a throttled token early');
@@ -2227,8 +2227,11 @@ async function check(bundle, tooling) {
     runtime = undefined;
     throttleMicrosoftToken = false;
     const tokenStore = new DatabaseSync(unchangedFile, { readOnly: true });
-    try { assert.equal(tokenStore.prepare("SELECT value FROM settings WHERE key='export_pending'").get().value, '41'); }
-    finally { tokenStore.close(); }
+    try {
+      assert.equal(tokenStore.prepare("SELECT value FROM settings WHERE key='export_pending'").get().value, '41');
+      assert.deepEqual(JSON.parse(tokenStore.prepare("SELECT value FROM settings WHERE key='export_last_issue'").get().value),
+        { generation: '41', file: 'archive', status: 429, unconfirmed: false, stage: 'auth' });
+    } finally { tokenStore.close(); }
     console.log('Local workerd kept the upload queued without repeating a Microsoft token request during its retry delay.');
 
     stateDir = mkdtempSync(join(dataDir, 'legacy-confirmed-reply-outcome-probe-'));

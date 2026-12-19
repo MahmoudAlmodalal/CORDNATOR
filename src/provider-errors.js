@@ -37,6 +37,12 @@ class ProviderRequestError extends Error {
   }
 }
 
+class MicrosoftTokenRefreshError extends ProviderRequestError {
+  constructor(status, retryAfter) {
+    super('Microsoft OAuth token refresh failed', status, retryAfter);
+  }
+}
+
 const isRateLimit = error => error instanceof ProviderRequestError && error.status === 429;
 const telegramShouldDefer = error => isRateLimit(error) || (error instanceof ProviderRequestError
   && error.status === 503 && (error.retryAfterSeconds != null || error.retryAfterAt != null));
@@ -83,7 +89,7 @@ class UnverifiedSpreadsheetError extends Error {
   constructor() { super('Google Sheets read: spreadsheet identity could not be verified'); }
 }
 
-module.exports = { ProviderRequestError, TelegramCredentialUnavailableError, TelegramSendUnconfirmedError,
+module.exports = { ProviderRequestError, MicrosoftTokenRefreshError, TelegramCredentialUnavailableError, TelegramSendUnconfirmedError,
   MissingUploadConfirmationError, MissingSheetsConfirmationError, UnverifiedSpreadsheetError,
   requireUploadConfirmation, isRateLimit, telegramShouldDefer, httpErrorStatus, telegramErrorStatus,
   telegramDeliveryUncertain, telegramDefinitelyNotDelivered };
