@@ -2,7 +2,7 @@
 const { kpiEntry, hasMultipleKpiScores, hasNumberedKpiHeading } = require('./trainer-sheet-data');
 const { analysisText, messageBodyForIntent, politeRequest, startsWithQuestion, startsWithConditionalCompletion,
   startsWithUncertainCompletion, startsWithPlannedDelivery, startsWithInProgressDelivery,
-  startsWithDeliveryReply, startsWithNegatedDelivery, isAttachmentAccessFollowup, parseEmptyReportNotice, deliveryAfterAccessUpdate } = require('./arabic-message');
+  startsWithDeliveryReply, startsWithNegatedDelivery, isAttachmentAccessFollowup, parseReportAttachmentNotice, deliveryAfterAccessUpdate } = require('./arabic-message');
 const requestAction = /^(?:[اإأ]رسال|[اإأ]رسل|[اإأ]بع[تث]ي?(?:لي|لنا)?|[اإأ]رفع|[إا]عداد|تحضير|تجهيز|تقديم|تسليم|زودني)\s+/u;
 const courtesyVerb = String.raw`(?:(?:تبع[تث]|ترسل|ترفع|تجهز|تحضر|تسلم|تنشر)ي?(?:لي|لنا)?|تعيد(?:ي)?\s+(?:[اإأ]رسال|تسليم|رفع))\s+(?=[\p{L}\p{N}])`;
 const courtesyAction = new RegExp(String.raw`^(?:هل\s+)?(?:ممكن|فيكي?|بتقدري?|تقدري?)\s+${courtesyVerb}`, 'u');
@@ -50,7 +50,7 @@ function classify(text) {
   if (courtesyAction.test(phrased) || conditionalRequest(phrased) != null) return 'request';
   if (startsWithQuestion(copy) || startsWithConditionalCompletion(copy) || startsWithUncertainCompletion(copy)
       || startsWithPlannedDelivery(copy) || startsWithInProgressDelivery(copy) || startsWithNegatedDelivery(phrased)
-      || isAttachmentAccessFollowup(copy) || parseEmptyReportNotice(copy)?.subject != null || deliveryAfterAccessUpdate(copy) != null) return 'reply';
+      || isAttachmentAccessFollowup(copy) || parseReportAttachmentNotice(copy)?.subject != null || deliveryAfterAccessUpdate(copy) != null) return 'reply';
   if (politeRequest.test(copy) || requestAction.test(copy) || /^(?:[اأ]نشر|نشر)\s+/u.test(copy)) return 'request';
   if (/[؟?]/u.test(copy)) return 'reply';
   if (startsWithDeliveryReply(copy)) return 'reply';
