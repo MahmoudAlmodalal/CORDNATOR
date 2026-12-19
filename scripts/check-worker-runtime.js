@@ -2301,6 +2301,9 @@ async function check(bundle, tooling) {
       forward_origin: { ...forward.forward_origin, sender_user: { id: 77 } } };
     await webhook({ ...legacyScore, text: 'نص تجريبي محفوظ في الفرز' });
     const legacyScoreCard = 100 + sends.length;
+    const historicalReply = 'تقرير الحضور رفعته بدون الختم المطلوب';
+    await webhook({ ...forward, message_id: 1905, text: 'نص تجريبي آخر في الفرز' });
+    const historicalReplyCard = 100 + sends.length;
     await runtime.dispose();
     runtime = undefined;
     const intakeFile = findDisposableTracker(stateDir, []);
@@ -2310,6 +2313,7 @@ async function check(bundle, tooling) {
       const row = intakeSeed.prepare('SELECT type,review,trainer_id FROM messages WHERE id=1901').get();
       assert.deepEqual({ ...row }, { type: 'unknown', review: 'pending', trainer_id: null });
       intakeSeed.prepare('UPDATE messages SET original_text=? WHERE id=1901').run(intakeScore);
+      intakeSeed.prepare('UPDATE messages SET original_text=? WHERE id=1905').run(historicalReply);
     } finally { intakeSeed.close(); }
     const readIntakeScore = () => {
       const db = new DatabaseSync(intakeFile, { readOnly: true });
@@ -2318,6 +2322,14 @@ async function check(bundle, tooling) {
       } finally { db.close(); }
     };
     const initialScore = readIntakeScore();
+    const readHistoricalReply = () => {
+      const db = new DatabaseSync(intakeFile, { readOnly: true });
+      try {
+        return { ...db.prepare('SELECT original_text,type,review,trainer_id,draft,task_id,candidate_id,outcome FROM messages WHERE id=1905').get() };
+      } finally { db.close(); }
+    };
+    const originalHistoricalReply = readHistoricalReply();
+    assert.equal(originalHistoricalReply.type, 'unknown');
     const chooseScore = label => {
       const button = edits.at(-1).reply_markup.inline_keyboard.flat().find(option => option.text === label);
       assert.ok(button, label);
@@ -2325,6 +2337,11 @@ async function check(bundle, tooling) {
     };
     const outboundBeforeScore = [reminderAttempts.length, downloads.length];
     runtime = boot();
+    await webhook({ message_id: 1906, text: '/intake 1905' });
+    assert.equal(edits.at(-1).message_id, historicalReplyCard);
+    assert.match(edits.at(-1).text, /النوع المقترح: ردّ · متابعة/u);
+    assert.deepEqual(readHistoricalReply(), originalHistoricalReply);
+    assert.deepEqual([reminderAttempts.length, downloads.length], outboundBeforeScore);
     await webhook(legacyScore);
     await webhook({ message_id: 1902, text: '/intake 1901', from: { id: 22 } }, { ok: true, ignored: true });
     await webhook({ message_id: 1903, text: '/intake 1901' });
@@ -2351,7 +2368,8 @@ async function check(bundle, tooling) {
     await runtime.dispose();
     runtime = undefined;
     assert.deepEqual(readIntakeScore(), { ...initialScore, type: 'note', review: 'recorded', trainer_id: 'a' });
-    console.log('Local workerd recovered a greeted intake score draft and recorded it only after coordinator confirmation.');
+    assert.deepEqual(readHistoricalReply(), originalHistoricalReply);
+    console.log('Local workerd previewed an old untyped report without changing its record, and recovered a score draft until coordinator confirmation.');
 
     stateDir = mkdtempSync(join(dataDir, 'deadline-removal-probe-'));
     runtime = boot();

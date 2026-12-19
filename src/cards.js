@@ -1,6 +1,6 @@
 'use strict';
 const { trainerChoices, trainerIdentity, formerTrainerReplySelection } = require('./trainers');
-const { candidates, requestAfterReply, hasAmbiguousDeliveryMatch, prioritizeDeliveryChoices, deliveryProposalConflict, confirmedLink, replyOutcome, reportsDeliveryAccessFailure } = require('./replies');
+const { candidates, requestAfterReply, hasAmbiguousDeliveryMatch, prioritizeDeliveryChoices, deliveryProposalConflict, confirmedLink, replyOutcome, reportsDeliveryAccessFailure, isFrontedReportReply } = require('./replies');
 const { duePrompt, formatDeadline, formatSavedDeadline, readDueDraft } = require('./dates');
 const { kpiHoldRecordWarning } = require('./kpi-hold-receipt');
 const { inspectKpi, inspectKpiGroup, hasLegacyFenceHiddenKpi, hasNumberedKpiHeading, groupedKpiAcknowledged, explicitKpiArchiveDateStatus, implicitKpiPeriod } = require('./trainer-sheet-data');
@@ -9,6 +9,7 @@ const { readCorrectionDraft, correctionTrainerUnavailable } = require('./correct
 
 const { statuses, types } = require('./labels');
 const { isDeadlineRemovalRequest, isDeliveryProhibition } = require('./assignments');
+const { messageBodyForIntent } = require('./arabic-message');
 
 function clipText(text, limit) {
   if (text.length <= limit) return text;
@@ -207,6 +208,10 @@ function renderCard(db, m, view = {}) {
       lines.push('هذا طلب لإزالة موعد، ولم يتغيّر أي تكليف. افتح بطاقة التكليف الأصلي واختر «إزالة الموعد»، ثم أكّد. يبقى التكليف مفتوحًا.');
     } else if (isDeliveryProhibition(m.original_text)) {
       lines.push('هذه رسالة تطلب عدم الإرسال وهي بانتظار المراجعة. لم يُنشأ تكليف جديد، ولم تتغيّر التكليفات أو التذكيرات القائمة.');
+    } else if (m.task_id == null && isFrontedReportReply(messageBodyForIntent(m.original_text))) {
+      const proposal = replyOutcomeLabel(replyOutcome(m.original_text));
+      const trainerPrompt = trainer ? '' : 'حدّد المدرّب أولًا. ';
+      lines.push(`النوع المقترح: ردّ · ${proposal}. ${trainerPrompt}اختر «رد» ثم راجع التكليف وأكّد الربط بشكل منفصل.`);
     }
   }
   if (view.notice) lines.push(view.notice);

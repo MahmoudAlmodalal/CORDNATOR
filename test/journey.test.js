@@ -4990,6 +4990,46 @@ test('title-first requirements enter review without weakening completion or exac
   assert.equal(row(9).candidate_id, null);
 });
 
+test('old untyped report replies show a manual intake hint without changing their record', async t => {
+  const now = new Date('2027-01-01T10:00:00Z');
+  const { db, cards, forward, press, update, chat, api } = fixture(t, now);
+  api.send = async () => {};
+  const at = now.getTime() / 1000, due = '2027-01-02T15:00:00.000Z';
+  const absent = 'تقرير الحضور رفعته بدون الختم المطلوب';
+  const full = absent + ' وبعدين أرسلت تقرير الحضور المختوم';
+  await forward(1, 'أرسل تقرير الحضور بكرا الساعة ١٧', 42, at);
+  await forward(2, 'أرسل تقرير المتابعة بكرا الساعة ١٧', 42, at + 60);
+  await forward(3, 'نص تجريبي في الفرز', 42, at + 120);
+  await forward(4, 'تقرير الحضور رفعته بدون الختم الاختياري', 42, at + 180);
+  await forward(5, 'نص تجريبي محفوظ دون مدرب', 988, at + 240);
+  db.prepare('UPDATE messages SET original_text=? WHERE id=3').run(absent);
+  db.prepare('UPDATE messages SET original_text=? WHERE id=5').run(full);
+  const rows = () => db.prepare('SELECT id,type,review,outcome,task_id,candidate_id,trainer_id,draft FROM messages ORDER BY id').all();
+  const tasks = () => db.prepare('SELECT id,status,due_at,last_reminder_for FROM tasks ORDER BY id').all();
+  const generation = () => db.prepare("SELECT value FROM settings WHERE key='export_pending'").get()?.value;
+  const snapshot = () => ({ rows: rows(), tasks: tasks(), generation: generation() });
+  const before = snapshot();
+  const open = (message_id, target) => update({ message: { message_id, chat, from: { id: 11 }, text: `/intake ${target}` } });
+  await open(50, 3);
+  await open(51, 4);
+  await open(52, 5);
+  assert.match(cards.get(1002).text, /رسالة #3 · غير محدد[\s\S]+النوع المقترح: ردّ · متابعة/u);
+  assert.match(cards.get(1002).text, /اختر «رد» ثم راجع التكليف وأكّد الربط بشكل منفصل/u);
+  assert.doesNotMatch(cards.get(1003).text, /النوع المقترح/u);
+  assert.match(cards.get(1004).text, /النوع المقترح: ردّ · تسليم[\s\S]+حدّد المدرّب أولًا/u);
+  assert.deepEqual(snapshot(), before);
+
+  await press(1002, 'رد');
+  assert.deepEqual(tasks(), before.tasks);
+  assert.deepEqual({ ...rows().find(row => row.id === 3) },
+    { id: 3, type: 'reply', review: 'pending', outcome: 'followup', task_id: null, candidate_id: 1, trainer_id: 'a', draft: null });
+  assert.doesNotMatch(cards.get(1002).text, /النوع المقترح/u);
+  await press(1002, 'تأكيد الربط');
+  assert.deepEqual(tasks().map(task => [task.status, task.due_at, task.last_reminder_for]),
+    [['following', due, null], ['waiting', due, null]]);
+  assert.equal(dueReminderCount(db, new Date(due)), 2);
+});
+
 test('a restored link leaves a task and reminder open until an explicit resend is confirmed', async t => {
   const now = new Date('2026-12-15T14:01:00Z');
   const { db, cards, forward, press } = fixture(t, now);
