@@ -3597,3 +3597,25 @@ test('the leap day delivery card waits for an exact hour and reminds only on Feb
   await tick('2028-02-29T16:31:00Z');
   assert.deepEqual(sent.map(item => item.replyTo), [1000]);
 });
+
+test('a forwarded next-year end schedules one reminder only after an exact hour', async t => {
+  const now = new Date('2027-01-02T10:00:00Z');
+  const { db, cards, forward, update, chat } = fixture(t, now);
+  const original = Date.parse('2026-12-31T21:59:00Z') / 1000;
+  await forward(1, 'أرسل التقرير نهاية العام الميلادي القادم', 42, original);
+  const task = () => db.prepare('SELECT due_at,due_draft FROM tasks WHERE id=1').get();
+  assert.equal(task().due_at, null);
+  assert.equal(JSON.parse(task().due_draft).day, '2027-12-31');
+  const sent = [];
+  const tick = iso => sendReminders(db, new Date(iso), async (text, replyTo) => sent.push({ text, replyTo }));
+  await tick('2027-12-31T16:29:00Z');
+  await update({ message: { chat, from: { id: 11 }, message_id: 2, text: '١٨:٣٠',
+    reply_to_message: { message_id: 1000 } } });
+  assert.equal(task().due_at, '2027-12-31T16:30:00.000Z');
+  assert.match(cards.get(1000).text, /^الموعد: 2027-12-31 18:30$/mu);
+  await tick('2027-12-31T16:29:59Z');
+  assert.deepEqual(sent, []);
+  await tick('2027-12-31T16:30:00Z');
+  await tick('2027-12-31T16:31:00Z');
+  assert.deepEqual(sent.map(item => item.replyTo), [1000]);
+});

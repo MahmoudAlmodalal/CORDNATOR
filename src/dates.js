@@ -152,6 +152,8 @@ const nextMonthLastDay = periodEdgePhrase(lastCalendarDay, shortCalendarEnd, nex
 const currentYearFirstDay = periodEdgePhrase(firstCalendarDay, shortCalendarStart, currentCivilYear);
 const currentYearLastDay = periodEdgePhrase(lastCalendarDay, shortCalendarEnd, currentCivilYear);
 const nextYearFirstDay = periodEdgePhrase(firstCalendarDay, shortCalendarStart, nextCivilYear);
+const nextYearLastDay = periodEdgePhrase(lastCalendarDay, shortCalendarEnd, nextCivilYear);
+const followingCalendarYear = anchor => String(Number(anchor.slice(0, 4)) + 1).padStart(4, '0');
 const civilBoundaryRules = [
   { phrase: currentMonthFirstDay, resolve: anchor => civilMonthEdge(anchor, 0, 1) },
   { phrase: currentMonthLastDay, resolve: anchor => civilMonthEdge(anchor, 1, 0) },
@@ -159,7 +161,8 @@ const civilBoundaryRules = [
   { phrase: nextMonthLastDay, resolve: anchor => civilMonthEdge(anchor, 2, 0) },
   { phrase: currentYearFirstDay, resolve: anchor => `${anchor.slice(0, 4)}-01-01` },
   { phrase: currentYearLastDay, resolve: anchor => `${anchor.slice(0, 4)}-12-31` },
-  { phrase: nextYearFirstDay, resolve: anchor => `${String(Number(anchor.slice(0, 4)) + 1).padStart(4, '0')}-01-01` },
+  { phrase: nextYearFirstDay, resolve: anchor => `${followingCalendarYear(anchor)}-01-01` },
+  { phrase: nextYearLastDay, resolve: anchor => `${followingCalendarYear(anchor)}-12-31` },
 ];
 const civilBoundaries = civilBoundaryRules.map(({ phrase, resolve }) => ({ pattern: dayPhrase(phrase, 'gu'), resolve }));
 const numberedMonthDayPhrase = String.raw`اليوم\s+(${numberedDayChoices})\s+من\s+(?:${thisMonth}|(${nextMonth}))(?!${nonCivilMonthSuffix})`;

@@ -2248,3 +2248,23 @@ test('short Gregorian year boundaries do not substitute a weekday or use a cutof
     assert.equal(parseDue(`أرسل التقرير ${wording} الساعة ١٨:٣٠`, anchor).dueAt, null, wording);
   }
 });
+
+test('the end of next Gregorian year is December 31 of the year after the Jerusalem source date', () => {
+  const anchor = '2026-12-31T21:59:00Z';
+  for (const wording of ['نهاية العام الميلادي القادم', 'آخر يوم من السنة الميلادية المقبلة', 'الجمعة نهاية العام الميلادي القادم']) {
+    assert.equal(parseDue(`أرسل التقرير ${wording} الساعة ١٨:٣٠`, anchor).dueAt, '2027-12-31T16:30:00.000Z', wording);
+  }
+  assert.equal(parseDue('أرسل التقرير نهاية العام الميلادي القادم الساعة ١٨:٣٠', '2026-12-31T22:01:00Z').dueAt,
+    '2028-12-31T16:30:00.000Z');
+  const noClock = parseDue('أرسل التقرير نهاية العام الميلادي القادم', anchor);
+  assert.equal(noClock.dueAt, null);
+  assert.equal(noClock.draft?.day, '2027-12-31');
+  assert.equal(noClock.draft?.hour, null);
+  const conflict = parseDue('أرسل التقرير السبت نهاية العام الميلادي القادم الساعة ١٨:٣٠', anchor);
+  assert.equal(conflict.dueAt, null);
+  assert.equal(conflict.draft?.weekdayReview, true);
+  for (const wording of ['قبل نهاية العام الميلادي القادم', 'الجمعة بنهاية العام الميلادي القادم',
+    'الجمعة نهاية العام الهجري القادم','الجمعة نهاية السنة الدراسية القادمة']) {
+    assert.equal(parseDue(`أرسل التقرير ${wording} الساعة ١٨:٣٠`, anchor).dueAt, null, wording);
+  }
+});
