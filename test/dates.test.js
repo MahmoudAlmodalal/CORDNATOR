@@ -2520,3 +2520,25 @@ test('commas between date corrections inside one report delivery clause keep the
     assert.equal(parsed.draft?.calendarChoices, undefined);
   }
 });
+
+test('negative calendar and time phrases do not authorize a reminder at the rejected deadline', () => {
+  const at = '2026-12-13T10:00:00.000Z';
+  for (const wording of [
+    'التسليم مش بكرا الساعة ١٧',
+    'التسليم مو الخميس الساعة ١٧',
+    'التسليم ليس يوم الجمعة الساعة ١٧',
+    'أرسل التقرير الجمعة الساعة ١٧ مش الخميس',
+    'التسليم الثلاثاء الساعة ١٧ لا الإثنين',
+    'التسليم مش بكرا الساعة ١٧، بعد بكرا الساعة ١٦',
+    'التسليم الثلاثاء مش الساعة ١٧',
+  ]) {
+    const result = parseDue(wording, at);
+    assert.equal(result.dueAt, null, wording);
+    assert.ok(result.draft, wording);
+    assert.equal(result.draft.hour, null, wording);
+    assert.equal(result.draft.calendarChoices, undefined, wording);
+  }
+  for (const wording of ['أرسل التقرير بكرا الساعة ١٧ بدون المرفق', 'التسليم بكرا الساعة ١٧، لا تنس المرفق']) {
+    assert.equal(parseDue(wording, at).dueAt, '2026-12-14T15:00:00.000Z', wording);
+  }
+});

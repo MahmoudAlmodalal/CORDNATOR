@@ -2778,6 +2778,27 @@ async function check(bundle, tooling) {
     console.log('Local workerd kept meeting and delivery zones separate across restart and reminded on a foreign deadline only after an exact Jerusalem reply.');
     console.log('Local workerd preserved a shared clock across restart and sent one reminder for the selected written Gregorian date, leaving the missing year unresolved.');
 
+    stateDir = mkdtempSync(join(dataDir, 'negated-deadline-probe-'));
+    runtime = boot();
+    const negated = { ...datedRequest, message_id: 2030, text: 'أرسل تقرير موعد التسليم مش بكرا الساعة ١٧' };
+    const beforeNegated = reminderAttempts.length;
+    await webhook(negated);
+    const negatedCard = 100 + sends.length;
+    assert.match(sends.at(-1).text, /^الموعد: غير محدد$/mu);
+    assert.match(sends.at(-1).text, /في أي يوم يحين الموعد/u);
+    await tick(200);
+    assert.equal(reminderAttempts.length, beforeNegated);
+    await restart();
+    await webhook({ message_id: 2031, text: '١٨ يناير ٢٠٢٠ ١٦:٤٥', reply_to_message: { message_id: negatedCard } });
+    assert.match(edits.at(-1).text, /^الموعد: 2020-01-18 16:45$/mu);
+    await tick(200);
+    await tick(200);
+    assert.deepEqual(reminderAttempts.slice(beforeNegated).map(message => message.reply_parameters?.message_id), [negatedCard]);
+    assert.match(reminderAttempts.at(-1).text, /الموعد: 2020-01-18 16:45 بتوقيت القدس/u);
+    await runtime.dispose();
+    runtime = undefined;
+    console.log('Local workerd kept a negated deadline unscheduled after restart and reminded only for the explicit replacement.');
+
     stateDir = mkdtempSync(join(dataDir, 'schedule-result-probe-'));
     runtime = boot();
     assert.match(await status(1601), /لم يُسجّل فحص مجدول بعد/u);

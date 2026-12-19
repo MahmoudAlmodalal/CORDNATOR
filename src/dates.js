@@ -595,6 +595,10 @@ const weekdayEndpointSuffix = String.raw`(?:${inlineSpace}(?:${nextWeekdayWords}
 const relativeDayEndpoint = String.raw`(?:اليوم|(?:بعد${inlineSpace})?(?:${tomorrowWords})|(?:يوم${inlineSpace})?(?:${weekdayAlternation})${weekdayEndpointSuffix})`;
 const weekEnd = String.raw`(?:نهاي[ةه]|اخر)${inlineSpace}الاسبوع`;
 const mixedDateEndpoint = String.raw`(?:${fullDateEndpoint}|${calendarBoundaryPhrase}|${calendarOffsetPhrase}|${weekEnd}|${relativeDayEndpoint})`;
+// A direct negation of a day or written clock cannot authorize a reminder.
+// Require a recognizable date/time immediately after the negation, not
+// ordinary wording such as "لا تنس المرفق" elsewhere in the request.
+const negatedDeadline = dayPhrase(String.raw`(?:مش|مو|ليس(?:ت)?|لا)${inlineSpace}(?:${mixedDateEndpoint}|${markedRangeClock})`);
 const weekdayStems = weekdayNames.map(name => name.slice(2)).join('|');
 const colloquialDaySpanEnd = String.raw`ل(?:[^\S\r\n\u2028\u2029]*${mixedDateEndpoint}|ل(?:${weekdayStems})${weekdayEndpointSuffix})`;
 const firstDateEndpoint = String.raw`${mixedDateEndpoint}${dayEndpointClock}`;
@@ -865,6 +869,9 @@ function parseDue(text, anchorIso) {
   // only independent delivery details in the same clause before it.
   const deadlineText = reference
     ? splitOutsideNumberedCalendarDays(wording.slice(0, reference.index), clauseBreak).at(-1)?.trim() ?? '' : wording;
+  // Mixed negated and positive alternatives can otherwise borrow a day
+  // or hour from the rejected option. Ask for a fresh exact deadline.
+  if (negatedDeadline.test(deadlineText)) return startDue(anchorIso);
   const clauses = splitOutsideNumberedCalendarDays(deadlineText, alternativeDays);
   // A date or time attached to a duration's reference may be the start of
   // the duration, not the deadline (e.g. "two days after a dated meeting").
