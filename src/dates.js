@@ -596,9 +596,10 @@ const relativeDayEndpoint = String.raw`(?:اليوم|(?:بعد${inlineSpace})?(?
 const weekEnd = String.raw`(?:نهاي[ةه]|اخر)${inlineSpace}الاسبوع`;
 const mixedDateEndpoint = String.raw`(?:${fullDateEndpoint}|${calendarBoundaryPhrase}|${calendarOffsetPhrase}|${weekEnd}|${relativeDayEndpoint})`;
 // A direct negation of a day or written clock cannot authorize a reminder.
-// Require a recognizable date/time immediately after the negation, not
-// ordinary wording such as "لا تنس المرفق" elsewhere in the request.
-const negatedDeadline = dayPhrase(String.raw`(?:مش|مو|ليس(?:ت)?|لا)${inlineSpace}(?:${mixedDateEndpoint}|${markedRangeClock})`);
+// Allow short timing qualifiers before the rejected date or clock, but
+// never skip arbitrary words (e.g. "لا تنس المرفق") or a line break.
+const negatedDateQualifier = String.raw`(?:(?:بتاريخ|في|قبل)${inlineSpace})?(?:يوم${inlineSpace})?`;
+const negatedDeadline = dayPhrase(String.raw`(?:مش|مو|ليس(?:ت)?|لا)${inlineSpace}${negatedDateQualifier}(?:${mixedDateEndpoint}|${markedRangeClock})`);
 const weekdayStems = weekdayNames.map(name => name.slice(2)).join('|');
 const colloquialDaySpanEnd = String.raw`ل(?:[^\S\r\n\u2028\u2029]*${mixedDateEndpoint}|ل(?:${weekdayStems})${weekdayEndpointSuffix})`;
 const firstDateEndpoint = String.raw`${mixedDateEndpoint}${dayEndpointClock}`;

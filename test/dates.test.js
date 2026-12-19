@@ -2564,3 +2564,25 @@ test('a rejected deadline retains its clarification reason across navigation and
   assert.doesNotMatch(duePrompt(chosen.draft).text, /ورد موعد منفي/u);
   assert.equal(enterDueDate(stored, '١٥ ديسمبر ٢٠٢٦ ١٦:٣٠').dueAt, '2026-12-15T14:30:00.000Z');
 });
+
+test('a date introduced by a short qualifier still cannot override explicit negation', () => {
+  const at = '2026-12-13T10:00:00.000Z';
+  for (const wording of [
+    'التسليم مش بتاريخ ٢٠٢٦-١٢-١٤ الساعة ١٧',
+    'التسليم ليس في ١٤ ديسمبر ٢٠٢٦ الساعة ١٧',
+    'التسليم مش يوم بكرا الساعة ١٧',
+    'التسليم مو في يوم الخميس الساعة ١٧',
+    'التسليم مش قبل الخميس الساعة ١٧',
+  ]) {
+    const { dueAt, draft } = parseDue(wording, at);
+    assert.equal(dueAt, null, wording);
+    assert.equal(draft.negatedReview, true, wording);
+    assert.equal(draft.day, null, wording);
+    assert.equal(draft.hour, null, wording);
+  }
+  for (const [wording, dueAt] of [
+    ['قبل موعد التسليم: الاجتماع مش بكرا الساعة ١٧، التسليم الخميس الساعة ١٦', '2026-12-17T14:00:00.000Z'],
+    ['أرسل التقرير لا النسخة القديمة بكرا الساعة ١٧', '2026-12-14T15:00:00.000Z'],
+    ['التسليم في يوم الخميس الساعة ١٧', '2026-12-17T15:00:00.000Z'],
+  ]) assert.equal(parseDue(wording, at).dueAt, dueAt, wording);
+});

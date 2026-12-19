@@ -2780,7 +2780,7 @@ async function check(bundle, tooling) {
 
     stateDir = mkdtempSync(join(dataDir, 'negated-deadline-probe-'));
     runtime = boot();
-    const negated = { ...datedRequest, message_id: 2030, text: 'أرسل تقرير موعد التسليم مش بكرا الساعة ١٧' };
+    const negated = { ...datedRequest, message_id: 2030, text: 'أرسل تقرير موعد التسليم مش في يوم بكرا الساعة ١٧' };
     const beforeNegated = reminderAttempts.length;
     await webhook(negated);
     const negatedCard = 100 + sends.length;
