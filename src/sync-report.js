@@ -125,7 +125,7 @@ function telegramExcelDownloadHint(db, asOf) {
 
 function oneDriveStatusText(db, asOf, configured, telegramExportAvailable) {
   const { pending, pendingUnreadable, archiveUploaded, archiveMatchesEarlier, archiveNeedsRefresh, archiveReceiptUnreadable,
-    lastSuccess, lastSuccessUnreadable, issue, issueUnreadable, retryAt, retryDelayUnreadable } = exportStatus(db, asOf);
+    lastSuccess, lastSuccessUnreadable, issue, issueUnreadable, destinationIssue, retryAt, retryDelayUnreadable } = exportStatus(db, asOf);
   const lines = ['OneDrive (بتوقيت القدس)', lastSuccess != null
     ? `آخر رفع مؤكّد للملفّين: ${formatDeadline(lastSuccess)}`
     : lastSuccessUnreadable ? 'وقت آخر رفع محفوظ غير صالح؛ سيظهر الوقت بعد رفع ناجح.' : 'لا يوجد رفع مؤكّد للملفّين بعد'];
@@ -145,7 +145,12 @@ function oneDriveStatusText(db, asOf, configured, telegramExportAvailable) {
   }
   if (archiveReceiptUnreadable) lines.push('تأكيد رفع الأرشيف المحفوظ غير صالح؛ لا يُعتمد عليه لتخطّي رفع الأرشيف.');
   if (issueUnreadable) lines.push('تعذّر قراءة نتيجة محاولة الرفع المحفوظة في OneDrive. الطلب ما زال بانتظار الرفع؛ راجع الحالة بعد الفحص التالي.');
-  if (issue) {
+  if (destinationIssue) {
+    if (destinationIssue === 'changed') lines.push('تغيّر حساب OneDrive أو مجلد الرفع أثناء محاولة سابقة. أُوقف رفع الملفّين؛ أعد ربط الوجهة الأصلية لمتابعة المحاولة.');
+    else if (destinationIssue === 'legacy') lines.push('وجهة محاولة الرفع السابقة غير محفوظة. أُوقف رفع الملفّين إلى حين مراجعة المجلد والمحاولة السابقة.');
+    else lines.push('تعذّر التحقّق من وجهة OneDrive. لم يُرفع أي ملف في هذه المحاولة؛ راجع ربط الحساب ومجلد «متابعة المدربين».');
+  }
+  if (issue && !destinationIssue) {
     const file = issue.file === 'tracking' ? 'ملف المتابعة' : 'ملف الأرشيف';
     const { status } = issue;
     const code = status ? ` (HTTP ${status})` : '';
@@ -168,7 +173,7 @@ function oneDriveStatusText(db, asOf, configured, telegramExportAvailable) {
   if (retryDelayUnreadable) lines.push('تعذّر قراءة مهلة إعادة الرفع المحفوظة في OneDrive؛ أُوقف الرفع التلقائي حتى يمكن التحقّق من المهلة. راجع سجلّ التشغيل.');
   // Telegram downloads do not depend on OneDrive. Offer them for a
   // current failure as well as a paused queue, never for a stale attempt.
-  if (telegramExportAvailable && pending && (issue || pendingUnreadable || retryDelayUnreadable || retryAt)) {
+  if (telegramExportAvailable && pending && (issue || destinationIssue || pendingUnreadable || retryDelayUnreadable || retryAt)) {
     lines.push(`${telegramExcelDownloadHint(db, asOf)} (لا يغيّر حالة رفع OneDrive).`);
   }
   return lines.join('\n');

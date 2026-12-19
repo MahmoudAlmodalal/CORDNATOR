@@ -1,6 +1,7 @@
 'use strict';
 const { archiveFingerprint, archiveSnapshot, writeWorkbook, localTimestamp } = require('./archive-export');
 const { transaction } = require('./db');
+const { validDestination, parseSavedDestination, sameDestination } = require('./onedrive-destination');
 const { ProviderRequestError, MicrosoftTokenRefreshError, MissingUploadConfirmationError } = require('./provider-errors');
 const { readThrottle, nextThrottle } = require('./provider-throttle');
 const { sqlExactInstant, sqlDeadline, instantMillis, confirmedAtMillis } = require('./sql-timestamps');
@@ -43,6 +44,13 @@ const archiveCheckpoint = 'export_archive_uploaded';
 const archiveSnapshotCheckpoint = 'export_archive_snapshot';
 const lastExportSuccess = 'export_last_success';
 const lastExportIssue = 'export_last_issue';
+const destinationKey = 'export_onedrive_destination';
+const destinationIssueKey = 'export_onedrive_destination_issue';
+const destinationIssues = {
+  changed: 'OneDrive destination changed',
+  legacy: 'OneDrive destination was not recorded for the prior attempt',
+  unverified: 'OneDrive destination could not be verified',
+};
 
 function savedArchiveReceipt(select, archiveGeneration, pending) {
   if (!validExportGeneration(pending)) return { hash: null, unreadable: false };
@@ -86,6 +94,7 @@ function exportStatus(db, asOf = Date.now()) {
     lastSuccess,
     lastSuccessUnreadable: savedSuccess != null && lastSuccess == null,
     issue: matchingIssue,
+    destinationIssue: pending == null ? null : select.get(destinationIssueKey)?.value ?? null,
     issueUnreadable: rawIssue !== undefined && !savedIssue,
     retryAt: until > asOf ? until : null,
     retryDelayUnreadable,
@@ -104,43 +113,81 @@ async function exportPending(db, upload, clock = Date.now) {
   // The limit applies to the provider, even if newer local data arrives.
   if (throttle?.until > clock()) return;
   const archiveGeneration = select.get(archiveCheckpoint)?.value;
-  // Even the same generation can need a fresh archive after the column layout
-  // changes. Legacy receipts without a fingerprint cannot prove a match.
   const { hash: savedHash } = savedArchiveReceipt(select, archiveGeneration, pending.value);
-  const reuseArchive = savedHash != null && archiveFingerprint(db) === savedHash;
-  // Keep a captured snapshot only for uploads. A replacement uses the hash
-  // of its own captured rows, not the preliminary comparison.
-  const snapshot = reuseArchive ? null : archiveSnapshot(db);
-  const archiveHash = snapshot?.hash ?? savedHash;
+  const matchesArchive = () => savedHash != null && archiveFingerprint(db) === savedHash;
   const save = db.prepare('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value');
   const remove = db.prepare('DELETE FROM settings WHERE key=?');
-  async function uploadWorkbook(file, name, data) {
-    try { await upload(name, data); } catch (error) {
-      const status = error instanceof ProviderRequestError ? error.status : null;
-      const failedBeforeWrite = error instanceof MicrosoftTokenRefreshError;
-      transaction(db, () => {
-        // A token rejection proves this replacement never reached the file
-        // endpoint. Restore only a validated prior receipt, without replacing
-        // any new receipt or treating the current local snapshot as uploaded.
-        if (file === 'archive' && failedBeforeWrite && savedHash != null && archiveGeneration != null &&
-            !select.get(archiveCheckpoint) && !select.get(archiveSnapshotCheckpoint)) {
-          const queued = select.get('export_pending')?.value;
-          if (validExportGeneration(queued) && BigInt(queued) >= BigInt(archiveGeneration)) {
-            save.run(archiveCheckpoint, archiveGeneration);
-            save.run(archiveSnapshotCheckpoint, `${archiveGeneration}:${savedHash}`);
-          }
+  function recordFailure(file, error, writeNotStarted = false) {
+    const status = error instanceof ProviderRequestError ? error.status : null;
+    const failedBeforeWrite = error instanceof MicrosoftTokenRefreshError;
+    transaction(db, () => {
+      // A token rejection proves this replacement never reached the file
+      // endpoint. Restore only a validated prior receipt, without replacing
+      // any new receipt or treating the current local snapshot as uploaded.
+      if (file === 'archive' && !writeNotStarted && failedBeforeWrite && savedHash != null && archiveGeneration != null &&
+          !select.get(archiveCheckpoint) && !select.get(archiveSnapshotCheckpoint)) {
+        const queued = select.get('export_pending')?.value;
+        if (validExportGeneration(queued) && BigInt(queued) >= BigInt(archiveGeneration)) {
+          save.run(archiveCheckpoint, archiveGeneration);
+          save.run(archiveSnapshotCheckpoint, `${archiveGeneration}:${savedHash}`);
         }
-        save.run(lastExportIssue, JSON.stringify({
-          generation: pending.value, file, status, unconfirmed: error instanceof MissingUploadConfirmationError,
-          ...(failedBeforeWrite ? { stage: 'auth' } : {}),
-        }));
-        if (status === 429 || status === 503) {
-          save.run(exportThrottle, JSON.stringify(nextThrottle(throttle, error.retryAfterSeconds, clock(), error.retryAfterAt)));
-        } else if (throttle) remove.run(exportThrottle);
-      });
+      }
+      save.run(lastExportIssue, JSON.stringify({
+        generation: pending.value, file, status, unconfirmed: error instanceof MissingUploadConfirmationError,
+        ...(failedBeforeWrite ? { stage: 'auth' } : {}),
+      }));
+      if (status === 429 || status === 503) {
+        save.run(exportThrottle, JSON.stringify(nextThrottle(throttle, error.retryAfterSeconds, clock(), error.retryAfterAt)));
+      } else if (throttle) remove.run(exportThrottle);
+    });
+  }
+  async function uploadWorkbook(file, name, data) {
+    try { await upload(name, data, destination); } catch (error) {
+      recordFailure(file, error);
       throw error;
     }
   }
+
+  let destination;
+  const savedDestination = select.get(destinationKey)?.value;
+  function holdDestination(reason) {
+    save.run(destinationIssueKey, reason);
+    throw new Error(destinationIssues[reason]);
+  }
+  // Both production adapters resolve the folder before any file request.
+  // The pin survives a crash or an updated generation until the pair completes.
+  if (typeof upload.resolveDestination === 'function' || savedDestination != null) {
+    const pinned = savedDestination == null ? null : parseSavedDestination(savedDestination);
+    if (savedDestination != null && !pinned) holdDestination('unverified');
+    const previousIssue = select.get(lastExportIssue)?.value;
+    if (!pinned && (archiveGeneration != null || select.get(archiveSnapshotCheckpoint)?.value != null ||
+        (previousIssue != null && readExportAttemptResult(previousIssue)?.stage !== 'auth'))) holdDestination('legacy');
+    if (typeof upload.resolveDestination !== 'function') holdDestination('unverified');
+    try { destination = await upload.resolveDestination(); } catch (error) {
+      // No file request began; preserve any previous archive receipt.
+      // OAuth failures retain their existing status and retry behavior.
+      if (error instanceof MicrosoftTokenRefreshError) {
+        const file = matchesArchive() ? 'tracking' : 'archive';
+        recordFailure(file, error, true);
+      } else {
+        save.run(destinationIssueKey, 'unverified');
+        if (error instanceof ProviderRequestError && [429, 503].includes(error.status)) {
+          save.run(exportThrottle, JSON.stringify(nextThrottle(throttle, error.retryAfterSeconds, clock(), error.retryAfterAt)));
+        }
+      }
+      throw error;
+    }
+    if (!validDestination(destination)) holdDestination('unverified');
+    if (pinned && !sameDestination(pinned, destination)) holdDestination('changed');
+    if (!pinned) save.run(destinationKey, JSON.stringify(destination));
+    remove.run(destinationIssueKey);
+  }
+
+  // Take both workbook snapshots together, after the asynchronous lookup.
+  // An unchanged generation can still need a new archive after layout changes.
+  const reuseArchive = matchesArchive();
+  const snapshot = reuseArchive ? null : archiveSnapshot(db);
+  const archiveHash = snapshot?.hash ?? savedHash;
   const [archive, tracking] = await Promise.all([snapshot?.workbook(), trackingWorkbook(db)]);
   if (archive) {
     // Once a replacement begins, a lost response may leave the new file
@@ -169,6 +216,8 @@ async function exportPending(db, upload, clock = Date.now) {
     if (throttle) remove.run(exportThrottle);
     if (completed.changes) {
       remove.run(lastExportIssue);
+      remove.run(destinationKey);
+      remove.run(destinationIssueKey);
       save.run(lastExportSuccess, new Date(clock()).toISOString());
     }
   });

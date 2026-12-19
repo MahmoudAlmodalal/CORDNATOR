@@ -6,6 +6,7 @@ import { authorized, usableMessageId, isForwarded } from '../src/archive.js';
 import { sendSummary, parsePendingRequest, sendOpenTasks } from '../src/summary.js';
 import { sendReminders, remindDuringDirectoryFailure } from '../src/reminders.js';
 import { exportPending, trackingWorkbook } from '../src/exports.js';
+import { folderMetadataUrl, readFolderMetadata, workbookUploadUrl } from '../src/onedrive-destination.js';
 import { archiveSnapshot } from '../src/archive-export.js';
 import { readTelegramArchiveReceipt } from '../src/export-receipts.js';
 import { isHelpRequest, sendHelp } from '../src/help.js';
@@ -216,23 +217,29 @@ function createUploader(env) {
   if ([env.MS_CLIENT_ID, env.MS_CLIENT_SECRET, env.MS_REFRESH_TOKEN]
     .every(value => typeof value === 'string' && value.trim() !== '')) {
     let cachedToken = null;
-    return async (filename, buffer) => {
+    const request = async (action, url, options) => {
       if (!cachedToken) cachedToken = await getMicrosoftAccessToken(env);
-      const path = ['متابعة المدربين', filename].map(encodeURIComponent).join('/');
-      const res = await fetch(`https://graph.microsoft.com/v1.0/me/drive/root:/${path}:/content`, {
-        method: 'PUT',
-        headers: {
-          Authorization: `Bearer ${cachedToken}`,
-          'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-        },
-        body: buffer,
+      const res = await fetch(url, {
+        ...options,
+        headers: { ...options.headers, Authorization: `Bearer ${cachedToken}` },
+        redirect: 'error',
         signal: AbortSignal.timeout(30000),
       });
-      if (!res.ok) {
-        throw new ProviderRequestError('OneDrive upload', res.status, res.headers.get('Retry-After'));
-      }
-      requireUploadConfirmation(await res.json().catch(() => null), filename, buffer.byteLength);
+      if (!res.ok) throw new ProviderRequestError(action, res.status, res.headers.get('Retry-After'));
+      return res.json().catch(() => null);
     };
+    return Object.assign(async (filename, buffer, destination) => {
+      const receipt = await request('OneDrive upload', workbookUploadUrl(destination, filename), {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' },
+        body: buffer,
+      });
+      requireUploadConfirmation(receipt, filename, buffer.byteLength);
+    }, {
+      async resolveDestination() {
+        return readFolderMetadata(await request('OneDrive folder lookup', folderMetadataUrl, { method: 'GET' }));
+      },
+    });
   }
   return null;
 }

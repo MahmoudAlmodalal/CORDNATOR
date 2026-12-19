@@ -2219,6 +2219,7 @@ async function check(bundle, tooling) {
       const save = tokenSeed.prepare('INSERT INTO settings(key,value) VALUES(?,?)');
       save.run('export_archive_uploaded', '40');
       save.run('export_archive_snapshot', previousArchive);
+      save.run('export_onedrive_destination', JSON.stringify({ driveId: 'synthetic-drive', folderId: 'synthetic-folder' }));
       tokenSeed.prepare('UPDATE messages SET original_text=? WHERE id=1834').run('ملاحظة تجريبية معدّلة');
     } finally { tokenSeed.close(); }
     throttleMicrosoftToken = true;

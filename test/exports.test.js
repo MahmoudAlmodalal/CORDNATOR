@@ -1259,3 +1259,78 @@ test('a pre-upgrade archive receipt is reused only when timestamp cleanup leaves
     } finally { db.close(); }
   }
 });
+
+test('a partial OneDrive export stays in its original drive and folder across retries and restart', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'cordnator-destination-'));
+  const path = join(dir, 'state.sqlite');
+  let db = openDb(path);
+  t.after(() => { db.close(); rmSync(dir, { recursive: true, force: true }); });
+  const initial = { driveId: 'test-drive-A', folderId: 'test-folder-1' };
+  const calls = [];
+  let destination = initial;
+  let denyTracking = true;
+  const upload = Object.assign(async (name, data, pinned) => {
+    calls.push([name, pinned]);
+    if (denyTracking && name === tracking) throw new ProviderRequestError('OneDrive upload', 403);
+  }, { resolveDestination: async () => destination });
+  markDirty(db);
+  await assert.rejects(exportPending(db, upload), /HTTP 403/u);
+  assert.deepEqual(calls.splice(0), [[archive, initial], [tracking, initial]]);
+  db.close();
+  db = openDb(path);
+  denyTracking = false;
+  for (const changed of [{ ...initial, driveId: 'test-drive-B' }, { ...initial, folderId: 'test-folder-2' }]) {
+    destination = changed;
+    await assert.rejects(exportPending(db, upload), /OneDrive destination changed/u);
+    assert.deepEqual(calls, []);
+    assert.equal(exportStatus(db).pending, true);
+    assert.equal(exportStatus(db).destinationIssue, 'changed');
+    assert.equal(exportStatus(db).lastSuccess, null);
+  }
+  destination = initial;
+  await exportPending(db, upload);
+  assert.deepEqual(calls, [[tracking, initial]]);
+  assert.equal(exportStatus(db).pending, false);
+  assert.equal(exportStatus(db).destinationIssue, null);
+  assert.notEqual(exportStatus(db).lastSuccess, null);
+});
+
+test('an unbound partial OneDrive export cannot claim the current folder as its original destination', async t => {
+  const db = openDb();
+  t.after(() => db.close());
+  markDirty(db);
+  await assert.rejects(exportPending(db, async name => {
+    if (name === tracking) throw new ProviderRequestError('OneDrive upload', 403);
+  }), /HTTP 403/u);
+  const upload = Object.assign(async () => assert.fail('cannot upload either workbook'),
+    { resolveDestination: async () => assert.fail('a prior unbound partial needs review, not automatic binding') });
+  await assert.rejects(exportPending(db, upload), /OneDrive destination was not recorded/u);
+  assert.equal(exportStatus(db).pending, true);
+  assert.equal(exportStatus(db).destinationIssue, 'legacy');
+  assert.equal(exportStatus(db).lastSuccess, null);
+});
+
+test('even an archive PUT with lost confirmation pins the pending OneDrive folder', async t => {
+  const db = openDb();
+  t.after(() => db.close());
+  let folder = 'original-folder', lost = true;
+  const writes = [];
+  const upload = Object.assign(async (name, data, destination) => {
+    writes.push([name, destination.folderId]);
+    if (lost) throw new MissingUploadConfirmationError();
+  }, { resolveDestination: async () => ({ driveId: 'fixture-drive', folderId: folder }) });
+  markDirty(db);
+  await assert.rejects(exportPending(db, upload), /missing or invalid confirmation/u);
+  assert.equal(exportStatus(db).archiveUploaded, false);
+  // A changed local snapshot must not allow a different destination to take over.
+  markDirty(db);
+  folder = 'different-folder';
+  lost = false;
+  await assert.rejects(exportPending(db, upload), /OneDrive destination changed/u);
+  assert.deepEqual(writes, [[archive, 'original-folder']]);
+  assert.equal(exportStatus(db).pending, true);
+  assert.equal(exportStatus(db).lastSuccess, null);
+  folder = 'original-folder';
+  await exportPending(db, upload);
+  assert.deepEqual(writes, [[archive, folder], [archive, folder], [tracking, folder]]);
+});

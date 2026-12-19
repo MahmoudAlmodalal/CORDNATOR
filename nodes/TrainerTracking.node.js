@@ -5,6 +5,7 @@ const { run } = require('../src/runtime');
 const { coordinatorConfig } = require('../src/coordinator-config');
 const { ProviderRequestError, TelegramCredentialUnavailableError, TelegramSendUnconfirmedError, MissingSheetsConfirmationError,
   UnverifiedSpreadsheetError, requireUploadConfirmation, httpErrorStatus, telegramErrorStatus } = require('../src/provider-errors');
+const { folderMetadataUrl, readFolderMetadata, workbookUploadUrl } = require('../src/onedrive-destination');
 const { usableMessageId } = require('../src/archive');
 const deletedCard = Symbol('deleted Telegram card');
 
@@ -119,18 +120,25 @@ function googleSheetsApi(context) {
 }
 
 function oneDriveUpload(context) {
-  return async (filename, buffer) => {
-    const path = ['متابعة المدربين', filename].map(encodeURIComponent).join('/');
-    let receipt = await providerRequest(context, 'microsoftOAuth2Api', 'OneDrive upload', {
-      method: 'PUT', url: `https://graph.microsoft.com/v1.0/me/drive/root:/${path}:/content`,
-      headers: { 'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' },
-      body: buffer, timeout: 30000,
-    });
+  const request = async (action, options) => {
+    const receipt = await providerRequest(context, 'microsoftOAuth2Api', action, { ...options, timeout: 30000 });
     if (typeof receipt === 'string' || Buffer.isBuffer(receipt)) {
-      try { receipt = JSON.parse(receipt.toString()); } catch { receipt = null; }
+      try { return JSON.parse(receipt.toString()); } catch { return null; }
     }
-    requireUploadConfirmation(receipt, filename, buffer.byteLength);
+    return receipt;
   };
+  return Object.assign(async (filename, buffer, destination) => {
+    const receipt = await request('OneDrive upload', {
+      method: 'PUT', url: workbookUploadUrl(destination, filename),
+      headers: { 'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' },
+      body: buffer,
+    });
+    requireUploadConfirmation(receipt, filename, buffer.byteLength);
+  }, {
+    async resolveDestination() {
+      return readFolderMetadata(await request('OneDrive folder lookup', { method: 'GET', url: folderMetadataUrl, json: true }));
+    },
+  });
 }
 
 /** @param {{getCredentials: Function, helpers: {httpRequest: Function, httpRequestWithAuthentication: Function}, getNodeParameter: Function, getInputData: Function}} context */

@@ -1,4 +1,9 @@
 'use strict';
+const oneDriveFolder = { id: 'synthetic-folder', folder: {}, parentReference: { driveId: 'synthetic-drive' } };
+function oneDriveMetadata(url) {
+  assert.equal(decodeURIComponent(url.pathname), '/v1.0/me/drive/root:/متابعة المدربين');
+  return Response.json(oneDriveFolder);
+}
 
 const { readFileSync } = require('node:fs');
 const { registerHooks } = require('node:module');
@@ -175,6 +180,8 @@ test('a Telegram Excel download does not cancel the queued OneDrive upload', asy
   const setting = db.prepare('SELECT value FROM settings WHERE key=?');
   const queued = setting.get('export_pending').value;
   db.prepare("INSERT INTO settings(key,value) VALUES('export_archive_uploaded',?)").run(queued);
+  db.prepare('INSERT INTO settings(key,value) VALUES(?,?)').run('export_onedrive_destination',
+    JSON.stringify({ driveId: 'synthetic-drive', folderId: 'synthetic-folder' }));
   db.prepare("INSERT INTO settings(key,value) VALUES('export_archive_snapshot',?)").run(`${queued}:${archiveSnapshot(db).hash}`);
   const tracker = new Tracker({ storage: {} }, env);
   tracker.initialized = true;
@@ -183,6 +190,7 @@ test('a Telegram Excel download does not cancel the queued OneDrive upload', asy
   let tokenRequests = 0;
   fixtureFetch = async (address, options) => {
     const url = new URL(address);
+    if (url.hostname === 'graph.microsoft.com' && options.method === 'GET') return oneDriveMetadata(url);
     if (url.hostname === 'api.telegram.org' && url.pathname.endsWith('/sendDocument')) {
       const document = options.body.get('document');
       assert.equal(options.body.get('chat_id'), '1');
@@ -242,6 +250,7 @@ for (const status of [429, 503]) test(`Worker respects a Microsoft token refresh
   const until = wall + 120_000;
   fixtureFetch = async (address, options) => {
     const url = new URL(address);
+    if (url.hostname === 'graph.microsoft.com' && options.method === 'GET') return oneDriveMetadata(url);
     if (url.hostname === 'login.microsoftonline.com') {
       tokens++;
       if (tokens === 1) return new Response('synthetic private response', {
@@ -304,6 +313,7 @@ test('Worker sync distinguishes a rejected Microsoft connection from a refused f
   const notices = [];
   fixtureFetch = async (address, options) => {
     const url = new URL(address);
+    if (url.hostname === 'graph.microsoft.com' && options.method === 'GET') return oneDriveMetadata(url);
     if (url.hostname === 'login.microsoftonline.com') {
       authCalls++;
       return credentialRejected ? new Response('synthetic private credential response', { status: 401 })
@@ -363,6 +373,7 @@ test('a disconnected Microsoft renewal keeps the archive receipt but an interrup
   save.run('export_pending', '1');
   save.run('export_archive_uploaded', '1');
   save.run('export_archive_snapshot', previous);
+  save.run('export_onedrive_destination', JSON.stringify({ driveId: 'synthetic-drive', folderId: 'synthetic-folder' }));
   db.exec(`INSERT INTO messages(id,message_key,original_text,received_at,type,review)
     VALUES(1,'fixture:note','Synthetic archive edit','2026-12-13T10:00:00Z','note','recorded')`);
   markDirty(db);
@@ -377,6 +388,7 @@ test('a disconnected Microsoft renewal keeps the archive receipt but an interrup
   const writes = [], notices = [];
   fixtureFetch = async (address, options) => {
     const url = new URL(address);
+    if (url.hostname === 'graph.microsoft.com' && options.method === 'GET') return oneDriveMetadata(url);
     if (url.hostname === 'login.microsoftonline.com') {
       tokens++;
       if (phase === 'token') throw new DOMException('synthetic private renewal detail', 'TimeoutError');
@@ -444,6 +456,7 @@ test('Worker resumes only the unconfirmed OneDrive file after the retry delay', 
   let tokenRequests = 0;
   fixtureFetch = async (address, options) => {
     const url = new URL(address);
+    if (url.hostname === 'graph.microsoft.com' && options.method === 'GET') return oneDriveMetadata(url);
     if (url.hostname === 'login.microsoftonline.com') {
       tokenRequests++;
       return Response.json({ access_token: 'fixture' });
@@ -1077,6 +1090,7 @@ for (const providerStatus of [429, 503]) test(`Telegram HTTP ${providerStatus} w
   const files = [], reminders = [], uploads = [];
   fixtureFetch = async (address, options) => {
     const url = new URL(address);
+    if (url.hostname === 'graph.microsoft.com' && options.method === 'GET') return oneDriveMetadata(url);
     if (url.hostname === 'api.telegram.org') {
       if (url.pathname.endsWith('/sendDocument')) {
         const file = options.body.get('document');
@@ -1421,6 +1435,7 @@ for (const successBody of [false, true]) test(`Worker defers reminders on a rate
   const reminders = [], uploads = [];
   fixtureFetch = async (address, options) => {
     const url = new URL(address);
+    if (url.hostname === 'graph.microsoft.com' && options.method === 'GET') return oneDriveMetadata(url);
     if (url.hostname === 'api.telegram.org' && url.pathname.endsWith('/sendMessage')) {
       reminders.push(JSON.parse(options.body).text);
       if (reminders.length === 1) return Response.json(successBody ? {
@@ -1619,6 +1634,7 @@ test('Worker /sync lists Telegram and OneDrive failures from the same scheduled 
   const reminders = [], uploads = [], reports = [];
   fixtureFetch = async (address, options) => {
     const url = new URL(address);
+    if (url.hostname === 'graph.microsoft.com' && options.method === 'GET') return oneDriveMetadata(url);
     if (url.hostname === 'api.telegram.org' && url.pathname.endsWith('/sendMessage')) {
       const { text } = JSON.parse(options.body);
       if (text.startsWith('فات موعد')) {
@@ -1683,6 +1699,7 @@ for (const firstFails of [false, true]) {
     const allowFirstUpload = new Promise(resolve => { release = resolve; });
     fixtureFetch = async (address, options) => {
       const url = new URL(address);
+      if (url.hostname === 'graph.microsoft.com' && options.method === 'GET') return oneDriveMetadata(url);
       if (url.hostname === 'login.microsoftonline.com') return Response.json({ access_token: 'fixture' });
       if (url.hostname !== 'graph.microsoft.com' || options.method !== 'PUT') assert.fail('unexpected synthetic provider request');
       uploads.push(decodeURIComponent(url.pathname).split('/').at(-2).replace(/:$/u, ''));
@@ -1810,4 +1827,64 @@ test('forwarded Excel lookalikes cannot create a document delivery receipt', asy
   await command(46, '/export');
   assert.deepEqual(files, ['أرشيف الرسائل.xlsx', 'متابعة التكليفات.xlsx']);
   assert.deepEqual(receipts(), [{ key: 'telegram_export:1:46', value: '1' }]);
+});
+
+test('a Worker reconnect cannot finish a partial OneDrive export in a different drive', async t => {
+  const wall = Date.parse('2026-12-13T09:00:00Z');
+  t.mock.method(Date, 'now', () => wall);
+  const env = { ...ready, MS_CLIENT_ID: 'fixture', MS_CLIENT_SECRET: 'fixture', MS_REFRESH_TOKEN: 'fixture' };
+  const db = openDb();
+  t.after(() => { fixtureFetch = undefined; db.close(); });
+  markDirty(db);
+  const get = key => db.prepare('SELECT value FROM settings WHERE key=?').get(key)?.value;
+  const boot = () => {
+    const tracker = new Tracker({ storage: {} }, env);
+    tracker.initialized = true;
+    tracker.db = db;
+    return tracker;
+  };
+  let tracker = boot(), token = 'first-token', folder = oneDriveFolder, denied = true;
+  const writes = [], notices = [];
+  fixtureFetch = async (address, options) => {
+    const url = new URL(address);
+    if (url.hostname === 'login.microsoftonline.com') return Response.json({ access_token: token });
+    if (url.hostname === 'graph.microsoft.com') {
+      assert.equal(options.headers.Authorization, `Bearer ${token}`);
+      if (options.method === 'GET') return Response.json(folder);
+      assert.equal(options.method, 'PUT');
+      const path = decodeURIComponent(url.pathname);
+      assert.match(path, /^\/v1\.0\/drives\/synthetic-drive\/items\/synthetic-folder:\//u);
+      writes.push(path.split('/').at(-2).replace(/:$/u, ''));
+      if (denied && writes.at(-1).startsWith('متابعة')) return new Response(null, { status: 403 });
+      return Response.json({ id: 'synthetic-file' });
+    }
+    assert.equal(url.hostname, 'api.telegram.org');
+    notices.push(JSON.parse(options.body).text);
+    return Response.json({ ok: true, result: { message_id: 1200 + notices.length, chat: { id: 1 } } });
+  };
+  const post = (path, body) => tracker.fetch(new Request('https://tracker.invalid' + path, {
+    method: 'POST', body: JSON.stringify(body),
+  }));
+  const tick = () => post('/tick', { scheduledTime: wall });
+  await assert.rejects(tick(), /HTTP 403/u);
+  token = 'reconnected-token';
+  folder = { ...oneDriveFolder, parentReference: { driveId: 'other-private-drive' } };
+  tracker = boot();
+  await assert.rejects(tick(), /OneDrive destination changed/u);
+  assert.deepEqual(writes, ['أرشيف الرسائل.xlsx', 'متابعة التكليفات.xlsx']);
+  assert.ok(get('export_pending'));
+  assert.equal(get('export_last_success'), undefined);
+  await post('/update', { message: {
+    message_id: 1191, text: '/sync', from: { id: 1 }, chat: { id: 1, type: 'private' },
+  } });
+  assert.match(notices.at(-1), /تغيّر حساب OneDrive أو مجلد الرفع.+\/export/su);
+  assert.doesNotMatch(notices.at(-1), /other-private-drive|synthetic-folder|reconnected-token/u);
+
+  denied = false;
+  folder = oneDriveFolder;
+  tracker = boot();
+  assert.equal((await tick()).status, 200);
+  assert.deepEqual(writes, ['أرشيف الرسائل.xlsx', 'متابعة التكليفات.xlsx', 'متابعة التكليفات.xlsx']);
+  assert.equal(get('export_pending'), undefined);
+  assert.ok(get('export_last_success'));
 });
