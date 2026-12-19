@@ -1160,3 +1160,50 @@ for (const archiveChanged of [true, false]) {
     assert.doesNotMatch(reports.at(-1), /ملف المتابعة بانتظار الرفع|تغيّر الأرشيف المحلي/u);
   });
 }
+
+test('a pre-upgrade archive receipt is reused only when timestamp cleanup leaves the workbook unchanged', async t => {
+  const { sqlCalendarInstant, sqlExactInstant } = require('../src/sql-timestamps');
+  for (const changed of [true, false]) {
+    const dir = mkdtempSync(join(tmpdir(), 'trainer-archive-timestamp-upgrade-'));
+    const filename = join(dir, 'tracker.sqlite');
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const saved = openDb(filename);
+    const original = changed ? '2026-12-14' : '2026-12-14T08:00:00Z';
+    try {
+      saved.prepare(`INSERT INTO messages(id,message_key,received_at,original_at,original_text)
+        VALUES(1,'fixture:1','2026-12-14T10:00:00Z',?,'رسالة قديمة محفوظة')`).run(original);
+      const oldSnapshot = archiveSnapshot({ prepare(sql) {
+        for (const column of ['m.received_at', 'm.original_at']) {
+          const current = sqlExactInstant(column);
+          assert.ok(sql.includes(current));
+          sql = sql.replace(current, sqlCalendarInstant(column));
+        }
+        return saved.prepare(sql);
+      } });
+      assert.equal((await rows(await oldSnapshot.workbook()))[1][3], changed ? '2026-12-14 02:00:00' : '2026-12-14 10:00:00');
+      markDirty(saved);
+      saved.exec("INSERT INTO settings(key,value) VALUES('export_archive_uploaded','1')");
+      saved.prepare("INSERT INTO settings(key,value) VALUES('export_archive_snapshot',?)").run(`1:${oldSnapshot.hash}`);
+    } finally { saved.close(); }
+    const db = openDb(filename);
+    try {
+      const status = exportStatus(db);
+      assert.equal(status.archiveNeedsRefresh, changed);
+      assert.equal(status.archiveUploaded, !changed);
+      const attempts = [];
+      const upload = async (name, bytes) => {
+        attempts.push(name);
+        if (name === archive) {
+          const sheet = await rows(bytes);
+          assert.equal(sheet[1][1], 'رسالة قديمة محفوظة');
+          assert.equal(sheet[1][3] ?? null, null);
+        }
+      };
+      await exportPending(db, upload);
+      await exportPending(db, upload);
+      assert.deepEqual(attempts, changed ? [archive, tracking] : [tracking]);
+      assert.equal(exportStatus(db).pending, false);
+      assert.equal(db.prepare('SELECT original_at FROM messages WHERE id=1').get().original_at, original);
+    } finally { db.close(); }
+  }
+});
