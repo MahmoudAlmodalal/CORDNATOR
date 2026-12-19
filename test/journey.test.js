@@ -3697,3 +3697,19 @@ test('stacked day corrections do not schedule until the coordinator chooses a da
   await tick('2027-01-04T17:01:00Z');
   assert.deepEqual(sent.map(item => item.replyTo), [1000]);
 });
+
+test('an incomplete request timestamp cannot outrank an exact original or prove a reply is older', async t => {
+  const { db, cards, forward, press } = fixture(t);
+  const at = Date.parse('2025-02-28T10:00:00Z') / 1000;
+  await forward(1, 'يرجى إرسال تقرير الحضور', 42, at);
+  await forward(2, 'يرجى إرسال الموازنة', 42, at + 1200);
+  // This archive date alone says nothing about when the request was sent.
+  db.exec("UPDATE messages SET original_at='2025-03-01' WHERE id=2");
+  await forward(3, 'تم الإرسال', 42, at + 1800);
+  assert.match(cards.get(1002).text, /التكليف #1/u);
+  await press(1002, 'اختيار تكليف');
+  await press(1002, '#2');
+  assert.match(cards.get(1002).text, /التكليف #2/u);
+  assert.doesNotMatch(cards.get(1002).text, /أُرسل بعد هذا الرد/u);
+  assert.equal(db.prepare('SELECT status FROM tasks WHERE id=2').get().status, 'waiting');
+});

@@ -10,7 +10,7 @@ const { stageCorrection, commitCorrection, readCorrectionDraft, awaitingCorrecti
 const { transaction, markDirty } = require('./db');
 const { isRateLimit, telegramDefinitelyNotDelivered, ProviderRequestError,
   TelegramCredentialUnavailableError, TelegramSendUnconfirmedError } = require('./provider-errors');
-const { sqlCalendarInstant, sqlExactInstant, sqlDeadline, instantMillis } = require('./sql-timestamps');
+const { sqlExactInstant, sqlDeadline, instantMillis } = require('./sql-timestamps');
 const { unconfirmedCardCommand, brokenRequestReviewCommand } = require('./summary');
 
 const passiveCardUpdate = Symbol('passiveCardUpdate');
@@ -38,7 +38,7 @@ const requestCardLinkIsBroken = (db, id) => db.prepare(`SELECT 1 FROM messages m
   WHERE m.id=? AND (${brokenRequestCardLink()})`).get(id) != null;
 const directoryHeldDeadline = 'ما انحفظ الموعد بسبب دليل المدرّبين. راجع /sync وابعت الموعد من جديد بعد ما ينصلح.';
 
-const byId = (db, id) => db.prepare(`SELECT *, ${sqlCalendarInstant('original_at')} AS original_instant
+const byId = (db, id) => db.prepare(`SELECT *, ${sqlExactInstant('original_at')} AS original_instant
   FROM messages WHERE id=?`).get(id);
 const dueState = (db, id) => db.prepare(`SELECT ${sqlDeadline('due_at')} AS due_instant,due_draft
   FROM tasks WHERE id=?`).get(id);
@@ -300,7 +300,7 @@ function routeCallback(db, query, now) {
   if (heldKey && db.prepare('SELECT 1 FROM settings WHERE key=?').get(heldKey)) {
     return { notice: oldBrokenRequestTapNotice };
   }
-  const card = db.prepare(`SELECT *, ${sqlCalendarInstant('original_at')} AS original_instant
+  const card = db.prepare(`SELECT *, ${sqlExactInstant('original_at')} AS original_instant
     FROM messages WHERE card_id=?`).get(query.message.message_id);
   const [id, rev, action, value] = String(query.data).split(':');
   if (card && String(card.id) === id && String(card.revision) === rev) {

@@ -4,7 +4,7 @@ const { candidates, requestAfterReply, hasAmbiguousDeliveryMatch, prioritizeDeli
 const { duePrompt, formatDeadline, formatSavedDeadline, readDueDraft } = require('./dates');
 const { kpiHoldRecordWarning } = require('./kpi-hold-receipt');
 const { inspectKpi, inspectKpiGroup, hasLegacyFenceHiddenKpi, hasNumberedKpiHeading, groupedKpiAcknowledged, explicitKpiArchiveDateStatus, implicitKpiPeriod } = require('./trainer-sheet-data');
-const { sqlCalendarInstant, sqlDeadline, instantMillis } = require('./sql-timestamps');
+const { sqlExactInstant, sqlDeadline, instantMillis } = require('./sql-timestamps');
 const { readCorrectionDraft, correctionTrainerUnavailable } = require('./corrections');
 
 const { statuses, types } = require('./labels');
@@ -40,7 +40,7 @@ function renderCard(db, m, view = {}) {
   const type = draft ? draft.type : m.type;
   const link = draft ? draft.task_id : (m.task_id ?? m.candidate_id);
   // A stale suggestion must not display another trainer's task or invite confirmation.
-  const task = link == null ? null : db.prepare(`SELECT t.*, ${sqlCalendarInstant('m.original_at')} AS requested_instant,
+  const task = link == null ? null : db.prepare(`SELECT t.*, ${sqlExactInstant('m.original_at')} AS requested_instant,
     ${sqlDeadline('t.due_at')} AS due_instant, reply.original_text AS last_reply_text,
     reply.outcome AS last_reply_outcome FROM tasks t
     LEFT JOIN messages m ON m.id=t.id AND m.type='request'

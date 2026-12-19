@@ -1,6 +1,6 @@
 'use strict';
 
-const { sqlCalendarInstant, sqlDeadline } = require('./sql-timestamps');
+const { sqlCalendarInstant, sqlExactInstant, sqlDeadline } = require('./sql-timestamps');
 const { validCalendarDay } = require('./dates');
 const { analysisText, messageBodyForIntent, startsWithQuestion, completionReport, findReportedDelivery, startsWithConditionalCompletion,
   startsWithUncertainCompletion, startsWithPlannedDelivery, startsWithInProgressDelivery,
@@ -425,8 +425,8 @@ function candidates(db, trainerId) {
   // Keep open tasks first. Among them prefer known original times, since
   // forwarding an older request later does not make it a newer assignment.
   return db.prepare(`
-    SELECT t.*, ${sqlCalendarInstant('m.original_at')} AS requested_instant,
-      ${sqlCalendarInstant('m.received_at')} AS forwarded_instant, ${sqlDeadline('t.due_at')} AS due_instant
+    SELECT t.*, ${sqlExactInstant('m.original_at')} AS requested_instant,
+      ${sqlExactInstant('m.received_at')} AS forwarded_instant, ${sqlDeadline('t.due_at')} AS due_instant
     FROM tasks t
     LEFT JOIN messages m ON m.id = t.id AND m.type = 'request'
     WHERE t.trainer_id = ?
@@ -500,7 +500,7 @@ function suggestTask(options, reply) {
 
 function prepareReply(db, message) {
   // Read through retries, including delivery of an update whose link was already confirmed.
-  const reply = db.prepare(`SELECT *, ${sqlCalendarInstant('original_at')} AS original_instant
+  const reply = db.prepare(`SELECT *, ${sqlExactInstant('original_at')} AS original_instant
     FROM messages WHERE id = ? AND type = 'reply'`).get(message.id);
   if (!reply || reply.review !== 'pending') return reply;
   const options = candidates(db, reply.trainer_id);

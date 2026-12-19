@@ -3,10 +3,10 @@
 const { candidates, suggestTask, confirmReply, prepareReply, recompute } = require('./replies');
 const { ensureTask, noteReview } = require('./assignments');
 const { invalidateGroupedKpiAcknowledgement } = require('./trainer-sheet-data');
-const { sqlCalendarInstant } = require('./sql-timestamps');
+const { sqlExactInstant } = require('./sql-timestamps');
 
 function getMessage(db, id) {
-  return db.prepare(`SELECT *, ${sqlCalendarInstant('original_at')} AS original_instant FROM messages WHERE id = ?`).get(id);
+  return db.prepare(`SELECT *, ${sqlExactInstant('original_at')} AS original_instant FROM messages WHERE id = ?`).get(id);
 }
 
 function readCorrectionDraft(raw, messageId) {
