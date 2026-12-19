@@ -882,6 +882,39 @@ test('a labeled relative deadline is not part of the title used to suggest a del
   assert.deepEqual(before(), [{ ...tasks[0], status: 'done' }, tasks[1], tasks[2]]);
 });
 
+test('full delivery modifiers preserve the named title and do not apply to partial deliveries', async t => {
+  const { db, forward, cards, press } = fixture(t);
+  const at = 1736157600;
+  await forward(1, 'أرسل تقرير الحضور بكرا الساعة ١٧', 42, at);
+  await forward(2, 'أرسل ملخص الورشة بكرا الساعة ١٨', 42, at + 60);
+  const reply = id => ({ ...db.prepare('SELECT candidate_id,task_id,review,outcome FROM messages WHERE id=?').get(id) });
+  for (const [id, text] of [
+    [3, 'رفعت تقرير الحضور كاملاً'], [4, 'رفعت تقرير الحضور بالكامل'], [5, 'رفعت تقرير الحضور كامل'],
+  ]) {
+    await forward(id, text, 42, at + id * 60);
+    assert.deepEqual(reply(id), { candidate_id: 1, task_id: null, review: 'pending', outcome: 'done' });
+  }
+  await forward(6, 'رفعت تقرير الحضور بالكامل بس مرفق التقرير ما وصل', 42, at + 360);
+  assert.equal(reply(6).outcome, 'followup');
+  assert.equal(reply(6).task_id, null);
+  assert.deepEqual(db.prepare('SELECT status FROM tasks ORDER BY id').all().map(row => row.status), ['waiting', 'waiting']);
+  await press(1003, 'تأكيد الربط');
+  assert.deepEqual(db.prepare('SELECT status FROM tasks ORDER BY id').all().map(row => row.status), ['done', 'waiting']);
+  assert.match(cards.get(1003).text, /تم تأكيد الربط/u);
+});
+
+test('a completion modifier that could be part of a title does not break a tie', async t => {
+  const { db, forward, cards } = fixture(t);
+  const at = 1736157600;
+  await forward(1, 'أرسل تقرير الحضور بكرا الساعة ١٧', 42, at);
+  await forward(2, 'أرسل تقرير الحضور كامل بكرا الساعة ١٨', 42, at + 60);
+  await forward(3, 'رفعت تقرير الحضور كامل', 42, at + 120);
+  assert.deepEqual({ ...db.prepare('SELECT candidate_id,task_id,review FROM messages WHERE id=3').get() },
+    { candidate_id: null, task_id: null, review: 'pending' });
+  assert.match(cards.get(1002).text, /أكثر من تكليف يطابق/u);
+  assert.ok(!cards.get(1002).reply_markup.inline_keyboard.flat().some(button => button.text === 'تأكيد الربط'));
+});
+
 test('an identical named delivery across two assignments requires choosing a task', async t => {
   const { db, forward, cards, update, chat } = fixture(t);
   const at = 1736157600;

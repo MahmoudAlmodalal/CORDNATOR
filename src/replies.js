@@ -447,17 +447,19 @@ const titleDeadlineSuffix = /\s+بتاريخ\s+(?:[0-9٠-٩۰-۹]{4}-[0-9٠-٩۰
 // A relative day by itself might be part of a title (e.g. "ملخص اليوم").
 // Only drop it when it is directly followed by a labeled, numeric clock.
 const relativeTitleDeadlineSuffix = /\s+(?:بكرا|بكر[ةه]|غدا?|اليوم|(?:يوم\s+)?(?:السبت|الاحد|الاثنين|الثلاثاء|الاربعاء|الخميس|الجمع[ةه]))\s+الساع[ةه]\s+(?:[01٠١۰۱]?[0-9٠-٩۰-۹]|[2٢۲][0-3٠-٣۰-۳])(?:\s*:\s*[0-5٠-٥۰-۵][0-9٠-٩۰-۹])?(?:\s+(?:صباحا?|مساء|ليلا?))?$/u;
+const completeDeliverySuffix = /\s+(?:كاملا?|بالكامل)$/u;
 const titleWords = text => analysisText(text).replace(/[أإآ]/gu, 'ا').replace(/^ال/u, '');
 
 function* matchingDeliveryTasks(options, reply, subject) {
-  const name = titleWords(subject.name);
+  const names = subject.names.map(titleWords);
+  const [name] = names;
   for (const task of options) {
     if (requestAfterReply(task, reply)) continue;
     const title = titleWords(task.title);
     if (subject.standalone) {
       // Do not mistake "attendance report" for "monthly attendance report".
-      if (title === name || title.replace(titleDeadlineSuffix, '') === name ||
-          title.replace(relativeTitleDeadlineSuffix, '') === name) yield task;
+      if (names.includes(title) || names.includes(title.replace(titleDeadlineSuffix, '')) ||
+          names.includes(title.replace(relativeTitleDeadlineSuffix, ''))) yield task;
     } else if (title.startsWith(name) && !/^[\p{L}\p{M}\p{N}_]/u.test(title.slice(name.length))) {
       yield task;
     }
@@ -467,12 +469,16 @@ function* matchingDeliveryTasks(options, reply, subject) {
 function deliverySubjectForReply(reply) {
   const words = messageBodyForIntent(reply.original_text).replace(/[أإآ]/gu, 'ا');
   const separate = distinctDeliveredSubject(words);
-  if (separate) return { name: separate, standalone: false };
+  if (separate) return { names: [separate], standalone: false };
   const completion = findReportedDelivery(words);
   if (completion?.index !== 0 || completion.groups?.leadingSubject) return null;
   const tail = words.slice(completion[0].length).trim().replace(/[.!]+$/u, '').trim();
-  return namedDeliveryTail.test(tail) && replyOutcome(reply.original_text) === 'done'
-    ? { name: tail, standalone: true } : null;
+  if (!namedDeliveryTail.test(tail) || replyOutcome(reply.original_text) !== 'done') return null;
+  const shortened = tail.replace(completeDeliverySuffix, '');
+  // If the modifier might actually belong to a task title, keep both
+  // readings. Multiple matching tasks still require the coordinator's choice.
+  const names = shortened !== tail && namedDeliveryTail.test(shortened) ? [tail, shortened] : [tail];
+  return { names, standalone: true };
 }
 
 function hasAmbiguousDeliveryMatch(db, reply) {
