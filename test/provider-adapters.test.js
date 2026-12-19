@@ -1,4 +1,5 @@
 'use strict';
+const completedUpload = body => ({ statusCode: 200, body });
 const oneDriveFolder = { id: 'synthetic-folder', folder: {}, parentReference: { driveId: 'synthetic-drive' } };
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -41,7 +42,7 @@ test('successful adapters preserve the Sheets payload and upload the original wo
   const context = { helpers: { async httpRequestWithAuthentication(credential, options) {
     calls.push({ credential, ...options });
     if (credential === 'microsoftOAuth2Api' && options.method === 'GET') return oneDriveFolder;
-    return options.method === 'PUT' ? Buffer.from('{"id":"synthetic-drive-item"}')
+    return options.method === 'PUT' ? completedUpload(Buffer.from('{"id":"synthetic-drive-item"}'))
       : options.method === 'POST' ? receipt : sample;
   } } };
   const sheets = googleSheetsApi(context);
@@ -100,9 +101,9 @@ test('a malformed OneDrive receipt leaves only the unconfirmed workbook pending'
       if (method === 'GET') return oneDriveFolder;
       const file = decodeURIComponent(url.split('/').at(-2).replace(/:$/u, ''));
       uploads.push(file);
-      if (file.startsWith('أرشيف')) return { id: 'synthetic-private-archive-id' };
-      if (unconfirmed) return '<html>synthetic-private-proxy-response</html>';
-      return JSON.stringify({ id: 'synthetic-private-tracking-id' });
+      if (file.startsWith('أرشيف')) return completedUpload({ id: 'synthetic-private-archive-id' });
+      if (unconfirmed) return completedUpload('<html>synthetic-private-proxy-response</html>');
+      return completedUpload(JSON.stringify({ id: 'synthetic-private-tracking-id' }));
     } } }),
   }, () => wall);
   const db = openDb(filename);
@@ -136,7 +137,7 @@ test('OneDrive does not confirm a workbook when its receipt names a different fi
       const receipt = { id: 'synthetic-upload-item', name: file.normalize('NFD').toUpperCase(), size: body.byteLength };
       if (uploads.length === 2) receipt.name = 'synthetic-private-other.xlsx';
       if (uploads.length === 3) receipt.size--;
-      return receipt;
+      return completedUpload(receipt);
     } } }),
   }, () => wall);
   const db = openDb(filename);
@@ -203,7 +204,7 @@ for (const [status, format] of [[429, 'seconds'], [503, 'seconds'], [503, 'date'
             ? new Date(start + 125000).toUTCString() : '120', authorization: 'sensitive' } },
         });
       }
-      return { id: 'synthetic-drive-item' };
+      return completedUpload({ id: 'synthetic-drive-item' });
     } } }),
   }, () => wall);
   const db = openDb(filename);
@@ -245,7 +246,7 @@ test('/sync keeps the OneDrive issue tied to the failed snapshot and retries onl
           statusCode: failure, headers: { 'retry-after': 'synthetic invalid delay' },
         });
       }
-      return { id: 'synthetic-drive-item' };
+      return completedUpload({ id: 'synthetic-drive-item' });
     } } }),
   }, () => wall);
   const mark = () => { const db = openDb(filename); try { markDirty(db); } finally { db.close(); } };
@@ -327,7 +328,7 @@ test('n8n skips all Graph writes after folder change and resumes only tracking i
       assert.match(path, /^\/v1\.0\/drives\/synthetic-drive\/items\/synthetic-folder:\//u);
       writes.push(path.split('/').at(-2).replace(/:$/u, ''));
       if (rejectTracking && writes.at(-1).startsWith('متابعة')) throw { statusCode: 403 };
-      return { id: 'synthetic-item' };
+      return completedUpload({ id: 'synthetic-item' });
     } } }),
   });
   const db = openDb(filename);
@@ -379,7 +380,7 @@ for (const status of [429, 503]) test(`a folder lookup HTTP ${status} pauses One
       assert.equal(method, 'PUT');
       writes.push(decodeURIComponent(url.split('/').at(-2).replace(/:$/u, '')));
       if (trackingRejected && writes.at(-1).startsWith('متابعة')) throw { statusCode: 403 };
-      return { id: 'synthetic-item' };
+      return completedUpload({ id: 'synthetic-item' });
     } } }),
   }, () => wall);
   const initialWrites = ['أرشيف الرسائل.xlsx', 'متابعة التكليفات.xlsx'];
@@ -453,7 +454,7 @@ for (const mismatch of ['archive drive', 'tracking folder']) test(`rejects a Gra
       let parentReference = { driveId: 'synthetic-drive', id: 'synthetic-folder' };
       if (contradict && mismatch === 'archive drive' && name === archive) parentReference.driveId = 'other-private-drive';
       if (contradict && mismatch === 'tracking folder' && name === tracking) parentReference.id = 'other-private-folder';
-      return { id: 'synthetic-uploaded-item', name, parentReference };
+      return completedUpload({ id: 'synthetic-uploaded-item', name, parentReference });
     } } }),
   });
   const db = openDb(filename);
@@ -485,7 +486,7 @@ for (const lostFile of ['أرشيف الرسائل.xlsx', 'متابعة التك
       const file = decodeURIComponent(new URL(url).pathname).split('/').at(-2).replace(/:$/u, '');
       writes.push(file);
       if (loseFile && file === lostFile) throw new TypeError('private synthetic upload error');
-      return { id: 'synthetic-file' };
+      return completedUpload({ id: 'synthetic-file' });
     } } }),
   });
   const db = openDb(filename);
@@ -531,7 +532,7 @@ test('the n8n OneDrive adapter opts out of redirects for folder lookup and uploa
       const name = decodeURIComponent(url.pathname).split('/').at(-2).replace(/:$/u, '');
       writes.push(name);
       if (redirectTracking && name === tracking) return redirected();
-      return { id: 'synthetic-uploaded-item' };
+      return completedUpload({ id: 'synthetic-uploaded-item' });
     } } }),
   });
   const db = openDb(filename);
@@ -552,4 +553,39 @@ test('the n8n OneDrive adapter opts out of redirects for folder lookup and uploa
   assert.deepEqual(writes, [archive, tracking, tracking]);
   assert.deepEqual(requestOptions, [['GET', true], ['GET', true], ['PUT', true], ['PUT', true], ['GET', true], ['PUT', true]]);
   assert.match(await report(803), /آخر رفع مؤكّد للملفّين:/u);
+});
+
+test('a queued n8n OneDrive response is unconfirmed until a completed workbook receipt', async t => {
+  const archive = 'أرشيف الرسائل.xlsx', tracking = 'متابعة التكليفات.xlsx';
+  const writes = [], modes = [];
+  let deferred = true;
+  const { filename, tick, report } = setup(t, [], {
+    upload: oneDriveUpload({ helpers: { async httpRequestWithAuthentication(_, options) {
+      if (options.method === 'GET') {
+        assert.notEqual(options.returnFullResponse, true);
+        return oneDriveFolder;
+      }
+      assert.equal(options.method, 'PUT');
+      modes.push(options.returnFullResponse);
+      const name = decodeURIComponent(new URL(options.url).pathname).split('/').at(-2).replace(/:$/u, '');
+      writes.push(name);
+      const body = { id: 'synthetic-item', name, parentReference: { driveId: 'synthetic-drive', id: 'synthetic-folder' } };
+      return options.returnFullResponse ? {
+        statusCode: name === tracking && deferred ? 202 : name === archive ? 201 : 200,
+        body,
+      } : body;
+    } } }),
+  });
+  const db = openDb(filename);
+  try { markDirty(db); } finally { db.close(); }
+  await assert.rejects(tick(), /OneDrive upload: missing or invalid confirmation/u);
+  assert.deepEqual(writes, [archive, tracking]);
+  assert.deepEqual(modes, [true, true]);
+  const held = await report(851);
+  assert.match(held, /ملف المتابعة: لم يصل تأكيد الرفع/u);
+  assert.doesNotMatch(held, /synthetic-item|آخر رفع مؤكّد للملفّين:/u);
+  deferred = false;
+  await tick();
+  assert.deepEqual(writes, [archive, tracking, tracking]);
+  assert.match(await report(852), /آخر رفع مؤكّد للملفّين:/u);
 });

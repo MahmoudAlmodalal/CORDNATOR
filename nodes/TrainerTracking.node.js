@@ -120,23 +120,24 @@ function googleSheetsApi(context) {
 }
 
 function oneDriveUpload(context) {
-  const request = async (action, options) => {
-    // Keep the authenticated folder check and workbook upload on their
-    // verified Graph URLs; a redirect is not a confirmation.
-    const receipt = await providerRequest(context, 'microsoftOAuth2Api', action, {
-      ...options, timeout: 30000, disableFollowRedirect: true,
-    });
+  // Keep the authenticated folder check and workbook upload on their
+  // verified Graph URLs; a redirect is not a confirmation.
+  const request = (action, options) => providerRequest(context, 'microsoftOAuth2Api', action, {
+    ...options, timeout: 30000, disableFollowRedirect: true,
+  });
+  function jsonBody(receipt) {
     if (typeof receipt === 'string' || Buffer.isBuffer(receipt)) {
       try { return JSON.parse(receipt.toString()); } catch { return null; }
     }
     return receipt;
-  };
+  }
   return Object.assign(async (filename, buffer, destination) => {
     const url = workbookUploadUrl(destination, filename);
-    let receipt;
+    const action = 'OneDrive upload';
+    let response;
     try {
-      receipt = await request('OneDrive upload', {
-        method: 'PUT', url,
+      response = await request(action, {
+        method: 'PUT', url, returnFullResponse: true,
         headers: { 'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' },
         body: buffer,
       });
@@ -146,10 +147,19 @@ function oneDriveUpload(context) {
       if (error instanceof ProviderRequestError && error.status == null) throw new MissingUploadConfirmationError();
       throw error;
     }
-    requireUploadConfirmation(receipt, filename, buffer.byteLength, destination);
+    const status = response?.statusCode;
+    const rejected = httpErrorStatus(status);
+    if (rejected != null) {
+      const retryAfter = [429, 503].includes(rejected)
+        ? Object.entries(response.headers ?? {}).find(([key]) => key.toLowerCase() === 'retry-after')?.[1] : null;
+      throw new ProviderRequestError(action, rejected, retryAfter);
+    }
+    // An accepted response (202) isn't proof that the workbook is already present.
+    if (status !== 200 && status !== 201) throw new MissingUploadConfirmationError();
+    requireUploadConfirmation(jsonBody(response.body), filename, buffer.byteLength, destination);
   }, {
     async resolveDestination() {
-      return readFolderMetadata(await request('OneDrive folder lookup', { method: 'GET', url: folderMetadataUrl, json: true }));
+      return readFolderMetadata(jsonBody(await request('OneDrive folder lookup', { method: 'GET', url: folderMetadataUrl, json: true })));
     },
   });
 }

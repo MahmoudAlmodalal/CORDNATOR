@@ -187,7 +187,7 @@ async function oneDriveRetry({ options, forward, update, command, tick, workbook
     puts.push(name);
     if (name === tracking && rejectTracking) throw { statusCode: 403 };
     workbooks.set(name, request.body);
-    return { id: 'demo-item', name, size: request.body.byteLength, parentReference: { driveId: drive, id: folder } };
+    return { statusCode: 201, body: { id: 'demo-item', name, size: request.body.byteLength, parentReference: { driveId: drive, id: folder } } };
   } } });
   const status = async id => {
     const beforeLookups = lookups, beforePuts = puts.length;

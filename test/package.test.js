@@ -95,7 +95,7 @@ test('the packaged execution paths deliver a synthetic card, export, and schedul
         assert.equal(body.readUInt32LE(0), 0x04034b50);
         const name = url.split('/').at(-2).replace(/:$/u, '');
         uploads.push(decodeURIComponent(name));
-        return { id: 'synthetic-drive-item' };
+        return { statusCode: 200, body: { id: 'synthetic-drive-item' } };
       },
     },
   });
@@ -175,7 +175,7 @@ test('packaged n8n tells the coordinator when a stale card button saved nothing'
         if (method === 'GET') return oneDriveFolder;
       assert.equal(method, 'PUT');
       uploads.push(method);
-      return { id: 'synthetic-drive-item' };
+      return { statusCode: 200, body: { id: 'synthetic-drive-item' } };
     } },
   }, settings);
 
@@ -445,7 +445,7 @@ test('OneDrive uploads can finish while loading the Telegram credential fails', 
         assert.equal(method, 'PUT');
         assert.equal(body.readUInt32LE(0), 0x04034b50);
         uploads.push(id);
-        return { id: 'synthetic-drive-item' };
+        return { statusCode: 200, body: { id: 'synthetic-drive-item' } };
       },
     },
   };

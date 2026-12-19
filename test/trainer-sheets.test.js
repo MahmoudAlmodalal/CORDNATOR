@@ -3621,7 +3621,7 @@ test('a rejected Sheets credential does not block confirmed reminders or OneDriv
         if (method === 'GET') return oneDriveFolder;
         assert.equal(method, 'PUT');
         uploads.push(decodeURIComponent(url.split('/').at(-2).replace(/:$/u, '')));
-        return { id: `synthetic-file-${uploads.length}` };
+        return { statusCode: 200, body: { id: `synthetic-file-${uploads.length}` } };
       }
       assert.equal(credential, 'googleSheetsOAuth2Api');
       sheetsRequests.push(method);
