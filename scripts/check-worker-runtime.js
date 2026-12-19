@@ -1989,6 +1989,9 @@ async function check(bundle, tooling) {
     assert.match(edits.at(-1).text, /لفتح بطاقة الردّ: \/reply 1842/u);
     await webhook({ message_id: 1844, text: '/reply ١٨٤٢' });
     assert.equal(edits.at(-1).message_id, legacyOutcomeReplyCard);
+    await webhook({ message_id: 1845, text: '/pending اختلاف التصنيف' });
+    assert.match(sends.at(-1).text, /#1842 · المحفوظ: تسليم · الحالي: متابعة · \/reply 1842/u);
+    assert.doesNotMatch(sends.at(-1).text, /الصفحتين الأخيرتين/u);
     assert.match(edits.at(-1).text, /مراجعة الردّ #1842: المحفوظ «تسليم»، والتصنيف الحالي «متابعة»/u);
     assert.deepEqual([reminderAttempts.length, downloads.length], legacyOutcomeEffects);
     await runtime.dispose();

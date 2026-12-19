@@ -2325,6 +2325,55 @@ test('/review opens one pending reply card without confirming it or publishing o
   } finally { db.close(); }
 });
 
+test('/pending اختلاف التصنيف privately pages bounded valid confirmed replies without changing them', async t => {
+  const { request, filename } = fixture(t, db => db.exec(`
+    INSERT INTO trainers(id,name) VALUES ('a','أحمد'),('b','سارة');
+    INSERT INTO tasks(id,trainer_id,title,status,last_reply_id) VALUES
+      (10,'a','تكليف سري','done',160),(11,'b','عمل آخر','done',170);
+    INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,task_id) VALUES
+      (10,'fixture:10','أرسل التقرير','2026-01-15T10:00:00Z','a','request','recorded',10),
+      (11,'fixture:11','أرسل العرض','2026-01-15T10:00:00Z','b','request','recorded',11);
+    WITH RECURSIVE ids(id) AS (VALUES(100) UNION ALL SELECT id+1 FROM ids WHERE id<160)
+    INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,task_id,outcome)
+    SELECT id,'fixture:'||id,CASE WHEN id=160 THEN 'رفعت التقرير إلا الصفحتين الأخيرتين' ELSE 'رفعت التقرير' END,
+      '2026-01-15T10:01:00Z','a','reply','confirmed',10,'done' FROM ids;
+    INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,task_id,outcome) VALUES
+      (170,'fixture:170','رفعت التقرير بس المرفق بكرا','2026-01-15T10:02:00Z','b','reply','confirmed',11,'done'),
+      (171,'fixture:171','رفعت التقرير بس المرفق قيد الرفع','2026-01-15T10:02:00Z','a','reply','confirmed',11,'done'),
+      (172,'fixture:172','رفعت التقرير بس المرفق ما انرفع','2026-01-15T10:02:00Z','a','reply','pending',NULL,'done');
+    INSERT INTO settings(key,value) VALUES ('export_pending','1');`));
+  const posted = [];
+  const api = {
+    async send(text) { posted.push(text); },
+    async card() { assert.fail('classification audit must not refresh individual cards'); },
+    async upload() { assert.fail('classification audit must not upload'); },
+  };
+  await request('/pending اختلاف التصنيف #أحمد', api, 91, 99);
+  await request('/pending اختلاف التصنيف #أحمد', api, 91, 7, 'group');
+  assert.deepEqual(posted, []);
+  await request('/pending اختلاف التصنيف #أحمد', api, 91);
+  assert.match(posted[0], /لا يوجد اختلاف في هذه الدفعة/u);
+  assert.match(posted[0], /للمتابعة: \/pending اختلاف التصنيف بعد 159 id a/u);
+  await request('/pending اختلاف التصنيف بعد ١٥٩ id a', api, 92);
+  assert.match(posted[1], /#160 · المحفوظ: تسليم · الحالي: متابعة · \/reply 160/u);
+  assert.doesNotMatch(posted[1], /#170|#171|#172|للمتابعة/u);
+  await request('/pending اختلاف التصنيف #سارة', api, 93);
+  assert.match(posted[2], /#170 · المحفوظ: تسليم/u);
+  assert.doesNotMatch(posted[2], /#160|#171|#172/u);
+  await request('/pending اختلاف التصنيف بعد ٠ id a', api, 94);
+  assert.match(posted[3], /رقم المتابعة غير صالح/u);
+  assert.doesNotMatch(posted.join('\n'), /تكليف سري|رفع[ت]? التقرير|الصفحتين|المرفق/u);
+
+  const db = openDb(filename);
+  try {
+    assert.deepEqual({ ...db.prepare('SELECT status,last_reply_id,last_reminder_for FROM tasks WHERE id=10').get() },
+      { status: 'done', last_reply_id: 160, last_reminder_for: null });
+    assert.deepEqual({ ...db.prepare('SELECT review,outcome,task_id FROM messages WHERE id=160').get() },
+      { review: 'confirmed', outcome: 'done', task_id: 10 });
+    assert.equal(db.prepare("SELECT value FROM settings WHERE key='export_pending'").get().value, '1');
+  } finally { db.close(); }
+});
+
 test('/reply opens only the requested confirmed reply without touching the task or queues', async t => {
   const { request, filename } = fixture(t, db => db.exec(`
     INSERT INTO trainers(id,name) VALUES ('a','أحمد'),('b','سارة');

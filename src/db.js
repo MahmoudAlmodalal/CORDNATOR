@@ -86,6 +86,10 @@ function initSchema(db) {
       DELETE FROM reminder_unconfirmed WHERE task_id=OLD.id;
     END;
     CREATE INDEX IF NOT EXISTS confirmed_replies ON messages(task_id,type,review);
+    CREATE INDEX IF NOT EXISTS confirmed_reply_audit_id ON messages(id)
+      WHERE type='reply' AND review='confirmed' AND outcome IN ('done','followup');
+    CREATE INDEX IF NOT EXISTS confirmed_reply_audit_trainer ON messages(trainer_id,id)
+      WHERE type='reply' AND review='confirmed' AND outcome IN ('done','followup');
     CREATE INDEX IF NOT EXISTS reply_review_candidates ON messages(candidate_id,trainer_id)
       WHERE ${awaitingReview('')};
     CREATE INDEX IF NOT EXISTS reply_review_excluded ON messages(trainer_id,id) WHERE ${excludedFromReview('')};

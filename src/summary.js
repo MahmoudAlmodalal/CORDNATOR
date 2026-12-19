@@ -5,7 +5,7 @@ const { trainerChoices, parseTrainerScope } = require('./trainers');
 const { sqlExactInstant, sqlDeadline, instantMillis } = require('./sql-timestamps');
 const { reminderQueue, unreadableReminderReceiptCountSql, unreadableReminderReceiptPageSql,
   unconfirmedReminderCountSql, unconfirmedReminderPageSql } = require('./reminder-query');
-const { awaitingReview, excludedFromReview } = require('./replies');
+const { awaitingReview, excludedFromReview, confirmedLink, replyOutcome } = require('./replies');
 const { awaitingIntake, brokenRequestCardLink, isForwarded } = require('./archive');
 const { groupedKpiIds, legacyFenceKpiIds } = require('./trainer-sheet-data');
 const { awaitingCorrection, readCorrectionDraft } = require('./corrections');
@@ -326,6 +326,8 @@ function parsePendingRequest(message) {
   if (reminderReceipts) return { filter: 'reminder_receipts', after: readCursorNumber(reminderReceipts[1]), ...scoped };
   const reminderAttempts = filterLabel(filterText).match(/^(?:محاولات التذكير|reminder attempts)(?: (?:بعد|after) (.+))?$/u);
   if (reminderAttempts) return { filter: 'reminder_attempts', after: readCursorNumber(reminderAttempts[1]), ...scoped };
+  const audit = filterLabel(filterText).match(/^(?:اختلاف التصنيف|classification changes)(?: (?:بعد|after) (.+))?$/u);
+  if (audit) return { filter: 'reply_classification_audit', after: readCursorNumber(audit[1]), ...scoped };
   const review = filterLabel(filterText).match(/^(مراجعة|review|خارج المراجعة|excluded)(?: (تسليم|متابعة))?(?: (?:بعد|after) (.+))?$/u);
   if (review) {
     const excluded = ['خارج المراجعة', 'excluded'].includes(review[1]);
@@ -723,6 +725,37 @@ function brokenRequestLinksReport(db, after, trainer) {
   return lines.join('\n');
 }
 
+const replyClassificationAuditCommand = (after, trainerId) =>
+  `/pending اختلاف التصنيف${after === undefined ? '' : ` بعد ${after}`}${trainerId == null ? '' : ` id ${trainerId}`}`;
+
+function replyClassificationAudit(db, after, trainer) {
+  // Only evaluate a bounded slice of valid confirmed links. Fetch a single
+  // look-ahead row, but never emit the message text or mutate original decisions.
+  const scanLimit = 60, displayLimit = 15;
+  const rows = db.prepare(`SELECT m.id,m.outcome,m.original_text
+    FROM messages m
+    JOIN tasks t ON ${confirmedLink('m', 't')}
+    JOIN messages r ON r.id=t.id AND r.type='request' AND r.review='recorded'
+      AND r.task_id=t.id AND r.trainer_id=t.trainer_id
+    WHERE m.id>? AND m.type='reply' AND m.review='confirmed' AND m.outcome IN ('done','followup')
+      ${trainer ? 'AND m.trainer_id=?' : ''}
+    ORDER BY m.id LIMIT ?`).all(after ?? 0, ...(trainer ? [trainer.id] : []), scanLimit + 1);
+  const lines = ['ردود مؤكّدة اختلف تصنيفها الحالي عن المحفوظ'];
+  const label = outcome => outcome === 'done' ? 'تسليم' : 'متابعة';
+  let scanned = 0, found = 0;
+  while (scanned < rows.length && scanned < scanLimit && found < displayLimit) {
+    const row = rows[scanned++];
+    const current = replyOutcome(row.original_text);
+    if (current === row.outcome) continue;
+    lines.push(`• الردّ #${row.id} · المحفوظ: ${label(row.outcome)} · الحالي: ${label(current)} · /reply ${row.id}`);
+    found++;
+  }
+  if (!found) lines.push('لا يوجد اختلاف في هذه الدفعة من الردود.');
+  lines.push('للمراجعة فقط؛ لم يتغيّر الربط أو التذكير.');
+  if (scanned < rows.length) lines.push(`للمتابعة: ${replyClassificationAuditCommand(rows[scanned - 1].id, trainer?.id)}`);
+  return lines.join('\n');
+}
+
 function pendingPages(db, now, { filter, alias, localId, after, day, month, reviewKind }) {
   if (filter === 'unassigned_intake') return [unresolvedMessageReport(db, after, false, null, true)];
   if (filter === 'invalid_unassigned_intake') {
@@ -735,7 +768,8 @@ function pendingPages(db, now, { filter, alias, localId, after, day, month, revi
   const intake = filter === 'intake';
   const reminderView = reminderReviewViews[filter];
   const replyView = replyViews[filter];
-  const queueCommand = filter === 'broken_request_links' ? brokenRequestLinksCommand
+  const queueCommand = filter === 'reply_classification_audit' ? replyClassificationAuditCommand
+    : filter === 'broken_request_links' ? brokenRequestLinksCommand
     : filter === 'legacy_kpi' ? legacyKpiCommand
     : filter === 'grouped_kpi' ? groupedKpiCommand
     : correction || intake ? (cursor, id) => unresolvedCommand(correction, cursor, id)
@@ -752,7 +786,7 @@ function pendingPages(db, now, { filter, alias, localId, after, day, month, revi
   if (alias || localId) {
     const matches = alias ? trainerChoices(db, alias, {
       includeInactiveWithOpenTasks: !queueCommand || Boolean(reminderView) || filter === 'broken_request_links', includeInactiveWithReplyState: replyView ? filter : null,
-      includeInactiveWithCorrection: correction, includeInactiveWithIntake: intake, includeInactiveForArchive: filter === 'legacy_kpi',
+      includeInactiveWithCorrection: correction, includeInactiveWithIntake: intake, includeInactiveForArchive: filter === 'legacy_kpi' || filter === 'reply_classification_audit',
     }).filter(option => filter !== 'legacy_kpi' || option.active || !legacyFenceKpiIds(db, option.id, 0).next().done)
       : db.prepare('SELECT id,name,active FROM trainers WHERE id=?').all(localId);
     if (!matches.length) return ['لم أجد مدربًا مطابقًا. جرّب وسم المدرب أو معرّفه المحلي.'];
@@ -774,6 +808,7 @@ function pendingPages(db, now, { filter, alias, localId, after, day, month, revi
     }
     trainer = matches[0];
   }
+  if (filter === 'reply_classification_audit') return [replyClassificationAudit(db, after, trainer)];
   if (filter === 'broken_request_links') return [brokenRequestLinksReport(db, after, trainer)];
   if (filter === 'legacy_kpi') return [legacyKpiReport(db, after, trainer)];
   if (filter === 'grouped_kpi') return [groupedKpiReport(db, after, trainer)];
