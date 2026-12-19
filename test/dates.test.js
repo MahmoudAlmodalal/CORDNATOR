@@ -2288,3 +2288,23 @@ test('an unspecified annual boundary cannot borrow a nearby weekday', () => {
     '2027-01-02T16:30:00.000Z');
   assert.equal(parseDue('أرسل التقرير نهاية السنة الساعة ١٨:٣٠ بتوقيت القاهرة', anchor).draft?.zoneReview, true);
 });
+
+test('a plain year-end report title does not obscure an independently marked delivery date', () => {
+  const anchor = '2026-12-31T14:00:00Z';
+  for (const text of [
+    'أرسل تقرير نهاية السنة بتاريخ ٢ يناير ٢٠٢٧ الساعة ١٧:٠٠',
+    'ارفع ملخص نهاية السنة المالية؛ موعد التسليم السبت الساعة ١٧:٠٠',
+    'أرسل تقرير نهاية العام الميلادي القادم بتاريخ ٢٠٢٧-٠١-٠٢ الساعة ١٧:٠٠',
+    'ارفع ملخص نهاية السنة المالية؛ موعد التسليم السبت الساعة ١٧:٠٠؛ المرفق PDF',
+  ]) assert.equal(parseDue(text, anchor).dueAt, '2027-01-02T15:00:00.000Z', text);
+  const noClock = parseDue('أرسل تقرير نهاية السنة بتاريخ ٢ يناير ٢٠٢٧', anchor);
+  assert.equal(noClock.draft?.day, '2027-01-02');
+  assert.equal(noClock.draft?.hour, null);
+  assert.equal(parseDue('أرسل تقرير نهاية السنة بتاريخ ٢ يناير ٢٠٢٧ الساعة ١٧:٠٠ بتوقيت القاهرة', anchor).draft?.zoneReview, true);
+  for (const text of [
+    'أرسل التقرير الجمعة نهاية السنة الساعة ١٧:٠٠',
+    'أرسل تقرير نهاية السنة الجمعة الساعة ١٧:٠٠',
+    'ارفع ملخص نهاية السنة المالية؛ موعد التسليم السبت الساعة ١٧:٠٠؛ قصدي الأحد',
+    'أرسل تقرير نهاية السنة قبل ٢ يناير ٢٠٢٧ الساعة ١٧:٠٠',
+  ]) assert.equal(parseDue(text, anchor).dueAt, null, text);
+});

@@ -700,6 +700,18 @@ function compactClockAlternatives(clauses) {
   return clocks;
 }
 
+const annualReportTitle = /^((?:تقرير|ملخص)\s+(?:بداي[ةه]|نهاي[ةه])\s+(?:(?:هذه\s+)?السن[ةه]|(?:هذا\s+)?العام)(?:\s+(?:الميلادي|المالي|الهجري|الدراسي|الاكاديمي)[ةه]?)?(?:\s+(?:القادم|المقبل)[ةه]?)?)(?![\p{L}\p{M}\p{N}_])/u;
+const markedReportDate = new RegExp(
+  String.raw`^بتاريخ${inlineSpace}${standaloneDate}(?:${inlineSpace}(?:الساع[ةه]${inlineSpace})?${exactClock}${clockPeriodSuffix})?${rangeReplyEnd}`, 'u');
+
+function afterAnnualReportTitle(clause) {
+  const request = deliveryInstruction.exec(clause);
+  if (!request) return null;
+  const text = clause.slice(request[0].length);
+  const title = annualReportTitle.exec(text);
+  return title ? text.slice(title[0].length).trim() : null;
+}
+
 function isSeparateEvent(clause, anchor) {
   if (separateWorkStart.test(clause)) return true;
   const meeting = separateMeeting.exec(clause);
@@ -731,7 +743,9 @@ function separateDeliveryClause(normalized, anchor) {
   });
   if (delivery.length !== 1 || otherEventMention.test(delivery[0])) return null;
   const other = clauses.find(clause => clause !== delivery[0]);
-  return isSeparateEvent(other, anchor) ? { text: delivery[0] } : null;
+  const reportTail = afterAnnualReportTitle(other);
+  return isSeparateEvent(other, anchor) || (deliveryLabel.test(delivery[0]) && reportTail === '')
+    ? { text: delivery[0] } : null;
 }
 
 function hasWeekdayDateConflict(text, anchor) {
@@ -769,7 +783,9 @@ function parseDue(text, anchorIso) {
   if (!Number.isFinite(anchorTime)) return { dueAt: null, draft: null };
   const anchor = jerusalem.format(anchorTime).slice(0, 10);
   const normalized = normalize(text);
-  const delivery = separateDeliveryClause(normalized, anchor);
+  const reportDate = afterAnnualReportTitle(normalized.trim());
+  const delivery = reportDate && markedReportDate.test(reportDate.replace(localReplyZone, ''))
+    ? { text: reportDate } : separateDeliveryClause(normalized, anchor);
   const labeledDelivery = delivery?.text;
   const wording = labeledDelivery ?? normalized;
   // An event start is a cutoff, not a time at which to remind about delivery.
