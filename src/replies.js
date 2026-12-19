@@ -351,14 +351,20 @@ function requiredDocumentFeature(required, restored, {
 // preference or an optional section. Its replacement must name it again.
 const conclusionSection = String.raw`(?:فقر[ةه]\s+)?الخاتم[ةه]`;
 const referenceSection = String.raw`(?:قائم[ةه]\s+)?المراجع`;
+const sectionQualifier = String.raw`(?:\s+(?:ال)?مطلوب[ةه])`;
+const sectionReplacementLead = String.raw`(?:كاملا?\s+|بالكامل\s+)?(?:مع\s+|ب)`;
+const missingSectionState = String.raw`ناقص[ةه]|مفقود[ةه]|غير\s+موجود[ةه]`;
 function requiredReportSection(section) {
-  const qualifier = String.raw`(?:\s+(?:ال)?مطلوب[ةه])`;
-  return requiredDocumentFeature(section + qualifier,
-    String.raw`(?:كاملا?\s+|بالكامل\s+)?(?:مع\s+|ب)${section}${qualifier}?`,
-    { absent: String.raw`ناقص[ةه]|مفقود[ةه]|غير\s+موجود[ةه]` });
+  return requiredDocumentFeature(section + sectionQualifier,
+    String.raw`${sectionReplacementLead}${section}${sectionQualifier}?`, { absent: missingSectionState });
 }
+const requiredReportSectionPair = String.raw`(?:${bothOrders(conclusionSection + sectionQualifier, referenceSection + sectionQualifier)}|${bothOrders(conclusionSection, referenceSection)}\s+(?:ال)?مطلوبت(?:ين|ان))`;
+const reportSectionPairReplacement = String.raw`${sectionReplacementLead}${bothOrders(conclusionSection + sectionQualifier + '?', referenceSection + sectionQualifier + '?')}`;
 
 const requiredFeatures = [
+  requiredDocumentFeature(requiredReportSectionPair, reportSectionPairReplacement, {
+    absent: String.raw`(?:ناقص|مفقود|غير\s+موجود)ت(?:ين|ان)`,
+  }),
   requiredReportSection(conclusionSection),
   requiredReportSection(referenceSection),
   requiredDocumentFeature(requiredSignature, String.raw`${signed}|بالتوقيع\s+المطلوب|${restoredPair}`),
