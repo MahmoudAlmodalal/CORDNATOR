@@ -3731,6 +3731,58 @@ test('a bare Arabic then keeps the named link fault and its replacement in the s
   assert.deepEqual(reminders, [1000]);
 });
 
+test('an empty named report enters reply review and only a replacement of that report can complete it', async t => {
+  const { classify } = require('../src/assignments');
+  const { replyOutcome } = require('../src/replies');
+  const empty = 'ملف تقرير الحضور طلع فاضي';
+  const attachment = 'مرفق تقرير الحضور فارغ';
+  for (const text of [
+    empty, attachment, empty + ' بعدين أرسلت تقرير المتابعة',
+    attachment + ' وبعدين أرسلت مرفق تقرير المتابعة',
+    empty + ' وبعدها أرسلت مرفق تقرير الحضور',
+    attachment + ' وبعدها رح أرسل مرفق تقرير الحضور',
+    attachment + '، وبعدها أرسلت المرفق',
+  ]) {
+    assert.equal(classify(text), 'reply', text);
+    assert.equal(replyOutcome(text), 'followup', text);
+  }
+  for (const text of [
+    empty + ' بعدها أعدت إرسال تقرير الحضور كامل',
+    empty + '، وبعدين أرسلت ملف تقرير الحضور من جديد',
+    attachment + ' وبعدين أرسلت مرفق تقرير الحضور',
+    attachment + ' بعدين أرسلت تقرير الحضور كامل',
+  ]) {
+    assert.equal(classify(text), 'reply', text);
+    assert.equal(replyOutcome(text), 'done', text);
+  }
+  assert.equal(classify('الملف طلع فاضي'), 'unknown');
+  assert.equal(classify('ملف العرض طلع فاضي'), 'unknown');
+  assert.equal(replyOutcome('الملف طلع فاضي بعدين أرسلت تقرير المتابعة'), 'followup');
+  assert.equal(replyOutcome('أرسلت تقرير الحضور ومرفق تقرير المتابعة فاضي'), 'done');
+
+  const now = new Date('2027-01-01T10:00:00Z');
+  const { db, forward, press } = fixture(t, now);
+  const at = now.getTime() / 1000, due = '2027-01-02T15:00:00.000Z';
+  const states = () => db.prepare('SELECT status FROM tasks ORDER BY id').all().map(row => row.status);
+  const candidate = id => db.prepare('SELECT candidate_id FROM messages WHERE id=?').get(id).candidate_id;
+  await forward(1, 'أرسل تقرير المتابعة بكرا الساعة ١٧', 42, at);
+  await forward(2, empty, 42, at + 60);
+  assert.equal(candidate(2), null, 'do not suggest a different report when the named report has no task');
+  await forward(3, 'أرسل تقرير الحضور بكرا الساعة ١٧', 42, at + 120);
+  await forward(4, empty + ' بعدين أرسلت تقرير المتابعة', 42, at + 180);
+  assert.equal(candidate(4), 3);
+  await press(1003, 'تأكيد الربط');
+  assert.deepEqual(states(), ['waiting', 'following']);
+  await forward(5, empty + ' بعدها أعدت إرسال تقرير الحضور كامل', 42, at + 240);
+  assert.equal(candidate(5), 3);
+  assert.deepEqual(states(), ['waiting', 'following']);
+  await press(1004, 'تأكيد الربط');
+  assert.deepEqual(states(), ['waiting', 'done']);
+  const reminders = [];
+  await sendReminders(db, new Date(due), async (_text, replyTo) => reminders.push(replyTo));
+  assert.deepEqual(reminders, [1000]);
+});
+
 test('a restored link leaves a task and reminder open until an explicit resend is confirmed', async t => {
   const now = new Date('2026-12-15T14:01:00Z');
   const { db, cards, forward, press } = fixture(t, now);

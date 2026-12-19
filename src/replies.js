@@ -6,7 +6,7 @@ const { analysisText, messageBodyForIntent, startsWithQuestion, completionReport
   startsWithUncertainCompletion, startsWithPlannedDelivery, startsWithInProgressDelivery,
   startsWithNegatedDelivery, passiveDeliveryHasFutureTiming, attachmentAccessIssue, definiteLink, linkNoun, linkExpiry, brokenOrDeletedLink,
   sentAttachmentReference, namedReportTitle, ordinalVideo,
-  startsWithAccessFailure, isAttachmentAccessFollowup, parseLinkIssueContinuation, deliveryAfterAccessUpdate, normalizePermissionScreenPunctuation } = require('./arabic-message');
+  startsWithAccessFailure, isAttachmentAccessFollowup, parseLinkIssueContinuation, parseEmptyReportNotice, deliveryAfterAccessUpdate, normalizePermissionScreenPunctuation } = require('./arabic-message');
 
 function confirmedReplyOrder(alias) {
   const received = sqlExactInstant(`${alias}.received_at`);
@@ -483,6 +483,16 @@ function reportsEmptyDocument(delivery, leadingSubject) {
   return !(sameAttachmentPronoun.test(correction) || samePart || (!attachment && replacement === subject) || fullDocument);
 }
 
+function emptyReportReplacement({ artifact, subject, correction }) {
+  if (!subject || !correction) return false;
+  const replacement = completedAttachmentResend.exec(correction.replace(/(?:\s+من\s+جديد)?\s*[.!]*$/u, '').trim())?.[1];
+  return replacement != null && (
+    (artifact && replacement === `${artifact} ${subject}`) ||
+    (artifact !== 'مرفق' && replacement === subject) ||
+    completedDocumentWithAttachment.exec(replacement)?.[1] === subject
+  );
+}
+
 function reportsPendingAttachment(delivery, leadingSubject) {
   const separator = attachmentFollowupSeparator.exec(delivery);
   const first = separator ? delivery.slice(0, separator.index).trim() : delivery;
@@ -558,6 +568,7 @@ const withdrawnDelivery = new RegExp(String.raw`(?:^|[،,؛;.!]\s*|\s+)(?:قصد
 function replyOutcome(text) {
   const words = messageBodyForIntent(text).replace(/[أإآ]/gu, 'ا');
   const standaloneLink = standaloneLinkResend(words);
+  const standaloneEmpty = parseEmptyReportNotice(words);
   const correctedAttachment = hasCorrectedMissingAttachment(words);
   if ((/(?:^|[^\p{L}])(?:ما|لم|لن|مش|مو|لا|لسه|لسا|لسى|لمّا|رفعتش)(?=$|[^\p{L}])/u.test(words.replace(trailingReviewRequest, ''))
        && !correctedAttachment && !distinctDeliveredSubject(words) && !deliveredDespiteOtherAttachment(words))
@@ -566,6 +577,7 @@ function replyOutcome(text) {
       || startsWithInProgressDelivery(words) || startsWithNegatedDelivery(words)
       || passiveDeliveryHasFutureTiming(words) || /[؟?]/u.test(words)) return 'followup';
   if (standaloneLink) return standaloneLink.replaced ? 'done' : 'followup';
+  if (standaloneEmpty) return emptyReportReplacement(standaloneEmpty) ? 'done' : 'followup';
   if (isAttachmentAccessFollowup(words)) return 'followup';
   if (correctedAttachment) return 'done';
   const replacement = deliveryAfterAccessUpdate(words);
@@ -636,6 +648,8 @@ function* matchingDeliveryTasks(options, reply, subject) {
 
 function deliverySubjectForReply(reply) {
   const words = messageBodyForIntent(reply.original_text).replace(/[أإآ]/gu, 'ا');
+  const empty = parseEmptyReportNotice(words);
+  if (empty?.subject) return { names: [empty.subject], standalone: true, requireMatch: true };
   const standaloneLink = standaloneLinkResend(words);
   if (standaloneLink?.replaced && replyOutcome(reply.original_text) === 'done') {
     return { names: [standaloneLink.subject], standalone: true };
@@ -695,7 +709,7 @@ function suggestTask(options, reply) {
     if (!first.done) return matching.next().done ? first.value : undefined;
     // Preserve the existing fallback for a plain report whose title is
     // not known, and the stricter behavior for two-artifact messages.
-    if (!subject.standalone) return undefined;
+    if (!subject.standalone || subject.requireMatch) return undefined;
   }
   return options.find(task => !requestAfterReply(task, reply));
 }

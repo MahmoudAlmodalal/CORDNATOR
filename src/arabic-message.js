@@ -112,6 +112,12 @@ function parseLinkIssueContinuation(words) {
   const match = linkIssueWithContinuation.exec(words);
   return match == null ? null : { subject: match[1], correction: match[2] };
 }
+// A named empty file/attachment report is a reply, not a new assignment.
+const emptyReportNotice = new RegExp(String.raw`^${leadingConjunction}(?:(?:(ملف|مرفق)\s+)?(${namedReportTitle})|الملف|المرفق|التقرير)\s+(?:(?:طلع|كان)\s+)?(?:فاضي|فارغ)ا?(?:(?:\s*[،,؛;.!]+\s*|\s+)((?:و\s*)?(?:بعدين|بعدها|ثم)\s+\S.*))?\s*[.،,؛;!]*$`, 'u');
+function parseEmptyReportNotice(words) {
+  const match = emptyReportNotice.exec(words);
+  return match == null ? null : { artifact: match[1], subject: match[2], correction: match[3] };
+}
 const startsWithAccessFailure = normalized => standaloneAccessReport.test(normalizePermissionScreenPunctuation(normalized)) ||
   parseLinkIssueContinuation(normalized) != null;
 // A report about access (even a repair) is not a new delivery.
@@ -158,5 +164,5 @@ module.exports = { analysisText, messageBodyForIntent, stripOpeningGreeting, pol
   startsWithConditionalCompletion, startsWithUncertainCompletion, startsWithPlannedDelivery,
   startsWithInProgressDelivery, startsWithDeliveryReply, startsWithNegatedDelivery, passiveDeliveryHasFutureTiming,
   attachmentAccessIssue, definiteLink, linkNoun, linkExpiry, brokenOrDeletedLink, sentAttachmentReference, namedReportTitle, ordinalVideo,
-  startsWithAccessFailure, isAttachmentAccessFollowup, parseLinkIssueContinuation,
+  startsWithAccessFailure, isAttachmentAccessFollowup, parseLinkIssueContinuation, parseEmptyReportNotice,
   deliveryAfterAccessUpdate, normalizePermissionScreenPunctuation };
