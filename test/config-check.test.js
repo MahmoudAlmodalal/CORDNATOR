@@ -83,3 +83,48 @@ test('the optional env-file check rejects mismatched and invalid coordinator IDs
   assert.match(missing.stderr, /Cannot read the environment file/u);
   assert.doesNotMatch(missing.stderr, /private-file-name/u);
 });
+
+test('the optional OneDrive preflight sees complete, partial and unused local setup without exposing values', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'cordnator-onedrive-preflight-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = join(dir, 'trainers.json');
+  const envFile = join(dir, 'fixture-private-settings.env');
+  const script = resolve(__dirname, '../scripts/check-config.js');
+  writeFileSync(file, '[]');
+  const verify = contents => {
+    writeFileSync(envFile, contents, { mode: 0o600 });
+    const result = spawnSync(process.execPath, [script, file, '--onedrive-env', envFile], {
+      cwd: dir, env: {}, encoding: 'utf8',
+    });
+    assert.doesNotMatch(result.stdout + result.stderr, /fixture-private|sample-private|775555555/u);
+    return result;
+  };
+  const optional = verify('MS_CLIENT_ID=""\nMS_REFRESH_TOKEN=" "\n');
+  assert.equal(optional.status, 0, optional.stderr);
+  assert.match(optional.stdout, /OneDrive not configured/u);
+
+  const missing = verify('MS_CLIENT_ID=sample-private-id\nMS_REFRESH_TOKEN=" "\n');
+  assert.equal(missing.status, 1);
+  assert.match(missing.stderr, /OneDrive setup incomplete: MS_CLIENT_SECRET, MS_REFRESH_TOKEN/u);
+
+  const present = verify('MS_CLIENT_ID=sample-private-id\nMS_CLIENT_SECRET="sample-private-secret"\nMS_REFRESH_TOKEN=sample-private-token\n');
+  assert.equal(present.status, 0, present.stderr);
+  assert.match(present.stdout, /OneDrive fields are present locally/u);
+  assert.match(present.stdout, /connection was not checked/u);
+
+  const coordinator = join(dir, 'fixture-private-coordinator.env');
+  writeFileSync(coordinator, 'COORDINATOR_TELEGRAM_ID=775555555\nCOORDINATOR_CHAT_ID=775555555\n', { mode: 0o600 });
+  const combined = spawnSync(process.execPath, [script, file, '--onedrive-env', envFile, '--coordinator-env', coordinator], {
+    cwd: dir, env: {}, encoding: 'utf8',
+  });
+  assert.equal(combined.status, 0, combined.stderr);
+  assert.match(combined.stdout, /Coordinator IDs valid.+OneDrive fields are present locally/u);
+  assert.doesNotMatch(combined.stdout + combined.stderr, /fixture-private|sample-private|775555555/u);
+
+  const unreadable = spawnSync(process.execPath, [script, file, '--onedrive-env', join(dir, 'fixture-private-missing')], {
+    cwd: dir, env: {}, encoding: 'utf8',
+  });
+  assert.equal(unreadable.status, 1);
+  assert.doesNotMatch(unreadable.stderr, /fixture-private/u);
+  assert.match(unreadable.stderr, /Cannot read the OneDrive environment file/u);
+});

@@ -5,16 +5,28 @@ const { parseArgs, parseEnv } = require('node:util');
 const { openDb, loadTrainers } = require('../src/db');
 const { sheetTargets } = require('../src/trainer-sheets');
 const { coordinatorConfig } = require('../src/coordinator-config');
+const { oneDriveConfigStatus } = require('../src/onedrive-config');
 
-const usage = 'Usage: npm run check:config -- [trainers.json] [--coordinator-env .env]';
+const usage = 'Usage: npm run check:config -- [trainers.json] [--coordinator-env .env] [--onedrive-env .dev.vars]';
+
+function readEnv(filename, label) {
+  let contents;
+  try { contents = readFileSync(filename, 'utf8'); } catch { throw Error(`Cannot read the ${label}.`); }
+  try { return parseEnv(contents); } catch { throw Error(`Cannot parse the ${label}.`); }
+}
 
 function checkConfig(args) {
   let parsed;
-  try { parsed = parseArgs({ args, allowPositionals: true, options: { 'coordinator-env': { type: 'string' } } }); }
+  try {
+    parsed = parseArgs({ args, allowPositionals: true, options: {
+      'coordinator-env': { type: 'string' }, 'onedrive-env': { type: 'string' },
+    } });
+  }
   catch { throw Error(usage); }
   const [filename = 'config/trainers.json', ...remaining] = parsed.positionals;
   const envFilename = parsed.values['coordinator-env'];
-  if (remaining.length || envFilename === '') throw Error(usage);
+  const oneDriveFilename = parsed.values['onedrive-env'];
+  if (remaining.length || envFilename === '' || oneDriveFilename === '') throw Error(usage);
   let input;
   try { input = readFileSync(filename, 'utf8'); } catch { throw Error('Cannot read the trainer directory file.'); }
   let trainers;
@@ -25,16 +37,19 @@ function checkConfig(args) {
   try {
     loadTrainers(db, trainers);
     const targets = sheetTargets(trainers);
-    let coordinatorStatus = '';
+    const checks = [];
     if (envFilename != null) {
-      let contents;
-      try { contents = readFileSync(envFilename, 'utf8'); } catch { throw Error('Cannot read the environment file.'); }
-      let env;
-      try { env = parseEnv(contents); } catch { throw Error('Cannot parse the environment file.'); }
-      coordinatorConfig(env);
-      coordinatorStatus = ' Coordinator IDs valid.';
+      coordinatorConfig(readEnv(envFilename, 'environment file'));
+      checks.push('Coordinator IDs valid.');
     }
-    console.log(`Configuration valid: ${trainers.length} trainer(s), ${targets.length} Google Sheets mapping(s).${coordinatorStatus}`);
+    if (oneDriveFilename != null) {
+      const oneDrive = oneDriveConfigStatus(readEnv(oneDriveFilename, 'OneDrive environment file'));
+      if (oneDrive.incomplete) throw Error(`OneDrive setup incomplete: ${oneDrive.missing.join(', ')}.`);
+      checks.push(oneDrive.configured ? 'OneDrive fields are present locally; connection was not checked.'
+        : 'OneDrive not configured (optional).');
+    }
+    const summary = `Configuration valid: ${trainers.length} trainer(s), ${targets.length} Google Sheets mapping(s).`;
+    console.log([summary, ...checks].join(' '));
   } finally {
     db.close();
   }

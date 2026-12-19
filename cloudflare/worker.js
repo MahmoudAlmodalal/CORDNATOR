@@ -19,6 +19,7 @@ import { parseSyncRequest, sendSyncReport, parseKpiHoldsRequest, sendKpiHoldsRep
 import { telegramDelivery, telegramRetryAt } from '../src/telegram-delivery.js';
 import { recordScheduledCheck, recordScheduledResult } from '../src/schedule-status.js';
 import { ProviderRequestError, MicrosoftTokenRefreshError, MissingUploadConfirmationError, TelegramSendUnconfirmedError, telegramErrorStatus, requireUploadConfirmation } from '../src/provider-errors.js';
+import { oneDriveConfigStatus } from '../src/onedrive-config.js';
 import { coordinatorConfig } from '../src/coordinator-config.js';
 
 const deletedCard = Symbol('deleted Telegram card');
@@ -213,11 +214,6 @@ async function getMicrosoftAccessToken(env) {
   return data.access_token;
 }
 
-const oneDriveKeys = ['MS_CLIENT_ID', 'MS_CLIENT_SECRET', 'MS_REFRESH_TOKEN'];
-function missingOneDriveKeys(env) {
-  return oneDriveKeys.filter(key => typeof env[key] !== 'string' || !env[key].trim());
-}
-
 function createUploader(env, configured) {
   if (configured) {
     let cachedToken = null;
@@ -386,8 +382,8 @@ export class TrainerTrackerDO extends DurableObject {
     const telegram = telegramDelivery(this.db, telegramApi(config.token, config.chatId), clock);
     const message = update?.message;
     const text = message?.text?.trim();
-    const missingMicrosoft = missingOneDriveKeys(this.env);
-    const uploader = createUploader(this.env, missingMicrosoft.length === 0);
+    const oneDrive = oneDriveConfigStatus(this.env);
+    const uploader = createUploader(this.env, oneDrive.configured);
     const now = new Date(clock());
     const trigger = typeof scheduledTime === 'number' ? new Date(scheduledTime) : now;
     const scheduled = update === undefined;
@@ -411,8 +407,8 @@ export class TrainerTrackerDO extends DurableObject {
           trainers = null;
         }
         await sendSyncReport(this.db, trainers, message, sync, reply, clock, {
-          runtime: 'Cloudflare', oneDriveConfigured: uploader !== null,
-          oneDriveMissing: missingMicrosoft.length < oneDriveKeys.length ? missingMicrosoft : [],
+          runtime: 'Cloudflare', oneDriveConfigured: oneDrive.configured,
+          oneDriveMissing: oneDrive.incomplete ? oneDrive.missing : [],
         });
         return { ok: true };
       }
