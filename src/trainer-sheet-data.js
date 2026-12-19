@@ -2,7 +2,7 @@
 
 const { createHash } = require('node:crypto');
 
-const { sqlInstant, sqlExactInstant, sqlDeadline } = require('./sql-timestamps');
+const { sqlExactInstant, sqlDeadline } = require('./sql-timestamps');
 const { confirmedLink } = require('./replies');
 const { stripOpeningGreeting } = require('./arabic-message');
 const { validCalendarMonth, calendarMidnight } = require('./dates');
@@ -11,7 +11,7 @@ const { kpiHoldKey, parseKpiHold, kpiHoldRecordStatus, activeKpiHoldReceipts } =
 
 function messageInstant(alias = '') {
   const prefix = alias ? `${alias}.` : '';
-  const read = column => sqlInstant(prefix + column, { validateDay: true });
+  const read = column => sqlExactInstant(prefix + column);
   return `COALESCE(${read('original_at')}, ${read('received_at')})`;
 }
 
@@ -451,7 +451,7 @@ function implicitKpiPeriod(db, messageId, week) {
   // Use the same validated source/receipt fallback and Jerusalem calendar
   // as the workbook writer, not the time at which the card is opened.
   const row = db.prepare(`SELECT ${messageInstant()} AS sent_instant,
-    ${sqlInstant('original_at', { validateDay: true })} AS original_instant
+    ${sqlExactInstant('original_at')} AS original_instant
     FROM messages WHERE id=?`).get(messageId);
   return row?.sent_instant == null ? null
     : { ...period(row.sent_instant, week), viaReceipt: row.original_instant == null };

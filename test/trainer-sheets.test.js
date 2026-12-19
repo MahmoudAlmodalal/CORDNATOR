@@ -6885,3 +6885,24 @@ test('Sheets clears only the stale generated delivery timing if the confirmed ti
   await sync();
   assert.equal(writes.length, 2);
 });
+
+test('KPI notes at year-end use exact timestamps and retain explicit reporting months', t => {
+  const db = openDb();
+  t.after(() => db.close());
+  loadTrainers(db, [{ id: 'a', name: 'أحمد' }]);
+  db.exec(`INSERT INTO messages(id,message_key,original_text,original_at,received_at,trainer_id,type,review) VALUES
+    (1,'fixture:1','تقييم جودة الشرح للأسبوع ١: ٨٠٪','2026-12-31','2026-12-31T22:10:00Z','a','note','recorded'),
+    (2,'fixture:2','تقييم جودة الشرح للأسبوع ٢ شهر ٢٠٢٦-١٢: ٦٠٪','2026-12-31T19:00:00','2026-12-31T22:20:00Z','a','note','recorded');`);
+  const now = new Date('2027-01-02T12:00:00Z');
+  const get = () => sheetRecordsByMonth(db, 'a', ['2026-12', '2027-01'], now);
+  let records = get();
+  assert.deepEqual(records.get('2026-12').evaluations.map(e => [e.week, e.score]), [[2, 0.6]]);
+  assert.deepEqual(records.get('2027-01').evaluations.map(e => [e.week, e.score]), [[1, 0.8]]);
+  db.exec("UPDATE messages SET received_at='2027-01-01' WHERE id=2");
+  records = get();
+  assert.equal(records.get('2026-12').error?.issue.noteId, 2);
+  assert.deepEqual(records.get('2026-12').evaluations, []);
+  assert.equal(records.get('2027-01').error, undefined);
+  assert.deepEqual(records.get('2027-01').evaluations.map(e => e.score), [0.8]);
+  assert.equal(db.prepare('SELECT original_at FROM messages WHERE id=1').get().original_at, '2026-12-31');
+});
