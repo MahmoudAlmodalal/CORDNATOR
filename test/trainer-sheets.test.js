@@ -284,11 +284,18 @@ test('monthly plans use forwarding time for malformed original dates and keep KP
     (1,'1:1','أرسل الحضور','legacy-invalid','2025-12-31T22:00:00Z','a','request','recorded'),
     (2,'1:2','تقييم جودة الشرح للأسبوع ١: ٨٠٪','now','2025-12-31T22:10:00Z','a','note','recorded'),
     (3,'1:3','تقييم جودة الشرح للأسبوع ١: ٦٠٪','2026-01-01T00:20:00+02:00','2026-01-01T08:00:00Z','a','note','recorded');
-    INSERT INTO tasks(id,trainer_id,title) VALUES (1,'a','الحضور');`);
+    INSERT INTO messages(id,message_key,original_text,original_at,received_at,trainer_id,type,review,task_id) VALUES
+    (4,'1:4','أرسل التقرير','2025-12-31','2025-12-31T22:10:00Z','a','request','recorded',4),
+    (5,'1:5','أرسل المستند','2025-12-31T18:00:00','2025-12-31T22:20:00Z','a','request','recorded',5);
+    INSERT INTO tasks(id,trainer_id,title) VALUES (1,'a','الحضور'),(4,'a','التقرير'),(5,'a','المستند');`);
   const records = sheetRecordsByMonth(db, 'a', ['2025-12', '2026-01'], new Date('2026-01-02T12:00:00Z'));
   assert.equal(records.get('2025-12').plans.length, 0);
-  assert.deepEqual(records.get('2026-01').plans.map(plan => plan.id), [1]);
+  assert.deepEqual(records.get('2026-01').plans.map(plan => plan.id), [1, 4, 5]);
   assert.deepEqual(records.get('2026-01').evaluations.map(entry => entry.score), [0.8, 0.6]);
+  const { currentPlanDate, unlinkedPlanTasks } = require('../src/trainer-sheet-data');
+  assert.equal(currentPlanDate(db, 'a', 4).month, '2026-01');
+  const unlinked = unlinkedPlanTasks(db, 'a', new Set(['2025-12']), '2026-01', 3, 20);
+  assert.deepEqual(unlinked.map(({ id, source }) => [id, source]), [[4, 'receipt'], [5, 'receipt']]);
 });
 
 test('monthly Sheets plans stream tasks and preserve explicit and Jerusalem fallback weeks', t => {

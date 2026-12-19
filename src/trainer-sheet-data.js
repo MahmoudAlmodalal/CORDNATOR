@@ -2,7 +2,7 @@
 
 const { createHash } = require('node:crypto');
 
-const { sqlInstant, sqlDeadline } = require('./sql-timestamps');
+const { sqlInstant, sqlExactInstant, sqlDeadline } = require('./sql-timestamps');
 const { confirmedLink } = require('./replies');
 const { stripOpeningGreeting } = require('./arabic-message');
 const { validCalendarMonth, calendarMidnight } = require('./dates');
@@ -14,6 +14,8 @@ function messageInstant(alias = '') {
   const read = column => sqlInstant(prefix + column, { validateDay: true });
   return `COALESCE(${read('original_at')}, ${read('received_at')})`;
 }
+
+const planRequestInstant = `COALESCE(${sqlExactInstant('m.original_at')}, ${sqlExactInstant('m.received_at')})`;
 
 const localDay = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jerusalem',
   year: 'numeric', month: '2-digit', day: '2-digit' });
@@ -579,7 +581,7 @@ function planPlacementPreview(db, targets, taskId) {
 function planWeekConflictContext(db, targets, taskId) {
   if (!Number.isSafeInteger(taskId) || taskId <= 0) return null;
   const task = db.prepare(`SELECT t.id, t.trainer_id, t.due_at, m.message_key AS request_key, m.original_text,
-    m.revision, m.draft, t.due_draft IS NOT NULL AS has_due_draft, ${sqlDeadline('t.due_at')} AS due_instant, ${messageInstant('m')} AS requested_at
+    m.revision, m.draft, t.due_draft IS NOT NULL AS has_due_draft, ${sqlDeadline('t.due_at')} AS due_instant, ${planRequestInstant} AS requested_at
     FROM tasks t ${planRequestJoin} WHERE t.id=?`).get(taskId);
   if (!task || task.draft != null) return null;
   const parsedWeek = planWeek(task.original_text);
@@ -591,9 +593,9 @@ function planWeekConflictContext(db, targets, taskId) {
   return target ? { month, target, trainerName: target.trainer.name, revision: task.revision, hasDueDraft: Boolean(task.has_due_draft), binding: planWeekBinding(task, target) } : null;
 }
 
-const planDue = sqlDeadline('t.due_at'), planRequested = messageInstant('m');
+const planDue = sqlDeadline('t.due_at'), planRequested = planRequestInstant;
 const planMonthInstant = `CASE WHEN t.due_at IS NULL OR t.due_at='' THEN ${planRequested} ELSE ${planDue} END`;
-const planOriginal = sqlInstant('m.original_at', { validateDay: true });
+const planOriginal = sqlExactInstant('m.original_at');
 const planDateSource = `CASE WHEN t.due_at IS NOT NULL AND t.due_at<>'' THEN 'deadline'
   WHEN ${planOriginal} IS NOT NULL THEN 'original' ELSE 'receipt' END`;
 
@@ -671,7 +673,7 @@ function unlinkedPlanTasks(db, trainerId, linked, month, after, limit) {
     FROM tasks t ${planRequestJoin} WHERE t.trainer_id=? AND t.id>?`;
   // Only classify the source for returned rows, not the whole trainer history.
   const source = `CASE WHEN due_at IS NOT NULL AND due_at<>'' THEN 'deadline'
-    WHEN ${sqlInstant('original_at', { validateDay: true })} IS NOT NULL THEN 'original' ELSE 'receipt' END`;
+    WHEN ${sqlExactInstant('original_at')} IS NOT NULL THEN 'original' ELSE 'receipt' END`;
   const display = ({ id, can_open, unrecorded, instant, source }) => ({ id, can_open, unrecorded, day: localDay.format(localDate(instant)), source });
   const bounds = planMonthBounds(month);
   if (bounds) return db.prepare(`SELECT id,can_open,unrecorded,instant,${source} AS source FROM (
@@ -719,7 +721,7 @@ function sheetRecordsByMonth(db, trainerId, months, now, targetsByMonth = new Ma
   const tasks = db.prepare(`
     SELECT t.id, t.title, t.due_at, t.status, t.last_reply_id, m.id AS request_id, m.message_key AS request_key, m.original_text,
       ${sqlDeadline('t.due_at')} AS due_instant,
-      ${messageInstant('m')} AS requested_at
+      ${planRequestInstant} AS requested_at
     FROM tasks t
     LEFT ${planRequestJoin}
     WHERE t.trainer_id=? ORDER BY requested_at,t.id
