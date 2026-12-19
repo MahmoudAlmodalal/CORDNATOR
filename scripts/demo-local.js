@@ -5,13 +5,110 @@ const { mkdirSync, mkdtempSync, rmSync, writeFileSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join, resolve } = require('node:path');
 const { run } = require('../src/runtime');
+const { openDb } = require('../src/db');
 
-async function demo(output) {
+async function legacyReview({ filename, cards, command, press, uploads }) {
+  const withDb = action => {
+    const db = openDb(filename);
+    try { return action(db); } finally { db.close(); }
+  };
+  // Artificial pre-upgrade state, never copied from an existing tracker.
+  withDb(db => db.exec(`
+    INSERT INTO trainers(id,name) VALUES('demo','مدرّب تجريبي');
+    INSERT INTO tasks(id,trainer_id,title,status,due_at,last_reply_id)
+      VALUES(10,'demo','تقرير الحضور','done','2026-12-13T15:30:00.000Z',42);
+    INSERT INTO messages(id,message_key,original_text,original_at,received_at,trainer_id,type,review,task_id,card_id,outcome) VALUES
+      (10,'demo:10','أرسل تقرير الحضور','2026-12-13T14:00:00Z','2026-12-13T14:01:00Z','demo','request','recorded',10,1010,NULL),
+      (42,'demo:42','رفعت التقرير إلا الصفحتين الأخيرتين','2026-12-13T14:10:00Z','2026-12-13T14:11:00Z','demo','reply','confirmed',10,1042,'done');
+    INSERT INTO settings(key,value) VALUES('export_pending','41');
+  `));
+  const snapshot = () => withDb(db => ({
+    task: { ...db.prepare('SELECT status,due_at,last_reply_id,last_reminder_for FROM tasks WHERE id=10').get() },
+    reply: { ...db.prepare('SELECT review,outcome,task_id FROM messages WHERE id=42').get() },
+    pending: db.prepare("SELECT value FROM settings WHERE key='export_pending'").get()?.value,
+  }));
+  const before = snapshot();
+  const audit = await command(51, '/pending اختلاف التصنيف');
+  assert.match(audit, /#42 · المحفوظ: تسليم · الحالي: متابعة · \/reply 42/u);
+  assert.doesNotMatch(audit, /الصفحتين/u);
+  await command(52, '/task ١٠');
+  const beforeTask = cards.get(1010).text;
+  assert.match(beforeTask, /أبلغ بالإنجاز/u);
+  await command(53, '/reply ٤٢');
+  const originalReply = cards.get(1042).text;
+  assert.match(originalReply, /المحفوظ «تسليم»، والتصنيف الحالي «متابعة»/u);
+  assert.deepEqual(snapshot(), before);
+  assert.deepEqual(uploads, []);
+
+  const preview = async turn => {
+    await press(1042, 'اختيار تكليف آخر', `legacy-${turn}-menu`);
+    await press(1042, label => label.startsWith('#10 '), `legacy-${turn}-task`);
+    const text = cards.get(1042).text;
+    assert.match(text, /التصنيف المقترح بعد تأكيد التعديل: متابعة/u);
+    assert.deepEqual(snapshot(), before);
+    assert.deepEqual(uploads, []);
+    return text;
+  };
+  const proposed = await preview(1);
+  await press(1042, 'إلغاء', 'legacy-cancel');
+  const afterCancel = cards.get(1042).text;
+  assert.match(afterCancel, /المحفوظ «تسليم»/u);
+  assert.deepEqual(snapshot(), before);
+  assert.deepEqual(uploads, []);
+
+  await preview(2);
+  await press(1042, 'تأكيد الربط والتعديل', 'legacy-apply');
+  const after = snapshot();
+  assert.deepEqual(after.task, { ...before.task, status: 'following' });
+  assert.deepEqual(after.reply, { ...before.reply, outcome: 'followup' });
+  assert.equal(after.pending, undefined);
+  assert.deepEqual(uploads, ['أرشيف الرسائل.xlsx', 'متابعة التكليفات.xlsx']);
+  await command(54, '/task ١٠');
+  const afterTask = cards.get(1010).text;
+  assert.match(afterTask, /قيد المتابعة/u);
+  assert.match(afterTask, /الموعد: 2026-12-13 17:30/u);
+  const afterAudit = await command(55, '/pending اختلاف التصنيف');
+  assert.match(afterAudit, /لا يوجد اختلاف/u);
+
+  return [
+    'تجربة CORDNATOR | مراجعة ردّ مؤكّد قديم | بيانات تجريبية فقط',
+    'هذه قاعدة اختبار وهمية. لا اتصال بـTelegram أو Google Sheets أو OneDrive.',
+    'جميع الأوقات بتوقيت القدس. كان الردّ #42 محفوظًا كتسليم للتكليف #10.',
+    '',
+    '١. البحث عن الاختلاف دون عرض نصّ الردّ: /pending اختلاف التصنيف',
+    audit,
+    '',
+    '٢. فتح التكليف والردّ المؤكّد: /task ١٠ ثم /reply ٤٢',
+    beforeTask,
+    originalReply,
+    '',
+    '٣. المعاينة: «اختيار تكليف آخر» ثم نفس التكليف #10',
+    proposed,
+    '',
+    '٤. بعد «إلغاء»',
+    afterCancel,
+    'بقي التكليف منجَزًا وبقي موعده كما هو. لم يبدأ تصدير Excel المعلّق.',
+    '',
+    '٥. بعد اختيار #10 من جديد والضغط على «تأكيد الربط والتعديل»',
+    afterTask,
+    'تغيّر التصنيف إلى «متابعة» على نفس التكليف، دون تغيير الموعد.',
+    afterAudit,
+    'ملفّا Excel المرفقان محليّان ويعرضان الحالة بعد تأكيد التصحيح فقط.',
+  ];
+}
+
+function writeExample(output, lines, workbooks) {
+  mkdirSync(output); // Require a fresh directory; never overwrite existing sample files.
+  writeFileSync(join(output, 'اقرأني.txt'), lines.join('\n') + '\n', { flag: 'wx' });
+  for (const [name, bytes] of workbooks) writeFileSync(join(output, name), bytes, { flag: 'wx' });
+}
+
+async function demo(output, reviewLegacy) {
   const work = mkdtempSync(join(tmpdir(), 'cordnator-local-demo-'));
   try {
     const chat = { id: 11, type: 'private' };
     const from = { id: 11 };
-    const cards = new Map(), messages = [], workbooks = new Map();
+    const cards = new Map(), messages = [], workbooks = new Map(), uploads = [];
     let wall = Date.parse('2026-12-13T14:55:00Z');
     const options = {
       filename: join(work, 'demo.sqlite'),
@@ -26,7 +123,7 @@ async function demo(output) {
         },
         async answer() {},
         async send(text) { messages.push(text); },
-        async upload(name, bytes) { workbooks.set(name, bytes); },
+        async upload(name, bytes) { uploads.push(name); workbooks.set(name, bytes); },
       },
     };
     const tick = iso => { wall = Date.parse(iso); return run(options); };
@@ -42,12 +139,18 @@ async function demo(output) {
       return messages[start];
     };
     const press = (id, label, queryId) => {
-      const button = cards.get(id).reply_markup.inline_keyboard.flat().find(entry => entry.text === label);
+      const matches = typeof label === 'function' ? label : text => text === label;
+      const button = cards.get(id).reply_markup.inline_keyboard.flat().find(entry => matches(entry.text));
       assert.ok(button, 'expected card button: ' + label);
       return update({ callback_query: { id: queryId, from, data: button.callback_data,
         message: { message_id: id, chat } } });
     };
 
+    if (reviewLegacy) {
+      const transcript = await legacyReview({ filename: options.filename, cards, command, press, uploads });
+      writeExample(output, transcript, workbooks);
+      return;
+    }
     await update(forward(1, 'يرجى إرسال تقرير الحضور اليوم الساعة ٥ ونص', wall / 1000 - 60));
     const [taskCardId] = cards.keys();
     const undecidedTask = cards.get(taskCardId).text;
@@ -145,21 +248,22 @@ async function demo(output) {
       '',
       'فحص 17:34: لم يتكرّر التذكير بعد تأكيد إنجاز التكليف.',
       'ملفّا Excel المرفقان يمثّلان حالة الأرشيف والمتابعة بعد التأكيد.',
-    ].join('\n') + '\n';
-    mkdirSync(output); // Require a fresh directory; never overwrite existing sample files.
-    writeFileSync(join(output, 'اقرأني.txt'), transcript, { flag: 'wx' });
-    for (const [name, bytes] of workbooks) writeFileSync(join(output, name), bytes, { flag: 'wx' });
+    ];
+    writeExample(output, transcript, workbooks);
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
 }
 
-if (process.argv.length !== 3) {
-  console.error('الاستخدام: npm run demo:local -- <مجلد-جديد>');
+const args = process.argv.slice(2);
+const reviewLegacy = args[0] === '--legacy-review';
+const [target] = reviewLegacy ? args.slice(1) : args;
+if (!target || target.startsWith('--') || args.length !== (reviewLegacy ? 2 : 1)) {
+  console.error('الاستخدام: npm run demo:local -- [--legacy-review] <مجلد-جديد>');
   process.exitCode = 1;
 } else {
-  const output = resolve(process.argv[2]);
-  demo(output).then(
+  const output = resolve(target);
+  demo(output, reviewLegacy).then(
     () => console.log('تم إنشاء تجربة محلية ببيانات تجريبية في: ' + output),
     error => { console.error(error.message); process.exitCode = 1; },
   );

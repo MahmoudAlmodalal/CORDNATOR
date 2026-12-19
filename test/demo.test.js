@@ -63,3 +63,42 @@ test('the offline demo produces a before-and-after transcript and real synthetic
   assert.equal(run().status, 1, 'an existing output directory must not be overwritten');
   assert.equal(readFileSync(join(output, 'اقرأني.txt'), 'utf8'), transcript);
 });
+
+test('the offline legacy review demo separates cancellation from a confirmed correction', async t => {
+  const work = mkdtempSync(join(tmpdir(), 'cordnator-legacy-demo-test-'));
+  t.after(() => rmSync(work, { recursive: true, force: true }));
+  const output = join(work, 'review');
+  const run = () => spawnSync(process.execPath, [resolve(__dirname, '../scripts/demo-local.js'), '--legacy-review', output], {
+    cwd: work, env: {}, encoding: 'utf8',
+  });
+  const result = run();
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(readdirSync(output).sort(), ['أرشيف الرسائل.xlsx', 'اقرأني.txt', 'متابعة التكليفات.xlsx'].sort());
+  const transcript = readFileSync(join(output, 'اقرأني.txt'), 'utf8');
+  const [audit, open, preview, cancel, confirm] = transcript.split(/^\s*[٢٣٤٥]\. /mu);
+  assert.match(audit, /بيانات تجريبية فقط/u);
+  assert.match(audit, /#42 · المحفوظ: تسليم · الحالي: متابعة · \/reply 42/u);
+  assert.doesNotMatch(audit, /الصفحتين/u);
+  assert.match(open, /المحفوظ «تسليم»، والتصنيف الحالي «متابعة»/u);
+  assert.match(preview, /التصنيف المقترح بعد تأكيد التعديل: متابعة/u);
+  assert.match(cancel, /أبلغ بالإنجاز[\s\S]*الموعد: 2026-12-13 17:30/u);
+  assert.match(cancel, /لم يبدأ تصدير Excel المعلّق/u);
+  assert.match(confirm, /قيد المتابعة[\s\S]*الموعد: 2026-12-13 17:30/u);
+  assert.match(confirm, /لا يوجد اختلاف/u);
+
+  const workbook = new ExcelJS.Workbook();
+  await workbook.xlsx.readFile(join(output, 'متابعة التكليفات.xlsx'));
+  const tracker = workbook.getWorksheet('متابعة التكليفات');
+  assert.equal(tracker.rowCount, 2);
+  assert.equal(tracker.getCell('A2').value, 10);
+  assert.equal(tracker.getCell('D2').value, '2026-12-13 17:30:00');
+  assert.equal(tracker.getCell('E2').value, 'قيد المتابعة');
+  assert.equal(tracker.getCell('F2').value, 'رفعت التقرير إلا الصفحتين الأخيرتين');
+  await workbook.xlsx.readFile(join(output, 'أرشيف الرسائل.xlsx'));
+  const archive = workbook.getWorksheet('أرشيف الرسائل');
+  assert.equal(archive.rowCount, 3);
+  assert.equal(archive.getCell('G3').value, 'مؤكد');
+  assert.equal(archive.getCell('H3').value, 10);
+  assert.equal(run().status, 1, 'an existing output directory must not be overwritten');
+  assert.equal(readFileSync(join(output, 'اقرأني.txt'), 'utf8'), transcript);
+});
