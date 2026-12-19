@@ -4164,6 +4164,46 @@ test('permission update and resend stay in the reply flow without a conjunction 
   assert.deepEqual(reminders.sort(), [1000, 1003]);
 });
 
+test('a fully resent named report after a permission repair is not confused with a partial resend', async t => {
+  const { classify } = require('../src/assignments');
+  const { replyOutcome } = require('../src/replies');
+  const after = 'عدلت صلاحية الرابط بعدين أرسلت تقرير الحضور ';
+  const full = after + 'كامل';
+  for (const text of [
+    full, after + 'بالكامل', 'عدلت صلاحية الرابط، وبعدين أرسلت تقرير الحضور كاملاً.',
+    'الرابط صار يفتح بعدها أعدت إرسال تقرير المتابعة بالكامل',
+  ]) {
+    assert.equal(classify(text), 'reply', text);
+    assert.equal(replyOutcome(text), 'done', text);
+  }
+  for (const text of [
+    after + 'كامل إلا صفحتين', after + 'ناقص صفحتين',
+    after + 'بالكامل على الرابط الغلط', after + 'بالكامل بس ما وصل',
+    'عدلت صلاحية الرابط بعدين رح أرسل تقرير الحضور كامل',
+    'عدلت صلاحية الرابط بعدين ما أرسلت تقرير الحضور كامل',
+    'عدلت صلاحية الرابط بعدين أرسلت التقرير كامل',
+  ]) assert.equal(replyOutcome(text), 'followup', text);
+
+  const now = new Date('2027-01-01T10:00:00Z');
+  const { db, forward, press } = fixture(t, now);
+  const at = now.getTime() / 1000, due = '2027-01-02T15:00:00.000Z';
+  const candidate = id => db.prepare('SELECT candidate_id FROM messages WHERE id=?').get(id).candidate_id;
+  const states = () => db.prepare('SELECT status FROM tasks ORDER BY id').all().map(row => row.status);
+  await forward(1, 'أرسل تقرير المتابعة بكرا الساعة ١٧', 42, at);
+  await forward(2, full, 42, at + 60);
+  assert.equal(candidate(2), null, 'do not fall back to a different task');
+  await forward(3, 'أرسل تقرير الحضور بكرا الساعة ١٧', 42, at + 120);
+  await forward(4, 'أرسل تقرير المتابعة بكرا الساعة ١٧', 42, at + 180);
+  await forward(5, full, 42, at + 240);
+  assert.equal(candidate(5), 3);
+  assert.deepEqual(states(), ['waiting', 'waiting', 'waiting']);
+  await press(1004, 'تأكيد الربط');
+  assert.deepEqual(states(), ['waiting', 'done', 'waiting']);
+  const reminders = [];
+  await sendReminders(db, new Date(due), async (_text, replyTo) => reminders.push(replyTo));
+  assert.deepEqual(reminders.sort(), [1000, 1003]);
+});
+
 test('a restored link leaves a task and reminder open until an explicit resend is confirmed', async t => {
   const now = new Date('2026-12-15T14:01:00Z');
   const { db, cards, forward, press } = fixture(t, now);

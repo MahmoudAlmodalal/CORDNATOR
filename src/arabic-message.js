@@ -106,9 +106,14 @@ const standalonePermissionUpdate = new RegExp(String.raw`^${leadingConjunction}$
 // exact permission update or restored-access phrase at the start.
 const accessSequence = String.raw`(?:(?:ثم|بعدين|بعدها)\s+)`;
 const accessThen = new RegExp(String.raw`^${leadingConjunction}(?:${permissionUpdateAction}(?:${permissionUpdateObject}|الصلاحي[ةه])|${restoredAccess})(?:(?:\s*[،,؛;.]\s*${leadingConjunction}|\s+[وف]\s*)${accessSequence}?|\s+${accessSequence})(.+)$`, 'u');
-const explicitReplacementDelivery = new RegExp(String.raw`^${completionPhrase}\s+(${namedDeliverySubject}|${ordinalVideo})[.!]*$`, 'u');
+// Completeness can qualify a supported named report, but is not part of
+// its title. Extra text (including an exception or a wrong link) is not evidence.
+const explicitReplacementDelivery = new RegExp(String.raw`^${completionPhrase}\s+(?:(${namedReportTitle})\s+(?:كاملا?|بالكامل)|(${namedDeliverySubject}|${ordinalVideo}))[.!]*$`, 'u');
 const accessUpdateTail = normalized => accessThen.exec(normalized)?.[1].trim();
-const replacementAfterAccess = tail => explicitReplacementDelivery.exec(tail)?.[1];
+function replacementAfterAccess(tail) {
+  const delivery = explicitReplacementDelivery.exec(tail);
+  return delivery?.[1] ?? delivery?.[2];
+}
 function deliveryAfterAccessUpdate(normalized) {
   const tail = accessUpdateTail(normalized);
   if (!tail) return null;
