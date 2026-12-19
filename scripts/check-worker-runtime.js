@@ -2811,19 +2811,25 @@ async function check(bundle, tooling) {
     await webhook(elapsed);
     const elapsedCard = 100 + sends.length;
     assert.match(sends.at(-1).text, /^الموعد: غير محدد$/mu);
+    assert.match(sends.at(-1).text, /المذكور مدة/u);
     await tick(200);
     await restart();
+    await webhook({ message_id: 2042, text: '/pending توضيح الموعد' });
+    assert.match(sends.at(-1).text, /مدة تحتاج موعدًا محددًا/u);
+    assert.match(sends.at(-1).text, / · مدة تحتاج موعدًا محددًا · \/task 2040/u);
     await tick(200);
     assert.equal(reminderAttempts.length, beforeElapsed);
     await webhook({ message_id: 2041, text: '١٨ يناير ٢٠٢٠ ١٦:٥٠', reply_to_message: { message_id: elapsedCard } });
     assert.match(edits.at(-1).text, /^الموعد: 2020-01-18 16:50$/mu);
+    await webhook({ message_id: 2043, text: '/pending توضيح الموعد' });
+    assert.doesNotMatch(sends.at(-1).text, /مدة تحتاج موعدًا محددًا/u);
     await tick(200);
     await tick(200);
     assert.deepEqual(reminderAttempts.slice(beforeElapsed).map(message => message.reply_parameters?.message_id), [elapsedCard]);
     assert.match(reminderAttempts.at(-1).text, /الموعد: 2020-01-18 16:50 بتوقيت القدس/u);
     await runtime.dispose();
     runtime = undefined;
-    console.log('Local workerd did not use the meeting clock as the deadline for a before-meeting offset and reminded once after coordinator confirmation.');
+    console.log('Local workerd preserved the duration clarification reason across restart and reminded once after coordinator confirmation.');
 
     stateDir = mkdtempSync(join(dataDir, 'schedule-result-probe-'));
     runtime = boot();

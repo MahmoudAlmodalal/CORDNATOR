@@ -2648,3 +2648,28 @@ test('a deadline before an event does not borrow its clock for a minute or fract
     '2026-12-17T14:00:00.000Z');
   assert.equal(parseDue('أرسل تقرير الاجتماع ومدته ٣٠ دقيقة بكرا الساعة ١٧', at).dueAt, '2026-12-14T15:00:00.000Z');
 });
+
+test('elapsed-time clarification explains the missing deadline without exposing the source text', () => {
+  const at = '2026-12-13T10:00:00.000Z';
+  for (const wording of [
+    'أرسل التقرير التجريبي الخاص خلال ٣٠ دقيقة من الاجتماع بكرا الساعة ١٧',
+    'أرسل التقرير التجريبي الخاص قبل نص ساعة من الاجتماع بكرا الساعة ١٧',
+  ]) {
+    const { dueAt, draft } = parseDue(wording, at);
+    assert.equal(dueAt, null);
+    const stored = readDueDraft(JSON.stringify(draft));
+    assert.equal(stored.elapsedReview, true);
+    assert.match(duePrompt(stored).text, /المذكور مدة/u);
+    assert.doesNotMatch(duePrompt(stored).text, /التجريبي الخاص|الاجتماع/u);
+    const nextWeek = duePrompt(stored).options.find(option => option.label === 'الأسبوع التالي').value;
+    assert.equal(readDueDraft(JSON.stringify(clarifyDue(stored, nextWeek).draft)).elapsedReview, true);
+    assert.equal(clarifyDue(stored, '2026-12-14').draft.elapsedReview, undefined);
+    assert.equal(enterDueDate(stored, '١٥ ديسمبر ٢٠٢٦').draft.elapsedReview, undefined);
+    assert.equal(enterDueDate(stored, '١٥ ديسمبر ٢٠٢٦ ١٦:٣٠').dueAt, '2026-12-15T14:30:00.000Z');
+    for (const invalid of [
+      { elapsedReview: 'fake private note' }, { elapsedReview: false }, { negatedReview: true },
+      { day: '2026-12-14' }, { hour: 14 },
+    ]) assert.equal(readDueDraft(JSON.stringify({ ...stored, ...invalid })), null);
+  }
+  assert.equal(parseDue('أرسل التقرير قبل الاجتماع بكرا الساعة ١٧', at).draft?.elapsedReview, undefined);
+});

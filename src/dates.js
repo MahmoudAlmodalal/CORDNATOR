@@ -43,7 +43,7 @@ function readDueDraft(raw) {
       ![null, 'am', 'pm', '24h'].includes(draft.period)) return null;
   if (draft.zoneReview != null && draft.zoneReview !== true) return null;
   // These reasons require a fresh clock choice. Only a clock range may retain a calendar day.
-  const reviews = ['weekdayReview', 'yearReview', 'rangeReview', 'clockRangeReview', 'calendarReview', 'negatedReview']
+  const reviews = ['weekdayReview', 'yearReview', 'rangeReview', 'clockRangeReview', 'calendarReview', 'negatedReview', 'elapsedReview']
     .filter(key => Object.hasOwn(draft, key));
   if (reviews.length > 1 || (reviews.length === 1 && (draft[reviews[0]] !== true ||
       (reviews[0] !== 'clockRangeReview' && (draft.day != null || draft.calendarChoices != null)) ||
@@ -470,7 +470,7 @@ function enterDueDate(draft, text) {
   if (hour == null && (draft.day || withoutZone !== normalized)) return null;
   const [day] = calendarCandidates(date, draft.page);
   if (!day || day.startsWith('0000-')) return null;
-  const { calendarChoices, weekdayReview, yearReview, rangeReview, calendarReview, negatedReview, ...base } = draft;
+  const { calendarChoices, weekdayReview, yearReview, rangeReview, calendarReview, negatedReview, elapsedReview, ...base } = draft;
   const dated = { ...base, day };
   return hour == null ? finish(dated) : finishExactClock(dated, hour, minute);
 }
@@ -872,8 +872,11 @@ function parseDue(text, anchorIso) {
     ? { text: reportDate } : separateDeliveryClause(normalized, anchor);
   const labeledDelivery = delivery?.text;
   const wording = labeledDelivery ?? normalized;
+  const elapsedClarification = () =>
+    finish({ page: anchor, day: null, hour: null, minute: 0, period: null, elapsedReview: true });
   // An event start is a cutoff, not a time at which to remind about delivery.
-  if (beforeEvent.test(wording)) return startDue(anchorIso);
+  const cutoff = beforeEvent.exec(wording);
+  if (cutoff) return elapsedDeadline.test(cutoff[0]) ? elapsedClarification() : startDue(anchorIso);
   const reference = [relativeSession.exec(wording), relativeWorkStart.exec(wording)]
     .filter(Boolean).sort((a, b) => a.index - b.index)[0];
   // A clock or date after a relative event can belong to that event. Keep
@@ -887,7 +890,7 @@ function parseDue(text, anchorIso) {
   }
   // An elapsed-time window or offset is not a civil deadline. Keep both
   // fields unset rather than treating the time of an event as delivery.
-  if (elapsedDeadline.test(deadlineText)) return startDue(anchorIso);
+  if (elapsedDeadline.test(deadlineText)) return elapsedClarification();
   const clauses = splitOutsideNumberedCalendarDays(deadlineText, alternativeDays);
   // A date or time attached to a duration's reference may be the start of
   // the duration, not the deadline (e.g. "two days after a dated meeting").
@@ -1028,6 +1031,7 @@ function duePrompt(draft) {
     options.push({ label: 'الأسبوع السابق', value: 'w' + shiftDay(draft.page, -7) },
       { label: 'الأسبوع التالي', value: 'w' + shiftDay(draft.page, 7) });
     const reason = draft.zoneReview ? 'الموعد مكتوب بتوقيت آخر. اختر التاريخ والوقت بتوقيت القدس.'
+      : draft.elapsedReview ? 'المذكور مدة، وليس موعد تسليم محددًا. اختر التاريخ والوقت بتوقيت القدس.'
       : draft.negatedReview ? 'ورد موعد منفيّ. اختر التاريخ والوقت المقصودين.'
         : draft.weekdayReview ? 'اسم يوم الأسبوع لا يطابق التاريخ المكتوب. اختر التاريخ والوقت المقصودين.'
         : draft.yearReview ? 'السنة غير واضحة في التاريخ المكتوب. اختر التاريخ الكامل والوقت.'
@@ -1071,7 +1075,7 @@ function clarifyDue(draft, value) {
   if (draft.alternatives) return { dueAt: draft.alternatives[Number(value.slice(3))], draft: null };
   if (value.startsWith('w')) return { dueAt: null, draft: { ...draft, page: value.slice(1) } };
   if (!draft.day) {
-    const { calendarChoices, weekdayReview, yearReview, rangeReview, calendarReview, negatedReview, ...base } = draft;
+    const { calendarChoices, weekdayReview, yearReview, rangeReview, calendarReview, negatedReview, elapsedReview, ...base } = draft;
     return value === 'calendar' ? { dueAt: null, draft: base } : finish({ ...base, day: value });
   }
   if (draft.nightBoundary) {
