@@ -160,7 +160,9 @@ function oneDriveStatusText(db, asOf, configured, telegramExportAvailable) {
   }
   if (retryAt) lines.push(`${pendingUnreadable ? 'مهلة الرفع المحفوظة حتى نحو' : 'الرفع مؤجّل حتى نحو'} ${formatDeadline(Math.ceil(retryAt / 60_000) * 60_000)}.`);
   if (retryDelayUnreadable) lines.push('تعذّر قراءة مهلة إعادة الرفع المحفوظة في OneDrive؛ أُوقف الرفع التلقائي حتى يمكن التحقّق من المهلة. راجع سجلّ التشغيل.');
-  if (telegramExportAvailable && pending && (pendingUnreadable || retryDelayUnreadable || retryAt)) {
+  // Telegram downloads do not depend on OneDrive. Offer them for a
+  // current failure as well as a paused queue, never for a stale attempt.
+  if (telegramExportAvailable && pending && (issue || pendingUnreadable || retryDelayUnreadable || retryAt)) {
     lines.push(`${telegramExcelDownloadHint(db, asOf)} (لا يغيّر حالة رفع OneDrive).`);
   }
   return lines.join('\n');

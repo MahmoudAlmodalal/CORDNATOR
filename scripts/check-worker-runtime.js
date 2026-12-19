@@ -2168,12 +2168,20 @@ async function check(bundle, tooling) {
     const passiveSeed = new DatabaseSync(unchangedFile);
     try {
       passiveSeed.prepare("INSERT INTO settings(key,value) VALUES('export_pending','41')").run();
+      passiveSeed.prepare("INSERT INTO settings(key,value) VALUES('export_last_issue',?)")
+        .run(JSON.stringify({ generation: '41', file: 'archive', status: 403 }));
       passiveSeed.prepare(`INSERT INTO messages(id,message_key,original_text,received_at,type,review,card_id,pending_view)
         VALUES(1834,'preview-queue-fixture','ملاحظة اختبارية','2020-01-15T15:30:00Z','note','recorded',987654,'{}')`).run();
     } finally { passiveSeed.close(); }
     runtime = boot(Object.fromEntries(['MS_CLIENT_ID', 'MS_CLIENT_SECRET', 'MS_REFRESH_TOKEN']
       .map(key => [key, { type: 'json', value: 'synthetic' }])));
     const passiveEditsStart = edits.length;
+    const priorSyncDownloads = downloads.length;
+    await webhook({ message_id: 1835, text: '/sync' });
+    assert.match(sends.at(-1).text, /ملف الأرشيف:.+HTTP 403/u);
+    assert.match(sends.at(-1).text, /لطلب ملفّي Excel الحاليّين في محادثة Telegram الخاصة: \/export/u);
+    assert.equal(downloads.length, priorSyncDownloads);
+    assert.equal(unexpectedPreviewUploads, 0);
     await press(unchangedReplyCard, deadlineButton(unchangedCard(), 'اختيار تكليف آخر'));
     const passiveChoice = unchangedCard().reply_markup.inline_keyboard.flat().find(button => button.text.startsWith('#1831 '));
     assert.ok(passiveChoice);
@@ -2190,6 +2198,8 @@ async function check(bundle, tooling) {
     const passiveStore = new DatabaseSync(unchangedFile, { readOnly: true });
     try {
       assert.equal(passiveStore.prepare("SELECT value FROM settings WHERE key='export_pending'").get().value, '41');
+      assert.deepEqual(JSON.parse(passiveStore.prepare("SELECT value FROM settings WHERE key='export_last_issue'").get().value),
+        { generation: '41', file: 'archive', status: 403 });
       assert.equal(passiveStore.prepare('SELECT pending_view FROM messages WHERE id=1834').get().pending_view, '{}');
       assert.ok(passiveStore.prepare('SELECT pending_view FROM messages WHERE id=1832').get().pending_view);
       assert.equal(passiveStore.prepare('SELECT draft FROM messages WHERE id=1832').get().draft, null);

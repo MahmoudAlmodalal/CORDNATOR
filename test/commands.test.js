@@ -1839,6 +1839,49 @@ test('/sync reports an unreadable OneDrive retry delay only when a configured up
   } finally { db.close(); }
 });
 
+test('Cloudflare sync offers Excel in Telegram after a current OneDrive failure without starting either transfer', async () => {
+  const { sendSyncReport } = require('../src/sync-report');
+  const db = openDb();
+  try {
+    const now = Date.parse('2026-01-15T12:00:00Z');
+    const save = db.prepare('INSERT OR REPLACE INTO settings(key,value) VALUES (?,?)');
+    const snapshot = () => db.prepare("SELECT * FROM settings WHERE key NOT GLOB 'sync_report:*' ORDER BY key").all();
+    let message_id = 300;
+    const status = async (runtime = 'Cloudflare', trainers = []) => {
+      const replies = [], before = snapshot();
+      await sendSyncReport(db, trainers, { chat: { id: 7 }, message_id: ++message_id }, { month: '' },
+        async text => replies.push(text), () => now, { runtime, oneDriveConfigured: true });
+      assert.equal(replies.length, 1);
+      assert.deepEqual(snapshot(), before);
+      return replies[0];
+    };
+    const shortcut = /لطلب ملفّي Excel الحاليّين في محادثة Telegram الخاصة: \/export \(لا يغيّر حالة رفع OneDrive\)/u;
+    save.run('export_pending', '3');
+    assert.doesNotMatch(await status(), /\/export/u, 'healthy queued uploads do not need a workaround');
+    for (const code of [401, 403, 404]) {
+      save.run('export_last_issue', JSON.stringify({ generation: '3', file: 'archive', status: code }));
+      const text = await status();
+      assert.match(text, new RegExp('HTTP ' + code));
+      assert.match(text, shortcut);
+    }
+    assert.doesNotMatch(await status('n8n'), /\/export/u);
+    assert.doesNotMatch(await status('Cloudflare', null), /\/export/u, 'an invalid directory blocks the download');
+    save.run('scheduled_telegram_throttle', JSON.stringify({ until: now + 120_000, attempts: 1 }));
+    assert.match(await status(), /في محادثة Telegram الخاصة بعد انتهاء مهلة Telegram: \/export/u);
+    db.exec("DELETE FROM settings WHERE key='scheduled_telegram_throttle'");
+    save.run('export_last_issue', JSON.stringify({ generation: '3', file: 'archive', status: null, unconfirmed: true }));
+    assert.match(await status(), shortcut);
+    for (const issue of [
+      { generation: '2', file: 'archive', status: 403 },
+      { generation: '3', file: 'tracking', status: 403 },
+    ]) {
+      save.run('export_last_issue', JSON.stringify(issue));
+      const stale = await status();
+      assert.doesNotMatch(stale, /HTTP 403|\/export/u);
+    }
+  } finally { db.close(); }
+});
+
 test('/sync distinguishes a damaged Telegram retry delay from an active or absent pause', async () => {
   const { sendSyncReport } = require('../src/sync-report');
   const db = openDb();
