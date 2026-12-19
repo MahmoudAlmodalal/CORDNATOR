@@ -6849,3 +6849,39 @@ test('monthly plans do not infer delivery timing from incomplete confirmed reply
   ]);
   assert.deepEqual(db.prepare('SELECT status FROM tasks ORDER BY id').all().map(r => r.status), ['done', 'done']);
 });
+
+test('Sheets clears only the stale generated delivery timing if the confirmed timestamps are unusable', async t => {
+  const db = openDb();
+  t.after(() => db.close());
+  const trainer = { id: 'a', name: 'مدرّب تجريبي', google_sheets: { '2026-12': 'fake-december' } };
+  loadTrainers(db, [trainer]);
+  db.exec(`INSERT INTO tasks(id,trainer_id,title,due_at,status,last_reply_id)
+    VALUES(1,'a','تقرير الشهر','2026-12-15T14:00:00Z','done',11);
+    INSERT INTO messages(id,message_key,original_text,original_at,received_at,trainer_id,type,review,task_id,outcome) VALUES
+    (1,'fixture:1','أرسل التقرير',NULL,'2026-12-15T08:00:00Z','a','request','recorded',1,NULL),
+    (11,'fixture:11','تم رفع التقرير','2026-12-15T13:00:00Z','2026-12-15T14:30:00Z','a','reply','confirmed',1,'done');`);
+  const { workbook } = fakeWorkbook(trainer.name, 12, 2026);
+  const plan = workbook.sheets[0].data[0].rowData;
+  const writes = [];
+  const api = { async read() { return structuredClone(workbook); },
+    async write(id, requests) { writes.push(requests); applyCellChanges(workbook, requests); } };
+  const now = new Date('2026-12-15T16:00:00Z');
+  const sync = () => syncTrainerSheets(db, sheetTargets([trainer]), api, now, () => now.getTime());
+  await sync();
+  const owned = plan.find(r => r.values?.some(value => value?.note?.includes('|plan:1|')));
+  assert.equal(owned.values[3].userEnteredValue.stringValue, 'تم التسليم قبل الموعد');
+  const notes = structuredClone(owned.values[4]);
+  assert.equal(notes.userEnteredValue.stringValue, 'آخر رد مؤكّد: تم رفع التقرير');
+  owned.values[6] = { note: 'تعليق يدوي خاص', userEnteredValue: { formulaValue: '=1+1' } };
+  const manual = structuredClone(owned.values[6]);
+  db.exec(`UPDATE messages SET original_at='2026-12-15',received_at='2026-12-15T14:30:00' WHERE id=11`);
+  markDirty(db);
+  await sync();
+  assert.equal(owned.values[3].userEnteredValue, undefined);
+  assert.deepEqual(owned.values[4], notes);
+  assert.deepEqual(owned.values[6], manual);
+  assert.deepEqual({ ...db.prepare('SELECT status,last_reply_id FROM tasks WHERE id=1').get() },
+    { status: 'done', last_reply_id: 11 });
+  await sync();
+  assert.equal(writes.length, 2);
+});
