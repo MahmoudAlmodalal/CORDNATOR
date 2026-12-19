@@ -2358,3 +2358,26 @@ test('an inline correction to a different date cannot borrow either clock', () =
   }
   assert.equal(parseDue('أرسل التقرير السبت الساعة ١٧:٠٠ (قصدي الأحد بتوقيت القاهرة)', anchor).draft.zoneReview, true);
 });
+
+test('a labeled or approximate correction to another day still requests an exact time', () => {
+  const anchor = '2026-12-31T14:00:00Z';
+  for (const wording of [
+    'أقصد موعد التسليم الأحد',
+    'أقصد موعد التسليم: الأحد مساءً',
+    'قصدي الأحد مساءً',
+    'قصدي الأحد عند المغرب',
+    'أقصد آخر موعد للتسليم يوم الأحد الصبح',
+  ]) {
+    const result = parseDue(`أرسل تقرير نهاية السنة: موعد التسليم السبت الساعة ١٧:٠٠ (${wording})`, anchor);
+    assert.equal(result.dueAt, null, wording);
+    assert.deepEqual(result.draft.calendarChoices, ['2027-01-02', '2027-01-03'], wording);
+    assert.equal(result.draft.hour, null, wording);
+    assert.doesNotMatch(duePrompt(result.draft).text, /الوقت المكتوب/u, wording);
+  }
+  assert.equal(parseDue('أرسل التقرير السبت الساعة ١٧:٠٠ (أقصد موعد التسليم السبت)', anchor).dueAt,
+    '2027-01-02T15:00:00.000Z');
+  assert.equal(parseDue('أرسل التقرير السبت الساعة ١٧:٠٠ (أقصد التقرير بصيغة PDF)', anchor).dueAt,
+    '2027-01-02T15:00:00.000Z');
+  assert.equal(parseDue('أرسل التقرير السبت الساعة ١٧:٠٠ (أقصد موعد التسليم الأحد مساءً بتوقيت القاهرة)', anchor)
+    .draft.zoneReview, true);
+});

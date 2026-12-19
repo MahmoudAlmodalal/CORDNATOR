@@ -659,14 +659,20 @@ function hasSharedNumberedDayClock(text, dates) {
 const inlineCorrection = String.raw`(?<![\p{L}\p{M}\p{N}_])(?:قصدي|اقصد)(?![\p{L}\p{M}\p{N}_])`;
 const inlineDayCorrection = new RegExp(inlineCorrection, 'u');
 const inlineClockChoices = new RegExp(String.raw`${inlineCorrection}|${clockSlash}`, 'u');
-const correctedDayPhrase = new RegExp(String.raw`^${mixedDateEndpoint}${dayEndpointClock}${rangeReplyEnd}`, 'u');
+// A period without a clock still identifies the corrected day, but cannot
+// supply a reminder time. Keep the whole correction anchored.
+const approximatePeriodSuffix = String.raw`${inlineSpace}(?:${periodWords}|${approximateHourWords})`;
+const correctedDayPhrase = new RegExp(
+  String.raw`^${mixedDateEndpoint}(?:${dayEndpointClock}|${approximatePeriodSuffix})${rangeReplyEnd}`, 'u');
 
 function conflictingCorrectedDays(text, anchor) {
   const parts = text.split(inlineDayCorrection);
   if (parts.length !== 2 || otherEventMention.test(text)) return null;
   const [original, correction] = parts;
-  const corrected = correction.trim().replace(/\)\s*([.!؟?]*)$/u, '$1').trim()
+  const phrase = correction.trim().replace(/\)\s*([.!؟?]*)$/u, '$1').trim()
     .replace(localReplyZone, '').trim();
+  const label = deliveryLabel.exec(phrase);
+  const corrected = label ? phrase.slice(label[0].length).replace(/^\s*:\s*/u, '').trim() : phrase;
   // A correction to the report title or a bare clock isn't a second day.
   if (!correctedDayPhrase.test(corrected)) return null;
   const originalDays = [...new Set(calendarCandidates(original, anchor))];

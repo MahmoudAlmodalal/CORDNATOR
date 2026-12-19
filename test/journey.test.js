@@ -3643,7 +3643,7 @@ test('a deadline after a year-end report title and colon schedules one reminder'
 test('an inline correction to a later day waits for a coordinator-set clock before one reminder', async t => {
   const now = new Date('2026-12-31T14:00:00Z');
   const { db, cards, forward, update, chat } = fixture(t, now);
-  const archived = 'أرسل تقرير نهاية السنة: موعد التسليم السبت الساعة ١٧:٠٠ (قصدي الأحد)';
+  const archived = 'أرسل تقرير نهاية السنة: موعد التسليم السبت الساعة ١٧:٠٠ (أقصد موعد التسليم: الأحد مساءً)';
   await forward(1, archived, 42, now.getTime() / 1000);
   const task = () => db.prepare('SELECT due_at, due_draft FROM tasks WHERE id=1').get();
   assert.equal(task().due_at, null);
