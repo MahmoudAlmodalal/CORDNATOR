@@ -4,7 +4,7 @@ const { readFileSync } = require('node:fs');
 const { run } = require('../src/runtime');
 const { coordinatorConfig } = require('../src/coordinator-config');
 const { ProviderRequestError, TelegramCredentialUnavailableError, TelegramSendUnconfirmedError, MissingSheetsConfirmationError,
-  UnverifiedSpreadsheetError, requireUploadConfirmation, httpErrorStatus, telegramErrorStatus } = require('../src/provider-errors');
+  MissingUploadConfirmationError, UnverifiedSpreadsheetError, requireUploadConfirmation, httpErrorStatus, telegramErrorStatus } = require('../src/provider-errors');
 const { folderMetadataUrl, readFolderMetadata, workbookUploadUrl } = require('../src/onedrive-destination');
 const { usableMessageId } = require('../src/archive');
 const deletedCard = Symbol('deleted Telegram card');
@@ -128,11 +128,20 @@ function oneDriveUpload(context) {
     return receipt;
   };
   return Object.assign(async (filename, buffer, destination) => {
-    const receipt = await request('OneDrive upload', {
-      method: 'PUT', url: workbookUploadUrl(destination, filename),
-      headers: { 'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' },
-      body: buffer,
-    });
+    const url = workbookUploadUrl(destination, filename);
+    let receipt;
+    try {
+      receipt = await request('OneDrive upload', {
+        method: 'PUT', url,
+        headers: { 'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' },
+        body: buffer,
+      });
+    } catch (error) {
+      // Without an HTTP result, the authenticated helper does not establish
+      // whether the file request started or whether OneDrive received it.
+      if (error instanceof ProviderRequestError && error.status == null) throw new MissingUploadConfirmationError();
+      throw error;
+    }
     requireUploadConfirmation(receipt, filename, buffer.byteLength, destination);
   }, {
     async resolveDestination() {

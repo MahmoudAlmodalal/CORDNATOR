@@ -469,3 +469,42 @@ for (const mismatch of ['archive drive', 'tracking folder']) test(`rejects a Gra
   assert.deepEqual(writes, mismatch.startsWith('archive') ? [archive, archive, tracking] : [archive, tracking, tracking]);
   assert.match(await report(702), /آخر رفع مؤكّد للملفّين:/u);
 });
+
+for (const lostFile of ['أرشيف الرسائل.xlsx', 'متابعة التكليفات.xlsx']) test(`statusless n8n OneDrive failure leaves ${lostFile} unconfirmed`, async t => {
+  const archive = 'أرشيف الرسائل.xlsx', tracking = 'متابعة التكليفات.xlsx';
+  const writes = [];
+  let lookupFails = false, loseFile = true, lookups = 0;
+  const { filename, report, tick } = setup(t, [], {
+    upload: oneDriveUpload({ helpers: { async httpRequestWithAuthentication(_, { url, method }) {
+      if (method === 'GET') {
+        lookups++;
+        if (lookupFails) throw Error('private synthetic lookup error');
+        return oneDriveFolder;
+      }
+      assert.equal(method, 'PUT');
+      const file = decodeURIComponent(new URL(url).pathname).split('/').at(-2).replace(/:$/u, '');
+      writes.push(file);
+      if (loseFile && file === lostFile) throw new TypeError('private synthetic upload error');
+      return { id: 'synthetic-file' };
+    } } }),
+  });
+  const db = openDb(filename);
+  try { markDirty(db); } finally { db.close(); }
+  lookupFails = true;
+  await assert.rejects(tick(), error =>
+    error.message === 'OneDrive folder lookup: request failed' && !/private synthetic lookup error/u.test(error.stack));
+  assert.match(await report(610), /تعذّر التحقّق من وجهة OneDrive/u);
+  assert.deepEqual(writes, []);
+  lookupFails = false;
+  await assert.rejects(tick(), error =>
+    error.message === 'OneDrive upload: missing or invalid confirmation' && !/private synthetic upload error/u.test(error.stack));
+  const diagnostic = await report(611);
+  assert.match(diagnostic, lostFile === archive ? /ملف الأرشيف: لم يصل تأكيد الرفع/u : /ملف المتابعة: لم يصل تأكيد الرفع/u);
+  assert.doesNotMatch(diagnostic, /private synthetic|آخر رفع مؤكّد للملفّين:/u);
+  assert.equal(lookups, 2);
+  assert.deepEqual(writes, lostFile === archive ? [archive] : [archive, tracking]);
+  loseFile = false;
+  await tick();
+  assert.deepEqual(writes, lostFile === archive ? [archive, archive, tracking] : [archive, tracking, tracking]);
+  assert.match(await report(612), /آخر رفع مؤكّد للملفّين:/u);
+});
