@@ -339,6 +339,8 @@ test('n8n skips all Graph writes after folder change and resumes only tracking i
   await assert.rejects(tick(), /OneDrive destination changed/u);
   const mismatch = await report(401);
   assert.match(mismatch, /تغيّر حساب OneDrive أو مجلد الرفع/u);
+  assert.match(mismatch, /تأكيد الأرشيف يخصّ الوجهة الأصلية فقط؛ ملف المتابعة معلّق/u);
+  assert.doesNotMatch(mismatch, /^رُفع الأرشيف؛/mu);
   assert.doesNotMatch(mismatch, /private-recreated-folder|synthetic-folder|synthetic-drive/u);
   assert.equal(lookups, 2, '/sync must not read OneDrive');
   assert.deepEqual(writes, ['أرشيف الرسائل.xlsx', 'متابعة التكليفات.xlsx']);

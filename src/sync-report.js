@@ -136,7 +136,9 @@ function oneDriveStatusText(db, asOf, configured, telegramExportAvailable) {
   }
   if (pendingUnreadable) lines.push('تعذّر قراءة سجلّ انتظار الرفع في OneDrive؛ أُوقف الرفع التلقائي. راجع سجلّ التشغيل والنسخة الاحتياطية.');
   else if (pending) {
-    if (archiveMatchesEarlier) lines.push('الأرشيف المرفوع مطابق؛ ملف المتابعة بانتظار الرفع.');
+    if (archiveUploaded && destinationIssue === 'changed') {
+      lines.push('تأكيد الأرشيف يخصّ الوجهة الأصلية فقط؛ ملف المتابعة معلّق.');
+    } else if (archiveMatchesEarlier) lines.push('الأرشيف المرفوع مطابق؛ ملف المتابعة بانتظار الرفع.');
     else if (archiveUploaded) lines.push('رُفع الأرشيف؛ ملف المتابعة بانتظار الرفع.');
     else {
       lines.push('ملفّا الأرشيف والمتابعة بانتظار الرفع.');

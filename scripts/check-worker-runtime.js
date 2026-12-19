@@ -2305,6 +2305,7 @@ async function check(bundle, tooling) {
     assert.equal(oneDriveProbe.lookups, 2);
     const heldOneDrive = await status(1846);
     assert.match(heldOneDrive, /تغيّر حساب OneDrive أو مجلد الرفع/u);
+    assert.match(heldOneDrive, /تأكيد الأرشيف يخصّ الوجهة الأصلية فقط/u);
     assert.doesNotMatch(heldOneDrive, /fixture-reconnected-drive|fixture-folder|آخر رفع مؤكّد للملفّين:/u);
     assert.equal(oneDriveProbe.lookups, 2, '/sync does not read Graph');
 
