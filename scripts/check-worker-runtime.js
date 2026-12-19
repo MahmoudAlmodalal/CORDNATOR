@@ -83,6 +83,7 @@ async function check(bundle, tooling) {
   let throttleMicrosoftToken = false;
   let oneDriveProbe = null;
   const graphFixtureToken = 'synthetic-graph-probe';
+  const graphRedirectFixture = 'https://onedrive-redirect.invalid/unused';
   let rangeNoticeWithoutReceipt = null;
   let tapSequence = 0;
   const bindings = Object.fromEntries(Object.entries({
@@ -113,6 +114,10 @@ async function check(bundle, tooling) {
             assert.equal(request.method, 'POST');
             return Response.json({ access_token: graphFixtureToken });
           }
+          if (request.url === graphRedirectFixture && oneDriveProbe) {
+            oneDriveProbe.redirectsFollowed++;
+            return new Response(null, { status: 418 });
+          }
           if (url.hostname === 'graph.microsoft.com' && oneDriveProbe) {
             assert.equal(request.headers.get('authorization'), 'Bearer ' + graphFixtureToken);
             const path = decodeURIComponent(url.pathname);
@@ -130,6 +135,9 @@ async function check(bundle, tooling) {
             oneDriveProbe.puts.push(file);
             if (file === 'متابعة التكليفات.xlsx' && oneDriveProbe.rejectTracking) {
               return new Response('synthetic tracking refusal', { status: 403 });
+            }
+            if (file === 'متابعة التكليفات.xlsx' && oneDriveProbe.redirectTracking) {
+              return new Response(null, { status: 307, headers: { Location: graphRedirectFixture } });
             }
             return Response.json({ id: 'synthetic-drive-item', name: file, size: bytes.length,
               parentReference: { driveId: 'fixture-original-drive',
@@ -2281,7 +2289,8 @@ async function check(bundle, tooling) {
     const exportTaskId = 1840;
     runtime = boot();
     await webhook({ ...forward, message_id: exportTaskId, text: 'يرجى إرسال تقرير اختبار OneDrive بتاريخ 2096-01-15 الساعة ١٧ : ٣٠' });
-    oneDriveProbe = { drive: 'fixture-original-drive', rejectTracking: true, puts: [], lookups: 0 };
+    oneDriveProbe = { drive: 'fixture-original-drive', rejectTracking: true, redirectTracking: false,
+      puts: [], lookups: 0, redirectsFollowed: 0 };
     await restart(localMicrosoft);
     await tick(500);
     assert.deepEqual(oneDriveProbe.puts, bothFiles);
@@ -2305,9 +2314,17 @@ async function check(bundle, tooling) {
     assert.deepEqual(oneDriveProbe.puts, [...bothFiles, bothFiles[1]]);
     assert.match(await status(1847), /ملف المتابعة: لم يصل تأكيد الرفع/u);
     oneDriveProbe.wrongReceipt = false;
-    await tick(200);
+    oneDriveProbe.redirectTracking = true;
+    await tick(500);
     assert.deepEqual(oneDriveProbe.puts, [...bothFiles, bothFiles[1], bothFiles[1]]);
-    assert.match(await status(1848), /آخر رفع مؤكّد للملفّين:/u);
+    assert.equal(oneDriveProbe.redirectsFollowed, 0, 'the authenticated upload must not follow an alternate URL');
+    const redirectStatus = await status(1848);
+    assert.match(redirectStatus, /ملف المتابعة: لم يصل تأكيد الرفع/u);
+    assert.doesNotMatch(redirectStatus, /onedrive-redirect|آخر رفع مؤكّد للملفّين:/u);
+    oneDriveProbe.redirectTracking = false;
+    await tick(200);
+    assert.deepEqual(oneDriveProbe.puts, [...bothFiles, bothFiles[1], bothFiles[1], bothFiles[1]]);
+    assert.match(await status(1849), /آخر رفع مؤكّد للملفّين:/u);
     await runtime.dispose();
     runtime = undefined;
     oneDriveProbe = null;
@@ -2321,6 +2338,7 @@ async function check(bundle, tooling) {
       assert.ok(setting.get('export_last_success')?.value);
     } finally { finalOneDrive.close(); }
     console.log('Local workerd retained the pinned OneDrive folder across restart, refused a different drive, and finished only the previously unconfirmed workbook.');
+    console.log('Local workerd did not follow a OneDrive upload redirect or mark its workbook confirmed.');
 
     stateDir = mkdtempSync(join(dataDir, 'legacy-confirmed-reply-outcome-probe-'));
     runtime = boot();
