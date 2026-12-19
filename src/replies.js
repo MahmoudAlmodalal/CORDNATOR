@@ -799,7 +799,7 @@ function deliverySubjectForReply(reply) {
   // for a status update or a genuine resend without changing the outcome.
   const pages = reportedPageShortage(delivery, leadingSubject)?.subject;
   if (pages && specificReportTitle.test(pages)) return { names: [pages], standalone: true, requireMatch: true };
-  for (const { subject } of reportedRequiredFeatures(delivery, leadingSubject, requiredSectionFeatures)) {
+  for (const { subject } of reportedRequiredFeatures(delivery, leadingSubject, requiredFeatures)) {
     if (specificReportTitle.test(subject)) return { names: [subject], standalone: true, requireMatch: true };
   }
   if (leadingSubject) return null;

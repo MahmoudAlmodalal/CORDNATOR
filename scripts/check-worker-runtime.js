@@ -2023,11 +2023,15 @@ async function check(bundle, tooling) {
       date: datedRequest.date + 300, forward_origin: { ...datedRequest.forward_origin, date: datedRequest.date + 300 } });
     const pageResendCard = 100 + sends.length;
     assert.ok(!sends.at(-1).reply_markup.inline_keyboard.flat().some(button => button.text === 'تأكيد الربط'));
+    await webhook({ ...datedRequest, message_id: 1821, text: 'رفعت تقرير الحضور بدون موافقة المشرف المطلوبة وبعدين أرسلت تقرير الحضور المعتمد من المشرف',
+      date: datedRequest.date + 360, forward_origin: { ...datedRequest.forward_origin, date: datedRequest.date + 360 } });
+    const approvalResendCard = 100 + sends.length;
+    assert.ok(!sends.at(-1).reply_markup.inline_keyboard.flat().some(button => button.text === 'تأكيد الربط'));
     await runtime.dispose();
     runtime = undefined;
     const namedLinkPath = findDisposableTracker(stateDir, [1826]);
     const namedLinkSeed = new DatabaseSync(namedLinkPath);
-    let staleChoice, staleDeniedChoice, staleResendChoice, staleSectionChoice, stalePageChoice;
+    let staleChoice, staleDeniedChoice, staleResendChoice, staleSectionChoice, stalePageChoice, staleApprovalChoice;
     try {
       const row = namedLinkSeed.prepare('SELECT candidate_id,revision FROM messages WHERE id=1827').get();
       assert.equal(row.candidate_id, null);
@@ -2049,6 +2053,10 @@ async function check(bundle, tooling) {
       assert.equal(pages.candidate_id, null);
       namedLinkSeed.prepare('UPDATE messages SET candidate_id=1826 WHERE id=1822').run();
       stalePageChoice = ['1822', pages.revision, 'confirm', '1826'].join(':');
+      const approval = namedLinkSeed.prepare('SELECT candidate_id,revision FROM messages WHERE id=1821').get();
+      assert.equal(approval.candidate_id, null);
+      namedLinkSeed.prepare('UPDATE messages SET candidate_id=1826 WHERE id=1821').run();
+      staleApprovalChoice = ['1821', approval.revision, 'confirm', '1826'].join(':');
     } finally { namedLinkSeed.close(); }
     const beforeStaleReminder = reminderAttempts.length;
     runtime = boot();
@@ -2077,6 +2085,9 @@ async function check(bundle, tooling) {
     await press(pageResendCard, stalePageChoice);
     assert.match(answers.at(-1).text, /ما انحفظ الربط/u);
     assert.match(edits.at(-1).text, /لا يوجد تكليف مطابق/u);
+    await press(approvalResendCard, staleApprovalChoice);
+    assert.match(answers.at(-1).text, /ما انحفظ الربط/u);
+    assert.match(edits.at(-1).text, /لا يوجد تكليف مطابق/u);
     await tick(200);
     assert.equal(reminderAttempts.length, beforeStaleReminder + 1);
     assert.equal(reminderAttempts.at(-1).reply_parameters?.message_id, unrelatedTaskCard);
@@ -2090,8 +2101,8 @@ async function check(bundle, tooling) {
     try {
       assert.deepEqual({ ...linkCheck.prepare('SELECT status,last_reminder_for FROM tasks WHERE id=1826').get() },
         { status: 'waiting', last_reminder_for: '2020-01-15T15:30:00.000Z' });
-      assert.deepEqual(linkCheck.prepare('SELECT task_id,review FROM messages WHERE id IN (1822,1823,1824,1825,1827) ORDER BY id').all()
-        .map(row => ({ ...row })), Array(5).fill({ task_id: null, review: 'pending' }));
+      assert.deepEqual(linkCheck.prepare('SELECT task_id,review FROM messages WHERE id IN (1821,1822,1823,1824,1825,1827) ORDER BY id').all()
+        .map(row => ({ ...row })), Array(6).fill({ task_id: null, review: 'pending' }));
     } finally { linkCheck.close(); }
     console.log('Local workerd blocked stale named-report suggestions and preserved the unrelated reminder after restart.');
 
