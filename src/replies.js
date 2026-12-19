@@ -396,14 +396,18 @@ const requiredSectionFeatures = [
   requiredReportSection(conclusionSection),
   requiredReportSection(referenceSection),
 ];
-// This exception describes the pages of the same document as the
-// missing signature. The resend has to assert both completeness and signing.
-const unsignedPages = bothOrders(incompletePageBody, String.raw`(?:بدون|من\s+دون)\s+${requiredSignature}`);
-const completeSignedPages = String.raw`(?:كاملا?|بالكامل)\s+(?:(?:مع\s+|ب)${requiredSignature}|و\s*${signed})`;
+// The page count and the other requirement describe the same document.
+function requiredPagesAndFeature(required, repaired) {
+  const missing = bothOrders(incompletePageBody, String.raw`(?:بدون|من\s+دون)\s+${required}`);
+  const restored = String.raw`(?:كاملا?|بالكامل)\s+(?:(?:مع\s+|ب)${required}|و\s*${repaired})`;
+  return requiredDocumentClause(missing, restored);
+}
 
 const requiredFeatures = [
   ...requiredSectionFeatures,
-  requiredDocumentClause(unsignedPages, completeSignedPages),
+  requiredPagesAndFeature(requiredSignature, signed),
+  requiredPagesAndFeature(requiredSeal, sealed),
+  requiredPagesAndFeature(requiredSupervisorApproval, supervisorApproved),
   requiredReportMarkAndSection(signatureName, signed, conclusionSection),
   requiredReportMarkAndSection(signatureName, signed, referenceSection),
   requiredReportMarkAndSection(sealName, sealed, conclusionSection),
