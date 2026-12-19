@@ -1983,7 +1983,7 @@ async function check(bundle, tooling) {
     stateDir = mkdtempSync(join(dataDir, 'keep-deadline-probe-'));
     runtime = boot();
     const keptTask = { ...datedRequest, message_id: 2011,
-      text: 'أرسل تقرير نهاية السنة المالية: موعد التسليم بتاريخ ١٥ يناير ٢٠٢٠ الساعة ١٧:٣٠ بتوقيت القدس' };
+      text: 'أرسل تقرير نهاية السنة المالية (صيغة الملف: PDF): موعد التسليم بتاريخ ١٥ يناير ٢٠٢٠ الساعة ١٧:٣٠ بتوقيت القدس' };
     const reminderBaseline = reminderAttempts.length;
     const downloadsBaseline = downloads.length;
     await webhook(keptTask);
@@ -2132,9 +2132,10 @@ async function check(bundle, tooling) {
         { id: 2023, status: 'waiting', due_at: '2020-01-20T16:45:00.000Z', last_reminder_for: '2020-01-20T16:45:00.000Z' },
       ]);
       assert.equal(JSON.parse(keptStore.prepare('SELECT due_draft FROM tasks WHERE id=2019').get().due_draft).yearReview, true);
-      assert.equal(keptStore.prepare('SELECT card_id FROM messages WHERE id=2011').get().card_id, keptCard);
+      const archivedTitle = keptStore.prepare('SELECT card_id, original_text FROM messages WHERE id=2011').get();
+      assert.deepEqual({ ...archivedTitle }, { card_id: keptCard, original_text: keptTask.text });
     } finally { keptStore.close(); }
-    console.log('Local workerd preserved the explicit deadline after a report-title colon and sent its reminder once across restarts; a conflicting correction stayed unscheduled until an exact reply.');
+    console.log('Local workerd preserved the archived format note and the explicit deadline after a report-title colon and sent its reminder once across restarts; a conflicting correction stayed unscheduled until an exact reply.');
     console.log('Local workerd kept all three inline correction dates across restart, sent no reminder after choosing the day alone, and sent one after saving a new clock.');
     console.log('Local workerd kept meeting and delivery zones separate across restart and reminded on a foreign deadline only after an exact Jerusalem reply.');
     console.log('Local workerd preserved a shared clock across restart and sent one reminder for the selected written Gregorian date, leaving the missing year unresolved.');
