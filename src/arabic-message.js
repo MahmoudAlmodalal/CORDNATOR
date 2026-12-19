@@ -105,7 +105,11 @@ function deliveryAfterAccessUpdate(normalized) {
   // Only a complete, adjacent resend of the named file counts here.
   return explicitReplacementDelivery.test(tail) ? 'done' : 'followup';
 }
-const startsWithAccessFailure = normalized => standaloneAccessReport.test(normalizePermissionScreenPunctuation(normalized));
+// Keep a known link problem in the reply flow even when the trainer
+// omits the comma before a connected follow-up.
+const linkIssueWithContinuation = new RegExp(String.raw`^${leadingConjunction}${linkReference}(?:${linkExpiry}|${brokenOrDeletedLink})(?=\s+(?:و\s*(?:بعدين|بعدها)|ثم)\s+)`, 'u');
+const startsWithAccessFailure = normalized => standaloneAccessReport.test(normalizePermissionScreenPunctuation(normalized)) ||
+  linkIssueWithContinuation.test(normalized);
 // A report about access (even a repair) is not a new delivery.
 const isAttachmentAccessFollowup = normalized =>
   startsWithAccessFailure(normalized) || standalonePermissionUpdate.test(normalized) || standaloneAccessRepair.test(normalized);

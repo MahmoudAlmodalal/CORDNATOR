@@ -269,6 +269,8 @@ function distinctDeliveredSubject(words) {
 }
 function reportsDeliveryAccessFailure(text) {
   const words = messageBodyForIntent(text).replace(/[أإآ]/gu, 'ا');
+  const standalone = standaloneLinkResend(words);
+  if (standalone) return !standalone.replaced || replyOutcome(text) !== 'done';
   if (startsWithAccessFailure(words)) return true;
   const completion = findReportedDelivery(words);
   return completion != null && undeliverableAttachment(words.slice(completion.index + completion[0].length).trim(),
@@ -414,6 +416,24 @@ const disruptedLinkTail = new RegExp(String.raw`^(?:[،,؛;]\s*)?${clauseConnect
 const renewedNamedLink = new RegExp(String.raw`^${linkNoun}\s+(${pagedDocument})\s+الجديد$`, 'u');
 const renewedCurrentLink = new RegExp(String.raw`^${definiteLink}\s+الجديد$`, 'u');
 
+function linkReplacementMatches(correction, subject, allowBareLink = false) {
+  const replacement = completedAttachmentResend.exec(correction.trim().replace(/[.!]+$/u, ''))?.[1];
+  return replacement != null && (replacement === subject || completedDocumentWithAttachment.exec(replacement)?.[1] === subject ||
+    renewedNamedLink.exec(replacement)?.[1] === subject || (allowBareLink && renewedCurrentLink.test(replacement)));
+}
+
+function standaloneLinkResend(words) {
+  const separator = attachmentFollowupSeparator.exec(words);
+  if (!separator) return null;
+  const link = disruptedLinkTail.exec(words.slice(0, separator.index).trim());
+  if (!link) return null;
+  const subject = link[1];
+  // With no earlier delivery naming the task, an unqualified link or report
+  // does not identify which item was re-sent. A separator alone is no evidence.
+  const correction = words.slice(separator.index + separator[0].length);
+  return { subject, replaced: subject != null && specificReportTitle.test(subject) && linkReplacementMatches(correction, subject) };
+}
+
 function disruptedLinkFollowup(delivery, leadingSubject) {
   const separator = attachmentFollowupSeparator.exec(delivery);
   // The general access rule already handles a link report without a follow-up.
@@ -425,12 +445,8 @@ function disruptedLinkFollowup(delivery, leadingSubject) {
   const disrupted = disruptedLinkTail.exec(first.slice(initial?.[0].length ?? 0).trim());
   if (!disrupted) return null;
   if (disrupted[1] != null && disrupted[1] !== subject) return null;
-  const correction = delivery.slice(separator.index + separator[0].length).trim().replace(/[.!]+$/u, '');
-  const replacement = completedAttachmentResend.exec(correction)?.[1];
-  if (!replacement) return true;
   // A promise, a repair status, or a new link to a different report is not delivery.
-  return !(replacement === subject || completedDocumentWithAttachment.exec(replacement)?.[1] === subject ||
-    renewedNamedLink.exec(replacement)?.[1] === subject || (disrupted[1] == null && renewedCurrentLink.test(replacement)));
+  return !linkReplacementMatches(delivery.slice(separator.index + separator[0].length), subject, disrupted[1] == null);
 }
 
 function confirmsSameAttachment(correction, subject) {
@@ -544,13 +560,16 @@ const withdrawnDelivery = new RegExp(String.raw`(?:^|[،,؛;.!]\s*|\s+)(?:قصد
 
 function replyOutcome(text) {
   const words = messageBodyForIntent(text).replace(/[أإآ]/gu, 'ا');
+  const standaloneLink = standaloneLinkResend(words);
   const correctedAttachment = hasCorrectedMissingAttachment(words);
   if ((/(?:^|[^\p{L}])(?:ما|لم|لن|مش|مو|لا|لسه|لسا|لسى|لمّا|رفعتش)(?=$|[^\p{L}])/u.test(words.replace(trailingReviewRequest, ''))
        && !correctedAttachment && !distinctDeliveredSubject(words) && !deliveredDespiteOtherAttachment(words))
       || startsWithQuestion(words) || startsWithConditionalCompletion(words)
       || startsWithUncertainCompletion(words) || startsWithPlannedDelivery(words)
       || startsWithInProgressDelivery(words) || startsWithNegatedDelivery(words)
-      || passiveDeliveryHasFutureTiming(words) || isAttachmentAccessFollowup(words) || /[؟?]/u.test(words)) return 'followup';
+      || passiveDeliveryHasFutureTiming(words) || /[؟?]/u.test(words)) return 'followup';
+  if (standaloneLink) return standaloneLink.replaced ? 'done' : 'followup';
+  if (isAttachmentAccessFollowup(words)) return 'followup';
   if (correctedAttachment) return 'done';
   const replacement = deliveryAfterAccessUpdate(words);
   if (replacement != null) return replacement;
@@ -620,6 +639,10 @@ function* matchingDeliveryTasks(options, reply, subject) {
 
 function deliverySubjectForReply(reply) {
   const words = messageBodyForIntent(reply.original_text).replace(/[أإآ]/gu, 'ا');
+  const standaloneLink = standaloneLinkResend(words);
+  if (standaloneLink?.replaced && replyOutcome(reply.original_text) === 'done') {
+    return { names: [standaloneLink.subject], standalone: true };
+  }
   const separate = distinctDeliveredSubject(words);
   if (separate) return { names: [separate], standalone: false };
   const deliveredReport = deliveredDespiteOtherAttachment(words);

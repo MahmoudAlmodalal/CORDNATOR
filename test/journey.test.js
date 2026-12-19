@@ -3642,6 +3642,51 @@ test('a broken or deleted link only blocks delivery of the affected report', asy
   assert.equal(dueReminderCount(db, now), 0);
 });
 
+test('a standalone link failure and resend are matched by report title with or without a comma', async t => {
+  const { classify } = require('../src/assignments');
+  const { replyOutcome, reportsDeliveryAccessFailure } = require('../src/replies');
+  for (const mark of [', ', '، ', ' ']) {
+    const deleted = 'رابط تقرير الحضور انحذف' + mark;
+    const expired = 'لينك تقرير الحضور انتهت صلاحيته' + mark;
+    for (const text of [
+      deleted + 'وبعدين أرسلت رابط تقرير الحضور الجديد',
+      expired + 'وبعدين أعدت إرسال تقرير الحضور',
+    ]) {
+      assert.equal(classify(text), 'reply', text);
+      assert.equal(replyOutcome(text), 'done', text);
+      assert.equal(reportsDeliveryAccessFailure(text), false, text);
+    }
+    for (const text of [
+      deleted + 'وبعدين أرسلت رابط تقرير المتابعة الجديد',
+      expired + 'وبعدين أعدت إرسال تقرير المتابعة',
+      deleted + 'وبعدين رح أرسل رابط تقرير الحضور الجديد',
+      deleted + 'وبعدين الرابط صار شغال',
+      deleted + 'وبعدين أرسلت الرابط الجديد',
+      deleted + 'وبعدين أرسلت رابط تقرير الحضور الجديد؟',
+      'اللينك انحذف' + mark + 'وبعدين أرسلت رابط تقرير الحضور الجديد',
+    ]) {
+      if (!text.endsWith('؟')) assert.equal(classify(text), 'reply', text);
+      assert.equal(replyOutcome(text), 'followup', text);
+      assert.equal(reportsDeliveryAccessFailure(text), true, text);
+    }
+  }
+
+  const now = new Date('2027-01-01T10:00:00Z');
+  const { db, forward, press } = fixture(t, now);
+  const at = now.getTime() / 1000, due = '2027-01-02T15:00:00.000Z';
+  await forward(1, 'أرسل تقرير الحضور بكرا الساعة ١٧', 42, at);
+  await forward(2, 'أرسل تقرير المتابعة بكرا الساعة ١٧', 42, at + 60);
+  await forward(3, 'رابط تقرير الحضور انحذف، وبعدين أرسلت رابط تقرير الحضور الجديد', 42, at + 120);
+  const state = () => db.prepare('SELECT id,status,due_at FROM tasks ORDER BY id').all().map(row => ({ ...row }));
+  assert.deepEqual(state(), [{ id: 1, status: 'waiting', due_at: due }, { id: 2, status: 'waiting', due_at: due }]);
+  assert.equal(db.prepare('SELECT candidate_id FROM messages WHERE id=3').get().candidate_id, 1);
+  await press(1002, 'تأكيد الربط');
+  assert.deepEqual(state(), [{ id: 1, status: 'done', due_at: due }, { id: 2, status: 'waiting', due_at: due }]);
+  const reminders = [];
+  await sendReminders(db, new Date(due), async (_text, replyTo) => reminders.push(replyTo));
+  assert.deepEqual(reminders, [1001]);
+});
+
 test('a restored link leaves a task and reminder open until an explicit resend is confirmed', async t => {
   const now = new Date('2026-12-15T14:01:00Z');
   const { db, cards, forward, press } = fixture(t, now);

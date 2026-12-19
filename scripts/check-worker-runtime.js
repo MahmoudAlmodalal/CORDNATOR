@@ -1869,6 +1869,9 @@ async function check(bundle, tooling) {
         complete: 'رفعت التقرير والمرفق قيد الرفع، وبعدين أرسلت المرفق', remindBeforeConfirmation: true },
       { name: 'failed-report-attachment-upload', incomplete: 'رفعت التقرير بس فشل رفع المرفق',
         complete: 'رفعت التقرير بس فشل رفع المرفق، وبعدين أرسلت المرفق', remindBeforeConfirmation: true },
+      { name: 'standalone-link-resend', requestTitle: 'تقرير الحضور',
+        incomplete: 'رابط تقرير الحضور انحذف وبعدين أرسلت رابط تقرير المتابعة الجديد',
+        complete: 'رابط تقرير الحضور انحذف، وبعدين أرسلت رابط تقرير الحضور الجديد', remindBeforeConfirmation: true },
       { name: 'deleted-report-link', incomplete: 'رفعت التقرير بس اللينك انحذف',
         complete: 'رفعت التقرير بس اللينك انحذف وبعدين أرسلت رابط التقرير الجديد', remindBeforeConfirmation: true },
       { name: 'expired-report-link', incomplete: 'رفعت التقرير بس اللينك انتهت صلاحيته',
@@ -1910,7 +1913,9 @@ async function check(bundle, tooling) {
     ]) {
       stateDir = mkdtempSync(join(dataDir, scenario.name + '-resend-probe-'));
       runtime = boot();
-      const attachmentTask = { ...datedRequest, message_id: 1801, text: 'أرسل التقرير بتاريخ 2020-01-15 الساعة ١٧:٣٠' };
+      const requestTitle = scenario.requestTitle ?? 'التقرير';
+      const attachmentTask = { ...datedRequest, message_id: 1801,
+        text: `أرسل ${requestTitle} بتاريخ 2020-01-15 الساعة ١٧:٣٠` };
       const attachmentReply = (message_id, text, offset) => ({
         ...attachmentTask, message_id, text, date: attachmentTask.date + offset,
         forward_origin: { ...attachmentTask.forward_origin, date: attachmentTask.date + offset },
@@ -1929,7 +1934,8 @@ async function check(bundle, tooling) {
 
       await restart();
       await webhook({ message_id: 1804, text: '/pending تذكيرات' });
-      assert.match(sends.at(-1).text, /التقرير[^\n]+قيد المتابعة[^\n]+\/task 1801/u);
+      assert.ok(sends.at(-1).text.includes(requestTitle));
+      assert.match(sends.at(-1).text, /قيد المتابعة[^\n]+\/task 1801/u);
       if (scenario.remindBeforeConfirmation) {
         await tick(200);
         assert.equal(reminderAttempts.length, expectedReminderCount);
