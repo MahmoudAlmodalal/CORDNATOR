@@ -690,7 +690,14 @@ test('backup validation warns about open invalid deadlines without exposing reco
     return result.stderr;
   };
 
+  assert.doesNotMatch(check(), /unusable original timestamp|unusable forwarding timestamp/u);
+  edit(`UPDATE messages SET original_at='2026-09-12' WHERE id=1;
+    UPDATE messages SET received_at='2026-09-13T11:00:00' WHERE id=2;`);
   const warning = check();
+  assert.match(warning, /Archived messages with an unusable original timestamp: 1\./u);
+  assert.match(warning, /Archived messages with an unusable forwarding timestamp: 1\./u);
+  assert.match(warning, /Archive Excel leaves those timestamp cells blank/u);
+  assert.doesNotMatch(warning, /2026-09-12|2026-09-13/u);
   assert.match(warning, /Open assignments with invalid saved deadlines: 2\./u);
   assert.match(warning, /\/pending مواعيد غير صالحة/u);
 

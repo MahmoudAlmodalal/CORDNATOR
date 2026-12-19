@@ -9,7 +9,7 @@ const { openDb, additiveColumns, lastReplyMigrationKey } = require('../src/db');
 const { readCorrectionDraft } = require('../src/corrections');
 const { readDueDraft } = require('../src/dates');
 const { confirmedLink, confirmedReplyOrder } = require('../src/replies');
-const { sqlDeadline, confirmedAtMillis } = require('../src/sql-timestamps');
+const { sqlDeadline, sqlExactInstant, confirmedAtMillis } = require('../src/sql-timestamps');
 const { telegramRetryDelayUnreadable } = require('../src/telegram-delivery');
 const { unconfirmedReminderCountSql } = require('../src/reminder-query');
 const { inconsistentCardCount } = require('../src/card-delivery-status');
@@ -377,6 +377,15 @@ function checkBackup(args) {
       if (invalidDeadlines) {
         console.warn(`Open assignments with invalid saved deadlines: ${invalidDeadlines}.`);
         console.warn(`After restoring, use ${invalidDeadlineCommand} to find them and open the cards to correct their deadlines.`);
+      }
+      const archiveTimes = db.prepare(`SELECT
+        count(*) FILTER (WHERE original_at IS NOT NULL AND ${sqlExactInstant('original_at')} IS NULL) AS originals,
+        count(*) FILTER (WHERE ${sqlExactInstant('received_at')} IS NULL) AS forwards
+        FROM messages`).get();
+      if (archiveTimes.originals || archiveTimes.forwards) {
+        if (archiveTimes.originals) console.warn(`Archived messages with an unusable original timestamp: ${archiveTimes.originals}.`);
+        if (archiveTimes.forwards) console.warn(`Archived messages with an unusable forwarding timestamp: ${archiveTimes.forwards}.`);
+        console.warn('Archive Excel leaves those timestamp cells blank. Check the original conversation before relying on an affected time.');
       }
       warnAboutCardAttempts(db);
       warnAboutReminderAttempts(db);
