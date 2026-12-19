@@ -440,17 +440,35 @@ function requestAfterReply(task, reply) {
     task.requested_instant > reply.original_instant;
 }
 
+// A standalone delivery can name the complete assignment title. Restrict
+// this additional matching to a named artifact, not generic "تم الإرسال".
+const namedDeliveryTail = /^(?:ال)?(?:تقرير|ملخص|ملف|عرض|فيديو|تسجيل)\s+[\p{L}\p{M}\p{N}]+(?:\s+[\p{L}\p{M}\p{N}]+)*$/u;
+const titleDeadlineSuffix = /\s+بتاريخ\s+(?:[0-9٠-٩۰-۹]{4}-[0-9٠-٩۰-۹]{1,2}-[0-9٠-٩۰-۹]{1,2})(?:\s+(?:الساع[ةه]\s+)?[0-9٠-٩۰-۹]{1,2}(?::[0-9٠-٩۰-۹]{2})?)?$/u;
+const titleWords = text => analysisText(text).replace(/[أإآ]/gu, 'ا').replace(/^ال/u, '');
+
 function* matchingDeliveryTasks(options, reply, subject) {
-  const name = subject.replace(/^ال/u, '');
+  const name = titleWords(subject.name);
   for (const task of options) {
     if (requestAfterReply(task, reply)) continue;
-    const title = analysisText(task.title).replace(/[أإآ]/gu, 'ا').replace(/^ال/u, '');
-    if (title.startsWith(name) && !/^[\p{L}\p{M}\p{N}_]/u.test(title.slice(name.length))) yield task;
+    const title = titleWords(task.title);
+    if (subject.standalone) {
+      // Do not mistake "attendance report" for "monthly attendance report".
+      if (title === name || title.replace(titleDeadlineSuffix, '') === name) yield task;
+    } else if (title.startsWith(name) && !/^[\p{L}\p{M}\p{N}_]/u.test(title.slice(name.length))) {
+      yield task;
+    }
   }
 }
 
 function deliverySubjectForReply(reply) {
-  return distinctDeliveredSubject(messageBodyForIntent(reply.original_text).replace(/[أإآ]/gu, 'ا'));
+  const words = messageBodyForIntent(reply.original_text).replace(/[أإآ]/gu, 'ا');
+  const separate = distinctDeliveredSubject(words);
+  if (separate) return { name: separate, standalone: false };
+  const completion = findReportedDelivery(words);
+  if (completion?.index !== 0 || completion.groups?.leadingSubject) return null;
+  const tail = words.slice(completion[0].length).trim().replace(/[.!]+$/u, '').trim();
+  return namedDeliveryTail.test(tail) && replyOutcome(reply.original_text) === 'done'
+    ? { name: tail, standalone: true } : null;
 }
 
 function hasAmbiguousDeliveryMatch(db, reply) {
@@ -470,32 +488,32 @@ function prioritizeDeliveryChoices(options, reply) {
   return [...first, ...options.filter(task => !ids.has(task.id))];
 }
 
-function uniqueDeliveryTask(options, reply, subject) {
-  const matching = matchingDeliveryTasks(options, reply, subject);
-  const first = matching.next();
-  return first.done || !matching.next().done ? undefined : first.value;
-}
-
 function deliveryProposalConflict(db, reply) {
   const subject = deliverySubjectForReply(reply);
   if (!subject || replyOutcome(reply.original_text) !== 'done') return null;
-  let firstId = null, multiple = false;
+  let firstId = null, multiple = false, includesSaved = false;
   for (const match of matchingDeliveryTasks(candidates(db, reply.trainer_id), reply, subject)) {
-    // A saved choice that matches the delivered item is still valid, even
-    // when the same kind of delivery could also fit another assignment.
-    if (match.id === reply.candidate_id) return null;
+    if (match.id === reply.candidate_id) includesSaved = true;
     if (firstId == null) firstId = match.id;
     else multiple = true;
   }
-  return firstId == null ? null : { suggestedId: multiple ? null : firstId };
+  // Older recency-based proposals are not a manual choice between tasks
+  // with identical titles. Keep the existing separate-artifact behavior.
+  if (firstId == null || (includesSaved && (!subject.standalone || !multiple))) return null;
+  return { suggestedId: multiple ? null : firstId };
 }
 
 function suggestTask(options, reply) {
-  // For an explicit delivery plus a comment about a different artifact,
-  // recency can point at the unrelated task. Offer a match only if unique.
   const subject = deliverySubjectForReply(reply);
-  return subject ? uniqueDeliveryTask(options, reply, subject)
-    : options.find(task => !requestAfterReply(task, reply));
+  if (subject) {
+    const matching = matchingDeliveryTasks(options, reply, subject);
+    const first = matching.next();
+    if (!first.done) return matching.next().done ? first.value : undefined;
+    // Preserve the existing fallback for a plain report whose title is
+    // not known, and the stricter behavior for two-artifact messages.
+    if (!subject.standalone) return undefined;
+  }
+  return options.find(task => !requestAfterReply(task, reply));
 }
 
 function prepareReply(db, message) {

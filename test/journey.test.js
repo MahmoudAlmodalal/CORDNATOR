@@ -825,6 +825,59 @@ test('an upload request is completed only by a confirmed positive upload reply',
     ['ما رفعتش التقرير', 'رفعت التقرير؟', 'رفعتش التقرير بس رفعت الفيديو', 'رَفعت التقرير']);
 });
 
+test('a named delivery proposes the matching title rather than the newest assignment', async t => {
+  const now = new Date('2027-01-01T10:00:00Z');
+  const { db, forward, press, cards, update, chat } = fixture(t, now);
+  const at = now.getTime() / 1000;
+  const get = id => ({ ...db.prepare('SELECT candidate_id,task_id,review FROM messages WHERE id=?').get(id) });
+  const statuses = () => db.prepare('SELECT status FROM tasks ORDER BY id').all().map(row => row.status);
+  await forward(1, 'أرسل تقرير الحضور بتاريخ 2027-01-02 الساعة ١٧', 42, at);
+  await forward(2, 'أرسل ملخص الورشة بتاريخ 2027-01-02 الساعة ١٨', 42, at + 120);
+  await forward(3, 'أرسل تقرير الحضور الشهري', 42, at + 240);
+  await forward(4, 'أرسل تقرير الحضور', 43, at + 300);
+  await forward(5, 'رفعت تقرير الحضور', 42, at + 360);
+  assert.deepEqual(get(5), { candidate_id: 1, task_id: null, review: 'pending' });
+  assert.match(cards.get(1004).text, /التكليف #1: تقرير الحضور/u);
+  assert.deepEqual(statuses(), ['waiting', 'waiting', 'waiting', 'waiting']);
+
+  // An older card may have offered the wrong recency-based destination.
+  const button = cards.get(1004).reply_markup.inline_keyboard.flat().find(b => b.text === 'تأكيد الربط');
+  db.prepare('UPDATE messages SET candidate_id=2 WHERE id=5').run();
+  await update({ callback_query: { id: 'legacy-named-delivery', from: { id: 11 },
+    data: button.callback_data.replace(/:1$/u, ':2'), message: { chat, message_id: 1004 } } });
+  assert.deepEqual(get(5), { candidate_id: 2, task_id: null, review: 'pending' });
+  assert.deepEqual(statuses(), ['waiting', 'waiting', 'waiting', 'waiting']);
+  assert.match(cards.get(1004).text, /يخصّ التكليف #1/u);
+  assert.ok(!cards.get(1004).reply_markup.inline_keyboard.flat().some(b => b.text === 'تأكيد الربط'));
+  await press(1004, 'اختيار تكليف آخر');
+  await press(1004, '#1');
+  assert.deepEqual(statuses(), ['waiting', 'waiting', 'waiting', 'waiting']);
+  await press(1004, 'تأكيد الربط والتعديل');
+  assert.deepEqual(get(5), { candidate_id: 1, task_id: 1, review: 'confirmed' });
+  assert.deepEqual(statuses(), ['done', 'waiting', 'waiting', 'waiting']);
+  await forward(6, 'تم الإرسال', 42, at + 420);
+  assert.deepEqual(get(6), { candidate_id: 3, task_id: null, review: 'pending' });
+});
+
+test('an identical named delivery across two assignments requires choosing a task', async t => {
+  const { db, forward, cards, update, chat } = fixture(t);
+  const at = 1736157600;
+  await forward(1, 'أرسل تقرير الحضور', 42, at);
+  await forward(2, 'أرسل تقرير الحضور', 42, at + 120);
+  await forward(3, 'رفعت تقرير الحضور', 42, at + 180);
+  const get = () => ({ ...db.prepare('SELECT candidate_id,task_id,review FROM messages WHERE id=3').get() });
+  assert.deepEqual(get(), { candidate_id: null, task_id: null, review: 'pending' });
+  assert.match(cards.get(1002).text, /أكثر من تكليف يطابق/u);
+  assert.ok(!cards.get(1002).reply_markup.inline_keyboard.flat().some(b => b.text === 'تأكيد الربط'));
+
+  const saved = db.prepare('UPDATE messages SET candidate_id=2 WHERE id=3 RETURNING revision').get();
+  await update({ callback_query: { id: 'legacy-ambiguous-named-delivery', from: { id: 11 },
+    data: '3:' + saved.revision + ':confirm:2', message: { chat, message_id: 1002 } } });
+  assert.deepEqual(get(), { candidate_id: 2, task_id: null, review: 'pending' });
+  assert.ok(!cards.get(1002).reply_markup.inline_keyboard.flat().some(b => b.text === 'تأكيد الربط'));
+  assert.deepEqual(db.prepare('SELECT status FROM tasks ORDER BY id').all().map(row => row.status), ['waiting', 'waiting']);
+});
+
 test('moving a confirmed delivery refreshes both task states and only reopens the original reminder', async t => {
   const now = new Date('2027-01-01T10:00:00Z');
   const { db, forward, update, cards, press, chat, api } = fixture(t, now);
