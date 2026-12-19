@@ -4122,6 +4122,48 @@ test('an exact resend after restoring access suggests the delivered report, not 
   assert.equal(get(9).candidate_id, null, 'two matching titles require a manual choice');
 });
 
+test('permission update and resend stay in the reply flow without a conjunction or comma', async t => {
+  const { classify } = require('../src/assignments');
+  const { replyOutcome } = require('../src/replies');
+  const bare = 'عدلت صلاحية الرابط بعدين أعدت إرسال تقرير الحضور';
+  for (const text of [
+    bare, 'الرابط صار يفتح بعدها أرسلت تقرير الحضور',
+    'عدلت صلاحية رابط تقرير المتابعة ثم أعدت إرسال تقرير الحضور',
+    'عدلت صلاحية الرابط، وبعدين أعدت إرسال تقرير الحضور',
+  ]) {
+    assert.equal(classify(text), 'reply', text);
+    assert.equal(replyOutcome(text), 'done', text);
+  }
+  for (const text of [
+    'عدلت صلاحية الرابط بعدين رح أرسل تقرير الحضور',
+    'عدلت صلاحية الرابط بعدها ما أرسلت تقرير الحضور',
+    bare + ' بس الرابط ما بيفتح',
+    'الرابط صار يفتح بعدها',
+    'الرابط صار يفتح',
+  ]) assert.equal(replyOutcome(text), 'followup', text);
+  assert.equal(classify('عدلت صلاحية الرابط بعدين رح أرسل تقرير الحضور'), 'reply');
+  assert.equal(replyOutcome('أرسلت تقرير الحضور بعدين براجعه'), 'done');
+
+  const now = new Date('2027-01-01T10:00:00Z');
+  const { db, forward, press } = fixture(t, now);
+  const at = now.getTime() / 1000, due = '2027-01-02T15:00:00.000Z';
+  const proposal = id => ({ ...db.prepare('SELECT type,review,candidate_id,task_id FROM messages WHERE id=?').get(id) });
+  await forward(1, 'أرسل تقرير المتابعة بكرا الساعة ١٧', 42, at);
+  await forward(2, bare, 42, at + 60);
+  assert.deepEqual(proposal(2), { type: 'reply', review: 'pending', candidate_id: null, task_id: null });
+  await forward(3, 'أرسل تقرير الحضور بكرا الساعة ١٧', 42, at + 120);
+  await forward(4, 'أرسل تقرير المتابعة بكرا الساعة ١٧', 42, at + 180);
+  await forward(5, 'الرابط صار يفتح بعدها أرسلت تقرير الحضور', 42, at + 240);
+  assert.deepEqual(proposal(5), { type: 'reply', review: 'pending', candidate_id: 3, task_id: null });
+  const states = () => db.prepare('SELECT status FROM tasks ORDER BY id').all().map(row => row.status);
+  assert.deepEqual(states(), ['waiting', 'waiting', 'waiting']);
+  await press(1004, 'تأكيد الربط');
+  assert.deepEqual(states(), ['waiting', 'done', 'waiting']);
+  const reminders = [];
+  await sendReminders(db, new Date(due), async (_text, replyTo) => reminders.push(replyTo));
+  assert.deepEqual(reminders.sort(), [1000, 1003]);
+});
+
 test('a restored link leaves a task and reminder open until an explicit resend is confirmed', async t => {
   const now = new Date('2026-12-15T14:01:00Z');
   const { db, cards, forward, press } = fixture(t, now);

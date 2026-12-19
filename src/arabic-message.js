@@ -102,7 +102,10 @@ const permissionUpdateAction = String.raw`(?:عدلت|فعلت|فتحت|رجعت
 const permissionUpdateTarget = String.raw`(?:(?:(?:[اإ]لى\s+)?ال|لل)(?:رابط|ملف)|(?:(?:[اإ]لى\s+)|ل)?${namedAttachmentObject})`;
 const permissionUpdateObject = String.raw`صلاحي[ةه](?:\s+(?:الوصول|الدخول))?\s+${permissionUpdateTarget}(?:\s+(?:${sentAttachmentReference}|للمستلمين))?`;
 const standalonePermissionUpdate = new RegExp(String.raw`^${leadingConjunction}${permissionUpdateAction}${permissionUpdateObject}[.!؟?]*$`, 'u');
-const accessThen = new RegExp(String.raw`^${leadingConjunction}(?:${permissionUpdateAction}(?:${permissionUpdateObject}|الصلاحي[ةه])|${restoredAccess})(?:\s*[،,؛;.]\s*${leadingConjunction}|\s+[وف]\s*)(?:(?:ثم|بعدين|بعدها)\s+)?(.+)$`, 'u');
+// Bare «بعدين/بعدها/ثم» can start the next clause, but only after the
+// exact permission update or restored-access phrase at the start.
+const accessSequence = String.raw`(?:(?:ثم|بعدين|بعدها)\s+)`;
+const accessThen = new RegExp(String.raw`^${leadingConjunction}(?:${permissionUpdateAction}(?:${permissionUpdateObject}|الصلاحي[ةه])|${restoredAccess})(?:(?:\s*[،,؛;.]\s*${leadingConjunction}|\s+[وف]\s*)${accessSequence}?|\s+${accessSequence})(.+)$`, 'u');
 const explicitReplacementDelivery = new RegExp(String.raw`^${completionPhrase}\s+(${namedDeliverySubject}|${ordinalVideo})[.!]*$`, 'u');
 const accessUpdateTail = normalized => accessThen.exec(normalized)?.[1].trim();
 const replacementAfterAccess = tail => explicitReplacementDelivery.exec(tail)?.[1];

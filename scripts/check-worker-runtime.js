@@ -2003,7 +2003,7 @@ async function check(bundle, tooling) {
       date: datedRequest.date + 120, forward_origin: { ...datedRequest.forward_origin, date: datedRequest.date + 120 } });
     const deniedLinkCard = 100 + sends.length;
     assert.ok(!sends.at(-1).reply_markup.inline_keyboard.flat().some(button => button.text === 'تأكيد الربط'));
-    await webhook({ ...datedRequest, message_id: 1824, text: 'عدلت صلاحية الرابط، وبعدين أعدت إرسال تقرير الحضور',
+    await webhook({ ...datedRequest, message_id: 1824, text: 'عدلت صلاحية الرابط بعدين أعدت إرسال تقرير الحضور',
       date: datedRequest.date + 180, forward_origin: { ...datedRequest.forward_origin, date: datedRequest.date + 180 } });
     const permissionResendCard = 100 + sends.length;
     assert.ok(!sends.at(-1).reply_markup.inline_keyboard.flat().some(button => button.text === 'تأكيد الربط'));
