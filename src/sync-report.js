@@ -132,6 +132,10 @@ function oneDriveStatusText(db, asOf, configured, telegramExportAvailable) {
   if (!configured) {
     const disabled = 'الرفع إلى OneDrive غير مفعّل في نسخة Cloudflare.';
     lines.push(telegramExportAvailable ? `${disabled} ${telegramExcelDownloadHint(db, asOf)}.` : disabled);
+    // Do not show a routine local queue as a previously started transfer.
+    if (archiveUploaded || archiveNeedsRefresh) {
+      lines.push('تأكّد رفع الأرشيف في محاولة سابقة. الرفع المعلّق لن يُستأنف ما دام OneDrive غير مفعّل.');
+    }
     return lines.join('\n');
   }
   if (pendingUnreadable) lines.push('تعذّر قراءة سجلّ انتظار الرفع في OneDrive؛ أُوقف الرفع التلقائي. راجع سجلّ التشغيل والنسخة الاحتياطية.');

@@ -1854,20 +1854,21 @@ test('a Worker reconnect cannot finish a partial OneDrive export in a different 
   t.after(() => { fixtureFetch = undefined; db.close(); });
   markDirty(db);
   const get = key => db.prepare('SELECT value FROM settings WHERE key=?').get(key)?.value;
-  const boot = () => {
-    const tracker = new Tracker({ storage: {} }, env);
+  const boot = (config = env) => {
+    const tracker = new Tracker({ storage: {} }, config);
     tracker.initialized = true;
     tracker.db = db;
     return tracker;
   };
   let tracker = boot(), token = 'first-token', folder = oneDriveFolder, denied = true;
   const writes = [], notices = [];
+  let lookups = 0;
   fixtureFetch = async (address, options) => {
     const url = new URL(address);
     if (url.hostname === 'login.microsoftonline.com') return Response.json({ access_token: token });
     if (url.hostname === 'graph.microsoft.com') {
       assert.equal(options.headers.Authorization, `Bearer ${token}`);
-      if (options.method === 'GET') return Response.json(folder);
+      if (options.method === 'GET') { lookups++; return Response.json(folder); }
       assert.equal(options.method, 'PUT');
       const path = decodeURIComponent(url.pathname);
       assert.match(path, /^\/v1\.0\/drives\/synthetic-drive\/items\/synthetic-folder:\//u);
@@ -1884,6 +1885,25 @@ test('a Worker reconnect cannot finish a partial OneDrive export in a different 
   }));
   const tick = () => post('/tick', { scheduledTime: wall });
   await assert.rejects(tick(), /HTTP 403/u);
+  // Temporarily removing the Microsoft connection cannot hide or clear
+  // previously confirmed partial progress.
+  const partialReceipt = get('export_archive_snapshot');
+  const pendingGeneration = get('export_pending');
+  const earlyWrites = [...writes];
+  tracker = boot(ready);
+  await post('/update', { message: {
+    message_id: 1190, text: '/sync', from: { id: 1 }, chat: { id: 1, type: 'private' },
+  } });
+  const disabledReport = notices.at(-1);
+  assert.match(disabledReport, /الرفع إلى OneDrive غير مفعّل/u);
+  assert.match(disabledReport, /تأكّد رفع الأرشيف في محاولة سابقة/u);
+  assert.match(disabledReport, /الرفع المعلّق لن يُستأنف ما دام OneDrive غير مفعّل/u);
+  assert.match(disabledReport, /\/export/u);
+  assert.doesNotMatch(disabledReport, /synthetic-folder|first-token|آخر رفع مؤكّد للملفّين:/u);
+  assert.deepEqual(writes, earlyWrites);
+  assert.equal(get('export_pending'), pendingGeneration);
+  assert.equal(get('export_archive_snapshot'), partialReceipt);
+  assert.equal(lookups, 1, 'reading status while disabled does not check the provider');
   token = 'reconnected-token';
   folder = { ...oneDriveFolder, parentReference: { driveId: 'other-private-drive' } };
   tracker = boot();

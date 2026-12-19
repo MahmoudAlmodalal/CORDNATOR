@@ -272,6 +272,7 @@ async function check(bundle, tooling) {
     await webhook({ message_id: 3, text: '/sync' });
     assert.equal(sends.length, 3);
     assert.match(sends[2].text, /الرفع إلى OneDrive غير مفعّل.*\/export/u);
+    assert.doesNotMatch(sends[2].text, /تأكّد رفع الأرشيف في محاولة سابقة/u);
     assert.doesNotMatch(sends[2].text, /بانتظار الرفع/u);
     const exportRequest = { message_id: 7, text: '/export' };
     await webhook(exportRequest, { ok: true, exported: true });
@@ -2296,6 +2297,14 @@ async function check(bundle, tooling) {
     await tick(500);
     assert.deepEqual(oneDriveProbe.puts, bothFiles);
     assert.equal(oneDriveProbe.lookups, 1);
+
+    await restart();
+    const disabledWithReceipt = await status(1839);
+    assert.match(disabledWithReceipt, /الرفع إلى OneDrive غير مفعّل[^\n]+\/export/u);
+    assert.match(disabledWithReceipt, /تأكّد رفع الأرشيف في محاولة سابقة.+الرفع المعلّق لن يُستأنف/u);
+    assert.doesNotMatch(disabledWithReceipt, /آخر رفع مؤكّد للملفّين:|fixture-folder/u);
+    assert.equal(oneDriveProbe.lookups, 1, 'reading status with Microsoft disabled does not read Graph');
+    assert.deepEqual(oneDriveProbe.puts, bothFiles);
 
     oneDriveProbe.drive = 'fixture-reconnected-drive';
     oneDriveProbe.rejectTracking = false;
