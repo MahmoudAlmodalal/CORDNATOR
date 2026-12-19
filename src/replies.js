@@ -60,9 +60,10 @@ const pageShortage = String.raw`(?:(?:بس|و?لكن(?:ه)?)\s+)?(?:ناقص|ي�
 // A status after an unqualified page count still refers to the delivered
 // document. An explicit "of the presentation" is not part of that count.
 const pageAbsent = String.raw`(?:ناقص|مفقود)(?:[ةه]|تين|تان|ين|ان|ات)?`;
-const forgotPage = String.raw`نسيت\s+(?:ارفق|ارفاق|ارسل|ارسال|اضيف|اضاف[ةه])`;
+// Recognize a positive statement of pages remaining, not "ما ضل ولا صفحة".
+const pageNotSent = String.raw`(?:نسيت\s+(?:ارفق|ارفاق|ارسل|ارسال|اضيف|اضاف[ةه])|ضلت?|باقي[ةه]?|متبقي[ةه]?|تبق[يىت])`;
 const pageShortageLead = String.raw`(?:(?:كاملا?|بالكامل)(?:\s+|\s*[،,؛;]\s*))?${clauseConnector}?`;
-const markedPageShortage = String.raw`${pageShortageLead}(?:${missingPages}\s+${pageAbsent}|${forgotPage}\s+${missingPages})`;
+const markedPageShortage = String.raw`${pageShortageLead}(?:${missingPages}\s+${pageAbsent}|${pageNotSent}\s+${missingPages})`;
 const incompletePageTail = String.raw`(?:(?:${pageException}|${pageShortage})\s+${missingPages}|${markedPageShortage})${deliveryCourtesy}\s*[.،,؛;!]*$`;
 const immediatePageClause = String.raw`(?:\s+|\s*[،,؛;]\s*)`;
 const documentMissingPages = new RegExp(String.raw`^(?:كل\s+)?${pagedDocument}${immediatePageClause}${incompletePageTail}`, 'u');
@@ -88,7 +89,7 @@ const deliveredDocumentLead = new RegExp(String.raw`^(?:(?:كل\s+)?(${pagedDocu
 
 const scopedPageDocument = new RegExp(String.raw`^(?:كل\s+)?(${pagedDocument})${immediatePageClause}`, 'u');
 const scopedPageStem = String.raw`${missingPages}\s+من\s+(${pagedDocument})`;
-const scopedPageShortage = new RegExp(String.raw`^(?:[،,؛;]\s*)?${pageShortageLead}(?:${scopedPageStem}\s+${pageAbsent}|${forgotPage}\s+${scopedPageStem})${deliveryCourtesy}\s*[.،,؛;!]*$`, 'u');
+const scopedPageShortage = new RegExp(String.raw`^(?:[،,؛;]\s*)?${pageShortageLead}(?:${scopedPageStem}\s+${pageAbsent}|${pageNotSent}\s+${scopedPageStem})${deliveryCourtesy}\s*[.،,؛;!]*$`, 'u');
 
 function mentionsMissingPagesOfDeliveredDocument(delivery, leadingSubject) {
   const initial = leadingSubject == null ? scopedPageDocument.exec(delivery) : null;

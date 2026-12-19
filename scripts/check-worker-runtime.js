@@ -1873,6 +1873,8 @@ async function check(bundle, tooling) {
       { name: 'last-two-pages-excepted',
         incomplete: 'رفعت التقرير إلا الصفحتين الأخيرتين',
         complete: 'رفعت التقرير إلا الصفحتين الأخيرتين، وبعدين أرسلت التقرير كامل', remindBeforeConfirmation: true },
+      { name: 'two-pages-still-to-send', incomplete: 'رفعت التقرير بس ضل آخر صفحتين',
+        complete: 'رفعت التقرير بس ضل آخر صفحتين، وبعدين أرسلت التقرير كامل', remindBeforeConfirmation: true },
       { name: 'first-pages-missing', incomplete: 'رفعت التقرير بالكامل، بس أول صفحتين ناقصين',
         complete: 'رفعت التقرير بالكامل، بس أول صفحتين ناقصين، وبعدين أرسلت التقرير كامل', remindBeforeConfirmation: true },
       { name: 'interrupted-upload', incomplete: 'رفعت التقرير لكن الرفع وقف بالنص',

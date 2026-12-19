@@ -1133,6 +1133,38 @@ test('a repeated document name binds missing pages to that document, not another
   assert.deepEqual(state(), { status: 'done', due_at: due, last_reply_id: 3 });
 });
 
+test('an affirmative statement of pages remaining keeps only that report open', async t => {
+  const { replyOutcome } = require('../src/replies');
+  const remainder = 'رفعت تقرير الحضور بس ضلّ آخر صفحتين';
+  const complete = remainder + '، وبعدين أرسلت تقرير الحضور كامل';
+  for (const text of [
+    remainder, 'رفعت التقرير بس باقي صفحتين', 'رفعت التقرير وباقي صفحتين من التقرير',
+    'رفعت تقرير الحضور بس ضل صفحتين من تقرير الحضور',
+    'رفعت تقرير الحضور بالكامل؛ بس ضلت الصفحة الأخيرة',
+    'التقرير انرفع، بس تبقّت صفحة', remainder + '، وبعدين رح أرسل تقرير الحضور كامل',
+  ]) assert.equal(replyOutcome(text), 'followup', text);
+  for (const text of [
+    'رفعت التقرير وضل صفحتين من العرض', 'رفعت تقرير الحضور بس باقي صفحتين من تقرير المتابعة',
+    'رفعت التقرير بس ضل ٠ صفحات', 'أرسلت التقرير وما ضل ولا صفحة', complete,
+  ]) assert.equal(replyOutcome(text), 'done', text);
+
+  const now = new Date('2027-01-01T10:00:00Z');
+  const { db, forward, press } = fixture(t, now);
+  const at = now.getTime() / 1000, due = '2027-01-02T15:00:00.000Z';
+  await forward(1, 'أرسل تقرير الحضور بكرا الساعة ١٧', 42, at);
+  await forward(2, remainder, 42, at + 60);
+  await press(1001, 'تأكيد الربط');
+  const state = () => ({ ...db.prepare('SELECT status,due_at,last_reminder_for FROM tasks WHERE id=1').get() });
+  assert.deepEqual(state(), { status: 'following', due_at: due, last_reminder_for: null });
+  const sent = [];
+  await sendReminders(db, new Date(due), async (_text, replyTo) => sent.push(replyTo));
+  assert.deepEqual(sent, [1000]);
+  await forward(3, complete, 42, at + 120);
+  assert.deepEqual(state(), { status: 'following', due_at: due, last_reminder_for: due });
+  await press(1002, 'تأكيد الربط');
+  assert.deepEqual(state(), { status: 'done', due_at: due, last_reminder_for: due });
+});
+
 test('sending numbered pages from a report is a follow-up until the full report is confirmed', async t => {
   const { replyOutcome } = require('../src/replies');
   const partial = 'رفعت أول صفحتين من تقرير الحضور';
