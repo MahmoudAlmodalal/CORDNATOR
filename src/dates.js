@@ -665,22 +665,30 @@ const approximatePeriodSuffix = String.raw`${inlineSpace}(?:${periodWords}|${app
 const correctedDayPhrase = new RegExp(
   String.raw`^${mixedDateEndpoint}(?:${dayEndpointClock}|${approximatePeriodSuffix})${rangeReplyEnd}`, 'u');
 
-function conflictingCorrectedDays(text, anchor) {
-  const parts = text.split(inlineDayCorrection);
-  if (parts.length !== 2 || otherEventMention.test(text)) return null;
-  const [original, correction] = parts;
-  const phrase = correction.trim().replace(/\)\s*([.!؟?]*)$/u, '$1').trim()
-    .replace(localReplyZone, '').trim();
-  const label = deliveryLabel.exec(phrase);
-  const corrected = label ? phrase.slice(label[0].length).replace(/^\s*:\s*/u, '').trim() : phrase;
-  // A correction to the report title or a bare clock isn't a second day.
-  if (!correctedDayPhrase.test(corrected)) return null;
-  const originalDays = [...new Set(calendarCandidates(original, anchor))];
-  const correctedDays = [...new Set(calendarCandidates(corrected, anchor))];
-  if (originalDays.length !== 1 || correctedDays.length !== 1) return null;
-  const [first] = originalDays;
-  const [second] = correctedDays;
-  return first && second && first !== second ? [first, second].sort() : null;
+function conflictDayChoices(text, anchor) {
+  const [original, ...corrections] = text.split(inlineDayCorrection);
+  if (!corrections.length || otherEventMention.test(text)) return null;
+  const onlyDay = phrase => {
+    const days = [...new Set(calendarCandidates(phrase, anchor))];
+    return days.length === 1 ? days[0] ?? null : null;
+  };
+  const correctedDays = corrections.map((correction, i) => {
+    // A following correction can have its own opening parenthesis. Remove
+    // only its seam, not any other annotation attached to this clause.
+    const segment = i < corrections.length - 1 ? correction.replace(/[\s(،,؛;]+$/u, '') : correction;
+    const phrase = segment.trim().replace(/\)\s*([.!؟?]*)$/u, '$1').trim()
+      .replace(localReplyZone, '').trim();
+    const label = deliveryLabel.exec(phrase);
+    const corrected = label ? phrase.slice(label[0].length).replace(/^\s*:\s*/u, '').trim() : phrase;
+    // A correction to the report title or a bare clock isn't a second day.
+    return correctedDayPhrase.test(corrected) ? onlyDay(corrected) : null;
+  });
+  const parts = [onlyDay(original), ...correctedDays];
+  const choices = [...new Set(parts.filter(Boolean))].sort();
+  if (choices.length < 2) return null;
+  // Without a complete, short list, ask for an exact date and time rather
+  // than imply the subset we parsed exhausts the corrections.
+  return parts.includes(null) || choices.length > maxCalendarChoices ? [] : choices;
 }
 const meetingWords = '(?:ال)?(?:اجتماع|لقاء)';
 const separateMeeting = new RegExp(String.raw`(?:^|:\s*)(?:(?:عندي|عندنا|لدينا|عنا|فيه)\s+)?${meetingWords}(?![\p{L}\p{M}\p{N}_])`, 'u');
@@ -891,9 +899,10 @@ function parseDue(text, anchorIso) {
   }
   // Date extraction can prefer one weekday or date spelling over another.
   // Compare each side of a written correction before reusing either clock.
-  const correctedDays = conflictingCorrectedDays(deadlineText, anchor);
-  if (correctedDays) return finish({ page: correctedDays[0], day: null, calendarChoices: correctedDays,
-    hour: null, minute: 0, period: null });
+  const correctedDays = conflictDayChoices(deadlineText, anchor);
+  if (correctedDays) return correctedDays.length
+    ? finish({ page: correctedDays[0], day: null, calendarChoices: correctedDays, hour: null, minute: 0, period: null })
+    : startDue(anchorIso);
   const offset = !clockMatch && calendarOffset.exec(deadlineText);
   if (!clockMatch && (labeledDelivery || boundaryWithoutClock.test(deadlineText) || dayWithApproximateHour.test(deadlineText)
       || (offset && approximateOffsetTail.test(deadlineText.slice(offset.index + offset[0].length)))

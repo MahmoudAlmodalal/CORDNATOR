@@ -2381,3 +2381,32 @@ test('a labeled or approximate correction to another day still requests an exact
   assert.equal(parseDue('أرسل التقرير السبت الساعة ١٧:٠٠ (أقصد موعد التسليم الأحد مساءً بتوقيت القاهرة)', anchor)
     .draft.zoneReview, true);
 });
+
+test('stacked delivery-day corrections keep only complete date choices and never reuse a clock', () => {
+  const anchor = '2026-12-31T14:00:00Z';
+  for (const wording of [
+    'قصدي الأحد قصدي الاثنين',
+    '(قصدي الأحد، أقصد الاثنين)',
+    '(قصدي الأحد) (قصدي الاثنين الساعة ١٨:٣٠)',
+    '(قصدي الأحد صباحًا، أقصد موعد التسليم الاثنين مساءً)',
+    '(قصدي الأحد، أقصد الاثنين، أقصد الأحد)',
+  ]) {
+    const result = parseDue(`أرسل التقرير السبت الساعة ١٧:٠٠ ${wording}`, anchor);
+    assert.equal(result.dueAt, null, wording);
+    assert.deepEqual(result.draft.calendarChoices, ['2027-01-02', '2027-01-03', '2027-01-04'], wording);
+    assert.equal(result.draft.hour, null, wording);
+  }
+  for (const wording of [
+    'قصدي الأحد أقصد الساعة ١٨:٠٠',
+    'قصدي الأحد قصدي الاثنين قصدي الثلاثاء قصدي الأربعاء قصدي الخميس قصدي الجمعة',
+  ]) {
+    const result = parseDue(`أرسل التقرير السبت الساعة ١٧:٠٠ ${wording}`, anchor);
+    assert.equal(result.dueAt, null, wording);
+    assert.equal(result.draft.calendarChoices, undefined, wording);
+    assert.equal(result.draft.hour, null, wording);
+  }
+  assert.equal(parseDue('أرسل التقرير السبت الساعة ١٧:٠٠ (قصدي السبت) (أقصد السبت)', anchor).dueAt,
+    '2027-01-02T15:00:00.000Z');
+  assert.equal(parseDue('أرسل التقرير السبت الساعة ١٧:٠٠ قصدي الأحد قصدي الاثنين بتوقيت القاهرة', anchor)
+    .draft.zoneReview, true);
+});
