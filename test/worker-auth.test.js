@@ -1888,3 +1888,62 @@ test('a Worker reconnect cannot finish a partial OneDrive export in a different 
   assert.equal(get('export_pending'), undefined);
   assert.ok(get('export_last_success'));
 });
+
+test('the Worker reports a new auth failure after a folder lookup wait, not a stale lookup limit', async t => {
+  let wall = Date.parse('2026-12-13T09:00:00Z');
+  t.mock.method(Date, 'now', () => wall);
+  const env = { ...ready, MS_CLIENT_ID: 'fixture', MS_CLIENT_SECRET: 'fixture', MS_REFRESH_TOKEN: 'fixture' };
+  const db = openDb();
+  t.after(() => { fixtureFetch = undefined; db.close(); });
+  markDirty(db);
+  const boot = () => {
+    const tracker = new Tracker({ storage: {} }, env);
+    tracker.initialized = true;
+    tracker.db = db;
+    return tracker;
+  };
+  let tracker = boot(), tokenCalls = 0, lookups = 0;
+  const notices = [], writes = [];
+  fixtureFetch = async (address, options) => {
+    const url = new URL(address);
+    if (url.hostname === 'login.microsoftonline.com') {
+      tokenCalls++;
+      if (tokenCalls === 2) return new Response('private token rejection', { status: 401 });
+      return Response.json({ access_token: 'fixture' });
+    }
+    if (url.hostname === 'graph.microsoft.com') {
+      if (options.method === 'GET') {
+        lookups++;
+        if (lookups === 1) return new Response('private lookup wait', { status: 429, headers: { 'Retry-After': '120' } });
+        return oneDriveMetadata(url);
+      }
+      writes.push(url.pathname);
+      return Response.json({ id: 'fixture-workbook' });
+    }
+    assert.equal(url.hostname, 'api.telegram.org');
+    notices.push(JSON.parse(options.body).text);
+    return Response.json({ ok: true, result: { message_id: 101 + notices.length, chat: { id: 1 } } });
+  };
+  const post = (path, body) => tracker.fetch(new Request('https://tracker.invalid' + path, {
+    method: 'POST', body: JSON.stringify(body),
+  }));
+  const tick = () => post('/tick', { scheduledTime: wall });
+  const report = async message_id => {
+    await post('/update', { message: { message_id, text: '/sync', from: { id: 1 }, chat: { id: 1, type: 'private' } } });
+    return notices.at(-1);
+  };
+  await assert.rejects(tick(), /folder lookup: HTTP 429/u);
+  tracker = boot();
+  assert.match(await report(901), /فحص مجلد OneDrive بلغ حدّ الطلبات؛ لم يبدأ رفع أي ملف \(HTTP 429\)/u);
+  wall += 119999;
+  await tick();
+  assert.deepEqual([tokenCalls, lookups, writes.length], [1, 1, 0]);
+  wall++;
+  await assert.rejects(tick(), /Microsoft OAuth token refresh failed: HTTP 401/u);
+  const updated = await report(902);
+  assert.match(updated, /تعذّر تجديد اتصال Microsoft قبل بدء رفع الملف.+HTTP 401/u);
+  assert.doesNotMatch(updated, /فحص مجلد OneDrive|HTTP 429|private token|private lookup/u);
+  assert.deepEqual([tokenCalls, lookups, writes.length], [2, 1, 0]);
+  await tick();
+  assert.deepEqual([tokenCalls, lookups, writes.length], [3, 2, 2]);
+});

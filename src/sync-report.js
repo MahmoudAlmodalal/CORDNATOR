@@ -125,7 +125,7 @@ function telegramExcelDownloadHint(db, asOf) {
 
 function oneDriveStatusText(db, asOf, configured, telegramExportAvailable) {
   const { pending, pendingUnreadable, archiveUploaded, archiveMatchesEarlier, archiveNeedsRefresh, archiveReceiptUnreadable,
-    lastSuccess, lastSuccessUnreadable, issue, issueUnreadable, destinationIssue, retryAt, retryDelayUnreadable } = exportStatus(db, asOf);
+    lastSuccess, lastSuccessUnreadable, issue, issueUnreadable, destinationIssue, destinationLookupStatus, retryAt, retryDelayUnreadable } = exportStatus(db, asOf);
   const lines = ['OneDrive (بتوقيت القدس)', lastSuccess != null
     ? `آخر رفع مؤكّد للملفّين: ${formatDeadline(lastSuccess)}`
     : lastSuccessUnreadable ? 'وقت آخر رفع محفوظ غير صالح؛ سيظهر الوقت بعد رفع ناجح.' : 'لا يوجد رفع مؤكّد للملفّين بعد'];
@@ -148,7 +148,14 @@ function oneDriveStatusText(db, asOf, configured, telegramExportAvailable) {
   if (destinationIssue) {
     if (destinationIssue === 'changed') lines.push('تغيّر حساب OneDrive أو مجلد الرفع أثناء محاولة سابقة. أُوقف رفع الملفّين؛ أعد ربط الوجهة الأصلية لمتابعة المحاولة.');
     else if (destinationIssue === 'legacy') lines.push('وجهة محاولة الرفع السابقة غير محفوظة. أُوقف رفع الملفّين إلى حين مراجعة المجلد والمحاولة السابقة.');
-    else lines.push('تعذّر التحقّق من وجهة OneDrive. لم يُرفع أي ملف في هذه المحاولة؛ راجع ربط الحساب ومجلد «متابعة المدربين».');
+    else if (destinationLookupStatus === 429 || destinationLookupStatus === 503) {
+      const detail = destinationLookupStatus === 429 ? 'بلغ حدّ الطلبات' : 'تعذّر مؤقّتًا';
+      lines.push(`فحص مجلد OneDrive ${detail}؛ لم يبدأ رفع أي ملف (HTTP ${destinationLookupStatus}).`);
+    } else if (destinationLookupStatus === 401 || destinationLookupStatus === 403) {
+      lines.push(`تعذّر فحص مجلد OneDrive؛ لم يبدأ رفع أي ملف. راجع صلاحية الحساب لقراءة المجلد (HTTP ${destinationLookupStatus}).`);
+    } else if (destinationLookupStatus === 404) {
+      lines.push('لم يُعثر على مجلد «متابعة المدربين» في OneDrive؛ لم يبدأ رفع أي ملف (HTTP 404).');
+    } else lines.push('تعذّر التحقّق من وجهة OneDrive. لم يُرفع أي ملف في هذه المحاولة؛ راجع ربط الحساب ومجلد «متابعة المدربين».');
   }
   if (issue && !destinationIssue) {
     const file = issue.file === 'tracking' ? 'ملف المتابعة' : 'ملف الأرشيف';

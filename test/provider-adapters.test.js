@@ -362,3 +362,79 @@ test('n8n rejects missing or malformed folder metadata before either OneDrive PU
     assert.equal(await upload.resolveDestination(), null);
   }
 });
+
+for (const status of [429, 503]) test(`a folder lookup HTTP ${status} pauses OneDrive before writes, without asking to reconnect`, async t => {
+  const start = Date.parse('2026-01-15T12:00:00Z');
+  let wall = start, lookups = 0, lookupLimited = false, trackingRejected = true;
+  const writes = [];
+  const { filename, report, tick } = setup(t, [], {
+    upload: oneDriveUpload({ helpers: { async httpRequestWithAuthentication(_, { url, method }) {
+      if (method === 'GET') {
+        lookups++;
+        if (lookupLimited) throw Object.assign(new Error('private lookup response'), {
+          response: { status, headers: { 'Retry-After': status === 429 ? '120' : new Date(start + 120000).toUTCString() } },
+        });
+        return oneDriveFolder;
+      }
+      assert.equal(method, 'PUT');
+      writes.push(decodeURIComponent(url.split('/').at(-2).replace(/:$/u, '')));
+      if (trackingRejected && writes.at(-1).startsWith('متابعة')) throw { statusCode: 403 };
+      return { id: 'synthetic-item' };
+    } } }),
+  }, () => wall);
+  const initialWrites = ['أرشيف الرسائل.xlsx', 'متابعة التكليفات.xlsx'];
+  const db = openDb(filename);
+  try { markDirty(db); } finally { db.close(); }
+  await assert.rejects(tick(), /OneDrive upload: HTTP 403/u);
+  lookupLimited = true;
+  await assert.rejects(tick(), new RegExp(`OneDrive folder lookup: HTTP ${status}`));
+  const read = () => {
+    const saved = openDb(filename);
+    try { return saved.prepare("SELECT key,value FROM settings WHERE key GLOB 'export_*' ORDER BY key").all(); }
+    finally { saved.close(); }
+  };
+  const held = read();
+  const diagnostic = await report(600);
+  assert.match(diagnostic, new RegExp(`فحص مجلد OneDrive.{0,140}لم يبدأ رفع أي ملف.{0,30}HTTP ${status}`, 'u'));
+  assert.match(diagnostic, /الرفع مؤجّل حتى نحو 2026-01-15 14:02/u);
+  assert.doesNotMatch(diagnostic, /راجع ربط الحساب|private lookup|synthetic-drive|HTTP 403/u);
+  assert.deepEqual(read(), held, '/sync must not modify the queue or status');
+  assert.ok(held.some(row => row.key === 'export_archive_snapshot'));
+  assert.ok(held.some(row => row.key === 'export_onedrive_destination'));
+  assert.deepEqual(writes, initialWrites);
+  assert.equal(lookups, 2);
+  wall += 119999;
+  lookupLimited = false;
+  trackingRejected = false;
+  await tick();
+  assert.deepEqual(writes, initialWrites);
+  assert.equal(lookups, 2);
+  wall++;
+  await tick();
+  assert.equal(lookups, 3);
+  assert.deepEqual(writes, [...initialWrites, 'متابعة التكليفات.xlsx']);
+  assert.doesNotMatch(await report(601), /فحص مجلد OneDrive|الرفع مؤجّل/u);
+});
+
+test('/sync reports actual folder permission and missing-folder errors without claiming an upload started', async t => {
+  let status = 401, lookups = 0;
+  const { filename, report, tick } = setup(t, [], {
+    upload: oneDriveUpload({ helpers: { async httpRequestWithAuthentication(_, { method }) {
+      assert.equal(method, 'GET');
+      lookups++;
+      throw { statusCode: status, body: 'private fixture response' };
+    } } }),
+  });
+  const db = openDb(filename);
+  try { markDirty(db); } finally { db.close(); }
+  for (const [code, expected] of [[401, /راجع صلاحية الحساب لقراءة المجلد/u],
+    [403, /راجع صلاحية الحساب لقراءة المجلد/u], [404, /لم يُعثر على مجلد «متابعة المدربين»/u]]) {
+    status = code;
+    await assert.rejects(tick(), new RegExp(`OneDrive folder lookup: HTTP ${code}`));
+    const diagnostic = await report(code);
+    assert.match(diagnostic, expected);
+    assert.match(diagnostic, new RegExp(`لم يبدأ رفع أي ملف.{0,55}HTTP ${code}`, 'u'));
+    assert.doesNotMatch(diagnostic, /private fixture response|حدّ الطلبات|الرفع مؤجّل|صلاحية حساب Microsoft للكتابة/u);
+  }
+  assert.equal(lookups, 3);
+});

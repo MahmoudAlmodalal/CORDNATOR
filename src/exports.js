@@ -1,7 +1,7 @@
 'use strict';
 const { archiveFingerprint, archiveSnapshot, writeWorkbook, localTimestamp } = require('./archive-export');
 const { transaction } = require('./db');
-const { validDestination, readDestinationBinding, destinationKey, sameDestination } = require('./onedrive-destination');
+const { validDestination, readDestinationBinding, destinationKey, sameDestination, destinationLookupIssue, readDestinationIssue } = require('./onedrive-destination');
 const { ProviderRequestError, MicrosoftTokenRefreshError, MissingUploadConfirmationError } = require('./provider-errors');
 const { readThrottle, nextThrottle } = require('./provider-throttle');
 const { sqlExactInstant, sqlDeadline, instantMillis, confirmedAtMillis } = require('./sql-timestamps');
@@ -83,6 +83,7 @@ function exportStatus(db, asOf = Date.now()) {
   const matchingIssue = savedIssue?.generation === pending && savedIssue?.file === (archiveUploaded ? 'tracking' : 'archive')
     ? { file: savedIssue.file, status: savedIssue.status, unconfirmed: savedIssue.unconfirmed,
       ...(savedIssue.stage === 'auth' ? { stage: savedIssue.stage } : {}) } : null;
+  const destination = readDestinationIssue(pending == null || pendingUnreadable ? null : select.get(destinationIssueKey)?.value);
   return {
     pending: pending != null,
     pendingUnreadable,
@@ -93,7 +94,8 @@ function exportStatus(db, asOf = Date.now()) {
     lastSuccess,
     lastSuccessUnreadable: savedSuccess != null && lastSuccess == null,
     issue: matchingIssue,
-    destinationIssue: pending == null ? null : select.get(destinationIssueKey)?.value ?? null,
+    destinationIssue: destination.reason,
+    destinationLookupStatus: destination.lookupStatus,
     issueUnreadable: rawIssue !== undefined && !savedIssue,
     retryAt: until > asOf ? until : null,
     retryDelayUnreadable,
@@ -165,11 +167,17 @@ async function exportPending(db, upload, clock = Date.now) {
       if (error instanceof MicrosoftTokenRefreshError) {
         const file = matchesArchive() ? 'tracking' : 'archive';
         recordFailure(file, error, true);
+        // Current authentication failure supersedes an old failed lookup,
+        // but it does not undo an already observed destination change.
+        if (readDestinationIssue(select.get(destinationIssueKey)?.value).reason === 'unverified') remove.run(destinationIssueKey);
       } else {
-        save.run(destinationIssueKey, 'unverified');
-        if (error instanceof ProviderRequestError && [429, 503].includes(error.status)) {
-          save.run(exportThrottle, JSON.stringify(nextThrottle(throttle, error.retryAfterSeconds, clock(), error.retryAfterAt)));
-        }
+        const status = error instanceof ProviderRequestError ? error.status : null;
+        transaction(db, () => {
+          save.run(destinationIssueKey, destinationLookupIssue(status));
+          if (error instanceof ProviderRequestError && [429, 503].includes(status)) {
+            save.run(exportThrottle, JSON.stringify(nextThrottle(throttle, error.retryAfterSeconds, clock(), error.retryAfterAt)));
+          }
+        });
       }
       throw error;
     }

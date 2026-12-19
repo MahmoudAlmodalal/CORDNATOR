@@ -38,6 +38,17 @@ function readDestinationBinding(select) {
   return { destination: null, issue: priorWrite ? 'legacy' : null };
 }
 
+const lookupStatuses = new Set([401, 403, 404, 429, 503]);
+function destinationLookupIssue(status) {
+  return lookupStatuses.has(status) ? `lookup:${status}` : 'unverified';
+}
+function readDestinationIssue(value) {
+  if (value == null || value === 'changed' || value === 'legacy') return { reason: value ?? null, lookupStatus: null };
+  const lookup = typeof value === 'string' && /^lookup:(401|403|404|429|503)$/u.exec(value);
+  // Never interpolate a saved value into the report or provider URL.
+  return { reason: 'unverified', lookupStatus: lookup ? Number(lookup[1]) : null };
+}
+
 function sameDestination(a, b) {
   return a.driveId === b.driveId && a.folderId === b.folderId;
 }
@@ -48,4 +59,4 @@ function workbookUploadUrl(destination, filename) {
 }
 
 module.exports = { folderMetadataUrl, validDestination, readFolderMetadata, readDestinationBinding, destinationKey,
-  sameDestination, workbookUploadUrl };
+  sameDestination, workbookUploadUrl, destinationLookupIssue, readDestinationIssue };
