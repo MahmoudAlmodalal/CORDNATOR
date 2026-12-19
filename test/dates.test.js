@@ -2607,3 +2607,24 @@ test('an elapsed-hour deadline never borrows a date or clock from its reference'
   assert.equal(parseDue('خلال ساعتين من بدء العمل بكرا الساعة ١٧، موعد التسليم الخميس الساعة ١٦', at).dueAt,
     '2026-12-17T14:00:00.000Z');
 });
+
+test('minute and fractional-hour durations do not supply a deadline clock', () => {
+  const at = '2026-12-13T10:00:00.000Z';
+  for (const wording of [
+    'أرسل التقرير خلال نصف ساعة من الاجتماع بكرا الساعة ١٧',
+    'أرسل التقرير خلال ٣٠ دقيقة من الاجتماع بكرا الساعة ١٧',
+    'أرسل التقرير بعد ربع ساعة بكرا الساعة ١٧',
+    'أرسل التقرير خلال عشر دقائق بكرا الساعة ١٧',
+  ]) {
+    const { dueAt, draft } = parseDue(wording, at);
+    assert.equal(dueAt, null, wording);
+    assert.deepEqual([draft?.day, draft?.hour], [null, null], wording);
+  }
+  for (const wording of [
+    'أرسل تقرير الاجتماع ومدته ٣٠ دقيقة بكرا الساعة ١٧',
+    'تسليم التقرير بكرا الساعة ١٧ (فيديو مدته نصف ساعة)',
+  ]) assert.equal(parseDue(wording, at).dueAt, '2026-12-14T15:00:00.000Z', wording);
+  assert.equal(parseDue('أرسل التقرير بكرا الساعة ٥ ونص مساء', at).dueAt, '2026-12-14T15:30:00.000Z');
+  assert.equal(parseDue('خلال ٣٠ دقيقة من بدء العمل بكرا الساعة ١٧، موعد التسليم الخميس الساعة ١٦', at).dueAt,
+    '2026-12-17T14:00:00.000Z');
+});

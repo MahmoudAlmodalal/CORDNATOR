@@ -710,13 +710,16 @@ const deliveryLabel = /^[وف]?(?:(?:موعد\s+)?(?:ال)?تسليم|(?:اخر\
 // Recognize an independently phrased delivery instruction, not every mention of an offset.
 const deliveryInstruction = /^(?:(?:يرجى|الرجاء|برجاء|نرجو|من فضلك|لو سمحت)\s+)?(?:ارسل|ارسال|ابعت(?:لي|لنا)?|ابعث(?:لي|لنا)?|ارفع|رفع|سلم|تسليم)\s+/u;
 const meetingOrWorkMention = dayPhrase(String.raw`(?:${meetingWords}|${workStartWords})`);
-const elapsedHourAmount = String.raw`(?:ساع[ةه]|ساعت(?:ين|ان)|0*[1-9]\d*${inlineSpace}ساع(?:[ةه]|ات))`;
-const eventHourOffset = String.raw`${elapsedHourAmount}\s+من\s+`;
-const elapsedHourDeadline = dayPhrase(String.raw`(?:خلال|بعد|عقب)${inlineSpace}${elapsedHourAmount}`);
-const withinHourEvent = new RegExp(String.raw`^خلال${inlineSpace}${eventHourOffset}(?:موعد\s+)?(?:${sessionWords}|${workStartWords})(?![\p{L}\p{M}\p{N}_])`, 'u');
+const elapsedHourAmount = String.raw`(?:(?:(?:نصف?|ربع|ثلث|تلت)${inlineSpace})?ساع[ةه]|ساعت(?:ين|ان)|0*[1-9]\d*${inlineSpace}ساع(?:[ةه]|ات))`;
+const minuteAmount = String.raw`(?:0*[1-9]\d*|ثلاث|تلات|اربع|خمس|ست|سبع|ثماني?|تماني?|تسع|عشر)`;
+const elapsedMinuteAmount = String.raw`(?:دقيق[ةه]|دقيقت(?:ين|ان)|${minuteAmount}${inlineSpace}(?:دقيق[ةه]|دقائق|دقايق))`;
+const elapsedAmount = String.raw`(?:${elapsedHourAmount}|${elapsedMinuteAmount})`;
+const eventElapsedOffset = String.raw`${elapsedAmount}\s+من\s+`;
+const elapsedDeadline = dayPhrase(String.raw`(?:خلال|بعد|عقب)${inlineSpace}${elapsedAmount}`);
+const withinElapsedEvent = new RegExp(String.raw`^خلال${inlineSpace}${eventElapsedOffset}(?:موعد\s+)?(?:${sessionWords}|${workStartWords})(?![\p{L}\p{M}\p{N}_])`, 'u');
 const sessionEnding = String.raw`(?:ما\s+)?(?:يخلص|تخلص|ينتهي|تنتهي|انتهاء|نهاي[ةه])\s+`;
-const relativeSession = dayPhrase(String.raw`(?:بعد|عقب)\s+(?:${eventHourOffset})?(?:${sessionEnding}|موعد\s+)?${sessionWords}`);
-const relativeWorkStart = dayPhrase(String.raw`(?:بعد|عقب)\s+(?:${eventHourOffset})?(?:موعد\s+)?${workStartWords}`);
+const relativeSession = dayPhrase(String.raw`(?:بعد|عقب)\s+(?:${eventElapsedOffset})?(?:${sessionEnding}|موعد\s+)?${sessionWords}`);
+const relativeWorkStart = dayPhrase(String.raw`(?:بعد|عقب)\s+(?:${eventElapsedOffset})?(?:موعد\s+)?${workStartWords}`);
 const beforeEvent = dayPhrase(String.raw`قبل\s+(?:(?:يوم(?:ين)?|اسبوع(?:ين)?|ساع[ةه]|ساعتين|\d+\s+(?:ايام|يوما?|ساعات|ساع[ةه]))\s+من\s+)?(?:موعد\s+)?(?:${sessionWords}|${workStartWords})`);
 // Event names can also be part of a deliverable title. Only a reference
 // such as "after the lecture" makes the training event part of the timing.
@@ -772,7 +775,7 @@ function isSeparateEvent(clause, anchor) {
   if (separateWorkStart.test(clause)) return true;
   const session = separateSession.exec(clause);
   if ((session || relativeSession.test(clause) || beforeEvent.exec(clause)?.index === 0 ||
-      withinHourEvent.test(clause)) && findClock(clause)) return true;
+      withinElapsedEvent.test(clause)) && findClock(clause)) return true;
   if (!session) return false;
   const details = clause.slice(session.index + session[0].length);
   return numberedCalendarDaySpan.test(details) || calendarDaySpan.test(details) || unresolvedAnnualBoundary.test(details)
@@ -879,9 +882,9 @@ function parseDue(text, anchorIso) {
   if (negatedDeadline.test(deadlineText)) {
     return finish({ page: anchor, day: null, hour: null, minute: 0, period: null, negatedReview: true });
   }
-  // An elapsed-hour window or offset is not a civil deadline. Keep both
+  // An elapsed-time window or offset is not a civil deadline. Keep both
   // fields unset rather than treating the time of an event as delivery.
-  if (elapsedHourDeadline.test(deadlineText)) return startDue(anchorIso);
+  if (elapsedDeadline.test(deadlineText)) return startDue(anchorIso);
   const clauses = splitOutsideNumberedCalendarDays(deadlineText, alternativeDays);
   // A date or time attached to a duration's reference may be the start of
   // the duration, not the deadline (e.g. "two days after a dated meeting").
