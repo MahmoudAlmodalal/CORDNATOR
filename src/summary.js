@@ -442,10 +442,11 @@ function reviewReport(db, view, after, trainer, kind) {
     const missing = view === replyViews.review && row.candidate_id == null && row.trainer_id && row.draft == null
       ? unproposedDeliveryIssue(db, row, pageCandidates, true) : null;
     const candidate = view === replyViews.excluded ? 'محفوظ دون ربط'
-      : conflict?.noMatch || missing === 'noMatch' ? 'لا يوجد تكليف مطابق؛ راجع الردّ'
-        : missing === 'ambiguous' ? 'أكثر من تكليف مطابق؛ اختر التكليف'
-          : row.candidate_id == null ? 'يحتاج اختيار تكليف'
-            : conflict ? 'الاقتراح المحفوظ يحتاج مراجعة' : `التكليف المقترح #${row.candidate_id}`;
+      : conflict?.noMatch || missing?.kind === 'noMatch' ? 'لا يوجد تكليف مطابق؛ راجع الردّ'
+        : missing?.kind === 'ambiguous' ? 'أكثر من تكليف مطابق؛ اختر التكليف'
+          : missing?.kind === 'unique' ? `التكليف المطابق الآن #${missing.taskId}؛ لم يُربط`
+            : row.candidate_id == null ? 'يحتاج اختيار تكليف'
+              : conflict ? 'الاقتراح المحفوظ يحتاج مراجعة' : `التكليف المقترح #${row.candidate_id}`;
     const outcome = view === replyViews.review && (row.outcome === 'done' ? 'تسليم'
       : row.outcome === 'followup' ? 'متابعة' : '');
     const proposal = outcome ? ` · اقتراح: ${outcome}` : '';

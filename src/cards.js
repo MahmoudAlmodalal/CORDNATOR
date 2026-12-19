@@ -147,11 +147,13 @@ function renderCard(db, m, view = {}) {
   }
   if (type === 'reply' && !task) {
     const issue = pendingReply && trainer ? unproposedDeliveryIssue(db, m) : null;
-    lines.push(issue === 'noMatch'
+    lines.push(issue?.kind === 'noMatch'
       ? 'لا يوجد تكليف مطابق لاسم التقرير وقت هذا الردّ. راجع «اختيار تكليف» إذا كنت تعرف التكليف الصحيح.'
-      : issue === 'ambiguous'
+      : issue?.kind === 'ambiguous'
         ? 'أكثر من تكليف يطابق العمل المسلَّم المذكور في الردّ. اضغط «اختيار تكليف»، ثم راجع الاختيار وأكّده.'
-        : 'لا يوجد تكليف محدد للربط.');
+        : issue?.kind === 'unique'
+          ? `التكليف المطابق الآن #${issue.taskId}. لم يُربط الردّ؛ اضغط «اختيار تكليف» وراجعه قبل التأكيد.`
+          : 'لا يوجد تكليف محدد للربط.');
   }
   const kpiCard = type === 'unknown' || type === 'note';
   const kpi = kpiCard ? inspectKpi(m.original_text) : null;

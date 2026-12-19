@@ -2248,6 +2248,9 @@ async function check(bundle, tooling) {
       forward_origin: { ...datedRequest.forward_origin, date: datedRequest.date + offset },
     });
     const namedEffects = [reminderAttempts.length, downloads.length];
+    await webhook(relativeMessage(1850, 'تقرير الحضور رفعته بدون الختم المطلوب', 120));
+    const lateMatchCard = 100 + sends.length;
+    assert.match(sends.at(-1).text, /لا يوجد تكليف مطابق/u);
     await webhook(relativeMessage(1851, 'أرسل تقرير الحضور بكرا الساعة ١٧'));
     await webhook(relativeMessage(1852, 'أرسل تقرير المتابعة بكرا الساعة ١٨', 60));
     const otherCard = 100 + sends.length;
@@ -2265,6 +2268,7 @@ async function check(bundle, tooling) {
         return {
           tasks: db.prepare('SELECT id,status,due_at FROM tasks ORDER BY id').all().map(row => ({ ...row })),
           reply: { ...db.prepare('SELECT candidate_id,task_id,review FROM messages WHERE id=1853').get() },
+          late: { ...db.prepare('SELECT candidate_id,task_id,review FROM messages WHERE id=1850').get() },
         };
       } finally { db.close(); }
     };
@@ -2275,9 +2279,15 @@ async function check(bundle, tooling) {
         { id: 1852, status: 'waiting', due_at: '2020-01-16T16:00:00.000Z' },
       ],
       reply: { candidate_id: 1851, task_id: null, review: 'pending' },
+      late: { candidate_id: null, task_id: null, review: 'pending' },
     });
 
     runtime = boot();
+    await webhook({ message_id: 1855, text: '/review 1850' });
+    assert.equal(edits.at(-1).message_id, lateMatchCard);
+    assert.match(edits.at(-1).text, /التكليف المطابق الآن #1851/u);
+    assert.ok(!edits.at(-1).reply_markup.inline_keyboard.flat().some(button => button.text === 'تأكيد الربط'));
+    assert.deepEqual(namedState(), namedBefore);
     await webhook({ message_id: 1854, text: '/review 1853' });
     assert.equal(edits.at(-1).message_id, namedReplyCard);
     const namedConfirm = buttonTap(namedReplyCard, confirmationButton(edits.at(-1)));
@@ -2295,6 +2305,7 @@ async function check(bundle, tooling) {
     assert.deepEqual(namedState(), {
       tasks: [{ ...namedBefore.tasks[0], status: 'done' }, namedBefore.tasks[1]],
       reply: { candidate_id: 1851, task_id: 1851, review: 'confirmed' },
+      late: namedBefore.late,
     });
     console.log('Local workerd matched the report title with a relative deadline, kept both deadlines across restarts, and only reminded for the unrelated open task after coordinator confirmation.');
 

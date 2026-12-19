@@ -5072,6 +5072,49 @@ test('a pending named report explains why its card and review row have no propos
   assert.equal(dueReminderCount(db, new Date(due)), 3);
 });
 
+test('a late-forwarded exact request is shown as a choice without writing a proposal', async t => {
+  const now = new Date('2027-01-01T10:00:00Z');
+  const { db, cards, forward, press, update, chat, api } = fixture(t, now);
+  const at = now.getTime() / 1000, due = '2027-01-02T15:00:00.000Z';
+  const reply = 'تقرير الحضور رفعته بدون الختم المطلوب';
+  api.send = async () => {};
+  await forward(1, 'أرسل تقرير المتابعة بكرا الساعة ١٧', 42, at);
+  await forward(2, reply, 42, at + 60);
+  await forward(3, 'أرسل تقرير الحضور بكرا الساعة ١٧', 43, at + 30);
+  await forward(4, 'أرسل تقرير الحضور بكرا الساعة ١٧', 42, at + 90);
+  const open = message_id => update({ message: { message_id, chat, from: { id: 11 }, text: '/review ٢' } });
+  await open(50);
+  assert.match(cards.get(1001).text, /لا يوجد تكليف مطابق/u);
+  assert.doesNotMatch(cards.get(1001).text, /التكليف #(?:3|4)/u);
+
+  // This forward arrived later, but its request was originally sent first.
+  await forward(5, 'أرسل تقرير الحضور بكرا الساعة ١٧', 42, at + 15);
+  const row = () => ({ ...db.prepare('SELECT candidate_id,task_id,review,outcome FROM messages WHERE id=2').get() });
+  const tasks = () => db.prepare('SELECT id,status,due_at,last_reminder_for FROM tasks ORDER BY id').all();
+  const states = tasks(), original = row();
+  assert.deepEqual(original, { candidate_id: null, task_id: null, review: 'pending', outcome: 'followup' });
+  await open(51);
+  assert.match(cards.get(1001).text, /التكليف المطابق الآن #5/);
+  assert.ok(!cards.get(1001).reply_markup.inline_keyboard.flat().some(button => button.text === 'تأكيد الربط'));
+  assert.deepEqual(row(), original);
+  const listMessage = { message_id: 52, chat, text: '/pending مراجعة متابعة id a' };
+  let list;
+  await sendOpenTasks(db, now, listMessage, parsePendingRequest(listMessage), async text => { list = text; });
+  assert.match(list, /رسالة #2.+التكليف المطابق الآن #5/u);
+  assert.doesNotMatch(list, /الختم المطلوب|تقرير الحضور|تكليف #(?:3|4)/u);
+  assert.deepEqual(tasks(), states);
+
+  await press(1001, 'اختيار تكليف');
+  await press(1001, '#5 ');
+  assert.deepEqual(row(), original);
+  await press(1001, 'تأكيد الربط والتعديل');
+  assert.deepEqual(row(), { candidate_id: 5, task_id: 5, review: 'confirmed', outcome: 'followup' });
+  const afterwards = tasks();
+  assert.deepEqual(afterwards.filter(row => row.id !== 5), states.filter(row => row.id !== 5));
+  assert.equal(afterwards.find(row => row.id === 5).status, 'following');
+  assert.equal(dueReminderCount(db, new Date(due)), 4);
+});
+
 test('a restored link leaves a task and reminder open until an explicit resend is confirmed', async t => {
   const now = new Date('2026-12-15T14:01:00Z');
   const { db, cards, forward, press } = fixture(t, now);

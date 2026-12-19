@@ -860,14 +860,19 @@ function deliverySubjectForReply(reply) {
   return { names, standalone: true };
 }
 
-// Describe a missing suggestion without creating one. Only strict,
-// named reports distinguish no eligible match from an ordinary manual choice.
+// Describe a missing suggestion without creating one. For a strict,
+// named report, point to a newly available match only with known chronology.
 function unproposedDeliveryIssue(db, reply, getCandidates = (trainerId, _subject) => candidates(db, trainerId), strictOnly = false) {
   const subject = deliverySubjectForReply(reply);
   if (!subject || (strictOnly && !subject.requireMatch)) return null;
   const matching = matchingDeliveryTasks(getCandidates(reply.trainer_id, subject), reply, subject);
-  if (matching.next().done) return subject.requireMatch ? 'noMatch' : null;
-  return matching.next().done ? null : 'ambiguous';
+  const first = matching.next();
+  if (first.done) return subject.requireMatch ? { kind: 'noMatch', taskId: null } : null;
+  if (!matching.next().done) return { kind: 'ambiguous', taskId: null };
+  if (subject.requireMatch && first.value.requested_instant != null && reply.original_instant != null) {
+    return { kind: 'unique', taskId: first.value.id };
+  }
+  return null;
 }
 
 function prioritizeDeliveryChoices(options, reply) {
