@@ -2077,3 +2077,48 @@ test('a lost Worker tracking upload response is recorded as unconfirmed and retr
   assert.equal((await tick()).status, 200);
   assert.deepEqual(writes, [archive, tracking, tracking]);
 });
+
+test('a Worker OneDrive upload accepted for later processing is not a completed confirmation', async t => {
+  const wall = Date.parse('2026-12-13T09:00:00Z');
+  t.mock.method(Date, 'now', () => wall);
+  const db = openDb();
+  t.after(() => { fixtureFetch = undefined; db.close(); });
+  markDirty(db);
+  const tracker = new Tracker({ storage: {} },
+    { ...ready, MS_CLIENT_ID: 'fixture', MS_CLIENT_SECRET: 'fixture', MS_REFRESH_TOKEN: 'fixture' });
+  tracker.initialized = true;
+  tracker.db = db;
+  const archive = 'أرشيف الرسائل.xlsx', tracking = 'متابعة التكليفات.xlsx';
+  const writes = [], notices = [];
+  let deferred = true;
+  fixtureFetch = async (address, options) => {
+    const url = new URL(address);
+    if (url.hostname === 'login.microsoftonline.com') return Response.json({ access_token: 'fixture' });
+    if (url.hostname === 'graph.microsoft.com') {
+      if (options.method === 'GET') return oneDriveMetadata(url);
+      assert.equal(options.method, 'PUT');
+      const name = decodeURIComponent(url.pathname).split('/').at(-2).replace(/:$/u, '');
+      writes.push(name);
+      return Response.json({ id: 'synthetic-item-with-matching-metadata', name,
+        parentReference: { driveId: 'synthetic-drive', id: 'synthetic-folder' } },
+      { status: name === tracking && deferred ? 202 : name === archive ? 201 : 200 });
+    }
+    assert.equal(url.hostname, 'api.telegram.org');
+    notices.push(JSON.parse(options.body).text);
+    return Response.json({ ok: true, result: { message_id: 3100 + notices.length, chat: { id: 1 } } });
+  };
+  const post = (path, body) => tracker.fetch(new Request('https://tracker.invalid' + path, {
+    method: 'POST', body: JSON.stringify(body),
+  }));
+  const tick = () => post('/tick', { scheduledTime: wall });
+  await assert.rejects(tick(), /OneDrive upload: missing or invalid confirmation/u);
+  assert.deepEqual(writes, [archive, tracking]);
+  await post('/update', { message: {
+    message_id: 3111, text: '/sync', from: { id: 1 }, chat: { id: 1, type: 'private' },
+  } });
+  assert.match(notices.at(-1), /ملف المتابعة: لم يصل تأكيد الرفع/u);
+  assert.doesNotMatch(notices.at(-1), /آخر رفع مؤكّد للملفّين:|synthetic-item-with-matching-metadata/u);
+  deferred = false;
+  assert.equal((await tick()).status, 200);
+  assert.deepEqual(writes, [archive, tracking, tracking]);
+});

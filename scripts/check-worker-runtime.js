@@ -141,7 +141,8 @@ async function check(bundle, tooling) {
             }
             return Response.json({ id: 'synthetic-drive-item', name: file, size: bytes.length,
               parentReference: { driveId: 'fixture-original-drive',
-                id: oneDriveProbe.wrongReceipt ? 'fixture-wrong-folder' : 'fixture-folder' } });
+                id: oneDriveProbe.wrongReceipt ? 'fixture-wrong-folder' : 'fixture-folder' } },
+            { status: oneDriveProbe.deferTracking && file === 'متابعة التكليفات.xlsx' ? 202 : 201 });
           }
           if (url.hostname === 'login.microsoftonline.com') {
             unexpectedPreviewUploads++;
@@ -2322,9 +2323,16 @@ async function check(bundle, tooling) {
     assert.match(redirectStatus, /ملف المتابعة: لم يصل تأكيد الرفع/u);
     assert.doesNotMatch(redirectStatus, /onedrive-redirect|آخر رفع مؤكّد للملفّين:/u);
     oneDriveProbe.redirectTracking = false;
-    await tick(200);
+    oneDriveProbe.deferTracking = true;
+    await tick(500);
     assert.deepEqual(oneDriveProbe.puts, [...bothFiles, bothFiles[1], bothFiles[1], bothFiles[1]]);
-    assert.match(await status(1849), /آخر رفع مؤكّد للملفّين:/u);
+    const deferred = await status(1849);
+    assert.match(deferred, /ملف المتابعة: لم يصل تأكيد الرفع/u);
+    assert.doesNotMatch(deferred, /آخر رفع مؤكّد للملفّين:/u);
+    oneDriveProbe.deferTracking = false;
+    await tick(200);
+    assert.deepEqual(oneDriveProbe.puts, [...bothFiles, bothFiles[1], bothFiles[1], bothFiles[1], bothFiles[1]]);
+    assert.match(await status(1850), /آخر رفع مؤكّد للملفّين:/u);
     await runtime.dispose();
     runtime = undefined;
     oneDriveProbe = null;
@@ -2339,6 +2347,7 @@ async function check(bundle, tooling) {
     } finally { finalOneDrive.close(); }
     console.log('Local workerd retained the pinned OneDrive folder across restart, refused a different drive, and finished only the previously unconfirmed workbook.');
     console.log('Local workerd did not follow a OneDrive upload redirect or mark its workbook confirmed.');
+    console.log('Local workerd did not confirm a workbook accepted by OneDrive for later processing.');
 
     stateDir = mkdtempSync(join(dataDir, 'legacy-confirmed-reply-outcome-probe-'));
     runtime = boot();

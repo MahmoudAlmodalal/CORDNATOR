@@ -237,6 +237,9 @@ function createUploader(env) {
       }
       if (res.status >= 300 && res.status < 400 && options.method === 'PUT') throw new MissingUploadConfirmationError();
       if (!res.ok) throw new ProviderRequestError(action, res.status, res.headers.get('Retry-After'));
+      // A direct workbook PUT must return a completed driveItem receipt.
+      // In particular, HTTP 202 only accepts the request for processing.
+      if (options.method === 'PUT' && res.status !== 200 && res.status !== 201) throw new MissingUploadConfirmationError();
       return res.json().catch(() => null);
     };
     return Object.assign(async (filename, buffer, destination) => {
