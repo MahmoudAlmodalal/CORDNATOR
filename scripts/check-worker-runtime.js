@@ -1871,7 +1871,7 @@ async function check(bundle, tooling) {
         complete: 'رفعت التقرير بس فشل رفع المرفق، وبعدين أرسلت المرفق', remindBeforeConfirmation: true },
       { name: 'arabic-permission-screen', requestTitle: 'تقرير الحضور',
         incomplete: 'رفعت تقرير الحضور بس الرابط بيظهر «اطلب الوصول.»',
-        complete: 'عدلت صلاحية الرابط بعدها أعدت إرسال تقرير الحضور بالكامل', remindBeforeConfirmation: true },
+        complete: 'عدلت صلاحية الرابط بعدها أعدت إرسال تقرير الحضور بالكامل بس مرفق تقرير المتابعة ما وصل', remindBeforeConfirmation: true },
       { name: 'standalone-transfer-failure', requestTitle: 'تقرير الحضور',
         incomplete: 'فشل رفع مرفق تقرير الحضور بعدها أرسلت مرفق تقرير المتابعة',
         complete: 'مرفق تقرير الحضور فشل رفعه وبعدين أعدت إرسال مرفق تقرير الحضور', remindBeforeConfirmation: true },

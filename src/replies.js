@@ -569,11 +569,12 @@ function replyOutcome(text) {
   const standaloneLink = standaloneLinkResend(words);
   const standaloneAttachment = parseReportAttachmentNotice(words);
   const correctedAttachment = hasCorrectedMissingAttachment(words);
+  const separateAccessReport = accessResendDespiteOtherIssue(words);
   // A bounded "not delivered" or "still uploading" status describes the
   // first attempt, not its resend. Denials in the resend still count.
   const denialClause = standaloneAttachment ? standaloneAttachment.correction ?? '' : words;
   if ((/(?:^|[^\p{L}])(?:ما|لم|لن|مش|مو|لا|لسه|لسا|لسى|لمّا|رفعتش)(?=$|[^\p{L}])/u.test(denialClause.replace(trailingReviewRequest, ''))
-       && !correctedAttachment && !distinctDeliveredSubject(words) && !deliveredDespiteOtherAttachment(words))
+       && !correctedAttachment && !separateAccessReport && !distinctDeliveredSubject(words) && !deliveredDespiteOtherAttachment(words))
       || startsWithQuestion(words) || startsWithConditionalCompletion(words)
       || startsWithUncertainCompletion(words) || startsWithPlannedDelivery(words)
       || startsWithInProgressDelivery(words) || startsWithNegatedDelivery(words)
@@ -581,7 +582,7 @@ function replyOutcome(text) {
   if (standaloneLink) return standaloneLink.replaced ? 'done' : 'followup';
   if (standaloneAttachment) return reportAttachmentReplacement(standaloneAttachment) ? 'done' : 'followup';
   if (isAttachmentAccessFollowup(words)) return 'followup';
-  if (correctedAttachment) return 'done';
+  if (correctedAttachment || separateAccessReport) return 'done';
   const replacement = deliveryAfterAccessUpdate(words);
   if (replacement != null) return replacement;
   const completion = findReportedDelivery(words);
@@ -675,7 +676,7 @@ function* matchingDeliveryTasks(options, reply, subject) {
   }
 }
 
-function partialAccessResendTitle(words) {
+function accessResendReport(words) {
   const tail = accessUpdateTail(words);
   const transfer = tail ? findReportedDelivery(tail) : null;
   if (transfer?.index !== 0 || transfer.groups?.leadingSubject) return null;
@@ -683,12 +684,30 @@ function partialAccessResendTitle(words) {
   const named = scopedPageDocument.exec(sent);
   const title = named?.[1];
   if (!title || !specificReportTitle.test(title)) return null;
-  if (reportsIncompletePages(sent) || reportsMissingAttachment(sent) || reportsPendingAttachment(sent) ||
-      reportsEmptyDocument(sent)) return title;
   const remainder = sent.slice(named[0].length)
-    .replace(/^(?:كاملا?|بالكامل)\s+/u, '').replace(/\s*[.!]+$/u, '').trim();
-  const failure = localizedMissingAttachment.exec(remainder);
-  return failure && (failure[1] == null || failure[1] === title) ? title : null;
+    .replace(/^(?:كاملا?|بالكامل)(?:\s*[،,؛;]\s*|\s+)/u, '')
+    .replace(/^[،,؛;]\s*/u, '').replace(/\s*[.!]+$/u, '').trim();
+  const missing = localizedMissingAttachment.exec(remainder);
+  const accessClause = remainder.replace(leadingConnector, '');
+  const denied = namedAccessFailure.exec(accessClause) ?? lostLink.exec(accessClause);
+  return { title, sent, missing, denied };
+}
+
+function accessResendDespiteOtherIssue(words) {
+  const resend = accessResendReport(words);
+  const other = resend?.missing?.[1] ?? resend?.denied?.[1];
+  // Do not excuse an ambiguous problem, or a problem tied to the report
+  // just sent. The entire trailing clause must identify a different report.
+  return other && specificReportTitle.test(other) && other !== resend.title ? resend.title : null;
+}
+
+function partialAccessResendTitle(words) {
+  const resend = accessResendReport(words);
+  if (!resend) return null;
+  const { title, sent, missing, denied } = resend;
+  if (reportsIncompletePages(sent) || reportsMissingAttachment(sent) || reportsPendingAttachment(sent) ||
+      reportsEmptyDocument(sent) || denied?.[1] === title) return title;
+  return missing && (missing[1] == null || missing[1] === title) ? title : null;
 }
 
 function deliverySubjectForReply(reply) {
@@ -701,7 +720,7 @@ function deliverySubjectForReply(reply) {
   }
   // The permissions clause may name a different link. Only the exact
   // report in a completed resend can select the task for confirmation.
-  const resentTitle = accessUpdateDeliverySubject(words);
+  const resentTitle = accessUpdateDeliverySubject(words) ?? accessResendDespiteOtherIssue(words);
   if (resentTitle && specificReportTitle.test(resentTitle) && replyOutcome(reply.original_text) === 'done') {
     return { names: [resentTitle], standalone: true, requireMatch: true };
   }

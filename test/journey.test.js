@@ -4240,10 +4240,48 @@ test('a partial resend after an access fix suggests its named report without cha
   await sendReminders(db, new Date(due), async (_text, replyTo) => sent.push(replyTo));
   assert.deepEqual(sent.sort(), [1000, 1002, 1003]);
   await forward(8, start + 'بالكامل بس مرفق تقرير المتابعة ما وصل', 42, at + 510);
-  assert.equal(get(8).candidate_id, 4, 'a separate named attachment is not a partial delivery of the first report');
+  assert.equal(get(8).outcome, 'done');
+  assert.equal(get(8).candidate_id, 3, 'a separate named attachment does not invalidate the delivered report');
   await forward(9, 'أرسل تقرير الحضور بكرا الساعة ١٧', 42, at + 540);
   await forward(10, partial, 42, at + 600);
   assert.equal(get(10).candidate_id, null, 'identical titles require manual selection');
+});
+
+test('a named report resend is not invalidated by a second named report’s attachment problem', async t => {
+  const now = new Date('2027-01-01T10:00:00Z');
+  const { db, forward, press } = fixture(t, now);
+  const { replyOutcome } = require('../src/replies');
+  const start = 'عدلت صلاحية الرابط بعدين أرسلت تقرير الحضور';
+  const distinct = start + ' بالكامل بس مرفق تقرير المتابعة ما وصل';
+  for (const text of [
+    start + ' بس مرفق تقرير المتابعة ما وصل', distinct,
+    start + ' كامل، بس رابط تقرير المتابعة معطل',
+  ]) assert.equal(replyOutcome(text), 'done', text);
+  for (const text of [
+    start + ' بالكامل بس المرفق ما وصل',
+    start + ' بالكامل بس مرفق تقرير الحضور ما وصل',
+    start + ' كامل، بس رابط تقرير الحضور معطل',
+    start + ' كامل إلا صفحتين بس مرفق تقرير المتابعة ما وصل',
+    distinct + '، بس الحضور ما وصل',
+    distinct + '؟',
+    'عدلت صلاحية الرابط بعدين رح أرسل تقرير الحضور بس مرفق تقرير المتابعة ما وصل',
+  ]) assert.equal(replyOutcome(text), 'followup', text);
+
+  const at = now.getTime() / 1000, due = '2027-01-02T15:00:00.000Z';
+  const row = id => ({ ...db.prepare('SELECT outcome,candidate_id,task_id FROM messages WHERE id=?').get(id) });
+  await forward(1, 'أرسل تقرير المتابعة بكرا الساعة ١٧', 42, at);
+  await forward(2, distinct, 42, at + 60);
+  assert.deepEqual(row(2), { outcome: 'done', candidate_id: null, task_id: null });
+  await forward(3, 'أرسل تقرير الحضور بكرا الساعة ١٧', 42, at + 120);
+  await forward(4, start + ' كامل، بس رابط تقرير الحضور معطل', 42, at + 180);
+  assert.deepEqual(row(4), { outcome: 'followup', candidate_id: 3, task_id: null });
+  await forward(5, distinct, 42, at + 240);
+  assert.deepEqual(row(5), { outcome: 'done', candidate_id: 3, task_id: null });
+  await press(1004, 'تأكيد الربط');
+  assert.deepEqual(db.prepare('SELECT status FROM tasks ORDER BY id').all().map(row => row.status), ['waiting', 'done']);
+  const reminders = [];
+  await sendReminders(db, new Date(due), async (_text, replyTo) => reminders.push(replyTo));
+  assert.deepEqual(reminders, [1000]);
 });
 
 test('a restored link leaves a task and reminder open until an explicit resend is confirmed', async t => {
