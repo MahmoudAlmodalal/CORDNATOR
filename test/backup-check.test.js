@@ -63,6 +63,12 @@ test('backup validation distinguishes missing, unreadable and future scheduled-c
     invalid.prepare("UPDATE settings SET value=? WHERE key='scheduled_check_result'").run('fixture private value');
   } finally { invalid.close(); }
   assert.match(verify(), invalidResult);
+  const futureResult = openDb(file);
+  try {
+    futureResult.prepare("UPDATE settings SET value=? WHERE key='scheduled_check_result'").run(
+      `${scheduledAt.getTime()}:ok:${asOf}:${Date.parse('2099-01-01T00:00:00Z')}`);
+  } finally { futureResult.close(); }
+  assert.match(verify(), invalidResult);
   const repaired = openDb(file);
   try {
     const attempt = recordScheduledCheck(repaired, scheduledAt, asOf + 1000);

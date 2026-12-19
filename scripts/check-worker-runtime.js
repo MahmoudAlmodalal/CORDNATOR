@@ -2206,9 +2206,9 @@ async function check(bundle, tooling) {
     runtime = undefined;
     const scheduleFile = findDisposableTracker(stateDir, []);
     const oldTrigger = Date.now() - 10 * 60_000;
-    const oldAttempt = oldTrigger + 60_000;
     const abandonedAttempt = oldTrigger + 90_000;
-    const staleResult = `${oldTrigger}:failed:${oldAttempt}:${oldAttempt + 1000}:3`;
+    const futureFinish = Date.now() + 60 * 60_000;
+    const staleResult = `${oldTrigger}:ok:${abandonedAttempt}:${futureFinish}`;
     const scheduleSeed = new DatabaseSync(scheduleFile);
     const readSetting = (db, key) => db.prepare('SELECT value FROM settings WHERE key=?').get(key)?.value;
     try {
@@ -2226,6 +2226,7 @@ async function check(bundle, tooling) {
     assert.ok(staleReport.includes(`آخر فحص مجدول بدأ: ${formatDeadline(abandonedAttempt)}`));
     assert.doesNotMatch(staleReport, /لم تُسجّل نتيجة لهذا الفحص|انتهى الفحص|وقت انتهاء الفحص|الخدمات التي تعثّرت/u);
     assert.ok(!staleReport.includes(staleResult));
+    assert.ok(!staleReport.includes(formatDeadline(futureFinish)));
     assert.equal(sends.length, beforeScheduleReport + 1, 'a diagnosis only sends the requested report');
     await runtime.dispose();
     runtime = undefined;
@@ -2255,7 +2256,7 @@ async function check(bundle, tooling) {
       assert.equal(outcome, 'ok');
       assert.ok(Number(ended) >= began && Number(ended) <= Date.now());
     } finally { afterTick.close(); }
-    console.log('Local workerd ignored a saved result from a superseded attempt after restart and recorded a fresh verified result on the next check.');
+    console.log('Local workerd rejected a future completion from the matching attempt after restart and verified the next scheduled result.');
   } finally {
     try { await runtime?.dispose(); } finally { rmSync(dataDir, { recursive: true, force: true }); }
   }
