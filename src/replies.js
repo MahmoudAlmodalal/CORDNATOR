@@ -411,6 +411,36 @@ function confirmsSameAttachment(correction, subject) {
     sent === `مرفق ${subject}` || (sent != null && completedDocumentWithAttachment.exec(sent)?.[1] === subject);
 }
 
+// An empty file is not a completed delivery. Match an exact description
+// of this document or its attachment, not an unrelated named file.
+const emptyDocumentArtifact = String.raw`(?:الملف|ملفه|${attachmentName}|(?:مرفق|ملف)\s+(${pagedDocument})|(${pagedDocument})(?:\s+نفسه)?)`;
+const emptyDocumentTail = new RegExp(String.raw`^(?:[،,؛;]\s*)?${pageShortageLead}(${emptyDocumentArtifact})\s+(?:(?:طلع|كان)\s+)?(?:فاضي|فارغ)(?:ا)?${deliveryCourtesy}\s*[.،,؛;!]*$`, 'u');
+
+function reportsEmptyDocument(delivery, leadingSubject) {
+  const separator = attachmentFollowupSeparator.exec(delivery);
+  const first = separator ? delivery.slice(0, separator.index).trim() : delivery;
+  const initial = leadingSubject == null ? scopedPageDocument.exec(first) : null;
+  const subject = leadingSubject ?? initial?.[1];
+  if (!subject || !frontedDocument.test(subject)) return false;
+  const failure = emptyDocumentTail.exec(first.slice(initial?.[0].length ?? 0).trim());
+  if (!failure) return false;
+  const [, artifact, qualified, repeated] = failure;
+  const named = qualified ?? repeated;
+  if (named != null && named !== subject) return false;
+  if (!separator) return true;
+  const correction = delivery.slice(separator.index + separator[0].length)
+    .replace(/(?:\s+من\s+جديد)?\s*[.!]*$/u, '').trim();
+  const replacement = completedAttachmentResend.exec(correction)?.[1];
+  // A bare "the attachment" cannot replace the whole report, nor can a
+  // different named artifact close the task. A whole resend can replace either.
+  const samePart = replacement === artifact ||
+    (artifact.startsWith('مرفق ') && replacement === 'المرفق') ||
+    (artifact === 'ملفه' && replacement === 'الملف');
+  const attachment = artifact.startsWith('مرفق') || artifact === 'المرفق';
+  const fullDocument = replacement != null && completedDocumentWithAttachment.exec(replacement)?.[1] === subject;
+  return !(sameAttachmentPronoun.test(correction) || samePart || (!attachment && replacement === subject) || fullDocument);
+}
+
 function reportsPendingAttachment(delivery, leadingSubject) {
   const separator = attachmentFollowupSeparator.exec(delivery);
   const first = separator ? delivery.slice(0, separator.index).trim() : delivery;
@@ -503,6 +533,7 @@ function replyOutcome(text) {
   if (withdrawnDelivery.test(delivery) || reportsFailedUpload(completion, delivery) || formalHalfDelivery.test(delivery) || reportsIncompletePages(delivery, completion.groups?.leadingSubject)
       || reportsMissingAttachment(delivery, completion.groups?.leadingSubject)
       || reportsPendingAttachment(delivery, completion.groups?.leadingSubject)
+      || reportsEmptyDocument(delivery, completion.groups?.leadingSubject)
       || reportsMissingRequiredFeature(delivery, completion.groups?.leadingSubject)
       || /^(?:فقط\s+)?جزءا?\s+(?:من|منها?)(?:\s|$)/u.test(detail)
       || /(?:^|[^\p{L}])جزئيا(?=$|[^\p{L}])/u.test(detail)

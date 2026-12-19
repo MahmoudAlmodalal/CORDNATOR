@@ -1297,6 +1297,46 @@ test('a failed upload of the same report attachment requires a successful resend
   assert.deepEqual(state(), { status: 'done', due_at: due, last_reminder_for: due });
 });
 
+test('an empty report file or attachment stays open until a confirmed replacement', async t => {
+  const { replyOutcome } = require('../src/replies');
+  const empty = 'رفعت تقرير الحضور بس مرفق تقرير الحضور طلع فاضي';
+  const complete = empty + ' وبعدين أرسلت مرفق تقرير الحضور';
+  for (const text of [
+    empty, 'رفعت التقرير بس الملف طلع فاضي', 'رفعت التقرير بس المرفق فاضي',
+    'رفعت التقرير بس ملف التقرير فارغ', 'رفعت التقرير بس التقرير نفسه فاضي',
+    'تقرير الحضور انرفع، بس ملف تقرير الحضور كان فارغًا',
+    empty + ' وبعدين رح أرفع المرفق', empty + ' وبعدين أرسلت مرفق تقرير المتابعة',
+    empty + ' وبعدين أرسلت تقرير الحضور', 'رفعت التقرير بس التقرير فاضي وبعدين أرسلت المرفق',
+    'رفعت التقرير بس الملف طلع فاضي وبعدين أرسلت الملف الثاني',
+  ]) assert.equal(replyOutcome(text), 'followup', text);
+  for (const text of [
+    'رفعت تقرير الحضور بس مرفق تقرير المتابعة طلع فاضي',
+    'رفعت تقرير الحضور بس ملف تقرير المتابعة فارغ', 'رفعت التقرير بس ملف العرض فاضي',
+    'رفعت التقرير وملفه مليان',
+    'رفعت التقرير بس الملف طلع فاضي وبعدين رفعت الملف من جديد',
+    empty + ' وبعدين أرسلت تقرير الحضور كامل', complete,
+  ]) assert.equal(replyOutcome(text), 'done', text);
+
+  const now = new Date('2027-01-01T10:00:00Z');
+  const { db, forward, press } = fixture(t, now);
+  const at = now.getTime() / 1000, due = '2027-01-02T15:00:00.000Z';
+  const state = () => ({ ...db.prepare('SELECT status,due_at,last_reminder_for FROM tasks WHERE id=1').get() });
+  const reminders = [];
+  const remind = () => sendReminders(db, new Date(due), async (_text, replyTo) => reminders.push(replyTo));
+  await forward(1, 'أرسل تقرير الحضور بكرا الساعة ١٧', 42, at);
+  await forward(2, empty, 42, at + 60);
+  await press(1001, 'تأكيد الربط');
+  assert.deepEqual(state(), { status: 'following', due_at: due, last_reminder_for: null });
+  await remind();
+  assert.deepEqual(reminders, [1000]);
+  await forward(3, complete, 42, at + 120);
+  assert.deepEqual(state(), { status: 'following', due_at: due, last_reminder_for: due });
+  await press(1002, 'تأكيد الربط');
+  await remind();
+  assert.deepEqual(reminders, [1000]);
+  assert.deepEqual(state(), { status: 'done', due_at: due, last_reminder_for: due });
+});
+
 test('an explicit same-attachment resend supersedes a prior no-upload or no-arrival report', async t => {
   const { replyOutcome } = require('../src/replies');
   const missing = 'رفعت تقرير الحضور، ومرفق تقرير الحضور ما انرفع';
