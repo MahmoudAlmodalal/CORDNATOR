@@ -2226,3 +2226,25 @@ test('short month-edge phrases resolve the intended Gregorian date without makin
     assert.equal(parseDue(`أرسل التقرير ${wording} الساعة ١٨:٣٠`, anchor).dueAt, null, wording);
   }
 });
+
+test('short Gregorian year boundaries do not substitute a weekday or use a cutoff as the deadline', () => {
+  const anchor = '2026-12-31T14:00:00Z';
+  for (const [wording, dueAt] of [
+    ['بداية السنة الميلادية القادمة','2027-01-01T16:30:00.000Z'],
+    ['الجمعة أول العام الميلادي المقبل','2027-01-01T16:30:00.000Z'],
+    ['نهاية هذه السنة الميلادية','2026-12-31T16:30:00.000Z'],
+    ['آخر هذا العام الميلادي','2026-12-31T16:30:00.000Z'],
+    ['بداية هذا العام الميلادي','2026-01-01T16:30:00.000Z'],
+  ]) assert.equal(parseDue(`أرسل التقرير ${wording} الساعة ١٨:٣٠`, anchor).dueAt, dueAt, wording);
+  for (const wording of ['السبت بداية السنة الميلادية القادمة','الجمعة نهاية هذا العام الميلادي']) {
+    const parsed = parseDue(`أرسل التقرير ${wording} الساعة ١٨:٣٠`, anchor);
+    assert.equal(parsed.dueAt, null);
+    assert.equal(parsed.draft?.weekdayReview, true);
+  }
+  assert.equal(parseDue('أرسل التقرير بداية السنة الميلادية القادمة', anchor).draft?.day, '2027-01-01');
+  for (const wording of ['قبل بداية السنة الميلادية القادمة','مع نهاية هذا العام الميلادي',
+    'الجمعة بنهاية هذه السنة الميلادية','الجمعة بداية السنة الهجرية القادمة',
+    'الجمعة نهاية هذه السنة الدراسية']) {
+    assert.equal(parseDue(`أرسل التقرير ${wording} الساعة ١٨:٣٠`, anchor).dueAt, null, wording);
+  }
+});

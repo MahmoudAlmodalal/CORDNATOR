@@ -131,25 +131,27 @@ const thisMonth = String.raw`هذا\s+الشهر`;
 const nextMonth = String.raw`الشهر\s+(?:القادم|المقبل)`;
 const nonCivilCalendar = '(?:الهجري|القمري|الهلالي|الدراسي|الاكاديمي)';
 const nonCivilMonthSuffix = String.raw`(?:${inlineSpace}${nonCivilCalendar}(?![\p{L}\p{M}\p{N}_])|[^\S\r\n\u2028\u2029]*\(\s*${nonCivilCalendar}\s*\))`;
-const shortMonthStart = String.raw`(?:اول|بداي[ةه])`;
-const shortMonthEnd = String.raw`(?:اخر|نهاي[ةه])`;
-const shortMonthEdge = String.raw`(?:${shortMonthStart}|${shortMonthEnd})\s+(?:${thisMonth}|${nextMonth})`;
-const qualifiedMonthLimit = dayPhrase(
-  String.raw`(?:(?:قبل|بعد|مع|بحلول)\s+${shortMonthEdge}|ب(?:بداي[ةه]|نهاي[ةه])\s+(?:${thisMonth}|${nextMonth}))`);
-const nonCivilMonthDay = dayPhrase(
-  String.raw`(?:(?:${firstCalendarDay}|${lastCalendarDay}|اليوم\s+${numberedDayChoices})\s+من|${shortMonthStart}|${shortMonthEnd})\s+` +
-  String.raw`(?:(?:${thisMonth}|${nextMonth})${nonCivilMonthSuffix}|(?:هذا\s+)?الشهر\s+${nonCivilCalendar})`);
-const nonCivilCurrentYear = dayPhrase(
-  String.raw`(?:${firstCalendarDay}|${lastCalendarDay})\s+من\s+(?:هذه\s+السن[ةه]|هذا\s+العام)\s+${nonCivilCalendar}[ةه]?`);
-const monthEdgePhrase = (long, short, month) => String.raw`(?:${long}\s+من|${short})\s+${month}(?!${nonCivilMonthSuffix})`;
-const currentMonthFirstDay = monthEdgePhrase(firstCalendarDay, shortMonthStart, thisMonth);
-const currentMonthLastDay = monthEdgePhrase(lastCalendarDay, shortMonthEnd, thisMonth);
-const nextMonthFirstDay = monthEdgePhrase(firstCalendarDay, shortMonthStart, nextMonth);
-const nextMonthLastDay = monthEdgePhrase(lastCalendarDay, shortMonthEnd, nextMonth);
+const shortCalendarStart = String.raw`(?:اول|بداي[ةه])`;
+const shortCalendarEnd = String.raw`(?:اخر|نهاي[ةه])`;
 const currentCivilYear = String.raw`(?:هذه\s+السن[ةه]\s+الميلادي[ةه]|هذا\s+العام\s+الميلادي)`;
-const currentYearFirstDay = String.raw`${firstCalendarDay}\s+من\s+${currentCivilYear}`;
-const currentYearLastDay = String.raw`${lastCalendarDay}\s+من\s+${currentCivilYear}`;
-const nextYearFirstDay = String.raw`${firstCalendarDay}\s+من\s+(?:السن[ةه]\s+الميلادي[ةه]\s+(?:القادم[ةه]|المقبل[ةه])|العام\s+الميلادي\s+(?:القادم|المقبل))`;
+const nextCivilYear = String.raw`(?:السن[ةه]\s+الميلادي[ةه]\s+(?:القادم[ةه]|المقبل[ةه])|العام\s+الميلادي\s+(?:القادم|المقبل))`;
+const civilEdgePeriod = String.raw`(?:${thisMonth}|${nextMonth}|${currentCivilYear}|${nextCivilYear})`;
+const shortCalendarEdge = String.raw`(?:${shortCalendarStart}|${shortCalendarEnd})\s+${civilEdgePeriod}`;
+const qualifiedCalendarLimit = dayPhrase(
+  String.raw`(?:(?:قبل|بعد|مع|بحلول)\s+${shortCalendarEdge}|ب(?:بداي[ةه]|نهاي[ةه])\s+${civilEdgePeriod})`);
+const nonCivilMonthDay = dayPhrase(
+  String.raw`(?:(?:${firstCalendarDay}|${lastCalendarDay}|اليوم\s+${numberedDayChoices})\s+من|${shortCalendarStart}|${shortCalendarEnd})\s+` +
+  String.raw`(?:(?:${thisMonth}|${nextMonth})${nonCivilMonthSuffix}|(?:هذا\s+)?الشهر\s+${nonCivilCalendar})`);
+const nonCivilYearDay = dayPhrase(
+  String.raw`(?:(?:${firstCalendarDay}|${lastCalendarDay})\s+من|${shortCalendarStart}|${shortCalendarEnd})\s+(?:(?:هذه\s+)?السن[ةه]|(?:هذا\s+)?العام)\s+${nonCivilCalendar}[ةه]?(?:\s+(?:القادم[ةه]?|المقبل[ةه]?))?`);
+const periodEdgePhrase = (long, short, period) => String.raw`(?:${long}\s+من|${short})\s+${period}(?!${nonCivilMonthSuffix})`;
+const currentMonthFirstDay = periodEdgePhrase(firstCalendarDay, shortCalendarStart, thisMonth);
+const currentMonthLastDay = periodEdgePhrase(lastCalendarDay, shortCalendarEnd, thisMonth);
+const nextMonthFirstDay = periodEdgePhrase(firstCalendarDay, shortCalendarStart, nextMonth);
+const nextMonthLastDay = periodEdgePhrase(lastCalendarDay, shortCalendarEnd, nextMonth);
+const currentYearFirstDay = periodEdgePhrase(firstCalendarDay, shortCalendarStart, currentCivilYear);
+const currentYearLastDay = periodEdgePhrase(lastCalendarDay, shortCalendarEnd, currentCivilYear);
+const nextYearFirstDay = periodEdgePhrase(firstCalendarDay, shortCalendarStart, nextCivilYear);
 const civilBoundaryRules = [
   { phrase: currentMonthFirstDay, resolve: anchor => civilMonthEdge(anchor, 0, 1) },
   { phrase: currentMonthLastDay, resolve: anchor => civilMonthEdge(anchor, 1, 0) },
@@ -343,7 +345,7 @@ function calendarCandidates(text, anchor) {
     }
   }
   // A different calendar is an unresolved date, not a Gregorian fallback.
-  if (nonCivilMonthDay.test(text) || nonCivilCurrentYear.test(text)) candidates.push(null);
+  if (nonCivilMonthDay.test(text) || nonCivilYearDay.test(text)) candidates.push(null);
   if (!boundaries.length && !numbered.length) return candidates;
   // A cutoff or another event's date is not a delivery date.
   if (beforeCalendarBoundaryDay.test(text) || otherEventMention.test(text)) return [...candidates, null];
@@ -807,7 +809,7 @@ function parseDue(text, anchorIso) {
     return finish({ page: anchor, day: null, hour: null, minute: 0, period: null, zoneReview: true });
   }
   // Neither a meeting with a possible correction nor a calendar cutoff supplies a deadline.
-  if (delivery?.competingClauses || qualifiedMonthLimit.test(deadlineText) ||
+  if (delivery?.competingClauses || qualifiedCalendarLimit.test(deadlineText) ||
     [...deadlineText.matchAll(compactNamedCalendarDays), ...deadlineText.matchAll(numberedMonthDay),
     ...civilBoundaryMatches(deadlineText, anchor).map(({ match }) => match)]
     .some(match => cutoffBeforeCompactDate.test(deadlineText.slice(0, compactDateBounds(deadlineText, match).start)))) {
@@ -836,7 +838,7 @@ function parseDue(text, anchorIso) {
   const offset = !clockMatch && calendarOffset.exec(deadlineText);
   if (!clockMatch && (labeledDelivery || boundaryWithoutClock.test(deadlineText) || dayWithApproximateHour.test(deadlineText)
       || (offset && approximateOffsetTail.test(deadlineText.slice(offset.index + offset[0].length)))
-      || calendarBoundaryDay.test(deadlineText) || nonCivilMonthDay.test(deadlineText) || nonCivilCurrentYear.test(deadlineText))) {
+      || calendarBoundaryDay.test(deadlineText) || nonCivilMonthDay.test(deadlineText) || nonCivilYearDay.test(deadlineText))) {
     // Another event's time cannot fill an unspecified delivery hour. A
     // workday or noon cutoff likewise is not the end of the calendar day.
     return finish({ ...dateDraft, hour: null, minute: 0, period: null });

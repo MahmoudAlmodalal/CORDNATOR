@@ -1646,7 +1646,7 @@ async function check(bundle, tooling) {
         when: 'أول يوم من السنة الميلادية القادمة الساعة الخامسة أو السادسة مساءً',
         day: '2021-01-01', forwardDelay: 21600, chosen: '١٧:٣٠', localTime: '17:30', utcTime: '15:30', replayOriginal: true },
       { name: 'current-gregorian-year-after-jerusalem-midnight', anchor: '2020-12-31T22:10:00Z',
-        when: 'أول يوم من هذه السنة الميلادية', day: '2021-01-01', forwardDelay: 370 * 86400,
+        when: 'بداية هذه السنة الميلادية', day: '2021-01-01', forwardDelay: 370 * 86400,
         chosen: '١٨:٣٠', localTime: '18:30', utcTime: '16:30', replayOriginal: true },
       { name: 'current-month-original-not-forwarding-month', anchor: '2020-01-31T22:10:00Z',
         when: 'اليوم الأول من هذا الشهر', day: '2020-02-01', forwardDelay: 2678400, replayOriginal: true },
