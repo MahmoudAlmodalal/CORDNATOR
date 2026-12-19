@@ -3,7 +3,7 @@ const { archiveFingerprint, archiveSnapshot, writeWorkbook, localTimestamp } = r
 const { transaction } = require('./db');
 const { ProviderRequestError, MissingUploadConfirmationError } = require('./provider-errors');
 const { readThrottle, nextThrottle } = require('./provider-throttle');
-const { sqlCalendarInstant, sqlDeadline, instantMillis, confirmedAtMillis } = require('./sql-timestamps');
+const { sqlExactInstant, sqlDeadline, instantMillis, confirmedAtMillis } = require('./sql-timestamps');
 const { confirmedLink } = require('./replies');
 const { validExportGeneration, readArchiveSnapshotReceipt, readExportAttemptResult, pendingExportRetryDelay, exportThrottle } = require('./export-receipts');
 
@@ -21,7 +21,7 @@ const trackingColumns = [
 function* trackingRows(db) {
   const select = db.prepare(`
     SELECT t.id, t.title, tr.name, ${sqlDeadline('t.due_at')} AS due_instant, t.status, reply.original_text AS last_reply,
-      COALESCE(${sqlCalendarInstant('reply.original_at')}, ${sqlCalendarInstant('reply.received_at')}) AS reply_instant
+      COALESCE(${sqlExactInstant('reply.original_at')}, ${sqlExactInstant('reply.received_at')}) AS reply_instant
     FROM tasks t JOIN trainers tr ON tr.id = t.trainer_id
     LEFT JOIN messages reply ON reply.id = t.last_reply_id AND ${confirmedLink('reply', 't')}
     ORDER BY t.id

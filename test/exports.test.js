@@ -76,12 +76,15 @@ test('tracking omits mismatched last replies and uses valid forwarding dates ins
   loadTrainers(db, [{ id: 'a', name: 'أحمد' }, { id: 'b', name: 'سارة' }]);
   db.exec(`INSERT INTO tasks(id,trainer_id,title,last_reply_id) VALUES
     (1,'a','له ردّ مطابق',10),(2,'a','مرجع لتكليف آخر',10),(3,'a','مرجع لمدرب آخر',11),
-    (4,'a','مرجع غير مؤكد',12),(5,'a','ردّ بلا وقت صالح',13);
+    (4,'a','مرجع غير مؤكد',12),(5,'a','ردّ بلا وقت صالح',13),
+    (6,'a','ردّ بتوقيت تحويل دقيق',14),(7,'a','ردّ دون ساعة موثوقة',15);
     INSERT INTO messages(id,message_key,trainer_id,original_text,type,review,task_id,original_at,received_at) VALUES
     (10,'test:10','a','رد مطابق','reply','confirmed',1,'2026-02-30T10:00:00Z','2026-02-27T08:00:00Z'),
     (11,'test:11','b','رد مدرب آخر','reply','confirmed',3,'2026-02-27T07:00:00Z','2026-02-27T08:00:00Z'),
     (12,'test:12','a','رد غير مؤكد','reply','pending',4,'2026-02-27T07:00:00Z','2026-02-27T08:00:00Z'),
-    (13,'test:13','a','رد دون وقت','reply','confirmed',5,'2026-02-30T11:00:00Z','2026-02-30T12:00:00Z');`);
+    (13,'test:13','a','رد دون وقت','reply','confirmed',5,'2026-02-30T11:00:00Z','2026-02-30T12:00:00Z'),
+    (14,'test:14','a','رد مع وقت تحويل','reply','confirmed',6,'2026-02-27','2026-02-27T22:30:00Z'),
+    (15,'test:15','a','رد مع وقت ناقص','reply','confirmed',7,'2026-02-27T11:00:00','2026-02-27');`);
   const sheet = await rows(await trackingWorkbook(db));
   const reply = sheet[0].indexOf('آخر رد مؤكّد');
   const time = sheet[0].indexOf('وقت آخر رد مؤكّد (القدس)');
@@ -93,6 +96,11 @@ test('tracking omits mismatched last replies and uses valid forwarding dates ins
   }
   assert.equal(sheet[5][reply], 'رد دون وقت');
   assert.equal(sheet[5][time] ?? null, null);
+  assert.equal(sheet[6][reply], 'رد مع وقت تحويل');
+  assert.equal(sheet[6][time], '2026-02-28 00:30:00');
+  assert.equal(sheet[7][reply], 'رد مع وقت ناقص');
+  assert.equal(sheet[7][time] ?? null, null);
+  assert.equal(db.prepare('SELECT original_at FROM messages WHERE id=14').get().original_at, '2026-02-27');
 });
 
 test('tracking leaves an impossible deadline blank instead of rolling it into the next month', async t => {
