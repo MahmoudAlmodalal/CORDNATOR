@@ -2425,7 +2425,7 @@ test('intake pages continue past a resolved anchor and keep unreadable dates las
   const { request, filename } = fixture(t, db => db.exec(`
     WITH RECURSIVE pending(id) AS (SELECT 1 UNION ALL SELECT id+1 FROM pending WHERE id<24)
     INSERT INTO messages(id,message_key,original_text,received_at,type)
-      SELECT id,'fixture:'||id,'private text',CASE WHEN id IN (1,24) THEN '2026-02-30T10:00:00Z'
+      SELECT id,'fixture:'||id,'private text',CASE WHEN id=1 THEN '2026-01-14' WHEN id=24 THEN '2026-01-14T10:00:00'
         ELSE '2026-01-15T10:00:00Z' END,'request' FROM pending;
     UPDATE messages SET draft='{}' WHERE id=22;
     UPDATE messages SET review='recorded' WHERE id=23;`));

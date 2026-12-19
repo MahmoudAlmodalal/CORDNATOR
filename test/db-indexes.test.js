@@ -8,7 +8,7 @@ const { join } = require('node:path');
 const { openDb, initSchema } = require('../src/db');
 const { dueRemindersSql, currentReminderSql, dueReminderCountSql, unreadableReminderReceiptCountSql,
   unreadableReminderReceiptPageSql } = require('../src/reminder-query');
-const { sqlInstant, sqlCalendarInstant } = require('../src/sql-timestamps');
+const { sqlInstant, sqlCalendarInstant, sqlExactInstant } = require('../src/sql-timestamps');
 const { awaitingReview, excludedFromReview } = require('../src/replies');
 const { awaitingCorrection } = require('../src/corrections');
 const { parsePendingRequest, sendOpenTasks } = require('../src/summary');
@@ -249,8 +249,8 @@ test('date-filtered reports read only open tasks in the local calendar window af
 test('upgrading an archive lets intake count and page through only unresolved forwards in order', async t => {
   const db = openDb();
   t.after(() => db.close());
-  db.exec(`DROP INDEX IF EXISTS intake_by_received;
-    DROP INDEX IF EXISTS intake_by_trainer_received;
+  db.exec(`DROP INDEX IF EXISTS intake_by_received_v2;
+    DROP INDEX IF EXISTS intake_by_trainer_received_v2;
     INSERT INTO trainers(id,name) VALUES ('a','مدرّب تجريبي');
     WITH RECURSIVE archived(id) AS (SELECT 1 UNION ALL SELECT id+1 FROM archived WHERE id<8000)
     INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review)
@@ -287,14 +287,14 @@ test('upgrading an archive lets intake count and page through only unresolved fo
   };
   const ids = page => [...page.matchAll(/• رسالة #(\d+)/gu)].map(match => Number(match[1]));
   const first = await report(1, '/pending فرز');
-  assert.match(plans.count, /INDEX intake_by_received/u);
-  assert.match(plans.rows, /INDEX intake_by_received/u);
+  assert.match(plans.count, /INDEX intake_by_received_v2/u);
+  assert.match(plans.rows, /INDEX intake_by_received_v2/u);
   assert.doesNotMatch(plans.rows, /TEMP B-TREE/u);
   assert.match(first, /الرسائل بانتظار الفرز: 3/u);
   assert.deepEqual(ids(first), [8002, 8001, 8003]);
   const scoped = await report(3, '/pending فرز id a');
-  assert.match(plans.count, /INDEX intake_by_trainer_received/u);
-  assert.match(plans.rows, /INDEX intake_by_trainer_received/u);
+  assert.match(plans.count, /INDEX intake_by_trainer_received_v2/u);
+  assert.match(plans.rows, /INDEX intake_by_trainer_received_v2/u);
   assert.doesNotMatch(plans.rows, /TEMP B-TREE/u);
   assert.deepEqual(ids(scoped), [8002]);
   const unassigned = await report(4, '/pending فرز بلا مدرب');
@@ -304,7 +304,7 @@ test('upgrading an archive lets intake count and page through only unresolved fo
   assert.deepEqual(ids(unassigned), [8001, 8003]);
   db.exec("UPDATE messages SET review='recorded',type='note' WHERE id=8002");
   const after = await report(2, '/pending فرز بعد ٨٠٠٢');
-  assert.match(plans.rows, /INDEX intake_by_received/u);
+  assert.match(plans.rows, /INDEX intake_by_received_v2/u);
   assert.doesNotMatch(plans.rows, /TEMP B-TREE/u);
   assert.match(after, /الرسائل بانتظار الفرز: 2/u);
   assert.deepEqual(ids(after), [8001, 8003]);
@@ -314,7 +314,7 @@ test('upgrading an archive lets intake count and page through only unresolved fo
 test('counting or paging through saved corrections uses only the partial correction index', t => {
   const db = openDb();
   t.after(() => db.close());
-  db.exec(`DROP INDEX IF EXISTS corrections_by_received;
+  db.exec(`DROP INDEX IF EXISTS corrections_by_received_v2;
     INSERT INTO messages(id,message_key,original_text,received_at,review,draft) VALUES
       (1,'test:1','أرشيف تجريبي','2026-01-15T10:00:00Z','recorded',NULL),
       (2,'test:2','مسودّة تجريبية','2026-01-15T11:00:00Z','pending','{}'),
@@ -322,13 +322,13 @@ test('counting or paging through saved corrections uses only the partial correct
       (4,'test:4','خارج القائمة','2026-01-15T09:00:00Z','excluded','{}');`);
   initSchema(db);
   const predicate = awaitingCorrection();
-  const received = sqlInstant('m.received_at', { validateDay: true });
+  const received = sqlExactInstant('m.received_at');
   const count = `SELECT count(*) AS total FROM messages m WHERE ${predicate}`;
   const page = `SELECT m.id, ${received} AS received FROM messages m WHERE ${predicate}
     ORDER BY received IS NULL, received, m.id LIMIT 21`;
   for (const sql of [count, page]) {
     const plan = db.prepare('EXPLAIN QUERY PLAN ' + sql).all().map(row => row.detail).join('\n');
-    assert.match(plan, /INDEX corrections_by_received/u);
+    assert.match(plan, /INDEX corrections_by_received_v2/u);
     assert.doesNotMatch(plan, /TEMP B-TREE/u);
   }
   assert.equal(db.prepare(count).get().total, 2);
@@ -340,7 +340,7 @@ test('counting or paging through saved corrections uses only the partial correct
 test('scoped correction pages seek to one trainer without sorting other trainers’ drafts', async t => {
   const db = openDb();
   t.after(() => db.close());
-  db.exec(`DROP INDEX IF EXISTS corrections_by_trainer_received;
+  db.exec(`DROP INDEX IF EXISTS corrections_by_trainer_received_v2;
     INSERT INTO trainers(id,name) VALUES ('a','مدرّب أول'),('b','مدرّب ثان');
     WITH RECURSIVE archive(id) AS (VALUES(1) UNION ALL SELECT id+1 FROM archive WHERE id<6000)
     INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,draft)
@@ -385,7 +385,7 @@ test('scoped correction pages seek to one trainer without sorting other trainers
   assert.deepEqual(ids(after), [6001, 6003]);
   assert.equal(plans.length, 4);
   for (const plan of plans) {
-    assert.match(plan, /SEARCH m USING INDEX corrections_by_trainer_received \(trainer_id=\?\)/u);
+    assert.match(plan, /SEARCH m USING INDEX corrections_by_trainer_received_v2 \(trainer_id=\?\)/u);
     assert.doesNotMatch(plan, /TEMP B-TREE/u);
   }
 });

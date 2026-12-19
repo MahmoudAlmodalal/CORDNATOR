@@ -2,7 +2,7 @@
 const { statuses } = require('./labels');
 const { formatDeadline, formatSavedDeadline, readDueDraft, shiftDay, validCalendarMonth, validCalendarDay, calendarMidnight } = require('./dates');
 const { trainerChoices, parseTrainerScope } = require('./trainers');
-const { sqlInstant, sqlDeadline, instantMillis } = require('./sql-timestamps');
+const { sqlExactInstant, sqlDeadline, instantMillis } = require('./sql-timestamps');
 const { reminderQueue, unreadableReminderReceiptCountSql, unreadableReminderReceiptPageSql,
   unconfirmedReminderCountSql, unconfirmedReminderPageSql } = require('./reminder-query');
 const { awaitingReview, excludedFromReview } = require('./replies');
@@ -383,7 +383,7 @@ function reviewTrainerLabel(name, active, max) {
 }
 
 function reviewReport(db, view, after, trainer, kind) {
-  const received = sqlInstant('m.received_at', { validateDay: true });
+  const received = sqlExactInstant('m.received_at');
   const restart = reviewCommand(view, undefined, trainer?.id, kind);
   const cursor = receivedCursor(db, received, after);
   if (!cursor) return `رقم المتابعة غير متاح. ابدأ من جديد بالأمر ${restart}.`;
@@ -466,7 +466,7 @@ function unresolvedMessageReport(db, after, correction, trainer, unassigned = fa
   if (after !== undefined && (!Number.isSafeInteger(after) || after <= 0)) {
     return `رقم المتابعة غير صالح. ابدأ من جديد بالأمر ${restart}.`;
   }
-  const received = sqlInstant('m.received_at', { validateDay: true });
+  const received = sqlExactInstant('m.received_at');
   const cursor = receivedCursor(db, received, after);
   if (!cursor) return `رقم المتابعة غير متاح. ابدأ من جديد بالأمر ${restart}.`;
   const predicate = correction ? awaitingCorrection() : awaitingIntake();
