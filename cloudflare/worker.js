@@ -20,7 +20,7 @@ import { telegramDelivery, telegramRetryAt } from '../src/telegram-delivery.js';
 import { recordScheduledCheck, recordScheduledResult } from '../src/schedule-status.js';
 import { ProviderRequestError, MicrosoftTokenRefreshError, MissingUploadConfirmationError, TelegramSendUnconfirmedError, telegramErrorStatus, requireUploadConfirmation } from '../src/provider-errors.js';
 import { oneDriveConfigStatus } from '../src/onedrive-config.js';
-import { coordinatorConfig } from '../src/coordinator-config.js';
+import { cloudflareTelegramConfig, webhookSecret } from '../src/cloudflare-telegram-config.js';
 
 const deletedCard = Symbol('deleted Telegram card');
 const protectedRoutes = new Set(['/webhook', '/tick', '/reset-db', '/setup-webhook']);
@@ -35,12 +35,6 @@ class TelegramDocumentUnconfirmedError extends Error {
 
 const documentTimedOut = (signal, error) => error?.name === 'TimeoutError'
   || (signal.aborted && signal.reason?.name === 'TimeoutError');
-
-function webhookSecret(env) {
-  const secret = env.TELEGRAM_WEBHOOK_SECRET;
-  // Use the same format Telegram accepts when registering the webhook.
-  return typeof secret === 'string' && /^[A-Za-z0-9_-]{1,256}$/u.test(secret) ? secret : null;
-}
 
 function createDoDb(storage) {
   const sql = storage.sql;
@@ -266,18 +260,10 @@ function parseTrainers(env) {
   return defaultTrainers;
 }
 
-function getConfig(env) {
-  const coordinatorId = String(env.COORDINATOR_TELEGRAM_ID || '').trim();
-  const chatId = String(env.COORDINATOR_CHAT_ID || coordinatorId).trim();
-  const token = String(env.TELEGRAM_BOT_TOKEN || '').trim();
-  if (!token) throw new Error('Missing TELEGRAM_BOT_TOKEN secret');
-  return { ...coordinatorConfig({ COORDINATOR_TELEGRAM_ID: coordinatorId, COORDINATOR_CHAT_ID: chatId }), token };
-}
-
 function telegramConfigured(env, secret) {
   if (secret === null) return false;
   try {
-    getConfig(env);
+    cloudflareTelegramConfig(env);
     return true;
   } catch {
     // This public check reports only whether local settings are usable.
@@ -373,7 +359,7 @@ export class TrainerTrackerDO extends DurableObject {
   }
 
   async process({ update, scheduledTime }) {
-    const config = getConfig(this.env);
+    const config = cloudflareTelegramConfig(this.env);
     if (update !== undefined && !authorized(update, config)) {
       return { ok: true, ignored: true };
     }

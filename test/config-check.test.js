@@ -128,3 +128,44 @@ test('the optional OneDrive preflight sees complete, partial and unused local se
   assert.doesNotMatch(unreadable.stderr, /fixture-private/u);
   assert.match(unreadable.stderr, /Cannot read the OneDrive environment file/u);
 });
+
+test('the offline Cloudflare Telegram preflight matches optional-chat setup and never prints secret values', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'cordnator-worker-config-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = join(dir, 'trainers.json'), envFile = join(dir, 'private-worker-env');
+  writeFileSync(file, '[]');
+  const script = resolve(__dirname, '../scripts/check-config.js');
+  const values = {
+    COORDINATOR_TELEGRAM_ID: '775555555',
+    TELEGRAM_BOT_TOKEN: 'synthetic-private-bot-value',
+    TELEGRAM_WEBHOOK_SECRET: 'synthetic_private_webhook',
+  };
+  const verify = (bindings, ...extra) => {
+    writeFileSync(envFile, Object.entries(bindings).map(([key, value]) => `${key}="${value}"`).join('\n'), { mode: 0o600 });
+    const result = spawnSync(process.execPath, [script, file, '--cloudflare-env', envFile, ...extra], {
+      cwd: dir, env: {}, encoding: 'utf8',
+    });
+    assert.doesNotMatch(result.stdout + result.stderr, /private-worker-env|synthetic.private|775555555|887777777/u);
+    return result;
+  };
+  for (const env of [values, { ...values, COORDINATOR_CHAT_ID: '775555555' }]) {
+    const local = verify(env);
+    assert.equal(local.status, 0, local.stderr);
+    assert.match(local.stdout, /Cloudflare Telegram settings valid locally/u);
+    assert.match(local.stdout, /connection was not checked/u);
+  }
+  for (const [env, wanted] of [
+    [{ ...values, COORDINATOR_CHAT_ID: '887777777' }, /coordinator IDs/u],
+    [{ ...values, COORDINATOR_TELEGRAM_ID: '0' }, /coordinator IDs/u],
+    [{ ...values, TELEGRAM_BOT_TOKEN: ' ' }, /TELEGRAM_BOT_TOKEN/u],
+    [{ ...values, TELEGRAM_WEBHOOK_SECRET: '' }, /TELEGRAM_WEBHOOK_SECRET/u],
+    [{ ...values, TELEGRAM_WEBHOOK_SECRET: 'synthetic private invalid value' }, /TELEGRAM_WEBHOOK_SECRET/u],
+  ]) {
+    const local = verify(env);
+    assert.equal(local.status, 1);
+    assert.match(local.stderr, wanted);
+  }
+  const combined = verify(values, '--onedrive-env', envFile);
+  assert.equal(combined.status, 0, combined.stderr);
+  assert.match(combined.stdout, /Cloudflare Telegram settings valid locally.+OneDrive not configured/u);
+});

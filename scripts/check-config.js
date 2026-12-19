@@ -5,9 +5,10 @@ const { parseArgs, parseEnv } = require('node:util');
 const { openDb, loadTrainers } = require('../src/db');
 const { sheetTargets } = require('../src/trainer-sheets');
 const { coordinatorConfig } = require('../src/coordinator-config');
+const { cloudflareTelegramConfig, webhookSecret } = require('../src/cloudflare-telegram-config');
 const { oneDriveConfigStatus } = require('../src/onedrive-config');
 
-const usage = 'Usage: npm run check:config -- [trainers.json] [--coordinator-env .env] [--onedrive-env .dev.vars]';
+const usage = 'Usage: npm run check:config -- [trainers.json] [--coordinator-env .env] [--cloudflare-env .dev.vars] [--onedrive-env .dev.vars]';
 
 function readEnv(filename, label) {
   let contents;
@@ -19,14 +20,15 @@ function checkConfig(args) {
   let parsed;
   try {
     parsed = parseArgs({ args, allowPositionals: true, options: {
-      'coordinator-env': { type: 'string' }, 'onedrive-env': { type: 'string' },
+      'coordinator-env': { type: 'string' }, 'cloudflare-env': { type: 'string' }, 'onedrive-env': { type: 'string' },
     } });
   }
   catch { throw Error(usage); }
   const [filename = 'config/trainers.json', ...remaining] = parsed.positionals;
   const envFilename = parsed.values['coordinator-env'];
+  const cloudflareFilename = parsed.values['cloudflare-env'];
   const oneDriveFilename = parsed.values['onedrive-env'];
-  if (remaining.length || envFilename === '' || oneDriveFilename === '') throw Error(usage);
+  if (remaining.length || envFilename === '' || cloudflareFilename === '' || oneDriveFilename === '') throw Error(usage);
   let input;
   try { input = readFileSync(filename, 'utf8'); } catch { throw Error('Cannot read the trainer directory file.'); }
   let trainers;
@@ -41,6 +43,14 @@ function checkConfig(args) {
     if (envFilename != null) {
       coordinatorConfig(readEnv(envFilename, 'environment file'));
       checks.push('Coordinator IDs valid.');
+    }
+    if (cloudflareFilename != null) {
+      const env = readEnv(cloudflareFilename, 'Cloudflare environment file');
+      cloudflareTelegramConfig(env);
+      if (webhookSecret(env) === null) {
+        throw Error('Set TELEGRAM_WEBHOOK_SECRET to 1–256 letters, digits, underscores or hyphens.');
+      }
+      checks.push('Cloudflare Telegram settings valid locally; connection was not checked.');
     }
     if (oneDriveFilename != null) {
       const oneDrive = oneDriveConfigStatus(readEnv(oneDriveFilename, 'OneDrive environment file'));
