@@ -105,11 +105,15 @@ function deliveryAfterAccessUpdate(normalized) {
   // Only a complete, adjacent resend of the named file counts here.
   return explicitReplacementDelivery.test(tail) ? 'done' : 'followup';
 }
-// Keep a known link problem in the reply flow even when the trainer
-// omits the comma before a connected follow-up.
-const linkIssueWithContinuation = new RegExp(String.raw`^${leadingConjunction}${linkReference}(?:${linkExpiry}|${brokenOrDeletedLink})(?=\s+(?:و\s*(?:بعدين|بعدها)|ثم)\s+)`, 'u');
+// Anchor the separator to an exact opening link problem. A bare
+// «بعدين» elsewhere in a delivery is not necessarily a correction.
+const linkIssueWithContinuation = new RegExp(String.raw`^(?:و?(?:بس|لكن)\s+|${leadingConjunction})(?:${definiteLink}|${linkNoun}\s+(${linkOwner}))(?:\s+${sentAttachmentReference})?\s+(?:${linkExpiry}|${brokenOrDeletedLink})(?:\s*[،,؛;.!]+\s*|\s+)((?:و\s*)?(?:بعدين|بعدها|ثم)\s+\S.*)$`, 'u');
+function parseLinkIssueContinuation(words) {
+  const match = linkIssueWithContinuation.exec(words);
+  return match == null ? null : { subject: match[1], correction: match[2] };
+}
 const startsWithAccessFailure = normalized => standaloneAccessReport.test(normalizePermissionScreenPunctuation(normalized)) ||
-  linkIssueWithContinuation.test(normalized);
+  parseLinkIssueContinuation(normalized) != null;
 // A report about access (even a repair) is not a new delivery.
 const isAttachmentAccessFollowup = normalized =>
   startsWithAccessFailure(normalized) || standalonePermissionUpdate.test(normalized) || standaloneAccessRepair.test(normalized);
@@ -154,4 +158,5 @@ module.exports = { analysisText, messageBodyForIntent, stripOpeningGreeting, pol
   startsWithConditionalCompletion, startsWithUncertainCompletion, startsWithPlannedDelivery,
   startsWithInProgressDelivery, startsWithDeliveryReply, startsWithNegatedDelivery, passiveDeliveryHasFutureTiming,
   attachmentAccessIssue, definiteLink, linkNoun, linkExpiry, brokenOrDeletedLink, sentAttachmentReference, namedReportTitle, ordinalVideo,
-  startsWithAccessFailure, isAttachmentAccessFollowup, deliveryAfterAccessUpdate, normalizePermissionScreenPunctuation };
+  startsWithAccessFailure, isAttachmentAccessFollowup, parseLinkIssueContinuation,
+  deliveryAfterAccessUpdate, normalizePermissionScreenPunctuation };

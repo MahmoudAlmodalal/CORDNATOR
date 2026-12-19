@@ -3687,6 +3687,50 @@ test('a standalone link failure and resend are matched by report title with or w
   assert.deepEqual(reminders, [1001]);
 });
 
+test('a bare Arabic then keeps the named link fault and its replacement in the same reply', async t => {
+  const { classify } = require('../src/assignments');
+  const { replyOutcome, reportsDeliveryAccessFailure } = require('../src/replies');
+  const original = 'رابط تقرير الحضور انحذف بعدين ';
+  const expired = 'لينك تقرير الحضور انتهت صلاحيته بعدها ';
+  for (const text of [
+    original + 'أرسلت رابط تقرير المتابعة الجديد', expired + 'أعدت إرسال تقرير المتابعة',
+    original + 'رح أرسل رابط تقرير الحضور الجديد', expired + 'الرابط صار شغال',
+    original + 'أرسلت رابط تقرير الحضور الجديد بس الرابط ما بيفتح',
+    'اللينك انحذف بعدين أرسلت رابط تقرير الحضور الجديد',
+  ]) {
+    assert.equal(classify(text), 'reply', text);
+    assert.equal(replyOutcome(text), 'followup', text);
+    assert.equal(reportsDeliveryAccessFailure(text), true, text);
+  }
+  for (const text of [original + 'أرسلت رابط تقرير الحضور الجديد', expired + 'أعدت إرسال تقرير الحضور كامل']) {
+    assert.equal(classify(text), 'reply', text);
+    assert.equal(replyOutcome(text), 'done', text);
+    assert.equal(reportsDeliveryAccessFailure(text), false, text);
+  }
+  const ordinary = 'أرسلت تقرير الحضور كامل بعدين براجعه مع المدرب';
+  assert.equal(replyOutcome(ordinary), 'done');
+  assert.equal(reportsDeliveryAccessFailure(ordinary), false);
+
+  const now = new Date('2027-01-01T10:00:00Z');
+  const { db, forward, press } = fixture(t, now);
+  const at = now.getTime() / 1000, due = '2027-01-02T15:00:00.000Z';
+  const status = () => db.prepare('SELECT status FROM tasks ORDER BY id').all().map(row => row.status);
+  await forward(1, 'أرسل تقرير الحضور بكرا الساعة ١٧', 42, at);
+  await forward(2, original + 'أرسلت رابط تقرير المتابعة الجديد', 42, at + 60);
+  await press(1001, 'تأكيد الربط');
+  assert.deepEqual(status(), ['following']);
+  const reminders = [];
+  const remind = () => sendReminders(db, new Date(due), async (_text, replyTo) => reminders.push(replyTo));
+  await remind();
+  assert.deepEqual(reminders, [1000]);
+  await forward(3, original + 'أرسلت رابط تقرير الحضور الجديد', 42, at + 120);
+  assert.deepEqual(status(), ['following']);
+  await press(1002, 'تأكيد الربط');
+  await remind();
+  assert.deepEqual(status(), ['done']);
+  assert.deepEqual(reminders, [1000]);
+});
+
 test('a restored link leaves a task and reminder open until an explicit resend is confirmed', async t => {
   const now = new Date('2026-12-15T14:01:00Z');
   const { db, cards, forward, press } = fixture(t, now);

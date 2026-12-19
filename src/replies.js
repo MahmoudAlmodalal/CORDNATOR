@@ -6,7 +6,7 @@ const { analysisText, messageBodyForIntent, startsWithQuestion, completionReport
   startsWithUncertainCompletion, startsWithPlannedDelivery, startsWithInProgressDelivery,
   startsWithNegatedDelivery, passiveDeliveryHasFutureTiming, attachmentAccessIssue, definiteLink, linkNoun, linkExpiry, brokenOrDeletedLink,
   sentAttachmentReference, namedReportTitle, ordinalVideo,
-  startsWithAccessFailure, isAttachmentAccessFollowup, deliveryAfterAccessUpdate, normalizePermissionScreenPunctuation } = require('./arabic-message');
+  startsWithAccessFailure, isAttachmentAccessFollowup, parseLinkIssueContinuation, deliveryAfterAccessUpdate, normalizePermissionScreenPunctuation } = require('./arabic-message');
 
 function confirmedReplyOrder(alias) {
   const received = sqlExactInstant(`${alias}.received_at`);
@@ -423,14 +423,11 @@ function linkReplacementMatches(correction, subject, allowBareLink = false) {
 }
 
 function standaloneLinkResend(words) {
-  const separator = attachmentFollowupSeparator.exec(words);
-  if (!separator) return null;
-  const link = disruptedLinkTail.exec(words.slice(0, separator.index).trim());
-  if (!link) return null;
-  const subject = link[1];
+  const continuation = parseLinkIssueContinuation(words);
+  if (!continuation) return null;
+  const { subject, correction } = continuation;
   // With no earlier delivery naming the task, an unqualified link or report
   // does not identify which item was re-sent. A separator alone is no evidence.
-  const correction = words.slice(separator.index + separator[0].length);
   return { subject, replaced: subject != null && specificReportTitle.test(subject) && linkReplacementMatches(correction, subject) };
 }
 
