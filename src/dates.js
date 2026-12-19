@@ -134,15 +134,22 @@ const nonCivilMonthSuffix = String.raw`(?:${inlineSpace}${nonCivilCalendar}(?![\
 const nonCivilMonthDay = dayPhrase(
   String.raw`(?:${firstCalendarDay}|${lastCalendarDay}|اليوم\s+${numberedDayChoices})\s+من\s+` +
   String.raw`(?:(?:${thisMonth}|${nextMonth})${nonCivilMonthSuffix}|(?:هذا\s+)?الشهر\s+${nonCivilCalendar})`);
+const nonCivilCurrentYear = dayPhrase(
+  String.raw`(?:${firstCalendarDay}|${lastCalendarDay})\s+من\s+(?:هذه\s+السن[ةه]|هذا\s+العام)\s+${nonCivilCalendar}[ةه]?`);
+const currentMonthFirstDay = String.raw`${firstCalendarDay}\s+من\s+${thisMonth}(?!${nonCivilMonthSuffix})`;
 const currentMonthLastDay = String.raw`${lastCalendarDay}\s+من\s+${thisMonth}(?!${nonCivilMonthSuffix})`;
 const nextMonthFirstDay = String.raw`${firstCalendarDay}\s+من\s+${nextMonth}(?!${nonCivilMonthSuffix})`;
 const nextMonthLastDay = String.raw`${lastCalendarDay}\s+من\s+${nextMonth}(?!${nonCivilMonthSuffix})`;
-const currentYearLastDay = String.raw`${lastCalendarDay}\s+من\s+(?:هذه\s+السن[ةه]\s+الميلادي[ةه]|هذا\s+العام\s+الميلادي)`;
+const currentCivilYear = String.raw`(?:هذه\s+السن[ةه]\s+الميلادي[ةه]|هذا\s+العام\s+الميلادي)`;
+const currentYearFirstDay = String.raw`${firstCalendarDay}\s+من\s+${currentCivilYear}`;
+const currentYearLastDay = String.raw`${lastCalendarDay}\s+من\s+${currentCivilYear}`;
 const nextYearFirstDay = String.raw`${firstCalendarDay}\s+من\s+(?:السن[ةه]\s+الميلادي[ةه]\s+(?:القادم[ةه]|المقبل[ةه])|العام\s+الميلادي\s+(?:القادم|المقبل))`;
 const civilBoundaryRules = [
+  { phrase: currentMonthFirstDay, resolve: anchor => civilMonthEdge(anchor, 0, 1) },
   { phrase: currentMonthLastDay, resolve: anchor => civilMonthEdge(anchor, 1, 0) },
   { phrase: nextMonthFirstDay, resolve: anchor => civilMonthEdge(anchor, 1, 1) },
   { phrase: nextMonthLastDay, resolve: anchor => civilMonthEdge(anchor, 2, 0) },
+  { phrase: currentYearFirstDay, resolve: anchor => `${anchor.slice(0, 4)}-01-01` },
   { phrase: currentYearLastDay, resolve: anchor => `${anchor.slice(0, 4)}-12-31` },
   { phrase: nextYearFirstDay, resolve: anchor => `${String(Number(anchor.slice(0, 4)) + 1).padStart(4, '0')}-01-01` },
 ];
@@ -330,7 +337,7 @@ function calendarCandidates(text, anchor) {
     }
   }
   // A different calendar is an unresolved date, not a Gregorian fallback.
-  if (nonCivilMonthDay.test(text)) candidates.push(null);
+  if (nonCivilMonthDay.test(text) || nonCivilCurrentYear.test(text)) candidates.push(null);
   if (!boundaries.length && !numbered.length) return candidates;
   // A cutoff or another event's date is not a delivery date.
   if (beforeCalendarBoundaryDay.test(text) || otherEventMention.test(text)) return [...candidates, null];
@@ -822,7 +829,7 @@ function parseDue(text, anchorIso) {
   const offset = !clockMatch && calendarOffset.exec(deadlineText);
   if (!clockMatch && (labeledDelivery || boundaryWithoutClock.test(deadlineText) || dayWithApproximateHour.test(deadlineText)
       || (offset && approximateOffsetTail.test(deadlineText.slice(offset.index + offset[0].length)))
-      || calendarBoundaryDay.test(deadlineText) || nonCivilMonthDay.test(deadlineText))) {
+      || calendarBoundaryDay.test(deadlineText) || nonCivilMonthDay.test(deadlineText) || nonCivilCurrentYear.test(deadlineText))) {
     // Another event's time cannot fill an unspecified delivery hour. A
     // workday or noon cutoff likewise is not the end of the calendar day.
     return finish({ ...dateDraft, hour: null, minute: 0, period: null });

@@ -2184,3 +2184,27 @@ test('the last day of next month uses the original Jerusalem month and its actua
     'أرسل التقرير آخر يوم من الشهر القادم الدراسي الساعة ١٨:٣٠',
   ]) assert.equal(parseDue(text, anchor).dueAt, null, text);
 });
+
+test('the first day of this month or Gregorian year means day one, not the next weekday', () => {
+  const anchor = '2027-01-03T13:00:00Z';
+  for (const phrase of [
+    'أول يوم من هذا الشهر', 'الجمعة اليوم الأول من هذا الشهر',
+    'أول يوم من هذه السنة الميلادية', 'الجمعة (أول يوم من هذا العام الميلادي)',
+  ]) assert.equal(parseDue(`أرسل التقرير ${phrase} الساعة ١٨:٣٠`, anchor).dueAt, '2027-01-01T16:30:00.000Z', phrase);
+  assert.equal(parseDue('أرسل التقرير أول يوم من هذا الشهر الساعة ١٨:٣٠', '2027-01-31T22:10:00Z').dueAt, '2027-02-01T16:30:00.000Z');
+  assert.equal(parseDue('أرسل التقرير أول يوم من هذه السنة الميلادية الساعة ١٨:٣٠', '2027-12-31T22:10:00Z').dueAt, '2028-01-01T16:30:00.000Z');
+  for (const phrase of ['السبت أول يوم من هذا الشهر', 'السبت اليوم الأول من هذا العام الميلادي']) {
+    const result = parseDue(`أرسل التقرير ${phrase} الساعة ١٨:٣٠`, anchor);
+    assert.equal(result.dueAt, null);
+    assert.equal(result.draft?.weekdayReview, true);
+  }
+  const draft = parseDue('أرسل التقرير أول يوم من هذا الشهر', anchor).draft;
+  assert.equal(draft?.day, '2027-01-01');
+  assert.equal(draft?.hour, null);
+  for (const text of [
+    'أرسل التقرير قبل الجمعة (أول يوم من هذا الشهر) الساعة ١٨:٣٠',
+    'أرسل التقرير السبت أول يوم من هذا الشهر الهجري الساعة ١٨:٣٠',
+    'أرسل التقرير السبت أول يوم من هذه السنة الدراسية الساعة ١٨:٣٠',
+    'أرسل التقرير السبت أول يوم من هذا العام الهجري الساعة ١٨:٣٠',
+  ]) assert.equal(parseDue(text, anchor).dueAt, null, text);
+});
