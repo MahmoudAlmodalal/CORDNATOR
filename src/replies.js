@@ -304,8 +304,7 @@ function explicitlyCorrectedDelivery(delivery, detail) {
 // A final, separate request to review the delivered file is not a denial.
 const trailingReviewRequest = /[،,؛;.!]\s*(?:و\s*)?لا\s+تنس[ىي]?\s+(?:تراجع(?:ي)?ها?|مراجعتها?|تت[اأ]كد(?:ي)?\s+منها?)[.!]*$/u;
 
-const correctionSeparator = /\s*[.،,؛;!]\s*/u;
-const localizedMissingAttachment = new RegExp(String.raw`^${clauseConnector}?(?:المرفق(?:\s+تبعه)?|مرفقه|مرفق\s+(${pagedDocument}))\s+(?:ما\s+(?:وصلش?|انبعتش?)|لم\s+يصل)(?:\s+للمستلمين)?$`, 'u');
+const localizedMissingAttachment = new RegExp(String.raw`^${clauseConnector}?(?:المرفق(?:\s+تبعه)?|مرفقه|مرفق\s+(${pagedDocument}))\s+(?:ما\s+(?:وصلش?|انبعتش?|انرفعش?|ترفعش?)|لم\s+(?:يصل|يرفع|يتم\s+رفعه))(?:\s+للمستلمين)?$`, 'u');
 const completedAttachmentResend = /^(?:و\s*)?(?:بعدين|بعدها|ثم)\s+(?:(?:اعدت|تمت اعاده)\s+(?:ارسال|رفع)|ارسلت|بعثت|رفعت)\s+(.+)$/u;
 const completedDocumentWithAttachment = new RegExp(String.raw`^(${pagedDocument})\s+كامل(?:ا)?$`, 'u');
 const pageFollowupSeparator = /[،,؛;.!]+\s*(?=(?:و\s*)?(?:بعدين|بعدها|ثم)\s+)/u;
@@ -416,19 +415,27 @@ function reportsPendingAttachment(delivery, leadingSubject) {
     (sent != null && completedDocumentWithAttachment.exec(sent)?.[1] === subject));
 }
 
+const correctedAttachmentLead = new RegExp(String.raw`^(${pagedDocument})(?:\s*[.،,؛;!]\s*|\s+(?=${clauseConnector}))`, 'u');
+const sameAttachmentPronoun = /^(?:و\s*)?(?:بعدين|بعدها|ثم)\s+(?:رفعته|ارسلته|بعثته|بعته)$/u;
+
 function hasCorrectedMissingAttachment(words) {
   const completion = findReportedDelivery(words);
   if (completion?.index !== 0) return false;
-  const [first, missing, correction, ...more] = words.slice(completion[0].length).trim()
-    .replace(/\s*[.!]+$/u, '').split(correctionSeparator);
-  if (!missing || !correction || more.length) return false;
-  const subject = completion.groups?.leadingSubject ?? first;
-  if (!frontedDocument.test(subject) || (completion.groups?.leadingSubject && first)) return false;
+  const delivery = words.slice(completion[0].length).trim().replace(/\s*[.!]+$/u, '');
+  const [first, correction, ...more] = delivery.split(pageFollowupSeparator);
+  if (!correction || more.length) return false;
+  const fronted = completion.groups?.leadingSubject;
+  const direct = fronted == null ? correctedAttachmentLead.exec(first) : null;
+  const subject = fronted ?? direct?.[1];
+  if (!subject || !frontedDocument.test(subject)) return false;
+  // The negative clause must be entirely about the attachment, even if
+  // the report and the attachment update were written without a comma.
+  const missing = first.slice(direct?.[0].length ?? 0).replace(/^[،,؛;.!]\s*/u, '').trim();
   const report = localizedMissingAttachment.exec(missing);
   if (!report || (report[1] && report[1] !== subject)) return false;
-  const sent = completedAttachmentResend.exec(correction)?.[1];
-  return sent === 'المرفق' || sent === 'مرفقه' || sent === `مرفق ${subject}`
-    || (sent != null && completedDocumentWithAttachment.exec(sent)?.[1] === subject);
+  const sent = completedAttachmentResend.exec(correction.trim())?.[1];
+  return sameAttachmentPronoun.test(correction.trim()) || sent === 'المرفق' || sent === 'مرفقه' ||
+    sent === `مرفق ${subject}` || (sent != null && completedDocumentWithAttachment.exec(sent)?.[1] === subject);
 }
 
 const failedUploadLead = /(?:^|[\s،,؛;.!])(?:رفعت(?:ه|ها)?|تم (?:ال)?رفع)$/u;

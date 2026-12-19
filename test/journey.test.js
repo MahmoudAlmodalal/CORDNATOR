@@ -1297,6 +1297,40 @@ test('a failed upload of the same report attachment requires a successful resend
   assert.deepEqual(state(), { status: 'done', due_at: due, last_reminder_for: due });
 });
 
+test('an explicit same-attachment resend supersedes a prior no-upload or no-arrival report', async t => {
+  const { replyOutcome } = require('../src/replies');
+  const missing = 'رفعت تقرير الحضور، ومرفق تقرير الحضور ما انرفع';
+  const complete = missing + '، وبعدين رفعت مرفق تقرير الحضور';
+  for (const text of [
+    complete, 'رفعت التقرير بس المرفق ما انرفع، وبعدين رفعته',
+    'رفعت التقرير والمرفق ما وصل، وبعدين رفعت المرفق',
+    'التقرير انرفع، بس المرفق ما انرفع، وبعدين أرسلته',
+    'رفعت التقرير، المرفق لم يتم رفعه، ثم رفعت المرفق',
+  ]) assert.equal(replyOutcome(text), 'done', text);
+  for (const text of [
+    missing, missing + '، وبعدين رفعت مرفق تقرير المتابعة',
+    missing + '، وبعدين رح أرفعه', missing + '، وبعدين رفعته بس ناقص صفحة',
+    missing + '، وبعدين رفعته، بس ما وصل', 'رفعت تقرير الحضور، ومرفق تقرير المتابعة ما انرفع، وبعدين رفعته',
+    'ما رفعت التقرير، المرفق ما انرفع، وبعدين رفعت المرفق',
+  ]) assert.equal(replyOutcome(text), 'followup', text);
+
+  const now = new Date('2027-01-01T10:00:00Z');
+  const { db, forward, press } = fixture(t, now);
+  const at = now.getTime() / 1000, due = '2027-01-02T15:00:00.000Z';
+  const state = () => ({ ...db.prepare('SELECT status,due_at,last_reminder_for FROM tasks WHERE id=1').get() });
+  await forward(1, 'أرسل تقرير الحضور بكرا الساعة ١٧', 42, at);
+  await forward(2, missing, 42, at + 60);
+  await press(1001, 'تأكيد الربط');
+  assert.deepEqual(state(), { status: 'following', due_at: due, last_reminder_for: null });
+  const sent = [];
+  await sendReminders(db, new Date(due), async (_text, replyTo) => sent.push(replyTo));
+  assert.deepEqual(sent, [1000]);
+  await forward(3, complete, 42, at + 120);
+  assert.deepEqual(state(), { status: 'following', due_at: due, last_reminder_for: due });
+  await press(1002, 'تأكيد الربط');
+  assert.deepEqual(state(), { status: 'done', due_at: due, last_reminder_for: due });
+});
+
 test('sending numbered pages from a report is a follow-up until the full report is confirmed', async t => {
   const { replyOutcome } = require('../src/replies');
   const partial = 'رفعت أول صفحتين من تقرير الحضور';

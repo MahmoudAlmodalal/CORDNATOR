@@ -1859,6 +1859,8 @@ async function check(bundle, tooling) {
         complete: 'رفعت التقرير والمرفق قيد الرفع، وبعدين أرسلت المرفق', remindBeforeConfirmation: true },
       { name: 'failed-report-attachment-upload', incomplete: 'رفعت التقرير بس فشل رفع المرفق',
         complete: 'رفعت التقرير بس فشل رفع المرفق، وبعدين أرسلت المرفق', remindBeforeConfirmation: true },
+      { name: 'explicit-attachment-retry-after-no-upload', incomplete: 'رفعت التقرير بس المرفق ما انرفع',
+        complete: 'رفعت التقرير بس المرفق ما انرفع، وبعدين رفعته', remindBeforeConfirmation: true },
       { name: 'required-signature', incomplete: 'رفعت التقرير بدون التوقيع المطلوب',
         complete: 'بعثت التقرير الموقّع', remindBeforeConfirmation: true },
       { name: 'required-seal', incomplete: 'رفعت التقرير بدون الختم المطلوب',
