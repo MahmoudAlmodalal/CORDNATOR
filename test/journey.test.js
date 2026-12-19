@@ -4875,6 +4875,55 @@ test('a full resend must restore pages and the required seal or supervisor appro
   assert.deepEqual(reminders, [1001]);
 });
 
+test('a complete resend restores both the missing pages and the required report section', async t => {
+  const { replyOutcome } = require('../src/replies');
+  for (const [required, section] of [
+    ['الخاتمة المطلوبة', 'الخاتمة'], ['قائمة المراجع المطلوبة', 'المراجع'],
+  ]) {
+    const absent = `رفعت تقرير الحضور كامل إلا صفحتين وبدون ${required}`;
+    const reverse = `رفعت تقرير الحضور بدون ${required} وناقص منه صفحتين`;
+    for (const reply of [
+      absent, reverse,
+      absent + ' وبعدين أرسلت تقرير الحضور مع ' + section,
+      reverse + ' وبعدين أرسلت تقرير الحضور كامل',
+      absent + ' وبعدين أرسلت تقرير المتابعة كامل مع ' + section,
+      absent + ' وبعدين رح أرسل تقرير الحضور كامل مع ' + section,
+    ]) assert.equal(replyOutcome(reply), 'followup', reply);
+    for (const reply of [
+      absent + ' وبعدين أرسلت تقرير الحضور كامل مع ' + section,
+      reverse + '، وبعدها أرسلت تقرير الحضور كامل ومعه ' + required,
+    ]) assert.equal(replyOutcome(reply), 'done', reply);
+  }
+  assert.equal(replyOutcome('رفعت تقرير الحضور كامل مع المراجع والصفحتين الناقصات من تقرير المتابعة'), 'done');
+
+  const now = new Date('2027-01-01T10:00:00Z');
+  const { db, forward, press } = fixture(t, now);
+  const at = now.getTime() / 1000, due = '2027-01-02T15:00:00.000Z';
+  const absent = 'رفعت تقرير الحضور بدون قائمة المراجع المطلوبة وناقص منه صفحتين';
+  const status = () => db.prepare('SELECT status FROM tasks ORDER BY id').all().map(task => task.status);
+  await forward(1, 'أرسل تقرير الحضور بكرا الساعة ١٧', 42, at);
+  await forward(2, 'أرسل تقرير المتابعة بكرا الساعة ١٧', 42, at + 60);
+  for (const [index, reply] of [
+    absent + ' وبعدين أرسلت تقرير الحضور مع المراجع',
+    absent + ' وبعدين أرسلت تقرير الحضور كامل',
+    absent + ' وبعدين أرسلت تقرير الحضور كامل مع المراجع',
+  ].entries()) {
+    const id = 3 + index;
+    await forward(id, reply, 42, at + 120 + index * 60);
+    assert.deepEqual({ ...db.prepare('SELECT candidate_id,task_id FROM messages WHERE id=?').get(id) },
+      { candidate_id: 1, task_id: null }, reply);
+  }
+  await press(1002, 'تأكيد الربط');
+  await press(1003, 'تأكيد الربط');
+  assert.deepEqual(status(), ['following', 'waiting']);
+  assert.equal(dueReminderCount(db, new Date(due)), 2);
+  await press(1004, 'تأكيد الربط');
+  assert.deepEqual(status(), ['done', 'waiting']);
+  const reminders = [];
+  await sendReminders(db, new Date(due), async (_text, replyTo) => reminders.push(replyTo));
+  assert.deepEqual(reminders, [1001]);
+});
+
 test('a restored link leaves a task and reminder open until an explicit resend is confirmed', async t => {
   const now = new Date('2026-12-15T14:01:00Z');
   const { db, cards, forward, press } = fixture(t, now);

@@ -397,10 +397,15 @@ const requiredSectionFeatures = [
   requiredReportSection(referenceSection),
 ];
 // The page count and the other requirement describe the same document.
-function requiredPagesAndFeature(required, repaired) {
+function requiredPagesAndFeature(required, repaired, namedFeature = required) {
   const missing = bothOrders(incompletePageBody, String.raw`(?:بدون|من\s+دون)\s+${required}`);
-  const restored = String.raw`(?:كاملا?|بالكامل)\s+(?:(?:مع\s+|ب)${required}|و\s*${repaired})`;
+  const restored = String.raw`(?:كاملا?|بالكامل)\s+(?:(?:مع\s+|ب)${namedFeature}|و\s*${repaired})`;
   return requiredDocumentClause(missing, restored);
+}
+
+function requiredPagesAndSection(section) {
+  const named = section + sectionQualifier + '?';
+  return requiredPagesAndFeature(section + sectionQualifier, String.raw`معه\s+${named}`, named);
 }
 
 const requiredFeatures = [
@@ -408,6 +413,8 @@ const requiredFeatures = [
   requiredPagesAndFeature(requiredSignature, signed),
   requiredPagesAndFeature(requiredSeal, sealed),
   requiredPagesAndFeature(requiredSupervisorApproval, supervisorApproved),
+  requiredPagesAndSection(conclusionSection),
+  requiredPagesAndSection(referenceSection),
   requiredReportMarkAndSection(signatureName, signed, conclusionSection),
   requiredReportMarkAndSection(signatureName, signed, referenceSection),
   requiredReportMarkAndSection(sealName, sealed, conclusionSection),
