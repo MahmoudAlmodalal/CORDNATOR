@@ -1165,6 +1165,36 @@ test('an affirmative statement of pages remaining keeps only that report open', 
   assert.deepEqual(state(), { status: 'done', due_at: due, last_reminder_for: due });
 });
 
+test('deferring this report attachment does not deliver the report until a confirmed resend', async t => {
+  const { replyOutcome } = require('../src/replies');
+  const pending = 'رفعت التقرير بس المرفق بكرا';
+  const complete = pending + '، وبعدين أرسلت المرفق';
+  for (const text of [pending, 'رفعت تقرير الحضور والمرفق ببعته بكرا',
+    'رفعت التقرير بس ببعثلك المرفق بعدين', 'رفعت التقرير والمرفق بعدين',
+    'التقرير انرفع، بس رح أبعث المرفق بكرا',
+    pending + '، وبعدين رح أبعث المرفق بكرا', pending + '، وبعدين أرسلت العرض']) {
+    assert.equal(replyOutcome(text), 'followup', text);
+  }
+  for (const text of ['رفعت التقرير بس مرفق العرض بكرا', 'رفعت التقرير والمرفق وصل اليوم', complete,
+    pending + '، وبعدين أرسلت التقرير كامل']) assert.equal(replyOutcome(text), 'done', text);
+
+  const now = new Date('2027-01-01T10:00:00Z');
+  const { db, forward, press } = fixture(t, now);
+  const at = now.getTime() / 1000, due = '2027-01-02T15:00:00.000Z';
+  const state = () => ({ ...db.prepare('SELECT status,due_at,last_reminder_for FROM tasks WHERE id=1').get() });
+  await forward(1, 'أرسل التقرير بكرا الساعة ١٧', 42, at);
+  await forward(2, pending, 42, at + 60);
+  await press(1001, 'تأكيد الربط');
+  assert.deepEqual(state(), { status: 'following', due_at: due, last_reminder_for: null });
+  const sent = [];
+  await sendReminders(db, new Date(due), async (_text, replyTo) => sent.push(replyTo));
+  assert.deepEqual(sent, [1000]);
+  await forward(3, complete, 42, at + 120);
+  assert.deepEqual(state(), { status: 'following', due_at: due, last_reminder_for: due });
+  await press(1002, 'تأكيد الربط');
+  assert.deepEqual(state(), { status: 'done', due_at: due, last_reminder_for: due });
+});
+
 test('sending numbered pages from a report is a follow-up until the full report is confirmed', async t => {
   const { replyOutcome } = require('../src/replies');
   const partial = 'رفعت أول صفحتين من تقرير الحضور';

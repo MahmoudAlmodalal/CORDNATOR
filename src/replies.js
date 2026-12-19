@@ -381,6 +381,26 @@ function reportsIncompletePages(delivery, leadingSubject) {
     (replacement == null || completedDocumentWithAttachment.exec(replacement)?.[1] !== subject);
 }
 
+// A promise about this report's attachment is not a delivery. Keep
+// separate attachments, ambiguous timing and already completed sends distinct.
+const deferredAttachmentTime = String.raw`(?:بكرا|بكر[ةه]|غدا?|بعدين|لاحقا)`;
+const deferredAttachmentVerb = String.raw`(?:ب(?:بعت|بعث|رسل|رفع)|رح\s+(?:ابعت|ابعث|ارسل|ارفع))(?:لك)?`;
+const deferredAttachmentTail = new RegExp(String.raw`^(?:[،,؛;]\s*)?${clauseConnector}?(?:${attachmentName}\s+(?:${deferredAttachmentVerb}ه\s+)?${deferredAttachmentTime}|${deferredAttachmentVerb}\s+${attachmentName}\s+${deferredAttachmentTime})${deliveryCourtesy}\s*[.،,؛;!]*$`, 'u');
+
+function reportsDeferredAttachment(delivery, leadingSubject) {
+  const separator = pageFollowupSeparator.exec(delivery);
+  const first = separator ? delivery.slice(0, separator.index).trim() : delivery;
+  const initial = leadingSubject == null ? scopedPageDocument.exec(first) : null;
+  const subject = leadingSubject ?? initial?.[1];
+  if (!subject || !frontedDocument.test(subject) ||
+      !deferredAttachmentTail.test(first.slice(initial?.[0].length ?? 0).trim())) return false;
+  if (!separator) return true;
+  const later = delivery.slice(separator.index + separator[0].length).replace(/[.!]+$/u, '').trim();
+  const sent = completedAttachmentResend.exec(later)?.[1];
+  return !(sent === 'المرفق' || sent === 'مرفقه' || sent === `مرفق ${subject}` ||
+    (sent != null && completedDocumentWithAttachment.exec(sent)?.[1] === subject));
+}
+
 function hasCorrectedMissingAttachment(words) {
   const completion = findReportedDelivery(words);
   if (completion?.index !== 0) return false;
@@ -437,6 +457,7 @@ function replyOutcome(text) {
   const detail = delivery.split(/[.،,؛;!]/u, 1)[0].trim();
   if (withdrawnDelivery.test(delivery) || reportsFailedUpload(completion, delivery) || formalHalfDelivery.test(delivery) || reportsIncompletePages(delivery, completion.groups?.leadingSubject)
       || reportsMissingAttachment(delivery, completion.groups?.leadingSubject)
+      || reportsDeferredAttachment(delivery, completion.groups?.leadingSubject)
       || reportsMissingRequiredFeature(delivery, completion.groups?.leadingSubject)
       || /^(?:فقط\s+)?جزءا?\s+(?:من|منها?)(?:\s|$)/u.test(detail)
       || /(?:^|[^\p{L}])جزئيا(?=$|[^\p{L}])/u.test(detail)

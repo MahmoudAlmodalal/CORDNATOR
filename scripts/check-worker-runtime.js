@@ -1853,6 +1853,8 @@ async function check(bundle, tooling) {
     for (const scenario of [
       { name: 'missing-attachment', incomplete: 'بعثت التقرير، بس مرفق التقرير ما وصل',
         complete: 'بعثت التقرير، بس مرفق التقرير ما وصل، وبعدين أعدت إرسال مرفق التقرير' },
+      { name: 'deferred-report-attachment', incomplete: 'رفعت التقرير بس المرفق بكرا',
+        complete: 'رفعت التقرير بس المرفق بكرا، وبعدين أرسلت المرفق', remindBeforeConfirmation: true },
       { name: 'required-signature', incomplete: 'رفعت التقرير بدون التوقيع المطلوب',
         complete: 'بعثت التقرير الموقّع', remindBeforeConfirmation: true },
       { name: 'required-seal', incomplete: 'رفعت التقرير بدون الختم المطلوب',
