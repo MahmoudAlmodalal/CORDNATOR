@@ -676,7 +676,11 @@ function conflictDayChoices(text, anchor) {
     // A following correction can have its own opening parenthesis. Remove
     // only its seam, not any other annotation attached to this clause.
     const segment = i < corrections.length - 1 ? correction.replace(/[\s(،,؛;]+$/u, '') : correction;
-    const phrase = segment.trim().replace(/\)\s*([.!؟?]*)$/u, '$1').trim()
+    // Strip only a verified format note from this correction. The original
+    // wording has already been checked for timezone and deadline conflicts.
+    const withoutFormat = segment.trim().replace(trailingFormatNote, (note, content) =>
+      bareFileFormat.test(content.trim()) || fileFormatOnly.test(content.trim()) ? '' : note);
+    const phrase = withoutFormat.replace(/\)\s*([.!؟?]*)$/u, '$1').trim()
       .replace(localReplyZone, '').trim();
     const label = deliveryLabel.exec(phrase);
     const corrected = label ? phrase.slice(label[0].length).replace(/^\s*:\s*/u, '').trim() : phrase;
@@ -704,7 +708,10 @@ const relativeMeeting = dayPhrase(String.raw`(?:بعد|عقب)\s+(?:${eventHourO
 const relativeWorkStart = dayPhrase(String.raw`(?:بعد|عقب)\s+(?:${eventHourOffset})?(?:موعد\s+)?${workStartWords}`);
 const beforeEvent = dayPhrase(String.raw`قبل\s+(?:(?:يوم(?:ين)?|اسبوع(?:ين)?|ساع[ةه]|ساعتين|\d+\s+(?:ايام|يوما?|ساعات|ساع[ةه]))\s+من\s+)?(?:موعد\s+)?(?:${meetingWords}|${workStartWords})`);
 const clauseBreak = /[،,؛;\r\n]+/u;
-const fileFormatOnly = /^(?:المرفق|صيغ[ةه]\s+(?:الملف|المرفق))(?:\s*:\s*|\s+)\.?(?:pdf|docx|xlsx|pptx)\.?$/iu;
+const fileFormatToken = String.raw`\.?(?:pdf|docx|xlsx|pptx)\.?`;
+const bareFileFormat = new RegExp(String.raw`^${fileFormatToken}$`, 'iu');
+const fileFormatOnly = new RegExp(String.raw`^(?:المرفق|صيغ[ةه]\s+(?:الملف|المرفق))(?:\s*:\s*|\s+)${fileFormatToken}$`, 'iu');
+const trailingFormatNote = /[^\S\r\n]*\(([^()\r\n]+)\)(?=[^\S\r\n]*[.!؟?]*$)/u;
 const compactAlternativeEnding = String.raw`${clockPeriodSuffix}\s*[.،,؛;!?؟)]*\s*$`;
 const compactClockTail = new RegExp('^' + compactAlternativeEnding, 'u');
 const compactRightHour = new RegExp(String.raw`^\s*(?:[01]?\d|2[0-3]|${namedHour})${compactAlternativeEnding}`, 'u');

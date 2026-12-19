@@ -2410,3 +2410,23 @@ test('stacked delivery-day corrections keep only complete date choices and never
   assert.equal(parseDue('أرسل التقرير السبت الساعة ١٧:٠٠ قصدي الأحد قصدي الاثنين بتوقيت القاهرة', anchor)
     .draft.zoneReview, true);
 });
+
+test('only a format-only parenthesis is ignored after a written delivery-day correction', () => {
+  const anchor = '2026-12-31T14:00:00Z';
+  const base = 'أرسل التقرير السبت الساعة ١٧:٠٠ (قصدي الأحد)';
+  for (const note of ['(PDF)', '(.docx)', '(المرفق: XLSX)', '(صيغة الملف: PPTX).']) {
+    const parsed = parseDue(`${base} ${note}`, anchor);
+    assert.equal(parsed.dueAt, null, note);
+    assert.deepEqual(parsed.draft.calendarChoices, ['2027-01-02', '2027-01-03'], note);
+    assert.equal(parsed.draft.hour, null, note);
+  }
+  const clock = parseDue(`${base} (PDF ١٨:٠٠)`, anchor);
+  assert.equal(clock.dueAt, null);
+  assert.equal(clock.draft.hour, null);
+  assert.equal(clock.draft.calendarChoices, undefined, 'clock-bearing annotation is not stripped');
+  assert.equal(parseDue(`${base} (PDF بتوقيت القاهرة)`, anchor).draft.zoneReview, true);
+  assert.equal(parseDue('أرسل التقرير السبت الساعة ١٧:٠٠ (PDF)', anchor).dueAt, '2027-01-02T15:00:00.000Z');
+  const title = parseDue('أرسل تقرير نهاية السنة: موعد التسليم السبت الساعة ١٧:٠٠ (قصدي الأحد مساءً) (صيغة الملف: PDF)', anchor);
+  assert.deepEqual(title.draft.calendarChoices, ['2027-01-02', '2027-01-03']);
+  assert.equal(title.draft.hour, null);
+});

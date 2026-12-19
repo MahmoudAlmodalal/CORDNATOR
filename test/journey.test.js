@@ -3671,7 +3671,7 @@ test('an inline correction to a later day waits for a coordinator-set clock befo
 test('stacked day corrections do not schedule until the coordinator chooses a date and time', async t => {
   const now = new Date('2026-12-31T14:00:00Z');
   const { db, cards, forward, update, chat } = fixture(t, now);
-  await forward(1, 'أرسل التقرير السبت الساعة ١٧:٠٠ (قصدي الأحد، أقصد الاثنين الساعة ١٨:٣٠)', 42, now.getTime() / 1000);
+  await forward(1, 'أرسل التقرير السبت الساعة ١٧:٠٠ (قصدي الأحد، أقصد الاثنين الساعة ١٨:٣٠) (PDF)', 42, now.getTime() / 1000);
   const task = () => db.prepare('SELECT due_at, due_draft FROM tasks WHERE id=1').get();
   assert.equal(task().due_at, null);
   assert.deepEqual(JSON.parse(task().due_draft).calendarChoices, ['2027-01-02', '2027-01-03', '2027-01-04']);
