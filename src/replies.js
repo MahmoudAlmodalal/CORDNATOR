@@ -7,7 +7,7 @@ const { analysisText, messageBodyForIntent, startsWithQuestion, completionReport
   startsWithNegatedDelivery, passiveDeliveryHasFutureTiming, attachmentAccessIssue, definiteLink, linkNoun, linkExpiry, brokenOrDeletedLink,
   sentAttachmentReference, namedReportTitle, ordinalVideo,
   startsWithAccessFailure, isAttachmentAccessFollowup, namedReportWithAccessFault, parseLinkIssueContinuation, parseLinkProblemNotice, parseReportAttachmentNotice, attachmentNotReceived,
-  attachmentUploadFailure, attachmentTransferNoun, deliveryAfterAccessUpdate, normalizePermissionScreenPunctuation } = require('./arabic-message');
+  attachmentUploadFailure, attachmentTransferNoun, deliveryAfterAccessUpdate, accessUpdateDeliverySubject, normalizePermissionScreenPunctuation } = require('./arabic-message');
 
 function confirmedReplyOrder(alias) {
   const received = sqlExactInstant(`${alias}.received_at`);
@@ -625,7 +625,7 @@ function requestAfterReply(task, reply) {
 // A standalone delivery can name the complete assignment title. Restrict
 // this additional matching to a named artifact, not generic "تم الإرسال".
 const namedDeliveryTail = /^(?:ال)?(?:تقرير|ملخص|ملف|عرض|فيديو|تسجيل)\s+[\p{L}\p{M}\p{N}]+(?:\s+[\p{L}\p{M}\p{N}]+)*$/u;
-const titleDeadlineSuffix = /\s+بتاريخ\s+(?:[0-9٠-٩۰-۹]{4}-[0-9٠-٩۰-۹]{1,2}-[0-9٠-٩۰-۹]{1,2})(?:\s+(?:الساع[ةه]\s+)?[0-9٠-٩۰-۹]{1,2}(?::[0-9٠-٩۰-۹]{2})?)?$/u;
+const titleDeadlineSuffix = /\s+(?:بتاريخ|يوم)\s+(?:[0-9٠-٩۰-۹]{4}-[0-9٠-٩۰-۹]{1,2}-[0-9٠-٩۰-۹]{1,2})(?:\s+(?:الساع[ةه]\s+)?[0-9٠-٩۰-۹]{1,2}(?::[0-9٠-٩۰-۹]{2})?)?$/u;
 // A relative day by itself might be part of a title (e.g. "ملخص اليوم").
 // Only drop it when it is directly followed by a labeled, numeric clock.
 const relativeTitleDeadlineSuffix = /\s+(?:بكرا|بكر[ةه]|غدا?|اليوم|(?:يوم\s+)?(?:السبت|الاحد|الاثنين|الثلاثاء|الاربعاء|الخميس|الجمع[ةه]))\s+الساع[ةه]\s+(?:[01٠١۰۱]?[0-9٠-٩۰-۹]|[2٢۲][0-3٠-٣۰-۳])(?:\s*:\s*[0-5٠-٥۰-۵][0-9٠-٩۰-۹])?(?:\s+(?:صباحا?|مساء|ليلا?))?$/u;
@@ -682,6 +682,12 @@ function deliverySubjectForReply(reply) {
   const accessTitle = parseLinkProblemNotice(words)?.subject ?? namedReportWithAccessFault(words);
   if (accessTitle && specificReportTitle.test(accessTitle)) {
     return { names: [accessTitle], standalone: true, requireMatch: true };
+  }
+  // The permissions clause may name a different link. Only the exact
+  // report in a completed resend can select the task for confirmation.
+  const resentTitle = accessUpdateDeliverySubject(words);
+  if (resentTitle && specificReportTitle.test(resentTitle) && replyOutcome(reply.original_text) === 'done') {
+    return { names: [resentTitle], standalone: true, requireMatch: true };
   }
   const separate = distinctDeliveredSubject(words);
   if (separate) return { names: [separate], standalone: false };

@@ -103,12 +103,18 @@ const permissionUpdateTarget = String.raw`(?:(?:(?:[اإ]لى\s+)?ال|لل)(?:�
 const permissionUpdateObject = String.raw`صلاحي[ةه](?:\s+(?:الوصول|الدخول))?\s+${permissionUpdateTarget}(?:\s+(?:${sentAttachmentReference}|للمستلمين))?`;
 const standalonePermissionUpdate = new RegExp(String.raw`^${leadingConjunction}${permissionUpdateAction}${permissionUpdateObject}[.!؟?]*$`, 'u');
 const accessThen = new RegExp(String.raw`^${leadingConjunction}(?:${permissionUpdateAction}(?:${permissionUpdateObject}|الصلاحي[ةه])|${restoredAccess})(?:\s*[،,؛;.]\s*${leadingConjunction}|\s+[وف]\s*)(?:(?:ثم|بعدين|بعدها)\s+)?(.+)$`, 'u');
-const explicitReplacementDelivery = new RegExp(String.raw`^${completionPhrase}\s+(?:${namedDeliverySubject}|${ordinalVideo})[.!]*$`, 'u');
+const explicitReplacementDelivery = new RegExp(String.raw`^${completionPhrase}\s+(${namedDeliverySubject}|${ordinalVideo})[.!]*$`, 'u');
+const accessUpdateTail = normalized => accessThen.exec(normalized)?.[1].trim();
+const replacementAfterAccess = tail => explicitReplacementDelivery.exec(tail)?.[1];
 function deliveryAfterAccessUpdate(normalized) {
-  const tail = accessThen.exec(normalized)?.[1].trim();
+  const tail = accessUpdateTail(normalized);
   if (!tail) return null;
   // Only a complete, adjacent resend of the named file counts here.
-  return explicitReplacementDelivery.test(tail) ? 'done' : 'followup';
+  return replacementAfterAccess(tail) != null ? 'done' : 'followup';
+}
+function accessUpdateDeliverySubject(normalized) {
+  const tail = accessUpdateTail(normalized);
+  return tail ? replacementAfterAccess(tail) : undefined;
 }
 // Anchor the separator to an exact opening link problem. A bare
 // «بعدين» elsewhere in a delivery is not necessarily a correction.
@@ -182,4 +188,4 @@ module.exports = { analysisText, messageBodyForIntent, stripOpeningGreeting, pol
   startsWithInProgressDelivery, startsWithDeliveryReply, startsWithNegatedDelivery, passiveDeliveryHasFutureTiming,
   attachmentAccessIssue, definiteLink, linkNoun, linkExpiry, brokenOrDeletedLink, sentAttachmentReference, namedReportTitle, ordinalVideo,
   startsWithAccessFailure, isAttachmentAccessFollowup, namedReportWithAccessFault, parseLinkIssueContinuation, parseLinkProblemNotice, parseReportAttachmentNotice, attachmentNotReceived, attachmentUploadFailure, attachmentTransferNoun,
-  deliveryAfterAccessUpdate, normalizePermissionScreenPunctuation };
+  deliveryAfterAccessUpdate, accessUpdateDeliverySubject, normalizePermissionScreenPunctuation };

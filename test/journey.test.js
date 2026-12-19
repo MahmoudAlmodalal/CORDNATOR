@@ -4074,10 +4074,52 @@ test('Arabic access screen labels block delivery only for the affected report', 
   assert.deepEqual(remind.sort(), [1000, 1001]);
   await forward(4, 'عدلت صلاحية الرابط، وبعدين أعدت إرسال تقرير الحضور', 42, at + 180);
   assert.deepEqual(statuses(), ['following', 'waiting']);
-  await press(1003, 'اختيار تكليف آخر');
-  await press(1003, '#1');
-  await press(1003, 'تأكيد الربط والتعديل');
+  assert.equal(db.prepare('SELECT candidate_id FROM messages WHERE id=4').get().candidate_id, 1);
+  await press(1003, 'تأكيد الربط');
   assert.deepEqual(statuses(), ['done', 'waiting']);
+});
+
+test('an exact resend after restoring access suggests the delivered report, not the newest task', async t => {
+  const now = new Date('2027-01-01T10:00:00Z');
+  const { db, cards, forward, press, update, chat, api } = fixture(t, now);
+  const { replyOutcome } = require('../src/replies');
+  const at = now.getTime() / 1000, due = '2027-01-02T15:00:00.000Z';
+  const resent = 'عدلت صلاحية الرابط، وبعدين أعدت إرسال تقرير الحضور';
+  const get = id => ({ ...db.prepare('SELECT candidate_id,task_id,revision,outcome FROM messages WHERE id=?').get(id) });
+  const states = () => db.prepare('SELECT status FROM tasks ORDER BY id').all().map(task => task.status);
+  const notices = [];
+  api.answer = async (_id, notice) => notices.push(notice);
+  await forward(1, 'أرسل تقرير المتابعة بكرا الساعة ١٧', 42, at);
+  await forward(2, resent, 42, at + 60);
+  assert.equal(get(2).outcome, 'done');
+  assert.equal(get(2).candidate_id, null);
+  db.prepare('UPDATE messages SET candidate_id=1 WHERE id=2').run();
+  await update({ callback_query: { id: 'old-permission-resend', from: { id: 11 },
+    data: `2:${get(2).revision}:confirm:1`, message: { chat, message_id: 1001 } } });
+  assert.match(notices.at(-1), /ما انحفظ الربط/u);
+  assert.match(cards.get(1001).text, /لا يوجد تكليف مطابق/u);
+  assert.deepEqual(states(), ['waiting']);
+
+  await forward(3, 'أرسل تقرير الحضور بكرا الساعة ١٧', 42, at + 120);
+  await forward(4, 'أرسل تقرير المتابعة بكرا الساعة ١٧', 42, at + 180);
+  for (const [i, text] of [
+    resent, 'الرابط صار يفتح وبعدين أرسلت تقرير الحضور',
+    'عدلت صلاحية رابط تقرير المتابعة، ثم أعدت إرسال تقرير الحضور',
+  ].entries()) {
+    await forward(5 + i, text, 42, at + 240 + i * 60);
+    assert.equal(get(5 + i).candidate_id, 3);
+    assert.equal(get(5 + i).task_id, null);
+  }
+  assert.equal(replyOutcome('عدلت صلاحية الرابط'), 'followup');
+  assert.equal(replyOutcome('عدلت صلاحية الرابط، وبعدين رح أرسل تقرير الحضور'), 'followup');
+  await press(1004, 'تأكيد الربط');
+  assert.deepEqual(states(), ['waiting', 'done', 'waiting']);
+  const sent = [];
+  await sendReminders(db, new Date(due), async (_text, replyTo) => sent.push(replyTo));
+  assert.deepEqual(sent.sort(), [1000, 1003]);
+  await forward(8, 'أرسل تقرير الحضور بكرا الساعة ١٧', 42, at + 540);
+  await forward(9, resent, 42, at + 600);
+  assert.equal(get(9).candidate_id, null, 'two matching titles require a manual choice');
 });
 
 test('a restored link leaves a task and reminder open until an explicit resend is confirmed', async t => {
