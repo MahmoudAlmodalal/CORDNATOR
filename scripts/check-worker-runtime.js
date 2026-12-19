@@ -1651,7 +1651,7 @@ async function check(bundle, tooling) {
       { name: 'current-month-original-not-forwarding-month', anchor: '2020-01-31T22:10:00Z',
         when: 'اليوم الأول من هذا الشهر', day: '2020-02-01', forwardDelay: 2678400, replayOriginal: true },
       { name: 'last-day-of-next-month-leap-february', anchor: '2020-01-31T08:00:00Z',
-        when: 'آخر يوم من الشهر القادم', day: '2020-02-29', forwardDelay: 2678400,
+        when: 'نهاية الشهر القادم', day: '2020-02-29', forwardDelay: 2678400,
         chosen: '١٨:٣٠', localTime: '18:30', utcTime: '16:30', replayOriginal: true },
       { name: 'full-date-range-across-months', anchor: '2020-12-31T21:50:00Z',
         when: 'من ٢ يناير ٢٠٢١ الساعة ١٧:٠٠ إلى ٣ فبراير ٢٠٢١ الساعة ١٨:٣٠',

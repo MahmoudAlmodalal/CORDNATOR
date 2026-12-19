@@ -2208,3 +2208,21 @@ test('the first day of this month or Gregorian year means day one, not the next 
     'أرسل التقرير السبت أول يوم من هذا العام الهجري الساعة ١٨:٣٠',
   ]) assert.equal(parseDue(text, anchor).dueAt, null, text);
 });
+
+test('short month-edge phrases resolve the intended Gregorian date without making a cutoff a deadline', () => {
+  const anchor = '2028-01-31T14:00:00Z';
+  for (const [wording, expected] of [
+    ['نهاية الشهر القادم', '2028-02-29T16:30:00.000Z'], ['آخر الشهر القادم', '2028-02-29T16:30:00.000Z'],
+    ['بداية الشهر القادم', '2028-02-01T16:30:00.000Z'], ['أول الشهر القادم', '2028-02-01T16:30:00.000Z'],
+    ['نهاية هذا الشهر', '2028-01-31T16:30:00.000Z'], ['أول هذا الشهر', '2028-01-01T16:30:00.000Z'],
+    ['الثلاثاء نهاية الشهر القادم', '2028-02-29T16:30:00.000Z'],
+  ]) assert.equal(parseDue(`أرسل التقرير ${wording} الساعة ١٨:٣٠`, anchor).dueAt, expected, wording);
+  assert.equal(parseDue('أرسل التقرير الجمعة نهاية الشهر القادم الساعة ١٨:٣٠', anchor).draft?.weekdayReview, true);
+  const noClock = parseDue('أرسل التقرير نهاية الشهر القادم', anchor);
+  assert.equal(noClock.draft?.day, '2028-02-29');
+  assert.equal(noClock.draft?.hour, null);
+  for (const wording of ['قبل بداية الشهر القادم', 'الجمعة بنهاية الشهر القادم', 'مع نهاية الشهر القادم',
+    'الجمعة نهاية الشهر القادم الهجري', 'بداية هذا الشهر الدراسي']) {
+    assert.equal(parseDue(`أرسل التقرير ${wording} الساعة ١٨:٣٠`, anchor).dueAt, null, wording);
+  }
+});

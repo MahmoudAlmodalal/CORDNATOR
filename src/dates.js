@@ -131,15 +131,21 @@ const thisMonth = String.raw`هذا\s+الشهر`;
 const nextMonth = String.raw`الشهر\s+(?:القادم|المقبل)`;
 const nonCivilCalendar = '(?:الهجري|القمري|الهلالي|الدراسي|الاكاديمي)';
 const nonCivilMonthSuffix = String.raw`(?:${inlineSpace}${nonCivilCalendar}(?![\p{L}\p{M}\p{N}_])|[^\S\r\n\u2028\u2029]*\(\s*${nonCivilCalendar}\s*\))`;
+const shortMonthStart = String.raw`(?:اول|بداي[ةه])`;
+const shortMonthEnd = String.raw`(?:اخر|نهاي[ةه])`;
+const shortMonthEdge = String.raw`(?:${shortMonthStart}|${shortMonthEnd})\s+(?:${thisMonth}|${nextMonth})`;
+const qualifiedMonthLimit = dayPhrase(
+  String.raw`(?:(?:قبل|بعد|مع|بحلول)\s+${shortMonthEdge}|ب(?:بداي[ةه]|نهاي[ةه])\s+(?:${thisMonth}|${nextMonth}))`);
 const nonCivilMonthDay = dayPhrase(
-  String.raw`(?:${firstCalendarDay}|${lastCalendarDay}|اليوم\s+${numberedDayChoices})\s+من\s+` +
+  String.raw`(?:(?:${firstCalendarDay}|${lastCalendarDay}|اليوم\s+${numberedDayChoices})\s+من|${shortMonthStart}|${shortMonthEnd})\s+` +
   String.raw`(?:(?:${thisMonth}|${nextMonth})${nonCivilMonthSuffix}|(?:هذا\s+)?الشهر\s+${nonCivilCalendar})`);
 const nonCivilCurrentYear = dayPhrase(
   String.raw`(?:${firstCalendarDay}|${lastCalendarDay})\s+من\s+(?:هذه\s+السن[ةه]|هذا\s+العام)\s+${nonCivilCalendar}[ةه]?`);
-const currentMonthFirstDay = String.raw`${firstCalendarDay}\s+من\s+${thisMonth}(?!${nonCivilMonthSuffix})`;
-const currentMonthLastDay = String.raw`${lastCalendarDay}\s+من\s+${thisMonth}(?!${nonCivilMonthSuffix})`;
-const nextMonthFirstDay = String.raw`${firstCalendarDay}\s+من\s+${nextMonth}(?!${nonCivilMonthSuffix})`;
-const nextMonthLastDay = String.raw`${lastCalendarDay}\s+من\s+${nextMonth}(?!${nonCivilMonthSuffix})`;
+const monthEdgePhrase = (long, short, month) => String.raw`(?:${long}\s+من|${short})\s+${month}(?!${nonCivilMonthSuffix})`;
+const currentMonthFirstDay = monthEdgePhrase(firstCalendarDay, shortMonthStart, thisMonth);
+const currentMonthLastDay = monthEdgePhrase(lastCalendarDay, shortMonthEnd, thisMonth);
+const nextMonthFirstDay = monthEdgePhrase(firstCalendarDay, shortMonthStart, nextMonth);
+const nextMonthLastDay = monthEdgePhrase(lastCalendarDay, shortMonthEnd, nextMonth);
 const currentCivilYear = String.raw`(?:هذه\s+السن[ةه]\s+الميلادي[ةه]|هذا\s+العام\s+الميلادي)`;
 const currentYearFirstDay = String.raw`${firstCalendarDay}\s+من\s+${currentCivilYear}`;
 const currentYearLastDay = String.raw`${lastCalendarDay}\s+من\s+${currentCivilYear}`;
@@ -801,7 +807,8 @@ function parseDue(text, anchorIso) {
     return finish({ page: anchor, day: null, hour: null, minute: 0, period: null, zoneReview: true });
   }
   // Neither a meeting with a possible correction nor a calendar cutoff supplies a deadline.
-  if (delivery?.competingClauses || [...deadlineText.matchAll(compactNamedCalendarDays), ...deadlineText.matchAll(numberedMonthDay),
+  if (delivery?.competingClauses || qualifiedMonthLimit.test(deadlineText) ||
+    [...deadlineText.matchAll(compactNamedCalendarDays), ...deadlineText.matchAll(numberedMonthDay),
     ...civilBoundaryMatches(deadlineText, anchor).map(({ match }) => match)]
     .some(match => cutoffBeforeCompactDate.test(deadlineText.slice(0, compactDateBounds(deadlineText, match).start)))) {
     return startDue(anchorIso);
