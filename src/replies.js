@@ -53,15 +53,15 @@ const formalHalfDelivery = new RegExp(String.raw`^(?:فقط\s+)?(?:نصف\s+|ا�
 const pagedDocument = String.raw`(?:التقرير|${namedReportTitle}|الملف)`;
 const pageNumber = String.raw`[0-9٠-٩۰-۹]+`;
 const positivePageCount = String.raw`(?=[0٠۰]*[1-9١-٩۱-۹])${pageNumber}`;
-const missingPages = String.raw`(?:(?:ال)?صفح[ةه](?:\s+(?:واحد[ةه]|وحد[ةه]|(?:ال)?(?:اولى|اخير[ةه])|(?:رقم\s+)?${pageNumber}))?|(?:(?:اول|اخر)\s+)?(?:صفحت(?:ين|ان)|${positivePageCount}\s+(?:صفح[ةه]|صفحات)))`;
+const missingPages = String.raw`(?:(?:اول|اخر)\s+صفح[ةه]|(?:ال)?صفح[ةه](?:\s+(?:واحد[ةه]|وحد[ةه]|(?:ال)?(?:اولى|اخير[ةه])|(?:رقم\s+)?${pageNumber}))?|(?:(?:اول|اخر)\s+)?(?:صفحت(?:ين|ان)|${positivePageCount}\s+(?:صفح[ةه]|صفحات)))`;
 const pageException = String.raw`(?:كامل(?:ا|[ةه])?\s+)?(?:الا|عدا|باستثناء|بدون|من\s+دون)`;
 const pageShortage = String.raw`(?:(?:بس|و?لكن(?:ه)?)\s+)?(?:ناقص|ينقصه)`;
 // A status after an unqualified page count still refers to the delivered
 // document. An explicit "of the presentation" is not part of that count.
-const pageCountBeforeShortage = String.raw`${missingPages}\s+(?:ناقص|مفقود)(?:[ةه]|تين|تان|ين|ان)?`;
-// An omission must explicitly name a page, not another attachment/artifact.
-const omittedPage = String.raw`نسيت\s+(?:ارفق|ارفاق|ارسل|ارسال|اضيف|اضاف[ةه])\s+${missingPages}`;
-const markedPageShortage = String.raw`(?:(?:كاملا?|بالكامل)(?:\s+|\s*[،,؛;]\s*))?${clauseConnector}?(?:${pageCountBeforeShortage}|${omittedPage})`;
+const pageAbsent = String.raw`(?:ناقص|مفقود)(?:[ةه]|تين|تان|ين|ان)?`;
+const forgotPage = String.raw`نسيت\s+(?:ارفق|ارفاق|ارسل|ارسال|اضيف|اضاف[ةه])`;
+const pageShortageLead = String.raw`(?:(?:كاملا?|بالكامل)(?:\s+|\s*[،,؛;]\s*))?${clauseConnector}?`;
+const markedPageShortage = String.raw`${pageShortageLead}(?:${missingPages}\s+${pageAbsent}|${forgotPage}\s+${missingPages})`;
 const incompletePageTail = String.raw`(?:(?:${pageException}|${pageShortage})\s+${missingPages}|${markedPageShortage})${deliveryCourtesy}\s*[.،,؛;!]*$`;
 const immediatePageClause = String.raw`(?:\s+|\s*[،,؛;]\s*)`;
 const documentMissingPages = new RegExp(String.raw`^(?:كل\s+)?${pagedDocument}${immediatePageClause}${incompletePageTail}`, 'u');
@@ -85,9 +85,22 @@ function reportsMissingAttachment(delivery, leadingSubject) {
 const repeatedPageShortage = new RegExp(String.raw`^(?:\s*[،,؛;]\s*)?${clauseConnector}?(${pagedDocument})\s+(?:ناقص|ينقصه)\s+${missingPages}${deliveryCourtesy}\s*[.،,؛;!]*$`, 'u');
 const deliveredDocumentLead = new RegExp(String.raw`^(?:(?:كل\s+)?(${pagedDocument}))(?=\s*[،,؛;]|\s+و?(?:بس|لكن)\s+)`, 'u');
 
+const scopedPageDocument = new RegExp(String.raw`^(?:كل\s+)?(${pagedDocument})${immediatePageClause}`, 'u');
+const scopedPageStem = String.raw`${missingPages}\s+من\s+(${pagedDocument})`;
+const scopedPageShortage = new RegExp(String.raw`^(?:[،,؛;]\s*)?${pageShortageLead}(?:${scopedPageStem}\s+${pageAbsent}|${forgotPage}\s+${scopedPageStem})${deliveryCourtesy}\s*[.،,؛;!]*$`, 'u');
+
+function mentionsMissingPagesOfDeliveredDocument(delivery, leadingSubject) {
+  const initial = leadingSubject == null ? scopedPageDocument.exec(delivery) : null;
+  const subject = leadingSubject ?? initial?.[1];
+  if (!subject || !frontedDocument.test(subject)) return false;
+  const scoped = scopedPageShortage.exec(delivery.slice(initial?.[0].length ?? 0).trim());
+  return scoped != null && (scoped[1] ?? scoped[2]) === subject;
+}
+
 function missingPagesInClause(delivery, leadingSubject) {
   if (documentMissingPages.test(delivery) ||
-      (leadingSubject != null && frontedDocument.test(leadingSubject) && frontedMissingPages.test(delivery))) return true;
+      (leadingSubject != null && frontedDocument.test(leadingSubject) && frontedMissingPages.test(delivery)) ||
+      mentionsMissingPagesOfDeliveredDocument(delivery, leadingSubject)) return true;
   const lead = deliveredDocumentLead.exec(delivery);
   const subject = lead?.[1] ?? leadingSubject;
   if (!subject || !frontedDocument.test(subject)) return false;
