@@ -14,7 +14,7 @@ const { sqlExactInstant, sqlDeadline, instantMillis } = require('./sql-timestamp
 const { unconfirmedCardCommand, brokenRequestReviewCommand } = require('./summary');
 
 const passiveCardUpdate = Symbol('passiveCardUpdate');
-const unchangedReplyCorrection = Symbol('unchangedReplyCorrection');
+const unchangedCorrection = Symbol('unchangedCorrection');
 const notifyStaleDeadline = Symbol('notifyStaleDeadline');
 const staleDeadlineReceipt = 'stale-deadline';
 const notifyForeignDeadlineZone = Symbol('notifyForeignDeadlineZone');
@@ -153,7 +153,7 @@ function act(db, m, action, value, now) {
       const pending = readCorrectionDraft(m.draft, m.id);
       if (pending?.type === 'note' && !pending.trainer_id && isIntakeScore(m)) break;
       const corrected = m.draft && commitCorrection(db, m.id);
-      if (corrected?.unchanged) return unchangedReplyCorrection;
+      if (corrected?.unchanged) return unchangedCorrection;
       if (corrected && !corrected.draft) {
         resolve(db, corrected);
         markDirty(db);
@@ -329,9 +329,9 @@ function routeCallback(db, query, now) {
       return { id: queueCard(db, card.id, readCardView(card.card_view)), notice: reviewDeliveryTarget };
     }
     const view = act(db, card, action, value, now);
-    if (view === unchangedReplyCorrection) return {
+    if (view === unchangedCorrection) return {
       id: queueCard(db, card.id), passive: true,
-      notice: 'الربط وتصنيف الردّ كما هما. لم يُطلب رفع ملفات جديدة.',
+      notice: 'البيانات المؤكّدة كما هي. لم يُطلب رفع ملفات جديدة.',
     };
     return { id: queueCard(db, card.id, view) };
   }

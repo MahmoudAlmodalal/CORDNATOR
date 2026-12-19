@@ -3,7 +3,7 @@
 const { candidates, suggestTask, confirmReply, prepareReply, recompute, replyOutcome } = require('./replies');
 const { ensureTask, noteReview } = require('./assignments');
 const { invalidateGroupedKpiAcknowledgement } = require('./trainer-sheet-data');
-const { sqlExactInstant } = require('./sql-timestamps');
+const { sqlExactInstant, sqlDeadline } = require('./sql-timestamps');
 
 function getMessage(db, id) {
   return db.prepare(`SELECT *, ${sqlExactInstant('original_at')} AS original_instant FROM messages WHERE id = ?`).get(id);
@@ -61,6 +61,11 @@ function correctionTrainerUnavailable(db, message, draft) {
     !db.prepare('SELECT 1 FROM trainers WHERE id=? AND active=1').get(draft.trainer_id);
 }
 
+function closeUnchangedCorrection(db, message) {
+  db.prepare('UPDATE messages SET draft=NULL WHERE id=?').run(message.id);
+  return { ...message, draft: null, unchanged: true };
+}
+
 // The caller wraps this transition and its dependent row updates in one transaction.
 function commitCorrection(db, messageId) {
   const message = getMessage(db, messageId);
@@ -86,8 +91,16 @@ function commitCorrection(db, messageId) {
       replyOutcome(message.original_text) === message.outcome &&
       db.prepare(`SELECT 1 FROM messages WHERE id=? AND type='request' AND review='recorded'
         AND task_id=id AND trainer_id=?`).get(draft.task_id, draft.trainer_id)) {
-    db.prepare('UPDATE messages SET draft=NULL WHERE id=?').run(messageId);
-    return { ...message, draft: null, unchanged: true };
+    return closeUnchangedCorrection(db, message);
+  }
+  // A saved or intentionally cleared deadline needs no recovery. Leave
+  // the normal resolution path in place for incomplete legacy requests.
+  if (message.type === 'request' && message.review === 'recorded' && message.task_id === message.id &&
+      draft.type === 'request' && draft.task_id == null && draft.trainer_id === message.trainer_id &&
+      db.prepare(`SELECT 1 FROM tasks WHERE id=? AND trainer_id=?
+        AND (${sqlDeadline('due_at')} IS NOT NULL OR (due_at IS NULL AND due_cleared=1))`)
+        .get(message.id, message.trainer_id)) {
+    return closeUnchangedCorrection(db, message);
   }
   if (message.type === 'request' && (draft.type !== 'request' || draft.trainer_id !== message.trainer_id)) {
     db.prepare(`UPDATE messages SET task_id = NULL, review = 'pending'

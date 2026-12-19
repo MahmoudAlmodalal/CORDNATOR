@@ -1957,6 +1957,7 @@ async function check(bundle, tooling) {
     stateDir = mkdtempSync(join(dataDir, 'unchanged-confirmed-link-probe-'));
     runtime = boot();
     await webhook({ ...datedRequest, message_id: 1831, text: 'أرسل التقرير بتاريخ 2020-01-15 الساعة ١٧:٣٠' });
+    const unchangedTaskCard = 100 + sends.length;
     await webhook({ ...datedRequest, message_id: 1832, text: 'رفعت التقرير',
       date: datedRequest.date + 60, forward_origin: { ...datedRequest.forward_origin, date: datedRequest.date + 60 } });
     const unchangedReplyCard = 100 + sends.length;
@@ -1978,6 +1979,14 @@ async function check(bundle, tooling) {
     runtime = boot();
     await press(unchangedReplyCard, applyUnchanged);
     assert.match(unchangedCard().text, /تم تأكيد الربط/u);
+    const taskBeforeReselect = () => edits.findLast(card => card.message_id === unchangedTaskCard);
+    await webhook({ message_id: 1833, text: '/task 1831' });
+    await press(unchangedTaskCard, deadlineButton(taskBeforeReselect(), 'تعديل المدرب'));
+    const sameTrainer = taskBeforeReselect().reply_markup.inline_keyboard.flat().find(button => button.text.includes('أحمد'));
+    assert.ok(sameTrainer);
+    await press(unchangedTaskCard, sameTrainer.callback_data);
+    await press(unchangedTaskCard, deadlineButton(taskBeforeReselect(), 'تأكيد التعديل'));
+    assert.match(taskBeforeReselect().text, /الموعد: 2020-01-15 17:30/u);
     assert.deepEqual([reminderAttempts.length, downloads.length], unchangedEffects);
     await runtime.dispose();
     runtime = undefined;
@@ -1989,7 +1998,7 @@ async function check(bundle, tooling) {
       assert.deepEqual({ ...unchangedStore.prepare('SELECT status,due_at,last_reminder_for FROM tasks WHERE id=1831').get() },
         { status: 'done', due_at: '2020-01-15T15:30:00.000Z', last_reminder_for: null });
     } finally { unchangedStore.close(); }
-    console.log('Local workerd dismissed an unchanged confirmed-link preview after restart without queuing Excel or sending a reminder.');
+    console.log('Local workerd dismissed unchanged confirmed-link and trainer previews after restart without queuing Excel or sending a reminder.');
 
     stateDir = mkdtempSync(join(dataDir, 'legacy-confirmed-reply-outcome-probe-'));
     runtime = boot();

@@ -1483,6 +1483,66 @@ test('confirming an unchanged reply correction clears only the draft and does no
   }
 });
 
+test('reconfirming the original trainer leaves a stable task and its already-sent reminder unchanged', async t => {
+  const { passiveCardUpdate } = require('../src/bot');
+  const now = new Date('2027-01-01T10:00:00Z');
+  const { db, forward, press, api, chat, update } = fixture(t, now);
+  const at = now.getTime() / 1000;
+  const due = '2027-01-02T15:00:00.000Z';
+  await forward(1, 'أرسل التقرير بكرا الساعة ١٧', 42, at);
+  const reminders = [];
+  await sendReminders(db, new Date(due), async (_text, replyTo) => reminders.push(replyTo));
+  assert.deepEqual(reminders, [1000]);
+  await forward(2, 'رفعت التقرير', 42, at + 60);
+  await press(1001, 'تأكيد الربط');
+  api.send = async () => {};
+  await update({ message: { chat, from: { id: 11 }, message_id: 3, text: '/task 1' } });
+  const task = () => ({ ...db.prepare('SELECT trainer_id,status,due_at,last_reply_id,last_reminder_for FROM tasks WHERE id=1').get() });
+  const reply = () => ({ ...db.prepare('SELECT trainer_id,review,task_id,outcome FROM messages WHERE id=2').get() });
+  const dirty = () => db.prepare("SELECT value FROM settings WHERE key='export_pending'").get()?.value;
+  const notices = [];
+  api.answer = async (_id, notice) => notices.push(notice);
+  const prior = task(), linked = reply();
+  assert.deepEqual(prior, { trainer_id: 'a', status: 'done', due_at: due, last_reply_id: 2, last_reminder_for: due });
+  for (const version of [undefined, '41']) {
+    db.prepare("DELETE FROM settings WHERE key='export_pending'").run();
+    if (version != null) db.prepare("INSERT INTO settings(key,value) VALUES('export_pending',?)").run(version);
+    await press(1000, 'تعديل المدرب');
+    await press(1000, 'أحمد');
+    assert.equal(await press(1000, 'تأكيد التعديل'), passiveCardUpdate);
+    assert.deepEqual(task(), prior);
+    assert.deepEqual(reply(), linked);
+    assert.equal(dirty(), version);
+    assert.match(notices.at(-1), /لم يُطلب رفع ملفات جديدة/u);
+  }
+  await press(1000, 'تعديل المدرب');
+  await press(1000, 'سامي');
+  await press(1000, 'تأكيد التعديل');
+  assert.deepEqual(task(), { ...prior, trainer_id: 'b', status: 'waiting', last_reply_id: null });
+  assert.deepEqual(reply(), { ...linked, review: 'pending', task_id: null });
+  assert.equal(dirty(), '42');
+});
+
+test('the same trainer can repair a legacy deadline but does not restore an intentionally cleared one', async t => {
+  const { db, forward, press } = fixture(t);
+  const { passiveCardUpdate } = require('../src/bot');
+  await forward(1, 'أرسل التقرير بكرا الساعة ١٧', 42);
+  db.exec("UPDATE tasks SET due_at=NULL,due_draft=NULL,due_cleared=0 WHERE id=1; DELETE FROM settings WHERE key='export_pending';");
+  await press(1000, 'تعديل المدرب');
+  await press(1000, 'أحمد');
+  await press(1000, 'تأكيد التعديل');
+  assert.equal(db.prepare('SELECT due_at FROM tasks WHERE id=1').get().due_at, '2025-01-07T15:00:00.000Z');
+  assert.equal(db.prepare("SELECT value FROM settings WHERE key='export_pending'").get().value, '1');
+  await press(1000, 'إزالة الموعد');
+  await press(1000, 'تأكيد إزالة الموعد');
+  db.prepare("DELETE FROM settings WHERE key='export_pending'").run();
+  await press(1000, 'تعديل المدرب');
+  await press(1000, 'أحمد');
+  assert.equal(await press(1000, 'تأكيد التعديل'), passiveCardUpdate);
+  assert.deepEqual({ ...db.prepare('SELECT due_at,due_cleared FROM tasks WHERE id=1').get() }, { due_at: null, due_cleared: 1 });
+  assert.equal(db.prepare("SELECT value FROM settings WHERE key='export_pending'").get(), undefined);
+});
+
 test('sending numbered pages from a report is a follow-up until the full report is confirmed', async t => {
   const { replyOutcome } = require('../src/replies');
   const partial = 'رفعت أول صفحتين من تقرير الحضور';
