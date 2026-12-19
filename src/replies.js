@@ -66,7 +66,8 @@ const pageAbsent = String.raw`(?:ناقص|مفقود)(?:[ةه]|تين|تان|ي�
 const pageNotSent = String.raw`(?:نسيت\s+(?:ارفق|ارفاق|ارسل|ارسال|اضيف|اضاف[ةه])|ضلت?|باقي[ةه]?|بقيت?|بعد\s+في|ناقص\s+منه|بينقصه|متبقي[ةه]?|تبق[يىت])`;
 const pageShortageLead = String.raw`(?:(?:كاملا?|بالكامل)(?:\s+|\s*[،,؛;]\s*))?${clauseConnector}?`;
 const markedPageShortage = String.raw`${pageShortageLead}(?:${missingPages}\s+${pageAbsent}|${pageNotSent}\s+${missingPages})`;
-const incompletePageTail = String.raw`(?:(?:${pageException}|${pageShortage})\s+${missingPages}|${markedPageShortage})${deliveryCourtesy}\s*[.،,؛;!]*$`;
+const incompletePageBody = String.raw`(?:(?:${pageException}|${pageShortage})\s+${missingPages}|${markedPageShortage})`;
+const incompletePageTail = String.raw`${incompletePageBody}${deliveryCourtesy}\s*[.،,؛;!]*$`;
 const immediatePageClause = String.raw`(?:\s+|\s*[،,؛;]\s*)`;
 const documentMissingPages = new RegExp(String.raw`^(?:كل\s+)?${pagedDocument}${immediatePageClause}${incompletePageTail}`, 'u');
 const frontedDocument = new RegExp(String.raw`^${pagedDocument}$`, 'u');
@@ -341,8 +342,12 @@ function requiredDocumentFeature(required, restored, {
   preposition = String.raw`بدون|من\s+دون|الا|باستثناء|ناقص|ينقصه`,
   absent = String.raw`ناقص|مفقود|غير\s+موجود`,
 } = {}) {
-  const missing = String.raw`${clauseConnector}?(?:(?:${preposition})\s+${required}|${required}\s+(?:${absent}))`;
-  const tail = String.raw`${completenessPrefix}${missing}${deliveryCourtesy}\s*[.،,؛;!]*$`;
+  const missing = String.raw`(?:(?:${preposition})\s+${required}|${required}\s+(?:${absent}))`;
+  return requiredDocumentClause(missing, restored);
+}
+
+function requiredDocumentClause(missing, restored) {
+  const tail = String.raw`${completenessPrefix}${clauseConnector}?${missing}${deliveryCourtesy}\s*[.،,؛;!]*$`;
   return {
     document: new RegExp(String.raw`^(${pagedDocument})${immediatePageClause}${tail}`, 'u'),
     fronted: new RegExp(String.raw`^(?:[،,؛;]\s*)?${tail}`, 'u'),
@@ -391,8 +396,14 @@ const requiredSectionFeatures = [
   requiredReportSection(conclusionSection),
   requiredReportSection(referenceSection),
 ];
+// This exception describes the pages of the same document as the
+// missing signature. The resend has to assert both completeness and signing.
+const unsignedPages = bothOrders(incompletePageBody, String.raw`(?:بدون|من\s+دون)\s+${requiredSignature}`);
+const completeSignedPages = String.raw`(?:كاملا?|بالكامل)\s+(?:(?:مع\s+|ب)${requiredSignature}|و\s*${signed})`;
+
 const requiredFeatures = [
   ...requiredSectionFeatures,
+  requiredDocumentClause(unsignedPages, completeSignedPages),
   requiredReportMarkAndSection(signatureName, signed, conclusionSection),
   requiredReportMarkAndSection(signatureName, signed, referenceSection),
   requiredReportMarkAndSection(sealName, sealed, conclusionSection),
