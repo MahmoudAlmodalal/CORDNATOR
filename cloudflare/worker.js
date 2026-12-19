@@ -188,12 +188,19 @@ async function getMicrosoftAccessToken(env) {
     grant_type: 'refresh_token',
     scope: 'Files.ReadWrite offline_access',
   });
-  const res = await fetch('https://login.microsoftonline.com/common/oauth2/v2.0/token', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body,
-    signal: AbortSignal.timeout(15000),
-  });
+  let res;
+  try {
+    res = await fetch('https://login.microsoftonline.com/common/oauth2/v2.0/token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body,
+      signal: AbortSignal.timeout(15000),
+    });
+  } catch {
+    // The file request cannot have started. Keep the credential endpoint's
+    // transport error private, and leave Graph file-write failures separate.
+    throw new MicrosoftTokenRefreshError(null, null);
+  }
   if (!res.ok) {
     // Retain only the status and throttle hint, not the provider's body.
     throw new MicrosoftTokenRefreshError(res.status, res.headers.get('Retry-After'));

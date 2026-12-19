@@ -350,6 +350,83 @@ test('Worker sync distinguishes a rejected Microsoft connection from a refused f
   assert.equal(get('export_pending'), generation);
 });
 
+test('a disconnected Microsoft renewal keeps the archive receipt but an interrupted file write does not', async t => {
+  const now = Date.parse('2026-12-13T12:00:00Z');
+  t.mock.method(Date, 'now', () => now);
+  const env = { ...ready, MS_CLIENT_ID: 'fixture', MS_CLIENT_SECRET: 'fixture', MS_REFRESH_TOKEN: 'fixture' };
+  const db = openDb();
+  t.after(() => { fixtureFetch = undefined; db.close(); });
+  const settings = db.prepare('SELECT value FROM settings WHERE key=?');
+  const save = db.prepare('INSERT INTO settings(key,value) VALUES(?,?)');
+  const read = key => settings.get(key)?.value;
+  const previous = '1:' + archiveSnapshot(db).hash;
+  save.run('export_pending', '1');
+  save.run('export_archive_uploaded', '1');
+  save.run('export_archive_snapshot', previous);
+  db.exec(`INSERT INTO messages(id,message_key,original_text,received_at,type,review)
+    VALUES(1,'fixture:note','Synthetic archive edit','2026-12-13T10:00:00Z','note','recorded')`);
+  markDirty(db);
+  const generation = read('export_pending');
+  const makeTracker = () => {
+    const tracker = new Tracker({ storage: {} }, env);
+    tracker.initialized = true;
+    tracker.db = db;
+    return tracker;
+  };
+  let tracker = makeTracker(), phase = 'token', tokens = 0;
+  const writes = [], notices = [];
+  fixtureFetch = async (address, options) => {
+    const url = new URL(address);
+    if (url.hostname === 'login.microsoftonline.com') {
+      tokens++;
+      if (phase === 'token') throw new DOMException('synthetic private renewal detail', 'TimeoutError');
+      return Response.json({ access_token: 'fixture' });
+    }
+    if (url.hostname === 'graph.microsoft.com') {
+      writes.push(decodeURIComponent(url.pathname).split('/').at(-2).replace(/:$/u, ''));
+      if (phase === 'write') throw new TypeError('synthetic interrupted file write');
+      return Response.json({ id: 'fixture' });
+    }
+    assert.equal(url.hostname, 'api.telegram.org');
+    assert.match(url.pathname, /\/sendMessage$/u);
+    notices.push(JSON.parse(options.body).text);
+    return Response.json({ ok: true, result: { message_id: 510 + notices.length, chat: { id: 1 } } });
+  };
+  const request = (path, body) => tracker.fetch(new Request('https://tracker.invalid' + path, {
+    method: 'POST', body: JSON.stringify(body),
+  }));
+  const tick = () => request('/tick', { scheduledTime: now });
+  await assert.rejects(tick(), error =>
+    /Microsoft OAuth token refresh failed: request failed/u.test(error.message) &&
+    !/synthetic private renewal detail/u.test(error.message));
+  assert.deepEqual(writes, []);
+  assert.equal(tokens, 1);
+  assert.equal(read('export_pending'), generation);
+  assert.equal(read('export_archive_uploaded'), '1');
+  assert.equal(read('export_archive_snapshot'), previous);
+  assert.deepEqual(JSON.parse(read('export_last_issue')), {
+    generation, file: 'archive', status: null, unconfirmed: false, stage: 'auth',
+  });
+
+  tracker = makeTracker();
+  await request('/update', { message: { message_id: 514, text: '/sync', from: { id: 1 }, chat: { id: 1, type: 'private' } } });
+  assert.match(notices[0], /تعذّر تجديد اتصال Microsoft قبل بدء رفع الملف/u);
+  assert.doesNotMatch(notices[0], /synthetic private renewal detail|fixture:note|Synthetic archive edit/u);
+  assert.equal(tokens, 1);
+  assert.deepEqual(writes, []);
+
+  phase = 'write';
+  await assert.rejects(tick(), /synthetic interrupted file write/u);
+  assert.equal(read('export_archive_uploaded'), undefined);
+  assert.equal(read('export_archive_snapshot'), undefined);
+  assert.equal(read('export_pending'), generation);
+  assert.deepEqual(JSON.parse(read('export_last_issue')), { generation, file: 'archive', status: null, unconfirmed: false });
+  phase = 'done';
+  await tick();
+  assert.deepEqual(writes, ['أرشيف الرسائل.xlsx', 'أرشيف الرسائل.xlsx', 'متابعة التكليفات.xlsx']);
+  assert.equal(read('export_pending'), undefined);
+});
+
 test('Worker resumes only the unconfirmed OneDrive file after the retry delay', async t => {
   let wall = Date.parse('2026-12-13T12:00:00Z');
   t.mock.method(Date, 'now', () => wall);
