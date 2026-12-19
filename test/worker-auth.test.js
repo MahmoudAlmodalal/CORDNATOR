@@ -1245,12 +1245,14 @@ test('Worker redirects the private n8n plan-week command without retrying queued
   assert.equal(sends.length, 2, 'a forwarded command lookalike does not get the notice');
 });
 
-for (const [env, configured] of [
+for (const [env, configured, missing = []] of [
   [{}, false],
-  [{ MS_CLIENT_ID: 'fixture', MS_CLIENT_SECRET: 'fixture', MS_REFRESH_TOKEN: ' ' }, false],
+  [{ MS_CLIENT_ID: '  ', MS_CLIENT_SECRET: '', MS_REFRESH_TOKEN: '\t' }, false],
+  [{ MS_CLIENT_ID: 'private-client-fixture' }, false, ['MS_CLIENT_SECRET', 'MS_REFRESH_TOKEN']],
+  [{ MS_CLIENT_ID: 'private-client-fixture', MS_CLIENT_SECRET: 'private-secret-fixture', MS_REFRESH_TOKEN: ' ' }, false, ['MS_REFRESH_TOKEN']],
   [{ MS_CLIENT_ID: 'fixture', MS_CLIENT_SECRET: 'fixture', MS_REFRESH_TOKEN: 'fixture' }, true],
 ]) {
-  test(`Worker /sync distinguishes OneDrive setup from queued work (${Object.keys(env).length}, ${configured})`, async t => {
+  test(`Worker /sync distinguishes OneDrive setup from queued work (${Object.keys(env).length}, ${configured}, ${missing.length})`, async t => {
     t.mock.method(Date, 'now', () => Date.parse('2026-12-13T12:00:00Z'));
     const { db, call, tracker } = workerTracker(t, env);
     markDirty(db);
@@ -1268,6 +1270,12 @@ for (const [env, configured] of [
     const sync = message_id => call('/update', { message: { message_id, text: '/sync', from: { id: 1 }, chat: { id: 1, type: 'private' } } });
     await sync(2);
     assert.match(report, /آخر رفع مؤكّد للملفّين: 2026-12-12 12:00/u);
+    if (missing.length) {
+      const settings = report.match(/إعداد OneDrive غير مكتمل[^\n]*/u)?.[0];
+      assert.ok(settings);
+      assert.deepEqual(settings.match(/MS_[A-Z_]+/gu), missing);
+    } else assert.doesNotMatch(report, /إعداد OneDrive غير مكتمل/u);
+    assert.doesNotMatch(report, /private-client-fixture|private-secret-fixture/u);
     if (configured) {
       assert.match(report, /ملفّا الأرشيف والمتابعة بانتظار الرفع/u);
       assert.doesNotMatch(report, /غير مفعّل/u);
@@ -1288,6 +1296,8 @@ for (const [env, configured] of [
       assert.match(report, /دليل المدربين في Cloudflare غير صالح/u);
       assert.doesNotMatch(report, /\/export/u);
     }
+    const health = await call('/health');
+    assert.doesNotMatch(await health.text(), /OneDrive|MS_CLIENT|MS_REFRESH|private-client-fixture/u);
     assert.equal(pending.get().value, before);
   });
 }

@@ -123,7 +123,7 @@ function telegramExcelDownloadHint(db, asOf) {
   return `لطلب ملفّي Excel الحاليّين في محادثة Telegram الخاصة${wait}: /export`;
 }
 
-function oneDriveStatusText(db, asOf, configured, telegramExportAvailable) {
+function oneDriveStatusText(db, asOf, configured, telegramExportAvailable, missing) {
   const { pending, pendingUnreadable, archiveUploaded, archiveMatchesEarlier, archiveNeedsRefresh, archiveReceiptUnreadable,
     lastSuccess, lastSuccessUnreadable, issue, issueUnreadable, destinationIssue, destinationLookupStatus, retryAt, retryDelayUnreadable } = exportStatus(db, asOf);
   const lines = ['OneDrive (بتوقيت القدس)', lastSuccess != null
@@ -132,6 +132,7 @@ function oneDriveStatusText(db, asOf, configured, telegramExportAvailable) {
   if (!configured) {
     const disabled = 'الرفع إلى OneDrive غير مفعّل في نسخة Cloudflare.';
     lines.push(telegramExportAvailable ? `${disabled} ${telegramExcelDownloadHint(db, asOf)}.` : disabled);
+    if (missing.length) lines.push(`إعداد OneDrive غير مكتمل. راجع الحقول الناقصة: ${missing.join('، ')}.`);
     // Do not show a routine local queue as a previously started transfer.
     if (archiveUploaded || archiveNeedsRefresh) {
       lines.push('تأكّد رفع الأرشيف في محاولة سابقة. الرفع المعلّق لن يُستأنف ما دام OneDrive غير مفعّل.');
@@ -580,7 +581,7 @@ function groupedKpiStatusText(db, trainerId) {
   return '';
 }
 
-function buildReport(db, trainers, { month, alias, localId }, asOf, { runtime = 'n8n', oneDriveConfigured = true, chatId }) {
+function buildReport(db, trainers, { month, alias, localId }, asOf, { runtime = 'n8n', oneDriveConfigured = true, oneDriveMissing = [], chatId }) {
   if (month === null && runtime !== 'Cloudflare') return 'اكتب الشهر بصيغة السنة-الشهر مثل /sync 2026-01، أو اختر مدرّبًا مثل /sync #أحمد. استخدم /sync لعرض الكل.';
   let directoryIssue = '';
   if (runtime === 'Cloudflare') {
@@ -588,7 +589,7 @@ function buildReport(db, trainers, { month, alias, localId }, asOf, { runtime = 
       directoryIssue = '\n\nدليل المدربين في Cloudflare غير صالح أو تعذّر قراءته. افحص إعداد TRAINERS_JSON قبل استئناف المعالجة أو التصدير.\nيمكنك عرض القوائم وفتح البطاقات المحفوظة، وتظلّ تذكيرات المواعيد متاحة في المحادثة الخاصة.';
     }
   }
-  const status = [oneDriveStatusText(db, asOf, oneDriveConfigured, runtime === 'Cloudflare' && !directoryIssue), telegramStatusText(db, asOf),
+  const status = [oneDriveStatusText(db, asOf, oneDriveConfigured, runtime === 'Cloudflare' && !directoryIssue, oneDriveMissing), telegramStatusText(db, asOf),
     runtime === 'Cloudflare' ? telegramExcelText(db, chatId, asOf) : '',
     coordinatorQueueText(db, Boolean(month || alias || localId)), !month && month !== null && !alias && !localId ? groupedKpiStatusText(db) : '',
     scheduleStatusText(db, asOf, runtime)]

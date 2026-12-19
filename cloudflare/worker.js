@@ -213,9 +213,13 @@ async function getMicrosoftAccessToken(env) {
   return data.access_token;
 }
 
-function createUploader(env) {
-  if ([env.MS_CLIENT_ID, env.MS_CLIENT_SECRET, env.MS_REFRESH_TOKEN]
-    .every(value => typeof value === 'string' && value.trim() !== '')) {
+const oneDriveKeys = ['MS_CLIENT_ID', 'MS_CLIENT_SECRET', 'MS_REFRESH_TOKEN'];
+function missingOneDriveKeys(env) {
+  return oneDriveKeys.filter(key => typeof env[key] !== 'string' || !env[key].trim());
+}
+
+function createUploader(env, configured) {
+  if (configured) {
     let cachedToken = null;
     const request = async (action, url, options) => {
       if (!cachedToken) cachedToken = await getMicrosoftAccessToken(env);
@@ -382,7 +386,8 @@ export class TrainerTrackerDO extends DurableObject {
     const telegram = telegramDelivery(this.db, telegramApi(config.token, config.chatId), clock);
     const message = update?.message;
     const text = message?.text?.trim();
-    const uploader = createUploader(this.env);
+    const missingMicrosoft = missingOneDriveKeys(this.env);
+    const uploader = createUploader(this.env, missingMicrosoft.length === 0);
     const now = new Date(clock());
     const trigger = typeof scheduledTime === 'number' ? new Date(scheduledTime) : now;
     const scheduled = update === undefined;
@@ -407,6 +412,7 @@ export class TrainerTrackerDO extends DurableObject {
         }
         await sendSyncReport(this.db, trainers, message, sync, reply, clock, {
           runtime: 'Cloudflare', oneDriveConfigured: uploader !== null,
+          oneDriveMissing: missingMicrosoft.length < oneDriveKeys.length ? missingMicrosoft : [],
         });
         return { ok: true };
       }

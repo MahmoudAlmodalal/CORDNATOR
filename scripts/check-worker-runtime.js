@@ -2298,8 +2298,10 @@ async function check(bundle, tooling) {
     assert.deepEqual(oneDriveProbe.puts, bothFiles);
     assert.equal(oneDriveProbe.lookups, 1);
 
-    await restart();
+    await restart({ MS_CLIENT_ID: { type: 'json', value: 'private-partial-fixture' } });
     const disabledWithReceipt = await status(1839);
+    assert.match(disabledWithReceipt, /إعداد OneDrive غير مكتمل.+MS_CLIENT_SECRET.+MS_REFRESH_TOKEN/u);
+    assert.doesNotMatch(disabledWithReceipt, /private-partial-fixture/u);
     assert.match(disabledWithReceipt, /الرفع إلى OneDrive غير مفعّل[^\n]+\/export/u);
     assert.match(disabledWithReceipt, /تأكّد رفع الأرشيف في محاولة سابقة.+الرفع المعلّق لن يُستأنف/u);
     assert.doesNotMatch(disabledWithReceipt, /آخر رفع مؤكّد للملفّين:|fixture-folder/u);
