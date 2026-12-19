@@ -1,5 +1,5 @@
 import { DurableObject } from 'cloudflare:workers';
-import defaultTrainers from '../config/trainers.example.json';
+import { cloudflareTrainerDirectory } from '../src/cloudflare-trainers.js';
 import { initSchema, loadTrainers, TrainerDirectoryError } from '../src/db.js';
 import { handleUpdate, settleUpdate, deliverCard, cardLookupInput, isGroupedKpiCardAction, passiveCardUpdate, PassiveCardDeliveryFailure, acknowledgeDirectoryHeldUpdate } from '../src/bot.js';
 import { authorized, usableMessageId, isForwarded } from '../src/archive.js';
@@ -253,11 +253,7 @@ function createUploader(env, configured) {
 }
 
 function parseTrainers(env) {
-  if (env.TRAINERS_JSON) {
-    try { return JSON.parse(env.TRAINERS_JSON); }
-    catch { throw new TrainerDirectoryError('TRAINERS_JSON is not valid JSON'); }
-  }
-  return defaultTrainers;
+  return cloudflareTrainerDirectory(env).trainers;
 }
 
 function telegramConfigured(env, secret) {

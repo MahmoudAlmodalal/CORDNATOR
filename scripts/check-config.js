@@ -5,6 +5,7 @@ const { parseArgs, parseEnv } = require('node:util');
 const { openDb, loadTrainers } = require('../src/db');
 const { sheetTargets } = require('../src/trainer-sheets');
 const { coordinatorConfig } = require('../src/coordinator-config');
+const { cloudflareTrainerDirectory } = require('../src/cloudflare-trainers');
 const { cloudflareTelegramConfig, webhookSecret } = require('../src/cloudflare-telegram-config');
 const { oneDriveConfigStatus } = require('../src/onedrive-config');
 
@@ -51,6 +52,17 @@ function checkConfig(args) {
         throw Error('Set TELEGRAM_WEBHOOK_SECRET to 1–256 letters, digits, underscores or hyphens.');
       }
       checks.push('Cloudflare Telegram settings valid locally; connection was not checked.');
+      const { source, trainers: workerTrainers } = cloudflareTrainerDirectory(env);
+      const workerDb = openDb();
+      try { loadTrainers(workerDb, workerTrainers); }
+      catch {
+        // The environment can contain private trainer details. Do not print a
+        // validation diagnostic that names a record or includes its contents.
+        throw Error(source === 'inline' ? 'TRAINERS_JSON contains invalid trainer settings.'
+          : 'The bundled Cloudflare trainer directory is invalid.');
+      } finally { workerDb.close(); }
+      checks.push(source === 'inline' ? `Cloudflare TRAINERS_JSON valid: ${workerTrainers.length} trainer(s).`
+        : 'Cloudflare uses its bundled example trainer directory (TRAINERS_JSON is unset).');
     }
     if (oneDriveFilename != null) {
       const oneDrive = oneDriveConfigStatus(readEnv(oneDriveFilename, 'OneDrive environment file'));

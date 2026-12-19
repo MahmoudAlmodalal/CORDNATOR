@@ -169,3 +169,33 @@ test('the offline Cloudflare Telegram preflight matches optional-chat setup and 
   assert.equal(combined.status, 0, combined.stderr);
   assert.match(combined.stdout, /Cloudflare Telegram settings valid locally.+OneDrive not configured/u);
 });
+
+test('Cloudflare preflight checks the effective inline trainer directory without printing its contents', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'cordnator-worker-inline-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const localDirectory = join(dir, 'trainers.json'), envFile = join(dir, 'private-inline-file');
+  writeFileSync(localDirectory, '[]');
+  const script = resolve(__dirname, '../scripts/check-config.js');
+  const check = inline => {
+    const lines = ['TELEGRAM_BOT_TOKEN=fixture-bot', 'TELEGRAM_WEBHOOK_SECRET=fixture-stub', 'COORDINATOR_TELEGRAM_ID=7'];
+    if (inline != null) lines.push("TRAINERS_JSON='" + inline + "'");
+    writeFileSync(envFile, lines.join('\n'), { mode: 0o600 });
+    const r = spawnSync(process.execPath, [script, localDirectory, '--cloudflare-env', envFile],
+      { cwd: dir, env: {}, encoding: 'utf8' });
+    assert.doesNotMatch(r.stdout + r.stderr, /private-inline-file|fixture-bot|private-inline|778899441|hidden-sheet/u);
+    return r;
+  };
+  const fallback = check(null);
+  assert.equal(fallback.status, 0, fallback.stderr);
+  assert.match(fallback.stdout, /Cloudflare uses its bundled example trainer directory/u);
+  const brokenJson = check('{"private-inline":');
+  assert.equal(brokenJson.status, 1);
+  assert.match(brokenJson.stderr, /TRAINERS_JSON is not valid JSON/u);
+  const brokenRecord = check(JSON.stringify([{ id: 'private-inline', name: 'private-inline', telegram_id: 'bad' }]));
+  assert.equal(brokenRecord.status, 1);
+  assert.match(brokenRecord.stderr, /TRAINERS_JSON contains invalid trainer settings/u);
+  const valid = check(JSON.stringify([{ id: 'private-inline', name: 'Hidden', telegram_id: '778899441',
+    google_sheets: { '2027-01': 'hidden-sheet' } }]));
+  assert.equal(valid.status, 0, valid.stderr);
+  assert.match(valid.stdout, /Cloudflare TRAINERS_JSON valid: 1 trainer\(s\)/u);
+});
