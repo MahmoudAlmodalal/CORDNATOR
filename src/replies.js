@@ -381,26 +381,28 @@ function reportsIncompletePages(delivery, leadingSubject) {
     (replacement == null || completedDocumentWithAttachment.exec(replacement)?.[1] !== subject);
 }
 
-// A promise about this report's attachment is not a delivery. Keep
+// A promised, missing or still-uploading attachment is not a delivery. Keep
 // separate attachments, ambiguous timing and already completed sends distinct.
 const deferredAttachmentTime = String.raw`(?:بكرا|بكر[ةه]|غدا?|بعدين|لاحقا)`;
 const explicitFutureAttachmentVerb = String.raw`رح\s+(?:ابعت|ابعث|ارسل|ارفع)(?:لك)?`;
 const deferredAttachmentVerb = String.raw`(?:ب(?:بعت|بعث|رسل|رفع)(?:لك)?|${explicitFutureAttachmentVerb})`;
-const deferredAttachmentName = String.raw`(?:${attachmentName}|مرفق\s+(${pagedDocument}))`;
-const attachmentFutureParts = [
-  String.raw`${deferredAttachmentName}\s+(?:(?:${deferredAttachmentVerb}ه\s+)?${deferredAttachmentTime}|${explicitFutureAttachmentVerb}ه)`,
-  String.raw`${deferredAttachmentVerb}\s+${deferredAttachmentName}\s+${deferredAttachmentTime}`,
-  String.raw`${explicitFutureAttachmentVerb}\s+${deferredAttachmentName}`,
+const pendingAttachmentName = String.raw`(?:${attachmentName}|مرفق\s+(${pagedDocument}))`;
+const incompleteAttachmentStatus = String.raw`(?:(?:قيد|جار(?:ي)?)\s+(?:الرفع|التحميل|الارسال)|عم\s+(?:ينرفع|ينبعت|ينرسل)|ناقص|مفقود)`;
+const pendingAttachmentParts = [
+  String.raw`${pendingAttachmentName}\s+${incompleteAttachmentStatus}`,
+  String.raw`${pendingAttachmentName}\s+(?:(?:${deferredAttachmentVerb}ه\s+)?${deferredAttachmentTime}|${explicitFutureAttachmentVerb}ه)`,
+  String.raw`${deferredAttachmentVerb}\s+${pendingAttachmentName}\s+${deferredAttachmentTime}`,
+  String.raw`${explicitFutureAttachmentVerb}\s+${pendingAttachmentName}`,
 ];
-const deferredAttachmentTail = new RegExp(String.raw`^(?:[،,؛;]\s*)?${pageShortageLead}(?:${attachmentFutureParts.join('|')})${deliveryCourtesy}\s*[.،,؛;!]*$`, 'u');
+const pendingAttachmentTail = new RegExp(String.raw`^(?:[،,؛;]\s*)?${pageShortageLead}(?:${pendingAttachmentParts.join('|')})${deliveryCourtesy}\s*[.،,؛;!]*$`, 'u');
 
-function reportsDeferredAttachment(delivery, leadingSubject) {
+function reportsPendingAttachment(delivery, leadingSubject) {
   const separator = pageFollowupSeparator.exec(delivery);
   const first = separator ? delivery.slice(0, separator.index).trim() : delivery;
   const initial = leadingSubject == null ? scopedPageDocument.exec(first) : null;
   const subject = leadingSubject ?? initial?.[1];
   if (!subject || !frontedDocument.test(subject)) return false;
-  const match = deferredAttachmentTail.exec(first.slice(initial?.[0].length ?? 0).trim());
+  const match = pendingAttachmentTail.exec(first.slice(initial?.[0].length ?? 0).trim());
   const mentioned = match?.slice(1).find(Boolean);
   if (!match || (mentioned != null && mentioned !== subject)) return false;
   if (!separator) return true;
@@ -466,7 +468,7 @@ function replyOutcome(text) {
   const detail = delivery.split(/[.،,؛;!]/u, 1)[0].trim();
   if (withdrawnDelivery.test(delivery) || reportsFailedUpload(completion, delivery) || formalHalfDelivery.test(delivery) || reportsIncompletePages(delivery, completion.groups?.leadingSubject)
       || reportsMissingAttachment(delivery, completion.groups?.leadingSubject)
-      || reportsDeferredAttachment(delivery, completion.groups?.leadingSubject)
+      || reportsPendingAttachment(delivery, completion.groups?.leadingSubject)
       || reportsMissingRequiredFeature(delivery, completion.groups?.leadingSubject)
       || /^(?:فقط\s+)?جزءا?\s+(?:من|منها?)(?:\s|$)/u.test(detail)
       || /(?:^|[^\p{L}])جزئيا(?=$|[^\p{L}])/u.test(detail)
