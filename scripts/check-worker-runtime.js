@@ -8,6 +8,7 @@ const { DatabaseSync } = require('node:sqlite');
 const { sqlCalendarInstant } = require('../src/sql-timestamps');
 const { formatDeadline } = require('../src/dates');
 const { pendingOutcomeMigrationKey } = require('../src/db');
+const { awaitingIntake } = require('../src/archive');
 
 const legacyDeadlineIndexes = ['unsent_reminders_calendar', 'reminder_receipts_by_id',
   'reminder_receipts_by_trainer', 'open_tasks_by_deadline'];
@@ -1482,13 +1483,25 @@ async function check(bundle, tooling) {
       assert.match(sends.at(-1).text, /لا يوجد نصّ أو تعليق محفوظ/u);
       assert.doesNotMatch(sends.at(-1).text, /synthetic-private|تم التسليم|تأكيد الربط/u);
     }
-    await restart();
+    await runtime.dispose();
+    runtime = undefined;
+    const mediaFile = findDisposableTracker(stateDir, []);
+    const legacyMedia = new DatabaseSync(mediaFile);
+    try {
+      const oldReceived = sqlCalendarInstant('received_at');
+      legacyMedia.exec(`DROP INDEX intake_by_received_v2;
+        CREATE INDEX intake_by_received ON messages(review,task_id,(${oldReceived}) IS NULL,${oldReceived},id)
+        WHERE ${awaitingIntake('')};
+        UPDATE messages SET received_at='2026-01-01' WHERE id=1661;`);
+    } finally { legacyMedia.close(); }
+    runtime = boot();
     const beforeReplay = sends.length;
     for (const message of media) await webhook(message);
     assert.equal(sends.length, beforeReplay, 'replaying media does not create duplicate cards');
     await webhook({ message_id: 1663, text: '/pending فرز' });
-    assert.match(sends.at(-1).text, /\/intake 1661/u);
+    assert.match(sends.at(-1).text, /\/intake 1662/u);
     assert.match(sends.at(-1).text, /رسالة #1662/u);
+    assert.match(sends.at(-1).text, /رسالة #1662[^]*رسالة #1661[^\n]+وقت التحويل غير متاح/u);
     for (const [i, message] of media.entries()) {
       await webhook({ message_id: 1664 + i, text: `/intake ${message.message_id}` });
       assert.equal(edits.at(-1).message_id, mediaCards[i]);
@@ -1498,15 +1511,18 @@ async function check(bundle, tooling) {
     assert.deepEqual([reminderAttempts.length, downloads.length], beforeMedia);
     await runtime.dispose();
     runtime = undefined;
-    const mediaStore = new DatabaseSync(findDisposableTracker(stateDir, []), { readOnly: true });
+    const mediaStore = new DatabaseSync(mediaFile, { readOnly: true });
     try {
       const archived = mediaStore.prepare('SELECT id,original_text,type,review,task_id FROM messages ORDER BY id').all();
       assert.deepEqual(archived.map(row => ({ ...row })), media.map(message => ({
         id: message.message_id, original_text: '', type: 'unknown', review: 'pending', task_id: null,
       })));
       assert.equal(mediaStore.prepare('SELECT count(*) AS total FROM tasks').get().total, 0);
+      assert.equal(mediaStore.prepare('SELECT received_at FROM messages WHERE id=1661').get().received_at, '2026-01-01');
+      const indexes = new Set(mediaStore.prepare("SELECT name FROM sqlite_schema WHERE type='index'").all().map(r => r.name));
+      assert.ok(indexes.has('intake_by_received_v2') && !indexes.has('intake_by_received'));
     } finally { mediaStore.close(); }
-    console.log('Local workerd reopened captionless photo and video intake after restart without creating a task.');
+    console.log('Local workerd reopened captionless media after an intake index upgrade, keeping an incomplete forwarding date last without creating a task.');
 
     stateDir = mkdtempSync(join(dataDir, 'deadline-draft-probe-'));
     runtime = boot();
