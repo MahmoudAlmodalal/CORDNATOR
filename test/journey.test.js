@@ -4732,6 +4732,55 @@ test('a required mark and a required section both have to be restored in the sam
   assert.deepEqual(reminders, [1001]);
 });
 
+test('supervisor approval and a required mark must coexist in the confirmed resend', async t => {
+  const { replyOutcome } = require('../src/replies');
+  for (const [mark, marked] of [['التوقيع', 'الموقّع'], ['الختم', 'المختوم']]) {
+    const absent = `رفعت تقرير الحضور بدون ${mark} المطلوب وموافقة المشرف المطلوبة`;
+    const reverse = `رفعت تقرير الحضور بدون موافقة المشرف المطلوبة و${mark} المطلوب`;
+    for (const reply of [
+      absent, reverse,
+      absent + ' وبعدين أرسلت تقرير الحضور ' + marked,
+      reverse + ' وبعدين أرسلت تقرير الحضور المعتمد من المشرف',
+      absent + ' وبعدين أرسلت تقرير المتابعة ' + marked + ' والمعتمد من المشرف',
+      absent + ' وبعدين رح أرسل تقرير الحضور ' + marked + ' والمعتمد من المشرف',
+      absent + ' وبعدين أرسلت تقرير الحضور ' + marked + ' والمعتمد من المدرّب',
+    ]) assert.equal(replyOutcome(reply), 'followup', reply);
+    for (const reply of [
+      absent + ' وبعدين أرسلت تقرير الحضور ' + marked + ' والمعتمد من المشرف',
+      reverse + ' ثم أرسلت تقرير الحضور المعتمد من المشرف و' + marked,
+      absent + `، وبعدها أرسلت تقرير الحضور كامل مع ${mark} وموافقة المشرف`,
+    ]) assert.equal(replyOutcome(reply), 'done', reply);
+  }
+  assert.equal(replyOutcome('رفعت تقرير الحضور بدون توقيع اختياري وموافقة استشارية'), 'done');
+
+  const now = new Date('2027-01-01T10:00:00Z');
+  const { db, forward, press } = fixture(t, now);
+  const at = now.getTime() / 1000, due = '2027-01-02T15:00:00.000Z';
+  const absent = 'رفعت تقرير الحضور بدون التوقيع المطلوب وموافقة المشرف المطلوبة';
+  const status = () => db.prepare('SELECT status FROM tasks ORDER BY id').all().map(task => task.status);
+  await forward(1, 'أرسل تقرير الحضور بكرا الساعة ١٧', 42, at);
+  await forward(2, 'أرسل تقرير المتابعة بكرا الساعة ١٧', 42, at + 60);
+  for (const [index, reply] of [
+    absent + ' وبعدين أرسلت تقرير الحضور الموقّع',
+    absent + ' وبعدين أرسلت تقرير الحضور المعتمد من المشرف',
+    absent + ' وبعدين أرسلت تقرير الحضور الموقّع والمعتمد من المشرف',
+  ].entries()) {
+    const id = 3 + index;
+    await forward(id, reply, 42, at + 120 + index * 60);
+    assert.deepEqual({ ...db.prepare('SELECT candidate_id,task_id FROM messages WHERE id=?').get(id) },
+      { candidate_id: 1, task_id: null });
+  }
+  await press(1002, 'تأكيد الربط');
+  await press(1003, 'تأكيد الربط');
+  assert.deepEqual(status(), ['following', 'waiting']);
+  assert.equal(dueReminderCount(db, new Date(due)), 2);
+  await press(1004, 'تأكيد الربط');
+  assert.deepEqual(status(), ['done', 'waiting']);
+  const reminders = [];
+  await sendReminders(db, new Date(due), async (_text, replyTo) => reminders.push(replyTo));
+  assert.deepEqual(reminders, [1001]);
+});
+
 test('a restored link leaves a task and reminder open until an explicit resend is confirmed', async t => {
   const now = new Date('2026-12-15T14:01:00Z');
   const { db, cards, forward, press } = fixture(t, now);

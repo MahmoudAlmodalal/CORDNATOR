@@ -332,8 +332,10 @@ const signed = '(?:ال)?موقع(?:ا)?';
 const sealed = '(?:ال)?مختوم(?:ا)?';
 const restoredPair = String.raw`${bothOrders(signed, sealed)}|ب${requiredPair}`;
 
-const requiredSupervisorApproval = String.raw`موافق[ةه]\s+المشرف\s+(?:ال)?مطلوب[ةه]`;
-const approvalRestored = String.raw`(?:ال)?معتمد(?:ا)?\s+من\s+المشرف|ب${requiredSupervisorApproval}`;
+const supervisorApprovalName = String.raw`موافق[ةه]\s+المشرف`;
+const requiredSupervisorApproval = String.raw`${supervisorApprovalName}\s+(?:ال)?مطلوب[ةه]`;
+const supervisorApproved = String.raw`(?:ال)?معتمد(?:ا)?\s+من\s+المشرف`;
+const approvalRestored = String.raw`${supervisorApproved}|ب${requiredSupervisorApproval}`;
 
 function requiredDocumentFeature(required, restored, {
   preposition = String.raw`بدون|من\s+دون|الا|باستثناء|ناقص|ينقصه`,
@@ -363,12 +365,21 @@ const reportSectionPairReplacement = String.raw`${sectionReplacementLead}${bothO
 
 // Keep an exact pair of explicitly required elements attached to the
 // same report. A marked copy or an added section alone cannot satisfy it.
+const markedFeatureName = mark => String.raw`${mark}(?:\s+(?:ال)?مطلوب)?`;
 function requiredReportMarkAndSection(mark, restoredMark, section) {
   const required = String.raw`(?:${bothOrders(requiredFeatureName(mark), section + sectionQualifier)}|${bothOrders(mark, section)}\s+(?:ال)?مطلوب(?:ين|ان))`;
-  const namedMark = String.raw`${mark}(?:\s+(?:ال)?مطلوب)?`;
   const namedSection = section + sectionQualifier + '?';
-  const restored = String.raw`(?:${sectionReplacementLead}${bothOrders(namedMark, namedSection)}|${restoredMark}\s+(?:مع\s+|ب)${namedSection})`;
+  const restored = String.raw`(?:${sectionReplacementLead}${bothOrders(markedFeatureName(mark), namedSection)}|${restoredMark}\s+(?:مع\s+|ب)${namedSection})`;
   return requiredDocumentFeature(required, restored, {
+    absent: String.raw`(?:ناقص|مفقود|غير\s+موجود)(?:ين|ان)`,
+  });
+}
+
+// A marked copy is not itself proof that the supervisor approved it.
+function requiredReportMarkAndApproval(mark, restoredMark) {
+  const namedApproval = supervisorApprovalName + sectionQualifier + '?';
+  const restored = String.raw`(?:${bothOrders(restoredMark, supervisorApproved)}|${sectionReplacementLead}${bothOrders(markedFeatureName(mark), namedApproval)})`;
+  return requiredDocumentFeature(bothOrders(requiredFeatureName(mark), requiredSupervisorApproval), restored, {
     absent: String.raw`(?:ناقص|مفقود|غير\s+موجود)(?:ين|ان)`,
   });
 }
@@ -386,6 +397,8 @@ const requiredFeatures = [
   requiredReportMarkAndSection(signatureName, signed, referenceSection),
   requiredReportMarkAndSection(sealName, sealed, conclusionSection),
   requiredReportMarkAndSection(sealName, sealed, referenceSection),
+  requiredReportMarkAndApproval(signatureName, signed),
+  requiredReportMarkAndApproval(sealName, sealed),
   requiredDocumentFeature(requiredSignature, String.raw`${signed}|بالتوقيع\s+المطلوب|${restoredPair}`),
   requiredDocumentFeature(requiredSeal, String.raw`${sealed}|بالختم\s+المطلوب|${restoredPair}`),
   requiredDocumentFeature(requiredPair, restoredPair),
