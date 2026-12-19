@@ -6953,19 +6953,39 @@ test('/sync explains a genuinely unplaced KPI note without suggesting a workbook
   t.after(() => db.close());
   const trainer = { id: 'a', name: 'مدرّب تجريبي',
     google_sheets: { '2026-12': 'fake-december', '2027-01': 'fake-january' } };
-  loadTrainers(db, [trainer]);
+  const other = { id: 'b', name: 'مدرّب آخر', google_sheets: { '2027-01': 'fake-other-january' } };
+  const directory = [trainer, other];
+  loadTrainers(db, directory);
   db.exec(`INSERT INTO messages(id,message_key,trainer_id,original_text,original_at,received_at,type,review)
-    VALUES (41,'synthetic-private-kpi','a','تقييم جودة الشرح للأسبوع ١: ٨٧٪','2026-12-15','2026-12-16T10:00:00','note','recorded');`);
+    VALUES (41,'synthetic-private-kpi','a','تقييم جودة الشرح للأسبوع ١: ٨٧٪','2026-12-15','2026-12-16T10:00:00','note','recorded'),
+      (42,'fixture:healthy-kpi','b','تقييم جودة الشرح للأسبوع ١: ٧٠٪','2027-01-01T10:00:00Z','2027-01-01T11:00:00Z','note','recorded');`);
   const now = new Date('2027-01-02T12:00:00Z');
   const look = () => db.prepare('SELECT * FROM messages WHERE id=41').get();
   const before = look();
-  const api = { async read() { assert.fail('no workbook can be selected'); },
-    async write() { assert.fail('no workbook can be selected'); } };
-  await assert.rejects(syncTrainerSheets(db, sheetTargets([trainer]), api, now, () => now.getTime()),
+  const healthy = fakeWorkbook(other.name, 1, 2027);
+  const writes = [];
+  const api = {
+    async read(id) {
+      assert.equal(id, 'fake-other-january', 'unknown month must not read either affected workbook');
+      return structuredClone(healthy.workbook);
+    },
+    async write(id, changes) {
+      assert.equal(id, 'fake-other-january');
+      writes.push(id);
+      applyCellChanges(healthy.workbook, changes);
+    },
+  };
+  await assert.rejects(syncTrainerSheets(db, sheetTargets(directory), api, now, () => now.getTime()),
     /Invalid date in recorded KPI note/u);
+  assert.deepEqual(writes, ['fake-other-january']);
+  const score = healthy.weeks[0].data[0].rowData[7].values;
+  assert.equal(score[3].userEnteredValue.numberValue, 0.7);
+  assert.deepEqual(score[4], healthy.formula);
+  assert.deepEqual(score[5], healthy.manual);
+  assert.equal(sheetSyncStatus(db, 'fake-other-january', now.getTime()).issue, undefined);
   for (const [index, month] of ['2026-12', '2027-01'].entries()) {
     const out = [];
-    await sendSyncReport(db, [trainer], { message_id: 910 + index, chat: { id: 7 } }, { month },
+    await sendSyncReport(db, directory, { message_id: 910 + index, chat: { id: 7 } }, { month },
       async text => out.push(text), () => now.getTime());
     assert.match(out.join('\n'), /تعذّر تحديد شهر ملاحظة التقييم #41؛ أُوقف تحديث ملفات هذا المدرّب/u);
     assert.doesNotMatch(out.join('\n'), /٨٧٪|synthetic-private-kpi|2026-12-15|2026-12-16|\/kpihold/u);
