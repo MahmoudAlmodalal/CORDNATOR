@@ -129,10 +129,12 @@ function renderCard(db, m, view = {}) {
   }
   const deliveryConflict = pendingReply && task ? deliveryProposalConflict(db, m) : null;
   if (deliveryConflict) {
-    const { suggestedId } = deliveryConflict;
-    lines.push(suggestedId == null
-      ? 'الاقتراح المحفوظ قد يشير إلى العمل الآخر، وهناك أكثر من تكليف يطابق التسليم. اضغط «اختيار تكليف آخر» وراجع الاختيار قبل التأكيد.'
-      : `الاقتراح المحفوظ قد يشير إلى العمل الآخر. يبدو أن التسليم يخصّ التكليف #${suggestedId}؛ راجع «اختيار تكليف آخر» قبل التأكيد.`);
+    const { suggestedId, noMatch } = deliveryConflict;
+    lines.push(noMatch
+      ? 'لا يوجد تكليف مطابق لاسم التقرير. لم يُطبَّق الاقتراح المحفوظ. راجع «اختيار تكليف آخر» إذا كنت تعرف التكليف الصحيح.'
+      : suggestedId == null
+        ? 'الاقتراح المحفوظ قد يشير إلى العمل الآخر، وهناك أكثر من تكليف يطابق التسليم. اضغط «اختيار تكليف آخر» وراجع الاختيار قبل التأكيد.'
+        : `الاقتراح المحفوظ قد يشير إلى العمل الآخر. يبدو أن الردّ يخصّ التكليف #${suggestedId}؛ راجع «اختيار تكليف آخر» قبل التأكيد.`);
   }
   if (type === 'reply' && task?.status === 'done' && !unavailableTrainer
       && reportsDeliveryAccessFailure(m.original_text)) {

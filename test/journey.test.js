@@ -3883,6 +3883,53 @@ test('a standalone attachment that did not arrive requires an actual same-report
   assert.deepEqual(reminders, [1000, 1001]);
 });
 
+test('named link notices never fall back to a different report or confirm a stale proposal', async t => {
+  const now = new Date('2027-01-01T10:00:00Z');
+  const { db, cards, forward, press, update, chat, api } = fixture(t, now);
+  const at = now.getTime() / 1000, due = '2027-01-02T15:00:00.000Z';
+  const named = 'رابط تقرير الحضور انحذف';
+  const resent = named + ' بعدين أرسلت رابط تقرير الحضور الجديد';
+  const reply = id => ({ ...db.prepare('SELECT candidate_id,task_id,review,revision FROM messages WHERE id=?').get(id) });
+  const state = () => db.prepare('SELECT status FROM tasks ORDER BY id').all().map(row => row.status);
+  const answers = [];
+  api.answer = async (_id, notice) => answers.push(notice);
+  await forward(1, 'أرسل تقرير المتابعة بكرا الساعة ١٧', 42, at);
+  await forward(2, resent, 42, at + 60);
+  assert.equal(reply(2).candidate_id, null);
+  assert.ok(!cards.get(1001).reply_markup.inline_keyboard.flat().some(button => button.text === 'تأكيد الربط'));
+
+  // Emulate the suggestion and visible button saved by an older version.
+  db.prepare('UPDATE messages SET candidate_id=1 WHERE id=2').run();
+  const saved = reply(2);
+  await update({ callback_query: { id: 'old-link-choice', from: { id: 11 }, data: `2:${saved.revision}:confirm:1`,
+    message: { chat, message_id: 1001 } } });
+  assert.match(answers.at(-1), /ما انحفظ الربط/u);
+  assert.equal(reply(2).task_id, null);
+  assert.equal(reply(2).review, 'pending');
+  assert.deepEqual(state(), ['waiting']);
+  assert.match(cards.get(1001).text, /لا يوجد تكليف مطابق/u);
+  assert.ok(!cards.get(1001).reply_markup.inline_keyboard.flat().some(button => button.text === 'تأكيد الربط'));
+
+  await forward(3, 'أرسل تقرير الحضور بكرا الساعة ١٧', 42, at + 120);
+  await forward(4, 'أرسل تقرير المتابعة بكرا الساعة ١٧', 42, at + 180);
+  for (const [index, text] of [named, named + ' بعدين رح أرسل الرابط الجديد',
+    named + ' بعدين أرسلت رابط تقرير المتابعة الجديد', resent].entries()) {
+    await forward(5 + index, text, 42, at + 240 + index * 60);
+    assert.equal(reply(5 + index).candidate_id, 3);
+  }
+  await press(1007, 'تأكيد الربط');
+  assert.deepEqual(state(), ['waiting', 'done', 'waiting']);
+  const reminders = [];
+  await sendReminders(db, new Date(due), async (_text, replyTo) => reminders.push(replyTo));
+  assert.deepEqual(reminders.sort(), [1000, 1003]);
+
+  await forward(9, 'أرسل تقرير الحضور بكرا الساعة ١٧', 42, at + 540);
+  await forward(10, resent, 42, at + 600);
+  assert.equal(reply(10).candidate_id, null, 'identical eligible titles require a manual choice');
+  await forward(11, 'اللينك انحذف', 42, at + 660);
+  assert.equal(reply(11).candidate_id, 9, 'unnamed notices retain recency fallback');
+});
+
 test('a restored link leaves a task and reminder open until an explicit resend is confirmed', async t => {
   const now = new Date('2026-12-15T14:01:00Z');
   const { db, cards, forward, press } = fixture(t, now);

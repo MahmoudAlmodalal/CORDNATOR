@@ -6,7 +6,7 @@ const { analysisText, messageBodyForIntent, startsWithQuestion, completionReport
   startsWithUncertainCompletion, startsWithPlannedDelivery, startsWithInProgressDelivery,
   startsWithNegatedDelivery, passiveDeliveryHasFutureTiming, attachmentAccessIssue, definiteLink, linkNoun, linkExpiry, brokenOrDeletedLink,
   sentAttachmentReference, namedReportTitle, ordinalVideo,
-  startsWithAccessFailure, isAttachmentAccessFollowup, parseLinkIssueContinuation, parseReportAttachmentNotice, attachmentNotReceived, deliveryAfterAccessUpdate, normalizePermissionScreenPunctuation } = require('./arabic-message');
+  startsWithAccessFailure, isAttachmentAccessFollowup, parseLinkIssueContinuation, parseLinkProblemNotice, parseReportAttachmentNotice, attachmentNotReceived, deliveryAfterAccessUpdate, normalizePermissionScreenPunctuation } = require('./arabic-message');
 
 function confirmedReplyOrder(alias) {
   const received = sqlExactInstant(`${alias}.received_at`);
@@ -653,9 +653,9 @@ function deliverySubjectForReply(reply) {
   const words = messageBodyForIntent(reply.original_text).replace(/[أإآ]/gu, 'ا');
   const attachment = parseReportAttachmentNotice(words);
   if (attachment?.subject) return { names: [attachment.subject], standalone: true, requireMatch: true };
-  const standaloneLink = standaloneLinkResend(words);
-  if (standaloneLink?.replaced && replyOutcome(reply.original_text) === 'done') {
-    return { names: [standaloneLink.subject], standalone: true };
+  const link = parseLinkProblemNotice(words);
+  if (link?.subject && specificReportTitle.test(link.subject)) {
+    return { names: [link.subject], standalone: true, requireMatch: true };
   }
   const separate = distinctDeliveredSubject(words);
   if (separate) return { names: [separate], standalone: false };
@@ -681,7 +681,7 @@ function hasAmbiguousDeliveryMatch(db, reply) {
 
 function prioritizeDeliveryChoices(options, reply) {
   const subject = deliverySubjectForReply(reply);
-  if (!subject || replyOutcome(reply.original_text) !== 'done') return options;
+  if (!subject || (!subject.requireMatch && replyOutcome(reply.original_text) !== 'done')) return options;
   const first = [...matchingDeliveryTasks(options, reply, subject)];
   if (!first.length || first.length === options.length) return options;
   const ids = new Set(first.map(task => task.id));
@@ -691,7 +691,7 @@ function prioritizeDeliveryChoices(options, reply) {
 
 function deliveryProposalConflict(db, reply) {
   const subject = deliverySubjectForReply(reply);
-  if (!subject || replyOutcome(reply.original_text) !== 'done') return null;
+  if (!subject || (!subject.requireMatch && replyOutcome(reply.original_text) !== 'done')) return null;
   let firstId = null, multiple = false, includesSaved = false;
   for (const match of matchingDeliveryTasks(candidates(db, reply.trainer_id), reply, subject)) {
     if (match.id === reply.candidate_id) includesSaved = true;
@@ -700,7 +700,8 @@ function deliveryProposalConflict(db, reply) {
   }
   // Older recency-based proposals are not a manual choice between tasks
   // with identical titles. Keep the existing separate-artifact behavior.
-  if (firstId == null || (includesSaved && (!subject.standalone || !multiple))) return null;
+  if (firstId == null) return subject.requireMatch ? { suggestedId: null, noMatch: true } : null;
+  if (includesSaved && (!subject.standalone || !multiple)) return null;
   return { suggestedId: multiple ? null : firstId };
 }
 

@@ -107,10 +107,14 @@ function deliveryAfterAccessUpdate(normalized) {
 }
 // Anchor the separator to an exact opening link problem. A bare
 // «بعدين» elsewhere in a delivery is not necessarily a correction.
-const linkIssueWithContinuation = new RegExp(String.raw`^(?:و?(?:بس|لكن)\s+|${leadingConjunction})(?:${definiteLink}|${linkNoun}\s+(${linkOwner}))(?:\s+${sentAttachmentReference})?\s+(?:${linkExpiry}|${brokenOrDeletedLink})(?:\s*[،,؛;.!]+\s*|\s+)((?:و\s*)?(?:بعدين|بعدها|ثم)\s+\S.*)$`, 'u');
-function parseLinkIssueContinuation(words) {
-  const match = linkIssueWithContinuation.exec(words);
+const linkProblemNotice = new RegExp(String.raw`^(?:و?(?:بس|لكن)\s+|${leadingConjunction})(?:${definiteLink}|${linkNoun}\s+(${linkOwner}))(?:\s+${sentAttachmentReference})?\s+(?:${linkExpiry}|${brokenOrDeletedLink})(?:(?:\s*[،,؛;.!]+\s*|\s+)((?:و\s*)?(?:بعدين|بعدها|ثم)\s+\S.*))?\s*[.،,؛;!]*$`, 'u');
+function parseLinkProblemNotice(words) {
+  const match = linkProblemNotice.exec(words);
   return match == null ? null : { subject: match[1], correction: match[2] };
+}
+function parseLinkIssueContinuation(words) {
+  const notice = parseLinkProblemNotice(words);
+  return notice?.correction == null ? null : notice;
 }
 // These exact opening statuses describe the named file, rather than a
 // later unrelated delivery. Avoid treating other occurrences as instructions.
@@ -167,5 +171,5 @@ module.exports = { analysisText, messageBodyForIntent, stripOpeningGreeting, pol
   startsWithConditionalCompletion, startsWithUncertainCompletion, startsWithPlannedDelivery,
   startsWithInProgressDelivery, startsWithDeliveryReply, startsWithNegatedDelivery, passiveDeliveryHasFutureTiming,
   attachmentAccessIssue, definiteLink, linkNoun, linkExpiry, brokenOrDeletedLink, sentAttachmentReference, namedReportTitle, ordinalVideo,
-  startsWithAccessFailure, isAttachmentAccessFollowup, parseLinkIssueContinuation, parseReportAttachmentNotice, attachmentNotReceived,
+  startsWithAccessFailure, isAttachmentAccessFollowup, parseLinkIssueContinuation, parseLinkProblemNotice, parseReportAttachmentNotice, attachmentNotReceived,
   deliveryAfterAccessUpdate, normalizePermissionScreenPunctuation };

@@ -1985,6 +1985,50 @@ async function check(bundle, tooling) {
       console.log('Local workerd kept the ' + scenario.name + ' task open until the coordinator confirmed its resend, without replaying reminders.');
     }
 
+    stateDir = mkdtempSync(join(dataDir, 'named-link-stale-target-probe-'));
+    runtime = boot();
+    await webhook({ ...datedRequest, message_id: 1826, text: 'أرسل تقرير المتابعة بتاريخ 2020-01-15 الساعة ١٧:٣٠' });
+    const unrelatedTaskCard = 100 + sends.length;
+    await webhook({ ...datedRequest, message_id: 1827, text: 'رابط تقرير الحضور انحذف بعدين أرسلت رابط تقرير الحضور الجديد',
+      date: datedRequest.date + 60, forward_origin: { ...datedRequest.forward_origin, date: datedRequest.date + 60 } });
+    const staleNamedLinkReplyCard = 100 + sends.length;
+    assert.ok(!sends.at(-1).reply_markup.inline_keyboard.flat().some(button => button.text === 'تأكيد الربط'));
+    await runtime.dispose();
+    runtime = undefined;
+    const namedLinkPath = findDisposableTracker(stateDir, [1826]);
+    const namedLinkSeed = new DatabaseSync(namedLinkPath);
+    let staleChoice;
+    try {
+      const row = namedLinkSeed.prepare('SELECT candidate_id,revision FROM messages WHERE id=1827').get();
+      assert.equal(row.candidate_id, null);
+      namedLinkSeed.prepare('UPDATE messages SET candidate_id=1826 WHERE id=1827').run();
+      staleChoice = ['1827', row.revision, 'confirm', '1826'].join(':');
+    } finally { namedLinkSeed.close(); }
+    const beforeStaleReminder = reminderAttempts.length;
+    runtime = boot();
+    const legacyTap = buttonTap(staleNamedLinkReplyCard, staleChoice);
+    await update(legacyTap);
+    assert.match(answers.at(-1).text, /ما انحفظ الربط/u);
+    assert.match(edits.at(-1).text, /لا يوجد تكليف مطابق/u);
+    assert.ok(!edits.at(-1).reply_markup.inline_keyboard.flat().some(button => button.text === 'تأكيد الربط'));
+    await tick(200);
+    assert.equal(reminderAttempts.length, beforeStaleReminder + 1);
+    assert.equal(reminderAttempts.at(-1).reply_parameters?.message_id, unrelatedTaskCard);
+    await restart();
+    await update(legacyTap);
+    await tick(200);
+    assert.equal(reminderAttempts.length, beforeStaleReminder + 1);
+    await runtime.dispose();
+    runtime = undefined;
+    const linkCheck = new DatabaseSync(namedLinkPath, { readOnly: true });
+    try {
+      assert.deepEqual({ ...linkCheck.prepare('SELECT status,last_reminder_for FROM tasks WHERE id=1826').get() },
+        { status: 'waiting', last_reminder_for: '2020-01-15T15:30:00.000Z' });
+      assert.deepEqual({ ...linkCheck.prepare('SELECT task_id,review FROM messages WHERE id=1827').get() },
+        { task_id: null, review: 'pending' });
+    } finally { linkCheck.close(); }
+    console.log('Local workerd blocked a stale named-link suggestion and preserved the unrelated reminder after restart.');
+
     stateDir = mkdtempSync(join(dataDir, 'unchanged-confirmed-link-probe-'));
     runtime = boot();
     await webhook({ ...datedRequest, message_id: 1831, text: 'أرسل التقرير بتاريخ 2020-01-15 الساعة ١٧:٣٠' });
