@@ -344,12 +344,17 @@ function reportsMissingRequiredFeature(delivery, leadingSubject) {
   });
 }
 
-function reportsMissingPages(delivery, leadingSubject) {
+// Sending a specific page or group of pages *from* a document does not
+// claim delivery of the whole document. Require that explicit relationship.
+const deliveredPageSubset = new RegExp(String.raw`^(?:(?:بس|فقط)\s+)?${missingPages}\s+من\s+(${pagedDocument})(?:\s+(?:بس|فقط))?${deliveryCourtesy}\s*[.،,؛;!]*$`, 'u');
+
+function reportsIncompletePages(delivery, leadingSubject) {
   const separator = pageFollowupSeparator.exec(delivery);
-  if (!separator) return missingPagesInClause(delivery, leadingSubject);
-  const first = delivery.slice(0, separator.index).trim();
-  if (!missingPagesInClause(first, leadingSubject)) return false;
-  const subject = leadingSubject ?? firstPagedDocument.exec(first)?.[1];
+  const first = separator ? delivery.slice(0, separator.index).trim() : delivery;
+  const subset = leadingSubject == null ? deliveredPageSubset.exec(first)?.[1] : null;
+  if (!subset && !missingPagesInClause(first, leadingSubject)) return false;
+  if (!separator) return true;
+  const subject = subset ?? leadingSubject ?? firstPagedDocument.exec(first)?.[1];
   const later = delivery.slice(separator.index + separator[0].length).replace(/[.!]+$/u, '').trim();
   if (!subject) return true;
   // A promise or a different delivery does not supply the missing pages.
@@ -412,7 +417,7 @@ function replyOutcome(text) {
   // Check the delivery clause, not a later comment about another file.
   const delivery = words.slice(completion.index + completion[0].length).trim();
   const detail = delivery.split(/[.،,؛;!]/u, 1)[0].trim();
-  if (withdrawnDelivery.test(delivery) || reportsFailedUpload(completion, delivery) || formalHalfDelivery.test(delivery) || reportsMissingPages(delivery, completion.groups?.leadingSubject)
+  if (withdrawnDelivery.test(delivery) || reportsFailedUpload(completion, delivery) || formalHalfDelivery.test(delivery) || reportsIncompletePages(delivery, completion.groups?.leadingSubject)
       || reportsMissingAttachment(delivery, completion.groups?.leadingSubject)
       || reportsMissingRequiredFeature(delivery, completion.groups?.leadingSubject)
       || /^(?:فقط\s+)?جزءا?\s+(?:من|منها?)(?:\s|$)/u.test(detail)
