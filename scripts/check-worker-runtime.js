@@ -2009,6 +2009,11 @@ async function check(bundle, tooling) {
     await webhook({ message_id: 1828, text: '/pending مراجعة تسليم #أحمد' });
     assert.match(sends.at(-1).text, /رسالة #1827[^\n]+لا يوجد تكليف مطابق/u);
     assert.doesNotMatch(sends.at(-1).text, /التكليف المقترح #1826|انحذف/u);
+    await webhook({ message_id: 1829, text: '/pending رد مقترح #أحمد' });
+    assert.match(sends.at(-1).text, /لا توجد تكليفات مفتوحة لها ردّ مقترح/u);
+    await webhook({ message_id: 1830, text: '/pending #أحمد' });
+    assert.match(sends.at(-1).text, /تقرير المتابعة[^\n]+#1826/u);
+    assert.doesNotMatch(sends.at(-1).text, /ردّ مقترح بانتظار التأكيد/u);
     const legacyTap = buttonTap(staleNamedLinkReplyCard, staleChoice);
     await update(legacyTap);
     assert.match(answers.at(-1).text, /ما انحفظ الربط/u);

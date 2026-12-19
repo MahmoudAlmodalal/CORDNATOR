@@ -633,6 +633,34 @@ const relativeTitleDeadlineSuffix = /\s+(?:بكرا|بكر[ةه]|غدا?|الي�
 const completeDeliverySuffix = /\s+(?:كاملا?|بالكامل)$/u;
 const titleWords = text => analysisText(text).replace(/[أإآ]/gu, 'ا').replace(/^ال/u, '');
 
+const standaloneTitleForms = title => [title, title.replace(titleDeadlineSuffix, ''),
+  title.replace(relativeTitleDeadlineSuffix, '')];
+
+// Task reports visit one trainer at a time. Load that trainer only when a
+// proposal needs a title check, indexing exact titles once for the group.
+function groupedProposalCandidates(db) {
+  let active;
+  return (trainerId, subject) => {
+    if (!active || active.trainerId !== trainerId) {
+      active = { trainerId, tasks: candidates(db, trainerId), byTitle: null };
+    }
+    if (!subject.standalone) return active.tasks;
+    if (!active.byTitle) {
+      active.byTitle = new Map();
+      for (const task of active.tasks) for (const title of new Set(standaloneTitleForms(titleWords(task.title)))) {
+        const matches = active.byTitle.get(title);
+        if (matches) matches.push(task);
+        else active.byTitle.set(title, [task]);
+      }
+    }
+    const unique = new Map();
+    for (const name of subject.names.map(titleWords)) for (const task of active.byTitle.get(name) ?? []) {
+      unique.set(task.id, task);
+    }
+    return unique.values();
+  };
+}
+
 function* matchingDeliveryTasks(options, reply, subject) {
   const names = subject.names.map(titleWords);
   const [name] = names;
@@ -641,8 +669,7 @@ function* matchingDeliveryTasks(options, reply, subject) {
     const title = titleWords(task.title);
     if (subject.standalone) {
       // Do not mistake "attendance report" for "monthly attendance report".
-      if (names.includes(title) || names.includes(title.replace(titleDeadlineSuffix, '')) ||
-          names.includes(title.replace(relativeTitleDeadlineSuffix, ''))) yield task;
+      if (standaloneTitleForms(title).some(form => names.includes(form))) yield task;
     } else if (title.startsWith(name) && !/^[\p{L}\p{M}\p{N}_]/u.test(title.slice(name.length))) {
       yield task;
     }
@@ -689,11 +716,11 @@ function prioritizeDeliveryChoices(options, reply) {
   return [...first, ...options.filter(task => !ids.has(task.id))];
 }
 
-function deliveryProposalConflict(db, reply, getCandidates = trainerId => candidates(db, trainerId)) {
+function deliveryProposalConflict(db, reply, getCandidates = (trainerId, _subject) => candidates(db, trainerId)) {
   const subject = deliverySubjectForReply(reply);
   if (!subject || (!subject.requireMatch && replyOutcome(reply.original_text) !== 'done')) return null;
   let firstId = null, multiple = false, includesSaved = false;
-  for (const match of matchingDeliveryTasks(getCandidates(reply.trainer_id), reply, subject)) {
+  for (const match of matchingDeliveryTasks(getCandidates(reply.trainer_id, subject), reply, subject)) {
     if (match.id === reply.candidate_id) includesSaved = true;
     if (firstId == null) firstId = match.id;
     else multiple = true;
@@ -763,4 +790,4 @@ function confirmReply(db, messageId, taskId) {
 }
 
 module.exports = { replyOutcome, candidates, suggestTask, requestAfterReply, hasAmbiguousDeliveryMatch, prioritizeDeliveryChoices, deliveryProposalConflict, prepareReply, confirmReply, recompute,
-  confirmedReplyOrder, confirmedLink, awaitingReview, excludedFromReview, reportsDeliveryAccessFailure };
+  groupedProposalCandidates, confirmedReplyOrder, confirmedLink, awaitingReview, excludedFromReview, reportsDeliveryAccessFailure };

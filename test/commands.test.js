@@ -1310,6 +1310,45 @@ test('/pending رد مقترح shows only open tasks with an actionable reply fr
   assert.deepEqual(snapshot(), before);
 });
 
+test('task lists count valid proposals, not stale saved replies for other reports', async t => {
+  const { request, filename } = fixture(t, db => db.exec(`
+    INSERT INTO trainers(id,name,alias) VALUES ('a','أحمد','أحمد'),('b','سارة','سارة');
+    INSERT INTO tasks(id,trainer_id,title,status,due_at) VALUES
+      (1,'a','تقرير المتابعة','waiting','2026-01-15T13:00:00Z'),
+      (2,'a','مستند آخر','following','2026-01-15T14:00:00Z'),
+      (3,'b','تكليف منفصل','waiting','2026-01-15T15:00:00Z');
+    INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,outcome,candidate_id) VALUES
+      (11,'fixture:11','رابط تقرير الحضور انحذف بعدين أرسلت رابط تقرير الحضور الجديد','2026-01-15T10:00:00Z','a','reply','pending','done',1),
+      (12,'fixture:12','مرفق تقرير الحضور ما وصل','2026-01-15T10:00:00Z','a','reply','pending','followup',2),
+      (13,'fixture:13','نص خاص للرد الصحيح','2026-01-15T11:00:00Z','a','reply','pending','followup',2),
+      (14,'fixture:14','نص خاص للمدرب الآخر','2026-01-15T11:00:00Z','b','reply','pending','followup',3);
+    INSERT INTO settings(key,value) VALUES('export_pending','51');
+  `));
+  const snapshot = () => {
+    const db = openDb(filename);
+    try { return [db.prepare('SELECT * FROM tasks ORDER BY id').all(), db.prepare('SELECT * FROM messages ORDER BY id').all(),
+      db.prepare("SELECT value FROM settings WHERE key='export_pending'").get()]; }
+    finally { db.close(); }
+  };
+  const before = snapshot(), reports = [];
+  const api = { async send(text) { reports.push(text); }, async upload() { assert.fail('report must not export'); },
+    async card() { assert.fail('report must not open any card'); } };
+  await request('/pending', api, 920);
+  await request('/pending رد مقترح #أحمد', api, 921);
+  await request('/pending ٢٠٢٦-٠١-١٥ #أحمد', api, 922);
+  await request('/pending مراجعة', api, 923);
+  assert.match(reports[0], /تقرير المتابعة[^\n]+#1/u);
+  assert.doesNotMatch(reports[0], /تقرير المتابعة[^\n]+ردّ مقترح بانتظار التأكيد/u);
+  assert.match(reports[0], /تكليف منفصل[^\n]+ردّ مقترح بانتظار التأكيد[^\n]+#3/u);
+  assert.doesNotMatch(reports[1], /#1|#3|تقرير المتابعة|تكليف منفصل/u);
+  assert.match(reports[1], /مستند آخر[^\n]+ردّ مقترح بانتظار التأكيد[^\n]+#2/u);
+  assert.match(reports[2], /تقرير المتابعة[^\n]+#1/u);
+  assert.doesNotMatch(reports[2], /تقرير المتابعة[^\n]+ردّ مقترح بانتظار التأكيد|تكليف منفصل/u);
+  assert.match(reports[3], /رسالة #11[^\n]+لا يوجد تكليف مطابق/u);
+  assert.ok(reports.every(text => !/نص خاص|انحذف/u.test(text)));
+  assert.deepEqual(snapshot(), before);
+});
+
 test('/pending تذكيرات lists only due, unconfirmed reminders without sending them', async t => {
   const { request, filename, options } = fixture(t, db => db.exec(`
     INSERT INTO trainers(id,name,alias) VALUES ('a','أحمد','أحمد'),('b','سارة','سارة');

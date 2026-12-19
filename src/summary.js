@@ -5,7 +5,7 @@ const { trainerChoices, parseTrainerScope } = require('./trainers');
 const { sqlExactInstant, sqlDeadline, instantMillis } = require('./sql-timestamps');
 const { reminderQueue, unreadableReminderReceiptCountSql, unreadableReminderReceiptPageSql,
   unconfirmedReminderCountSql, unconfirmedReminderPageSql } = require('./reminder-query');
-const { awaitingReview, excludedFromReview, confirmedLink, replyOutcome, candidates, deliveryProposalConflict } = require('./replies');
+const { awaitingReview, excludedFromReview, confirmedLink, replyOutcome, candidates, deliveryProposalConflict, groupedProposalCandidates } = require('./replies');
 const { awaitingIntake, brokenRequestCardLink, isForwarded } = require('./archive');
 const { groupedKpiIds, legacyFenceKpiIds } = require('./trainer-sheet-data');
 const { awaitingCorrection, readCorrectionDraft } = require('./corrections');
@@ -108,6 +108,21 @@ function summaryPages(db, now, {
   // second copy of the raw rows alongside the rendered pages.
   const rows = readRows(query, ...params);
 
+  // SQL first limits this to tasks with a pending candidate. The indexed
+  // lookup then stops as soon as one proposal could actually be confirmed.
+  const proposalRows = deadlineChoices ? null : db.prepare(`
+    SELECT m.trainer_id,m.candidate_id,m.original_text,${sqlExactInstant('m.original_at')} AS original_instant
+    FROM messages m WHERE ${awaitingReview()} AND m.candidate_id=? AND m.trainer_id=?
+  `);
+  const proposalCandidates = groupedProposalCandidates(db);
+  function hasActionableProposal(row) {
+    if (!row.review_pending || !proposalRows) return false;
+    for (const reply of readRows(proposalRows, row.id, row.trainer_id)) {
+      if (!deliveryProposalConflict(db, reply, proposalCandidates)) return true;
+    }
+    return false;
+  }
+
   const pages = [];
   let body = firstHeading;
   let trainerId, pageHasBroken = false;
@@ -136,7 +151,9 @@ function summaryPages(db, now, {
     }
     const trainer = `\n\n${preview(row.name, 250)}`;
     const prefix = '\n• ';
-    const review = !deadlineChoices && row.review_pending ? ' · ردّ مقترح بانتظار التأكيد' : '';
+    const actionableProposal = hasActionableProposal(row);
+    if (proposedReplies && !actionableProposal) continue;
+    const review = actionableProposal ? ' · ردّ مقترح بانتظار التأكيد' : '';
     const reference = (offersCard && row.has_task_card ? '/task ' : '#') + row.id
       + (offersCard && !row.has_task_card ? ' · رابط الطلب غير صالح' : '');
     const suffix = ` — ${statuses[row.status]} · ${when}${review} · ${reference}`;
