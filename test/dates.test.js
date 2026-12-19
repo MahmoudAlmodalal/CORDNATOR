@@ -2586,3 +2586,24 @@ test('a date introduced by a short qualifier still cannot override explicit nega
     ['التسليم في يوم الخميس الساعة ١٧', '2026-12-17T15:00:00.000Z'],
   ]) assert.equal(parseDue(wording, at).dueAt, dueAt, wording);
 });
+
+test('an elapsed-hour deadline never borrows a date or clock from its reference', () => {
+  const at = '2026-12-13T10:00:00.000Z';
+  for (const wording of [
+    'أرسل التقرير خلال ساعتين بكرا الساعة ١٧',
+    'التسليم خلال ٣ ساعات من الاجتماع بكرا الساعة ١٧',
+    'أرسل التقرير بعد ساعتين بكرا الساعة ١٧',
+    'أرسل التقرير خلال ٣ ساعات',
+  ]) {
+    const { dueAt, draft } = parseDue(wording, at);
+    assert.equal(dueAt, null, wording);
+    assert.deepEqual([draft?.day, draft?.hour], [null, null], wording);
+    assert.equal(enterDueDate(draft, '١٥ ديسمبر ٢٠٢٦ ١٦:٣٠').dueAt, '2026-12-15T14:30:00.000Z', wording);
+  }
+  for (const wording of [
+    'التسليم بكرا الساعة ١٧ (فيديو مدته ساعتين)',
+    'أرسل تقرير الساعات الإضافية بكرا الساعة ١٧',
+  ]) assert.equal(parseDue(wording, at).dueAt, '2026-12-14T15:00:00.000Z', wording);
+  assert.equal(parseDue('خلال ساعتين من بدء العمل بكرا الساعة ١٧، موعد التسليم الخميس الساعة ١٦', at).dueAt,
+    '2026-12-17T14:00:00.000Z');
+});

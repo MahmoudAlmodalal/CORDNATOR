@@ -2804,6 +2804,27 @@ async function check(bundle, tooling) {
     runtime = undefined;
     console.log('Local workerd kept a negated deadline unscheduled after restart and reminded only for the explicit replacement.');
 
+    stateDir = mkdtempSync(join(dataDir, 'elapsed-hour-deadline-probe-'));
+    runtime = boot();
+    const elapsed = { ...datedRequest, message_id: 2040, text: 'أرسل التقرير خلال ساعتين من الاجتماع بكرا الساعة ١٧' };
+    const beforeElapsed = reminderAttempts.length;
+    await webhook(elapsed);
+    const elapsedCard = 100 + sends.length;
+    assert.match(sends.at(-1).text, /^الموعد: غير محدد$/mu);
+    await tick(200);
+    await restart();
+    await tick(200);
+    assert.equal(reminderAttempts.length, beforeElapsed);
+    await webhook({ message_id: 2041, text: '١٨ يناير ٢٠٢٠ ١٦:٥٠', reply_to_message: { message_id: elapsedCard } });
+    assert.match(edits.at(-1).text, /^الموعد: 2020-01-18 16:50$/mu);
+    await tick(200);
+    await tick(200);
+    assert.deepEqual(reminderAttempts.slice(beforeElapsed).map(message => message.reply_parameters?.message_id), [elapsedCard]);
+    assert.match(reminderAttempts.at(-1).text, /الموعد: 2020-01-18 16:50 بتوقيت القدس/u);
+    await runtime.dispose();
+    runtime = undefined;
+    console.log('Local workerd did not use the meeting clock as the elapsed-hour deadline and reminded once after coordinator confirmation.');
+
     stateDir = mkdtempSync(join(dataDir, 'schedule-result-probe-'));
     runtime = boot();
     assert.match(await status(1601), /لم يُسجّل فحص مجدول بعد/u);
