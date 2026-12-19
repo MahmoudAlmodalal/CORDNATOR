@@ -2251,6 +2251,8 @@ async function check(bundle, tooling) {
     await webhook(relativeMessage(1850, 'تقرير الحضور رفعته بدون الختم المطلوب', 120));
     const lateMatchCard = 100 + sends.length;
     assert.match(sends.at(-1).text, /لا يوجد تكليف مطابق/u);
+    await webhook(relativeMessage(1856, 'تقرير الحضور رفعته بدون الخاتمة المطلوبة', 180));
+    const unreadableOrderCard = 100 + sends.length;
     await webhook(relativeMessage(1851, 'أرسل تقرير الحضور بكرا الساعة ١٧'));
     await webhook(relativeMessage(1852, 'أرسل تقرير المتابعة بكرا الساعة ١٨', 60));
     const otherCard = 100 + sends.length;
@@ -2262,6 +2264,10 @@ async function check(bundle, tooling) {
     await runtime.dispose();
     runtime = undefined;
     const namedStore = findDisposableTracker(stateDir, [1851, 1852]);
+    const brokenOrder = new DatabaseSync(namedStore);
+    try {
+      brokenOrder.prepare("UPDATE messages SET original_at='2020-02-31T12:00:00Z' WHERE id=1856").run();
+    } finally { brokenOrder.close(); }
     const namedState = () => {
       const db = new DatabaseSync(namedStore, { readOnly: true });
       try {
@@ -2269,6 +2275,7 @@ async function check(bundle, tooling) {
           tasks: db.prepare('SELECT id,status,due_at FROM tasks ORDER BY id').all().map(row => ({ ...row })),
           reply: { ...db.prepare('SELECT candidate_id,task_id,review FROM messages WHERE id=1853').get() },
           late: { ...db.prepare('SELECT candidate_id,task_id,review FROM messages WHERE id=1850').get() },
+          unreadable: { ...db.prepare('SELECT original_at,candidate_id,task_id,review FROM messages WHERE id=1856').get() },
         };
       } finally { db.close(); }
     };
@@ -2280,6 +2287,7 @@ async function check(bundle, tooling) {
       ],
       reply: { candidate_id: 1851, task_id: null, review: 'pending' },
       late: { candidate_id: null, task_id: null, review: 'pending' },
+      unreadable: { original_at: '2020-02-31T12:00:00Z', candidate_id: null, task_id: null, review: 'pending' },
     });
 
     runtime = boot();
@@ -2287,6 +2295,10 @@ async function check(bundle, tooling) {
     assert.equal(edits.at(-1).message_id, lateMatchCard);
     assert.match(edits.at(-1).text, /التكليف المطابق الآن #1851/u);
     assert.ok(!edits.at(-1).reply_markup.inline_keyboard.flat().some(button => button.text === 'تأكيد الربط'));
+    await webhook({ message_id: 1857, text: '/review 1856' });
+    assert.equal(edits.at(-1).message_id, unreadableOrderCard);
+    assert.match(edits.at(-1).text, /تعذّر التحقّق من ترتيب الطلب والردّ/u);
+    assert.doesNotMatch(edits.at(-1).text, /#1851|2020-02-31/u);
     assert.deepEqual(namedState(), namedBefore);
     await webhook({ message_id: 1854, text: '/review 1853' });
     assert.equal(edits.at(-1).message_id, namedReplyCard);
@@ -2306,6 +2318,7 @@ async function check(bundle, tooling) {
       tasks: [{ ...namedBefore.tasks[0], status: 'done' }, namedBefore.tasks[1]],
       reply: { candidate_id: 1851, task_id: 1851, review: 'confirmed' },
       late: namedBefore.late,
+      unreadable: namedBefore.unreadable,
     });
     console.log('Local workerd matched the report title with a relative deadline, kept both deadlines across restarts, and only reminded for the unrelated open task after coordinator confirmation.');
 

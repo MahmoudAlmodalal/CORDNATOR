@@ -445,8 +445,9 @@ function reviewReport(db, view, after, trainer, kind) {
       : conflict?.noMatch || missing?.kind === 'noMatch' ? 'لا يوجد تكليف مطابق؛ راجع الردّ'
         : missing?.kind === 'ambiguous' ? 'أكثر من تكليف مطابق؛ اختر التكليف'
           : missing?.kind === 'unique' ? `التكليف المطابق الآن #${missing.taskId}؛ لم يُربط`
-            : row.candidate_id == null ? 'يحتاج اختيار تكليف'
-              : conflict ? 'الاقتراح المحفوظ يحتاج مراجعة' : `التكليف المقترح #${row.candidate_id}`;
+            : missing?.kind === 'unknownOrder' ? 'ترتيب الطلب والردّ غير مؤكّد؛ راجع التاريخ'
+              : row.candidate_id == null ? 'يحتاج اختيار تكليف'
+                : conflict ? 'الاقتراح المحفوظ يحتاج مراجعة' : `التكليف المقترح #${row.candidate_id}`;
     const outcome = view === replyViews.review && (row.outcome === 'done' ? 'تسليم'
       : row.outcome === 'followup' ? 'متابعة' : '');
     const proposal = outcome ? ` · اقتراح: ${outcome}` : '';

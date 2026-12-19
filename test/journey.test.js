@@ -5115,6 +5115,52 @@ test('a late-forwarded exact request is shown as a choice without writing a prop
   assert.equal(dueReminderCount(db, new Date(due)), 4);
 });
 
+test('a named reply without a proposal explains when original dates cannot establish order', async t => {
+  const now = new Date('2027-01-01T10:00:00Z');
+  const { db, cards, forward, update, chat, api } = fixture(t, now);
+  const at = now.getTime() / 1000, due = '2027-01-02T15:00:00.000Z';
+  const message = 'تقرير الحضور رفعته بدون الختم المطلوب';
+  const invalid = '2027-02-31T10:00:00Z';
+  api.send = async () => {};
+  await forward(1, 'أرسل تقرير المتابعة بكرا الساعة ١٧', 42, at);
+  await forward(2, message, 42, at + 120);
+  await forward(3, 'أرسل تقرير الحضور بكرا الساعة ١٧', 42, at + 60);
+  const row = id => ({ ...db.prepare('SELECT original_at,candidate_id,task_id,review FROM messages WHERE id=?').get(id) });
+  const storedTasks = () => db.prepare('SELECT status,due_at,last_reminder_for FROM tasks ORDER BY id').all();
+  const beforeTasks = storedTasks(), times = [row(2).original_at, row(3).original_at];
+  const open = message_id => update({ message: { message_id, chat, from: { id: 11 }, text: '/review ٢' } });
+  const list = async message_id => {
+    const message = { message_id, chat, text: '/pending مراجعة متابعة id a' };
+    let body;
+    await sendOpenTasks(db, now, message, parsePendingRequest(message), async text => { body = text; });
+    return body;
+  };
+  const replaceDate = db.prepare('UPDATE messages SET original_at=? WHERE id=?');
+  for (const [index, [id, broken]] of [[2, invalid], [3, null], [3, invalid], [2, null]].entries()) {
+    replaceDate.run(broken, id);
+    const before = [row(2), row(3)];
+    await open(60 + 2 * index);
+    const card = cards.get(1001);
+    assert.match(card.text, /تعذّر التحقّق من ترتيب الطلب والردّ/u);
+    assert.doesNotMatch(card.text, /التكليف المطابق الآن|#3|2027-02-31/u);
+    assert.ok(!card.reply_markup.inline_keyboard.flat().some(b => b.text === 'تأكيد الربط'));
+    const report = await list(61 + 2 * index);
+    assert.match(report, /رسالة #2.+ترتيب الطلب والردّ غير مؤكّد/u);
+    assert.doesNotMatch(report, /الختم المطلوب|تقرير الحضور|#3|2027-02-31/u);
+    assert.deepEqual([row(2), row(3)], before);
+    replaceDate.run(times[id - 2], id);
+  }
+  await open(72);
+  assert.match(cards.get(1001).text, /التكليف المطابق الآن #3/u);
+  await forward(4, 'أرسل تقرير الحضور بكرا الساعة ١٧', 42, at + 180);
+  await open(73);
+  assert.match(cards.get(1001).text, /التكليف المطابق الآن #3/u, 'a known later match does not hide a verified earlier one');
+  assert.deepEqual(storedTasks().slice(0, 2), beforeTasks);
+  assert.equal(row(2).candidate_id, null);
+  assert.equal(row(2).task_id, null);
+  assert.equal(dueReminderCount(db, new Date(due)), 3);
+});
+
 test('a restored link leaves a task and reminder open until an explicit resend is confirmed', async t => {
   const now = new Date('2026-12-15T14:01:00Z');
   const { db, cards, forward, press } = fixture(t, now);

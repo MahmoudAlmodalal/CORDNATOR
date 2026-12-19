@@ -869,10 +869,11 @@ function unproposedDeliveryIssue(db, reply, getCandidates = (trainerId, _subject
   const first = matching.next();
   if (first.done) return subject.requireMatch ? { kind: 'noMatch', taskId: null } : null;
   if (!matching.next().done) return { kind: 'ambiguous', taskId: null };
-  if (subject.requireMatch && first.value.requested_instant != null && reply.original_instant != null) {
-    return { kind: 'unique', taskId: first.value.id };
+  if (!subject.requireMatch) return null;
+  if (first.value.requested_instant == null || reply.original_instant == null) {
+    return { kind: 'unknownOrder', taskId: null };
   }
-  return null;
+  return { kind: 'unique', taskId: first.value.id };
 }
 
 function prioritizeDeliveryChoices(options, reply) {
