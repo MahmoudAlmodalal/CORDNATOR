@@ -1,6 +1,6 @@
 'use strict';
 
-const { candidates, suggestTask, confirmReply, prepareReply, recompute } = require('./replies');
+const { candidates, suggestTask, confirmReply, prepareReply, recompute, replyOutcome } = require('./replies');
 const { ensureTask, noteReview } = require('./assignments');
 const { invalidateGroupedKpiAcknowledgement } = require('./trainer-sheet-data');
 const { sqlExactInstant } = require('./sql-timestamps');
@@ -77,6 +77,17 @@ function commitCorrection(db, messageId) {
       stageCorrection(db, messageId, {});
       return getMessage(db, messageId);
     }
+  }
+  // Reconfirming the same valid reply, task and outcome only dismisses
+  // the preview. Do not recompute task state or queue identical workbooks.
+  if (message.type === 'reply' && message.review === 'confirmed' && draft.type === 'reply' &&
+      draft.trainer_id === message.trainer_id && draft.task_id != null &&
+      draft.task_id === message.task_id && message.candidate_id === message.task_id &&
+      replyOutcome(message.original_text) === message.outcome &&
+      db.prepare(`SELECT 1 FROM messages WHERE id=? AND type='request' AND review='recorded'
+        AND task_id=id AND trainer_id=?`).get(draft.task_id, draft.trainer_id)) {
+    db.prepare('UPDATE messages SET draft=NULL WHERE id=?').run(messageId);
+    return { ...message, draft: null, unchanged: true };
   }
   if (message.type === 'request' && (draft.type !== 'request' || draft.trainer_id !== message.trainer_id)) {
     db.prepare(`UPDATE messages SET task_id = NULL, review = 'pending'

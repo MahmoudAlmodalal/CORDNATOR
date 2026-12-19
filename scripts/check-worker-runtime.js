@@ -1954,6 +1954,43 @@ async function check(bundle, tooling) {
       console.log('Local workerd kept the ' + scenario.name + ' task open until the coordinator confirmed its resend, without replaying reminders.');
     }
 
+    stateDir = mkdtempSync(join(dataDir, 'unchanged-confirmed-link-probe-'));
+    runtime = boot();
+    await webhook({ ...datedRequest, message_id: 1831, text: 'أرسل التقرير بتاريخ 2020-01-15 الساعة ١٧:٣٠' });
+    await webhook({ ...datedRequest, message_id: 1832, text: 'رفعت التقرير',
+      date: datedRequest.date + 60, forward_origin: { ...datedRequest.forward_origin, date: datedRequest.date + 60 } });
+    const unchangedReplyCard = 100 + sends.length;
+    await press(unchangedReplyCard, confirmationButton(sends.at(-1)));
+    const unchangedCard = () => edits.findLast(card => card.message_id === unchangedReplyCard);
+    assert.match(unchangedCard()?.text ?? '', /تم تأكيد الربط/u);
+    await press(unchangedReplyCard, deadlineButton(unchangedCard(), 'اختيار تكليف آخر'));
+    const sameTarget = unchangedCard().reply_markup.inline_keyboard.flat().find(button => button.text.startsWith('#1831 '));
+    assert.ok(sameTarget);
+    await press(unchangedReplyCard, sameTarget.callback_data);
+    const applyUnchanged = deadlineButton(unchangedCard(), 'تأكيد الربط والتعديل');
+    await runtime.dispose();
+    runtime = undefined;
+    const unchangedFile = findDisposableTracker(stateDir, [1831]);
+    const unchangedSeed = new DatabaseSync(unchangedFile);
+    try { unchangedSeed.prepare("DELETE FROM settings WHERE key='export_pending'").run(); }
+    finally { unchangedSeed.close(); }
+    const unchangedEffects = [reminderAttempts.length, downloads.length];
+    runtime = boot();
+    await press(unchangedReplyCard, applyUnchanged);
+    assert.match(unchangedCard().text, /تم تأكيد الربط/u);
+    assert.deepEqual([reminderAttempts.length, downloads.length], unchangedEffects);
+    await runtime.dispose();
+    runtime = undefined;
+    const unchangedStore = new DatabaseSync(unchangedFile, { readOnly: true });
+    try {
+      assert.equal(unchangedStore.prepare("SELECT value FROM settings WHERE key='export_pending'").get(), undefined);
+      assert.deepEqual({ ...unchangedStore.prepare('SELECT review,task_id,outcome,draft FROM messages WHERE id=1832').get() },
+        { review: 'confirmed', task_id: 1831, outcome: 'done', draft: null });
+      assert.deepEqual({ ...unchangedStore.prepare('SELECT status,due_at,last_reminder_for FROM tasks WHERE id=1831').get() },
+        { status: 'done', due_at: '2020-01-15T15:30:00.000Z', last_reminder_for: null });
+    } finally { unchangedStore.close(); }
+    console.log('Local workerd dismissed an unchanged confirmed-link preview after restart without queuing Excel or sending a reminder.');
+
     stateDir = mkdtempSync(join(dataDir, 'legacy-confirmed-reply-outcome-probe-'));
     runtime = boot();
     await webhook({ ...datedRequest, message_id: 1841, text: 'أرسل التقرير بتاريخ 2020-01-15 الساعة ١٧:٣٠' });

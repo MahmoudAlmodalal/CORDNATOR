@@ -1454,6 +1454,35 @@ test('a legacy confirmed outcome is shown beside the current interpretation with
   assert.deepEqual(alerts, [1000]);
 });
 
+test('confirming an unchanged reply correction clears only the draft and does not queue Excel', async t => {
+  const { passiveCardUpdate } = require('../src/bot');
+  const now = new Date('2027-01-01T10:00:00Z');
+  const { db, cards, forward, press, api } = fixture(t, now);
+  const at = now.getTime() / 1000;
+  await forward(1, 'أرسل التقرير بكرا الساعة ١٧', 42, at);
+  await forward(2, 'رفعت التقرير', 42, at + 60);
+  await press(1001, 'تأكيد الربط');
+  const notices = [];
+  api.answer = async (_id, notice) => notices.push(notice);
+  const task = () => ({ ...db.prepare('SELECT status,due_at,last_reminder_for,last_reply_id FROM tasks WHERE id=1').get() });
+  const reply = () => ({ ...db.prepare('SELECT task_id,candidate_id,review,outcome,draft FROM messages WHERE id=2').get() });
+  const pending = () => db.prepare("SELECT value FROM settings WHERE key='export_pending'").get()?.value;
+  const priorTask = task(), priorReply = reply();
+  for (const version of [undefined, '41']) {
+    db.prepare("DELETE FROM settings WHERE key='export_pending'").run();
+    if (version != null) db.prepare("INSERT INTO settings(key,value) VALUES('export_pending',?)").run(version);
+    await press(1001, 'اختيار تكليف آخر');
+    await press(1001, '#1');
+    assert.ok(reply().draft);
+    assert.equal(await press(1001, 'تأكيد الربط والتعديل'), passiveCardUpdate);
+    assert.deepEqual(task(), priorTask);
+    assert.deepEqual(reply(), priorReply);
+    assert.equal(pending(), version);
+    assert.match(notices.at(-1), /لم يُطلب رفع ملفات جديدة/u);
+    assert.match(cards.get(1001).text, /تم تأكيد الربط/u);
+  }
+});
+
 test('sending numbered pages from a report is a follow-up until the full report is confirmed', async t => {
   const { replyOutcome } = require('../src/replies');
   const partial = 'رفعت أول صفحتين من تقرير الحضور';

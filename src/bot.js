@@ -14,6 +14,7 @@ const { sqlExactInstant, sqlDeadline, instantMillis } = require('./sql-timestamp
 const { unconfirmedCardCommand, brokenRequestReviewCommand } = require('./summary');
 
 const passiveCardUpdate = Symbol('passiveCardUpdate');
+const unchangedReplyCorrection = Symbol('unchangedReplyCorrection');
 const notifyStaleDeadline = Symbol('notifyStaleDeadline');
 const staleDeadlineReceipt = 'stale-deadline';
 const notifyForeignDeadlineZone = Symbol('notifyForeignDeadlineZone');
@@ -152,6 +153,7 @@ function act(db, m, action, value, now) {
       const pending = readCorrectionDraft(m.draft, m.id);
       if (pending?.type === 'note' && !pending.trainer_id && isIntakeScore(m)) break;
       const corrected = m.draft && commitCorrection(db, m.id);
+      if (corrected?.unchanged) return unchangedReplyCorrection;
       if (corrected && !corrected.draft) {
         resolve(db, corrected);
         markDirty(db);
@@ -326,7 +328,12 @@ function routeCallback(db, query, now) {
       // Refresh older cards without accepting their direct confirmation.
       return { id: queueCard(db, card.id, readCardView(card.card_view)), notice: reviewDeliveryTarget };
     }
-    return { id: queueCard(db, card.id, act(db, card, action, value, now)) };
+    const view = act(db, card, action, value, now);
+    if (view === unchangedReplyCorrection) return {
+      id: queueCard(db, card.id), passive: true,
+      notice: 'الربط وتصنيف الردّ كما هما. لم يُطلب رفع ملفات جديدة.',
+    };
+    return { id: queueCard(db, card.id, view) };
   }
   // Keep the existing binding check: the following lookup is only for a
   // private acknowledgement. Never attach or apply a button to a lost card.
