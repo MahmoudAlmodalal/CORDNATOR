@@ -3603,6 +3603,45 @@ test('an expired link for this report stays in follow-up until its replacement i
   assert.deepEqual(state(), { status: 'done', due_at: due, last_reminder_for: due });
 });
 
+test('a broken or deleted link only blocks delivery of the affected report', async t => {
+  const { replyOutcome, reportsDeliveryAccessFailure } = require('../src/replies');
+  const broken = 'رفعت تقرير الحضور بس لينك تقرير الحضور مكسور';
+  const deleted = 'رفعت التقرير بس الرابط انحذف';
+  const reShared = broken + ' وبعدين أرسلت رابط تقرير الحضور الجديد';
+  for (const text of [
+    broken, deleted, 'رفعت التقرير بس الرابط اتحذف', 'رفعت التقرير بس الرابط محذوف',
+    'رفعت التقرير بس اللينك مكسور وبعدين رح أبدّله', 'اللينك انحذف',
+    broken + '، وبعدين أرسلت رابط تقرير المتابعة الجديد',
+    deleted + '، وبعدها الرابط صار شغال',
+  ]) {
+    assert.equal(replyOutcome(text), 'followup', text);
+    assert.equal(reportsDeliveryAccessFailure(text), true, text);
+  }
+  for (const text of [
+    'رفعت تقرير الحضور بس رابط تقرير المتابعة مكسور',
+    'رفعت تقرير الحضور ولينك تقرير المتابعة انحذف', 'رفعت التقرير بس الملف انحذف',
+    reShared, deleted + '، وبعدها أعدت إرسال التقرير',
+  ]) {
+    assert.equal(replyOutcome(text), 'done', text);
+    assert.equal(reportsDeliveryAccessFailure(text), false, text);
+  }
+
+  const now = new Date('2026-12-15T14:01:00Z');
+  const { db, cards, forward, press } = fixture(t, now);
+  await forward(1, 'ارفع تقرير الحضور يوم ٢٠٢٦-١٢-١٥ الساعة ١٦', 42);
+  await forward(2, 'رفعت تقرير الحضور', 42);
+  await press(1001, 'تأكيد الربط');
+  const task = () => ({ ...db.prepare('SELECT status,due_at,last_reminder_for,last_reply_id FROM tasks WHERE id=1').get() });
+  const completed = task();
+  assert.equal(completed.status, 'done');
+  await forward(3, 'اللينك اللي بعثته انحذف', 42);
+  assert.match(cards.get(1002).text, /إذا أكّدت الربط، لن يُفتح التكليف من جديد/u);
+  await press(1002, 'تأكيد الربط');
+  assert.deepEqual(task(), { ...completed, last_reply_id: 3 });
+  assert.equal(db.prepare('SELECT outcome FROM messages WHERE id=3').get().outcome, 'followup');
+  assert.equal(dueReminderCount(db, now), 0);
+});
+
 test('a restored link leaves a task and reminder open until an explicit resend is confirmed', async t => {
   const now = new Date('2026-12-15T14:01:00Z');
   const { db, cards, forward, press } = fixture(t, now);

@@ -79,15 +79,18 @@ function normalizePermissionScreenPunctuation(words) {
 const linkNoun = String.raw`(?:رابط|لينك)`;
 const definiteLink = String.raw`ال${linkNoun}`;
 const linkExpiry = String.raw`(?:منتهي(?:\s+الصلاحية)?|انتهت\s+صلاحيته)`;
+const brokenOrDeletedLink = String.raw`(?:مكسور|محذوف|انحذف|اتحذف|تم\s+حذفه)`;
 const attachmentFault = String.raw`(?:${cannotOpenAttachment}|خربان|معطل|تالف|مقفول|${linkExpiry}|${missingAttachmentPermission}|${attachmentPermissionPrompt})`;
 const recipientPermissionDenial = String.raw`(?:ما\s+عند\s+المستلمين|المستلمين\s+ما\s+عندهم)\s+${accessPermission}`;
 const attachmentAccessIssue = String.raw`(?:${attachmentFault}(?:${recipientAccessScope})?|غير\s+متاح${recipientAccessScope}|${recipientPermissionDenial})`;
 const sentAttachmentReference = String.raw`(?:اللي|الذي)\s+(?:بعثته|[اأإ]رسلته|رفعته)`;
 const ordinalVideo = String.raw`الفيديو\s+(?:ال[اأ]ول|الثاني)`;
-const namedAttachmentObject = String.raw`(?:${linkNoun}|ملف)\s+(?:${namedDeliverySubject}|${ordinalVideo})`;
+const linkOwner = String.raw`(?:${namedDeliverySubject}|${ordinalVideo})`;
+const namedAttachmentObject = String.raw`(?:${linkNoun}|ملف)\s+${linkOwner}`;
 const attachmentReferenceTail = String.raw`(?:\s+${sentAttachmentReference})?\s*(?:[,،]\s*|\s+)`;
 const attachmentReference = String.raw`(?:${definiteLink}|الملف|${namedAttachmentObject})${attachmentReferenceTail}`;
-const standaloneAccessReport = new RegExp(String.raw`^${leadingConjunction}${attachmentReference}${attachmentAccessIssue}(?=$|[.!،,؛;؟?])`, 'u');
+const linkReference = String.raw`(?:${definiteLink}|${linkNoun}\s+${linkOwner})${attachmentReferenceTail}`;
+const standaloneAccessReport = new RegExp(String.raw`^${leadingConjunction}(?:${attachmentReference}${attachmentAccessIssue}|${linkReference}${brokenOrDeletedLink})(?=$|[.!،,؛;؟?])`, 'u');
 const restoredAccess = String.raw`${attachmentReference}(?:(?:صار|[اأ]صبح)\s+(?:يفتح|بيفتح|شغال|متاح)|اشتغل|عاد\s+يعمل)`;
 const standaloneAccessRepair = new RegExp(String.raw`^${leadingConjunction}${restoredAccess}[.!؟?]*$`, 'u');
 const permissionUpdateAction = String.raw`(?:عدلت|فعلت|فتحت|رجعت|تم\s+تعديل)\s+`;
@@ -146,5 +149,5 @@ const startsWithUncertainCompletion = normalized => completionAfterLead(normaliz
 module.exports = { analysisText, messageBodyForIntent, stripOpeningGreeting, politeRequest, startsWithQuestion, completionReport, findReportedDelivery,
   startsWithConditionalCompletion, startsWithUncertainCompletion, startsWithPlannedDelivery,
   startsWithInProgressDelivery, startsWithDeliveryReply, startsWithNegatedDelivery, passiveDeliveryHasFutureTiming,
-  attachmentAccessIssue, definiteLink, linkNoun, linkExpiry, sentAttachmentReference, namedReportTitle, ordinalVideo,
+  attachmentAccessIssue, definiteLink, linkNoun, linkExpiry, brokenOrDeletedLink, sentAttachmentReference, namedReportTitle, ordinalVideo,
   startsWithAccessFailure, isAttachmentAccessFollowup, deliveryAfterAccessUpdate, normalizePermissionScreenPunctuation };
