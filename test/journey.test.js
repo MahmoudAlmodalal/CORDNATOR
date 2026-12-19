@@ -3834,6 +3834,55 @@ test('standalone missing and uploading attachments stay with their named report'
   assert.deepEqual(reminders, [1000, 1001]);
 });
 
+test('a standalone attachment that did not arrive requires an actual same-report resend', async t => {
+  const { classify } = require('../src/assignments');
+  const { replyOutcome } = require('../src/replies');
+  const missing = 'مرفق تقرير الحضور ما وصل';
+  const resent = missing + ' بعدين أرسلت مرفق تقرير الحضور';
+  for (const text of [
+    missing, 'ملف تقرير الحضور ما انرفع', 'مرفق تقرير الحضور لم يصل للمستلمين',
+    missing + ' بعدين أرسلت مرفق تقرير المتابعة',
+    missing + ' وبعدين رح أرسل مرفق تقرير الحضور',
+    resent + ' بس ما وصل', missing + ' وبعدين ما أرسلت مرفق تقرير الحضور',
+    'مرفق تقرير الحضور لم يصل، وبعدها أرسلت التقرير كامل',
+  ]) {
+    assert.equal(classify(text), 'reply', text);
+    assert.equal(replyOutcome(text), 'followup', text);
+  }
+  for (const text of [
+    resent, 'ملف تقرير الحضور ما انرفع، وبعدين أعدت إرسال تقرير الحضور',
+    'مرفق تقرير الحضور لم يصل للمستلمين وبعدها أرسلت تقرير الحضور كامل',
+  ]) {
+    assert.equal(classify(text), 'reply', text);
+    assert.equal(replyOutcome(text), 'done', text);
+  }
+  assert.equal(classify('المرفق ما وصل'), 'unknown');
+  assert.equal(replyOutcome('المرفق ما وصل وبعدين أرسلت مرفق تقرير الحضور'), 'followup');
+  assert.equal(replyOutcome('ما أرسلت تقرير الحضور، ومرفق تقرير المتابعة ما وصل بعدين أرسلت مرفق تقرير المتابعة'), 'followup');
+
+  const now = new Date('2027-01-01T10:00:00Z');
+  const { db, forward, press } = fixture(t, now);
+  const at = now.getTime() / 1000, due = '2027-01-02T15:00:00.000Z';
+  const state = () => db.prepare('SELECT status,due_at,last_reminder_for FROM tasks WHERE id=1').get();
+  await forward(1, 'أرسل تقرير الحضور بكرا الساعة ١٧', 42, at);
+  await forward(2, 'أرسل تقرير المتابعة بكرا الساعة ١٧', 42, at + 60);
+  await forward(3, resent + ' بس ما وصل', 42, at + 120);
+  assert.equal(db.prepare('SELECT candidate_id FROM messages WHERE id=3').get().candidate_id, 1);
+  await press(1002, 'تأكيد الربط');
+  assert.deepEqual({ ...state() }, { status: 'following', due_at: due, last_reminder_for: null });
+  const reminders = [];
+  const remind = () => sendReminders(db, new Date(due), async (_text, replyTo) => reminders.push(replyTo));
+  await remind();
+  assert.deepEqual(reminders.sort(), [1000, 1001]);
+  await forward(4, resent, 42, at + 180);
+  assert.equal(state().status, 'following');
+  await press(1003, 'تأكيد الربط');
+  assert.deepEqual({ ...state() }, { status: 'done', due_at: due, last_reminder_for: due });
+  assert.equal(db.prepare('SELECT status FROM tasks WHERE id=2').get().status, 'waiting');
+  await remind();
+  assert.deepEqual(reminders, [1000, 1001]);
+});
+
 test('a restored link leaves a task and reminder open until an explicit resend is confirmed', async t => {
   const now = new Date('2026-12-15T14:01:00Z');
   const { db, cards, forward, press } = fixture(t, now);

@@ -6,7 +6,7 @@ const { analysisText, messageBodyForIntent, startsWithQuestion, completionReport
   startsWithUncertainCompletion, startsWithPlannedDelivery, startsWithInProgressDelivery,
   startsWithNegatedDelivery, passiveDeliveryHasFutureTiming, attachmentAccessIssue, definiteLink, linkNoun, linkExpiry, brokenOrDeletedLink,
   sentAttachmentReference, namedReportTitle, ordinalVideo,
-  startsWithAccessFailure, isAttachmentAccessFollowup, parseLinkIssueContinuation, parseReportAttachmentNotice, deliveryAfterAccessUpdate, normalizePermissionScreenPunctuation } = require('./arabic-message');
+  startsWithAccessFailure, isAttachmentAccessFollowup, parseLinkIssueContinuation, parseReportAttachmentNotice, attachmentNotReceived, deliveryAfterAccessUpdate, normalizePermissionScreenPunctuation } = require('./arabic-message');
 
 function confirmedReplyOrder(alias) {
   const received = sqlExactInstant(`${alias}.received_at`);
@@ -312,7 +312,7 @@ function explicitlyCorrectedDelivery(delivery, detail) {
 // A final, separate request to review the delivered file is not a denial.
 const trailingReviewRequest = /[،,؛;.!]\s*(?:و\s*)?لا\s+تنس[ىي]?\s+(?:تراجع(?:ي)?ها?|مراجعتها?|تت[اأ]كد(?:ي)?\s+منها?)[.!]*$/u;
 
-const localizedMissingAttachment = new RegExp(String.raw`^${clauseConnector}?(?:المرفق(?:\s+تبعه)?|مرفقه|مرفق\s+(${pagedDocument}))\s+(?:ما\s+(?:وصلش?|انبعتش?|انرفعش?|ترفعش?)|لم\s+(?:يصل|يرفع|يتم\s+رفعه))(?:\s+للمستلمين)?$`, 'u');
+const localizedMissingAttachment = new RegExp(String.raw`^${clauseConnector}?(?:المرفق(?:\s+تبعه)?|مرفقه|مرفق\s+(${pagedDocument}))\s+${attachmentNotReceived}$`, 'u');
 const completedAttachmentResend = /^(?:و\s*)?(?:بعدين|بعدها|ثم)\s+(?:(?:اعدت|تمت اعاده)\s+(?:ارسال|رفع)|ارسلت|بعثت|رفعت)\s+(.+)$/u;
 const completedDocumentWithAttachment = new RegExp(String.raw`^(${pagedDocument})\s+كامل(?:ا)?$`, 'u');
 const pageFollowupSeparator = /[،,؛;.!]+\s*(?=(?:و\s*)?(?:بعدين|بعدها|ثم)\s+)/u;
@@ -570,8 +570,8 @@ function replyOutcome(text) {
   const standaloneLink = standaloneLinkResend(words);
   const standaloneAttachment = parseReportAttachmentNotice(words);
   const correctedAttachment = hasCorrectedMissingAttachment(words);
-  // Only the exact opening status may contain «لسه» without negating an
-  // explicit same-attachment resend. Keep denials in the resend itself.
+  // A bounded "not delivered" or "still uploading" status describes the
+  // first attempt, not its resend. Denials in the resend still count.
   const denialClause = standaloneAttachment ? standaloneAttachment.correction ?? '' : words;
   if ((/(?:^|[^\p{L}])(?:ما|لم|لن|مش|مو|لا|لسه|لسا|لسى|لمّا|رفعتش)(?=$|[^\p{L}])/u.test(denialClause.replace(trailingReviewRequest, ''))
        && !correctedAttachment && !distinctDeliveredSubject(words) && !deliveredDespiteOtherAttachment(words))

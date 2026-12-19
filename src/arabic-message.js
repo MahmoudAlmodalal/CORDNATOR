@@ -114,7 +114,8 @@ function parseLinkIssueContinuation(words) {
 }
 // These exact opening statuses describe the named file, rather than a
 // later unrelated delivery. Avoid treating other occurrences as instructions.
-const reportedAttachmentProblem = String.raw`(?:(?:(?:طلع|كان)\s+)?(?:فاضي|فارغ)ا?|(?:ناقص|مفقود)|(?:(?:لسه|لسا|لسى)\s+)?(?:(?:قيد|جار(?:ي)?)\s+(?:الرفع|التحميل|ال[اأإ]رسال|رفعه|تحميله|[اأإ]رساله)|عم\s+(?:ينرفع|ينبعت|ينرسل)))`;
+const attachmentNotReceived = String.raw`(?:ما\s+(?:وصلش?|انبعتش?|انرفعش?|ترفعش?)|لم\s+(?:يصل|يرفع|يتم\s+رفعه))(?:\s+للمستلمين)?`;
+const reportedAttachmentProblem = String.raw`(?:${attachmentNotReceived}|(?:(?:طلع|كان)\s+)?(?:فاضي|فارغ)ا?|(?:ناقص|مفقود)|(?:(?:لسه|لسا|لسى)\s+)?(?:(?:قيد|جار(?:ي)?)\s+(?:الرفع|التحميل|ال[اأإ]رسال|رفعه|تحميله|[اأإ]رساله)|عم\s+(?:ينرفع|ينبعت|ينرسل)))`;
 const reportAttachmentNotice = new RegExp(String.raw`^${leadingConjunction}(?:(?:(ملف|مرفق)\s+)?(${namedReportTitle})|الملف|المرفق|التقرير)\s+${reportedAttachmentProblem}(?:(?:\s*[،,؛;.!]+\s*|\s+)((?:و\s*)?(?:بعدين|بعدها|ثم)\s+\S.*))?\s*[.،,؛;!]*$`, 'u');
 function parseReportAttachmentNotice(words) {
   const match = reportAttachmentNotice.exec(words);
@@ -166,5 +167,5 @@ module.exports = { analysisText, messageBodyForIntent, stripOpeningGreeting, pol
   startsWithConditionalCompletion, startsWithUncertainCompletion, startsWithPlannedDelivery,
   startsWithInProgressDelivery, startsWithDeliveryReply, startsWithNegatedDelivery, passiveDeliveryHasFutureTiming,
   attachmentAccessIssue, definiteLink, linkNoun, linkExpiry, brokenOrDeletedLink, sentAttachmentReference, namedReportTitle, ordinalVideo,
-  startsWithAccessFailure, isAttachmentAccessFollowup, parseLinkIssueContinuation, parseReportAttachmentNotice,
+  startsWithAccessFailure, isAttachmentAccessFollowup, parseLinkIssueContinuation, parseReportAttachmentNotice, attachmentNotReceived,
   deliveryAfterAccessUpdate, normalizePermissionScreenPunctuation };
