@@ -1,6 +1,6 @@
 'use strict';
 const { trainerChoices, trainerIdentity, formerTrainerReplySelection } = require('./trainers');
-const { candidates, requestAfterReply, hasAmbiguousDeliveryMatch, prioritizeDeliveryChoices, deliveryProposalConflict, confirmedLink, replyOutcome, reportsDeliveryAccessFailure, isFrontedReportReply } = require('./replies');
+const { candidates, requestAfterReply, unproposedDeliveryIssue, prioritizeDeliveryChoices, deliveryProposalConflict, confirmedLink, replyOutcome, reportsDeliveryAccessFailure, isFrontedReportReply } = require('./replies');
 const { duePrompt, formatDeadline, formatSavedDeadline, readDueDraft } = require('./dates');
 const { kpiHoldRecordWarning } = require('./kpi-hold-receipt');
 const { inspectKpi, inspectKpiGroup, hasLegacyFenceHiddenKpi, hasNumberedKpiHeading, groupedKpiAcknowledged, explicitKpiArchiveDateStatus, implicitKpiPeriod } = require('./trainer-sheet-data');
@@ -146,9 +146,12 @@ function renderCard(db, m, view = {}) {
     }
   }
   if (type === 'reply' && !task) {
-    lines.push(pendingReply && trainer && hasAmbiguousDeliveryMatch(db, m)
-      ? 'أكثر من تكليف يطابق العمل المسلَّم المذكور في الردّ. اضغط «اختيار تكليف»، ثم راجع الاختيار وأكّده.'
-      : 'لا يوجد تكليف محدد للربط.');
+    const issue = pendingReply && trainer ? unproposedDeliveryIssue(db, m) : null;
+    lines.push(issue === 'noMatch'
+      ? 'لا يوجد تكليف مطابق لاسم التقرير وقت هذا الردّ. راجع «اختيار تكليف» إذا كنت تعرف التكليف الصحيح.'
+      : issue === 'ambiguous'
+        ? 'أكثر من تكليف يطابق العمل المسلَّم المذكور في الردّ. اضغط «اختيار تكليف»، ثم راجع الاختيار وأكّده.'
+        : 'لا يوجد تكليف محدد للربط.');
   }
   const kpiCard = type === 'unknown' || type === 'note';
   const kpi = kpiCard ? inspectKpi(m.original_text) : null;

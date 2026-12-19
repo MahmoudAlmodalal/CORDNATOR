@@ -5030,6 +5030,48 @@ test('old untyped report replies show a manual intake hint without changing thei
   assert.equal(dueReminderCount(db, new Date(due)), 2);
 });
 
+test('a pending named report explains why its card and review row have no proposal', async t => {
+  const now = new Date('2027-01-01T10:00:00Z');
+  const { db, cards, forward, update, chat, api } = fixture(t, now);
+  const at = now.getTime() / 1000, due = '2027-01-02T15:00:00.000Z';
+  const missing = 'تقرير الحضور رفعته بدون الختم المطلوب';
+  api.send = async () => {};
+  await forward(1, 'أرسل تقرير المتابعة بكرا الساعة ١٧', 42, at);
+  await forward(2, missing, 42, at + 60);
+  assert.match(cards.get(1001).text, /لا يوجد تكليف مطابق لاسم التقرير/u);
+  assert.ok(!cards.get(1001).reply_markup.inline_keyboard.flat().some(b => b.text === 'تأكيد الربط'));
+
+  await forward(3, 'أرسل تقرير الحضور بكرا الساعة ١٧', 42, at + 120);
+  await update({ message: { message_id: 60, chat, from: { id: 11 }, text: '/review ٢' } });
+  assert.match(cards.get(1001).text, /لا يوجد تكليف مطابق لاسم التقرير/u, 'the exact title postdates this reply');
+  await forward(4, 'أرسل تقرير الحضور بكرا الساعة ١٧', 42, at + 180);
+  await forward(5, missing, 42, at + 240);
+  assert.match(cards.get(1004).text, /أكثر من تكليف يطابق العمل المسلَّم/u);
+  assert.ok(!cards.get(1004).reply_markup.inline_keyboard.flat().some(b => b.text === 'تأكيد الربط'));
+
+  await forward(6, 'رفعت التقرير إلا صفحتين', 43, at + 300);
+  assert.match(cards.get(1005).text, /لا يوجد تكليف محدد للربط/u);
+  const saved = () => db.prepare('SELECT id,candidate_id,task_id,outcome,review FROM messages ORDER BY id').all();
+  const before = saved();
+  const report = async (text, message_id) => {
+    const message = { text, message_id, chat, from: { id: 11 } };
+    let received;
+    await sendOpenTasks(db, now, message, parsePendingRequest(message), async text => { received = text; });
+    return received;
+  };
+  const general = await report('/pending مراجعة متابعة', 61);
+  assert.match(general, /رسالة #2.+لا يوجد تكليف مطابق/u);
+  assert.match(general, /رسالة #5.+أكثر من تكليف مطابق/u);
+  assert.match(general, /رسالة #6.+يحتاج اختيار تكليف/u);
+  assert.doesNotMatch(general, /الختم المطلوب|إلا صفحتين/u);
+  const scoped = await report('/pending مراجعة متابعة id a', 62);
+  assert.match(scoped, /رسالة #2.+لا يوجد تكليف مطابق/u);
+  assert.match(scoped, /رسالة #5.+أكثر من تكليف مطابق/u);
+  assert.doesNotMatch(scoped, /رسالة #6/u);
+  assert.deepEqual(saved(), before);
+  assert.equal(dueReminderCount(db, new Date(due)), 3);
+});
+
 test('a restored link leaves a task and reminder open until an explicit resend is confirmed', async t => {
   const now = new Date('2026-12-15T14:01:00Z');
   const { db, cards, forward, press } = fixture(t, now);

@@ -2036,6 +2036,10 @@ async function check(bundle, tooling) {
       date: datedRequest.date + 360, forward_origin: { ...datedRequest.forward_origin, date: datedRequest.date + 360 } });
     const approvalResendCard = 100 + sends.length;
     assert.ok(!sends.at(-1).reply_markup.inline_keyboard.flat().some(button => button.text === 'تأكيد الربط'));
+    assert.match(sends.at(-1).text, /لا يوجد تكليف مطابق لاسم التقرير/u);
+    await webhook({ message_id: 1820, text: '/pending مراجعة تسليم #أحمد' });
+    assert.match(sends.at(-1).text, /رسالة #1821.+لا يوجد تكليف مطابق/u);
+    assert.doesNotMatch(sends.at(-1).text, /موافقة المشرف المطلوبة/u);
     await runtime.dispose();
     runtime = undefined;
     const namedLinkPath = findDisposableTracker(stateDir, [1826]);

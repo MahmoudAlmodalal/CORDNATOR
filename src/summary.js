@@ -5,7 +5,7 @@ const { trainerChoices, parseTrainerScope } = require('./trainers');
 const { sqlExactInstant, sqlDeadline, instantMillis } = require('./sql-timestamps');
 const { reminderQueue, unreadableReminderReceiptCountSql, unreadableReminderReceiptPageSql,
   unconfirmedReminderCountSql, unconfirmedReminderPageSql } = require('./reminder-query');
-const { awaitingReview, excludedFromReview, confirmedLink, replyOutcome, candidates, deliveryProposalConflict, groupedProposalCandidates } = require('./replies');
+const { awaitingReview, excludedFromReview, confirmedLink, replyOutcome, deliveryProposalConflict, unproposedDeliveryIssue, groupedProposalCandidates } = require('./replies');
 const { awaitingIntake, brokenRequestCardLink, isForwarded } = require('./archive');
 const { groupedKpiIds, legacyFenceKpiIds } = require('./trainer-sheet-data');
 const { awaitingCorrection, readCorrectionDraft } = require('./corrections');
@@ -430,19 +430,22 @@ function reviewReport(db, view, after, trainer, kind) {
   // Reuse the card's read-only rule. Load task candidates lazily at most
   // once per trainer on the visible page, never for look-ahead/excluded rows.
   const candidatesByTrainer = new Map();
-  function pageCandidates(trainerId) {
-    if (!candidatesByTrainer.has(trainerId)) candidatesByTrainer.set(trainerId, candidates(db, trainerId));
-    return candidatesByTrainer.get(trainerId);
+  function pageCandidates(trainerId, subject) {
+    if (!candidatesByTrainer.has(trainerId)) candidatesByTrainer.set(trainerId, groupedProposalCandidates(db));
+    return candidatesByTrainer.get(trainerId)(trainerId, subject);
   }
   const rows = nextRows.slice(0, maxRows).map(row => {
     const trainerName = reviewTrainerLabel(row.name, row.active, 60);
     const time = row.received == null ? 'وقت التحويل غير متاح' : formatDeadline(instantMillis(row.received));
     const conflict = view === replyViews.review && row.candidate_id != null && row.draft == null
       ? deliveryProposalConflict(db, row, pageCandidates) : null;
-    const candidate = view === replyViews.excluded ? 'محفوظ دون ربط' : row.candidate_id == null
-      ? 'يحتاج اختيار تكليف' : conflict?.noMatch
-        ? 'لا يوجد تكليف مطابق؛ راجع الردّ' : conflict
-          ? 'الاقتراح المحفوظ يحتاج مراجعة' : `التكليف المقترح #${row.candidate_id}`;
+    const missing = view === replyViews.review && row.candidate_id == null && row.trainer_id && row.draft == null
+      ? unproposedDeliveryIssue(db, row, pageCandidates, true) : null;
+    const candidate = view === replyViews.excluded ? 'محفوظ دون ربط'
+      : conflict?.noMatch || missing === 'noMatch' ? 'لا يوجد تكليف مطابق؛ راجع الردّ'
+        : missing === 'ambiguous' ? 'أكثر من تكليف مطابق؛ اختر التكليف'
+          : row.candidate_id == null ? 'يحتاج اختيار تكليف'
+            : conflict ? 'الاقتراح المحفوظ يحتاج مراجعة' : `التكليف المقترح #${row.candidate_id}`;
     const outcome = view === replyViews.review && (row.outcome === 'done' ? 'تسليم'
       : row.outcome === 'followup' ? 'متابعة' : '');
     const proposal = outcome ? ` · اقتراح: ${outcome}` : '';

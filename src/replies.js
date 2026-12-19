@@ -860,11 +860,14 @@ function deliverySubjectForReply(reply) {
   return { names, standalone: true };
 }
 
-function hasAmbiguousDeliveryMatch(db, reply) {
+// Describe a missing suggestion without creating one. Only strict,
+// named reports distinguish no eligible match from an ordinary manual choice.
+function unproposedDeliveryIssue(db, reply, getCandidates = (trainerId, _subject) => candidates(db, trainerId), strictOnly = false) {
   const subject = deliverySubjectForReply(reply);
-  if (!subject) return false;
-  const matching = matchingDeliveryTasks(candidates(db, reply.trainer_id), reply, subject);
-  return !matching.next().done && !matching.next().done;
+  if (!subject || (strictOnly && !subject.requireMatch)) return null;
+  const matching = matchingDeliveryTasks(getCandidates(reply.trainer_id, subject), reply, subject);
+  if (matching.next().done) return subject.requireMatch ? 'noMatch' : null;
+  return matching.next().done ? null : 'ambiguous';
 }
 
 function prioritizeDeliveryChoices(options, reply) {
@@ -950,5 +953,5 @@ function confirmReply(db, messageId, taskId) {
   return confirmed;
 }
 
-module.exports = { replyOutcome, candidates, suggestTask, requestAfterReply, hasAmbiguousDeliveryMatch, prioritizeDeliveryChoices, deliveryProposalConflict, prepareReply, confirmReply, recompute,
+module.exports = { replyOutcome, candidates, suggestTask, requestAfterReply, unproposedDeliveryIssue, prioritizeDeliveryChoices, deliveryProposalConflict, prepareReply, confirmReply, recompute,
   groupedProposalCandidates, confirmedReplyOrder, confirmedLink, awaitingReview, excludedFromReview, reportsDeliveryAccessFailure, isFrontedReportReply };
