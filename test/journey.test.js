@@ -1436,6 +1436,13 @@ test('a legacy confirmed outcome is shown beside the current interpretation with
   await press(1001, '#1');
   assert.match(cards.get(1001).text, /التصنيف المقترح بعد تأكيد التعديل: متابعة/u);
   assert.deepEqual(snapshot(), prior);
+  await press(1001, 'إلغاء');
+  assert.deepEqual(snapshot(), prior);
+  await tick();
+  assert.deepEqual(alerts, []);
+  await press(1001, 'اختيار تكليف آخر');
+  await press(1001, '#1');
+  assert.match(cards.get(1001).text, /التصنيف المقترح بعد تأكيد التعديل: متابعة/u);
   await press(1001, 'تأكيد الربط والتعديل');
   assert.deepEqual(snapshot().task, { ...prior.task, status: 'following' });
   assert.deepEqual(snapshot().reply, { ...prior.reply, outcome: 'followup' });
