@@ -311,7 +311,10 @@ function coordinatorQueueText(db, scoped) {
   if (review) lines.push(`ردود بانتظار تأكيد الربط: ${review} · /pending مراجعة`);
   if (correction) lines.push(`مسودّات تصحيح معلّقة: ${correction} · /pending تصحيح`);
   if (actionable) lines.push(`مواعيد بانتظار الاختيار: ${actionable} · /pending توضيح الموعد`);
-  if (invalidDeadlines) lines.push(`مواعيد محفوظة غير صالحة لكلّ المدرّبين: ${invalidDeadlines} · ${invalidDeadlineCommand}`);
+  if (invalidDeadlines) {
+    lines.push(`مواعيد محفوظة غير صالحة لكلّ المدرّبين: ${invalidDeadlines} · ${invalidDeadlineCommand}`);
+    lines.push('لا تُرسل تذكيرات لهذه المواعيد. افتح بطاقة التكليف من القائمة وحدّد موعدًا كاملًا بتوقيت القدس.');
+  }
   if (brokenLinks) lines.push(`تكليفات مفتوحة بروابط طلبات غير صالحة: ${brokenLinks} · ${brokenRequestLinksCommand()}`);
   if (unreadable) {
     const shortcuts = recoveryCards.length ? ' · ' + recoveryCards.map(id => '/task ' + id).join('، ') : '';

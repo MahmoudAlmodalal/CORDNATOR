@@ -1842,7 +1842,9 @@ test('/sync shows the overall invalid deadline count in either runtime without e
         (3,'a','private task three','waiting',NULL),
         (4,'b','private task four','waiting',''),
         (5,'b','private task five','waiting','2028-02-29T12:00:00Z'),
-        (6,'b','private task six','done','private corrupt closed date');`);
+        (6,'b','private task six','done','private corrupt closed date'),
+        (7,'a','private date only','waiting','2026-01-04'),
+        (8,'a','private no offset','waiting','2026-01-04T14:00:00');`);
     const read = () => db.prepare('SELECT * FROM tasks ORDER BY id').all();
     const before = read();
     let message_id = 0;
@@ -1856,12 +1858,13 @@ test('/sync shows the overall invalid deadline count in either runtime without e
     for (const runtime of ['n8n', 'Cloudflare']) {
       for (const scope of [{ month: '' }, { month: '2026-01', localId: 'a' }]) {
         const text = await report(runtime, scope);
-        assert.match(text, /مواعيد محفوظة غير صالحة لكلّ المدرّبين: 2 · \/pending مواعيد غير صالحة/u);
-        assert.doesNotMatch(text, /private|2026-02-30|مسودّات موعد غير قابلة للقراءة/u);
+        assert.match(text, /مواعيد محفوظة غير صالحة لكلّ المدرّبين: 4 · \/pending مواعيد غير صالحة/u);
+        assert.match(text, /لا تُرسل تذكيرات لهذه المواعيد.*حدّد موعدًا كاملًا بتوقيت القدس/u);
+        assert.doesNotMatch(text, /private|2026-02-30|2026-01-04|مسودّات موعد غير قابلة للقراءة/u);
       }
     }
     assert.deepEqual(read(), before);
-    db.exec('UPDATE tasks SET due_at=NULL WHERE id IN (1,2)');
+    db.exec('UPDATE tasks SET due_at=NULL WHERE id IN (1,2,7,8)');
     for (const runtime of ['n8n', 'Cloudflare']) {
       assert.doesNotMatch(await report(runtime, { month: '' }), /مواعيد محفوظة غير صالحة|\/pending مواعيد غير صالحة/u);
     }
