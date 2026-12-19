@@ -381,15 +381,19 @@ function reportsIncompletePages(delivery, leadingSubject) {
     (replacement == null || completedDocumentWithAttachment.exec(replacement)?.[1] !== subject);
 }
 
-// A promised, missing or still-uploading attachment is not a delivery. Keep
-// separate attachments, ambiguous timing and already completed sends distinct.
+// A promised, missing, failed or still-uploading attachment is not a delivery.
+// Keep other files, ambiguous timing and already completed sends distinct.
 const deferredAttachmentTime = String.raw`(?:بكرا|بكر[ةه]|غدا?|بعدين|لاحقا)`;
 const explicitFutureAttachmentVerb = String.raw`رح\s+(?:ابعت|ابعث|ارسل|ارفع)(?:لك)?`;
 const deferredAttachmentVerb = String.raw`(?:ب(?:بعت|بعث|رسل|رفع)(?:لك)?|${explicitFutureAttachmentVerb})`;
 const pendingAttachmentName = String.raw`(?:${attachmentName}|مرفق\s+(${pagedDocument}))`;
-const incompleteAttachmentStatus = String.raw`(?:(?:قيد|جار(?:ي)?)\s+(?:الرفع|التحميل|الارسال)|عم\s+(?:ينرفع|ينبعت|ينرسل)|ناقص|مفقود)`;
+const attachmentUploadFailure = String.raw`(?:فشل|انقطع|توقف|وقف)`;
+const attachmentTransferNoun = String.raw`(?:رفع|تحميل|ارسال)`;
+const incompleteAttachmentStatus = String.raw`(?:(?:قيد|جار(?:ي)?)\s+(?:الرفع|التحميل|الارسال)|عم\s+(?:ينرفع|ينبعت|ينرسل)|ناقص|مفقود|${attachmentUploadFailure}\s+${attachmentTransferNoun}ه)`;
+const incompleteAttachmentAction = String.raw`(?:(?:${attachmentUploadFailure}|جار(?:ي)?)\s+${attachmentTransferNoun}|عم\s+(?:برفع|بحمل|ببعت|ببعث|برسل))`;
 const pendingAttachmentParts = [
   String.raw`${pendingAttachmentName}\s+${incompleteAttachmentStatus}`,
+  String.raw`${incompleteAttachmentAction}\s+${pendingAttachmentName}`,
   String.raw`${pendingAttachmentName}\s+(?:(?:${deferredAttachmentVerb}ه\s+)?${deferredAttachmentTime}|${explicitFutureAttachmentVerb}ه)`,
   String.raw`${deferredAttachmentVerb}\s+${pendingAttachmentName}\s+${deferredAttachmentTime}`,
   String.raw`${explicitFutureAttachmentVerb}\s+${pendingAttachmentName}`,
