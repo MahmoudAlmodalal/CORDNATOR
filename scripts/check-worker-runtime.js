@@ -79,6 +79,7 @@ async function check(bundle, tooling) {
   let rejectNextAnswer = false;
   let rejectNextEdit = false;
   let unexpectedPreviewUploads = 0;
+  let throttleMicrosoftToken = false;
   let rangeNoticeWithoutReceipt = null;
   let tapSequence = 0;
   const bindings = Object.fromEntries(Object.entries({
@@ -106,7 +107,8 @@ async function check(bundle, tooling) {
           const url = new URL(request.url);
           if (url.hostname === 'login.microsoftonline.com') {
             unexpectedPreviewUploads++;
-            return Response.json({ error: 'synthetic upload must remain queued' }, { status: 503 });
+            return Response.json({ error: 'synthetic upload must remain queued' }, throttleMicrosoftToken
+              ? { status: 429, headers: { 'Retry-After': '120' } } : { status: 503 });
           }
           assert.equal(url.hostname, 'api.telegram.org');
           if (url.pathname === '/botsynthetic/sendDocument') {
@@ -2173,8 +2175,9 @@ async function check(bundle, tooling) {
       passiveSeed.prepare(`INSERT INTO messages(id,message_key,original_text,received_at,type,review,card_id,pending_view)
         VALUES(1834,'preview-queue-fixture','ملاحظة اختبارية','2020-01-15T15:30:00Z','note','recorded',987654,'{}')`).run();
     } finally { passiveSeed.close(); }
-    runtime = boot(Object.fromEntries(['MS_CLIENT_ID', 'MS_CLIENT_SECRET', 'MS_REFRESH_TOKEN']
-      .map(key => [key, { type: 'json', value: 'synthetic' }])));
+    const localMicrosoft = Object.fromEntries(['MS_CLIENT_ID', 'MS_CLIENT_SECRET', 'MS_REFRESH_TOKEN']
+      .map(key => [key, { type: 'json', value: 'synthetic' }]));
+    runtime = boot(localMicrosoft);
     const passiveEditsStart = edits.length;
     const priorSyncDownloads = downloads.length;
     await webhook({ message_id: 1835, text: '/sync' });
@@ -2205,6 +2208,28 @@ async function check(bundle, tooling) {
       assert.equal(passiveStore.prepare('SELECT draft FROM messages WHERE id=1832').get().draft, null);
     } finally { passiveStore.close(); }
     console.log('Local workerd isolated correction previews across restart and Telegram failures without flushing unrelated work.');
+
+    // Reuse the isolated queue after the card assertions; it has no live data.
+    const tokenSeed = new DatabaseSync(unchangedFile);
+    try { tokenSeed.exec('UPDATE messages SET pending_view=NULL'); } finally { tokenSeed.close(); }
+    throttleMicrosoftToken = true;
+    runtime = boot(localMicrosoft);
+    await tick(500);
+    assert.equal(unexpectedPreviewUploads, 1);
+    await runtime.dispose();
+    runtime = boot(localMicrosoft);
+    const throttledStatus = await status(1836);
+    assert.match(throttledStatus, /HTTP 429/u);
+    assert.match(throttledStatus, /الرفع مؤجّل حتى نحو/u);
+    await tick(200);
+    assert.equal(unexpectedPreviewUploads, 1, 'a restarted Worker must not refresh a throttled token early');
+    await runtime.dispose();
+    runtime = undefined;
+    throttleMicrosoftToken = false;
+    const tokenStore = new DatabaseSync(unchangedFile, { readOnly: true });
+    try { assert.equal(tokenStore.prepare("SELECT value FROM settings WHERE key='export_pending'").get().value, '41'); }
+    finally { tokenStore.close(); }
+    console.log('Local workerd kept the upload queued without repeating a Microsoft token request during its retry delay.');
 
     stateDir = mkdtempSync(join(dataDir, 'legacy-confirmed-reply-outcome-probe-'));
     runtime = boot();

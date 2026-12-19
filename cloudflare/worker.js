@@ -194,6 +194,11 @@ async function getMicrosoftAccessToken(env) {
     body,
     signal: AbortSignal.timeout(15000),
   });
+  if (res.status === 429 || res.status === 503) {
+    // Apply the same saved OneDrive pause when Microsoft throttles
+    // authentication before an upload can even start.
+    throw new ProviderRequestError('Microsoft OAuth token refresh failed', res.status, res.headers.get('Retry-After'));
+  }
   const data = await res.json().catch(() => null);
   if (!res.ok || !data?.access_token) {
     throw new Error(`Microsoft OAuth token refresh failed: HTTP ${res.status}`);

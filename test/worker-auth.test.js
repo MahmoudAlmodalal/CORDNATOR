@@ -221,6 +221,69 @@ test('a Telegram Excel download does not cancel the queued OneDrive upload', asy
   assert.equal(setting.get('export_pending'), undefined);
 });
 
+for (const status of [429, 503]) test(`Worker respects a Microsoft token refresh retry delay (HTTP ${status})`, async t => {
+  let wall = Date.parse('2026-12-13T12:00:00Z');
+  t.mock.method(Date, 'now', () => wall);
+  const env = { ...ready, MS_CLIENT_ID: 'fixture', MS_CLIENT_SECRET: 'fixture', MS_REFRESH_TOKEN: 'fixture' };
+  const db = openDb();
+  t.after(() => { fixtureFetch = undefined; db.close(); });
+  markDirty(db);
+  const saved = key => db.prepare('SELECT value FROM settings WHERE key=?').get(key)?.value;
+  const generation = saved('export_pending');
+  const makeTracker = () => {
+    const tracker = new Tracker({ storage: {} }, env);
+    tracker.initialized = true;
+    tracker.db = db;
+    return tracker;
+  };
+  let tracker = makeTracker();
+  const uploads = [];
+  let tokens = 0;
+  const until = wall + 120_000;
+  fixtureFetch = async (address, options) => {
+    const url = new URL(address);
+    if (url.hostname === 'login.microsoftonline.com') {
+      tokens++;
+      if (tokens === 1) return new Response('synthetic private response', {
+        status, headers: { 'Retry-After': status === 429 ? '120' : new Date(until).toUTCString() },
+      });
+      return Response.json({ access_token: 'synthetic' });
+    }
+    if (url.hostname === 'graph.microsoft.com' && options.method === 'PUT') {
+      uploads.push(decodeURIComponent(url.pathname).split('/').at(-2).replace(/:$/u, ''));
+      return Response.json({ id: 'fixture' });
+    }
+    assert.fail('unexpected synthetic provider request');
+  };
+  const tick = () => tracker.fetch(new Request('https://tracker.invalid/tick', {
+    method: 'POST', body: JSON.stringify({ scheduledTime: wall }),
+  }));
+  await assert.rejects(tick(), error => {
+    assert.match(error.message, new RegExp('Microsoft OAuth token refresh failed: HTTP ' + status));
+    assert.doesNotMatch(error.message, /synthetic private response/u);
+    return true;
+  });
+  assert.equal(saved('export_pending'), generation);
+  assert.deepEqual(JSON.parse(saved('export_throttle') ?? 'null'), { until, attempts: 1 });
+  assert.equal(exportStatus(db, wall).issue?.status, status);
+  assert.equal(exportStatus(db, wall).retryAt, until);
+  assert.deepEqual(uploads, []);
+
+  tracker = makeTracker();
+  wall += 119_999;
+  await tick();
+  assert.equal(tokens, 1);
+  assert.deepEqual(uploads, []);
+  assert.equal(saved('export_pending'), generation);
+  wall++;
+  await tick();
+  await tick();
+  assert.equal(tokens, 2);
+  assert.deepEqual(uploads, ['أرشيف الرسائل.xlsx', 'متابعة التكليفات.xlsx']);
+  assert.equal(saved('export_pending'), undefined);
+  assert.equal(saved('export_throttle'), undefined);
+});
+
 test('Worker resumes only the unconfirmed OneDrive file after the retry delay', async t => {
   let wall = Date.parse('2026-12-13T12:00:00Z');
   t.mock.method(Date, 'now', () => wall);
