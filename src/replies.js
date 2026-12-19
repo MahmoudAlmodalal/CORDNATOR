@@ -389,13 +389,6 @@ function requiredReportMarkAndApproval(mark, restoredMark) {
   });
 }
 
-const requiredSectionFeatures = [
-  requiredDocumentFeature(requiredReportSectionPair, reportSectionPairReplacement, {
-    absent: String.raw`(?:ناقص|مفقود|غير\s+موجود)ت(?:ين|ان)`,
-  }),
-  requiredReportSection(conclusionSection),
-  requiredReportSection(referenceSection),
-];
 // The page count and the other requirement describe the same document.
 function requiredPagesAndFeature(required, repaired, namedFeature = required) {
   const missing = bothOrders(incompletePageBody, String.raw`(?:بدون|من\s+دون)\s+${required}`);
@@ -409,7 +402,11 @@ function requiredPagesAndSection(section) {
 }
 
 const requiredFeatures = [
-  ...requiredSectionFeatures,
+  requiredDocumentFeature(requiredReportSectionPair, reportSectionPairReplacement, {
+    absent: String.raw`(?:ناقص|مفقود|غير\s+موجود)ت(?:ين|ان)`,
+  }),
+  requiredReportSection(conclusionSection),
+  requiredReportSection(referenceSection),
   requiredPagesAndFeature(requiredSignature, signed),
   requiredPagesAndFeature(requiredSeal, sealed),
   requiredPagesAndFeature(requiredSupervisorApproval, supervisorApproved),
@@ -487,8 +484,8 @@ function recognizedFrontedReport(words, lead = frontedActiveReportLead.exec(word
   const delivery = words.slice(lead[0].length).trim();
   const pages = reportedPageShortage(delivery, subject);
   if (pages?.subject === subject) return lead;
-  for (const section of reportedRequiredFeatures(delivery, subject, requiredSectionFeatures)) {
-    if (section.subject === subject) return lead;
+  for (const feature of reportedRequiredFeatures(delivery, subject, requiredFeatures)) {
+    if (feature.subject === subject) return lead;
   }
   return null;
 }

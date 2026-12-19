@@ -4924,6 +4924,72 @@ test('a complete resend restores both the missing pages and the required report 
   assert.deepEqual(reminders, [1001]);
 });
 
+test('title-first requirements enter review without weakening completion or exact report matching', async t => {
+  const { classify } = require('../src/assignments');
+  const { replyOutcome } = require('../src/replies');
+  const approval = 'تقرير الحضور رفعته بدون التوقيع المطلوب وموافقة المشرف المطلوبة';
+  const pageSection = 'تقرير الحضور رفعته كامل إلا صفحتين وبدون الخاتمة المطلوبة';
+  const partial = approval + ' وبعدين أرسلت تقرير الحضور الموقّع';
+  const complete = approval + ' وبعدين أرسلت تقرير الحضور الموقّع والمعتمد من المشرف';
+  for (const reply of [
+    'تقرير الحضور رفعته بدون التوقيع المطلوب',
+    'تقرير الحضور أرسلته بدون الختم المطلوب',
+    'تقرير الحضور بعثته بدون موافقة المشرف المطلوبة',
+    approval, pageSection, partial,
+    approval + ' وبعدين أرسلت تقرير المتابعة الموقّع والمعتمد من المشرف',
+    approval + ' وبعدين رح أرسل تقرير الحضور الموقّع والمعتمد من المشرف',
+  ]) {
+    assert.equal(classify(reply), 'reply', reply);
+    assert.equal(replyOutcome(reply), 'followup', reply);
+  }
+  for (const reply of [complete, pageSection + ' وبعدين أرسلت تقرير الحضور كامل مع الخاتمة']) {
+    assert.equal(classify(reply), 'reply', reply);
+    assert.equal(replyOutcome(reply), 'done', reply);
+  }
+  for (const reply of [
+    'تقرير الحضور رفعته بدون الختم الاختياري',
+    'تقرير الحضور رفعته بدون الختم المطلوب بكرا',
+    'تقرير الحضور رفعت العرض بدون الختم المطلوب',
+  ]) assert.equal(classify(reply), 'unknown', reply);
+  assert.equal(replyOutcome(approval + '؟'), 'followup');
+  assert.equal(replyOutcome('تقرير الحضور ما رفعته بدون الختم المطلوب'), 'followup');
+
+  const now = new Date('2027-01-01T10:00:00Z');
+  const { db, forward, press, update, chat, api } = fixture(t, now);
+  const at = now.getTime() / 1000, due = '2027-01-02T15:00:00.000Z';
+  const row = id => ({ ...db.prepare('SELECT candidate_id,task_id,revision FROM messages WHERE id=?').get(id) });
+  const status = () => db.prepare('SELECT status FROM tasks ORDER BY id').all().map(task => task.status);
+  const notices = [];
+  api.answer = async (_id, notice) => notices.push(notice);
+  await forward(1, 'أرسل تقرير المتابعة بكرا الساعة ١٧', 42, at);
+  await forward(2, complete, 42, at + 60);
+  assert.equal(row(2).candidate_id, null);
+  await forward(3, 'أرسل تقرير الحضور بكرا الساعة ١٧', 42, at + 120);
+  await forward(4, 'أرسل تقرير المتابعة بكرا الساعة ١٧', 42, at + 180);
+  db.prepare('UPDATE messages SET candidate_id=1 WHERE id=2').run();
+  await update({ callback_query: { id: 'stale-fronted-approved', from: { id: 11 },
+    data: `2:${row(2).revision}:confirm:1`, message: { chat, message_id: 1001 } } });
+  assert.match(notices.at(-1), /ما انحفظ الربط/u);
+  assert.equal(row(2).task_id, null);
+  for (const [index, reply] of [pageSection, partial, complete].entries()) {
+    const id = 5 + index;
+    await forward(id, reply, 42, at + 240 + index * 60);
+    assert.equal(row(id).candidate_id, 3, reply);
+    assert.equal(row(id).task_id, null);
+  }
+  await press(1005, 'تأكيد الربط');
+  assert.deepEqual(status(), ['waiting', 'following', 'waiting']);
+  assert.equal(dueReminderCount(db, new Date(due)), 3);
+  await press(1006, 'تأكيد الربط');
+  assert.deepEqual(status(), ['waiting', 'done', 'waiting']);
+  const reminders = [];
+  await sendReminders(db, new Date(due), async (_text, replyTo) => reminders.push(replyTo));
+  assert.deepEqual(reminders.sort(), [1000, 1003]);
+  await forward(8, 'أرسل تقرير الحضور بكرا الساعة ١٧', 42, at + 420);
+  await forward(9, approval, 42, at + 480);
+  assert.equal(row(9).candidate_id, null);
+});
+
 test('a restored link leaves a task and reminder open until an explicit resend is confirmed', async t => {
   const now = new Date('2026-12-15T14:01:00Z');
   const { db, cards, forward, press } = fixture(t, now);
