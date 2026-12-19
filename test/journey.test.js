@@ -4204,6 +4204,48 @@ test('a fully resent named report after a permission repair is not confused with
   assert.deepEqual(reminders.sort(), [1000, 1003]);
 });
 
+test('a partial resend after an access fix suggests its named report without changing completion', async t => {
+  const now = new Date('2027-01-01T10:00:00Z');
+  const { db, cards, forward, press, update, chat, api } = fixture(t, now);
+  const { replyOutcome } = require('../src/replies');
+  const start = 'عدلت صلاحية رابط تقرير المتابعة بعدين أرسلت تقرير الحضور ';
+  const partial = start + 'كامل إلا صفحتين';
+  const at = now.getTime() / 1000, due = '2027-01-02T15:00:00.000Z';
+  const get = id => ({ ...db.prepare('SELECT candidate_id,task_id,revision,outcome FROM messages WHERE id=?').get(id) });
+  const states = () => db.prepare('SELECT status FROM tasks ORDER BY id').all().map(task => task.status);
+  const notices = [];
+  api.answer = async (_id, notice) => notices.push(notice);
+  await forward(1, 'أرسل تقرير المتابعة بكرا الساعة ١٧', 42, at);
+  await forward(2, partial, 42, at + 60);
+  assert.equal(get(2).outcome, 'followup');
+  assert.equal(get(2).candidate_id, null);
+  db.prepare('UPDATE messages SET candidate_id=1 WHERE id=2').run();
+  await update({ callback_query: { id: 'old-partial-resend', from: { id: 11 },
+    data: `2:${get(2).revision}:confirm:1`, message: { chat, message_id: 1001 } } });
+  assert.match(notices.at(-1), /ما انحفظ الربط/u);
+  assert.match(cards.get(1001).text, /لا يوجد تكليف مطابق/u);
+  assert.deepEqual(states(), ['waiting']);
+
+  await forward(3, 'أرسل تقرير الحضور بكرا الساعة ١٧', 42, at + 120);
+  await forward(4, 'أرسل تقرير المتابعة بكرا الساعة ١٧', 42, at + 180);
+  for (const [i, text] of [partial, start + 'ناقص صفحتين', start + 'بالكامل بس المرفق ما وصل'].entries()) {
+    assert.equal(replyOutcome(text), 'followup');
+    await forward(5 + i, text, 42, at + 240 + i * 60);
+    assert.equal(get(5 + i).candidate_id, 3);
+    assert.equal(get(5 + i).task_id, null);
+  }
+  await press(1004, 'تأكيد الربط');
+  assert.deepEqual(states(), ['waiting', 'following', 'waiting']);
+  const sent = [];
+  await sendReminders(db, new Date(due), async (_text, replyTo) => sent.push(replyTo));
+  assert.deepEqual(sent.sort(), [1000, 1002, 1003]);
+  await forward(8, start + 'بالكامل بس مرفق تقرير المتابعة ما وصل', 42, at + 510);
+  assert.equal(get(8).candidate_id, 4, 'a separate named attachment is not a partial delivery of the first report');
+  await forward(9, 'أرسل تقرير الحضور بكرا الساعة ١٧', 42, at + 540);
+  await forward(10, partial, 42, at + 600);
+  assert.equal(get(10).candidate_id, null, 'identical titles require manual selection');
+});
+
 test('a restored link leaves a task and reminder open until an explicit resend is confirmed', async t => {
   const now = new Date('2026-12-15T14:01:00Z');
   const { db, cards, forward, press } = fixture(t, now);

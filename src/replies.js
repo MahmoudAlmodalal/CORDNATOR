@@ -7,7 +7,7 @@ const { analysisText, messageBodyForIntent, startsWithQuestion, completionReport
   startsWithNegatedDelivery, passiveDeliveryHasFutureTiming, attachmentAccessIssue, definiteLink, linkNoun, linkExpiry, brokenOrDeletedLink,
   sentAttachmentReference, namedReportTitle, ordinalVideo,
   startsWithAccessFailure, isAttachmentAccessFollowup, namedReportWithAccessFault, parseLinkIssueContinuation, parseLinkProblemNotice, parseReportAttachmentNotice, attachmentNotReceived,
-  attachmentUploadFailure, attachmentTransferNoun, deliveryAfterAccessUpdate, accessUpdateDeliverySubject, normalizePermissionScreenPunctuation } = require('./arabic-message');
+  attachmentUploadFailure, attachmentTransferNoun, deliveryAfterAccessUpdate, accessUpdateDeliverySubject, accessUpdateTail, normalizePermissionScreenPunctuation } = require('./arabic-message');
 
 function confirmedReplyOrder(alias) {
   const received = sqlExactInstant(`${alias}.received_at`);
@@ -675,6 +675,22 @@ function* matchingDeliveryTasks(options, reply, subject) {
   }
 }
 
+function partialAccessResendTitle(words) {
+  const tail = accessUpdateTail(words);
+  const transfer = tail ? findReportedDelivery(tail) : null;
+  if (transfer?.index !== 0 || transfer.groups?.leadingSubject) return null;
+  const sent = tail.slice(transfer[0].length).trim();
+  const named = scopedPageDocument.exec(sent);
+  const title = named?.[1];
+  if (!title || !specificReportTitle.test(title)) return null;
+  if (reportsIncompletePages(sent) || reportsMissingAttachment(sent) || reportsPendingAttachment(sent) ||
+      reportsEmptyDocument(sent)) return title;
+  const remainder = sent.slice(named[0].length)
+    .replace(/^(?:كاملا?|بالكامل)\s+/u, '').replace(/\s*[.!]+$/u, '').trim();
+  const failure = localizedMissingAttachment.exec(remainder);
+  return failure && (failure[1] == null || failure[1] === title) ? title : null;
+}
+
 function deliverySubjectForReply(reply) {
   const words = messageBodyForIntent(reply.original_text).replace(/[أإآ]/gu, 'ا');
   const attachment = parseReportAttachmentNotice(words);
@@ -689,6 +705,9 @@ function deliverySubjectForReply(reply) {
   if (resentTitle && specificReportTitle.test(resentTitle) && replyOutcome(reply.original_text) === 'done') {
     return { names: [resentTitle], standalone: true, requireMatch: true };
   }
+  // Recognized partial resends can name the task without counting as delivery.
+  const partialTitle = partialAccessResendTitle(words);
+  if (partialTitle) return { names: [partialTitle], standalone: true, requireMatch: true };
   const separate = distinctDeliveredSubject(words);
   if (separate) return { names: [separate], standalone: false };
   const deliveredReport = deliveredDespiteOtherAttachment(words);

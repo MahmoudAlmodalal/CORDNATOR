@@ -196,4 +196,4 @@ module.exports = { analysisText, messageBodyForIntent, stripOpeningGreeting, pol
   startsWithInProgressDelivery, startsWithDeliveryReply, startsWithNegatedDelivery, passiveDeliveryHasFutureTiming,
   attachmentAccessIssue, definiteLink, linkNoun, linkExpiry, brokenOrDeletedLink, sentAttachmentReference, namedReportTitle, ordinalVideo,
   startsWithAccessFailure, isAttachmentAccessFollowup, namedReportWithAccessFault, parseLinkIssueContinuation, parseLinkProblemNotice, parseReportAttachmentNotice, attachmentNotReceived, attachmentUploadFailure, attachmentTransferNoun,
-  deliveryAfterAccessUpdate, accessUpdateDeliverySubject, normalizePermissionScreenPunctuation };
+  deliveryAfterAccessUpdate, accessUpdateDeliverySubject, accessUpdateTail, normalizePermissionScreenPunctuation };
