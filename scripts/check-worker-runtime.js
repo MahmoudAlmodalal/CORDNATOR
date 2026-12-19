@@ -1869,6 +1869,8 @@ async function check(bundle, tooling) {
         complete: 'رفعت التقرير والمرفق قيد الرفع، وبعدين أرسلت المرفق', remindBeforeConfirmation: true },
       { name: 'failed-report-attachment-upload', incomplete: 'رفعت التقرير بس فشل رفع المرفق',
         complete: 'رفعت التقرير بس فشل رفع المرفق، وبعدين أرسلت المرفق', remindBeforeConfirmation: true },
+      { name: 'expired-report-link', incomplete: 'رفعت التقرير بس اللينك انتهت صلاحيته',
+        complete: 'رفعت التقرير بس اللينك انتهت صلاحيته وبعدين أرسلت رابط التقرير الجديد', remindBeforeConfirmation: true },
       { name: 'empty-report-file', incomplete: 'رفعت التقرير بس الملف طلع فاضي',
         complete: 'رفعت التقرير بس الملف طلع فاضي وبعدين رفعت الملف من جديد', remindBeforeConfirmation: true },
       { name: 'explicit-attachment-retry-after-no-upload', incomplete: 'رفعت التقرير بس المرفق ما انرفع وبعدين رح أرفعه',

@@ -4,7 +4,8 @@ const { sqlExactInstant, sqlDeadline } = require('./sql-timestamps');
 const { validCalendarDay } = require('./dates');
 const { analysisText, messageBodyForIntent, startsWithQuestion, completionReport, findReportedDelivery, startsWithConditionalCompletion,
   startsWithUncertainCompletion, startsWithPlannedDelivery, startsWithInProgressDelivery,
-  startsWithNegatedDelivery, passiveDeliveryHasFutureTiming, attachmentAccessIssue, sentAttachmentReference, namedReportTitle, ordinalVideo,
+  startsWithNegatedDelivery, passiveDeliveryHasFutureTiming, attachmentAccessIssue, definiteLink, linkNoun, linkExpiry,
+  sentAttachmentReference, namedReportTitle, ordinalVideo,
   startsWithAccessFailure, isAttachmentAccessFollowup, deliveryAfterAccessUpdate, normalizePermissionScreenPunctuation } = require('./arabic-message');
 
 function confirmedReplyOrder(alias) {
@@ -217,15 +218,15 @@ function hasUntimedRemainder(delivery) {
 
 // Only the immediately qualified link or file can block this delivery.
 const namedAccessSubject = 'التقرير|العرض|الفيديو';
-const attachedToArtifact = String.raw`(?:(?:رابط|ملف)\s+|(?:الرابط|الملف)\s+الخاص\s+ب)`;
+const attachedToArtifact = String.raw`(?:(?:${linkNoun}|ملف)\s+|(?:${definiteLink}|الملف)\s+الخاص\s+ب)`;
 // Exact report titles and video ordinals can bind a failure to the repeated
 // object; they do not prove that a differently worded object is unrelated.
 const distinctAccessSubject = String.raw`${namedAccessSubject}|${ordinalVideo}`;
 const faultSubject = String.raw`${distinctAccessSubject}|${namedReportTitle}`;
-const accessTarget = String.raw`الرابط|الملف|${attachedToArtifact}(?:${faultSubject})`;
+const accessTarget = String.raw`${definiteLink}|الملف|${attachedToArtifact}(?:${faultSubject})`;
 const accessClause = deliveryClause(accessTarget);
 const joinedPassiveAccess = new RegExp(String.raw`^[وف]\s*(?:${accessTarget})${deliverableEnd}`, 'u');
-const accessFailure = new RegExp(String.raw`^(?:الرابط|الملف)(?:\s+(?:الخاص\s+ب(التقرير|الملف|الفيديو)|${sentAttachmentReference}))?\s+${attachmentAccessIssue}$`, 'u');
+const accessFailure = new RegExp(String.raw`^(?:${definiteLink}|الملف)(?:\s+(?:الخاص\s+ب(التقرير|الملف|الفيديو)|${sentAttachmentReference}))?\s+${attachmentAccessIssue}$`, 'u');
 const namedAccessFailure = new RegExp(String.raw`^${attachedToArtifact}(${faultSubject})\s+${attachmentAccessIssue}$`, 'u');
 const namedAccessSeparator = String.raw`(?:\s*[.،,؛;!]+\s*${clauseConnector}?|\s+[وف]\s*)`;
 const separateNamedAccessComment = new RegExp(String.raw`^(${distinctAccessSubject})${namedAccessSeparator}${attachedToArtifact}(${distinctAccessSubject})\s+${attachmentAccessIssue}[.!]*$`, 'u');
@@ -237,6 +238,8 @@ function attachmentFailureApplies(comment, subject) {
 }
 
 function undeliverableAttachment(delivery, leadingSubject) {
+  const expiry = expiredLinkFollowup(delivery, leadingSubject);
+  if (expiry != null) return expiry;
   const [first = '', next = ''] = normalizePermissionScreenPunctuation(delivery).split(accessClause, 2).map(clause => clause.trim());
   const contrast = /^(?:و?(?:بس|لكن))\s+/u;
   if (leadingSubject != null && joinedPassiveAccess.test(first)) {
@@ -403,6 +406,29 @@ const pendingAttachmentTail = new RegExp(String.raw`^(?:[،,؛;]\s*)?${pageShort
 // an exact status from an exact resend even when the chat omits a comma.
 const attachmentFollowupSeparator = /[،,؛;.!]+\s*(?=(?:و\s*)?(?:بعدين|بعدها|ثم)\s+)|\s+(?=(?:و\s*(?:بعدين|بعدها)|ثم)\s+)/u;
 const sameAttachmentPronoun = /^(?:و\s*)?(?:بعدين|بعدها|ثم)\s+(?:رفعته|ارسلته|بعثته|بعته)$/u;
+
+const expiredLinkTail = new RegExp(String.raw`^(?:[،,؛;]\s*)?${clauseConnector}?(?:${definiteLink}|${linkNoun}\s+(${pagedDocument}))\s+${linkExpiry}$`, 'u');
+const renewedNamedLink = new RegExp(String.raw`^${linkNoun}\s+(${pagedDocument})\s+الجديد$`, 'u');
+const renewedCurrentLink = new RegExp(String.raw`^${definiteLink}\s+الجديد$`, 'u');
+
+function expiredLinkFollowup(delivery, leadingSubject) {
+  const separator = attachmentFollowupSeparator.exec(delivery);
+  // The general access rule already handles a link report without a follow-up.
+  if (!separator) return null;
+  const first = delivery.slice(0, separator.index).trim();
+  const initial = leadingSubject == null ? scopedPageDocument.exec(first) : null;
+  const subject = leadingSubject ?? initial?.[1];
+  if (!subject || !frontedDocument.test(subject)) return null;
+  const expired = expiredLinkTail.exec(first.slice(initial?.[0].length ?? 0).trim());
+  if (!expired) return null;
+  if (expired[1] != null && expired[1] !== subject) return null;
+  const correction = delivery.slice(separator.index + separator[0].length).trim().replace(/[.!]+$/u, '');
+  const replacement = completedAttachmentResend.exec(correction)?.[1];
+  if (!replacement) return true;
+  // A promise, a repair status, or a new link to a different report is not delivery.
+  return !(replacement === subject || completedDocumentWithAttachment.exec(replacement)?.[1] === subject ||
+    renewedNamedLink.exec(replacement)?.[1] === subject || (expired[1] == null && renewedCurrentLink.test(replacement)));
+}
 
 function confirmsSameAttachment(correction, subject) {
   const clause = correction.replace(/\s*[.!]+$/u, '').trim();
