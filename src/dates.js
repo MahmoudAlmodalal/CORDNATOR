@@ -656,7 +656,26 @@ function hasSharedNumberedDayClock(text, dates) {
   const bounds = compactDateBounds(text, list);
   return sharedNumberedDayClock.test(text.slice(bounds.end)) && !findClock(text.slice(0, bounds.start));
 }
-const inlineClockChoices = new RegExp(String.raw`(?<![\p{L}\p{M}\p{N}_])(?:قصدي|اقصد)(?![\p{L}\p{M}\p{N}_])|${clockSlash}`, 'u');
+const inlineCorrection = String.raw`(?<![\p{L}\p{M}\p{N}_])(?:قصدي|اقصد)(?![\p{L}\p{M}\p{N}_])`;
+const inlineDayCorrection = new RegExp(inlineCorrection, 'u');
+const inlineClockChoices = new RegExp(String.raw`${inlineCorrection}|${clockSlash}`, 'u');
+const correctedDayPhrase = new RegExp(String.raw`^${mixedDateEndpoint}${dayEndpointClock}${rangeReplyEnd}`, 'u');
+
+function conflictingCorrectedDays(text, anchor) {
+  const parts = text.split(inlineDayCorrection);
+  if (parts.length !== 2 || otherEventMention.test(text)) return null;
+  const [original, correction] = parts;
+  const corrected = correction.trim().replace(/\)\s*([.!؟?]*)$/u, '$1').trim()
+    .replace(localReplyZone, '').trim();
+  // A correction to the report title or a bare clock isn't a second day.
+  if (!correctedDayPhrase.test(corrected)) return null;
+  const originalDays = [...new Set(calendarCandidates(original, anchor))];
+  const correctedDays = [...new Set(calendarCandidates(corrected, anchor))];
+  if (originalDays.length !== 1 || correctedDays.length !== 1) return null;
+  const [first] = originalDays;
+  const [second] = correctedDays;
+  return first && second && first !== second ? [first, second].sort() : null;
+}
 const meetingWords = '(?:ال)?(?:اجتماع|لقاء)';
 const separateMeeting = new RegExp(String.raw`(?:^|:\s*)(?:(?:عندي|عندنا|لدينا|عنا|فيه)\s+)?${meetingWords}(?![\p{L}\p{M}\p{N}_])`, 'u');
 const workStartWords = String.raw`(?:بدء|بداي[ةه])\s+العمل`;
@@ -864,6 +883,11 @@ function parseDue(text, anchorIso) {
   if (reference && (!clockMatch || findClock(wording.slice(reference.index + reference[0].length)))) {
     return finish({ ...dateDraft, hour: null, minute: 0, period: null });
   }
+  // Date extraction can prefer one weekday or date spelling over another.
+  // Compare each side of a written correction before reusing either clock.
+  const correctedDays = conflictingCorrectedDays(deadlineText, anchor);
+  if (correctedDays) return finish({ page: correctedDays[0], day: null, calendarChoices: correctedDays,
+    hour: null, minute: 0, period: null });
   const offset = !clockMatch && calendarOffset.exec(deadlineText);
   if (!clockMatch && (labeledDelivery || boundaryWithoutClock.test(deadlineText) || dayWithApproximateHour.test(deadlineText)
       || (offset && approximateOffsetTail.test(deadlineText.slice(offset.index + offset[0].length)))

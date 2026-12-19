@@ -3639,3 +3639,31 @@ test('a deadline after a year-end report title and colon schedules one reminder'
   await tick('2027-01-02T15:01:00Z');
   assert.deepEqual(sent.map(item => item.replyTo), [1000]);
 });
+
+test('an inline correction to a later day waits for a coordinator-set clock before one reminder', async t => {
+  const now = new Date('2026-12-31T14:00:00Z');
+  const { db, cards, forward, update, chat } = fixture(t, now);
+  const archived = 'أرسل تقرير نهاية السنة: موعد التسليم السبت الساعة ١٧:٠٠ (قصدي الأحد)';
+  await forward(1, archived, 42, now.getTime() / 1000);
+  const task = () => db.prepare('SELECT due_at, due_draft FROM tasks WHERE id=1').get();
+  assert.equal(task().due_at, null);
+  assert.match(cards.get(1000).text, /وجدت أكثر من تاريخ/u);
+  assert.doesNotMatch(cards.get(1000).text, /الوقت المكتوب/u);
+  const sent = [];
+  const tick = iso => sendReminders(db, new Date(iso), async (text, replyTo) => sent.push({ text, replyTo }));
+  await tick('2027-01-02T15:00:00Z');
+  await update({ message: { chat, from: { id: 11 }, message_id: 2, text: '٢٠٢٧-٠١-٠٣',
+    reply_to_message: { message_id: 1000 } } });
+  assert.equal(task().due_at, null);
+  assert.equal(JSON.parse(task().due_draft).day, '2027-01-03');
+  await tick('2027-01-03T15:00:00Z');
+  assert.deepEqual(sent, []);
+  await update({ message: { chat, from: { id: 11 }, message_id: 3, text: '١٨:٠٠',
+    reply_to_message: { message_id: 1000 } } });
+  assert.equal(task().due_at, '2027-01-03T16:00:00.000Z');
+  await tick('2027-01-03T15:59:59Z');
+  assert.deepEqual(sent, []);
+  await tick('2027-01-03T16:00:00Z');
+  await tick('2027-01-03T16:01:00Z');
+  assert.deepEqual(sent.map(item => item.replyTo), [1000]);
+});

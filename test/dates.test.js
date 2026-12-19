@@ -2328,3 +2328,33 @@ test('a colon separates a verified year-end report title from an explicit delive
   ]) assert.equal(parseDue(text, anchor).dueAt, null, text);
   assert.equal(parseDue('أرسل التقرير السبت الساعة ١٧:٣٠', anchor).dueAt, '2027-01-02T15:30:00.000Z');
 });
+
+test('an inline correction to a different date cannot borrow either clock', () => {
+  const anchor = '2026-12-31T14:00:00Z';
+  for (const text of [
+    'أرسل تقرير نهاية السنة: موعد التسليم السبت الساعة ١٧:٠٠ (قصدي الأحد)',
+    'أرسل تقرير نهاية السنة: موعد التسليم السبت الساعة ١٧:٠٠ قصدي الأحد',
+    'أرسل التقرير السبت الساعة ١٧:٠٠ (أقصد الأحد الساعة ١٨:٠٠)',
+    'أرسل التقرير السبت الساعة ١٧:٠٠، أقصد ٣ يناير ٢٠٢٧',
+    'أرسل التقرير ٢ يناير ٢٠٢٧ الساعة ١٧:٠٠ (قصدي الأحد بتوقيت القدس)',
+  ]) {
+    const { dueAt, draft } = parseDue(text, anchor);
+    assert.equal(dueAt, null, text);
+    assert.deepEqual(draft.calendarChoices, ['2027-01-02', '2027-01-03'], text);
+    assert.equal(draft.hour, null, text);
+    assert.doesNotMatch(duePrompt(draft).text, /الوقت المكتوب/u, text);
+    const chosen = enterDueDate(draft, '٢٠٢٧-٠١-٠٣');
+    assert.equal(chosen.dueAt, null, text);
+    assert.equal(enterDueTime(chosen.draft, '١٨:٠٠').dueAt, '2027-01-03T16:00:00.000Z', text);
+  }
+  for (const text of [
+    'أرسل التقرير السبت الساعة ١٧:٠٠ (قصدي السبت)',
+    'أرسل التقرير السبت الساعة ١٧:٠٠ (PDF)',
+    'أرسل التقرير السبت الساعة ١٧:٠٠ أو الأحد',
+  ]) {
+    const result = parseDue(text, anchor);
+    if (text.includes(' أو ')) assert.equal(result.draft.hour, 17, text);
+    else assert.equal(result.dueAt, '2027-01-02T15:00:00.000Z', text);
+  }
+  assert.equal(parseDue('أرسل التقرير السبت الساعة ١٧:٠٠ (قصدي الأحد بتوقيت القاهرة)', anchor).draft.zoneReview, true);
+});
