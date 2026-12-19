@@ -2446,3 +2446,19 @@ test('a file format in a verified annual report title is not part of the explici
   assert.equal(parseDue(`${title} (PDF): موعد التسليم السبت الساعة ١٧:٠٠ بتوقيت القاهرة`, anchor).draft.zoneReview, true);
   assert.equal(parseDue(`${title} (PDF): موعد التسليم السبت`, anchor).draft.hour, null);
 });
+
+test('commas between date corrections inside one report delivery clause keep the written choices', () => {
+  const anchor = '2026-12-31T14:00:00Z';
+  const base = 'أرسل تقرير نهاية السنة المالية (PDF): موعد التسليم السبت الساعة ١٧:٠٠';
+  for (const group of ['(قصدي الأحد، أقصد الاثنين)', '(أقصد الأحد مساءً, قصدي الاثنين الساعة ١٨:٠٠)']) {
+    const parsed = parseDue(`${base} ${group}`, anchor);
+    assert.equal(parsed.dueAt, null);
+    assert.deepEqual(parsed.draft.calendarChoices, ['2027-01-02', '2027-01-03', '2027-01-04']);
+    assert.equal(parsed.draft.hour, null);
+  }
+  for (const extra of ['؛ قصدي الأحد', '(قصدي الأحد، أقصد الاجتماع الاثنين)', '(موعد آخر الأحد، قصدي الاثنين)']) {
+    const parsed = parseDue(`${base} ${extra}`, anchor);
+    assert.equal(parsed.dueAt, null);
+    assert.equal(parsed.draft?.calendarChoices, undefined);
+  }
+});

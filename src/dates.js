@@ -773,8 +773,18 @@ function separateDeliveryClause(normalized, anchor) {
     ? titleTail.slice(annotation[0].length) : titleTail;
   // Split only at the title boundary before an explicit delivery label.
   // A verified format note (even one with a colon) carries no timing.
-  const clausesText = tail?.startsWith(':') && deliveryLabel.test(tail.slice(1).trim())
-    ? trimmed.slice(0, trimmed.length - titleTail.length) + '؛' + tail.slice(1) : normalized;
+  let clausesText = normalized;
+  if (tail?.startsWith(':') && deliveryLabel.test(tail.slice(1).trim())) {
+    const delivery = tail.slice(1).replace(/\(([^()\r\n]+)\)/gu, (wrapper, content) => {
+      // A comma followed by another date correction within the same closed
+      // group is not an independent delivery clause.
+      const parts = content.split(inlineDayCorrection);
+      if (parts.length < 3 || parts[0].trim() ||
+          parts.slice(1).some(part => !correctedDayPhrase.test(part.trim().replace(/[،,]$/u, '').trim()))) return wrapper;
+      return wrapper.replace(new RegExp(String.raw`[،,](?=\s*${inlineCorrection})`, 'gu'), ' ');
+    });
+    clausesText = trimmed.slice(0, trimmed.length - titleTail.length) + '؛' + delivery;
+  }
   const clauses = splitOutsideNumberedCalendarDays(clausesText, clauseBreak)
     .map(clause => clause.trim()).filter(clause => clause && !fileFormatOnly.test(clause));
   if (clauses.length < 2) return null;
