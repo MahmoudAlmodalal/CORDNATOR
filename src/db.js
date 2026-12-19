@@ -1,7 +1,7 @@
 'use strict';
 const { confirmedReplyOrder, confirmedLink, awaitingReview, excludedFromReview, replyOutcome } = require('./replies');
 const { reminderQueue, unreadableReminderReceipt, reminderReceiptIndex, scopedReminderReceiptIndex } = require('./reminder-query');
-const { sqlDeadline, sqlCalendarInstant } = require('./sql-timestamps');
+const { sqlDeadline, sqlCalendarInstant, sqlExactInstant } = require('./sql-timestamps');
 const { awaitingIntake } = require('./archive');
 const { awaitingCorrection } = require('./corrections');
 const { maxExportGeneration } = require('./export-receipts');
@@ -49,6 +49,7 @@ function markDirty(db) {
 function initSchema(db) {
   const reminders = reminderQueue();
   const received = sqlCalendarInstant('received_at');
+  const archiveReceived = sqlExactInstant('received_at');
   db.exec(`
     CREATE TABLE IF NOT EXISTS trainers (
       id TEXT PRIMARY KEY, name TEXT NOT NULL, alias TEXT, telegram_id TEXT UNIQUE,
@@ -99,7 +100,8 @@ function initSchema(db) {
       WHERE ${awaitingCorrection('')};
     CREATE INDEX IF NOT EXISTS pending_cards ON messages(id) WHERE pending_view IS NOT NULL;
     -- Archive scans stream in forwarding order, keeping unreadable dates last.
-    CREATE INDEX IF NOT EXISTS archive_by_received ON messages((${received}) IS NULL,${received},id);
+    CREATE INDEX IF NOT EXISTS archive_by_received_v2 ON messages((${archiveReceived}) IS NULL,${archiveReceived},id);
+    DROP INDEX IF EXISTS archive_by_received;
     -- Version expressions and partial predicates when SQL deadline rules change.
     CREATE INDEX IF NOT EXISTS unsent_reminders_calendar_v3 ON tasks(${reminders.due},id)
       WHERE ${reminders.unsent};

@@ -3,7 +3,7 @@ const { createHash } = require('node:crypto');
 const { types } = require('./labels');
 const { brokenRequestCardLink } = require('./archive');
 const { confirmedLink } = require('./replies');
-const { sqlInstant, instantMillis } = require('./sql-timestamps');
+const { sqlExactInstant, instantMillis } = require('./sql-timestamps');
 
 const jerusalem = new Intl.DateTimeFormat('sv-SE', {
   timeZone: 'Asia/Jerusalem', year: 'numeric', month: '2-digit', day: '2-digit',
@@ -60,8 +60,8 @@ function* archiveRows(db) {
   const select = db.prepare(`SELECT m.id, m.message_key, m.original_text, m.trainer_id, m.type, m.review, m.task_id,
     t.name AS trainer_name, linked.id AS linked_task_id,
     (${brokenRequestCardLink()}) AS broken_request,
-    ${sqlInstant('m.received_at', { validateDay: true })} AS received_instant,
-    ${sqlInstant('m.original_at', { validateDay: true })} AS original_instant
+    ${sqlExactInstant('m.received_at')} AS received_instant,
+    ${sqlExactInstant('m.original_at')} AS original_instant
     FROM messages m LEFT JOIN trainers t ON t.id=m.trainer_id
     LEFT JOIN tasks linked ON linked.id=m.task_id AND (
       ${confirmedLink('m', 'linked')} OR

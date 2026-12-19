@@ -6,7 +6,7 @@ const ExcelJS = require('exceljs');
 const { mkdtempSync, rmSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
-const { openDb, loadTrainers } = require('../src/db');
+const { openDb, loadTrainers, initSchema } = require('../src/db');
 const { archive } = require('../src/archive');
 const { archiveWorkbook, archiveFingerprint, archiveSnapshot } = require('../src/archive-export');
 const { handleUpdate } = require('../src/bot');
@@ -186,13 +186,21 @@ test('archive ordering uses actual forwarding time and keeps unreadable dates bl
     (1,'1:1','2026-01-01T20:00:00-04:00',NULL,'وصل لاحقًا'),
     (2,'1:2','2026-01-02T00:30:00+02:00','2026-02-30T13:00:00Z','وصل أولًا'),
     (3,'1:3','2026-01-01T22:30:00Z',NULL,'نفس وقت التحويل'),
-    (4,'1:4','2026-02-30T12:00:00Z',NULL,'لا يُسقط من الأرشيف');`);
+    (4,'1:4','2026-02-30T12:00:00Z',NULL,'لا يُسقط من الأرشيف'),
+    (5,'1:5','2026-01-01','2026-01-01T14:00:00','يبقى النص دون وقت'),
+    (6,'1:6','2026-01-01T10:00:00','2026-01-01','ساعة دون توقيت');`);
+  const { sqlCalendarInstant } = require('../src/sql-timestamps');
+  const old = sqlCalendarInstant('received_at');
+  db.exec(`DROP INDEX archive_by_received_v2;
+    CREATE INDEX archive_by_received ON messages((${old}) IS NULL,${old},id);`);
+  initSchema(db);
+  assert.equal(db.prepare("SELECT 1 FROM sqlite_schema WHERE name='archive_by_received'").get(), undefined);
   let select;
   const fingerprint = archiveFingerprint({ prepare(sql) { select = sql; return db.prepare(sql); } });
   const executionPlan = db.prepare('EXPLAIN QUERY PLAN ' + select).all().map(row => row.detail).join('\n');
-  assert.match(executionPlan, /USING INDEX archive_by_received/u);
+  assert.match(executionPlan, /USING INDEX archive_by_received_v2/u);
   assert.doesNotMatch(executionPlan, /USE TEMP B-TREE FOR ORDER BY/u);
-  db.exec('DROP INDEX archive_by_received');
+  db.exec('DROP INDEX archive_by_received_v2');
   assert.equal(archiveFingerprint(db), fingerprint, 'the indexed scan must keep the legacy fingerprint');
   const book = new ExcelJS.Workbook();
   await book.xlsx.load(await archiveWorkbook(db));
@@ -203,6 +211,9 @@ test('archive ordering uses actual forwarding time and keeps unreadable dates bl
   ]);
   assert.equal(sheet.getCell(2, 4).value, null);
   assert.equal(sheet.getCell(5, 2).value, 'لا يُسقط من الأرشيف');
+  assert.deepEqual([6, 7].map(row => sheet.getCell(row, 2).value), ['يبقى النص دون وقت', 'ساعة دون توقيت']);
+  for (const row of [6, 7]) for (const col of [3, 4]) assert.equal(sheet.getCell(row, col).value, null);
+  assert.equal(db.prepare('SELECT received_at FROM messages WHERE id=5').get().received_at, '2026-01-01');
 });
 
 test('a captionless forwarded document keeps its archive row and intake number after restart', async t => {
