@@ -5,7 +5,7 @@ const { classify, ensureTask, noteReview } = require('./assignments');
 const { kpiEntry, groupedKpiCandidate, hasMultipleKpiScores, setGroupedKpiAcknowledged, invalidateGroupedKpiAcknowledgement } = require('./trainer-sheet-data');
 const { parseDue, clarifyDue, startDue, enterDueDate, enterDueTime, deadlineReplyHasForeignZone, deadlineReplyRange, changeDueDay, readDueDraft } = require('./dates');
 const { renderCard } = require('./cards');
-const { confirmReply, prepareReply, replyOutcome, deliveryProposalConflict, awaitingReview, excludedFromReview } = require('./replies');
+const { confirmReply, prepareReply, replyOutcome, deliveryProposalConflict, awaitingReview, excludedFromReview, confirmedLink } = require('./replies');
 const { stageCorrection, commitCorrection, readCorrectionDraft, awaitingCorrection } = require('./corrections');
 const { transaction, markDirty } = require('./db');
 const { isRateLimit, telegramDefinitelyNotDelivered, ProviderRequestError,
@@ -231,6 +231,7 @@ async function showCard(db, api, message, { kind, id }) {
   // queued and do not mark the command handled before delivery is possible.
   if (api.ready?.() === false) return;
   const review = kind === 'review';
+  const confirmedReply = kind === 'reply';
   const intake = kind === 'intake';
   const correction = kind === 'correction';
   const queued = kind === 'card';
@@ -241,12 +242,17 @@ async function showCard(db, api, message, { kind, id }) {
   const result = transaction(db, () => {
     if (db.prepare('SELECT 1 FROM settings WHERE key=?').get(key)) return;
     if (!Number.isSafeInteger(id) || id <= 0) return {
-      notice: review ? 'استخدم الأمر مع رقم الردّ، مثل /review 42.'
+      notice: review || confirmedReply ? `استخدم الأمر مع رقم الردّ، مثل /${kind} 42.`
         : intake || correction || queued || grouped || evaluation ? `استخدم الأمر مع رقم الرسالة، مثل /${kind} 42.` : 'استخدم الأمر مع رقم التكليف، مثل /task 42.',
     };
     const isTask = kind === 'task';
     const row = db.prepare(review ? `SELECT m.id, m.card_id FROM messages m WHERE m.id=?
       AND ((${awaitingReview()}) OR (${excludedFromReview()}))`
+      : confirmedReply ? `SELECT m.id,m.card_id FROM messages m
+        JOIN tasks t ON ${confirmedLink('m', 't')}
+        JOIN messages r ON r.id=t.id AND r.type='request' AND r.review='recorded'
+          AND r.task_id=t.id AND r.trainer_id=t.trainer_id
+        WHERE m.id=? AND m.outcome IN ('done','followup')`
       : intake ? `SELECT m.id, m.card_id FROM messages m WHERE m.id=? AND ${awaitingIntake()}`
       : correction ? `SELECT m.id, m.card_id FROM messages m WHERE m.id=? AND ${awaitingCorrection()}`
       : grouped ? `SELECT m.id,m.card_id,m.original_text FROM messages m WHERE m.id=? AND ${groupedKpiCandidate()}`
@@ -261,6 +267,7 @@ async function showCard(db, api, message, { kind, id }) {
       return { notice: requestLinkNotice(db, id, brokenRequestCardNotice) };
     }
     if (!row || (grouped && !hasMultipleKpiScores(row.original_text)) || (evaluation && !kpiEntry(row.original_text))) return { notice: review ? 'لم أجد ردًّا بهذا الرقم بانتظار المراجعة.'
+      : confirmedReply ? 'لم أجد ردًّا مؤكّدًا مرتبطًا بتكليف بهذا الرقم. للردود المنتظرة استخدم /review.'
       : intake ? 'لم أجد رسالة بهذا الرقم بانتظار الفرز.'
       : correction ? 'لم أجد مسودّة تصحيح لهذا الرقم.'
       : grouped ? 'لم أجد رسالة تقييمات مجمّعة بهذا الرقم.'
@@ -281,7 +288,7 @@ async function showCard(db, api, message, { kind, id }) {
   try {
     if (notice) await api.send(notice);
     else if (cardId != null && cardId === row.card_id) {
-      const title = review ? 'الردّ' : evaluation ? 'التقييم' : intake || correction || queued || grouped ? 'الرسالة' : 'التكليف';
+      const title = review || confirmedReply ? 'الردّ' : evaluation ? 'التقييم' : intake || correction || queued || grouped ? 'الرسالة' : 'التكليف';
       await api.send(`بطاقة ${title} #${row.id}`, cardId);
     }
   } catch (error) {
@@ -443,7 +450,7 @@ async function deliverCard(db, api, id) {
 function cardLookupInput(message) {
   const input = Number.isSafeInteger(message?.message_id) && !isForwarded(message) && typeof message.text === 'string'
     ? message.text.trim() : '';
-  const match = input.match(/^\/(task|review|intake|correction|card|kpigroup|kpicard)(?=\s|$)/u);
+  const match = input.match(/^\/(task|review|reply|intake|correction|card|kpigroup|kpicard)(?=\s|$)/u);
   if (!match) return null;
   const argument = input.slice(match[0].length).replace(/[٠-٩۰-۹]/gu, digit => String(digit.charCodeAt(0) & 15));
   return { kind: match[1], id: Number(argument.match(/^\s+#?(\d+)$/u)?.[1]) };

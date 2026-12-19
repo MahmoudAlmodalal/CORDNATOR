@@ -95,7 +95,7 @@ function renderCard(db, m, view = {}) {
     if (!draft && !damagedDraft && type === 'request' && m.id === task.id) {
       // Inspect only the already-joined latest reply; never rewrite a prior decision on view.
       const warning = confirmedOutcomeWarning(task.last_reply_id, task.last_reply_text, task.last_reply_outcome);
-      if (warning) lines.push(warning);
+      if (warning) lines.push(warning, `لفتح بطاقة الردّ: /reply ${task.last_reply_id}`);
     }
     if (!draft && !damagedDraft && type === 'request' && m.id === task.id && task.status === 'done'
         && task.last_reply_outcome === 'followup' && task.last_reply_text != null

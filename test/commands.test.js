@@ -2325,6 +2325,44 @@ test('/review opens one pending reply card without confirming it or publishing o
   } finally { db.close(); }
 });
 
+test('/reply opens only the requested confirmed reply without touching the task or queues', async t => {
+  const { request, filename } = fixture(t, db => db.exec(`
+    INSERT INTO trainers(id,name) VALUES ('a','أحمد'),('b','سارة');
+    INSERT INTO tasks(id,trainer_id,title,status,last_reply_id) VALUES (10,'a','الحضور','done',22);
+    INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,task_id,candidate_id,card_id,outcome) VALUES
+      (10,'fixture:10','أرسل التقرير','2026-01-15T10:00:00Z','a','request','recorded',10,NULL,100,NULL),
+      (22,'fixture:22','رفعت التقرير إلا الصفحتين الأخيرتين','2026-01-15T10:01:00Z','a','reply','confirmed',10,10,101,'done'),
+      (23,'fixture:23','رد بانتظار التأكيد','2026-01-15T10:02:00Z','a','reply','pending',NULL,10,103,'followup'),
+      (24,'fixture:24','رد بربط غير مطابق','2026-01-15T10:03:00Z','b','reply','confirmed',10,10,104,'done');
+    INSERT INTO settings(key,value) VALUES ('export_pending','1');`));
+  const opened = [], replies = [];
+  const api = {
+    async card(id, payload) { opened.push([id, payload]); return id; },
+    async send(text, replyTo) { replies.push([text, replyTo]); },
+    async upload() { assert.fail('confirmed reply lookup must not upload'); },
+  };
+  await request('/reply ٢٢', api, 81, 99);
+  await request('/reply ٢٢', api, 81, 7, 'group');
+  await request('/reply #٢٢', api, 81);
+  await request('/reply #٢٢', api, 81);
+  assert.deepEqual(opened.map(([id]) => id), [101]);
+  assert.match(opened[0][1].text, /مراجعة الردّ #22: المحفوظ «تسليم»، والتصنيف الحالي «متابعة»/u);
+  assert.deepEqual(replies, [['بطاقة الردّ #22', 101]]);
+  for (const [id, text] of [[82, '/reply 23'], [83, '/reply 24'], [84, '/reply 10'],
+    [85, '/reply 200'], [86, '/review 22']]) await request(text, api, id);
+  assert.equal(opened.length, 1);
+  assert.match(replies[1][0], /لم أجد ردًّا مؤكّدًا/u);
+  assert.match(replies.at(-1)[0], /بانتظار المراجعة/u);
+  const db = openDb(filename);
+  try {
+    assert.deepEqual({ ...db.prepare('SELECT status,last_reply_id,last_reminder_for FROM tasks WHERE id=10').get() },
+      { status: 'done', last_reply_id: 22, last_reminder_for: null });
+    assert.deepEqual({ ...db.prepare('SELECT review,outcome,task_id,pending_view FROM messages WHERE id=22').get() },
+      { review: 'confirmed', outcome: 'done', task_id: 10, pending_view: null });
+    assert.equal(db.prepare("SELECT value FROM settings WHERE key='export_pending'").get().value, '1');
+  } finally { db.close(); }
+});
+
 test('/review never shows another trainer’s task details for a mismatched saved suggestion', async t => {
   const { request, filename } = fixture(t, db => db.exec(`
     INSERT INTO trainers(id,name) VALUES ('a','أحمد'),('b','سارة');

@@ -1960,7 +1960,8 @@ async function check(bundle, tooling) {
     const legacyOutcomeCard = 100 + sends.length;
     await webhook({ ...datedRequest, message_id: 1842, text: 'رفعت التقرير إلا الصفحتين الأخيرتين',
       date: datedRequest.date + 60, forward_origin: { ...datedRequest.forward_origin, date: datedRequest.date + 60 } });
-    await press(100 + sends.length, confirmationButton(sends.at(-1)));
+    const legacyOutcomeReplyCard = 100 + sends.length;
+    await press(legacyOutcomeReplyCard, confirmationButton(sends.at(-1)));
     await runtime.dispose();
     runtime = undefined;
     const legacyOutcomePath = findDisposableTracker(stateDir, [1841]);
@@ -1984,6 +1985,10 @@ async function check(bundle, tooling) {
     runtime = boot();
     await webhook({ message_id: 1843, text: '/task 1841' });
     assert.equal(edits.at(-1).message_id, legacyOutcomeCard);
+    assert.match(edits.at(-1).text, /مراجعة الردّ #1842: المحفوظ «تسليم»، والتصنيف الحالي «متابعة»/u);
+    assert.match(edits.at(-1).text, /لفتح بطاقة الردّ: \/reply 1842/u);
+    await webhook({ message_id: 1844, text: '/reply ١٨٤٢' });
+    assert.equal(edits.at(-1).message_id, legacyOutcomeReplyCard);
     assert.match(edits.at(-1).text, /مراجعة الردّ #1842: المحفوظ «تسليم»، والتصنيف الحالي «متابعة»/u);
     assert.deepEqual([reminderAttempts.length, downloads.length], legacyOutcomeEffects);
     await runtime.dispose();
