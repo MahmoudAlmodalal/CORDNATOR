@@ -710,9 +710,10 @@ const deliveryLabel = /^[وف]?(?:(?:موعد\s+)?(?:ال)?تسليم|(?:اخر\
 // Recognize an independently phrased delivery instruction, not every mention of an offset.
 const deliveryInstruction = /^(?:(?:يرجى|الرجاء|برجاء|نرجو|من فضلك|لو سمحت)\s+)?(?:ارسل|ارسال|ابعت(?:لي|لنا)?|ابعث(?:لي|لنا)?|ارفع|رفع|سلم|تسليم)\s+/u;
 const meetingOrWorkMention = dayPhrase(String.raw`(?:${meetingWords}|${workStartWords})`);
-const elapsedHourAmount = String.raw`(?:(?:(?:نصف?|ربع|ثلث|تلت)${inlineSpace})?ساع[ةه]|ساعت(?:ين|ان)|0*[1-9]\d*${inlineSpace}ساع(?:[ةه]|ات))`;
-const minuteAmount = String.raw`(?:0*[1-9]\d*|ثلاث|تلات|اربع|خمس|ست|سبع|ثماني?|تماني?|تسع|عشر)`;
-const elapsedMinuteAmount = String.raw`(?:دقيق[ةه]|دقيقت(?:ين|ان)|${minuteAmount}${inlineSpace}(?:دقيق[ةه]|دقائق|دقايق))`;
+// A written count is timing only next to an explicit hour or minute unit.
+const elapsedCount = String.raw`(?:0*[1-9]\d*|(?:ثلاث|تلات|اربع|خمس|ست|سبع|ثماني?|تماني?|تسع|عشر)(?:[ةه])?)`;
+const elapsedHourAmount = String.raw`(?:(?:(?:نصف?|ربع|ثلث|تلت)${inlineSpace})?ساع[ةه]|ساعت(?:ين|ان)|${elapsedCount}${inlineSpace}ساع(?:[ةه]|ات))`;
+const elapsedMinuteAmount = String.raw`(?:دقيق[ةه]|دقيقت(?:ين|ان)|${elapsedCount}${inlineSpace}(?:دقيق[ةه]|دقائق|دقايق))`;
 const elapsedAmount = String.raw`(?:${elapsedHourAmount}|${elapsedMinuteAmount})`;
 const eventElapsedOffset = String.raw`${elapsedAmount}\s+من\s+`;
 const elapsedDeadline = dayPhrase(String.raw`(?:خلال|بعد|عقب|قبل)${inlineSpace}${elapsedAmount}`);
@@ -951,6 +952,7 @@ function parseDue(text, anchorIso) {
     return startDue(anchorIso);
   }
   if (reference && (!clockMatch || findClock(wording.slice(reference.index + reference[0].length)))) {
+    if (!day && !alternatives.length && elapsedDeadline.test(reference[0])) return elapsedClarification();
     return finish({ ...dateDraft, hour: null, minute: 0, period: null });
   }
   // Date extraction can prefer one weekday or date spelling over another.

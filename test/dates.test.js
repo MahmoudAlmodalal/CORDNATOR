@@ -2673,3 +2673,26 @@ test('elapsed-time clarification explains the missing deadline without exposing 
   }
   assert.equal(parseDue('أرسل التقرير قبل الاجتماع بكرا الساعة ١٧', at).draft?.elapsedReview, undefined);
 });
+
+test('hours written as words do not make the referenced event a delivery deadline', () => {
+  const at = '2026-12-13T10:00:00.000Z';
+  for (const wording of [
+    'أرسل التقرير بعد ثلاث ساعات من الاجتماع بكرا الساعة ١٧',
+    'أرسل التقرير خلال تلات ساعات بكرا الساعة ١٧',
+    'أرسل التقرير قبل خمس ساعات من بدء العمل بكرا الساعة ١٧',
+    'أرسل التقرير قبل ستة ساعات من الاجتماع بكرا الساعة ١٧',
+    'أرسل التقرير خلال عشر ساعات بكرا الساعة ١٧',
+  ]) {
+    const { dueAt, draft } = parseDue(wording, at);
+    assert.equal(dueAt, null, wording);
+    assert.deepEqual([draft?.day, draft?.hour, draft?.elapsedReview], [null, null, true], wording);
+  }
+  const statedDay = parseDue('أرسل التقرير بكرا بعد ثلاث ساعات من الاجتماع الساعة ١٧', at);
+  assert.deepEqual([statedDay.draft?.day, statedDay.draft?.hour, statedDay.draft?.elapsedReview], ['2026-12-14', null, undefined]);
+  assert.equal(parseDue('قبل ثلاث ساعات من الاجتماع بكرا الساعة ١٧، موعد التسليم الخميس الساعة ١٦', at).dueAt,
+    '2026-12-17T14:00:00.000Z');
+  for (const wording of [
+    'أرسل تقرير الاجتماع ومدته ثلاث ساعات بكرا الساعة ١٧',
+    'أرسل التقرير خلال ثلاث صفحات من التقرير بكرا الساعة ١٧',
+  ]) assert.equal(parseDue(wording, at).dueAt, '2026-12-14T15:00:00.000Z', wording);
+});

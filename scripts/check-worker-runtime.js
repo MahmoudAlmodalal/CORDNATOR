@@ -2806,7 +2806,7 @@ async function check(bundle, tooling) {
 
     stateDir = mkdtempSync(join(dataDir, 'elapsed-deadline-probe-'));
     runtime = boot();
-    const elapsed = { ...datedRequest, message_id: 2040, text: 'أرسل التقرير قبل نص ساعة من الاجتماع بكرا الساعة ١٧' };
+    const elapsed = { ...datedRequest, message_id: 2040, text: 'أرسل التقرير بعد ثلاث ساعات من الاجتماع بكرا الساعة ١٧' };
     const beforeElapsed = reminderAttempts.length;
     await webhook(elapsed);
     const elapsedCard = 100 + sends.length;
