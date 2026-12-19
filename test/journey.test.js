@@ -1331,6 +1331,40 @@ test('an explicit same-attachment resend supersedes a prior no-upload or no-arri
   assert.deepEqual(state(), { status: 'done', due_at: due, last_reminder_for: due });
 });
 
+test('a failed attachment from another named report does not block the delivered report', async t => {
+  const { replyOutcome } = require('../src/replies');
+  const separate = 'رفعت تقرير الحضور ومرفق تقرير المتابعة ما انرفع';
+  for (const text of [
+    separate, 'رفعت تقرير الحضور، بس مرفق تقرير المتابعة ما وصل',
+    'تقرير المتابعة انرفع، ومرفق تقرير الحضور ما انرفع',
+  ]) assert.equal(replyOutcome(text), 'done', text);
+  for (const text of [
+    'رفعت تقرير الحضور ومرفق تقرير الحضور ما انرفع',
+    'رفعت تقرير الحضور والمرفق ما انرفع',
+    'رفعت التقرير ومرفق تقرير المتابعة ما انرفع',
+    'ما رفعت تقرير الحضور ومرفق تقرير المتابعة ما انرفع',
+    separate + '، بس التقرير الأول ما وصل', 'رفعت تقرير الحضور ومرفق تقرير المتابعة ما انرفع؟',
+  ]) assert.equal(replyOutcome(text), 'followup', text);
+
+  const now = new Date('2027-01-01T10:00:00Z');
+  const { db, cards, forward, press } = fixture(t, now);
+  const at = now.getTime() / 1000;
+  await forward(1, 'أرسل تقرير الحضور بكرا الساعة ١٧', 42, at);
+  await forward(2, 'أرسل تقرير المتابعة بكرا الساعة ١٨', 42, at + 60);
+  await forward(3, separate, 42, at + 120);
+  const statuses = () => db.prepare('SELECT status FROM tasks ORDER BY id').all().map(row => row.status);
+  const link = () => ({ ...db.prepare('SELECT candidate_id,task_id,outcome FROM messages WHERE id=3').get() });
+  assert.deepEqual(link(), { candidate_id: 1, task_id: null, outcome: 'done' });
+  assert.match(cards.get(1002).text, /التكليف #1: تقرير الحضور/u);
+  assert.deepEqual(statuses(), ['waiting', 'waiting']);
+  await press(1002, 'تأكيد الربط');
+  assert.deepEqual(link(), { candidate_id: 1, task_id: 1, outcome: 'done' });
+  assert.deepEqual(statuses(), ['done', 'waiting']);
+  const alerts = [];
+  await sendReminders(db, new Date('2027-01-02T16:00:00Z'), async (_text, replyTo) => alerts.push(replyTo));
+  assert.deepEqual(alerts, [1001]);
+});
+
 test('sending numbered pages from a report is a follow-up until the full report is confirmed', async t => {
   const { replyOutcome } = require('../src/replies');
   const partial = 'رفعت أول صفحتين من تقرير الحضور';

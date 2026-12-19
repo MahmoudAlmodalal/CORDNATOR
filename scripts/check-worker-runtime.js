@@ -1962,9 +1962,9 @@ async function check(bundle, tooling) {
     });
     const namedEffects = [reminderAttempts.length, downloads.length];
     await webhook(relativeMessage(1851, 'أرسل تقرير الحضور بكرا الساعة ١٧'));
-    await webhook(relativeMessage(1852, 'أرسل ملخص الورشة بكرا الساعة ١٨', 60));
+    await webhook(relativeMessage(1852, 'أرسل تقرير المتابعة بكرا الساعة ١٨', 60));
     const otherCard = 100 + sends.length;
-    const namedReply = relativeMessage(1853, 'رفعت تقرير الحضور بالكامل', 120);
+    const namedReply = relativeMessage(1853, 'رفعت تقرير الحضور ومرفق تقرير المتابعة ما انرفع', 120);
     await webhook(namedReply);
     const namedReplyCard = 100 + sends.length;
     assert.match(sends.at(-1).text, /التكليف #1851: تقرير الحضور بكرا الساعة ١٧/u);

@@ -418,24 +418,42 @@ function reportsPendingAttachment(delivery, leadingSubject) {
 const correctedAttachmentLead = new RegExp(String.raw`^(${pagedDocument})(?:\s*[.،,؛;!]\s*|\s+(?=${clauseConnector}))`, 'u');
 const sameAttachmentPronoun = /^(?:و\s*)?(?:بعدين|بعدها|ثم)\s+(?:رفعته|ارسلته|بعثته|بعته)$/u;
 
+function attachmentFailureInDelivery(first, fronted) {
+  const direct = fronted == null ? correctedAttachmentLead.exec(first) : null;
+  const subject = fronted ?? direct?.[1];
+  if (!subject || !frontedDocument.test(subject)) return null;
+  // The negative clause must be entirely about the attachment, even if
+  // the report and the attachment update were written without a comma.
+  const missing = first.slice(direct?.[0].length ?? 0).replace(/^[،,؛;.!]\s*/u, '').trim();
+  const report = localizedMissingAttachment.exec(missing);
+  return report ? { subject, failed: report[1] ?? null } : null;
+}
+
 function hasCorrectedMissingAttachment(words) {
   const completion = findReportedDelivery(words);
   if (completion?.index !== 0) return false;
   const delivery = words.slice(completion[0].length).trim().replace(/\s*[.!]+$/u, '');
   const [first, correction, ...more] = delivery.split(pageFollowupSeparator);
   if (!correction || more.length) return false;
-  const fronted = completion.groups?.leadingSubject;
-  const direct = fronted == null ? correctedAttachmentLead.exec(first) : null;
-  const subject = fronted ?? direct?.[1];
-  if (!subject || !frontedDocument.test(subject)) return false;
-  // The negative clause must be entirely about the attachment, even if
-  // the report and the attachment update were written without a comma.
-  const missing = first.slice(direct?.[0].length ?? 0).replace(/^[،,؛;.!]\s*/u, '').trim();
-  const report = localizedMissingAttachment.exec(missing);
-  if (!report || (report[1] && report[1] !== subject)) return false;
+  const failure = attachmentFailureInDelivery(first, completion.groups?.leadingSubject);
+  if (!failure || (failure.failed && failure.failed !== failure.subject)) return false;
+  const { subject } = failure;
   const sent = completedAttachmentResend.exec(correction.trim())?.[1];
   return sameAttachmentPronoun.test(correction.trim()) || sent === 'المرفق' || sent === 'مرفقه' ||
     sent === `مرفق ${subject}` || (sent != null && completedDocumentWithAttachment.exec(sent)?.[1] === subject);
+}
+
+const specificReportTitle = new RegExp(String.raw`^${namedReportTitle}$`, 'u');
+function deliveredDespiteOtherAttachment(words) {
+  const completion = findReportedDelivery(words);
+  if (completion?.index !== 0) return null;
+  const delivery = words.slice(completion[0].length).trim().replace(/\s*[.!]+$/u, '');
+  const failure = attachmentFailureInDelivery(delivery, completion.groups?.leadingSubject);
+  // Do not excuse a negative report about an ambiguous "file" or "report".
+  // Two distinct, fully named reports are evidence of two different items.
+  return failure && failure.failed && failure.failed !== failure.subject &&
+    specificReportTitle.test(failure.subject) && specificReportTitle.test(failure.failed)
+    ? failure.subject : null;
 }
 
 const failedUploadLead = /(?:^|[\s،,؛;.!])(?:رفعت(?:ه|ها)?|تم (?:ال)?رفع)$/u;
@@ -464,7 +482,7 @@ function replyOutcome(text) {
   const words = messageBodyForIntent(text).replace(/[أإآ]/gu, 'ا');
   const correctedAttachment = hasCorrectedMissingAttachment(words);
   if ((/(?:^|[^\p{L}])(?:ما|لم|لن|مش|مو|لا|لسه|لسا|لسى|لمّا|رفعتش)(?=$|[^\p{L}])/u.test(words.replace(trailingReviewRequest, ''))
-       && !correctedAttachment && !distinctDeliveredSubject(words))
+       && !correctedAttachment && !distinctDeliveredSubject(words) && !deliveredDespiteOtherAttachment(words))
       || startsWithQuestion(words) || startsWithConditionalCompletion(words)
       || startsWithUncertainCompletion(words) || startsWithPlannedDelivery(words)
       || startsWithInProgressDelivery(words) || startsWithNegatedDelivery(words)
@@ -539,6 +557,8 @@ function deliverySubjectForReply(reply) {
   const words = messageBodyForIntent(reply.original_text).replace(/[أإآ]/gu, 'ا');
   const separate = distinctDeliveredSubject(words);
   if (separate) return { names: [separate], standalone: false };
+  const deliveredReport = deliveredDespiteOtherAttachment(words);
+  if (deliveredReport) return { names: [deliveredReport], standalone: true };
   const completion = findReportedDelivery(words);
   if (completion?.index !== 0 || completion.groups?.leadingSubject) return null;
   const tail = words.slice(completion[0].length).trim().replace(/[.!]+$/u, '').trim();
