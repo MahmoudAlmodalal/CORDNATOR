@@ -762,7 +762,7 @@ function sheetRecordsByMonth(db, trainerId, months, now, targetsByMonth = new Ma
       // Read reply text only in scope. The last confirmed reply can differ
       // from the earliest delivery needed to compare a finished task's deadline.
       findReplyDetails ??= db.prepare(`SELECT CASE WHEN ? THEN (
-          SELECT MIN(${messageInstant('done')}) FROM messages done
+          SELECT MIN(COALESCE(${sqlExactInstant('done.original_at')}, ${sqlExactInstant('done.received_at')})) FROM messages done
           WHERE ${confirmedLink('done', 't')} AND done.outcome='done'
         ) END AS completed_instant, reply.original_text AS last_reply
         FROM tasks t

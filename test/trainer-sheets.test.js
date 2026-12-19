@@ -6829,3 +6829,23 @@ test('the Sheets writer puts an incomplete original in the forwarding month with
   assert.equal(ownedRows[0].values[1].userEnteredValue.stringValue, 'تقرير عابر للسنة');
   assert.equal(db.prepare('SELECT original_at FROM messages WHERE id=1').get().original_at, '2025-12-31');
 });
+
+test('monthly plans do not infer delivery timing from incomplete confirmed reply timestamps', t => {
+  const db = openDb();
+  t.after(() => db.close());
+  loadTrainers(db, [{ id: 'a', name: 'أحمد' }]);
+  db.exec(`INSERT INTO tasks(id,trainer_id,title,due_at,status,last_reply_id) VALUES
+    (1,'a','تقرير أول','2026-12-15T14:00:00Z','done',11),
+    (2,'a','تقرير ثان','2026-12-15T14:00:00Z','done',12);
+    INSERT INTO messages(id,message_key,original_text,original_at,received_at,trainer_id,type,review,task_id,outcome) VALUES
+    (1,'fixture:1','أرسل التقرير الأول',NULL,'2026-12-15T08:00:00Z','a','request','recorded',1,NULL),
+    (2,'fixture:2','أرسل التقرير الثاني',NULL,'2026-12-15T08:00:00Z','a','request','recorded',2,NULL),
+    (11,'fixture:11','رفعت الأول','2026-12-15','2026-12-15T14:30:00Z','a','reply','confirmed',1,'done'),
+    (12,'fixture:12','رفعت الثاني','2026-12-15T13:00:00','2026-12-15','a','reply','confirmed',2,'done');`);
+  const plan = sheetRecordsByMonth(db, 'a', ['2026-12'], new Date('2026-12-15T16:00:00Z')).get('2026-12').plans;
+  assert.deepEqual(plan.map(item => item.values.slice(3)), [
+    ['تم التسليم متأخر', 'آخر رد مؤكّد: رفعت الأول'],
+    [null, 'آخر رد مؤكّد: رفعت الثاني'],
+  ]);
+  assert.deepEqual(db.prepare('SELECT status FROM tasks ORDER BY id').all().map(r => r.status), ['done', 'done']);
+});
