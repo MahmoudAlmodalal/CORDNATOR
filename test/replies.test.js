@@ -2446,3 +2446,29 @@ test('last confirmed reply uses forwarding time when the original has no clock o
   initSchema(db);
   assert.equal(pending(), '1');
 });
+
+test('confirming a reply reads one task summary rather than materializing its confirmed history', t => {
+  const { db, incoming } = fixture(t);
+  db.exec(`WITH RECURSIVE history(id) AS (VALUES(10) UNION ALL SELECT id+1 FROM history WHERE id < 3010)
+    INSERT INTO messages(id,message_key,trainer_id,original_text,received_at,type,review,task_id,outcome)
+    SELECT id,'history:'||id,'a','متابعة تجريبية','2026-05-09T10:00:00Z','reply','confirmed',1,'followup' FROM history;
+    INSERT INTO messages(id,message_key,trainer_id,original_text,received_at,type,review,task_id,outcome)
+    VALUES(3011,'wrong-trainer','b','تم التسليم','2026-05-11T10:00:00Z','reply','confirmed',1,'done');`);
+  incoming(2, 'لسه ما أرسلت التقرير', 'a', '2026-05-10T09:00:00Z');
+  incoming(3, 'تم إرسال التقرير', 'a', '2026-05-08T09:00:00Z');
+  let summaries = 0;
+  const bounded = { prepare(sql) {
+    const statement = db.prepare(sql);
+    if (!sql.includes('ORDER BY') || !sql.includes('reply.id')) return statement;
+    return {
+      all() { assert.fail('must not collect every confirmed reply'); },
+      get(...parameters) { summaries++; return statement.get(...parameters); },
+    };
+  } };
+  const state = () => ({ ...db.prepare('SELECT status,last_reply_id FROM tasks WHERE id=1').get() });
+  confirmReply(bounded, 2, 1);
+  assert.deepEqual(state(), { status: 'following', last_reply_id: 2 });
+  confirmReply(bounded, 3, 1);
+  assert.deepEqual(state(), { status: 'done', last_reply_id: 2 });
+  assert.equal(summaries, 2);
+});

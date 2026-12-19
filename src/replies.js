@@ -513,15 +513,20 @@ function prepareReply(db, message) {
 
 function recompute(db, taskId) {
   if (taskId == null) return;
-  const replies = db.prepare(`
-    SELECT reply.id, reply.outcome FROM tasks t
-    JOIN messages reply ON ${confirmedLink('reply', 't')}
-    WHERE t.id=? ORDER BY ${confirmedReplyOrder('reply')}
-  `).all(taskId);
-  let status = 'waiting';
-  if (replies.length) status = replies.some(reply => reply.outcome === 'done') ? 'done' : 'following';
+  // A long reply history still needs only its latest reply and a boolean
+  // for whether any confirmed delivery exists.
+  const state = db.prepare(`
+    SELECT (SELECT reply.id FROM messages reply
+        WHERE ${confirmedLink('reply', 't')}
+        ORDER BY ${confirmedReplyOrder('reply')} LIMIT 1) AS latest,
+      EXISTS(SELECT 1 FROM messages reply
+        WHERE ${confirmedLink('reply', 't')} AND reply.outcome='done') AS delivered
+    FROM tasks t WHERE t.id=?
+  `).get(taskId);
+  if (!state) return;
+  const status = state.delivered ? 'done' : state.latest == null ? 'waiting' : 'following';
   db.prepare('UPDATE tasks SET status = ?, last_reply_id = ? WHERE id = ?')
-    .run(status, replies[0]?.id ?? null, taskId);
+    .run(status, state.latest, taskId);
 }
 
 function confirmReply(db, messageId, taskId) {
