@@ -1,4 +1,5 @@
 'use strict';
+const { isFrontedReportReply } = require('./replies');
 const { kpiEntry, hasMultipleKpiScores, hasNumberedKpiHeading } = require('./trainer-sheet-data');
 const { analysisText, messageBodyForIntent, politeRequest, startsWithQuestion, startsWithConditionalCompletion,
   startsWithUncertainCompletion, startsWithPlannedDelivery, startsWithInProgressDelivery,
@@ -53,7 +54,7 @@ function classify(text) {
       || isAttachmentAccessFollowup(copy) || parseReportAttachmentNotice(copy)?.subject != null || deliveryAfterAccessUpdate(copy) != null) return 'reply';
   if (politeRequest.test(copy) || requestAction.test(copy) || /^(?:[اأ]نشر|نشر)\s+/u.test(copy)) return 'request';
   if (/[؟?]/u.test(copy)) return 'reply';
-  if (startsWithDeliveryReply(copy)) return 'reply';
+  if (startsWithDeliveryReply(copy) || isFrontedReportReply(copy)) return 'reply';
   return 'unknown';
 }
 

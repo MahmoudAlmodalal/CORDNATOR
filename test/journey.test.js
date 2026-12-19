@@ -4508,6 +4508,76 @@ test('partial pages and their full resend only suggest the exact named report', 
   assert.equal(row(13).candidate_id, null, 'identical eligible titles require manual choice');
 });
 
+test('a named report before an active verb stays in review until its required section or pages are resent', async t => {
+  const { classify } = require('../src/assignments');
+  const { replyOutcome } = require('../src/replies');
+  const missing = 'تقرير الحضور رفعته بدون الخاتمة المطلوبة';
+  const pages = 'تقرير الحضور بعثته بس ناقص منه صفحتين';
+  const full = missing + ' وبعدين أرسلت تقرير الحضور كامل مع الخاتمة';
+  for (const text of [
+    missing, pages, 'تقرير الحضور أرسلته بدون قائمة المراجع المطلوبة',
+    'تقرير الحضور انرفع بدون الخاتمة المطلوبة',
+    missing + '، وبعدين رح أرسل تقرير الحضور مع الخاتمة',
+    missing + '، وبعدين أرسلت تقرير المتابعة كامل مع الخاتمة',
+  ]) {
+    assert.equal(classify(text), 'reply', text);
+    assert.equal(replyOutcome(text), 'followup', text);
+  }
+  for (const text of [full, pages + ' وبعدين رفعته كامل']) {
+    assert.equal(classify(text), 'reply', text);
+    assert.equal(replyOutcome(text), 'done', text);
+  }
+  for (const text of [
+    'تقرير الحضور رفعته بدون الخاتمة الاختيارية',
+    'تقرير الحضور رفعته بدون الخاتمة المطلوبة بكرا',
+    'تقرير الحضور رح أرفعه بدون الخاتمة المطلوبة',
+    'تقرير الحضور رفعت العرض بدون الخاتمة المطلوبة',
+    'السلام عليكم السلام عليكم ' + missing,
+  ]) assert.equal(classify(text), 'unknown', text);
+  assert.equal(classify('السلام عليكم، ' + missing), 'reply');
+  assert.equal(replyOutcome('تقرير الحضور رفعته بدون الخاتمة الاختيارية'), 'followup');
+  assert.equal(replyOutcome('تقرير الحضور رفعته بدون الخاتمة المطلوبة بكرا'), 'followup');
+  assert.equal(replyOutcome(missing + '؟'), 'followup');
+
+  const now = new Date('2027-01-01T10:00:00Z');
+  const { db, cards, forward, press, update, chat, api } = fixture(t, now);
+  const at = now.getTime() / 1000, due = '2027-01-02T15:00:00.000Z';
+  const row = id => ({ ...db.prepare('SELECT candidate_id,task_id,revision FROM messages WHERE id=?').get(id) });
+  const states = () => db.prepare('SELECT status FROM tasks ORDER BY id').all().map(task => task.status);
+  const notices = [];
+  api.answer = async (_id, notice) => notices.push(notice);
+  await forward(1, 'أرسل تقرير المتابعة بكرا الساعة ١٧', 42, at);
+  await forward(2, full, 42, at + 60);
+  assert.equal(row(2).candidate_id, null);
+  await forward(3, 'أرسل تقرير الحضور بكرا الساعة ١٧', 42, at + 120);
+  await forward(4, 'أرسل تقرير المتابعة بكرا الساعة ١٧', 42, at + 180);
+  db.prepare('UPDATE messages SET candidate_id=1 WHERE id=2').run();
+  await update({ callback_query: { id: 'stale-fronted-resend', from: { id: 11 },
+    data: `2:${row(2).revision}:confirm:1`, message: { chat, message_id: 1001 } } });
+  assert.match(notices.at(-1), /ما انحفظ الربط/u);
+  assert.match(cards.get(1001).text, /لا يوجد تكليف مطابق/u);
+  assert.equal(row(2).task_id, null);
+
+  for (const [index, reply] of [missing, pages, full].entries()) {
+    await forward(5 + index, reply, 42, at + 240 + index * 60);
+    assert.equal(row(5 + index).candidate_id, 3, reply);
+    assert.equal(row(5 + index).task_id, null);
+  }
+  await press(1004, 'تأكيد الربط');
+  await press(1005, 'تأكيد الربط');
+  assert.deepEqual(states(), ['waiting', 'following', 'waiting']);
+  assert.equal(dueReminderCount(db, new Date(due)), 3);
+  await press(1006, 'تأكيد الربط');
+  assert.deepEqual(states(), ['waiting', 'done', 'waiting']);
+  const reminders = [];
+  await sendReminders(db, new Date(due), async (_text, replyTo) => reminders.push(replyTo));
+  assert.deepEqual(reminders.sort(), [1000, 1003]);
+
+  await forward(8, 'أرسل تقرير الحضور بكرا الساعة ١٧', 42, at + 420);
+  await forward(9, missing, 42, at + 480);
+  assert.equal(row(9).candidate_id, null, 'identical eligible titles require manual choice');
+});
+
 test('a restored link leaves a task and reminder open until an explicit resend is confirmed', async t => {
   const now = new Date('2026-12-15T14:01:00Z');
   const { db, cards, forward, press } = fixture(t, now);

@@ -426,6 +426,25 @@ function reportsIncompletePages(delivery, leadingSubject) {
     (replacement == null || completedDocumentWithAttachment.exec(replacement)?.[1] !== subject);
 }
 
+// In «تقرير الحضور رفعته ...», ـه refers to the named report. Only
+// admit this order for an exact shortage, not for an arbitrary tail.
+const frontedActiveReportLead = new RegExp(String.raw`^(?<leadingSubject>${namedReportTitle})\s+(?:رفعته|ارسلته|بعثته|سلمته)(?=$|[^\p{L}\p{M}\p{N}_])`, 'u');
+
+function recognizedFrontedReport(words, lead = frontedActiveReportLead.exec(words)) {
+  if (!lead) return null;
+  const subject = lead.groups.leadingSubject;
+  const delivery = words.slice(lead[0].length).trim();
+  const pages = reportedPageShortage(delivery, subject);
+  if (pages?.subject === subject) return lead;
+  for (const section of reportedRequiredFeatures(delivery, subject, requiredSectionFeatures)) {
+    if (section.subject === subject) return lead;
+  }
+  return null;
+}
+
+// The classifier has already normalized the body and removed one greeting.
+const isFrontedReportReply = body => recognizedFrontedReport(body.replace(/[أإآ]/gu, 'ا')) != null;
+
 // A promised, missing, failed or still-uploading attachment is not a delivery.
 // Keep other files, ambiguous timing and already completed sends distinct.
 const deferredAttachmentTime = String.raw`(?:بكرا|بكر[ةه]|غدا?|بعدين|لاحقا)`;
@@ -616,13 +635,17 @@ function replyOutcome(text) {
       || startsWithUncertainCompletion(words) || startsWithPlannedDelivery(words)
       || startsWithInProgressDelivery(words) || startsWithNegatedDelivery(words)
       || passiveDeliveryHasFutureTiming(words) || /[؟?]/u.test(words)) return 'followup';
+  const frontedLead = frontedActiveReportLead.exec(words);
+  const fronted = recognizedFrontedReport(words, frontedLead);
+  // A manually reviewed title-first message still needs reliable delivery evidence.
+  if (frontedLead && !fronted) return 'followup';
   if (standaloneLink) return standaloneLink.replaced ? 'done' : 'followup';
   if (standaloneAttachment) return reportAttachmentReplacement(standaloneAttachment) ? 'done' : 'followup';
   if (isAttachmentAccessFollowup(words)) return 'followup';
   if (correctedAttachment || separateAccessReport) return 'done';
   const replacement = deliveryAfterAccessUpdate(words);
   if (replacement != null) return replacement;
-  const completion = findReportedDelivery(words);
+  const completion = fronted ?? findReportedDelivery(words);
   if (!completion) return 'followup';
   // Check the delivery clause, not a later comment about another file.
   const delivery = words.slice(completion.index + completion[0].length).trim();
@@ -768,7 +791,7 @@ function deliverySubjectForReply(reply) {
   if (separate) return { names: [separate], standalone: false };
   const deliveredReport = deliveredDespiteOtherAttachment(words);
   if (deliveredReport) return { names: [deliveredReport], standalone: true };
-  const completion = findReportedDelivery(words);
+  const completion = recognizedFrontedReport(words) ?? findReportedDelivery(words);
   if (completion?.index !== 0) return null;
   const delivery = words.slice(completion[0].length).trim();
   const leadingSubject = completion.groups?.leadingSubject;
@@ -880,4 +903,4 @@ function confirmReply(db, messageId, taskId) {
 }
 
 module.exports = { replyOutcome, candidates, suggestTask, requestAfterReply, hasAmbiguousDeliveryMatch, prioritizeDeliveryChoices, deliveryProposalConflict, prepareReply, confirmReply, recompute,
-  groupedProposalCandidates, confirmedReplyOrder, confirmedLink, awaitingReview, excludedFromReview, reportsDeliveryAccessFailure };
+  groupedProposalCandidates, confirmedReplyOrder, confirmedLink, awaitingReview, excludedFromReview, reportsDeliveryAccessFailure, isFrontedReportReply };
