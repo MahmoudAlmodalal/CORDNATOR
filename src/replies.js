@@ -6,7 +6,8 @@ const { analysisText, messageBodyForIntent, startsWithQuestion, completionReport
   startsWithUncertainCompletion, startsWithPlannedDelivery, startsWithInProgressDelivery,
   startsWithNegatedDelivery, passiveDeliveryHasFutureTiming, attachmentAccessIssue, definiteLink, linkNoun, linkExpiry, brokenOrDeletedLink,
   sentAttachmentReference, namedReportTitle, ordinalVideo,
-  startsWithAccessFailure, isAttachmentAccessFollowup, parseLinkIssueContinuation, parseLinkProblemNotice, parseReportAttachmentNotice, attachmentNotReceived, deliveryAfterAccessUpdate, normalizePermissionScreenPunctuation } = require('./arabic-message');
+  startsWithAccessFailure, isAttachmentAccessFollowup, parseLinkIssueContinuation, parseLinkProblemNotice, parseReportAttachmentNotice, attachmentNotReceived,
+  attachmentUploadFailure, attachmentTransferNoun, deliveryAfterAccessUpdate, normalizePermissionScreenPunctuation } = require('./arabic-message');
 
 function confirmedReplyOrder(alias) {
   const received = sqlExactInstant(`${alias}.received_at`);
@@ -394,8 +395,6 @@ const deferredAttachmentTime = String.raw`(?:بكرا|بكر[ةه]|غدا?|بع�
 const explicitFutureAttachmentVerb = String.raw`رح\s+(?:ابعت|ابعث|ارسل|ارفع)(?:لك)?`;
 const deferredAttachmentVerb = String.raw`(?:ب(?:بعت|بعث|رسل|رفع)(?:لك)?|${explicitFutureAttachmentVerb})`;
 const pendingAttachmentName = String.raw`(?:${attachmentName}|مرفق\s+(${pagedDocument}))`;
-const attachmentUploadFailure = String.raw`(?:فشل|انقطع|توقف|وقف)`;
-const attachmentTransferNoun = String.raw`(?:رفع|تحميل|ارسال)`;
 const incompleteAttachmentStatus = String.raw`(?:(?:قيد|جار(?:ي)?)\s+(?:الرفع|التحميل|الارسال)|عم\s+(?:ينرفع|ينبعت|ينرسل)|ناقص|مفقود|${attachmentUploadFailure}\s+${attachmentTransferNoun}ه)`;
 const incompleteAttachmentAction = String.raw`(?:(?:${attachmentUploadFailure}|جار(?:ي)?)\s+${attachmentTransferNoun}|عم\s+(?:برفع|بحمل|ببعت|ببعث|برسل))`;
 const pendingAttachmentParts = [

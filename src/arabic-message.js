@@ -119,10 +119,15 @@ function parseLinkIssueContinuation(words) {
 // These exact opening statuses describe the named file, rather than a
 // later unrelated delivery. Avoid treating other occurrences as instructions.
 const attachmentNotReceived = String.raw`(?:ما\s+(?:وصلش?|انبعتش?|انرفعش?|ترفعش?)|لم\s+(?:يصل|يرفع|يتم\s+رفعه))(?:\s+للمستلمين)?`;
-const reportedAttachmentProblem = String.raw`(?:${attachmentNotReceived}|(?:(?:طلع|كان)\s+)?(?:فاضي|فارغ)ا?|(?:ناقص|مفقود)|(?:(?:لسه|لسا|لسى)\s+)?(?:(?:قيد|جار(?:ي)?)\s+(?:الرفع|التحميل|ال[اأإ]رسال|رفعه|تحميله|[اأإ]رساله)|عم\s+(?:ينرفع|ينبعت|ينرسل)))`;
-const reportAttachmentNotice = new RegExp(String.raw`^${leadingConjunction}(?:(?:(ملف|مرفق)\s+)?(${namedReportTitle})|الملف|المرفق|التقرير)\s+${reportedAttachmentProblem}(?:(?:\s*[،,؛;.!]+\s*|\s+)((?:و\s*)?(?:بعدين|بعدها|ثم)\s+\S.*))?\s*[.،,؛;!]*$`, 'u');
+const attachmentUploadFailure = String.raw`(?:فشل|انقطع|توقف|وقف)`;
+const attachmentTransferNoun = String.raw`(?:رفع|تحميل|[اأإ]رسال)`;
+const reportedAttachmentProblem = String.raw`(?:${attachmentNotReceived}|${attachmentUploadFailure}\s+${attachmentTransferNoun}ه|(?:(?:طلع|كان)\s+)?(?:فاضي|فارغ)ا?|(?:ناقص|مفقود)|(?:(?:لسه|لسا|لسى)\s+)?(?:(?:قيد|جار(?:ي)?)\s+(?:الرفع|التحميل|ال[اأإ]رسال|رفعه|تحميله|[اأإ]رساله)|عم\s+(?:ينرفع|ينبعت|ينرسل)))`;
+const reportAttachmentObject = String.raw`(?:(?:(ملف|مرفق)\s+)?(${namedReportTitle})|الملف|المرفق|التقرير)`;
+const reportAttachmentSequel = String.raw`(?:(?:\s*[،,؛;.!]+\s*|\s+)((?:و\s*)?(?:بعدين|بعدها|ثم)\s+\S.*))?\s*[.،,؛;!]*$`;
+const reportAttachmentNotice = new RegExp(String.raw`^${leadingConjunction}${reportAttachmentObject}\s+${reportedAttachmentProblem}${reportAttachmentSequel}`, 'u');
+const reportTransferFailure = new RegExp(String.raw`^${leadingConjunction}${attachmentUploadFailure}\s+${attachmentTransferNoun}\s+${reportAttachmentObject}${reportAttachmentSequel}`, 'u');
 function parseReportAttachmentNotice(words) {
-  const match = reportAttachmentNotice.exec(words);
+  const match = reportAttachmentNotice.exec(words) ?? reportTransferFailure.exec(words);
   return match == null ? null : { artifact: match[1], subject: match[2], correction: match[3] };
 }
 const startsWithAccessFailure = normalized => standaloneAccessReport.test(normalizePermissionScreenPunctuation(normalized)) ||
@@ -171,5 +176,5 @@ module.exports = { analysisText, messageBodyForIntent, stripOpeningGreeting, pol
   startsWithConditionalCompletion, startsWithUncertainCompletion, startsWithPlannedDelivery,
   startsWithInProgressDelivery, startsWithDeliveryReply, startsWithNegatedDelivery, passiveDeliveryHasFutureTiming,
   attachmentAccessIssue, definiteLink, linkNoun, linkExpiry, brokenOrDeletedLink, sentAttachmentReference, namedReportTitle, ordinalVideo,
-  startsWithAccessFailure, isAttachmentAccessFollowup, parseLinkIssueContinuation, parseLinkProblemNotice, parseReportAttachmentNotice, attachmentNotReceived,
+  startsWithAccessFailure, isAttachmentAccessFollowup, parseLinkIssueContinuation, parseLinkProblemNotice, parseReportAttachmentNotice, attachmentNotReceived, attachmentUploadFailure, attachmentTransferNoun,
   deliveryAfterAccessUpdate, normalizePermissionScreenPunctuation };

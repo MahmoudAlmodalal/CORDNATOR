@@ -3930,6 +3930,59 @@ test('named link notices never fall back to a different report or confirm a stal
   assert.equal(reply(11).candidate_id, 9, 'unnamed notices retain recency fallback');
 });
 
+test('an explicit standalone upload failure only allows a confirmed resend of its named document', async t => {
+  const { classify } = require('../src/assignments');
+  const { replyOutcome } = require('../src/replies');
+  const failed = 'فشل رفع مرفق تقرير الحضور';
+  const interrupted = 'انقطع تحميل ملف تقرير الحضور';
+  const resent = failed + ' بعدين أعدت إرسال مرفق تقرير الحضور';
+  for (const text of [
+    failed, interrupted, 'مرفق تقرير الحضور فشل رفعه', 'ملف تقرير الحضور توقّف تحميله',
+    failed + ' بعدها أرسلت مرفق تقرير المتابعة',
+    interrupted + ' وبعدين أرسلت تقرير المتابعة',
+    failed + ' بعدين رح أرسل مرفق تقرير الحضور',
+    failed + '، وبعدين أرسلت المرفق',
+    resent + ' بس ما وصل',
+  ]) {
+    assert.equal(classify(text), 'reply', text);
+    assert.equal(replyOutcome(text), 'followup', text);
+  }
+  for (const text of [
+    resent, interrupted + '، وبعدين أرسلت تقرير الحضور',
+    'مرفق تقرير الحضور فشل إرساله وبعدين أرسلت تقرير الحضور كامل',
+  ]) {
+    assert.equal(classify(text), 'reply', text);
+    assert.equal(replyOutcome(text), 'done', text);
+  }
+  assert.equal(classify('فشل رفع الملف'), 'unknown');
+  assert.equal(replyOutcome('فشل رفع الملف بعدين أرسلت تقرير الحضور'), 'followup');
+  assert.equal(replyOutcome('أرسلت تقرير الحضور بس فشل رفع مرفق تقرير المتابعة'), 'done');
+
+  const now = new Date('2027-01-01T10:00:00Z');
+  const { db, forward, press } = fixture(t, now);
+  const at = now.getTime() / 1000, due = '2027-01-02T15:00:00.000Z';
+  const states = () => db.prepare('SELECT status FROM tasks ORDER BY id').all().map(task => task.status);
+  const proposal = id => db.prepare('SELECT candidate_id FROM messages WHERE id=?').get(id).candidate_id;
+  await forward(1, 'أرسل تقرير المتابعة بكرا الساعة ١٧', 42, at);
+  await forward(2, failed, 42, at + 60);
+  assert.equal(proposal(2), null);
+  await forward(3, 'أرسل تقرير الحضور بكرا الساعة ١٧', 42, at + 120);
+  await forward(4, failed + ' بعدها أرسلت مرفق تقرير المتابعة', 42, at + 180);
+  assert.equal(proposal(4), 3);
+  await press(1003, 'تأكيد الربط');
+  assert.deepEqual(states(), ['waiting', 'following']);
+  const reminders = [];
+  const remind = () => sendReminders(db, new Date(due), async (_text, replyTo) => reminders.push(replyTo));
+  await remind();
+  assert.deepEqual(reminders.sort(), [1000, 1002]);
+  await forward(5, resent, 42, at + 240);
+  assert.deepEqual(states(), ['waiting', 'following']);
+  await press(1004, 'تأكيد الربط');
+  await remind();
+  assert.deepEqual(states(), ['waiting', 'done']);
+  assert.deepEqual(reminders, [1000, 1002]);
+});
+
 test('a restored link leaves a task and reminder open until an explicit resend is confirmed', async t => {
   const now = new Date('2026-12-15T14:01:00Z');
   const { db, cards, forward, press } = fixture(t, now);
