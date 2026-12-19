@@ -361,12 +361,17 @@ function requiredReportSection(section) {
 const requiredReportSectionPair = String.raw`(?:${bothOrders(conclusionSection + sectionQualifier, referenceSection + sectionQualifier)}|${bothOrders(conclusionSection, referenceSection)}\s+(?:ال)?مطلوبت(?:ين|ان))`;
 const reportSectionPairReplacement = String.raw`${sectionReplacementLead}${bothOrders(conclusionSection + sectionQualifier + '?', referenceSection + sectionQualifier + '?')}`;
 
-// A signature and a conclusion are separate requirements; a signed
-// copy or a conclusion by itself cannot satisfy this combined notice.
-const requiredSignatureAndConclusion = String.raw`(?:${bothOrders(requiredSignature, conclusionSection + sectionQualifier)}|${bothOrders(signatureName, conclusionSection)}\s+(?:ال)?مطلوب(?:ين|ان))`;
-const namedSignature = String.raw`${signatureName}(?:\s+(?:ال)?مطلوب)?`;
-const namedConclusion = conclusionSection + sectionQualifier + '?';
-const restoredSignatureAndConclusion = String.raw`(?:${sectionReplacementLead}${bothOrders(namedSignature, namedConclusion)}|${signed}\s+(?:مع\s+|ب)${namedConclusion})`;
+// Keep an exact pair of explicitly required elements attached to the
+// same report. A marked copy or an added section alone cannot satisfy it.
+function requiredReportMarkAndSection(mark, restoredMark, section) {
+  const required = String.raw`(?:${bothOrders(requiredFeatureName(mark), section + sectionQualifier)}|${bothOrders(mark, section)}\s+(?:ال)?مطلوب(?:ين|ان))`;
+  const namedMark = String.raw`${mark}(?:\s+(?:ال)?مطلوب)?`;
+  const namedSection = section + sectionQualifier + '?';
+  const restored = String.raw`(?:${sectionReplacementLead}${bothOrders(namedMark, namedSection)}|${restoredMark}\s+(?:مع\s+|ب)${namedSection})`;
+  return requiredDocumentFeature(required, restored, {
+    absent: String.raw`(?:ناقص|مفقود|غير\s+موجود)(?:ين|ان)`,
+  });
+}
 
 const requiredSectionFeatures = [
   requiredDocumentFeature(requiredReportSectionPair, reportSectionPairReplacement, {
@@ -377,9 +382,10 @@ const requiredSectionFeatures = [
 ];
 const requiredFeatures = [
   ...requiredSectionFeatures,
-  requiredDocumentFeature(requiredSignatureAndConclusion, restoredSignatureAndConclusion, {
-    absent: String.raw`(?:ناقص|مفقود|غير\s+موجود)(?:ين|ان)`,
-  }),
+  requiredReportMarkAndSection(signatureName, signed, conclusionSection),
+  requiredReportMarkAndSection(signatureName, signed, referenceSection),
+  requiredReportMarkAndSection(sealName, sealed, conclusionSection),
+  requiredReportMarkAndSection(sealName, sealed, referenceSection),
   requiredDocumentFeature(requiredSignature, String.raw`${signed}|بالتوقيع\s+المطلوب|${restoredPair}`),
   requiredDocumentFeature(requiredSeal, String.raw`${sealed}|بالختم\s+المطلوب|${restoredPair}`),
   requiredDocumentFeature(requiredPair, restoredPair),
