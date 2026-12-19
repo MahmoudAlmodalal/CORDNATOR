@@ -825,6 +825,77 @@ test('an upload request is completed only by a confirmed positive upload reply',
     ['ما رفعتش التقرير', 'رفعت التقرير؟', 'رفعتش التقرير بس رفعت الفيديو', 'رَفعت التقرير']);
 });
 
+test('moving a confirmed delivery refreshes both task states and only reopens the original reminder', async t => {
+  const now = new Date('2027-01-01T10:00:00Z');
+  const { db, forward, update, cards, press, chat, api } = fixture(t, now);
+  const at = now.getTime() / 1000;
+  const tasks = () => db.prepare('SELECT id,status,last_reply_id,due_at,last_reminder_for FROM tasks ORDER BY id')
+    .all().map(row => ({ ...row }));
+  const delivery = () => ({ ...db.prepare('SELECT review,task_id,draft,outcome FROM messages WHERE id=4').get() });
+  const exportVersion = () => db.prepare("SELECT value FROM settings WHERE key='export_pending'").get()?.value;
+  const firstFollowup = 'لسه ما أرسلت تقرير الحضور';
+  const laterFollowup = 'لسه ما أرسلت ملخص الورشة';
+
+  await forward(1, 'أرسل تقرير الحضور بتاريخ 2027-01-02 الساعة ١٧', 42, at);
+  await forward(2, firstFollowup, 42, at + 60);
+  await press(1001, 'تأكيد الربط');
+  await forward(3, 'أرسل ملخص الورشة بتاريخ 2027-01-02 الساعة ١٨', 42, at + 120);
+  await forward(4, 'رفعت تقرير الحضور', 42, at + 180);
+  await press(1003, 'اختيار تكليف');
+  await press(1003, '#1');
+  await press(1003, 'تأكيد الربط والتعديل');
+  await forward(5, laterFollowup, 42, at + 240);
+  await press(1004, 'اختيار تكليف');
+  await press(1004, '#3');
+  await press(1004, 'تأكيد الربط والتعديل');
+  const firstDue = '2027-01-02T15:00:00.000Z';
+  const secondDue = '2027-01-02T16:00:00.000Z';
+  const before = [
+    { id: 1, status: 'done', last_reply_id: 4, due_at: firstDue, last_reminder_for: null },
+    { id: 3, status: 'following', last_reply_id: 5, due_at: secondDue, last_reminder_for: null },
+  ];
+  assert.deepEqual(tasks(), before);
+  const version = exportVersion();
+
+  const stage = async () => {
+    await press(1003, 'اختيار تكليف آخر');
+    await press(1003, '#3');
+    assert.match(cards.get(1003).text, /راجِع التعديل ثم أكّده/u);
+    assert.equal(JSON.parse(delivery().draft).task_id, 3);
+    assert.equal(delivery().task_id, 1);
+    assert.deepEqual(tasks(), before);
+    assert.equal(exportVersion(), version);
+  };
+  await stage();
+  await press(1003, 'إلغاء');
+  assert.deepEqual(delivery(), { review: 'confirmed', task_id: 1, draft: null, outcome: 'done' });
+  assert.deepEqual(tasks(), before);
+  assert.equal(exportVersion(), version);
+  await stage();
+  await press(1003, 'تأكيد الربط والتعديل');
+  assert.deepEqual(delivery(), { review: 'confirmed', task_id: 3, draft: null, outcome: 'done' });
+  const moved = [{ ...before[0], status: 'following', last_reply_id: 2 }, { ...before[1], status: 'done' }];
+  assert.deepEqual(tasks(), moved);
+  assert.notEqual(exportVersion(), version);
+
+  const lookups = [];
+  api.send = async (text, replyTo) => lookups.push({ text, replyTo });
+  for (const [record, message_id] of [[1, 6], [3, 7]]) {
+    await update({ message: { chat, from: { id: 11 }, message_id, text: '/task ' + record } });
+  }
+  assert.deepEqual(lookups.map(result => result.replyTo), [1000, 1002]);
+  assert.ok(cards.get(1000).text.includes('آخر ردّ مؤكّد: ' + firstFollowup));
+  assert.ok(cards.get(1002).text.includes('آخر ردّ مؤكّد: ' + laterFollowup));
+  const alerts = [];
+  for (const due of ['2027-01-02T14:59:59.000Z', firstDue, secondDue]) {
+    await sendReminders(db, new Date(due), async (text, replyTo) => alerts.push({ text, replyTo }));
+  }
+  assert.equal(alerts.length, 1);
+  assert.equal(alerts[0].replyTo, 1000);
+  assert.match(alerts[0].text, /2027-01-02 17:00/u);
+  assert.deepEqual(tasks(), [{ ...moved[0], last_reminder_for: firstDue }, moved[1]]);
+});
+
 test('a repeated missing-page report keeps the linked assignment and reminder open', async t => {
   const { replyOutcome } = require('../src/replies');
   for (const reply of ['أرسلت التقرير بس التقرير ناقص صفحتين', 'أرسلت التقرير بس الملف ناقص صفحتين',
