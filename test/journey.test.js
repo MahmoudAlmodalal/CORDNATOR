@@ -1298,6 +1298,28 @@ test('a time attached to a referenced meeting cannot trigger a reminder', async 
   assert.equal(alerts[0][1], 1000);
 });
 
+test('a lecture time cannot trigger the assignment reminder but a confirmed delivery hour can', async t => {
+  const { db, forward, update, chat } = fixture(t);
+  await forward(1, 'أرسل التقرير بكرا بعد المحاضرة الساعة ١٧', 42);
+  const task = () => db.prepare('SELECT due_at,due_draft FROM tasks WHERE id=1').get();
+  assert.equal(task().due_at, null);
+  assert.equal(JSON.parse(task().due_draft).day, '2025-01-07');
+  const alerts = [];
+  const tick = iso => sendReminders(db, new Date(iso), async (...args) => { alerts.push(args); });
+  await tick('2025-01-07T15:00:00Z');
+  assert.deepEqual(alerts, []);
+  await update({ message: { chat, from: { id: 11 }, message_id: 2, text: '١٨:٣٠',
+    reply_to_message: { message_id: 1000 } } });
+  assert.deepEqual({ ...task() }, { due_at: '2025-01-07T16:30:00.000Z', due_draft: null });
+  await tick('2025-01-07T16:29:00Z');
+  assert.deepEqual(alerts, []);
+  await tick('2025-01-07T16:30:00Z');
+  await tick('2025-01-07T16:31:00Z');
+  assert.equal(alerts.length, 1);
+  assert.match(alerts[0][0], /2025-01-07 18:30/u);
+  assert.equal(alerts[0][1], 1000);
+});
+
 test('offering after the meeting as an alternative does not schedule the first deadline', async t => {
   const { db, cards, forward, update, chat } = fixture(t);
   await forward(1, 'يرجى إرسال التقرير بكرا الساعة ١٧ أو بعد الاجتماع', 42);

@@ -661,6 +661,39 @@ test('a date or clock belonging to a referenced meeting does not become a deadli
   assert.equal(independent.dueAt, '2026-12-15T15:00:00.000Z');
 });
 
+test('training session timing does not override the deadline or a deliverable title', () => {
+  const anchor = '2026-12-31T14:00:00Z';
+  for (const input of [
+    'أرسل التقرير بكرا بعد المحاضرة الساعة ١٧',
+    'أرسل التقرير بكرا بعد ما يخلص الاجتماع الساعة ١٧',
+    'أرسل التقرير بكرا عقب انتهاء الورشة الساعة ١٧',
+  ]) {
+    const { dueAt, draft } = parseDue(input, anchor);
+    assert.equal(dueAt, null, input);
+    assert.equal(draft.day, '2027-01-01', input);
+    assert.equal(draft.hour, null, input);
+  }
+  for (const input of [
+    'أرسل التقرير قبل ورشة بكرا الساعة ١٧',
+    'أرسل التقرير بعد التدريب بكرا الساعة ١٧',
+  ]) {
+    const { dueAt, draft } = parseDue(input, anchor);
+    assert.equal(dueAt, null, input);
+    assert.equal(draft.day, null, input);
+    assert.equal(draft.hour, null, input);
+  }
+  for (const input of [
+    'أرسل التقرير بعد التدريب بكرا الساعة ١٧، موعد التسليم السبت الساعة ١٨',
+    'الورشة بكرا الساعة ١٧؛ تسليم ملخص المحاضرة السبت الساعة ١٨',
+  ]) {
+    assert.deepEqual(parseDue(input, anchor), { dueAt: '2027-01-02T16:00:00.000Z', draft: null }, input);
+  }
+  for (const input of ['أرسل ملخص المحاضرة بكرا الساعة ١٧', 'ارفع تسجيل الورشة بكرا الساعة ١٧']) {
+    assert.equal(parseDue(input, anchor).dueAt, '2027-01-01T15:00:00.000Z', input);
+  }
+  assert.equal(parseDue('ابعتلي تسجيل المحاضرة بكرا', anchor).dueAt, '2027-01-01T21:59:00.000Z');
+});
+
 test('a meeting offered as a deadline alternative leaves the date and time open', () => {
   const anchor = '2026-12-14T13:00:00Z';
   for (const input of [

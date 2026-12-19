@@ -337,7 +337,7 @@ function calendarCandidates(text, anchor) {
   for (const match of compactNamed) {
     const [, days, name, year] = match;
     const suffix = text.slice(match.index + match[0].length);
-    if (!year || cutoffBeforeCompactDate.test(text.slice(0, compactDateBounds(text, match).start)) || otherEventMention.test(text) ||
+    if (!year || cutoffBeforeCompactDate.test(text.slice(0, compactDateBounds(text, match).start)) || hasOtherEventMention(text) ||
         /^\s+(?:ه|هجري)(?![\p{L}\p{M}\p{N}_])/u.test(suffix)) {
       candidates.push(null);
       continue;
@@ -352,7 +352,7 @@ function calendarCandidates(text, anchor) {
   if (nonCivilMonthDay.test(text) || unresolvedAnnualBoundary.test(text)) candidates.push(null);
   if (!boundaries.length && !numbered.length) return candidates;
   // A cutoff or another event's date is not a delivery date.
-  if (beforeCalendarBoundaryDay.test(text) || otherEventMention.test(text)) return [...candidates, null];
+  if (beforeCalendarBoundaryDay.test(text) || hasOtherEventMention(text)) return [...candidates, null];
   for (const { date } of boundaries) candidates.push(date);
   for (const match of numbered) candidates.push(...numberedRelativeMonthDates(match, anchor));
   return candidates;
@@ -365,7 +365,7 @@ function ordinaryCalendarCandidates(text, anchor) {
     ...[...text.matchAll(explicitNamedDate)].map(match => {
       const [, day, month, year] = match;
       const suffix = text.slice(match.index + match[0].length);
-      if (beforeNamedDate.test(text) || otherEventMention.test(text) || /^\s+(?:ه|هجري)(?![\p{L}\p{M}\p{N}_])/u.test(suffix)) {
+      if (beforeNamedDate.test(text) || hasOtherEventMention(text) || /^\s+(?:ه|هجري)(?![\p{L}\p{M}\p{N}_])/u.test(suffix)) {
         return null;
       }
       return [year, gregorianMonths.get(month.replace(/\s+/gu, ' ')), day];
@@ -667,7 +667,7 @@ const correctedDayPhrase = new RegExp(
 
 function conflictDayChoices(text, anchor) {
   const [original, ...corrections] = text.split(inlineDayCorrection);
-  if (!corrections.length || otherEventMention.test(text)) return null;
+  if (!corrections.length || hasOtherEventMention(text)) return null;
   const onlyDay = phrase => {
     const days = [...new Set(calendarCandidates(phrase, anchor))];
     return days.length === 1 ? days[0] ?? null : null;
@@ -695,18 +695,26 @@ function conflictDayChoices(text, anchor) {
   return parts.includes(null) || choices.length > maxCalendarChoices ? [] : choices;
 }
 const meetingWords = '(?:ال)?(?:اجتماع|لقاء)';
-const separateMeeting = new RegExp(String.raw`(?:^|:\s*)(?:(?:عندي|عندنا|لدينا|عنا|فيه)\s+)?${meetingWords}(?![\p{L}\p{M}\p{N}_])`, 'u');
+const trainingEventWords = String.raw`(?:ال)?(?:محاضر[ةه]|ورش[ةه](?:\s+عمل)?|تدريب)`;
+const sessionWords = String.raw`(?:${meetingWords}|${trainingEventWords})`;
+const separateSession = new RegExp(String.raw`(?:^|:\s*)(?:(?:عندي|عندنا|لدينا|عنا|فيه)\s+)?${sessionWords}(?![\p{L}\p{M}\p{N}_])`, 'u');
 const workStartWords = String.raw`(?:بدء|بداي[ةه])\s+العمل`;
 const separateWorkStart = new RegExp(String.raw`(?:^|:\s*)(?:موعد\s+)?${workStartWords}(?![\p{L}\p{M}\p{N}_])`, 'u');
 // A final deadline is independently labeled only when it explicitly says delivery.
 const deliveryLabel = /^[وف]?(?:(?:موعد\s+)?(?:ال)?تسليم|(?:اخر\s+(?:موعد|وقت)|(?:الموعد|الوقت)\s+النهائي)\s+(?:لل|ل|ال)?تسليم)(?![\p{L}\p{M}\p{N}_])/u;
 // Recognize an independently phrased delivery instruction, not every mention of an offset.
 const deliveryInstruction = /^(?:(?:يرجى|الرجاء|برجاء|نرجو|من فضلك|لو سمحت)\s+)?(?:ارسل|ارسال|ابعت(?:لي|لنا)?|ابعث(?:لي|لنا)?|ارفع|رفع|سلم|تسليم)\s+/u;
-const otherEventMention = dayPhrase(String.raw`(?:${meetingWords}|${workStartWords})`);
+const meetingOrWorkMention = dayPhrase(String.raw`(?:${meetingWords}|${workStartWords})`);
 const eventHourOffset = String.raw`(?:ساع[ةه]|ساعت(?:ين|ان)|0*[1-9]\d*\s+ساع(?:[ةه]|ات))\s+من\s+`;
-const relativeMeeting = dayPhrase(String.raw`(?:بعد|عقب)\s+(?:${eventHourOffset})?(?:موعد\s+)?${meetingWords}`);
+const sessionEnding = String.raw`(?:ما\s+)?(?:يخلص|تخلص|ينتهي|تنتهي|انتهاء|نهاي[ةه])\s+`;
+const relativeSession = dayPhrase(String.raw`(?:بعد|عقب)\s+(?:${eventHourOffset})?(?:${sessionEnding}|موعد\s+)?${sessionWords}`);
 const relativeWorkStart = dayPhrase(String.raw`(?:بعد|عقب)\s+(?:${eventHourOffset})?(?:موعد\s+)?${workStartWords}`);
-const beforeEvent = dayPhrase(String.raw`قبل\s+(?:(?:يوم(?:ين)?|اسبوع(?:ين)?|ساع[ةه]|ساعتين|\d+\s+(?:ايام|يوما?|ساعات|ساع[ةه]))\s+من\s+)?(?:موعد\s+)?(?:${meetingWords}|${workStartWords})`);
+const beforeEvent = dayPhrase(String.raw`قبل\s+(?:(?:يوم(?:ين)?|اسبوع(?:ين)?|ساع[ةه]|ساعتين|\d+\s+(?:ايام|يوما?|ساعات|ساع[ةه]))\s+من\s+)?(?:موعد\s+)?(?:${sessionWords}|${workStartWords})`);
+// Event names can also be part of a deliverable title. Only a reference
+// such as "after the lecture" makes the training event part of the timing.
+function hasOtherEventMention(text) {
+  return meetingOrWorkMention.test(text) || relativeSession.test(text) || beforeEvent.test(text);
+}
 const clauseBreak = /[،,؛;\r\n]+/u;
 const fileFormatToken = String.raw`\.?(?:pdf|docx|xlsx|pptx)\.?`;
 const bareFileFormat = new RegExp(String.raw`^${fileFormatToken}$`, 'iu');
@@ -754,10 +762,10 @@ function afterAnnualReportTitle(clause) {
 
 function isSeparateEvent(clause, anchor) {
   if (separateWorkStart.test(clause)) return true;
-  const meeting = separateMeeting.exec(clause);
-  if ((meeting || relativeMeeting.test(clause) || beforeEvent.exec(clause)?.index === 0) && findClock(clause)) return true;
-  if (!meeting) return false;
-  const details = clause.slice(meeting.index + meeting[0].length);
+  const session = separateSession.exec(clause);
+  if ((session || relativeSession.test(clause) || beforeEvent.exec(clause)?.index === 0) && findClock(clause)) return true;
+  if (!session) return false;
+  const details = clause.slice(session.index + session[0].length);
   return numberedCalendarDaySpan.test(details) || calendarDaySpan.test(details) || unresolvedAnnualBoundary.test(details)
     || calendarCandidates(details, anchor).some(Boolean);
 }
@@ -789,7 +797,7 @@ function separateDeliveryClause(normalized, anchor) {
     .map(clause => clause.trim()).filter(clause => clause && !fileFormatOnly.test(clause));
   if (clauses.length < 2) return null;
   if (clauses.length > 2) {
-    const explicitDelivery = clauses.some(clause => deliveryLabel.test(clause) && !otherEventMention.test(clause));
+    const explicitDelivery = clauses.some(clause => deliveryLabel.test(clause) && !hasOtherEventMention(clause));
     const separateContext = explicitDelivery && clauses.some(clause => !deliveryLabel.test(clause) &&
       (isSeparateEvent(clause, anchor) || afterAnnualReportTitle(clause) === ''));
     return separateContext ? { competingClauses: true } : null;
@@ -802,7 +810,7 @@ function separateDeliveryClause(normalized, anchor) {
     return Boolean(offset && !alternativeDays.test(clause) &&
       calendarOffsetTail.test(clause.slice(offset.index + offset[0].length)));
   });
-  if (delivery.length !== 1 || otherEventMention.test(delivery[0])) return null;
+  if (delivery.length !== 1 || hasOtherEventMention(delivery[0])) return null;
   const other = clauses.find(clause => clause !== delivery[0]);
   const reportTail = afterAnnualReportTitle(other);
   return isSeparateEvent(other, anchor) || (deliveryLabel.test(delivery[0]) && reportTail === '')
@@ -851,7 +859,7 @@ function parseDue(text, anchorIso) {
   const wording = labeledDelivery ?? normalized;
   // An event start is a cutoff, not a time at which to remind about delivery.
   if (beforeEvent.test(wording)) return startDue(anchorIso);
-  const reference = [relativeMeeting.exec(wording), relativeWorkStart.exec(wording)]
+  const reference = [relativeSession.exec(wording), relativeWorkStart.exec(wording)]
     .filter(Boolean).sort((a, b) => a.index - b.index)[0];
   // A clock or date after a relative event can belong to that event. Keep
   // only independent delivery details in the same clause before it.
