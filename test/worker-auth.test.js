@@ -388,7 +388,10 @@ test('a disconnected Microsoft renewal keeps the archive receipt but an interrup
   const writes = [], notices = [];
   fixtureFetch = async (address, options) => {
     const url = new URL(address);
-    if (url.hostname === 'graph.microsoft.com' && options.method === 'GET') return oneDriveMetadata(url);
+    if (url.hostname === 'graph.microsoft.com' && options.method === 'GET') {
+      if (phase === 'lookup') throw new TypeError('synthetic private folder lookup detail');
+      return oneDriveMetadata(url);
+    }
     if (url.hostname === 'login.microsoftonline.com') {
       tokens++;
       if (phase === 'token') throw new DOMException('synthetic private renewal detail', 'TimeoutError');
@@ -427,12 +430,26 @@ test('a disconnected Microsoft renewal keeps the archive receipt but an interrup
   assert.equal(tokens, 1);
   assert.deepEqual(writes, []);
 
+  phase = 'lookup';
+  await assert.rejects(tick(), error =>
+    /OneDrive folder lookup: request failed/u.test(error.message) &&
+    !/synthetic private folder lookup detail/u.test(error.stack));
+  assert.deepEqual(writes, []);
+  assert.equal(read('export_archive_snapshot'), previous);
+  assert.equal(read('export_archive_uploaded'), '1');
+  assert.equal(read('export_onedrive_destination'), JSON.stringify({ driveId: 'synthetic-drive', folderId: 'synthetic-folder' }));
+  await request('/update', { message: { message_id: 515, text: '/sync', from: { id: 1 }, chat: { id: 1, type: 'private' } } });
+  assert.match(notices.at(-1), /تعذّر التحقّق من وجهة OneDrive/u);
+  assert.doesNotMatch(notices.at(-1), /لم يصل تأكيد الرفع|synthetic private folder lookup detail/u);
+
   phase = 'write';
-  await assert.rejects(tick(), /synthetic interrupted file write/u);
+  await assert.rejects(tick(), error =>
+    /OneDrive upload: missing or invalid confirmation/u.test(error.message) &&
+    !/synthetic interrupted file write/u.test(error.stack));
   assert.equal(read('export_archive_uploaded'), undefined);
   assert.equal(read('export_archive_snapshot'), undefined);
   assert.equal(read('export_pending'), generation);
-  assert.deepEqual(JSON.parse(read('export_last_issue')), { generation, file: 'archive', status: null, unconfirmed: false });
+  assert.deepEqual(JSON.parse(read('export_last_issue')), { generation, file: 'archive', status: null, unconfirmed: true });
   phase = 'done';
   await tick();
   assert.deepEqual(writes, ['أرشيف الرسائل.xlsx', 'أرشيف الرسائل.xlsx', 'متابعة التكليفات.xlsx']);
@@ -2000,4 +2017,55 @@ test('a Worker leaves a workbook unconfirmed if Graph names a different parent f
   assert.equal((await tick()).status, 200);
   assert.deepEqual(writes, [archive, tracking, tracking, tracking, tracking, tracking]);
   assert.ok(db.prepare("SELECT value FROM settings WHERE key='export_last_success'").get()?.value);
+});
+
+test('a lost Worker tracking upload response is recorded as unconfirmed and retries tracking only', async t => {
+  const wall = Date.parse('2026-12-13T09:00:00Z');
+  t.mock.method(Date, 'now', () => wall);
+  const db = openDb();
+  t.after(() => { fixtureFetch = undefined; db.close(); });
+  markDirty(db);
+  const env = { ...ready, MS_CLIENT_ID: 'fixture', MS_CLIENT_SECRET: 'fixture', MS_REFRESH_TOKEN: 'fixture' };
+  const start = () => {
+    const tracker = new Tracker({ storage: {} }, env);
+    tracker.initialized = true;
+    tracker.db = db;
+    return tracker;
+  };
+  let tracker = start(), disconnected = true;
+  const archive = 'أرشيف الرسائل.xlsx', tracking = 'متابعة التكليفات.xlsx';
+  const writes = [], notices = [];
+  fixtureFetch = async (address, options) => {
+    const url = new URL(address);
+    if (url.hostname === 'login.microsoftonline.com') return Response.json({ access_token: 'fixture' });
+    if (url.hostname === 'graph.microsoft.com') {
+      if (options.method === 'GET') return oneDriveMetadata(url);
+      assert.equal(options.method, 'PUT');
+      const file = decodeURIComponent(url.pathname).split('/').at(-2).replace(/:$/u, '');
+      writes.push(file);
+      if (file === tracking && disconnected) throw new DOMException('synthetic private transport payload', 'TimeoutError');
+      return Response.json({ id: 'fixture' });
+    }
+    assert.equal(url.hostname, 'api.telegram.org');
+    notices.push(JSON.parse(options.body).text);
+    return Response.json({ ok: true, result: { message_id: 2800 + notices.length, chat: { id: 1 } } });
+  };
+  const post = (path, body) => tracker.fetch(new Request('https://tracker.invalid' + path, {
+    method: 'POST', body: JSON.stringify(body),
+  }));
+  const tick = () => post('/tick', { scheduledTime: wall });
+  await assert.rejects(tick(), error =>
+    /OneDrive upload: missing or invalid confirmation/u.test(error.message) &&
+    !/synthetic private transport payload/u.test(error.stack));
+  assert.deepEqual(writes, [archive, tracking]);
+  tracker = start();
+  await post('/update', { message: {
+    message_id: 2810, text: '/sync', from: { id: 1 }, chat: { id: 1, type: 'private' },
+  } });
+  assert.match(notices.at(-1), /ملف المتابعة: لم يصل تأكيد الرفع/u);
+  assert.doesNotMatch(notices.at(-1), /synthetic private transport payload|آخر رفع مؤكّد للملفّين:/u);
+  assert.deepEqual(writes, [archive, tracking]);
+  disconnected = false;
+  assert.equal((await tick()).status, 200);
+  assert.deepEqual(writes, [archive, tracking, tracking]);
 });

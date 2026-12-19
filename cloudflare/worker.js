@@ -18,7 +18,7 @@ import { parsePlanMissingRequest, sendPlanMissingReport, parsePlanConflictsReque
 import { parseSyncRequest, sendSyncReport, parseKpiHoldsRequest, sendKpiHoldsReport } from '../src/sync-report.js';
 import { telegramDelivery, telegramRetryAt } from '../src/telegram-delivery.js';
 import { recordScheduledCheck, recordScheduledResult } from '../src/schedule-status.js';
-import { ProviderRequestError, MicrosoftTokenRefreshError, TelegramSendUnconfirmedError, telegramErrorStatus, requireUploadConfirmation } from '../src/provider-errors.js';
+import { ProviderRequestError, MicrosoftTokenRefreshError, MissingUploadConfirmationError, TelegramSendUnconfirmedError, telegramErrorStatus, requireUploadConfirmation } from '../src/provider-errors.js';
 import { coordinatorConfig } from '../src/coordinator-config.js';
 
 const deletedCard = Symbol('deleted Telegram card');
@@ -219,12 +219,20 @@ function createUploader(env) {
     let cachedToken = null;
     const request = async (action, url, options) => {
       if (!cachedToken) cachedToken = await getMicrosoftAccessToken(env);
-      const res = await fetch(url, {
-        ...options,
-        headers: { ...options.headers, Authorization: `Bearer ${cachedToken}` },
-        redirect: 'error',
-        signal: AbortSignal.timeout(30000),
-      });
+      let res;
+      try {
+        res = await fetch(url, {
+          ...options,
+          headers: { ...options.headers, Authorization: `Bearer ${cachedToken}` },
+          redirect: 'error',
+          signal: AbortSignal.timeout(30000),
+        });
+      } catch {
+        // A disconnected PUT may already have reached OneDrive. A failed
+        // lookup never starts a file upload. Do not pass through request details.
+        if (options.method === 'PUT') throw new MissingUploadConfirmationError();
+        throw new ProviderRequestError(action, null);
+      }
       if (!res.ok) throw new ProviderRequestError(action, res.status, res.headers.get('Retry-After'));
       return res.json().catch(() => null);
     };
