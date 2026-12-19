@@ -1932,6 +1932,63 @@ async function check(bundle, tooling) {
       console.log('Local workerd kept the ' + scenario.name + ' task open until the coordinator confirmed its resend, without replaying reminders.');
     }
 
+    stateDir = mkdtempSync(join(dataDir, 'relative-deadline-title-probe-'));
+    runtime = boot();
+    const relativeMessage = (message_id, text, offset = 0) => ({
+      ...datedRequest, message_id, text, date: datedRequest.date + offset,
+      forward_origin: { ...datedRequest.forward_origin, date: datedRequest.date + offset },
+    });
+    const namedEffects = [reminderAttempts.length, downloads.length];
+    await webhook(relativeMessage(1851, 'أرسل تقرير الحضور بكرا الساعة ١٧'));
+    await webhook(relativeMessage(1852, 'أرسل ملخص الورشة بكرا الساعة ١٨', 60));
+    const otherCard = 100 + sends.length;
+    const namedReply = relativeMessage(1853, 'رفعت تقرير الحضور', 120);
+    await webhook(namedReply);
+    const namedReplyCard = 100 + sends.length;
+    assert.match(sends.at(-1).text, /التكليف #1851: تقرير الحضور بكرا الساعة ١٧/u);
+    assert.match(sends.at(-1).text, /بانتظار التأكيد/u);
+    await runtime.dispose();
+    runtime = undefined;
+    const namedStore = findDisposableTracker(stateDir, [1851, 1852]);
+    const namedState = () => {
+      const db = new DatabaseSync(namedStore, { readOnly: true });
+      try {
+        return {
+          tasks: db.prepare('SELECT id,status,due_at FROM tasks ORDER BY id').all().map(row => ({ ...row })),
+          reply: { ...db.prepare('SELECT candidate_id,task_id,review FROM messages WHERE id=1853').get() },
+        };
+      } finally { db.close(); }
+    };
+    const namedBefore = namedState();
+    assert.deepEqual(namedBefore, {
+      tasks: [
+        { id: 1851, status: 'waiting', due_at: '2020-01-16T15:00:00.000Z' },
+        { id: 1852, status: 'waiting', due_at: '2020-01-16T16:00:00.000Z' },
+      ],
+      reply: { candidate_id: 1851, task_id: null, review: 'pending' },
+    });
+
+    runtime = boot();
+    await webhook({ message_id: 1854, text: '/review 1853' });
+    assert.equal(edits.at(-1).message_id, namedReplyCard);
+    const namedConfirm = buttonTap(namedReplyCard, confirmationButton(edits.at(-1)));
+    await update(namedConfirm);
+    assert.match(edits.at(-1).text, /أبلغ بالإنجاز/u);
+    await restart();
+    await webhook(namedReply);
+    await update(namedConfirm);
+    await tick(200);
+    await tick(200);
+    assert.deepEqual([reminderAttempts.length, downloads.length], [namedEffects[0] + 1, namedEffects[1]]);
+    assert.equal(reminderAttempts.at(-1).reply_parameters?.message_id, otherCard);
+    await runtime.dispose();
+    runtime = undefined;
+    assert.deepEqual(namedState(), {
+      tasks: [{ ...namedBefore.tasks[0], status: 'done' }, namedBefore.tasks[1]],
+      reply: { candidate_id: 1851, task_id: 1851, review: 'confirmed' },
+    });
+    console.log('Local workerd matched the report title with a relative deadline, kept both deadlines across restarts, and only reminded for the unrelated open task after coordinator confirmation.');
+
     stateDir = mkdtempSync(join(dataDir, 'legacy-score-intake-probe-'));
     runtime = boot();
     const intakeScore = 'السَّلامُ عليكم، تقييم جودة الشرح للأسبوع ٤ شهر ٢٠٢٦-١٢: ٨٠٪';

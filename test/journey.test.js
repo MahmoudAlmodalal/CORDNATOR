@@ -859,6 +859,29 @@ test('a named delivery proposes the matching title rather than the newest assign
   assert.deepEqual(get(6), { candidate_id: 3, task_id: null, review: 'pending' });
 });
 
+test('a labeled relative deadline is not part of the title used to suggest a delivery', async t => {
+  const now = new Date('2027-01-01T10:00:00Z');
+  const { db, forward, press, cards } = fixture(t, now);
+  const at = now.getTime() / 1000;
+  await forward(1, 'أرسل تقرير الحضور بكرا الساعة ١٧', 42, at);
+  await forward(2, 'أرسل تقرير الحضور الشهري بكرا الساعة ١٨', 42, at + 120);
+  await forward(3, 'أرسل تقرير الحضور اليوم', 42, at + 180);
+  const before = () => db.prepare('SELECT title,due_at,status FROM tasks ORDER BY id').all().map(row => ({ ...row }));
+  const tasks = before();
+  assert.equal(tasks[0].due_at, '2027-01-02T15:00:00.000Z');
+  // Neither a longer title nor one ending in a bare relative day is
+  // another exact match for the short title.
+  await forward(4, 'رفعت تقرير الحضور', 42, at + 240);
+  await forward(5, 'رفعت تقرير الحضور اليوم', 42, at + 300);
+  assert.match(cards.get(1003).text, /التكليف #1: تقرير الحضور بكرا الساعة ١٧/u);
+  assert.match(cards.get(1004).text, /التكليف #3: تقرير الحضور اليوم/u);
+  assert.deepEqual(db.prepare('SELECT candidate_id,task_id FROM messages WHERE id IN (4,5) ORDER BY id').all()
+    .map(row => ({ ...row })), [{ candidate_id: 1, task_id: null }, { candidate_id: 3, task_id: null }]);
+  assert.deepEqual(before(), tasks);
+  await press(1003, 'تأكيد الربط');
+  assert.deepEqual(before(), [{ ...tasks[0], status: 'done' }, tasks[1], tasks[2]]);
+});
+
 test('an identical named delivery across two assignments requires choosing a task', async t => {
   const { db, forward, cards, update, chat } = fixture(t);
   const at = 1736157600;

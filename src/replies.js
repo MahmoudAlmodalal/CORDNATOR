@@ -444,6 +444,9 @@ function requestAfterReply(task, reply) {
 // this additional matching to a named artifact, not generic "تم الإرسال".
 const namedDeliveryTail = /^(?:ال)?(?:تقرير|ملخص|ملف|عرض|فيديو|تسجيل)\s+[\p{L}\p{M}\p{N}]+(?:\s+[\p{L}\p{M}\p{N}]+)*$/u;
 const titleDeadlineSuffix = /\s+بتاريخ\s+(?:[0-9٠-٩۰-۹]{4}-[0-9٠-٩۰-۹]{1,2}-[0-9٠-٩۰-۹]{1,2})(?:\s+(?:الساع[ةه]\s+)?[0-9٠-٩۰-۹]{1,2}(?::[0-9٠-٩۰-۹]{2})?)?$/u;
+// A relative day by itself might be part of a title (e.g. "ملخص اليوم").
+// Only drop it when it is directly followed by a labeled, numeric clock.
+const relativeTitleDeadlineSuffix = /\s+(?:بكرا|بكر[ةه]|غدا?|اليوم|(?:يوم\s+)?(?:السبت|الاحد|الاثنين|الثلاثاء|الاربعاء|الخميس|الجمع[ةه]))\s+الساع[ةه]\s+(?:[01٠١۰۱]?[0-9٠-٩۰-۹]|[2٢۲][0-3٠-٣۰-۳])(?:\s*:\s*[0-5٠-٥۰-۵][0-9٠-٩۰-۹])?(?:\s+(?:صباحا?|مساء|ليلا?))?$/u;
 const titleWords = text => analysisText(text).replace(/[أإآ]/gu, 'ا').replace(/^ال/u, '');
 
 function* matchingDeliveryTasks(options, reply, subject) {
@@ -453,7 +456,8 @@ function* matchingDeliveryTasks(options, reply, subject) {
     const title = titleWords(task.title);
     if (subject.standalone) {
       // Do not mistake "attendance report" for "monthly attendance report".
-      if (title === name || title.replace(titleDeadlineSuffix, '') === name) yield task;
+      if (title === name || title.replace(titleDeadlineSuffix, '') === name ||
+          title.replace(relativeTitleDeadlineSuffix, '') === name) yield task;
     } else if (title.startsWith(name) && !/^[\p{L}\p{M}\p{N}_]/u.test(title.slice(name.length))) {
       yield task;
     }
