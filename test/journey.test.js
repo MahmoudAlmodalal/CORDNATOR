@@ -4031,6 +4031,55 @@ test('named access faults prefer the exact report and refuse fallback or stale c
   assert.equal(row(12).candidate_id, null, 'identical eligible titles still require manual review');
 });
 
+test('Arabic access screen labels block delivery only for the affected report', async t => {
+  const { classify } = require('../src/assignments');
+  const { replyOutcome, reportsDeliveryAccessFailure } = require('../src/replies');
+  const box = 'رابط تقرير الحضور بيظهر «طلب الوصول.»';
+  const stalled = 'رفعت تقرير الحضور بس الرابط بيظهر «طلب الوصول.»';
+  for (const text of [
+    box, stalled, 'رفعت تقرير الحضور بس الرابط بيظهر «طلب وصول.»',
+    'رفعت التقرير واللينك بيظهر «اطلب الوصول»',
+    'رفعت التقرير بس الرابط يظهر تحتاج إلى إذن الوصول',
+    'رفعت التقرير بس الرابط بيظهر: “ليس لديك إذن الوصول!”',
+    'رفعت التقرير بس الرابط بطلع "اطلب إذن الوصول."',
+  ]) {
+    assert.equal(classify(text), 'reply', text);
+    assert.equal(replyOutcome(text), 'followup', text);
+    assert.equal(reportsDeliveryAccessFailure(text), true, text);
+  }
+  for (const text of [
+    'رفعت تقرير الحضور بس رابط تقرير المتابعة يظهر «طلب الوصول.»',
+    'رفعت تقرير الحضور بس الرابط بيظهر «تفاصيل طلب الوصول العام.»',
+    'رفعت تقرير الحضور بس الرابط بيظهر «اطلب الوصول عبر صفحة الدعم.»',
+    'رفعت تقرير الحضور بس الرابط بيظهر «أسماء الحضور.»',
+  ]) {
+    assert.equal(replyOutcome(text), 'done', text);
+    assert.equal(reportsDeliveryAccessFailure(text), false, text);
+  }
+  assert.equal(replyOutcome('عدلت صلاحية الرابط'), 'followup');
+  assert.equal(replyOutcome('عدلت صلاحية الرابط، وبعدين أعدت إرسال تقرير الحضور'), 'done');
+
+  const now = new Date('2027-01-01T10:00:00Z');
+  const { db, forward, press } = fixture(t, now);
+  const at = now.getTime() / 1000, due = '2027-01-02T15:00:00.000Z';
+  await forward(1, 'أرسل تقرير الحضور بكرا الساعة ١٧', 42, at);
+  await forward(2, 'أرسل تقرير المتابعة بكرا الساعة ١٧', 42, at + 60);
+  await forward(3, box, 42, at + 120);
+  assert.equal(db.prepare('SELECT candidate_id FROM messages WHERE id=3').get().candidate_id, 1);
+  await press(1002, 'تأكيد الربط');
+  const statuses = () => db.prepare('SELECT status FROM tasks ORDER BY id').all().map(row => row.status);
+  assert.deepEqual(statuses(), ['following', 'waiting']);
+  const remind = [];
+  await sendReminders(db, new Date(due), async (_text, replyTo) => remind.push(replyTo));
+  assert.deepEqual(remind.sort(), [1000, 1001]);
+  await forward(4, 'عدلت صلاحية الرابط، وبعدين أعدت إرسال تقرير الحضور', 42, at + 180);
+  assert.deepEqual(statuses(), ['following', 'waiting']);
+  await press(1003, 'اختيار تكليف آخر');
+  await press(1003, '#1');
+  await press(1003, 'تأكيد الربط والتعديل');
+  assert.deepEqual(statuses(), ['done', 'waiting']);
+});
+
 test('a restored link leaves a task and reminder open until an explicit resend is confirmed', async t => {
   const now = new Date('2026-12-15T14:01:00Z');
   const { db, cards, forward, press } = fixture(t, now);

@@ -62,7 +62,9 @@ const missingAttachmentPermission = String.raw`(?:بده|يحتاج|يتطلب|�
 const englishPermissionScreens = ['access denied', 'you need access', 'request access',
   'you do not have permission', "you don't have permission", 'you don’t have permission']
   .map(prompt => prompt.replace(/[a-z]/gu, letter => `[${letter}${letter.toUpperCase()}]`)).join('|');
-const permissionScreenText = String.raw`(?:طلب\s+(?:وصول|[اإ]ذن\s+الوصول)|الوصول\s+مرفوض|ما\s+عندك\s+${accessPermission}|${englishPermissionScreens})`;
+const arabicPermissionRequest = String.raw`(?:طلب\s+(?:وصول|الوصول|[اإ]ذن\s+الوصول)|[اأ]طلب\s+(?:الوصول|[اإ]ذن\s+الوصول))`;
+const arabicPermissionDenied = String.raw`(?:الوصول\s+مرفوض|ما\s+عندك\s+${accessPermission}|تحتاج\s+(?:[اإ]لى\s+)?[اإ]ذن\s+الوصول|ليس\s+لديك\s+[اإ]ذن\s+الوصول)`;
+const permissionScreenText = String.raw`(?:${arabicPermissionRequest}|${arabicPermissionDenied}|${englishPermissionScreens})`;
 // Only the complete known screen text can be wrapped in a matching pair.
 const quotedPermissionScreen = String.raw`\s*${permissionScreenText}\s*`;
 const permissionAppearanceLead = String.raw`(?:بيطلع|بطلع|بيظهر|يظهر)(?:\s*:\s*|\s+)`;
