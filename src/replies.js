@@ -347,7 +347,20 @@ function requiredDocumentFeature(required, restored, {
     restored: new RegExp(String.raw`^(${pagedDocument})\s+(?:${restored})$`, 'u'),
   };
 }
+// Recognize an explicitly required section of this document, not a style
+// preference or an optional section. Its replacement must name it again.
+const conclusionSection = String.raw`(?:فقر[ةه]\s+)?الخاتم[ةه]`;
+const referenceSection = String.raw`(?:قائم[ةه]\s+)?المراجع`;
+function requiredReportSection(section) {
+  const qualifier = String.raw`(?:\s+(?:ال)?مطلوب[ةه])`;
+  return requiredDocumentFeature(section + qualifier,
+    String.raw`(?:كاملا?\s+|بالكامل\s+)?(?:مع\s+|ب)${section}${qualifier}?`,
+    { absent: String.raw`ناقص[ةه]|مفقود[ةه]|غير\s+موجود[ةه]` });
+}
+
 const requiredFeatures = [
+  requiredReportSection(conclusionSection),
+  requiredReportSection(referenceSection),
   requiredDocumentFeature(requiredSignature, String.raw`${signed}|بالتوقيع\s+المطلوب|${restoredPair}`),
   requiredDocumentFeature(requiredSeal, String.raw`${sealed}|بالختم\s+المطلوب|${restoredPair}`),
   requiredDocumentFeature(requiredPair, restoredPair),
@@ -359,7 +372,7 @@ const requiredFeatures = [
 ];
 
 function reportsMissingRequiredFeature(delivery, leadingSubject) {
-  const separator = pageFollowupSeparator.exec(delivery);
+  const separator = attachmentFollowupSeparator.exec(delivery);
   const first = separator ? delivery.slice(0, separator.index).trim() : delivery;
   const later = separator && delivery.slice(separator.index + separator[0].length).replace(/[.!]+$/u, '').trim();
   const resent = later && completedAttachmentResend.exec(later)?.[1];
