@@ -361,12 +361,15 @@ function requiredReportSection(section) {
 const requiredReportSectionPair = String.raw`(?:${bothOrders(conclusionSection + sectionQualifier, referenceSection + sectionQualifier)}|${bothOrders(conclusionSection, referenceSection)}\s+(?:ال)?مطلوبت(?:ين|ان))`;
 const reportSectionPairReplacement = String.raw`${sectionReplacementLead}${bothOrders(conclusionSection + sectionQualifier + '?', referenceSection + sectionQualifier + '?')}`;
 
-const requiredFeatures = [
+const requiredSectionFeatures = [
   requiredDocumentFeature(requiredReportSectionPair, reportSectionPairReplacement, {
     absent: String.raw`(?:ناقص|مفقود|غير\s+موجود)ت(?:ين|ان)`,
   }),
   requiredReportSection(conclusionSection),
   requiredReportSection(referenceSection),
+];
+const requiredFeatures = [
+  ...requiredSectionFeatures,
   requiredDocumentFeature(requiredSignature, String.raw`${signed}|بالتوقيع\s+المطلوب|${restoredPair}`),
   requiredDocumentFeature(requiredSeal, String.raw`${sealed}|بالختم\s+المطلوب|${restoredPair}`),
   requiredDocumentFeature(requiredPair, restoredPair),
@@ -377,16 +380,23 @@ const requiredFeatures = [
   }),
 ];
 
-function reportsMissingRequiredFeature(delivery, leadingSubject) {
+function* reportedRequiredFeatures(delivery, leadingSubject, features) {
   const separator = attachmentFollowupSeparator.exec(delivery);
   const first = separator ? delivery.slice(0, separator.index).trim() : delivery;
   const later = separator && delivery.slice(separator.index + separator[0].length).replace(/[.!]+$/u, '').trim();
   const resent = later && completedAttachmentResend.exec(later)?.[1];
-  return requiredFeatures.some(({ document, fronted, restored }) => {
+  for (const { document, fronted, restored } of features) {
     const subject = document.exec(first)?.[1] ??
       (leadingSubject && frontedDocument.test(leadingSubject) && fronted.test(first) ? leadingSubject : null);
-    return subject != null && (!resent || restored.exec(resent)?.[1] !== subject);
-  });
+    if (subject != null) yield { subject, missing: !resent || restored.exec(resent)?.[1] !== subject };
+  }
+}
+
+function reportsMissingRequiredFeature(delivery, leadingSubject) {
+  for (const feature of reportedRequiredFeatures(delivery, leadingSubject, requiredFeatures)) {
+    if (feature.missing) return true;
+  }
+  return false;
 }
 
 // Sending a specific page or group of pages *from* a document does not
@@ -753,8 +763,15 @@ function deliverySubjectForReply(reply) {
   const deliveredReport = deliveredDespiteOtherAttachment(words);
   if (deliveredReport) return { names: [deliveredReport], standalone: true };
   const completion = findReportedDelivery(words);
-  if (completion?.index !== 0 || completion.groups?.leadingSubject) return null;
-  const tail = words.slice(completion[0].length).trim().replace(/[.!]+$/u, '').trim();
+  if (completion?.index !== 0) return null;
+  const delivery = words.slice(completion[0].length).trim();
+  // A recognized required-section notice already identifies the report.
+  // Keep that exact target even when the same report was fully resent.
+  for (const { subject } of reportedRequiredFeatures(delivery, completion.groups?.leadingSubject, requiredSectionFeatures)) {
+    if (specificReportTitle.test(subject)) return { names: [subject], standalone: true, requireMatch: true };
+  }
+  if (completion.groups?.leadingSubject) return null;
+  const tail = delivery.replace(/[.!]+$/u, '').trim();
   if (!namedDeliveryTail.test(tail) || replyOutcome(reply.original_text) !== 'done') return null;
   const shortened = tail.replace(completeDeliverySuffix, '');
   // If the modifier might actually belong to a task title, keep both

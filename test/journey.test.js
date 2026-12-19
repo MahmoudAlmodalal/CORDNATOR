@@ -4407,6 +4407,53 @@ test('a resend must supply both required sections when the conclusion and refere
   assert.deepEqual(reminders, [1000]);
 });
 
+test('required section notices and resends only suggest the exact eligible report', async t => {
+  const now = new Date('2027-01-01T10:00:00Z');
+  const { db, cards, forward, press, update, chat, api } = fixture(t, now);
+  const at = now.getTime() / 1000, due = '2027-01-02T15:00:00.000Z';
+  const incomplete = 'رفعت تقرير الحضور بدون الخاتمة المطلوبة وقائمة المراجع المطلوبة';
+  const complete = incomplete + ' وبعدين أرسلت تقرير الحضور كامل مع الخاتمة والمراجع';
+  const row = id => ({ ...db.prepare('SELECT candidate_id,task_id,revision FROM messages WHERE id=?').get(id) });
+  const statuses = () => db.prepare('SELECT status FROM tasks ORDER BY id').all().map(task => task.status);
+  const notices = [];
+  api.answer = async (_id, notice) => notices.push(notice);
+  await forward(1, 'أرسل تقرير المتابعة بكرا الساعة ١٧', 42, at);
+  await forward(2, complete, 42, at + 60);
+  assert.equal(row(2).candidate_id, null);
+  await forward(3, 'أرسل تقرير الحضور بكرا الساعة ١٧', 42, at + 120);
+  await forward(4, 'أرسل تقرير المتابعة بكرا الساعة ١٧', 42, at + 180);
+  db.prepare('UPDATE messages SET candidate_id=1 WHERE id=2').run();
+  await update({ callback_query: { id: 'stale-required-section', from: { id: 11 },
+    data: `2:${row(2).revision}:confirm:1`, message: { chat, message_id: 1001 } } });
+  assert.match(notices.at(-1), /ما انحفظ الربط/u);
+  assert.equal(row(2).task_id, null);
+  assert.match(cards.get(1001).text, /لا يوجد تكليف مطابق/u);
+  assert.deepEqual(statuses(), ['waiting', 'waiting', 'waiting']);
+
+  for (const [index, reply] of [incomplete,
+    incomplete + '، وبعدين أرسلت تقرير الحضور كامل مع الخاتمة',
+    'رفعت تقرير الحضور بدون قائمة المراجع المطلوبة',
+    'أرسلت تقرير الحضور بدون فقرة الخاتمة المطلوبة',
+    complete,
+  ].entries()) {
+    const id = 5 + index;
+    await forward(id, reply, 42, at + 240 + index * 60);
+    assert.equal(row(id).candidate_id, 3, reply);
+    assert.equal(row(id).task_id, null);
+  }
+  await press(1005, 'تأكيد الربط');
+  assert.deepEqual(statuses(), ['waiting', 'following', 'waiting']);
+  assert.equal(dueReminderCount(db, new Date(due)), 3);
+  await press(1008, 'تأكيد الربط');
+  assert.deepEqual(statuses(), ['waiting', 'done', 'waiting']);
+  const reminders = [];
+  await sendReminders(db, new Date(due), async (_text, replyTo) => reminders.push(replyTo));
+  assert.deepEqual(reminders.sort(), [1000, 1003]);
+  await forward(10, 'أرسل تقرير الحضور بكرا الساعة ١٧', 42, at + 600);
+  await forward(11, incomplete, 42, at + 660);
+  assert.equal(row(11).candidate_id, null, 'two eligible titles require manual choice');
+});
+
 test('a restored link leaves a task and reminder open until an explicit resend is confirmed', async t => {
   const now = new Date('2026-12-15T14:01:00Z');
   const { db, cards, forward, press } = fixture(t, now);
