@@ -3619,3 +3619,23 @@ test('a forwarded next-year end schedules one reminder only after an exact hour'
   await tick('2027-12-31T16:31:00Z');
   assert.deepEqual(sent.map(item => item.replyTo), [1000]);
 });
+
+test('a deadline after a year-end report title and colon schedules one reminder', async t => {
+  const now = new Date('2026-12-31T14:00:00Z');
+  const { db, cards, forward } = fixture(t, now);
+  const request = 'أرسل تقرير نهاية السنة المالية: موعد التسليم السبت الساعة ١٧:٠٠';
+  await forward(1, request, 42, now.getTime() / 1000);
+  await forward(1, request, 42, now.getTime() / 1000);
+  assert.equal(cards.size, 1);
+  assert.match(cards.get(1000).text, /^الموعد: 2027-01-02 17:00$/mu);
+  const saved = db.prepare('SELECT due_at, due_draft FROM tasks WHERE id=1').get();
+  assert.deepEqual({ ...saved }, { due_at: '2027-01-02T15:00:00.000Z', due_draft: null });
+  const sent = [];
+  const tick = iso => sendReminders(db, new Date(iso), async (text, replyTo) => sent.push({ text, replyTo }));
+  await tick('2027-01-01T15:00:00Z');
+  await tick('2027-01-02T14:59:59Z');
+  assert.deepEqual(sent, []);
+  await tick('2027-01-02T15:00:00Z');
+  await tick('2027-01-02T15:01:00Z');
+  assert.deepEqual(sent.map(item => item.replyTo), [1000]);
+});

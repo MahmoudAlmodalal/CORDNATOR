@@ -2308,3 +2308,23 @@ test('a plain year-end report title does not obscure an independently marked del
     'أرسل تقرير نهاية السنة قبل ٢ يناير ٢٠٢٧ الساعة ١٧:٠٠',
   ]) assert.equal(parseDue(text, anchor).dueAt, null, text);
 });
+
+test('a colon separates a verified year-end report title from an explicit delivery label', () => {
+  const anchor = '2026-12-31T14:00:00Z';
+  for (const text of [
+    'أرسل تقرير نهاية السنة: موعد التسليم السبت الساعة ١٧:٠٠',
+    'ارفع ملخص نهاية السنة المالية : آخر موعد للتسليم السبت الساعة ١٧:٠٠',
+    'أرسل تقرير نهاية العام الميلادي القادم: التسليم السبت الساعة ١٧:٠٠؛ صيغة الملف: PDF',
+  ]) assert.equal(parseDue(text, anchor).dueAt, '2027-01-02T15:00:00.000Z', text);
+  const noClock = parseDue('أرسل تقرير نهاية السنة: موعد التسليم السبت', anchor);
+  assert.equal(noClock.dueAt, null);
+  assert.equal(noClock.draft?.day, '2027-01-02');
+  assert.equal(parseDue('أرسل تقرير نهاية السنة: موعد التسليم السبت الساعة ١٧:٠٠ بتوقيت القاهرة', anchor).draft?.zoneReview, true);
+  for (const text of [
+    'أرسل تقرير نهاية السنة: السبت الساعة ١٧:٠٠',
+    'أرسل تقرير نهاية السنة: موعد التسليم السبت الساعة ١٧:٠٠؛ قصدي الأحد',
+    'أرسل تقرير نهاية العام الميلادي القادم: موعد التسليم السبت الساعة ١٧:٠٠؛ أو الأحد',
+    'أرسل تقرير نهاية السنة: موعد التسليم بعد الاجتماع السبت الساعة ١٧:٠٠',
+  ]) assert.equal(parseDue(text, anchor).dueAt, null, text);
+  assert.equal(parseDue('أرسل التقرير السبت الساعة ١٧:٣٠', anchor).dueAt, '2027-01-02T15:30:00.000Z');
+});
