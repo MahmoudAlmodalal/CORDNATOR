@@ -3144,6 +3144,59 @@ test('opening a legacy tracker refreshes only pending proposals for the review f
   assert.match(inbox[2], /رسالة #3[^\n]+اقتراح: تسليم/u);
 });
 
+test('a v28 tracker refreshes compound-shortage proposals once and preserves confirmed history', async t => {
+  const shortage = 'تقرير الحضور رفعته كامل إلا صفحتين وبدون الختم المطلوب';
+  const completed = shortage + ' وبعدين أرسلت تقرير الحضور كامل ومختوم';
+  const { filename, request } = fixture(t, db => {
+    db.exec(`
+      DELETE FROM settings WHERE key='${pendingOutcomeMigrationKey}' AND key<>'pending_reply_outcome_v28';
+      INSERT OR IGNORE INTO settings(key,value) VALUES('pending_reply_outcome_v28','1');
+      INSERT INTO trainers(id,name) VALUES('a','مدرّب تجريبي');
+      INSERT INTO tasks(id,trainer_id,title,status,due_at,last_reply_id,last_reminder_for)
+        VALUES(1,'a','تقرير الحضور','done','2026-01-15T10:00:00Z',4,'2026-01-15T10:00:00Z');
+    `);
+    const insert = db.prepare(`INSERT INTO messages
+      (id,message_key,original_text,received_at,trainer_id,type,review,outcome,candidate_id,task_id,draft,card_id,revision)
+      VALUES(?,'v28:'||?,?, '2026-01-15T08:00:00Z','a','reply',?,?,1,?,?,?,?)`);
+    for (const [id,text,review,outcome,task,draft] of [
+      [2,shortage,'pending','done',null,null],
+      [3,completed,'pending','followup',null,null],
+      [4,shortage,'confirmed','done',1,null],
+      [5,shortage,'pending','done',null,'{}'],
+      [6,shortage,'excluded','done',null,null],
+    ]) insert.run(id,id,text,review,outcome,task,draft,100+id,20+id);
+  });
+  const messages = [];
+  const api = {
+    async send(text) { messages.push(text); },
+    async card() { assert.fail('refresh must not deliver cards'); },
+    async upload() { assert.fail('refresh must not upload'); },
+  };
+  await request('/pending مراجعة متابعة', api, 802);
+  await request('/pending مراجعة تسليم', api, 803);
+  assert.match(messages[0], /رسالة #2.+اقتراح: متابعة/u);
+  assert.match(messages[1], /رسالة #3.+اقتراح: تسليم/u);
+  assert.doesNotMatch(messages[0], /رسالة #[3456]/u);
+  assert.doesNotMatch(messages[1], /رسالة #[2456]/u);
+  assert.ok(messages.every(text => !text.includes(shortage)));
+  const db = openDb(filename);
+  try {
+    assert.deepEqual(db.prepare('SELECT review,outcome,task_id,candidate_id,revision,card_id FROM messages ORDER BY id').all()
+      .map(row => Object.values(row)), [
+      ['pending','followup',null,1,22,102], ['pending','done',null,1,23,103],
+      ['confirmed','done',1,1,24,104], ['pending','done',null,1,25,105], ['excluded','done',null,1,26,106],
+    ]);
+    assert.deepEqual({ ...db.prepare('SELECT status,due_at,last_reply_id,last_reminder_for FROM tasks WHERE id=1').get() },
+      { status: 'done', due_at: '2026-01-15T10:00:00Z', last_reply_id: 4, last_reminder_for: '2026-01-15T10:00:00Z' });
+    assert.equal(db.prepare("SELECT value FROM settings WHERE key='pending_reply_outcome_v28'").get().value, '1');
+    assert.equal(db.prepare('SELECT value FROM settings WHERE key=?').get(pendingOutcomeMigrationKey).value, '1');
+    assert.equal(db.prepare("SELECT value FROM settings WHERE key='export_pending'").get(), undefined);
+    db.exec("CREATE TRIGGER verify_no_refresh_repeat BEFORE UPDATE OF outcome ON messages BEGIN SELECT RAISE(ABORT,'unexpected repeat'); END;");
+  } finally { db.close(); }
+  await request('/pending مراجعة متابعة', api, 804);
+  assert.match(messages[2], /رسالة #2.+اقتراح: متابعة/u);
+});
+
 test('review lists flag stale matching proposals privately without changing saved replies or pagination', async t => {
   const { request, filename } = fixture(t, db => {
     db.exec(`

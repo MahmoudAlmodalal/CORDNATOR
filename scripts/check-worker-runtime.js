@@ -658,7 +658,7 @@ async function check(bundle, tooling) {
     const upgradedTaskCard = 100 + sends.length;
     await forwardReply(902, 'رفعت التقرير', 60);
     await press(100 + sends.length, confirmationButton(sends.at(-1)));
-    await forwardReply(903, 'رفعت التقرير، بس ناقص صفحتين', 120);
+    await forwardReply(903, 'رفعت التقرير كامل إلا صفحتين وبدون الختم المطلوب', 120);
     await forwardReply(904, 'رفعت التقرير، بس رابط الفيديو الثاني ما عند المستلمين صلاحية', 180);
     await runtime.dispose();
     runtime = undefined;
@@ -679,7 +679,7 @@ async function check(bundle, tooling) {
       assert.deepEqual(originalReplies.map(row => row.outcome), ['done', 'followup', 'done']);
       seed.exec(`BEGIN;
         DELETE FROM settings WHERE key='${pendingOutcomeMigrationKey}';
-        INSERT OR IGNORE INTO settings(key,value) VALUES('pending_reply_outcome_v27','1');
+        INSERT OR IGNORE INTO settings(key,value) VALUES('pending_reply_outcome_v28','1');
         UPDATE messages SET outcome='done' WHERE id=903 AND review='pending';
         INSERT INTO messages(id,message_key,original_text,received_at,original_at,trainer_id,type,review,outcome,task_id)
           SELECT 909,'synthetic:909','سؤال سابق عن التقرير','2020-01-15T10:00:00Z','2020-01-16T20:00:00',
@@ -700,7 +700,7 @@ async function check(bundle, tooling) {
       assert.equal(result.reply_parameters?.message_id, message_id);
       assert.deepEqual([...result.text.matchAll(/رسالة #(\d+)/gu)].map(match => Number(match[1])), [included]);
       assert.ok(!result.text.includes('رسالة #' + excluded));
-      assert.doesNotMatch(result.text, /ناقص صفحتين|ما عند المستلمين صلاحية/u);
+      assert.doesNotMatch(result.text, /الختم المطلوب|ما عند المستلمين صلاحية/u);
     };
     await filter(905, 'متابعة', 903, 904);
     await filter(906, 'تسليم', 904, 903);
@@ -719,7 +719,7 @@ async function check(bundle, tooling) {
     try {
       const marker = upgraded.prepare('SELECT value FROM settings WHERE key=?');
       assert.equal(marker.get(pendingOutcomeMigrationKey).value, '1');
-      assert.equal(marker.get('pending_reply_outcome_v27').value, '1');
+      assert.equal(marker.get('pending_reply_outcome_v28').value, '1');
       assert.deepEqual(savedReplies(upgraded), originalReplies);
       assert.deepEqual(savedTask(upgraded), originalTask);
       assert.equal(marker.get(orderingMarker).value, '1');
