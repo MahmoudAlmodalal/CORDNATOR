@@ -97,13 +97,77 @@ async function legacyReview({ filename, cards, command, press, uploads }) {
   ];
 }
 
+async function reportReview({ cards, forward, update, press, command, tick, messages, originalSecond }) {
+  const missing = 'تقرير الحضور رفعته كامل إلا صفحتين وبدون الختم المطلوب';
+  const partial = missing + ' وبعدين أرسلت تقرير الحضور المختوم';
+  const complete = missing + ' وبعدين أرسلت تقرير الحضور كامل ومختوم';
+  await update(forward(1, 'أرسل تقرير الحضور اليوم الساعة ١٧:٣٠', originalSecond));
+  await update(forward(2, 'أرسل تقرير المتابعة اليوم الساعة ١٧:٣٠', originalSecond + 1));
+  await update(forward(3, partial, originalSecond + 2));
+  const [attendanceCard, followupCard, partialCard] = cards.keys();
+  const pending = await command(50, '/pending مراجعة متابعة');
+  assert.match(pending, /رسالة #3.+التكليف المقترح #1/u);
+  await command(51, '/review ٣');
+  const partialPreview = cards.get(partialCard).text;
+  await press(partialCard, 'تأكيد الربط', 'report-demo-partial');
+  await command(52, '/task ١');
+  const partialTask = cards.get(attendanceCard).text;
+  assert.match(partialTask, /قيد المتابعة/u);
+  assert.match(partialTask, /الموعد: 2026-12-13 17:30/u);
+
+  await update(forward(4, complete, originalSecond + 3));
+  const fullCard = [...cards.keys()].at(-1);
+  const fullPending = await command(53, '/pending مراجعة تسليم');
+  assert.match(fullPending, /رسالة #4.+التكليف المقترح #1/u);
+  assert.match(cards.get(attendanceCard).text, /قيد المتابعة/u);
+  await command(54, '/review ٤');
+  const completePreview = cards.get(fullCard).text;
+  await press(fullCard, 'تأكيد الربط', 'report-demo-complete');
+  await command(55, '/task ١');
+  await command(56, '/task ٢');
+  const done = cards.get(attendanceCard).text;
+  const untouched = cards.get(followupCard).text;
+  assert.match(done, /أبلغ بالإنجاز/u);
+  assert.match(untouched, /بانتظار الرد/u);
+  const firstNewMessage = messages.length;
+  await tick('2026-12-13T15:30:00Z');
+  const reminders = messages.slice(firstNewMessage).filter(text => /حان موعد تكليف/u.test(text));
+  assert.equal(reminders.length, 1);
+  assert.match(reminders[0], /تقرير المتابعة/u);
+  assert.doesNotMatch(reminders[0], /تقرير الحضور/u);
+
+  return [
+    'تجربة CORDNATOR | مراجعة تقرير ناقص | بيانات تجريبية فقط',
+    'تقرير الحضور #1 وتقرير المتابعة #2 للمدرّب نفسه. الأوقات بتوقيت القدس.',
+    'يقرأ البوت وصف المدرّب. لا يفتح الملف ولا يتحقّق من صفحاته أو ختمه.',
+    '',
+    '١. قبل تأكيد الربط: /pending مراجعة متابعة ثم /review ٣',
+    pending,
+    partialPreview,
+    '',
+    '٢. بعد تأكيد ربط النسخة المختومة غير الكاملة: /task ١',
+    partialTask,
+    '',
+    '٣. بعد وصول النسخة الكاملة المختومة وقبل ربطها: /review ٤',
+    fullPending,
+    completePreview,
+    'لم يتغيّر التكليف قبل تأكيد الربط.',
+    '',
+    '٤. بعد تأكيد الربط، حلّ موعد التكليفين',
+    done,
+    untouched,
+    reminders[0],
+    'صدر تذكير واحد لتقرير المتابعة وحده. ملفّا Excel محليّان وتظهر فيهما النتيجة بعد التأكيد.',
+  ];
+}
+
 function writeExample(output, lines, workbooks) {
   mkdirSync(output); // Require a fresh directory; never overwrite existing sample files.
   writeFileSync(join(output, 'اقرأني.txt'), lines.join('\n') + '\n', { flag: 'wx' });
   for (const [name, bytes] of workbooks) writeFileSync(join(output, name), bytes, { flag: 'wx' });
 }
 
-async function demo(output, reviewLegacy) {
+async function demo(output, mode) {
   const work = mkdtempSync(join(tmpdir(), 'cordnator-local-demo-'));
   try {
     const chat = { id: 11, type: 'private' };
@@ -146,8 +210,14 @@ async function demo(output, reviewLegacy) {
         message: { message_id: id, chat } } });
     };
 
-    if (reviewLegacy) {
+    if (mode === '--legacy-review') {
       const transcript = await legacyReview({ filename: options.filename, cards, command, press, uploads });
+      writeExample(output, transcript, workbooks);
+      return;
+    }
+    if (mode === '--report-review') {
+      const transcript = await reportReview({ cards, forward, update, press, command, tick, messages,
+        originalSecond: wall / 1000 - 60 });
       writeExample(output, transcript, workbooks);
       return;
     }
@@ -256,14 +326,14 @@ async function demo(output, reviewLegacy) {
 }
 
 const args = process.argv.slice(2);
-const reviewLegacy = args[0] === '--legacy-review';
-const [target] = reviewLegacy ? args.slice(1) : args;
-if (!target || target.startsWith('--') || args.length !== (reviewLegacy ? 2 : 1)) {
-  console.error('الاستخدام: npm run demo:local -- [--legacy-review] <مجلد-جديد>');
+const mode = ['--legacy-review', '--report-review'].includes(args[0]) ? args[0] : undefined;
+const [target] = mode ? args.slice(1) : args;
+if (!target || target.startsWith('--') || args.length !== (mode ? 2 : 1)) {
+  console.error('الاستخدام: npm run demo:local -- [--legacy-review | --report-review] <مجلد-جديد>');
   process.exitCode = 1;
 } else {
   const output = resolve(target);
-  demo(output, reviewLegacy).then(
+  demo(output, mode).then(
     () => console.log('تم إنشاء تجربة محلية ببيانات تجريبية في: ' + output),
     error => { console.error(error.message); process.exitCode = 1; },
   );

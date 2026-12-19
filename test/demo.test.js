@@ -102,3 +102,36 @@ test('the offline legacy review demo separates cancellation from a confirmed cor
   assert.equal(run().status, 1, 'an existing output directory must not be overwritten');
   assert.equal(readFileSync(join(output, 'اقرأني.txt'), 'utf8'), transcript);
 });
+
+test('the report review demo only completes the correct report and reminds for the other one', async t => {
+  const work = mkdtempSync(join(tmpdir(), 'cordnator-report-demo-test-'));
+  t.after(() => rmSync(work, { recursive: true, force: true }));
+  const output = join(work, 'review');
+  const run = () => spawnSync(process.execPath, [resolve(__dirname, '../scripts/demo-local.js'), '--report-review', output], {
+    cwd: work, env: {}, encoding: 'utf8',
+  });
+  const result = run();
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(readdirSync(output).sort(), ['أرشيف الرسائل.xlsx', 'اقرأني.txt', 'متابعة التكليفات.xlsx'].sort());
+  const transcript = readFileSync(join(output, 'اقرأني.txt'), 'utf8');
+  const [first, partial, awaiting, confirmed] = transcript.split(/^\s*[٢٣٤]\. /mu);
+  assert.match(first, /بيانات تجريبية فقط/u);
+  assert.match(first, /\/review ٣/u);
+  assert.match(first, /رسالة #3.+التكليف المقترح #1.+اقتراح: متابعة/u);
+  assert.match(partial, /\/task ١[\s\S]+قيد المتابعة[\s\S]+الموعد: 2026-12-13 17:30/u);
+  assert.match(awaiting, /رسالة #4.+التكليف المقترح #1.+اقتراح: تسليم/u);
+  assert.match(awaiting, /لم يتغيّر التكليف قبل تأكيد الربط/u);
+  assert.match(confirmed, /تقرير الحضور[\s\S]+أبلغ بالإنجاز[\s\S]+تقرير المتابعة[\s\S]+بانتظار الرد/u);
+  assert.match(confirmed, /حان موعد تكليف[\s\S]+تقرير المتابعة/u);
+  assert.equal((confirmed.match(/حان موعد تكليف/gu) ?? []).length, 1);
+
+  const book = new ExcelJS.Workbook();
+  await book.xlsx.readFile(join(output, 'متابعة التكليفات.xlsx'));
+  const sheet = book.getWorksheet('متابعة التكليفات');
+  assert.equal(sheet.rowCount, 3);
+  const rows = new Map([2, 3].map(index => [sheet.getCell('A' + index).value, sheet.getCell('E' + index).value]));
+  assert.equal(rows.get(1), 'أبلغ بالإنجاز');
+  assert.equal(rows.get(2), 'بانتظار الرد');
+  assert.equal(run().status, 1);
+  assert.equal(readFileSync(join(output, 'اقرأني.txt'), 'utf8'), transcript);
+});
