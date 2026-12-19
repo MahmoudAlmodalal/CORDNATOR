@@ -2374,6 +2374,71 @@ test('/pending اختلاف التصنيف privately pages bounded valid confirm
   } finally { db.close(); }
 });
 
+test('classification audit resumes after the last displayed reply even when that reply is corrected', async t => {
+  const { request, filename, options } = fixture(t, db => db.exec(`
+    INSERT INTO trainers(id,name) VALUES ('a','أحمد'),('b','سارة');
+    INSERT INTO tasks(id,trainer_id,title,status,last_reply_id) VALUES
+      (10,'a','أرسل التقرير الأول','done',119),(11,'b','عنوان خاص','done',10000);
+    INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,task_id) VALUES
+      (10,'fixture:10','أرسل التقرير الأول','2026-01-15T10:00:00Z','a','request','recorded',10),
+      (11,'fixture:11','أرسل التقرير الثاني','2026-01-15T10:00:00Z','b','request','recorded',11);
+    WITH RECURSIVE ids(id) AS (VALUES(100) UNION ALL SELECT id+1 FROM ids WHERE id<119)
+    INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,task_id,card_id,outcome)
+    SELECT id,'fixture:'||id,'رفعت التقرير إلا الصفحتين الأخيرتين','2026-01-15T10:01:00Z',
+      'a','reply','confirmed',10,id+1000,'done' FROM ids;
+    WITH RECURSIVE ids(id) AS (VALUES(10000) UNION ALL SELECT id+1 FROM ids WHERE id<15999)
+    INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,task_id,outcome)
+    SELECT id,'fixture:'||id,'رد تجريبي خاص بمدرب آخر','2026-01-15T10:02:00Z','b',
+      CASE WHEN id%2=0 THEN 'reply' ELSE 'note' END,'confirmed',11,'done' FROM ids;
+    INSERT INTO settings(key,value) VALUES ('export_pending','1');`));
+  const posted = [];
+  const api = {
+    async send(text) { posted.push(text); },
+    async card() { assert.fail('audit does not open cards'); },
+    async upload() { assert.fail('audit does not upload'); },
+  };
+  const idsIn = text => [...text.matchAll(/^• الردّ #(\d+)/gmu)].map(match => Number(match[1]));
+  await request('/pending اختلاف التصنيف #أحمد', api, 181);
+  assert.deepEqual(idsIn(posted[0]), Array.from({ length: 15 }, (_, i) => 100 + i));
+  const continuation = posted[0].match(/للمتابعة: (.+)$/mu)?.[1];
+  assert.equal(continuation, '/pending اختلاف التصنيف بعد 114 id a');
+  assert.doesNotMatch(posted[0], /#115|عنوان خاص|الصفحتين|مدرب آخر/u);
+
+  const { handleUpdate } = require('../src/bot');
+  const db = openDb(filename);
+  try {
+    const chat = { id: 7, type: 'private' };
+    const from = { id: 7 };
+    let rendered;
+    const cardApi = {
+      async card(id, card) { assert.equal(id, 1114); rendered = card; return id; },
+      async send() {}, async answer() {},
+    };
+    await handleUpdate(db, { message: { chat, from, message_id: 182, text: '/reply 114' } },
+      options.config, cardApi, options.now);
+    for (const [index, label] of ['اختيار تكليف آخر', '#10', 'تأكيد الربط والتعديل'].entries()) {
+      const button = rendered.reply_markup.inline_keyboard.flat().find(item => item.text.includes(label));
+      assert.ok(button);
+      await handleUpdate(db, { callback_query: { id: 'correct-audit-cursor-' + index, from, data: button.callback_data,
+        message: { chat, message_id: 1114 } } }, options.config, cardApi, options.now);
+    }
+    assert.deepEqual({ ...db.prepare('SELECT review,outcome,task_id FROM messages WHERE id=114').get() },
+      { review: 'confirmed', outcome: 'followup', task_id: 10 });
+  } finally { db.close(); }
+
+  await request(continuation, api, 183);
+  assert.deepEqual(idsIn(posted[1]), [115, 116, 117, 118, 119]);
+  assert.doesNotMatch(posted[1], /للمتابعة|#114|مدرب آخر|الصفحتين/u);
+  await request('/pending اختلاف التصنيف #أحمد', api, 184);
+  assert.deepEqual(idsIn(posted[2]), [...Array.from({ length: 14 }, (_, i) => 100 + i), 115]);
+  const saved = openDb(filename);
+  try {
+    assert.deepEqual({ ...saved.prepare('SELECT status,last_reply_id,last_reminder_for FROM tasks WHERE id=10').get() },
+      { status: 'done', last_reply_id: 119, last_reminder_for: null });
+    assert.equal(saved.prepare('SELECT outcome FROM messages WHERE id=115').get().outcome, 'done');
+  } finally { saved.close(); }
+});
+
 test('/reply opens only the requested confirmed reply without touching the task or queues', async t => {
   const { request, filename } = fixture(t, db => db.exec(`
     INSERT INTO trainers(id,name) VALUES ('a','أحمد'),('b','سارة');
