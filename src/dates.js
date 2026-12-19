@@ -43,7 +43,7 @@ function readDueDraft(raw) {
       ![null, 'am', 'pm', '24h'].includes(draft.period)) return null;
   if (draft.zoneReview != null && draft.zoneReview !== true) return null;
   // These reasons require a fresh clock choice. Only a clock range may retain a calendar day.
-  const reviews = ['weekdayReview', 'yearReview', 'rangeReview', 'clockRangeReview']
+  const reviews = ['weekdayReview', 'yearReview', 'rangeReview', 'clockRangeReview', 'calendarReview']
     .filter(key => Object.hasOwn(draft, key));
   if (reviews.length > 1 || (reviews.length === 1 && (draft[reviews[0]] !== true ||
       (reviews[0] !== 'clockRangeReview' && (draft.day != null || draft.calendarChoices != null)) ||
@@ -142,8 +142,9 @@ const qualifiedCalendarLimit = dayPhrase(
 const nonCivilMonthDay = dayPhrase(
   String.raw`(?:(?:${firstCalendarDay}|${lastCalendarDay}|اليوم\s+${numberedDayChoices})\s+من|${shortCalendarStart}|${shortCalendarEnd})\s+` +
   String.raw`(?:(?:${thisMonth}|${nextMonth})${nonCivilMonthSuffix}|(?:هذا\s+)?الشهر\s+${nonCivilCalendar})`);
-const nonCivilYearDay = dayPhrase(
-  String.raw`(?:(?:${firstCalendarDay}|${lastCalendarDay})\s+من|${shortCalendarStart}|${shortCalendarEnd})\s+(?:(?:هذه\s+)?السن[ةه]|(?:هذا\s+)?العام)\s+${nonCivilCalendar}[ةه]?(?:\s+(?:القادم[ةه]?|المقبل[ةه]?))?`);
+// A generic, fiscal, or other year boundary is not a specific civil date.
+const unresolvedAnnualBoundary = dayPhrase(
+  String.raw`(?:(?:${firstCalendarDay}|${lastCalendarDay})\s+من|${shortCalendarStart}|${shortCalendarEnd}|ب(?:بداي[ةه]|نهاي[ةه]))\s+(?!(?:${currentCivilYear}|${nextCivilYear})(?!${nonCivilMonthSuffix}|[\p{L}\p{M}\p{N}_]))(?:(?:هذه\s+)?السن[ةه]|(?:هذا\s+)?العام)`);
 const periodEdgePhrase = (long, short, period) => String.raw`(?:${long}\s+من|${short})\s+${period}(?!${nonCivilMonthSuffix})`;
 const currentMonthFirstDay = periodEdgePhrase(firstCalendarDay, shortCalendarStart, thisMonth);
 const currentMonthLastDay = periodEdgePhrase(lastCalendarDay, shortCalendarEnd, thisMonth);
@@ -348,7 +349,7 @@ function calendarCandidates(text, anchor) {
     }
   }
   // A different calendar is an unresolved date, not a Gregorian fallback.
-  if (nonCivilMonthDay.test(text) || nonCivilYearDay.test(text)) candidates.push(null);
+  if (nonCivilMonthDay.test(text) || unresolvedAnnualBoundary.test(text)) candidates.push(null);
   if (!boundaries.length && !numbered.length) return candidates;
   // A cutoff or another event's date is not a delivery date.
   if (beforeCalendarBoundaryDay.test(text) || otherEventMention.test(text)) return [...candidates, null];
@@ -469,7 +470,7 @@ function enterDueDate(draft, text) {
   if (hour == null && (draft.day || withoutZone !== normalized)) return null;
   const [day] = calendarCandidates(date, draft.page);
   if (!day || day.startsWith('0000-')) return null;
-  const { calendarChoices, weekdayReview, yearReview, rangeReview, ...base } = draft;
+  const { calendarChoices, weekdayReview, yearReview, rangeReview, calendarReview, ...base } = draft;
   const dated = { ...base, day };
   return hour == null ? finish(dated) : finishExactClock(dated, hour, minute);
 }
@@ -705,7 +706,7 @@ function isSeparateEvent(clause, anchor) {
   if ((meeting || relativeMeeting.test(clause) || beforeEvent.exec(clause)?.index === 0) && findClock(clause)) return true;
   if (!meeting) return false;
   const details = clause.slice(meeting.index + meeting[0].length);
-  return numberedCalendarDaySpan.test(details) || calendarDaySpan.test(details)
+  return numberedCalendarDaySpan.test(details) || calendarDaySpan.test(details) || unresolvedAnnualBoundary.test(details)
     || calendarCandidates(details, anchor).some(Boolean);
 }
 
@@ -811,6 +812,9 @@ function parseDue(text, anchorIso) {
     // fields instead of applying the configured zone to the written date.
     return finish({ page: anchor, day: null, hour: null, minute: 0, period: null, zoneReview: true });
   }
+  if (unresolvedAnnualBoundary.test(deadlineText)) {
+    return finish({ page: anchor, day: null, hour: null, minute: 0, period: null, calendarReview: true });
+  }
   // Neither a meeting with a possible correction nor a calendar cutoff supplies a deadline.
   if (delivery?.competingClauses || qualifiedCalendarLimit.test(deadlineText) ||
     [...deadlineText.matchAll(compactNamedCalendarDays), ...deadlineText.matchAll(numberedMonthDay),
@@ -841,7 +845,7 @@ function parseDue(text, anchorIso) {
   const offset = !clockMatch && calendarOffset.exec(deadlineText);
   if (!clockMatch && (labeledDelivery || boundaryWithoutClock.test(deadlineText) || dayWithApproximateHour.test(deadlineText)
       || (offset && approximateOffsetTail.test(deadlineText.slice(offset.index + offset[0].length)))
-      || calendarBoundaryDay.test(deadlineText) || nonCivilMonthDay.test(deadlineText) || nonCivilYearDay.test(deadlineText))) {
+      || calendarBoundaryDay.test(deadlineText) || nonCivilMonthDay.test(deadlineText))) {
     // Another event's time cannot fill an unspecified delivery hour. A
     // workday or noon cutoff likewise is not the end of the calendar day.
     return finish({ ...dateDraft, hour: null, minute: 0, period: null });
@@ -914,7 +918,8 @@ function duePrompt(draft) {
         : draft.yearReview ? 'السنة غير واضحة في التاريخ المكتوب. اختر التاريخ الكامل والوقت.'
           : draft.rangeReview ? 'المذكور نطاق تواريخ. اختر يومًا وساعة محدّدين بتوقيت القدس.'
             : draft.clockRangeReview ? 'المذكور نطاق ساعات. اختر يومًا ووقتًا دقيقًا واحدًا بتوقيت القدس.'
-              : 'في أي يوم يحين الموعد؟ اختر يومًا';
+              : draft.calendarReview ? 'لم يتحدّد يوم بداية السنة أو نهايتها. اختر التاريخ والوقت بتوقيت القدس.'
+                : 'في أي يوم يحين الموعد؟ اختر يومًا';
     return { text: `${reason} ${typedDate}`, options };
   }
   if (draft.nightBoundary) {
@@ -951,7 +956,7 @@ function clarifyDue(draft, value) {
   if (draft.alternatives) return { dueAt: draft.alternatives[Number(value.slice(3))], draft: null };
   if (value.startsWith('w')) return { dueAt: null, draft: { ...draft, page: value.slice(1) } };
   if (!draft.day) {
-    const { calendarChoices, weekdayReview, yearReview, rangeReview, ...base } = draft;
+    const { calendarChoices, weekdayReview, yearReview, rangeReview, calendarReview, ...base } = draft;
     return value === 'calendar' ? { dueAt: null, draft: base } : finish({ ...base, day: value });
   }
   if (draft.nightBoundary) {

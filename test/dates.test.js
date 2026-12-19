@@ -2268,3 +2268,23 @@ test('the end of next Gregorian year is December 31 of the year after the Jerusa
     assert.equal(parseDue(`أرسل التقرير ${wording} الساعة ١٨:٣٠`, anchor).dueAt, null, wording);
   }
 });
+
+test('an unspecified annual boundary cannot borrow a nearby weekday', () => {
+  const anchor = '2026-12-31T14:00:00Z';
+  for (const phrase of ['الجمعة نهاية السنة', 'الجمعة نهاية العام القادم', 'الجمعة نهاية السنة المالية القادمة',
+    'الجمعة بنهاية السنة المالية القادمة', 'الجمعة أول يوم من هذا العام الهجري',
+    'الجمعة نهاية السنة الدراسية القادمة', 'آخر هذه السنة', 'نهاية العام الميلادي']) {
+    const result = parseDue(`أرسل التقرير ${phrase} الساعة ١٨:٣٠`, anchor);
+    assert.deepEqual(result, { dueAt: null, draft: { ...startDue(anchor).draft, calendarReview: true } }, phrase);
+    assert.match(duePrompt(result.draft).text, /لم يتحدّد يوم بداية السنة أو نهايتها/u);
+    assert.equal(enterDueDate(result.draft, '٣ يناير ٢٠٢٧ ١٩:١٥').dueAt, '2027-01-03T17:15:00.000Z');
+    assert.deepEqual(readDueDraft(JSON.stringify(result.draft)), result.draft);
+    assert.equal(clarifyDue(result.draft, '2027-01-03').draft.calendarReview, undefined);
+    assert.equal(readDueDraft(JSON.stringify({ ...result.draft, day: '2027-01-01' })), null);
+  }
+  assert.equal(parseDue('أرسل التقرير الجمعة الساعة ١٨:٣٠', anchor).dueAt, '2027-01-01T16:30:00.000Z');
+  assert.equal(parseDue('أرسل التقرير الجمعة نهاية العام الميلادي القادم الساعة ١٨:٣٠', anchor).dueAt, '2027-12-31T16:30:00.000Z');
+  assert.equal(parseDue('الاجتماع نهاية السنة المالية القادمة؛ التسليم السبت الساعة ١٨:٣٠', anchor).dueAt,
+    '2027-01-02T16:30:00.000Z');
+  assert.equal(parseDue('أرسل التقرير نهاية السنة الساعة ١٨:٣٠ بتوقيت القاهرة', anchor).draft?.zoneReview, true);
+});

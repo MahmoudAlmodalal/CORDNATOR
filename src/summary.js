@@ -130,6 +130,7 @@ function summaryPages(db, now, {
       if (deadlineChoices && draft?.weekdayReview) when += ' · اسم اليوم لا يطابق التاريخ';
       else if (deadlineChoices && draft?.yearReview) when += ' · السنة غير واضحة';
       else if (deadlineChoices && draft?.rangeReview) when += ' · نطاق تواريخ يحتاج موعدًا محددًا';
+      else if (deadlineChoices && draft?.calendarReview) when += ' · بداية السنة أو نهايتها تحتاج موعدًا محددًا';
       else if (deadlineChoices && draft?.clockRangeReview) when += ' · نطاق ساعات يحتاج وقتًا محددًا';
       if (row.correction_pending) when += ' · راجع تصحيح البطاقة أولًا';
     }
