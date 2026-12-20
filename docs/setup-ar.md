@@ -86,7 +86,7 @@ docker compose exec -T n8n node --input-type=commonjs - present < scripts/check-
 npm run demo:local -- --plan-week ./plan-week-demo
 ```
 
-افتح `plan-week-demo/اقرأني.txt` لترى الردود بالترتيب. اختر اسم مجلد جديد لتكرار التجربة؛ لا تستبدل الأداة مجلدًا موجودًا. لا تتّصل التجربة بخدمات حقيقية ولا تنشئ ملفات Excel. للتحقّق الآلي من المسار:
+افتح `plan-week-demo/اقرأني.txt` لترى الردود بالترتيب، ومنها معاينة يناير بينما يوم في الشهر التالي ينتظر تأكيد موعده. اختر اسم مجلد جديد لتكرار التجربة؛ لا تستبدل الأداة مجلدًا موجودًا. لا تتّصل التجربة بخدمات حقيقية ولا تنشئ ملفات Excel. للتحقّق الآلي من المسار:
 
 ```bash
 node --test --test-name-pattern='confirm or clear a plan week' test/trainer-sheets.test.js

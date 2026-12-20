@@ -236,7 +236,7 @@ async function oneDriveRetry({ options, forward, update, command, tick, workbook
   ];
 }
 
-async function planWeekReview({ options, command }) {
+async function planWeekReview({ options, cards, update, message, press, command }) {
   const month = '2026-01';
   const trainers = [{ ...options.trainers[0], google_sheets: { [month]: 'fixture-plan-file' } }];
   options.trainers = trainers;
@@ -266,6 +266,25 @@ async function planWeekReview({ options, command }) {
   assert.match(list, /أسابيع متعارضة في الطلب[^\n]+\/planpreview 42/u);
   const preview = await command(52, '/planpreview 42');
   assert.match(preview, /لم يُحدَّد الأسبوع: تعارض في أسابيع الطلب/u);
+
+  await update({ message: message(60, '/task 42') });
+  const [cardId] = cards.keys();
+  assert.ok(cardId);
+  // Mutating card updates rerun the local preflight after saving the draft.
+  // Its known conflict is expected until a week is resolved.
+  const expectConflict = action => assert.rejects(action, /Conflicting plan weeks for task #42/u);
+  await expectConflict(press(cardId, 'تعديل الموعد', 'plan-draft-start'));
+  await expectConflict(update({ message: { ...message(61, '٢٠٢٦-٠٢-٠١'), reply_to_message: { message_id: cardId } } }));
+  assert.match(cards.get(cardId).text, /اليوم المختار \(لم يُحفظ\): 2026-02-01/u);
+  const draftPreview = await command(62, '/planpreview 42');
+  const draftStatus = await command(63, '/sync');
+  assert.match(draftPreview, /معاينة خطة التكليف #42 · 2026-01[^]*تعديل الموعد لم يُحفظ بعد/u);
+  assert.match(draftStatus, /اختيار الموعد لم يُحفظ بعد؛ التعارض يخصّ الشهر المحفوظ/u);
+  assert.doesNotMatch(draftPreview + draftStatus, /2026-02/u);
+  await expectConflict(press(cardId, 'إلغاء تعديل الموعد', 'plan-draft-cancel'));
+  const restored = await command(64, '/planpreview 42');
+  assert.equal(restored, preview, 'cancelling the draft must leave the saved plan intact');
+
   const confirmation = (reply, action) => {
     const line = reply.split('\n').find(line => line.startsWith('للتأكيد أرسل: '));
     assert.ok(line);
@@ -289,8 +308,10 @@ async function planWeekReview({ options, command }) {
   return [
     'تجربة أسبوع الخطة: بيانات تجريبية فقط. لم يُستخدم Telegram أو Google Sheets أو OneDrive.',
     '', '١. ظهور التعارض في الفحص المحلي قبل أي اتصال بالملف', list, preview,
-    '', '٢. بعد تأكيد اختيار الأسبوع الثالث', saved, status,
-    '', '٣. معاينة الإلغاء، ثم العودة إلى التعارض بعد تأكيد الإلغاء', after, cleared, reopened,
+    '', '٢. يوم في الشهر التالي بانتظار اختيار الساعة: المعاينة تخصّ يناير المحفوظ', draftPreview, draftStatus,
+    'أُلغيت مسودّة الموعد قبل متابعة التجربة؛ لم يتغيّر الموعد المحفوظ.',
+    '', '٣. بعد تأكيد اختيار الأسبوع الثالث', saved, status,
+    '', '٤. معاينة الإلغاء، ثم العودة إلى التعارض بعد تأكيد الإلغاء', after, cleared, reopened,
     '', 'حفظ الاختيار أو إلغاؤه لا يؤكّد تحديث الملف. تُنشئ الأوامر رموزًا للتجربة فقط ولا يضمّنها هذا النص.',
   ];
 }
@@ -346,7 +367,7 @@ async function demo(output, mode) {
 
     if (mode === '--plan-week') {
       wall = Date.parse('2026-01-15T11:00:00Z');
-      const transcript = await planWeekReview({ options, command });
+      const transcript = await planWeekReview({ options, cards, update, message, press, command });
       writeExample(output, transcript, workbooks);
       return;
     }
