@@ -68,7 +68,8 @@ function summaryPages(db, now, {
 } = {}) {
   const firstHeading = heading + asOfLabel;
   const continuation = `${heading} (متابعة)${asOfLabel}`;
-  const deadlineChoices = filter === 'deadline_draft';
+  const zoneChoices = filter === 'deadline_zone_draft';
+  const deadlineChoices = zoneChoices || filter === 'deadline_draft';
   const damagedDrafts = filter === 'damaged_deadline_draft';
   const invalidDeadlines = filter === 'invalid_deadline';
   const proposedReplies = filter === 'proposed_reply';
@@ -134,7 +135,7 @@ function summaryPages(db, now, {
     const localDay = localDeadline?.slice(0, 10);
     if (dayRange && (!localDay || localDay < dayRange.first || localDay > dayRange.last)) continue;
     const draft = readDueDraft(row.due_draft);
-    if ((deadlineChoices && !draft) || (damagedDrafts && draft)) continue;
+    if ((deadlineChoices && !draft) || (damagedDrafts && draft) || (zoneChoices && !draft?.zoneReview)) continue;
     let when = dated ? localDeadline + (due < asOf ? ' (متأخر)' : '')
       : row.due_at ? 'موعد غير صالح' : 'بلا موعد';
     // Keep the saved date (and its overdue status) authoritative during edits.
@@ -305,6 +306,7 @@ function parseTaskFilter(argument) {
   if (['tomorrow', 'بكرا', 'بكرة', 'غدا', 'الغد'].includes(label)) return 'tomorrow';
   if (['7 ايام', '7 days', 'سبعة ايام', 'سبع ايام'].includes(label)) return 'next_week';
   if (label === 'deadline choices' || label === 'توضيح الموعد') return 'deadline_draft';
+  if (label === 'deadline zone' || label === 'توضيح الموعد توقيت') return 'deadline_zone_draft';
   if (label === 'proposed reply' || label === 'رد مقترح') return 'proposed_reply';
   if (label === 'reminders' || label === 'تذكيرات') return 'due_reminders';
   return null;
@@ -378,6 +380,7 @@ const pendingViews = {
   date: { heading: 'تكليفات التاريخ المحدّد (بتوقيت القدس)', empty: 'لا توجد تكليفات تستحق في هذا التاريخ', prefix: '' },
   month: { heading: 'تكليفات الشهر المحدّد (بتوقيت القدس)', empty: 'لا توجد تكليفات تستحق في هذا الشهر', prefix: '' },
   deadline_draft: { heading: 'مواعيد بانتظار اختيار المنسّق (بتوقيت القدس)', empty: 'لا توجد مواعيد تنتظر اختيارًا', prefix: 'توضيح الموعد ' },
+  deadline_zone_draft: { heading: 'مواعيد تحتاج تأكيد التوقيت (بتوقيت القدس)', empty: 'لا توجد مواعيد تحتاج تأكيد التوقيت', prefix: 'توضيح الموعد توقيت ' },
   damaged_deadline_draft: { heading: 'مسودّات مواعيد تحتاج إلى مراجعة (بتوقيت القدس)',
     empty: 'لا توجد مسودّات مواعيد غير قابلة للقراءة', prefix: `${damagedDraftLabel} ` },
   due_reminders: { heading: 'تذكيرات مستحقة لم يُؤكّد إرسالها (بتوقيت القدس)', empty: 'لا توجد تذكيرات مستحقة غير مؤكّدة', prefix: 'تذكيرات ' },

@@ -4676,3 +4676,51 @@ test('/pending توضيح الموعد explains a foreign clock without exposing
   assert.equal(sent.length, 2);
   assert.deepEqual(snapshot(), before);
 });
+
+test('/pending توضيح الموعد توقيت isolates valid foreign zone drafts and keeps trainer scope', async t => {
+  const at = '2026-01-15T12:00:00Z';
+  const raw = 'أرسل التقرير بكرا GMT+3 الساعة ٥ المسا';
+  const zone = JSON.stringify(parseDue(raw, at).draft);
+  const ordinary = JSON.stringify(parseDue('التسليم بكرا الصبح', at).draft);
+  const { request, filename } = fixture(t, db => {
+    db.exec("INSERT INTO trainers(id,name,alias,active) VALUES ('a','مدرب أول','أحمد',1),('b','مدرب سابق','أحمد',0),('c','مدرب ثالث','سليم',1)");
+    const insert = db.prepare('INSERT INTO tasks(id,trainer_id,title,due_at,due_draft,status) VALUES (?,?,?,?,?,?)');
+    insert.run(1, 'a', raw, '2026-01-14T14:30:00Z', zone, 'waiting');
+    insert.run(2, 'a', 'اختيار ساعة', null, ordinary, 'waiting');
+    insert.run(3, 'a', 'موعد غير مقروء', null, '{"zoneReview":true,invalid', 'waiting');
+    insert.run(4, 'b', raw, null, zone, 'waiting');
+    insert.run(5, 'a', 'تكليف مغلق', null, zone, 'done');
+    insert.run(6, 'c', 'اختيار يوم', null, ordinary, 'waiting');
+    const link = db.prepare("INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,task_id) VALUES (?,?,?,?,?,'request','recorded',?)");
+    for (const [id, trainer] of [[1, 'a'], [2, 'a'], [3, 'a'], [4, 'b'], [5, 'a'], [6, 'c']]) {
+      link.run(id, 'fixture:zone-filter:' + id, raw, at, trainer, id);
+    }
+  });
+  const snapshot = () => {
+    const db = openDb(filename);
+    try { return db.prepare('SELECT * FROM tasks ORDER BY id').all(); }
+    finally { db.close(); }
+  };
+  const before = snapshot(), reports = [];
+  const api = { async send(text) { reports.push(text); },
+    async card() { assert.fail('filter must not edit a card'); },
+    async upload() { assert.fail('filter must not upload'); } };
+  const command = '/pending توضيح الموعد توقيت';
+  await request(command, api, 90, 99);
+  await request(command, api, 91, 7, 'group');
+  assert.deepEqual(reports, []);
+  await request(command, api, 92);
+  assert.match(reports[0], /^مواعيد تحتاج تأكيد التوقيت/u);
+  assert.match(reports[0], /تكليف #1[^\n]+2026-01-14 16:30 \(متأخر\)[^\n]+\/task 1/u);
+  assert.match(reports[0], /تكليف #4[^\n]+\/task 4/u);
+  assert.doesNotMatch(reports[0], /\/task [2356]|GMT\+3|الساعة ٥|invalid/u);
+  await request(command + ' #أحمد', api, 93);
+  assert.match(reports[1], /\/pending توضيح الموعد توقيت id a/u);
+  assert.match(reports[1], /مدرب سابق \(غير نشط\): \/pending توضيح الموعد توقيت id b/u);
+  await request(command + ' id b', api, 94);
+  assert.match(reports[2], /\/task 4/u);
+  assert.doesNotMatch(reports[2], /\/task [12356]/u);
+  await request(command + ' #سليم', api, 95);
+  assert.match(reports[3], /^لا توجد مواعيد تحتاج تأكيد التوقيت لهذا المدرب: مدرب ثالث\.$/mu);
+  assert.deepEqual(snapshot(), before);
+});

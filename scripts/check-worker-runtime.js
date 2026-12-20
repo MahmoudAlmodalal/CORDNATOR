@@ -2722,7 +2722,9 @@ async function check(bundle, tooling) {
       [keptCard, localCard]);
     assert.match(reminderAttempts.at(-1).text, /الموعد: 2020-01-17 17:00 بتوقيت القدس/u);
     const beforeZoneQueue = [reminderAttempts.length, downloads.length, edits.length];
-    await webhook({ message_id: 2027, text: '/pending توضيح الموعد' });
+    await webhook({ message_id: 2027, text: '/pending توضيح الموعد توقيت' });
+    assert.match(sends.at(-1).text, /^مواعيد تحتاج تأكيد التوقيت/u);
+    assert.doesNotMatch(sends.at(-1).text, /\/task 201[89]/u);
     assert.match(sends.at(-1).text, /موعد بانتظار التحديد · توقيت مختلف؛ حدّد الموعد بتوقيت القدس · \/task 2015/u);
     assert.doesNotMatch(sends.at(-1).text, /GMT\+3|الساعة ٥ ونص/u);
     assert.deepEqual([reminderAttempts.length, downloads.length, edits.length], beforeZoneQueue);
