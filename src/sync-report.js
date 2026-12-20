@@ -757,7 +757,7 @@ function buildReport(db, trainers, { month, alias, localId, splitLine }, asOf, {
     const success = Date.parse(state.lastSuccess);
     const result = state.legacyMapping && Number.isFinite(success)
       ? `آخر نجاح سابق: ${formatDeadline(success)}؛ لم يُتحقّق من مطابقته للربط الحالي`
-      : Number.isFinite(success) ? `آخر نجاح مؤكّد: ${formatDeadline(success)}`
+      : Number.isFinite(success) ? `آخر نجاح مؤكّد: ${formatDeadline(success)}${state.pendingWrite ? '؛ لا يشمل الكتابة غير المؤكّدة' : ''}`
       : hasProblem ? 'لا يوجد نجاح مؤكّد بعد' : 'لا توجد نتيجة مزامنة مسجّلة';
     const taskDateIssue = state.issue?.code === 'record_date' &&
       Number.isSafeInteger(state.issue.taskId) && state.issue.taskId > 0;

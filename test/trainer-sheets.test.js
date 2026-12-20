@@ -2998,7 +2998,7 @@ test('a lost Sheets response is reconciled without repeating an applied batch', 
 });
 
 test('/sync shows an interrupted Sheets write beside the older confirmed success', async t => {
-  const { sync, db, calls, weeks, loseNextResponse, failNextRead } = fixture(t);
+  const { sync, db, calls, weeks, targets, api, loseNextResponse, failNextRead } = fixture(t);
   const spreadsheetId = 'fake-sheet-01';
   const trainers = [{ id: 'trainer', name: 'مدرب تجريبي', google_sheets: { '2025-12': spreadsheetId } }];
   const instant = Date.parse('2025-12-03T10:02:00Z');
@@ -3015,17 +3015,20 @@ test('/sync shows an interrupted Sheets write beside the older confirmed success
   assert.equal(weeks[2].data[0].rowData[7].values[3].userEnteredValue.numberValue, 0.6);
   // Simulate termination before the error handler committed its new status.
   save.run(statusKey, earlier);
-  const report = async message_id => {
+  const report = async (message_id, month = '2025-12') => {
     let output;
-    await sendSyncReport(db, trainers, { message_id, chat: { id: 7 } }, { month: '2025-12' },
+    const message = { message_id, chat: { id: 7, type: 'private' }, text: '/sync ' + month + ' id trainer' };
+    await sendSyncReport(db, trainers, message, parseSyncRequest(message),
       async text => { output = text; }, () => instant);
     return output;
   };
 
+  const qualifier = /لا يشمل الكتابة غير المؤكّدة/u;
   const interrupted = await report(41);
   assert.match(interrupted, /الملفات: 1 · بها مشكلة: 1/u);
-  assert.match(interrupted, /آخر كتابة بلا تأكيد محفوظ[^\n]+آخر نجاح مؤكّد: 2025-12-03 12:00/u);
+  assert.match(interrupted, /آخر كتابة بلا تأكيد محفوظ[^\n]+آخر نجاح مؤكّد: 2025-12-03 12:00؛ لا يشمل الكتابة غير المؤكّدة/u);
   assert.doesNotMatch(interrupted, /٦٠٪|fake-sheet-01/u);
+  assert.doesNotMatch(await report(44, '2025-11'), qualifier);
   assert.equal(get.get(statusKey).value, earlier);
   assert.deepEqual([calls.reads, calls.batches.length], [2, 2]);
 
@@ -3034,13 +3037,17 @@ test('/sync shows an interrupted Sheets write beside the older confirmed success
   const blocked = await report(42);
   assert.match(blocked, /الملفات: 1 · بها مشكلة: 1/u);
   assert.match(blocked, /تعذّرت المزامنة[^\n]+آخر كتابة بلا تأكيد محفوظ[^\n]+آخر نجاح مؤكّد/u);
+  assert.match(blocked, qualifier);
   assert.doesNotMatch(blocked, /fixture sheet read unavailable|٦٠٪|fake-sheet-01/u);
   assert.deepEqual([calls.reads, calls.batches.length], [3, 2]);
 
-  await sync();
-  await sync();
+  const recover = () => syncTrainerSheets(db, targets, api, new Date(instant), () => instant);
+  await recover();
+  await recover();
   const recovered = await report(43);
   assert.match(recovered, /بها مشكلة: 0/u);
+  assert.match(recovered, /آخر نجاح مؤكّد: 2025-12-03 12:02/u);
+  assert.doesNotMatch(recovered, qualifier);
   assert.doesNotMatch(recovered, /بلا تأكيد محفوظ/u);
   assert.deepEqual([calls.reads, calls.batches.length], [4, 2], 'recovery reads rather than resending the applied batch');
 });
