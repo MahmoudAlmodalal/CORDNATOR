@@ -3029,3 +3029,18 @@ test('a comma beside instead does not authorize the replaced date or time', () =
   assert.equal(parseDue('التسليم الأحد، بدل الملخص بكرا الساعة ١٧', at).dueAt, '2027-01-02T15:00:00.000Z');
   assert.equal(parseDue('التسليم الأحد؛ بدل الملخص بكرا الساعة ١٧', at).dueAt, '2027-01-02T15:00:00.000Z');
 });
+
+test('an apology followed by an invalid marked clock cannot reuse the original clock', () => {
+  const at = '2026-12-31T22:10:00Z';
+  for (const s of [
+    'التسليم بكرا ١٧:٣٠، عفوًا ١٧:٩٩',
+    'التسليم بكرا الساعة ١٧، عفوًا الساعة ٢٤:٠٠',
+    'التسليم بكرا الساعة ١٧، عفوًا، موعد التسليم: الساعة ٢٤:٠٠',
+  ]) {
+    const { dueAt, draft } = parseDue(s, at);
+    assert.equal(dueAt, null, s);
+    assert.deepEqual([draft?.day, draft?.hour], ['2027-01-02', null], s);
+  }
+  assert.equal(parseDue('أرسل التقرير بكرا الساعة ١٧، عفوًا على الإزعاج', at).dueAt, '2027-01-02T15:00:00.000Z');
+  assert.equal(parseDue('أرسل التقرير بكرا الساعة ١٧، عفوًا ١٢ صفحة', at).dueAt, '2027-01-02T15:00:00.000Z');
+});

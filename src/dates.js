@@ -714,7 +714,10 @@ const inlineCorrection = String.raw`(?<![\p{L}\p{M}\p{N}_])(?:قصدي|اقصد)
 const deliveryLabelBody = String.raw`[وف]?(?:(?:موعد\s+)?(?:ال)?تسليم|(?:اخر\s+(?:موعد|وقت)|(?:الموعد|الوقت)\s+النهائي)\s+(?:لل|ل|ال)?تسليم)(?![\p{L}\p{M}\p{N}_])`;
 // An apology alone is not a correction. Normalize only one that directly
 // introduces recognizable date/time wording, leaving the archived text intact.
-const apologyWithTiming = new RegExp(String.raw`(?<![\p{L}\p{M}\p{N}_])(?:عفوا|اسف)(?:${inlineSpace}|[^\S\r\n]*[،,][^\S\r\n]*)(?=(?:${deliveryLabelBody}(?:${inlineSpace}|[^\S\r\n]*:[^\S\r\n]*))?(?:${mixedDateEndpoint}|${markedRangeClock})(?![\p{L}\p{M}\p{N}_]))`, 'gu');
+// Recognize the intent to correct even an invalid clock. Clock parsing
+// still validates the ranges; a bare number without a label is not a clock.
+const clockShapedCorrection = String.raw`(?:(?:الساع[ةه]${inlineSpace})?\d{1,2}:\d{1,2}|الساع[ةه]${inlineSpace}\d{1,2})(?![\p{L}\p{M}\p{N}_:])`;
+const apologyWithTiming = new RegExp(String.raw`(?<![\p{L}\p{M}\p{N}_])(?:عفوا|اسف)(?:${inlineSpace}|[^\S\r\n]*[،,][^\S\r\n]*)(?=(?:${deliveryLabelBody}(?:${inlineSpace}|[^\S\r\n]*:[^\S\r\n]*))?(?:${mixedDateEndpoint}|${markedRangeClock}|${clockShapedCorrection})(?![\p{L}\p{M}\p{N}_]))`, 'gu');
 const inlineDayCorrection = new RegExp(inlineCorrection, 'u');
 const inlineClockChoices = new RegExp(String.raw`${inlineCorrection}|${clockSlash}`, 'u');
 // A period without a clock still identifies the corrected day, but cannot
