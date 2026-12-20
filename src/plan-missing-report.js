@@ -104,8 +104,9 @@ function buildConflicts(db, targets, trainer, month, after) {
     unreadable: 'اختيار الأسبوع المحفوظ غير قابل للقراءة', stale: 'اختيار الأسبوع المحفوظ لا يطابق الربط الحالي' };
   const page = rows.slice(0, 10);
   const lines = page.length ? [`تعارضات أسابيع الخطة · ${name} · ${month} (بتوقيت القدس)`,
-    ...page.map(({ id, problem, hasDraft }) => `• ${labels[problem]} · /planpreview ${id}` +
-      (hasDraft ? ' · راجع مسودّة التصحيح قبل اختيار الأسبوع' : ` · للاختيار: /planweek ${id} مع رقم الأسبوع`))]
+    ...page.map(({ id, problem, hasDraft, hasDueDraft }) => `• ${labels[problem]} · /planpreview ${id}` +
+      (hasDraft ? ' · راجع مسودّة التصحيح قبل اختيار الأسبوع' : ` · للاختيار: /planweek ${id} مع رقم الأسبوع`) +
+      (hasDueDraft ? ' · اختيار الموعد لم يُحفظ بعد؛ القائمة تخصّ الشهر المحفوظ' : ''))]
     : ['لا توجد تعارضات أسابيع أخرى ضمن هذا العرض.'];
   if (page.some(row => row.hasDraft)) lines.push(`مسودّات هذا المدرّب: /pending تصحيح id ${trainer.id}`);
   if (rows.length > 10) lines.push('التالي: ' + planConflictsCommand(month, trainer.id, rows[9].id));

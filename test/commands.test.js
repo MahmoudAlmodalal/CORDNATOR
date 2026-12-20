@@ -4057,6 +4057,9 @@ test('/planconflicts privately pages current unresolved weeks for a linked train
     for (let id = 51; id <= 58; id++) add(id);
     add(59, conflict, '2026-03-10T12:00:00Z');
     add(60, conflict, '2026-03-10T12:00:00Z', 'b');
+    db.prepare('UPDATE tasks SET due_draft=? WHERE id IN (41,46)').run(JSON.stringify({
+      page: '2026-02-22', day: '2026-02-22', hour: null, minute: 0, period: null,
+    }));
     const save = db.prepare('INSERT INTO settings(key,value) VALUES (?,?)');
     const target = sheetTargets(trainers);
     const binding = planWeekConflictContext(db, target, 43).binding;
@@ -4091,6 +4094,9 @@ test('/planconflicts privately pages current unresolved weeks for a linked train
   assert.match(replies[0].text, /خارج نطاق القالب[^\n]+\/planpreview 42/u);
   assert.match(replies[0].text, /لا يطابق الربط الحالي[^\n]+\/planpreview 44/u);
   assert.match(replies[0].text, /\/planpreview 46[^\n]+مسودّة التصحيح/u);
+  assert.match(replies[0].text, /\/planpreview 41[^\n]+\/planweek 41[^\n]+اختيار الموعد لم يُحفظ بعد؛ القائمة تخصّ الشهر المحفوظ/u);
+  assert.match(replies[0].text, /\/planpreview 46[^\n]+مسودّة التصحيح[^\n]+اختيار الموعد لم يُحفظ بعد/u);
+  assert.doesNotMatch(replies[0].text, /2026-02-22/u);
   assert.doesNotMatch(replies[0].text, /\/planweek 46\b/u);
   assert.match(replies[0].text, /حالة الملف وأي مشكلة أخرى: \/sync 2026-01 id a$/u);
   const next = replies[0].text.match(/\/planconflicts 2026-01 id a بعد 55/u)?.[0];
@@ -4099,6 +4105,7 @@ test('/planconflicts privately pages current unresolved weeks for a linked train
   assert.deepEqual(ids(replies.at(-1).text), [56,57,58]);
   await request('/planconflicts 2026-02 id a', api, 183);
   assert.deepEqual(ids(replies.at(-1).text), [48]);
+  assert.doesNotMatch(replies.at(-1).text, /اختيار الموعد لم يُحفظ بعد/u);
   await request('/planconflicts 2026-01 id b', api, 184);
   assert.deepEqual(ids(replies.at(-1).text), [49]);
   await request('/planconflicts ٢٠٢٦-٠٣ #أحمد بعد ١٠٠', api, 185);

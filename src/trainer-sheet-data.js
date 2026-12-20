@@ -644,7 +644,8 @@ function planMonthBounds(month) {
 function unresolvedPlanWeeks(db, target, after, limit) {
   const { month, trainer } = target;
   const match = `SELECT t.id,m.original_text,m.message_key AS request_key,m.draft IS NOT NULL AS has_draft,
-    ${planMonthInstant} AS instant FROM tasks t ${planRequestJoin} WHERE t.trainer_id=? AND t.id>?`;
+    t.due_draft IS NOT NULL AS has_due_draft,${planMonthInstant} AS instant FROM tasks t ${planRequestJoin}
+    WHERE t.trainer_id=? AND t.id>?`;
   const bounds = planMonthBounds(month);
   const matchingRows = bounds
     ? db.prepare(`SELECT * FROM (${match}) WHERE instant>=? AND instant<? ORDER BY id`).iterate(trainer.id, after, ...bounds)
@@ -660,7 +661,7 @@ function unresolvedPlanWeeks(db, target, after, limit) {
       return readDecision.get(planWeekDecisionKey(id))?.value;
     });
     if (decision.week !== null) continue;
-    result.push({ id: task.id, problem: decision.problem, hasDraft: Boolean(task.has_draft) });
+    result.push({ id: task.id, problem: decision.problem, hasDraft: Boolean(task.has_draft), hasDueDraft: Boolean(task.has_due_draft) });
     if (result.length >= limit) break;
   }
   return result;
