@@ -738,6 +738,7 @@ function buildReport(db, trainers, { month, alias, localId, splitLine }, asOf, {
       hasProblem: Boolean(state.issue || state.pendingWrite || state.unreadableProgress || delay.unreadable) };
   });
   const failures = states.filter(({ hasProblem }) => hasProblem).length;
+  const pendingWrites = states.filter(({ state }) => state.pendingWrite).length;
   const withoutResult = states.filter(({ hasProblem, state }) => !hasProblem && !state.lastSuccess).length;
   const unboundSuccesses = states.filter(({ state }) => state.legacyMapping && state.lastSuccess).length;
   const hasProtectionNotice = state => Boolean(state.protectedScores?.length || state.protectedPlanDeadlines || state.stalePlanDeadlines ||
@@ -749,6 +750,7 @@ function buildReport(db, trainers, { month, alias, localId, splitLine }, asOf, {
   const period = (month ? ` · ${month}` : '') + (trainer ? ` · ${trainerName(trainer.name)}` : '');
   const { retryAt, unreadable } = reader.retry();
   let text = `${notices}\n\nآخر حالة مسجّلة لمزامنة Google Sheets (بتوقيت القدس)${period}\nالملفات: ${states.length} · بها مشكلة: ${failures}`;
+  if (pendingWrites) text += ` · كتابة غير مؤكّدة: ${pendingWrites}`;
   if (withoutResult) text += ` · بلا نتيجة مسجّلة: ${withoutResult}`;
   if (unboundSuccesses) text += ` · نجاح سابق غير مرتبط بالإعداد الحالي: ${unboundSuccesses}`;
   if (unreadable) text += `\nتعذّر قراءة المهلة العامة المحفوظة لمزامنة Google Sheets؛ وقت الاستئناف غير معروف.`;

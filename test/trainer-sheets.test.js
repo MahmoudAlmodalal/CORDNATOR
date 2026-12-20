@@ -5079,18 +5079,21 @@ test('/sync keeps an older unconfirmed Sheets write visible in a crowded report'
     `${2023 + Math.floor(index / 12)}-${String(1 + index % 12).padStart(2, '0')}`);
   const mappings = months.map(month => [month, 'fixture-budget-' + month]);
   const trainer = { id: 'a', name: 'أحمد التجريبي', google_sheets: Object.fromEntries(mappings) };
-  loadTrainers(db, [trainer]);
+  const other = { id: 'b', name: 'سارة التجريبية', google_sheets: { '2026-12': 'fixture-budget-other' } };
+  const directory = [trainer, other];
+  loadTrainers(db, directory);
   const save = db.prepare('INSERT INTO settings(key,value) VALUES (?,?)');
   for (const [month, id] of mappings) {
     if (month === '2023-01') save.run('google_sheets:' + id, 'pending');
     else save.run('google_sheets_status:' + id, JSON.stringify({ issue: { code: 'plan_trainer_name' } }));
   }
+  save.run('google_sheets:fixture-budget-other', 'pending');
   const settings = () => db.prepare("SELECT key,value FROM settings WHERE key GLOB 'google_sheets*' ORDER BY key").all();
   const before = settings();
   const status = async (message_id, input) => {
     const message = { message_id, text: input, chat: { id: 7, type: 'private' } };
     let answer;
-    await sendSyncReport(db, [trainer], message, parseSyncRequest(message), async reply => { answer = reply; },
+    await sendSyncReport(db, directory, message, parseSyncRequest(message), async reply => { answer = reply; },
       () => Date.parse('2026-12-15T12:00:00Z'));
     assert.ok(answer.length <= 4096);
     assert.doesNotMatch(answer, /fixture-budget/u);
@@ -5098,7 +5101,7 @@ test('/sync keeps an older unconfirmed Sheets write visible in a crowded report'
   };
 
   const full = await status(1, '/sync id a');
-  assert.match(full, /الملفات: 48 · بها مشكلة: 48/u);
+  assert.match(full, /الملفات: 48 · بها مشكلة: 48 · كتابة غير مؤكّدة: 1(?:\n|$)/u);
   const rows = full.split('\n').filter(line => line.startsWith('• '));
   assert.match(rows[0], /2023-01: آخر كتابة بلا تأكيد محفوظ/u);
   assert.match(rows[1], /2026-12: اسم المدرب في B2/u);
@@ -5107,8 +5110,18 @@ test('/sync keeps an older unconfirmed Sheets write visible in a crowded report'
   assert.ok(rows.length < 48, 'this fixture must exercise the report cap');
   const scoped = await status(2, '/sync 2026-12 id a');
   assert.match(scoped, /الملفات: 1 · بها مشكلة: 1/u);
-  assert.doesNotMatch(scoped, /2023-01|بلا تأكيد محفوظ/u);
+  assert.doesNotMatch(scoped, /2023-01|بلا تأكيد محفوظ|كتابة غير مؤكّدة:/u);
+  assert.match(await status(3, '/sync 2026-12'), /الملفات: 2 · بها مشكلة: 2 · كتابة غير مؤكّدة: 1(?:\n|$)/u);
   assert.deepEqual(settings(), before);
+  for (const [, id] of mappings.slice(1, 46)) save.run('google_sheets:' + id, 'pending');
+  const beforeCrowded = settings();
+  const crowded = await status(4, '/sync id a');
+  assert.match(crowded, /الملفات: 48 · بها مشكلة: 48 · كتابة غير مؤكّدة: 46(?:\n|$)/u);
+  const visibleWrites = crowded.split('\n').filter(line => /^• .*آخر كتابة بلا تأكيد محفوظ/u.test(line)).length;
+  assert.ok(visibleWrites > 0 && visibleWrites < 46, 'the total includes unconfirmed rows beyond the reply limit');
+  assert.match(await status(5, '/sync'), /الملفات: 49 · بها مشكلة: 49 · كتابة غير مؤكّدة: 47(?:\n|$)/u);
+  assert.match(await status(6, '/sync 2026-12 id b'), /الملفات: 1 · بها مشكلة: 1 · كتابة غير مؤكّدة: 1(?:\n|$)/u);
+  assert.deepEqual(settings(), beforeCrowded);
 });
 
 test('/sync distinguishes unreadable Sheets retry times and respects the selected file scope', async t => {
