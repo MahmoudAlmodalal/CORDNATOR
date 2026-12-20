@@ -2924,6 +2924,21 @@ async function check(bundle, tooling) {
     await webhook({ message_id: 2155, text: '/pending توضيح الموعد' });
     assert.match(sends.at(-1).text, /\/task 2154/u);
     const beforeConflictReview = [edits.length, downloads.length, reminderAttempts.length];
+    const helpMessage = { message_id: 2158, text: '/help مواعيد' };
+    const beforeDeadlineHelp = sends.length;
+    await webhook({ message_id: 2159, text: '/help مواعيد', from: { id: 99 } }, { ok: true, ignored: true });
+    assert.equal(sends.length, beforeDeadlineHelp);
+    await webhook(helpMessage);
+    const help = sends.at(-1);
+    assert.equal(help.reply_parameters?.message_id, 2158);
+    assert.match(help.text, /^دليل مواعيد التسليم/u);
+    assert.match(help.text, /\/pending توضيح الموعد تضارب/u);
+    assert.doesNotMatch(help.text, /OneDrive|أرسل التقرير/u);
+    assert.ok(help.text.length < 1000);
+    await restart();
+    await webhook(helpMessage);
+    assert.equal(sends.length, beforeDeadlineHelp + 1);
+
     await webhook({ message_id: 2152, text: '/pending توضيح الموعد تضارب id a' });
     assert.match(sends.at(-1).text, /تكليف #2150.*أكثر من موعد للتسليم · \/task 2150/u);
     assert.doesNotMatch(sends.at(-1).text, /أرسل التقرير|\/task 2154/u);
@@ -2949,7 +2964,7 @@ async function check(bundle, tooling) {
       [deliveryConflictCard]);
     await runtime.dispose();
     runtime = undefined;
-    console.log('Local workerd reported only the actionable delivery-conflict count after restart and cleared it after clarification.');
+    console.log('Local workerd served one private deadline guide across restart without changing the review queue.');
 
     stateDir = mkdtempSync(join(dataDir, 'replacement-day-probe-'));
     runtime = boot();

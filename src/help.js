@@ -6,7 +6,7 @@ const { sendCommandReply } = require('./command-reply');
 const guide = [
   'أوامر المنسّق في المحادثة الخاصة',
   '',
-  'متابعة التكليفات',
+  'متابعة التكليفات · للمواعيد فقط: /help مواعيد',
   '/pending: عرض التكليفات المفتوحة الآن.',
   '/pending اليوم: عرض التكليفات المفتوحة التي موعدها اليوم بتوقيت القدس.',
   '/pending بكرا: عرض التكليفات المفتوحة التي موعدها غدًا بتوقيت القدس. أضف #أحمد لمدرّب واحد.',
@@ -65,14 +65,34 @@ const cloudflareGuide = [
   '/export: طلب نسخة من ملفَّي Excel في محادثة المنسّق دون إلغاء رفع OneDrive.',
 ].join('\n');
 
-function isHelpRequest(message) {
-  return Number.isSafeInteger(message?.message_id) && !isForwarded(message) &&
-    typeof message.text === 'string' && message.text.trim() === '/help';
+const deadlineGuide = [
+  'دليل مواعيد التسليم · بتوقيت القدس',
+  'افتح التكليف بـ /task ٤٢. لتحديد موعد، ردّ على بطاقته بتاريخ وساعة مثل 2027-02-03 17:30.',
+  '/pending توضيح الموعد: مواعيد بانتظار اختيارك.',
+  '/pending توضيح الموعد تضارب: مواعيد ورد لها أكثر من وقت للتسليم.',
+  '/pending توضيح الموعد توقيت: مواعيد تحتاج تاريخًا وساعة بتوقيت القدس.',
+  '/pending مواعيد غير صالحة: مواعيد محفوظة تحتاج تصحيحًا.',
+  '/pending تذكيرات: تذكيرات مستحقة لم يُؤكّد إرسالها.',
+  'أضف وسمًا مثل #أحمد إلى أمر القائمة لمدرّب واحد. عرض القائمة لا يغيّر موعدًا ولا يرسل تذكيرًا.',
+  'لبقية الأوامر: /help',
+].join('\n');
+
+function helpTopic(message) {
+  if (!Number.isSafeInteger(message?.message_id) || message.message_id <= 0 || isForwarded(message) ||
+      typeof message.text !== 'string') return null;
+  const text = message.text.trim();
+  if (text === '/help') return 'general';
+  return /^\/help[\t\p{Zs}]+(?:مواعيد|deadlines)$/u.test(text) ? 'deadlines' : null;
 }
 
+const isHelpRequest = message => helpTopic(message) !== null;
+
 function sendHelp(db, message, send, runtime = 'n8n') {
+  const topic = helpTopic(message);
+  if (!topic) return;
   const key = `help:${message.chat.id}:${message.message_id}`;
-  return sendCommandReply(db, key, send, () => runtime === 'Cloudflare' ? cloudflareGuide : n8nGuide);
+  return sendCommandReply(db, key, send, () => topic === 'deadlines' ? deadlineGuide
+    : runtime === 'Cloudflare' ? cloudflareGuide : n8nGuide);
 }
 
 module.exports = { isHelpRequest, sendHelp };

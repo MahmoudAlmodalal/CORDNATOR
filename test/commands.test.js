@@ -25,7 +25,7 @@ function fixture(t, seed = () => {}) {
   return { filename, options, request };
 }
 
-for (const [command, heading] of [['/help', /\/pending متأخر #أحمد/u], ['/sync ٢٠٢٦-١٢', /OneDrive/u]]) {
+for (const [command, heading] of [['/help', /\/pending متأخر #أحمد/u], ['/help مواعيد', /^دليل مواعيد التسليم/u], ['/sync ٢٠٢٦-١٢', /OneDrive/u]]) {
   test(`${command} replies privately to the original command and retries only a rejected send`, async t => {
     const { request } = fixture(t, db => db.exec("INSERT INTO settings(key,value) VALUES ('export_pending','1')"));
     const attempts = [];
@@ -58,6 +58,7 @@ test('n8n help explains how to preview and separately confirm a plan week choice
   });
   assert.equal(replies.length, 1);
   assert.ok(replies[0].length <= 4096);
+  assert.match(replies[0], /\/help مواعيد/u);
   assert.match(replies[0], /^\/planconflicts ٢٠٢٦-٠١ #أحمد: [^\n]+على صفحات/mu);
   assert.match(replies[0], /^\/planweek ٤٢ ٢: معاينة[^\n]+بتأكيد منفصل/mu);
   const db = openDb(filename);
@@ -4882,4 +4883,35 @@ test('/sync links the actionable competing-deadline subset without publishing ti
   await request('/sync', api, 94);
   assert.match(sent[2], /مواعيد بانتظار الاختيار: 1/u);
   assert.doesNotMatch(sent[2], /مواعيد تسليم متضاربة|\/pending توضيح الموعد تضارب/u);
+});
+
+test('deadline help is brief and ignores forwarded or multiline requests', async t => {
+  const { request, options, filename } = fixture(t, db => {
+    db.exec("INSERT INTO trainers(id,name) VALUES ('a','مدرب تجريبي'); INSERT INTO tasks(id,trainer_id,title) VALUES (1,'a','عنوان خاص');");
+  });
+  const output = [];
+  const api = { async send(text, replyTo) { output.push({ text, replyTo }); },
+    async card() { assert.fail('help must not open a card'); },
+    async upload() { assert.fail('help must not start an upload'); } };
+  await run({ ...options, api, update: { message: { message_id: 91, text: '/help مواعيد',
+    from: { id: 7 }, chat: { id: 7, type: 'private' }, forward_date: 1768478300, date: 1768478400 } } });
+  await request('/help\nمواعيد', api, 92);
+  await request('/help مواعيد أخرى', api, 93);
+  assert.deepEqual(output, []);
+  Object.defineProperty(api, 'sheets', { get() { assert.fail('help must not open a workbook'); } });
+  await request('/help مواعيد', api, 94);
+  await request('/help\tdeadlines', api, 95);
+  assert.deepEqual(output.map(x => x.replyTo), [94, 95]);
+  assert.equal(output[0].text, output[1].text);
+  const reply = output[0].text;
+  assert.ok(reply.length < 1000);
+  for (const pattern of [/^دليل مواعيد التسليم/u, /بتوقيت القدس/u, /2027-02-03 17:30/u, /\/task ٤٢/u,
+    /\/pending توضيح الموعد تضارب/u, /\/pending توضيح الموعد توقيت/u, /\/pending مواعيد غير صالحة/u, /\/pending تذكيرات/u]) {
+    assert.match(reply, pattern);
+  }
+  assert.doesNotMatch(reply, /عنوان خاص|\/planweek|OneDrive/u);
+  const db = openDb(filename);
+  try { assert.deepEqual({ ...db.prepare('SELECT title,due_at,due_draft FROM tasks WHERE id=1').get() },
+    { title: 'عنوان خاص', due_at: null, due_draft: null }); }
+  finally { db.close(); }
 });
