@@ -4090,6 +4090,9 @@ function stackedSyncFixture(t) {
 
 test('a collision between long trainer names leaves /sync within the Telegram limit', async t => {
   const { db, directory, now } = stackedSyncFixture(t);
+  directory[0].name = 'مدرب 0\n\u202Eمميّز\u0001 ' + directory[0].name;
+  directory[0].google_sheets = { '2026-01': 'synthetic-january-zero', '2026-02': 'synthetic-february-zero' };
+  directory[1].google_sheets = { '2026-01': 'synthetic-january-one' };
   const message = { message_id: 93, text: '/sync ٢٠٢٦-٠١ #مشترك', chat: { id: 7, type: 'private' } };
   const replies = [];
   const report = () => sendSyncReport(db, directory, message, parseSyncRequest(message), async text => {
@@ -4104,7 +4107,18 @@ test('a collision between long trainer names leaves /sync within the Telegram li
   assert.match(text, /محاولات تذكير بلا تأكيد وصول/u);
   assert.match(text, /مسودّات موعد غير قابلة للقراءة: 4/u);
   assert.match(text, /تأخّر الفحص المجدول/u);
-  assert.match(text, /\/sync 2026-01 id trainer-fixture-00000/u);
+  assert.match(text, /^• مدرب 0 مميّز مدرب 0 /mu);
+  assert.match(text, /^\/sync 2026-01 id trainer-fixture-00000$/mu);
+  const shown = [...text.matchAll(/^(\/sync 2026-01 id trainer-fixture-\d+)$/gmu)].map(([, command]) => command);
+  assert.ok(shown.length > 0 && shown.length <= 12);
+  assert.ok(text.includes(`عُرض ${shown.length} من 14 مدرّبًا`));
+  assert.doesNotMatch(text, /\p{Bidi_Control}|\u0001/u);
+  const copied = { ...message, message_id: 94, text: shown[0] };
+  let scoped;
+  await sendSyncReport(db, directory, copied, parseSyncRequest(copied), async value => { scoped = value; }, () => now);
+  assert.match(scoped, /آخر حالة مسجّلة لمزامنة Google Sheets[^\n]+2026-01[^\n]+مدرب 0/u);
+  assert.match(scoped, /الملفات: 1/u);
+  assert.doesNotMatch(scoped, /وجدت أكثر من مدرّب|2026-02|synthetic-january-one/u);
   assert.match(text, /الاسم الكامل لتضييق البحث/u);
   assert.doesNotMatch(text, /private draft|private receipt|نص خاص تجريبي|[\uD800-\uDFFF]/u);
 });

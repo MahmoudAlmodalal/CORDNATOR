@@ -13,7 +13,7 @@ const { summaryDeliveryStatus, deadlineDecisionStatus, pendingCardCounts, blocke
   brokenRequestLinksCommand, brokenRequestLinkCount, brokenRequestReviewCommand, unassignedIntakeCommand, blockedCorrectionCommand, zoneDecisionCommand, deliveryConflictCommand } = require('./summary');
 const { scheduledCheckTimestamp, scheduledExecutionStart, scheduledResult } = require('./schedule-status');
 const { readDirectory } = require('./db');
-const { parseTrainerScope, trainersMatchingAlias } = require('./trainers');
+const { parseTrainerScope, trainersMatchingAlias, oneLineTrainerName } = require('./trainers');
 const { awaitingIntake, isForwarded, brokenRequestCardLink } = require('./archive');
 const { awaitingReview } = require('./replies');
 const { awaitingCorrection } = require('./corrections');
@@ -690,16 +690,22 @@ function buildReport(db, trainers, { month, alias, localId, splitLine }, asOf, {
     if (!matches.length) return `${status}\n\nلم أجد مدرّبًا مطابقًا في الإعدادات. جرّب وسمه أو معرّفه المحلي.`;
     if (matches.length > 1) {
       let reply = `${status}\n\nوجدت أكثر من مدرّب. اختر بالمعرّف المحلي:`;
-      const hint = '\nاستخدم الاسم الكامل لتضييق البحث.';
+      const hint = shown => `\nعُرض ${shown} من ${matches.length} مدرّبًا. استخدم الاسم الكامل لتضييق البحث أو اكتب المعرّف المحلي.`;
+      if (reply.length + hint(0).length > 4096) {
+        const fallback = '\n\nالوسم يطابق أكثر من مدرّب؛ استخدم الاسم الكامل أو المعرّف المحلي.';
+        return status.length + fallback.length <= 4096 ? status + fallback : status;
+      }
       let shown = 0;
       for (const match of matches.slice(0, 12)) {
-        const option = `\n${trainerName(match.name)}: /sync${month ? ` ${month}` : ''} id ${match.id}`;
+        const name = trainerName(oneLineTrainerName(match.name)) || 'اسم غير متاح';
+        const option = `\n• ${name}\n/sync${month ? ` ${month}` : ''} id ${match.id}`;
         // Keep the service status and complete commands within one message.
-        if (reply.length + option.length + hint.length > 4096) break;
+        const reserved = shown + 1 < matches.length ? hint(shown + 1).length : 0;
+        if (reply.length + option.length + reserved > 4096) break;
         reply += option;
         shown++;
       }
-      return shown < matches.length ? reply + hint : reply;
+      return shown < matches.length ? reply + hint(shown) : reply;
     }
     trainer = matches[0];
     targets = targets.filter(target => target.trainer.id === trainer.id);
