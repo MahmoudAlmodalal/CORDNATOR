@@ -1779,6 +1779,9 @@ for (const outside of [false, true]) test(
   await command(30, '/planweek 1 3', { from: 8 });
   await command(30, '/planweek 1 3', { type: 'group' });
   assert.deepEqual(inbox, []);
+  await command(29, '/planweek 1 clear');
+  assert.match(inbox.at(-1), /لا يوجد اختيار أسبوع محفوظ لإلغائه/u);
+  assert.equal(confirmation(), undefined);
   await command(30, '/planweek ١ ٣');
   assert.match(inbox.at(-1), /اختيار الأسبوع 3.*#1.*2026-01/u);
   const confirm = confirmation();
@@ -1801,6 +1804,11 @@ for (const outside of [false, true]) test(
   assert.match(inbox.at(-1), /لم يُحدَّد الأسبوع: اختيار الأسبوع المحفوظ لا يطابق الربط الحالي/u);
   assert.doesNotMatch(inbox.at(-1), /الأسبوع 3/u);
   assert.deepEqual(JSON.parse(decision()), row, 'preview does not change the saved selection');
+  await command(141, '/planweek 1 clear', { trainers: [changed] });
+  assert.match(inbox.at(-1), /الاختيار المحفوظ لا يطابق ربط الملف الحالي[^\n]+\/planpreview 1/u);
+  assert.equal(confirmation(), undefined);
+  assert.deepEqual(JSON.parse(decision()), row);
+  assert.deepEqual(saved(), before);
 
   const draft = JSON.stringify({ type: 'note', trainer_id: 'a', task_id: null, fixture: 'private draft' });
   inspect(db => db.prepare('UPDATE messages SET draft=? WHERE id=1').run(draft));
@@ -1903,6 +1911,12 @@ for (const outside of [false, true]) test(
     assert.deepEqual(reads, []);
     const overwrite = db.prepare("UPDATE settings SET value=? WHERE key='sheets_plan_week:v1:1'");
     overwrite.run(JSON.stringify({ binding: row.binding, week: row.week }));
+    const damagedChoice = decision();
+    await command(142, '/planweek 1 clear');
+    assert.match(inbox.at(-1), /تعذّر قراءة اختيار الأسبوع المحفوظ[^\n]+\/planpreview 1/u);
+    assert.equal(confirmation(), undefined);
+    assert.equal(decision(), damagedChoice);
+    assert.deepEqual(saved(), before);
     await assert.rejects(sync([trainer]), /Conflicting plan weeks/u, 'a damaged matching choice must not unlock a workbook');
     assert.match(await report(trainer), /اختيار الأسبوع المحفوظ للتكليف #1 غير قابل للقراءة[^\n]+\/planweek/u);
     assert.match(await reportScoped(trainer), /غير قابل للقراءة[^\n]+\/planpreview 1\b/u);

@@ -4,7 +4,7 @@ const { createHash, randomBytes } = require('node:crypto');
 const { readDirectory, transaction } = require('./db');
 const { sheetTargets } = require('./trainer-sheets');
 const { planWeekConflictContext, planPlacementPreview, unresolvedPlanWeeks } = require('./trainer-sheet-data');
-const { planWeekDecisionKey, readPlanWeekDecision } = require('./plan-week-receipt');
+const { planWeekDecisionKey, inspectPlanWeekDecision } = require('./plan-week-receipt');
 const { planConflictsCommand, planMissingCommand } = require('./plan-missing-report');
 const { sendCommandReply } = require('./command-reply');
 
@@ -44,9 +44,13 @@ function resolvePlanWeekCommand(db, trainers, { taskId, choice, token }) {
   if (!context) return unavailablePlanWeek(db, targets, taskId);
   const key = planWeekDecisionKey(taskId);
   const existing = db.prepare('SELECT value FROM settings WHERE key=?').get(key)?.value;
-  const current = readPlanWeekDecision(existing, context.binding);
+  const { week: current, problem } = inspectPlanWeekDecision(existing, context.binding);
   const selected = choice === 'clear' ? null : Number(choice);
   if (selected === null ? current == null : current === selected) {
+    if (selected === null && problem) {
+      const reason = problem === 'stale' ? 'الاختيار المحفوظ لا يطابق ربط الملف الحالي' : 'تعذّر قراءة اختيار الأسبوع المحفوظ';
+      return `${reason}؛ لم يُلغَ شيء. راجع /planpreview ${taskId} قبل اختيار أسبوع للربط الحالي.`;
+    }
     return selected === null ? 'لا يوجد اختيار أسبوع محفوظ لإلغائه.' : `الأسبوع ${selected} محفوظ بالفعل لهذا التكليف والشهر.`;
   }
   const code = confirmationCode(context, choice, existing);
