@@ -408,7 +408,8 @@ function currentKpiDate(db, trainerId, month, noteId) {
   const usableDate = message.sent_instant != null;
   const destination = entry.month ?? (usableDate ? period(message.sent_instant, entry.week).month : null);
   if (destination && destination !== month) return { status: 'out_of_scope' };
-  if (usableDate) return { status: 'valid' };
+  if (usableDate) return { status: 'valid', editing: Boolean(message.editing),
+    cardAvailable: !message.editing && Boolean(kpiEntry(message.original_text)) };
   if (!destination) return { status: 'no_period' };
   return { status: message.editing ? 'editing' : 'invalid', binding: kpiHoldBinding(message, month) };
 }

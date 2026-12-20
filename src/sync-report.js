@@ -426,7 +426,11 @@ function kpiDateIssueText(db, target, issue) {
   const history = 'آخر فحص وجد تاريخًا غير صالح في ملاحظة تقييم';
   const pending = 'لم يتأكّد تحديث الملف في فحص جديد';
   if (current.status === 'out_of_scope') return `${history}؛ التقييم لم يعد ضمن نطاق الملف. ${pending}`;
-  if (current.status === 'valid') return `${history}؛ تاريخ التقييم صالح الآن محليًا. ${pending}`;
+  if (current.status === 'valid') {
+    const next = current.editing ? `؛ مسودّة تصحيح قيد المراجعة: /pending تصحيح id ${target.trainer.id}`
+      : current.cardAvailable ? `؛ البطاقة: /kpicard ${noteId}` : '';
+    return `${history}؛ تاريخ التقييم صالح الآن محليًا. ${pending}${next}`;
+  }
   if (current.status === 'no_period') {
     if (issue.monthUnknown === true) {
       return `تعذّر تحديد شهر ملاحظة التقييم #${noteId}؛ أُوقف تحديث ملفات هذا المدرّب حتى تُراجع الملاحظة بدل تخمين شهرها. راجع عمود «رقم الرسالة في البوت» في الأرشيف`;
