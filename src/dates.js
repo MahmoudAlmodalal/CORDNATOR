@@ -43,7 +43,7 @@ function readDueDraft(raw) {
       ![null, 'am', 'pm', '24h'].includes(draft.period)) return null;
   if (draft.zoneReview != null && draft.zoneReview !== true) return null;
   // These reasons require a fresh clock choice. Only a clock range may retain a calendar day.
-  const reviews = ['weekdayReview', 'yearReview', 'rangeReview', 'clockRangeReview', 'calendarReview', 'negatedReview', 'elapsedReview']
+  const reviews = ['weekdayReview', 'yearReview', 'rangeReview', 'clockRangeReview', 'calendarReview', 'negatedReview', 'elapsedReview', 'offsetConflictReview']
     .filter(key => Object.hasOwn(draft, key));
   if (reviews.length > 1 || (reviews.length === 1 && (draft[reviews[0]] !== true ||
       (reviews[0] !== 'clockRangeReview' && (draft.day != null || draft.calendarChoices != null)) ||
@@ -500,7 +500,7 @@ function enterDueDate(draft, text) {
   if (hour == null && (draft.day || withoutZone !== normalized)) return null;
   const [day] = calendarCandidates(date, draft.page);
   if (!day || day.startsWith('0000-')) return null;
-  const { calendarChoices, weekdayReview, yearReview, rangeReview, calendarReview, negatedReview, elapsedReview, ...base } = draft;
+  const { calendarChoices, weekdayReview, yearReview, rangeReview, calendarReview, negatedReview, elapsedReview, offsetConflictReview, ...base } = draft;
   const dated = { ...base, day };
   return hour == null ? finish(dated) : finishExactClock(dated, hour, minute);
 }
@@ -941,7 +941,7 @@ function parseDue(text, anchorIso) {
       .test(clause.slice(offset.index + offset[0].length));
   });
   if (clauses.some((clause, i) => !missingAnchor[i] && civilOffsetDateConflict(clause, anchor))) {
-    return startDue(anchorIso);
+    return finish({ page: anchor, day: null, hour: null, minute: 0, period: null, offsetConflictReview: true });
   }
   const candidates = clauses.map((clause, i) => missingAnchor[i] ? [null] : calendarCandidates(clause, anchor));
   const dates = candidates.flat();
@@ -1070,6 +1070,7 @@ function duePrompt(draft) {
     options.push({ label: 'الأسبوع السابق', value: 'w' + shiftDay(draft.page, -7) },
       { label: 'الأسبوع التالي', value: 'w' + shiftDay(draft.page, 7) });
     const reason = draft.zoneReview ? 'الموعد مكتوب بتوقيت آخر. اختر التاريخ والوقت بتوقيت القدس.'
+      : draft.offsetConflictReview ? 'التاريخ المكتوب لا يطابق المدة من يوم الرسالة. اختر تاريخ التسليم ووقته.'
       : draft.elapsedReview ? 'المذكور مدة، وليس موعد تسليم محددًا. اختر التاريخ والوقت بتوقيت القدس.'
       : draft.negatedReview ? 'ورد موعد منفيّ. اختر التاريخ والوقت المقصودين.'
         : draft.weekdayReview ? 'اسم يوم الأسبوع لا يطابق التاريخ المكتوب. اختر التاريخ والوقت المقصودين.'
@@ -1114,7 +1115,7 @@ function clarifyDue(draft, value) {
   if (draft.alternatives) return { dueAt: draft.alternatives[Number(value.slice(3))], draft: null };
   if (value.startsWith('w')) return { dueAt: null, draft: { ...draft, page: value.slice(1) } };
   if (!draft.day) {
-    const { calendarChoices, weekdayReview, yearReview, rangeReview, calendarReview, negatedReview, elapsedReview, ...base } = draft;
+    const { calendarChoices, weekdayReview, yearReview, rangeReview, calendarReview, negatedReview, elapsedReview, offsetConflictReview, ...base } = draft;
     return value === 'calendar' ? { dueAt: null, draft: base } : finish({ ...base, day: value });
   }
   if (draft.nightBoundary) {

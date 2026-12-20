@@ -2842,17 +2842,22 @@ async function check(bundle, tooling) {
     await webhook(dateConflict);
     const dateConflictCard = 100 + sends.length;
     assert.match(sends.at(-1).text, /^الموعد: غير محدد$/mu);
+    assert.match(sends.at(-1).text, /التاريخ المكتوب لا يطابق المدة/u);
     await restart();
+    await webhook({ message_id: 2052, text: '/pending توضيح الموعد' });
+    assert.match(sends.at(-1).text, / · التاريخ لا يطابق المدة · \/task 2050/u);
     await tick(200);
     assert.equal(reminderAttempts.length, beforeDateConflict);
     await webhook({ message_id: 2051, text: '٢١ يناير ٢٠٢٠ ١٦:٥٠', reply_to_message: { message_id: dateConflictCard } });
     assert.match(edits.at(-1).text, /^الموعد: 2020-01-21 16:50$/mu);
+    await webhook({ message_id: 2053, text: '/pending توضيح الموعد' });
+    assert.doesNotMatch(sends.at(-1).text, /التاريخ لا يطابق المدة/u);
     await tick(200);
     await tick(200);
     assert.deepEqual(reminderAttempts.slice(beforeDateConflict).map(message => message.reply_parameters?.message_id), [dateConflictCard]);
     await runtime.dispose();
     runtime = undefined;
-    console.log('Local workerd kept a contradictory day offset unscheduled and reminded once for the confirmed date.');
+    console.log('Local workerd preserved the contradictory day offset reason across restart and reminded once for the confirmed date.');
 
     stateDir = mkdtempSync(join(dataDir, 'schedule-result-probe-'));
     runtime = boot();

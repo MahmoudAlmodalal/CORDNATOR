@@ -144,6 +144,7 @@ function summaryPages(db, now, {
       else when = 'موعد بانتظار التحديد';
       if (deadlineChoices && draft?.negatedReview) when += ' · ورد موعد منفيّ';
       else if (deadlineChoices && draft?.elapsedReview) when += ' · مدة تحتاج موعدًا محددًا';
+      else if (deadlineChoices && draft?.offsetConflictReview) when += ' · التاريخ لا يطابق المدة';
       else if (deadlineChoices && draft?.weekdayReview) when += ' · اسم اليوم لا يطابق التاريخ';
       else if (deadlineChoices && draft?.yearReview) when += ' · السنة غير واضحة';
       else if (deadlineChoices && draft?.rangeReview) when += ' · نطاق تواريخ يحتاج موعدًا محددًا';

@@ -2768,3 +2768,26 @@ test('a written date followed by an explicitly linked day offset must agree', ()
   assert.equal(parseDue('التسليم ٤ يناير ٢٠٢٧ أي بعد ثلاثة أيام الساعة ١٧', at).dueAt, '2027-01-04T15:00:00.000Z');
   assert.equal(parseDue('أرسل التقرير بتاريخ ٢٠٢٧-٠١-٠٣ الساعة ١٧؛ الاجتماع بعد ثلاثة أيام', at).dueAt, '2027-01-03T15:00:00.000Z');
 });
+
+test('contradictory calendar offsets retain the reason only until an explicit date is selected', () => {
+  const at = '2026-12-31T22:10:00Z';
+  for (const wording of [
+    'أرسل التقرير التجريبي الخاص بعد ثلاثة أيام بتاريخ ٢٠٢٧-٠١-٠٣ الساعة ١٧',
+    'أرسل التقرير التجريبي الخاص بتاريخ ٢٠٢٧-٠١-٠٣ يعني بعد ثلاثة أيام الساعة ١٧',
+  ]) {
+    const parsed = parseDue(wording, at);
+    assert.equal(parsed.dueAt, null);
+    const stored = readDueDraft(JSON.stringify(parsed.draft));
+    assert.equal(stored.offsetConflictReview, true);
+    assert.match(duePrompt(stored).text, /التاريخ المكتوب لا يطابق المدة/u);
+    assert.doesNotMatch(duePrompt(stored).text, /التجريبي الخاص/u);
+    const nextWeek = duePrompt(stored).options.find(option => option.label === 'الأسبوع التالي').value;
+    assert.equal(readDueDraft(JSON.stringify(clarifyDue(stored, nextWeek).draft)).offsetConflictReview, true);
+    assert.equal(clarifyDue(stored, '2027-01-04').draft.offsetConflictReview, undefined);
+    assert.equal(enterDueDate(stored, '٤ يناير ٢٠٢٧').draft.offsetConflictReview, undefined);
+    assert.equal(enterDueDate(stored, '٤ يناير ٢٠٢٧ ١٦:٣٠').dueAt, '2027-01-04T14:30:00.000Z');
+    for (const invalid of [{ offsetConflictReview: 'note' }, { elapsedReview: true }, { day: '2027-01-04' }]) {
+      assert.equal(readDueDraft(JSON.stringify({ ...stored, ...invalid })), null);
+    }
+  }
+});
