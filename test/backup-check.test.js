@@ -23,10 +23,10 @@ test('backup integrity success can coexist with warnings but a missing table fai
   copyFileSync(healthy, broken);
   const badFixture = new DatabaseSync(broken);
   try { badFixture.exec('DROP TABLE tasks'); } finally { badFixture.close(); }
-  const runCheck = source => {
+  const runCheck = (source, ...flags) => {
     const bytes = readFileSync(source);
     const files = readdirSync(dir);
-    const output = spawnSync(process.execPath, [resolve(__dirname, '../scripts/check-backup.js'), source],
+    const output = spawnSync(process.execPath, [resolve(__dirname, '../scripts/check-backup.js'), ...flags, source],
       { cwd: dir, env: {}, encoding: 'utf8' });
     assert.deepEqual(readFileSync(source), bytes);
     assert.deepEqual(readdirSync(dir), files);
@@ -42,6 +42,34 @@ test('backup integrity success can coexist with warnings but a missing table fai
   assert.equal(failed.status, 1);
   assert.doesNotMatch(failed.stdout, /passed its local integrity check/u);
   assert.match(failed.stderr, /not a CORDNATOR tracking database/u);
+  const strictWarning = runCheck(healthy, '--fail-on-warning');
+  assert.equal(strictWarning.status, 2, strictWarning.stderr);
+  assert.equal(strictWarning.stdout, warned.stdout);
+  assert.match(strictWarning.stderr, /Unreadable saved Google Sheets KPI holds: 1\./u);
+  assert.match(strictWarning.stderr, /Review the backup warnings before proceeding/u);
+  const strictBroken = runCheck(broken, '--fail-on-warning');
+  assert.equal(strictBroken.status, 1);
+  assert.doesNotMatch(strictBroken.stdout + strictBroken.stderr, /passed its local integrity check|Review the backup warnings/u);
+  const clean = join(dir, 'structure-clean.sqlite');
+  openDb(clean).close();
+  const strictClean = runCheck(clean, '--fail-on-warning');
+  assert.equal(strictClean.status, 0, strictClean.stderr);
+  assert.match(strictClean.stdout, /passed its local integrity check/u);
+  assert.doesNotMatch(strictClean.stderr, /Review the backup warnings|Unreadable saved Google Sheets KPI holds/u);
+  const deliveryWarning = join(dir, 'telegram-warn.sqlite');
+  const deliveryFixture = openDb(deliveryWarning);
+  try {
+    deliveryFixture.prepare('INSERT INTO settings(key,value) VALUES (?,?)')
+      .run('telegram_export:7:41', '{fixture-hidden-receipt');
+  } finally { deliveryFixture.close(); }
+  const strictDelivery = runCheck(deliveryWarning, '--fail-on-warning');
+  assert.equal(strictDelivery.status, 2, strictDelivery.stderr);
+  assert.match(strictDelivery.stderr, /Unreadable saved Telegram Excel download receipts: 1\./u);
+  assert.doesNotMatch(strictDelivery.stderr, /Unreadable saved Google Sheets KPI holds/u);
+  const invalid = runCheck(healthy, '--unrecognized-private-option');
+  assert.equal(invalid.status, 1);
+  assert.match(invalid.stderr, /Usage:.*--fail-on-warning/u);
+  assert.doesNotMatch(invalid.stderr, /unrecognized-private-option/u);
 });
 
 test('backup validation distinguishes missing, unreadable and future scheduled-check timestamps', t => {

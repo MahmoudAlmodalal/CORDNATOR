@@ -186,37 +186,37 @@ function checkReminderReceipts(db) {
   if (invalid) throw new BackupCheckError('A saved reminder receipt has an invalid deadline; restoring could repeat the reminder.');
 }
 
-function warnAboutCardAttempts(db) {
+function warnAboutCardAttempts(db, warn) {
   // The backup may predate tracking these attempts. Inspect it without
   // running the migration, and never infer uncertainty from an empty ID.
   if (!db.prepare("SELECT 1 FROM pragma_table_info('messages') WHERE name='card_creation_unconfirmed'").get()) return;
   const inconsistent = inconsistentCardCount(db);
   if (inconsistent) {
-    console.warn(`Inconsistent saved Telegram card delivery states: ${inconsistent}.`);
-    console.warn("Check the coordinator's Telegram chat or use another verified backup; do not resume automatic card delivery until these records are verified.");
+    warn(`Inconsistent saved Telegram card delivery states: ${inconsistent}.`);
+    warn("Check the coordinator's Telegram chat or use another verified backup; do not resume automatic card delivery until these records are verified.");
   }
   const { unconfirmed } = pendingCardCounts(db);
   if (!unconfirmed) return;
-  console.warn(`New Telegram cards with unconfirmed delivery: ${unconfirmed}.`);
-  console.warn(`Some cards may already have arrived; review the coordinator's Telegram chat before resuming automatic delivery. After restoring, use ${unconfirmedCardCommand} to see the cards still pending confirmation.`);
+  warn(`New Telegram cards with unconfirmed delivery: ${unconfirmed}.`);
+  warn(`Some cards may already have arrived; review the coordinator's Telegram chat before resuming automatic delivery. After restoring, use ${unconfirmedCardCommand} to see the cards still pending confirmation.`);
 }
 
-function warnAboutReminderAttempts(db) {
+function warnAboutReminderAttempts(db, warn) {
   // Older supported backups predate attempt tracking. A saved attempt is not
   // a delivery receipt; report unusable rows without changing retry policy.
   if (!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='reminder_unconfirmed'").get()) return;
   const saved = db.prepare('SELECT count(*) AS total FROM reminder_unconfirmed').get().total;
   if (!saved) return;
   const current = db.prepare(unconfirmedReminderCountSql()).get().total;
-  if (current) console.warn(`Telegram reminders with unconfirmed delivery: ${current}.`);
+  if (current) warn(`Telegram reminders with unconfirmed delivery: ${current}.`);
   if (saved > current) {
-    console.warn(`Unreadable or outdated reminder attempts: ${saved - current}.`);
+    warn(`Unreadable or outdated reminder attempts: ${saved - current}.`);
   }
-  console.warn('Some reminders may already have arrived; review the private Telegram chat before resuming scheduled reminders.');
-  if (current) console.warn(`After restoring, use ${unconfirmedReminderCommand} to list current attempts without resending them.`);
+  warn('Some reminders may already have arrived; review the private Telegram chat before resuming scheduled reminders.');
+  if (current) warn(`After restoring, use ${unconfirmedReminderCommand} to list current attempts without resending them.`);
 }
 
-function checkTelegramExcelReceipts(db) {
+function checkTelegramExcelReceipts(db, warn) {
   let unreadable = 0, unconfirmed = 0;
   for (const { key, value } of db.prepare("SELECT key,value FROM settings WHERE key GLOB 'telegram_export:*'").iterate()) {
     const identifiers = /^telegram_export:([1-9][0-9]*):([1-9][0-9]*)$/u.exec(key);
@@ -225,14 +225,14 @@ function checkTelegramExcelReceipts(db) {
     if (!receipt) unreadable++;
     else if (receipt.state === 'unconfirmed') unconfirmed++;
   }
-  if (unreadable) console.warn(`Unreadable saved Telegram Excel download receipts: ${unreadable}.`);
-  if (unconfirmed) console.warn(`Saved Telegram Excel downloads with unconfirmed delivery: ${unconfirmed}.`);
+  if (unreadable) warn(`Unreadable saved Telegram Excel download receipts: ${unreadable}.`);
+  if (unconfirmed) warn(`Saved Telegram Excel downloads with unconfirmed delivery: ${unconfirmed}.`);
   if (unreadable || unconfirmed) {
-    console.warn('The file may already have arrived; review the private Telegram chat before requesting another copy.');
+    warn('The file may already have arrived; review the private Telegram chat before requesting another copy.');
   }
 }
 
-function checkExportProgress(db) {
+function checkExportProgress(db, warn) {
   const setting = db.prepare('SELECT value FROM settings WHERE key=?');
   const pending = setting.get('export_pending')?.value;
   const archive = setting.get('export_archive_uploaded')?.value;
@@ -256,22 +256,22 @@ function checkExportProgress(db) {
   }
   const issue = setting.get('export_last_issue')?.value;
   if (pending != null && issue !== undefined && !readExportAttemptResult(issue)) {
-    console.warn('The saved OneDrive upload attempt result could not be read. The upload queue remains pending; review /sync after the next scheduled check.');
+    warn('The saved OneDrive upload attempt result could not be read. The upload queue remains pending; review /sync after the next scheduled check.');
   }
   const { issue: destinationIssue } = readDestinationBinding(setting);
   if (destinationIssue === 'unverified') {
-    console.warn('The saved OneDrive destination could not be read. Automatic retries stay paused; review the original folder before resuming uploads.');
+    warn('The saved OneDrive destination could not be read. Automatic retries stay paused; review the original folder before resuming uploads.');
   } else if (destinationIssue === 'legacy') {
-    console.warn('A prior OneDrive attempt has no saved destination. Automatic retries stay paused; review the prior files and original folder.');
+    warn('A prior OneDrive attempt has no saved destination. Automatic retries stay paused; review the prior files and original folder.');
   } else if (destinationIssue === 'orphan') {
-    console.warn('The saved OneDrive destination has no pending upload. Review the isolated record before resuming uploads.');
+    warn('The saved OneDrive destination has no pending upload. Review the isolated record before resuming uploads.');
   }
   const lastSuccess = setting.get('export_last_success')?.value;
   if (lastSuccess != null && confirmedAtMillis(lastSuccess, Date.now()) == null) {
-    console.warn('The saved time of the last confirmed OneDrive upload is invalid. Check the system clock and use /sync to review the next confirmed upload.');
+    warn('The saved time of the last confirmed OneDrive upload is invalid. Check the system clock and use /sync to review the next confirmed upload.');
   }
   if (pendingExportRetryDelay(setting, pending).unreadable) {
-    console.warn('The saved OneDrive retry delay could not be read. Verify the waiting period before resuming scheduled uploads.');
+    warn('The saved OneDrive retry delay could not be read. Verify the waiting period before resuming scheduled uploads.');
   }
 }
 
@@ -340,8 +340,17 @@ function stageArchive(filename, staged) {
 }
 
 function checkBackup(args) {
-  if (args.length !== 1) throw new BackupCheckError('Usage: npm run check:backup -- <trainer-tracking.sqlite|n8n-backup.tar.gz>');
-  const [filename] = args;
+  const strict = args[0] === '--fail-on-warning';
+  const files = strict ? args.slice(1) : args;
+  if (files.length !== 1 || !files[0] || files[0].startsWith('-')) {
+    throw new BackupCheckError('Usage: npm run check:backup -- [--fail-on-warning] <trainer-tracking.sqlite|n8n-backup.tar.gz>');
+  }
+  const [filename] = files;
+  let warned = false;
+  const warn = message => {
+    warned = true;
+    console.warn(message);
+  };
   const dir = mkdtempSync(join(tmpdir(), 'cordnator-backup-check-'));
   const staged = join(dir, 'tracker.sqlite');
   try {
@@ -368,20 +377,20 @@ function checkBackup(args) {
       checkTaskStatus(db);
       checkTaskLastReply(db);
       checkReminderReceipts(db);
-      checkExportProgress(db);
-      checkTelegramExcelReceipts(db);
+      checkExportProgress(db, warn);
+      checkTelegramExcelReceipts(db, warn);
       const scheduleAsOf = Date.now();
       const scheduled = scheduledCheckTimestamp(db, scheduleAsOf);
       if (scheduled.status === 'unreadable') {
-        console.warn('The saved scheduled-check timestamp could not be read. Review /sync after the next scheduled check.');
+        warn('The saved scheduled-check timestamp could not be read. Review /sync after the next scheduled check.');
       } else if (scheduled.status === 'future') {
-        console.warn('The saved scheduled-check timestamp is in the future. Check the system clock. Review /sync after the next scheduled check.');
+        warn('The saved scheduled-check timestamp is in the future. Check the system clock. Review /sync after the next scheduled check.');
       } else if (scheduled.status === 'valid') {
         const start = scheduledExecutionStart(db, scheduled.stamp, scheduleAsOf);
         if (start.status === 'unreadable') {
-          console.warn('The saved actual start of the scheduled check could not be verified. Review /sync after the next scheduled check.');
+          warn('The saved actual start of the scheduled check could not be verified. Review /sync after the next scheduled check.');
         } else if (scheduledResult(db, scheduled.stamp, start.stamp, scheduleAsOf).status === 'unreadable') {
-          console.warn('The saved result of the scheduled check could not be verified. Review /sync after the next scheduled check.');
+          warn('The saved result of the scheduled check could not be verified. Review /sync after the next scheduled check.');
         }
       }
       const summary = dailySummaryProgress(db);
@@ -389,85 +398,90 @@ function checkBackup(args) {
         throw new BackupCheckError('Saved daily summary delivery progress is unreadable; the remaining pages may not resume after restoring.');
       }
       if (summary?.unconfirmed) {
-        console.warn(`Unconfirmed daily summary delivery: ${summary.confirmed} of ${summary.total} pages confirmed.`);
-        console.warn("The next page may already have arrived, so that day's summary will not replay automatically. After restoring, use /pending to see current assignments.");
+        warn(`Unconfirmed daily summary delivery: ${summary.confirmed} of ${summary.total} pages confirmed.`);
+        warn("The next page may already have arrived, so that day's summary will not replay automatically. After restoring, use /pending to see current assignments.");
       }
       const { unconfirmedPages, unconfirmedNotices, unreadable } = pendingReportBackupWarnings(db);
-      if (unconfirmedPages) console.warn(`Saved private report records with an unconfirmed page: ${unconfirmedPages}.`);
-      if (unconfirmedNotices) console.warn(`Saved private report recovery notices with unconfirmed delivery: ${unconfirmedNotices}.`);
-      if (unreadable) console.warn(`Unreadable saved private report records: ${unreadable}.`);
+      if (unconfirmedPages) warn(`Saved private report records with an unconfirmed page: ${unconfirmedPages}.`);
+      if (unconfirmedNotices) warn(`Saved private report recovery notices with unconfirmed delivery: ${unconfirmedNotices}.`);
+      if (unreadable) warn(`Unreadable saved private report records: ${unreadable}.`);
       if (unconfirmedPages || unconfirmedNotices || unreadable) {
-        console.warn('After restoring, send a new /pending command if you need the current list.');
+        warn('After restoring, send a new /pending command if you need the current list.');
       }
       const invalidDeadlines = invalidDeadlineCount(db);
       if (invalidDeadlines) {
-        console.warn(`Open assignments with invalid saved deadlines: ${invalidDeadlines}.`);
-        console.warn(`After restoring, use ${invalidDeadlineCommand} to find them and open the cards to correct their deadlines.`);
+        warn(`Open assignments with invalid saved deadlines: ${invalidDeadlines}.`);
+        warn(`After restoring, use ${invalidDeadlineCommand} to find them and open the cards to correct their deadlines.`);
       }
       const archiveTimes = db.prepare(`SELECT
         count(*) FILTER (WHERE original_at IS NOT NULL AND ${sqlExactInstant('original_at')} IS NULL) AS originals,
         count(*) FILTER (WHERE ${sqlExactInstant('received_at')} IS NULL) AS forwards
         FROM messages`).get();
       if (archiveTimes.originals || archiveTimes.forwards) {
-        if (archiveTimes.originals) console.warn(`Archived messages with an unusable original timestamp: ${archiveTimes.originals}.`);
-        if (archiveTimes.forwards) console.warn(`Archived messages with an unusable forwarding timestamp: ${archiveTimes.forwards}.`);
-        console.warn('Archive Excel leaves those timestamp cells blank. Check the original conversation before relying on an affected time.');
+        if (archiveTimes.originals) warn(`Archived messages with an unusable original timestamp: ${archiveTimes.originals}.`);
+        if (archiveTimes.forwards) warn(`Archived messages with an unusable forwarding timestamp: ${archiveTimes.forwards}.`);
+        warn('Archive Excel leaves those timestamp cells blank. Check the original conversation before relying on an affected time.');
       }
-      warnAboutCardAttempts(db);
-      warnAboutReminderAttempts(db);
+      warnAboutCardAttempts(db, warn);
+      warnAboutReminderAttempts(db, warn);
       if (telegramRetryDelayUnreadable(db)) {
-        console.warn('The saved Telegram retry delay could not be read. Verify the waiting period before resuming automatic Telegram delivery.');
+        warn('The saved Telegram retry delay could not be read. Verify the waiting period before resuming automatic Telegram delivery.');
       }
       const { pendingWrites, unreadableProgress, unreadableStatuses, unreadablePlanObservations,
         unreadableScoreObservations, unreadableGlobalRetry, unreadableFileRetries } = sheetSyncBackupWarnings(db);
-      if (pendingWrites) console.warn(`Google Sheets workbooks with unconfirmed writes: ${pendingWrites}.`);
-      if (unreadableProgress) console.warn(`Google Sheets workbooks with unreadable saved sync progress: ${unreadableProgress}.`);
-      if (unreadableStatuses) console.warn(`Google Sheets workbooks with unreadable saved sync status: ${unreadableStatuses}.`);
+      if (pendingWrites) warn(`Google Sheets workbooks with unconfirmed writes: ${pendingWrites}.`);
+      if (unreadableProgress) warn(`Google Sheets workbooks with unreadable saved sync progress: ${unreadableProgress}.`);
+      if (unreadableStatuses) warn(`Google Sheets workbooks with unreadable saved sync status: ${unreadableStatuses}.`);
       if (unreadablePlanObservations) {
-        console.warn(`Google Sheets workbooks with unreadable saved protected plan observations: ${unreadablePlanObservations}.`);
+        warn(`Google Sheets workbooks with unreadable saved protected plan observations: ${unreadablePlanObservations}.`);
       }
       if (unreadableScoreObservations) {
-        console.warn(`Google Sheets workbooks with unreadable saved protected score observations: ${unreadableScoreObservations}.`);
+        warn(`Google Sheets workbooks with unreadable saved protected score observations: ${unreadableScoreObservations}.`);
       }
       if (pendingWrites || unreadableProgress || unreadableStatuses || unreadablePlanObservations || unreadableScoreObservations) {
-        console.warn('After restoring, let scheduled sync recheck linked workbooks and review /sync before relying on their status.');
+        warn('After restoring, let scheduled sync recheck linked workbooks and review /sync before relying on their status.');
       }
       const invalidGroupedDismissals = invalidGroupedKpiAcknowledgementCount(db);
       if (invalidGroupedDismissals) {
-        console.warn(`Invalid saved grouped KPI dismissals: ${invalidGroupedDismissals}.`);
-        console.warn('Invalid dismissals are not applied. After restoring, check /pending تقييمات مجمعة; an archived group may reappear without syncing its scores.');
+        warn(`Invalid saved grouped KPI dismissals: ${invalidGroupedDismissals}.`);
+        warn('Invalid dismissals are not applied. After restoring, check /pending تقييمات مجمعة; an archived group may reappear without syncing its scores.');
       }
       const unreadableKpiHolds = unreadableKpiHoldCount(db);
       if (unreadableKpiHolds) {
-        console.warn(`Unreadable saved Google Sheets KPI holds: ${unreadableKpiHolds}.`);
-        console.warn('Malformed holds are not applied. Review /sync after restoring.');
+        warn(`Unreadable saved Google Sheets KPI holds: ${unreadableKpiHolds}.`);
+        warn('Malformed holds are not applied. Review /sync after restoring.');
       }
       const staleHolds = staleKpiHoldCounts(db);
       if (staleHolds.changed) {
-        console.warn(`Saved active Google Sheets KPI holds with a changed evaluation: ${staleHolds.changed}.`);
+        warn(`Saved active Google Sheets KPI holds with a changed evaluation: ${staleHolds.changed}.`);
       }
       if (staleHolds.ineligible) {
-        console.warn(`Saved active Google Sheets KPI holds with no eligible evaluation: ${staleHolds.ineligible}.`);
+        warn(`Saved active Google Sheets KPI holds with no eligible evaluation: ${staleHolds.ineligible}.`);
       }
       if (staleHolds.changed || staleHolds.ineligible) {
-        console.warn('Stale holds are not applied; existing evaluation records remain unchanged. Review /sync after restoring.');
+        warn('Stale holds are not applied; existing evaluation records remain unchanged. Review /sync after restoring.');
       }
-      if (unreadableGlobalRetry) console.warn('The saved global Google Sheets retry delay could not be read.');
-      if (unreadableFileRetries) console.warn(`Saved Google Sheets workbook retry delays that could not be read: ${unreadableFileRetries}.`);
+      if (unreadableGlobalRetry) warn('The saved global Google Sheets retry delay could not be read.');
+      if (unreadableFileRetries) warn(`Saved Google Sheets workbook retry delays that could not be read: ${unreadableFileRetries}.`);
       if (unreadableGlobalRetry || unreadableFileRetries) {
-        console.warn('Verify the waiting period before resuming scheduled Google Sheets sync.');
+        warn('Verify the waiting period before resuming scheduled Google Sheets sync.');
       }
       const unreadableWeekDecisions = unreadablePlanWeekDecisionCount(db);
       if (unreadableWeekDecisions) {
-        console.warn(`Unreadable saved Google Sheets plan-week decisions: ${unreadableWeekDecisions}.`);
-        console.warn('Malformed choices are not used. Review /sync after restoring and confirm a replacement with /planweek if needed.');
+        warn(`Unreadable saved Google Sheets plan-week decisions: ${unreadableWeekDecisions}.`);
+        warn('Malformed choices are not used. Review /sync after restoring and confirm a replacement with /planweek if needed.');
       }
       const ineligibleWeekChoices = ineligiblePlanWeekChoiceCount(db);
       if (ineligibleWeekChoices) {
-        console.warn(`Saved active Google Sheets plan-week choices without an eligible archived assignment: ${ineligibleWeekChoices}.`);
-        console.warn('These choices are not applied to the current archived records. Workbook bindings were not checked.');
+        warn(`Saved active Google Sheets plan-week choices without an eligible archived assignment: ${ineligibleWeekChoices}.`);
+        warn('These choices are not applied to the current archived records. Workbook bindings were not checked.');
       }
       console.log('Tracking database passed its local integrity check.');
+      if (strict && warned) {
+        console.error('Review the backup warnings before proceeding.');
+        return 2;
+      }
+      return 0;
     } finally {
       db.close();
     }
@@ -477,7 +491,7 @@ function checkBackup(args) {
 }
 
 try {
-  checkBackup(process.argv.slice(2));
+  process.exitCode = checkBackup(process.argv.slice(2));
 } catch (error) {
   // Do not echo the filename, SQL errors, or backup contents.
   console.error(error instanceof BackupCheckError ? error.message : 'Cannot read this backup as a valid SQLite database.');
