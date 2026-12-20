@@ -34,10 +34,14 @@ const markUnconfirmedReminderSql = `INSERT INTO reminder_unconfirmed(task_id,dea
 // A receipt belongs to the delivered instant, not its original date spelling.
 const markReminderSentSql = `UPDATE tasks SET last_reminder_for=due_at
   WHERE id=? AND ${sqlDeadline('due_at')}=?`;
+function reminderAttemptMatches(taskAlias, attemptAlias, dueInstant = sqlDeadline(`${taskAlias}.due_at`)) {
+  return `${attemptAlias}.task_id=${taskAlias}.id AND ${dueInstant}=${sqlDeadline(`${attemptAlias}.deadline`)}`;
+}
+
 function unconfirmedReminderSource(scoped) {
   // Start with the sparse record of attempts, not all assignments.
   return `FROM reminder_unconfirmed u CROSS JOIN tasks t JOIN trainers r ON r.id=t.trainer_id
-    WHERE t.id=u.task_id AND ${unsent} AND ${due}=${sqlDeadline('u.deadline')}
+    WHERE ${reminderAttemptMatches('t', 'u', due)} AND ${unsent}
     ${scoped ? 'AND t.trainer_id=?' : ''}`;
 }
 
@@ -76,4 +80,4 @@ function unreadableReminderReceiptPageSql(scoped = false) {
 
 module.exports = { reminderQueue, dueRemindersSql, currentReminderSql, dueReminderCountSql, unreadableReminderReceipt,
   unreadableReminderReceiptCountSql, unreadableReminderReceiptPageSql, reminderReceiptIndex, scopedReminderReceiptIndex,
-  markUnconfirmedReminderSql, markReminderSentSql, unconfirmedReminderCountSql, unconfirmedReminderPageSql };
+  markUnconfirmedReminderSql, markReminderSentSql, reminderAttemptMatches, unconfirmedReminderCountSql, unconfirmedReminderPageSql };

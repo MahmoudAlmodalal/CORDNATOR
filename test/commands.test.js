@@ -1475,6 +1475,56 @@ test('/pending تذكيرات lists only due, unconfirmed reminders without send
   assert.deepEqual(snapshot(), before);
 });
 
+
+test('/pending تذكيرات marks only the matching attempt or unreadable receipt without changing reminders', async t => {
+  const { request, options, filename } = fixture(t, db => db.exec(`
+    INSERT INTO trainers(id,name) VALUES ('a','أحمد'),('b','سارة');
+    INSERT INTO tasks(id,trainer_id,title,due_at,last_reminder_for) VALUES
+      (101,'a','Plain due','2026-01-15T11:00:00Z',NULL),
+      (102,'a','Matching due','2026-01-15T13:00:00+02:00',NULL),
+      (103,'a','Stale due','2026-01-15T11:00:00Z',NULL),
+      (104,'a','Unreadable due','2026-01-15T11:00:00Z','private invalid receipt'),
+      (105,'a','Future reminder','2026-01-15T12:01:00Z',NULL),
+      (106,'a','Confirmed reminder','2026-01-15T11:00:00Z','2026-01-15T13:00:00+02:00'),
+      (107,'b','Other trainer due','2026-01-15T11:00:00Z',NULL);
+    INSERT INTO reminder_unconfirmed(task_id,deadline) VALUES
+      (102,'2026-01-15T11:00:00.000Z'),(103,'2026-01-15T10:00:00.000Z'),(105,'2026-01-15T12:01:00.000Z');
+    INSERT INTO settings(key,value) VALUES ('export_pending','1');`));
+  options.clock = () => options.now.getTime();
+  function snapshot() {
+    const db = openDb(filename);
+    try {
+      return [db.prepare('SELECT * FROM tasks ORDER BY id').all(),
+        db.prepare('SELECT * FROM reminder_unconfirmed ORDER BY task_id').all(),
+        db.prepare("SELECT value FROM settings WHERE key='export_pending'").get()];
+    } finally { db.close(); }
+  }
+  const saved = snapshot(), reports = [];
+  const api = { async send(text, id) { reports.push({ text, id }); },
+    async card() { assert.fail('viewing reminders must not deliver a card'); },
+    async upload() { assert.fail('viewing reminders must not trigger an upload'); } };
+  await request('/pending تذكيرات id a', api, 191, 99);
+  await request('/pending تذكيرات id a', api, 191, 7, 'group');
+  assert.deepEqual(reports, []);
+  await request('/pending تذكيرات id a', api, 191);
+  assert.equal(reports.length, 1, 'only the private command reply is sent');
+  assert.equal(reports[0].id, 191);
+  const rows = reports[0].text.split('\n').filter(line => line.startsWith('• '));
+  assert.equal(rows.length, 4);
+  const uncertain = /قد يكون التذكير وصل بلا تأكيد/u;
+  const unreadable = /تأكيد تذكير غير مقروء/u;
+  assert.match(rows[1], uncertain);
+  assert.match(rows[3], unreadable);
+  for (const i of [0, 2, 3]) assert.doesNotMatch(rows[i], uncertain);
+  for (const i of [0, 1, 2]) assert.doesNotMatch(rows[i], unreadable);
+  assert.doesNotMatch(reports[0].text, /private invalid receipt|Future reminder|Confirmed reminder|Other trainer due/u);
+  await request('/pending id a', api, 192);
+  assert.equal(reports.length, 2);
+  assert.doesNotMatch(reports[1].text, uncertain);
+  assert.doesNotMatch(reports[1].text, unreadable);
+  assert.deepEqual(snapshot(), saved);
+});
+
 test('long reminder pages keep the deadline and scoped review shortcut without sending reminders', async t => {
   const { request, options, filename } = fixture(t, db => {
     db.exec(`
@@ -1486,6 +1536,7 @@ test('long reminder pages keep the deadline and scoped review shortcut without s
     for (const [id, trainer, minute] of [[1,'a','00'],[2,'a','01'],[3,'a','02'],[4,'b','03']]) {
       insert.run(id, trainer, 'عنوان تجريبي ' + '📎'.repeat(3000), `2026-01-15T11:${minute}:00Z`);
     }
+    db.exec("INSERT INTO reminder_unconfirmed(task_id,deadline) VALUES (2,'2026-01-15T11:01:00Z')");
   });
   options.clock = () => options.now.getTime();
   const read = () => {
@@ -1509,6 +1560,7 @@ test('long reminder pages keep the deadline and scoped review shortcut without s
   }
   assert.match(pages[0].text, /\/task 1$/u);
   assert.match(pages[1].text, /#2 · رابط الطلب غير صالح/u);
+  assert.match(pages[1].text, /قد يكون التذكير وصل بلا تأكيد/u);
   assert.match(pages[1].text, hint);
   assert.match(pages[2].text, /\/task 3$/u);
   assert.doesNotMatch(pages[0].text + pages[2].text, /لمراجعة روابط الطلبات/u);

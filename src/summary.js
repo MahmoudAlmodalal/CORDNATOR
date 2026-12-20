@@ -3,7 +3,7 @@ const { statuses } = require('./labels');
 const { formatDeadline, formatSavedDeadline, readDueDraft, shiftDay, validCalendarMonth, validCalendarDay, calendarMidnight } = require('./dates');
 const { trainerChoices, parseTrainerScope } = require('./trainers');
 const { sqlExactInstant, sqlDeadline, instantMillis } = require('./sql-timestamps');
-const { reminderQueue, unreadableReminderReceiptCountSql, unreadableReminderReceiptPageSql,
+const { reminderQueue, reminderAttemptMatches, unreadableReminderReceipt, unreadableReminderReceiptCountSql, unreadableReminderReceiptPageSql,
   unconfirmedReminderCountSql, unconfirmedReminderPageSql } = require('./reminder-query');
 const { awaitingReview, excludedFromReview, confirmedLink, replyOutcome, deliveryProposalConflict, unproposedDeliveryIssue, groupedProposalCandidates } = require('./replies');
 const { awaitingIntake, brokenRequestCardLink, isForwarded } = require('./archive');
@@ -98,6 +98,9 @@ function summaryPages(db, now, {
   const query = db.prepare(`
     SELECT tasks.id, tasks.trainer_id, trainers.name, tasks.title, tasks.status, tasks.due_at, tasks.due_draft,
       ${dueInstant} AS due_instant,
+      ${dueReminders ? `EXISTS (SELECT 1 FROM reminder_unconfirmed attempt
+        WHERE ${reminderAttemptMatches('tasks', 'attempt', dueInstant)}) AS reminder_unconfirmed,
+        (${unreadableReminderReceipt('tasks')}) AS unreadable_reminder_receipt,` : ''}
       request.draft IS NOT NULL AS correction_pending,
       ${taskCardAvailable} AS has_task_card,
       ${proposedReplies ? '1' : hasProposedReply} AS review_pending
@@ -178,9 +181,11 @@ function summaryPages(db, now, {
     const actionableProposal = hasActionableProposal(row);
     if (proposedReplies && !actionableProposal) continue;
     const review = actionableProposal ? ' · ردّ مقترح بانتظار التأكيد' : '';
+    const reminderState = (row.reminder_unconfirmed ? ' · قد يكون التذكير وصل بلا تأكيد' : '')
+      + (row.unreadable_reminder_receipt ? ' · تأكيد تذكير غير مقروء' : '');
     const reference = (offersCard && row.has_task_card ? '/task ' : '#') + row.id
       + (offersCard && !row.has_task_card ? ' · رابط الطلب غير صالح' : '');
-    const suffix = ` — ${statuses[row.status]} · ${when}${review} · ${reference}`;
+    const suffix = ` — ${statuses[row.status]} · ${when}${reminderState}${review} · ${reference}`;
     // Reserve room for the trainer and deadline even when one title fills a page.
     const maxTitle = limit - continuation.length - trainer.length - prefix.length - suffix.length - linkHint.length;
     // Task titles are copied from the request and can include the timing being reviewed.
