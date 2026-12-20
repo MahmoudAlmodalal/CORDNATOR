@@ -2958,7 +2958,7 @@ async function check(bundle, tooling) {
 
     stateDir = mkdtempSync(join(dataDir, 'bare-colloquial-clock-probe-'));
     runtime = boot();
-    const bareClock = { ...datedRequest, message_id: 2080, text: 'أرسل التقرير بكرا الخامسة ونص المسا' };
+    const bareClock = { ...datedRequest, message_id: 2080, text: 'أرسل التقرير بكرا الخامسة ونص بالمسا' };
     const beforeBareClock = reminderAttempts.length;
     await webhook(bareClock);
     const bareClockCard = 100 + sends.length;
@@ -3049,12 +3049,12 @@ async function check(bundle, tooling) {
     await restart();
     const beforeNightReply = edits.length;
     await webhook({ message_id: 2091, text: 'الساعة ١٢', reply_to_message: { message_id: nightCard } });
-    await webhook({ message_id: 2092, text: 'الصبح الساعة ٤ بتوقيت القاهرة', reply_to_message: { message_id: nightCard } });
+    await webhook({ message_id: 2092, text: '٤ الفجر بتوقيت القاهرة', reply_to_message: { message_id: nightCard } });
     assert.match(sends.at(-1).text, /ما انحفظ الموعد لأنه مكتوب بتوقيت مختلف/u);
     await tick(200);
     assert.equal(edits.length, beforeNightReply);
     assert.equal(reminderAttempts.length, beforeNightClock);
-    await webhook({ message_id: 2093, text: 'الصبح الساعة ٤ بتوقيت القدس', reply_to_message: { message_id: nightCard } });
+    await webhook({ message_id: 2093, text: '٤ الفجر بتوقيت القدس', reply_to_message: { message_id: nightCard } });
     assert.match(edits.at(-1).text, /^الموعد: 2020-01-16 04:00$/mu);
     const afterNightReply = edits.length;
     await press(nightCard, nightEnd);
@@ -3065,7 +3065,7 @@ async function check(bundle, tooling) {
     assert.deepEqual(reminderAttempts.slice(beforeNightClock).map(msg => msg.reply_parameters?.message_id), [nightCard]);
     await runtime.dispose();
     runtime = undefined;
-    console.log('Local workerd accepted an exact spoken reply on a midnight card after restart and rejected the stale night-end button.');
+    console.log('Local workerd accepted a dawn-hour reply on a midnight card after restart and rejected the stale night-end button.');
 
     stateDir = mkdtempSync(join(dataDir, 'schedule-result-probe-'));
     runtime = boot();

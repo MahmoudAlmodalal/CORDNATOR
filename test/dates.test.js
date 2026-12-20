@@ -3547,3 +3547,31 @@ test('a midnight-choice draft accepts an exact spoken replacement on the chosen 
   assert.equal(clarifyDue(draft, 'midEnd').dueAt, '2026-01-16T22:00:00.000Z');
   assert.equal(enterDueDate(draft, '١٧ يناير ٢٠٢٦ الصبح الساعة ٤')?.dueAt, '2026-01-17T02:00:00.000Z');
 });
+
+test('dawn, morning and evening variants qualify a neighboring clock without guessing an hour', () => {
+  const at = '2026-12-31T22:10:00Z';
+  for (const [phrase, expected] of [
+    ['التسليم بكرا الساعة ٤ الفجر', '2027-01-02T02:00:00.000Z'],
+    ['التسليم بكرا الفجر الساعة ٤', '2027-01-02T02:00:00.000Z'],
+    ['التسليم بكرا ٤ الصباح', '2027-01-02T02:00:00.000Z'],
+    ['التسليم بكرا الساعة ٩ بالصبح', '2027-01-02T07:00:00.000Z'],
+    ['التسليم بكرا ٥ بالمسا', '2027-01-02T15:00:00.000Z'],
+    ['التسليم بكرا الساعة ٥ بالمساء', '2027-01-02T15:00:00.000Z'],
+    ['أرسل بكرا ٤ صفحات الفجر', '2027-01-02T21:59:00.000Z'],
+  ]) assert.equal(parseDue(phrase, at).dueAt, expected, phrase);
+  for (const phrase of ['التسليم بكرا الفجر', 'التسليم بكرا بالمسا', 'التسليم بكرا قبل صلاة الفجر']) {
+    const result = parseDue(phrase, at);
+    assert.deepEqual([result.dueAt, result.draft?.day, result.draft?.hour], [null, '2027-01-02', null], phrase);
+  }
+  for (const phrase of ['أرسل تقرير الفجر بكرا الساعة ٤', 'التسليم بكرا بالمسا الساعة ٤ الفجر', 'التسليم بكرا الساعة ٤\nالفجر']) {
+    const result = parseDue(phrase, at);
+    assert.deepEqual([result.dueAt, result.draft?.period], [null, null], phrase);
+  }
+  const foreign = parseDue('التسليم بكرا ٤ الفجر بتوقيت القاهرة', at);
+  assert.equal(foreign.dueAt, null);
+  assert.equal(foreign.draft?.zoneReview, true);
+  const draft = parseDue('التسليم بكرا الفجر', at).draft;
+  assert.equal(enterDueTime(draft, '٤ الفجر')?.dueAt, '2027-01-02T02:00:00.000Z');
+  assert.equal(enterDueTime(draft, 'بالصبح الساعة ٩')?.dueAt, '2027-01-02T07:00:00.000Z');
+  assert.equal(enterDueTime(draft, '٥ بالمساء')?.dueAt, '2027-01-02T15:00:00.000Z');
+});

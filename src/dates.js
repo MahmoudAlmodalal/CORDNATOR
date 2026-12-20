@@ -218,7 +218,10 @@ const periodWords = `${morningWords}|${eveningWords}`;
 // A literal clock can be qualified as afternoon. The standalone phrase
 // still describes a part of the day, not a clock.
 const afternoonClockWords = String.raw`بعد${inlineSpace}ال[ظض]هر`;
-const localClockQualifiers = `${afternoonClockWords}|الصبح|العصر|المسا(?:ء)?|بالليل`;
+const localMorningWords = 'ب?ال(?:صبح|صباح|فجر)';
+const localEveningWords = 'العصر|ب?المسا(?:ء)?|بالليل';
+const localDaypartWords = `${localMorningWords}|${localEveningWords}`;
+const localClockQualifiers = `${afternoonClockWords}|${localDaypartWords}`;
 const clockQualifierWords = `${periodWords}|${localClockQualifiers}`;
 const workHoursBoundary = String.raw`(?:(?:قبل\s+(?:(?:بدء|بداي[ةه])\s+)?|بعد\s+(?:(?:نهاي[ةه]|انتهاء|ما\s+(?:يخلص|ينتهي))\s+)?|خلال\s+|اثناء\s+)(?:الدوام|دوام))`;
 const prayerOrIftarBoundary = String.raw`(?:قبل|بعد)\s+(?:صلا[ةه]\s+(?:الفجر|الظهر|العصر|المغرب|العشاء|الجمع[ةه])|الافطار)`;
@@ -226,7 +229,7 @@ const deadlineBoundary = String.raw`قبل\s+(?:الظهر|وقت\s+الظهر|�
 const boundaryWithoutClock = dayPhrase(deadlineBoundary);
 // Match a day followed immediately by a time-of-day phrase, not a task
 // subject like "تقرير الصبح" mentioning a period elsewhere in the request.
-const approximateHourWords = String.raw`(?:عند|قبل|بعد)\s+(?:الفجر|ال[ظض]هر|العصر|المغرب|العشاء)|(?:(?:على|وقت)\s+|ع\s*)?ال[ظض]هر|العصر|(?:قبل|بعد)\s+الغروب|الصبح|الصباح|المسا(?:ء)?|بالليل`;
+const approximateHourWords = String.raw`(?:عند|قبل|بعد)\s+(?:الفجر|ال[ظض]هر|العصر|المغرب|العشاء)|(?:(?:على|وقت)\s+|ع\s*)?ال[ظض]هر|(?:قبل|بعد)\s+الغروب|${localDaypartWords}`;
 const dayWithApproximateHour = dayPhrase(String.raw`(?:${tomorrowWords}|اليوم|(?:${weekdayAlternation})(?:\s+${nextWeekdayWords})?|${standaloneDate})\s+(?:${approximateHourWords})`);
 const writtenCountStems = new Map([
   ['ثلاث', 3], ['تلات', 3], ['اربع', 4], ['خمس', 5], ['ست', 6], ['سبع', 7],
@@ -277,7 +280,8 @@ const localQualifierOnSameLine = new RegExp(String.raw`^${inlineSpace}((?:${loca
 const adjacentClockQualifier = tail => clockPeriodAfter.exec(tail) ?? localQualifierOnSameLine.exec(tail);
 const morningPhrase = dayPhrase(morningWords);
 const eveningPhrase = dayPhrase(eveningWords);
-const periodOf = word => !word ? null : /^(?:صباح|فجر|الصبح)/u.test(word) ? 'am' : 'pm';
+const morningClockQualifier = new RegExp(`^(?:${morningWords}|${localMorningWords})$`, 'u');
+const periodOf = word => !word ? null : morningClockQualifier.test(word) ? 'am' : 'pm';
 const isNightBoundary = (word, hour) => hour === 12 && /^(?:ليل|بالليل)/u.test(word ?? '');
 
 const incompatiblePeriod = (hour, period) => (hour === 0 && period === 'pm') || (hour > 12 && period === 'am');
