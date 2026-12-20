@@ -220,7 +220,8 @@ const writtenCountStems = new Map([
   ['ثمان', 8], ['ثماني', 8], ['تمان', 8], ['تماني', 8], ['تسع', 9], ['عشر', 10],
 ]);
 const writtenCount = String.raw`(?:${[...writtenCountStems.keys()].join('|')})(?:[ةه])?`;
-const calendarOffsetPhrase = String.raw`بعد\s+(?:يومين|(\d+|${writtenCount})\s+(?:ايام|يوما?)|(اسبوع(?:ين)?))`;
+const oneCalendarDay = String.raw`يوم${inlineSpace}واحد(?:ا)?`;
+const calendarOffsetPhrase = String.raw`بعد\s+(?:يومين|(\d+|${writtenCount})\s+(?:ايام|يوما?)|(اسبوع(?:ين)?)|(${oneCalendarDay}))`;
 const calendarOffset = dayPhrase(calendarOffsetPhrase);
 const withinCalendarWeeks = dayPhrase(String.raw`خلال\s+اسبوع(?:ين)?`);
 const offsetAnchorPrefix = String.raw`^(?:\s+من\s+(?:الان|اليوم)(?![\p{L}\p{M}\p{N}_]))?[\s،,.;؛!?؟]*`;
@@ -282,6 +283,7 @@ function clockPeriod(text, match, hour) {
 }
 
 function civilOffsetDays(offset) {
+  if (offset[3]) return 1;
   const count = offset[1];
   return writtenCountStems.get(count?.replace(/[ةه]$/u, '')) ?? Number(count ?? 2);
 }
@@ -749,7 +751,7 @@ const eventElapsedOffset = String.raw`${elapsedAmount}\s+من\s+`;
 const elapsedDeadline = dayPhrase(String.raw`(?:خلال|بعد|عقب|قبل)${inlineSpace}${elapsedAmount}`);
 // A window in days is distinct from both "after two days" and the named
 // day in "during Thursday". Require a count, which can be the dual noun.
-const dayWindowAmount = String.raw`(?:يومين|${elapsedCount}${inlineSpace}(?:ايام|يوما?))`;
+const dayWindowAmount = String.raw`(?:يومين|${oneCalendarDay}|${elapsedCount}${inlineSpace}(?:ايام|يوما?))`;
 const withinDayWindow = dayPhrase(String.raw`خلال${inlineSpace}${dayWindowAmount}`);
 // Month arithmetic needs a calendar policy. Do not infer it, or read a
 // named calendar month (e.g. "شهر يناير") as a generic month duration.
@@ -762,7 +764,7 @@ const relativeSession = dayPhrase(String.raw`(?:بعد|عقب)\s+(?:${eventElaps
 const relativeWorkStart = dayPhrase(String.raw`(?:بعد|عقب)\s+(?:${eventElapsedOffset})?(?:موعد\s+)?${workStartWords}`);
 // Keep existing numeric hour cutoffs recognized, even when the written
 // amount is zero or wraps a line: neither case authorizes the event clock.
-const legacyBeforeOffset = String.raw`(?:يوم(?:ين)?|اسبوع(?:ين)?|\d+\s+(?:ايام|يوما?|ساعات|ساع[ةه]))\s+من\s+`;
+const legacyBeforeOffset = String.raw`(?:يوم(?:ين)?|${oneCalendarDay}|اسبوع(?:ين)?|\d+\s+(?:ايام|يوما?|ساعات|ساع[ةه]))\s+من\s+`;
 const beforeEvent = dayPhrase(String.raw`قبل\s+(?:${eventElapsedOffset}|${legacyBeforeOffset})?(?:موعد\s+)?(?:${sessionWords}|${workStartWords})`);
 // Event names can also be part of a deliverable title. Only a reference
 // such as "after the lecture" makes the training event part of the timing.

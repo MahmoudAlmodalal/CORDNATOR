@@ -2812,3 +2812,20 @@ test('a month duration never borrows a meeting day or clock', () => {
   assert.equal(parseDue('خلال شهر من الاجتماع بكرا الساعة ١٧، موعد التسليم الخميس الساعة ١٦', at).dueAt,
     '2027-01-07T14:00:00.000Z');
 });
+
+test('one day written as words follows the source date, not a meeting clock', () => {
+  const at = '2026-12-31T22:10:00Z';
+  assert.equal(parseDue('أرسل التقرير بعد يوم واحد الساعة ١٧', at).dueAt, '2027-01-02T15:00:00.000Z');
+  assert.equal(parseDue('أرسل التقرير بعد يوم واحد من الآن الساعة ١٧', at).dueAt, '2027-01-02T15:00:00.000Z');
+  for (const wording of [
+    'أرسل التقرير بعد يوم واحد من الاجتماع بكرا الساعة ١٧',
+    'أرسل التقرير خلال يوم واحد من الاجتماع بكرا الساعة ١٧',
+    'أرسل التقرير خلال يوم واحد',
+  ]) {
+    const { dueAt, draft } = parseDue(wording, at);
+    assert.equal(dueAt, null, wording);
+    assert.deepEqual([draft?.day, draft?.hour], [null, null], wording);
+  }
+  assert.equal(parseDue('أرسل التقرير خلال يوم الخميس الساعة ١٧', at).dueAt, '2027-01-07T15:00:00.000Z');
+  assert.equal(parseDue('أرسل تقرير يوم واحد بكرا الساعة ١٧', at).dueAt, '2027-01-02T15:00:00.000Z');
+});
