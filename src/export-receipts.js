@@ -17,6 +17,16 @@ function readTelegramArchiveReceipt(value) {
   return match ? { hash: match[1], trackingRejected: Boolean(match[2]) } : null;
 }
 
+function readTelegramExcelReceipt(value) {
+  if (value === '1') return { state: 'complete' };
+  if (['archive-timeout', 'tracking-timeout', 'archive-unconfirmed', 'tracking-unconfirmed'].includes(value)) {
+    return { state: 'unconfirmed' };
+  }
+  if (value === 'archive-deferred' || value === 'archive-rejected') return { state: value };
+  const archive = readTelegramArchiveReceipt(value);
+  return archive ? { state: 'partial', archive } : null;
+}
+
 function readExportAttemptResult(raw) {
   if (typeof raw !== 'string') return null;
   try {
@@ -37,5 +47,5 @@ function pendingExportRetryDelay(select, pending) {
   return { until: delay?.until, unreadable: stored != null && delay == null };
 }
 
-module.exports = { maxExportGeneration, validExportGeneration, readArchiveSnapshotReceipt, readTelegramArchiveReceipt,
+module.exports = { maxExportGeneration, validExportGeneration, readArchiveSnapshotReceipt, readTelegramArchiveReceipt, readTelegramExcelReceipt,
   pendingExportRetryDelay, exportThrottle, readExportAttemptResult };

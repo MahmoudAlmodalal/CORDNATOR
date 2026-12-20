@@ -15,7 +15,7 @@ const { unconfirmedReminderCountSql } = require('../src/reminder-query');
 const { inconsistentCardCount } = require('../src/card-delivery-status');
 const { dailySummaryProgress, pendingCardCounts, unconfirmedCardCommand, unconfirmedReminderCommand,
   invalidDeadlineCount, invalidDeadlineCommand, damagedDraftCommand, pendingReportBackupWarnings } = require('../src/summary');
-const { validExportGeneration, readArchiveSnapshotReceipt, readExportAttemptResult, pendingExportRetryDelay } = require('../src/export-receipts');
+const { validExportGeneration, readArchiveSnapshotReceipt, readExportAttemptResult, pendingExportRetryDelay, readTelegramExcelReceipt } = require('../src/export-receipts');
 const { readDestinationBinding } = require('../src/onedrive-destination');
 const { scheduledCheckTimestamp, scheduledExecutionStart, scheduledResult } = require('../src/schedule-status');
 const { sheetSyncBackupWarnings } = require('../src/trainer-sheets');
@@ -216,6 +216,22 @@ function warnAboutReminderAttempts(db) {
   if (current) console.warn(`After restoring, use ${unconfirmedReminderCommand} to list current attempts without resending them.`);
 }
 
+function checkTelegramExcelReceipts(db) {
+  let unreadable = 0, unconfirmed = 0;
+  for (const { key, value } of db.prepare("SELECT key,value FROM settings WHERE key GLOB 'telegram_export:*'").iterate()) {
+    const identifiers = /^telegram_export:([1-9][0-9]*):([1-9][0-9]*)$/u.exec(key);
+    const receipt = identifiers && identifiers.slice(1).every(id => Number.isSafeInteger(Number(id)))
+      ? readTelegramExcelReceipt(value) : null;
+    if (!receipt) unreadable++;
+    else if (receipt.state === 'unconfirmed') unconfirmed++;
+  }
+  if (unreadable) console.warn(`Unreadable saved Telegram Excel download receipts: ${unreadable}.`);
+  if (unconfirmed) console.warn(`Saved Telegram Excel downloads with unconfirmed delivery: ${unconfirmed}.`);
+  if (unreadable || unconfirmed) {
+    console.warn('The file may already have arrived; review the private Telegram chat before requesting another copy.');
+  }
+}
+
 function checkExportProgress(db) {
   const setting = db.prepare('SELECT value FROM settings WHERE key=?');
   const pending = setting.get('export_pending')?.value;
@@ -353,6 +369,7 @@ function checkBackup(args) {
       checkTaskLastReply(db);
       checkReminderReceipts(db);
       checkExportProgress(db);
+      checkTelegramExcelReceipts(db);
       const scheduleAsOf = Date.now();
       const scheduled = scheduledCheckTimestamp(db, scheduleAsOf);
       if (scheduled.status === 'unreadable') {

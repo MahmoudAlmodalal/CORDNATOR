@@ -1372,3 +1372,41 @@ test('a checked OneDrive backup keeps its confirmed archive tied to the same fol
   } finally { restored.close(); }
   assert.deepEqual(readFileSync(filename), original);
 });
+
+test('backup check reports Telegram Excel receipt counts without exposing saved values', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'cordnator-backup-telegram-excel-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = join(dir, 'private-telegram-export.sqlite');
+  openDb(file).close();
+  const verify = () => {
+    const original = readFileSync(file), files = readdirSync(dir);
+    const result = spawnSync(process.execPath, [resolve(__dirname, '../scripts/check-backup.js'), file],
+      { cwd: dir, env: {}, encoding: 'utf8' });
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /passed its local integrity check/u);
+    assert.doesNotMatch(result.stdout + result.stderr,
+      /private-telegram-export|private damaged confirmation|telegram_export:|45678123|7821300|[a-f0-9]{64}/u);
+    assert.deepEqual(readFileSync(file), original);
+    assert.deepEqual(readdirSync(dir), files);
+    return result.stderr;
+  };
+  const unreadable = /Unreadable saved Telegram Excel download receipts: 4\./u;
+  const unknown = /Saved Telegram Excel downloads with unconfirmed delivery: 2\./u;
+  assert.doesNotMatch(verify(), /Telegram Excel download/u);
+  const db = openDb(file);
+  try {
+    const save = db.prepare('INSERT INTO settings(key,value) VALUES (?,?)');
+    for (const [key, value] of [
+      ['45678123:78213001', '1'], ['45678123:78213002', 'archive-deferred'],
+      ['45678123:78213003', 'archive-rejected'], ['45678123:78213004', 'archive:' + 'a'.repeat(64)],
+      ['45678123:78213005', 'archive:' + 'b'.repeat(64) + ':tracking-rejected'],
+      ['45678123:78213006', 'archive-timeout'], ['45678123:78213007', 'tracking-unconfirmed'],
+      ['45678123:78213008', 'private damaged confirmation'], ['45678123:78213009', 'archive:private damaged confirmation'],
+      ['45678123:078213010', '1'], ['9007199254740992:78213011', '1'],
+    ]) save.run('telegram_export:' + key, value);
+  } finally { db.close(); }
+  const output = verify();
+  assert.match(output, unreadable);
+  assert.match(output, unknown);
+  assert.match(output, /review the private Telegram chat before requesting another copy/u);
+});
