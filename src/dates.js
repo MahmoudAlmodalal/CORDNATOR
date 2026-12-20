@@ -224,7 +224,7 @@ const oneCalendarDay = String.raw`يوم${inlineSpace}واحد(?:ا)?`;
 // An explicit calendar qualifier does not authorize a workday calculation
 // or change the reference: the existing tail checks still apply after it.
 const civilDayQualifier = String.raw`(?:${inlineSpace}تقويمي(?:ين|ان|[ةه]|ا)?)?`;
-const calendarOffsetPhrase = String.raw`بعد\s+(?:يومين${civilDayQualifier}|(\d+|${writtenCount})\s+(?:ايام|يوما?)${civilDayQualifier}|(اسبوع(?:ين)?)|(${oneCalendarDay})${civilDayQualifier})`;
+const calendarOffsetPhrase = String.raw`بعد\s+(?:يومين${civilDayQualifier}|(\d+|${writtenCount})\s+(?:ايام|يوما?)${civilDayQualifier}|(اسبوع(?:ين)?)|(${oneCalendarDay})${civilDayQualifier}|(\d+|${writtenCount})${inlineSpace}(?:اسابيع|اسبوعا?))`;
 const calendarOffset = dayPhrase(calendarOffsetPhrase);
 const weekWindowAmount = String.raw`(?:اسبوع(?:ين)?|(?:0*[1-9]\d*|${writtenCount})${inlineSpace}(?:اسابيع|اسبوعا?))`;
 const withinCalendarWeeks = dayPhrase(String.raw`خلال${inlineSpace}${weekWindowAmount}`);
@@ -288,8 +288,10 @@ function clockPeriod(text, match, hour) {
 
 function civilOffsetDays(offset) {
   if (offset[3]) return 1;
-  const count = offset[1];
-  return writtenCountStems.get(count?.replace(/[ةه]$/u, '')) ?? Number(count ?? 2);
+  if (offset[2]) return offset[2] === 'اسبوعين' ? 14 : 7;
+  const count = offset[4] ?? offset[1];
+  const amount = writtenCountStems.get(count?.replace(/[ةه]$/u, '')) ?? Number(count ?? 2);
+  return offset[4] === undefined ? amount : 7 * amount;
 }
 
 // Only compare a complete date explicitly attached to a calendar-day offset
@@ -298,7 +300,7 @@ const dateAttachedToOffset = new RegExp(String.raw`^${inlineSpace}(?:من${inlin
 const dateExplainedByOffset = new RegExp(String.raw`(?<![\p{L}\p{M}\p{N}_/-])(${standaloneDate})${inlineSpace}(?:يعني|اي)${inlineSpace}$`, 'u');
 function civilOffsetDateConflict(text, anchor) {
   const offset = calendarOffset.exec(text);
-  if (!offset || offset[2]) return false;
+  if (!offset || offset[2] || offset[4] !== undefined) return false;
   const attached = dateAttachedToOffset.exec(text.slice(offset.index + offset[0].length));
   const explained = dateExplainedByOffset.exec(text.slice(0, offset.index));
   if (!attached && !explained) return false;
@@ -410,7 +412,7 @@ function ordinaryCalendarCandidates(text, anchor) {
   const offset = calendarOffset.exec(text);
   // A relative week and a written date in the same clause may disagree.
   // Do not let the written date silently override the relative instruction.
-  if (explicit.length && offset?.[2]) return [null];
+  if (explicit.length && (offset?.[2] || offset?.[4] !== undefined)) return [null];
   if (explicit.length) return explicit.map(candidate => {
     if (!candidate) return null;
     const [year, month, day] = candidate;
@@ -420,8 +422,7 @@ function ordinaryCalendarCandidates(text, anchor) {
   if (offset) {
     // Apply only calendar days from the message. Don't guess another event's
     // date or interpret working days as calendar days.
-    const weeks = offset[2];
-    const days = weeks ? (weeks === 'اسبوعين' ? 14 : 7) : civilOffsetDays(offset);
+    const days = civilOffsetDays(offset);
     if (!Number.isSafeInteger(days) || days < 1 || days > 366
         || !calendarOffsetTail.test(text.slice(offset.index + offset[0].length))) return [null];
     const day = shiftDay(anchor, days);

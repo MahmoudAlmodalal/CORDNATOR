@@ -2885,3 +2885,24 @@ test('weekly windows neither borrow a meeting clock nor hide a separate marked d
   assert.equal(alternative.dueAt, null);
   assert.equal(alternative.draft?.day, null);
 });
+
+test('counted calendar weeks use the message date and reject a borrowed meeting clock', () => {
+  const at = '2026-12-31T22:10:00Z';
+  for (const s of ['أرسل التقرير بعد ثلاثة أسابيع الساعة ١٧', 'أرسل التقرير بعد ٣ أسابيع من الآن الساعة ١٧']) {
+    assert.equal(parseDue(s, at).dueAt, '2027-01-22T15:00:00.000Z', s);
+  }
+  for (const s of [
+    'أرسل التقرير بعد ثلاثة أسابيع من الاجتماع بكرا الساعة ١٧',
+    'أرسل التقرير بعد ثلاثة أسابيع عمل الساعة ١٧',
+    'أرسل التقرير خلال ثلاثة أسابيع من الاجتماع بكرا الساعة ١٧',
+  ]) {
+    const { dueAt, draft } = parseDue(s, at);
+    assert.equal(dueAt, null, s);
+    assert.deepEqual([draft?.day, draft?.hour], [null, null], s);
+  }
+  for (const s of ['بعد ٠ أسابيع الساعة ١٧', 'بعد ٥٣ أسبوعًا الساعة ١٧',
+    'بعد ثلاثة أسابيع بتاريخ ٢٠٢٧-٠١-٢١ الساعة ١٧']) assert.equal(parseDue(s, at).dueAt, null, s);
+  assert.deepEqual(parseDue('أرسل التقرير بعد ثلاثة أسابيع أو بكرا الساعة ١٧', at).draft?.calendarChoices,
+    ['2027-01-02', '2027-01-22']);
+  assert.equal(parseDue('أرسل تقرير الأسبوع الثالث بكرا الساعة ١٧', at).dueAt, '2027-01-02T15:00:00.000Z');
+});
