@@ -2914,7 +2914,7 @@ async function check(bundle, tooling) {
     runtime = boot();
     const beforeDeliveryConflict = reminderAttempts.length;
     await webhook({ ...datedRequest, message_id: 2150,
-      text: 'أرسل التقرير بكرا الساعة ١٧؛ موعد التسليم ١٨ يناير ٢٠٢٠ الساعة ١٨:٣٠' });
+      text: 'أرسل التقرير بكرا الساعة ١٧، موعد التسليم ١٨ يناير ٢٠٢٠ الساعة ١٨:٣٠' });
     const deliveryConflictCard = 100 + sends.length;
     assert.match(sends.at(-1).text, /^الموعد: غير محدد$/mu);
     assert.match(sends.at(-1).text, /ورد أكثر من موعد للتسليم/u);
@@ -2936,7 +2936,7 @@ async function check(bundle, tooling) {
       [deliveryConflictCard]);
     await runtime.dispose();
     runtime = undefined;
-    console.log('Local workerd kept the delivery conflict reason after restart without repeating the request and reminded once after clarification.');
+    console.log('Local workerd held comma-separated delivery deadlines across restart and reminded only after clarification.');
 
     stateDir = mkdtempSync(join(dataDir, 'replacement-day-probe-'));
     runtime = boot();

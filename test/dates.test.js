@@ -3750,3 +3750,24 @@ test('the delivery deadline conflict reason survives reload until a new day is c
   assert.equal(enterDueDate(reloaded, '2027-01-02 18:30').dueAt, '2027-01-02T16:30:00.000Z');
   assert.deepEqual(readDueDraft(JSON.stringify(startDue(at).draft)), startDue(at).draft);
 });
+
+test('a comma before an independent delivery label also holds conflicting deadlines', () => {
+  const at = '2026-12-31T14:00:00Z';
+  for (const separator of ['، ', ', ', '،']) {
+    for (const first of ['أرسل التقرير بكرا الساعة ١٧', 'موعد التسليم بكرا الساعة ١٧']) {
+      const result = parseDue(first + separator + 'موعد التسليم السبت الساعة ١٨:٣٠', at);
+      assert.deepEqual([result.dueAt, result.draft?.day, result.draft?.hour, result.draft?.deliveryConflictReview],
+        [null, null, null, true]);
+    }
+  }
+  assert.equal(parseDue('أرسل التقرير بكرا الساعة ٥ المسا، موعد التسليم الجمعة الساعة ١٧', at).dueAt,
+    '2027-01-01T15:00:00.000Z');
+  assert.equal(parseDue('أرسل التقرير، موعد التسليم السبت الساعة ١٨:٣٠', at).dueAt, '2027-01-02T16:30:00.000Z');
+  assert.equal(parseDue('الاجتماع بكرا الساعة ١٧ بتوقيت القاهرة، موعد التسليم السبت الساعة ١٨:٣٠', at).dueAt,
+    '2027-01-02T16:30:00.000Z');
+  assert.equal(parseDue('أرسل التقرير بكرا الساعة ١٧، موعد التسليم السبت الساعة ١٨:٣٠ بتوقيت القاهرة', at).draft?.zoneReview, true);
+  for (const phrase of [
+    'أرسل التقرير بكرا الساعة ١٧، قصدي السبت الساعة ١٨:٣٠',
+    'أرسل التقرير بكرا الساعة ١٧ (عنوان النموذج، موعد التسليم السبت الساعة ١٨:٣٠)',
+  ]) assert.equal(parseDue(phrase, at).draft?.deliveryConflictReview, undefined, phrase);
+});

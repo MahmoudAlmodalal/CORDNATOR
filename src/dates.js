@@ -847,16 +847,16 @@ const shortDateTail = String.raw`(?=${inlineSpace}(?:(?:عند${inlineSpace})?ا
 const weekdayWithShortDate = dayPhrase(String.raw`(?:${weekdayAlternation})(?:${weekdayDateSeparator}${shortNumericDate}${shortDateTail}|${wrappedDatePattern(shortNumericDate)})`);
 const clockSlash = String.raw`(?<=(?<![\d:])${exactClock})[^\S\r\n]*/[^\S\r\n]*(?=(?:الساع[ةه][^\S\r\n]*)?${exactClock}(?![\p{L}\p{M}\p{N}_:]))`;
 const alternativeDays = /(?<![\p{L}\p{M}\p{N}_])او(?![\p{L}\p{M}\p{N}_])/u;
-function splitOutsideNumberedCalendarDays(text, splitOn) {
+function splitOutsideNumberedCalendarDays(text, splitOn, keepSeparator) {
   const compact = [...text.matchAll(compactNumberedCalendarDays), ...text.matchAll(compactNamedCalendarDays)]
     .sort((a, b) => a.index - b.index);
-  if (!compact.length) return text.split(splitOn);
+  if (!compact.length && !keepSeparator) return text.split(splitOn);
   // Keep the shared qualifier and any preceding cutoff with the whole list.
   const clauses = [];
   let start = 0, index = 0;
   for (const separator of text.matchAll(new RegExp(splitOn.source, splitOn.flags + 'g'))) {
     while (compact[index] && compact[index].index + compact[index][0].length <= separator.index) index++;
-    if (compact[index]?.index < separator.index) continue;
+    if (compact[index]?.index < separator.index || keepSeparator?.(separator)) continue;
     clauses.push(text.slice(start, separator.index));
     start = separator.index + separator[0].length;
   }
@@ -1127,6 +1127,28 @@ function separateDeliveryClause(normalized, anchor) {
     ? { text: delivery[0] } : null;
 }
 
+const deliveryClaimBreak = new RegExp(String.raw`[؛;\r\n]+|[،,](?=[^\S\r\n]*${deliveryLabelBody})`, 'u');
+function splitDeliveryClaims(text) {
+  if (!/[،,]/u.test(text)) return splitOutsideNumberedCalendarDays(text, /[؛;\r\n]+/u);
+  // A comma only starts a new claim directly before a delivery label.
+  // Even a label inside parentheses is part of the surrounding clause.
+  let cursor = 0, depth = 0, start = 0;
+  return splitOutsideNumberedCalendarDays(text, deliveryClaimBreak, separator => {
+    if (/[،,]/u.test(separator[0])) {
+      for (; cursor < separator.index; cursor++) {
+        if (text[cursor] === '(') depth++;
+        else if (text[cursor] === ')' && depth) depth--;
+      }
+      const previous = text.slice(start, separator.index).trim();
+      // A bare weekday can be part of the report title, and a day or
+      // approximate period can belong with the labeled clock after the comma.
+      if (depth > 0 || (!deliveryLabel.test(previous) && !findClock(previous))) return true;
+    }
+    start = separator.index + separator[0].length;
+    return false;
+  });
+}
+
 function hasWeekdayDateConflict(text, anchor) {
   // Only compare a weekday directly attached to a complete civil date.
   // UTC here computes the weekday of that local calendar day, not its deadline instant.
@@ -1162,7 +1184,7 @@ function parseDue(text, anchorIso) {
   if (!Number.isFinite(anchorTime)) return { dueAt: null, draft: null };
   const anchor = jerusalem.format(anchorTime).slice(0, 10);
   const normalized = normalize(text).replace(apologyWithTiming, 'قصدي ');
-  const deliveryClauses = splitOutsideNumberedCalendarDays(normalized, /[؛;\r\n]+/u)
+  const deliveryClauses = splitDeliveryClaims(normalized)
     .map(clause => clause.trim()).filter(Boolean);
   const claims = deliveryClauses.length > 1 && deliveryClauses.some(clause => deliveryLabel.test(clause))
     ? deliveryClauses.filter(clause => (deliveryLabel.test(clause) || deliveryInstruction.test(clause)) &&
