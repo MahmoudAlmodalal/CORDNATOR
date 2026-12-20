@@ -2983,6 +2983,22 @@ async function check(bundle, tooling) {
     assert.deepEqual(sideEffectCounts(), beforeSplitEffects);
     console.log('Local workerd replied once to split reports and card commands across restart without starting queued work.');
 
+    const beforeInvalidSync = sideEffectCounts();
+    for (const message of [
+      { message_id: 9910004, text: '/sync ٢٠٢٦-١٣ id a' },
+      { message_id: 9910005, text: '/sync ٢٠٢٦-٠١ كل المدرّبين' },
+    ]) {
+      const count = sends.length;
+      await webhook(message);
+      await webhook(message);
+      assert.equal(sends.length, count + 1);
+      assert.equal(sends.at(-1).reply_parameters?.message_id, message.message_id);
+      assert.match(sends.at(-1).text, /^خيارات أمر \/sync غير صالحة[^\n]+\/sync دون إضافات/u);
+      assert.doesNotMatch(sends.at(-1).text, /OneDrive|مواعيد بانتظار الاختيار|٢٠٢٦|كل المدرّبين/u);
+    }
+    assert.deepEqual(sideEffectCounts(), beforeInvalidSync);
+    console.log('Local workerd returned usage for invalid sync scope instead of reading out global status.');
+
     await webhook({ message_id: 2152, text: '/pending توضيح الموعد تضارب id a' });
     assert.match(sends.at(-1).text, /تكليف #2150.*أكثر من موعد للتسليم · \/task 2150/u);
     assert.doesNotMatch(sends.at(-1).text, /أرسل التقرير|\/task 2154/u);
@@ -3015,7 +3031,7 @@ async function check(bundle, tooling) {
     const interruptedStore = findDisposableTracker(stateDir, [2150, 2154]);
     const interruptedSeed = new DatabaseSync(interruptedStore);
     try {
-      assert.equal(interruptedSeed.prepare('SELECT count(*) AS total FROM messages WHERE id BETWEEN 9910001 AND 9910003').get().total, 0);
+      assert.equal(interruptedSeed.prepare('SELECT count(*) AS total FROM messages WHERE id BETWEEN 9910001 AND 9910005').get().total, 0);
       const saveAttempt = interruptedSeed.prepare('INSERT INTO settings(key,value) VALUES (?,?)');
       saveAttempt.run('telegram_export:7:2163', 'archive-unconfirmed');
       saveAttempt.run('telegram_export:7:2164', 'tracking-unconfirmed');

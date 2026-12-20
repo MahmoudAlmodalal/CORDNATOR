@@ -619,7 +619,9 @@ function groupedKpiStatusText(db, trainerId) {
 
 function buildReport(db, trainers, { month, alias, localId, splitLine }, asOf, { runtime = 'n8n', oneDriveConfigured = true, oneDriveMissing = [], chatId }) {
   if (splitLine) return 'اكتب أمر /sync واختياراته في سطر واحد، مثل /sync 2026-01 id a.';
-  if (month === null && runtime !== 'Cloudflare') return 'اكتب الشهر بصيغة السنة-الشهر مثل /sync 2026-01، أو اختر مدرّبًا مثل /sync #أحمد. استخدم /sync لعرض الكل.';
+  if (month === null) return runtime === 'Cloudflare'
+    ? 'خيارات أمر /sync غير صالحة. لعرض حالة Cloudflare العامة، أرسل /sync دون إضافات.'
+    : 'اكتب الشهر بصيغة السنة-الشهر مثل /sync 2026-01، أو اختر مدرّبًا مثل /sync #أحمد. استخدم /sync لعرض الكل.';
   let directoryIssue = '';
   if (runtime === 'Cloudflare') {
     try { readDirectory(trainers); } catch {

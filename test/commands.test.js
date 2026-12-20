@@ -85,6 +85,17 @@ test('split scoped reports give usage without showing results or retrying queued
       async text => { replies.push(text); }, () => options.now.getTime(), { runtime: 'Cloudflare' });
     assert.match(replies.at(-1), /^اكتب أمر \/sync واختياراته في سطر واحد/u);
     assert.doesNotMatch(replies.at(-1), /OneDrive|التذكيرات/u);
+    for (const [index, text] of ['/sync ٢٠٢٦-١٣ id a', '/sync 2026-01 id', '/sync nonsense'].entries()) {
+      const invalid = { message_id: 43 + index, chat: { id: 7 }, text };
+      await sendSyncReport(db, options.trainers, invalid, parseSyncRequest(invalid),
+        async text => { replies.push(text); }, () => options.now.getTime(), { runtime: 'Cloudflare' });
+      assert.match(replies.at(-1), /^خيارات أمر \/sync غير صالحة/u);
+      assert.doesNotMatch(replies.at(-1), /OneDrive|التذكيرات|nonsense/u);
+    }
+    const bare = { message_id: 46, chat: { id: 7 }, text: '/sync' };
+    await sendSyncReport(db, options.trainers, bare, parseSyncRequest(bare),
+      async text => { replies.push(text); }, () => options.now.getTime(), { runtime: 'Cloudflare' });
+    assert.match(replies.at(-1), /OneDrive[^]*مزامنة Google Sheets غير متاحة/u);
     assert.equal(db.prepare("SELECT value FROM settings WHERE key='export_pending'").get().value, '1');
     assert.equal(db.prepare('SELECT count(*) AS total FROM messages').get().total, 0);
     assert.equal(db.prepare('SELECT count(*) AS total FROM tasks').get().total, 2);
