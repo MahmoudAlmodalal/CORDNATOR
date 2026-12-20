@@ -3967,7 +3967,7 @@ test('a trainer-scoped KPI hold list does not load other archived note bodies', 
     const put = db.prepare(`INSERT INTO messages(id,message_key,trainer_id,type,review,original_text,received_at)
       VALUES (?,? ,?,'note','recorded',?,'invalid date')`);
     const save = db.prepare('INSERT INTO settings(key,value) VALUES (?,?)');
-    for (const [id, trainerId] of [[1, 'a'], [2, 'b']]) {
+    for (const [id, trainerId] of [[1, 'a'], [2, 'b'], [4003, 'a']]) {
       put.run(id, 'held:' + id, trainerId, note);
       const { binding } = archivedKpiHoldContext(db, id);
       save.run(kpiHoldKey(id), JSON.stringify({ binding, held: true, version: 'a'.repeat(16) }));
@@ -3975,24 +3975,42 @@ test('a trainer-scoped KPI hold list does not load other archived note bodies', 
     db.exec(`WITH RECURSIVE ids(id) AS (VALUES(3) UNION ALL SELECT id+1 FROM ids WHERE id<4002)
       INSERT INTO messages(id,message_key,trainer_id,type,review,original_text,received_at)
       SELECT id,'outside:' || id,'b','note','recorded','محتوى تجريبي آخر','invalid date' FROM ids`);
-    db.prepare(`INSERT INTO settings(key,value) SELECT ? || id, ? FROM messages WHERE id >= 3`)
+    db.prepare(`INSERT INTO settings(key,value) SELECT ? || id, ? FROM messages WHERE id BETWEEN 3 AND 4002`)
       .run(kpiHoldKey(''), JSON.stringify({ binding: 'b'.repeat(64), held: true, version: 'b'.repeat(16) }));
   });
   const db = openDb(filename);
   t.after(() => db.close());
-  const archiveReads = [];
+  const archiveReads = [], candidateReads = [];
   const observer = { prepare(sql) {
     const query = db.prepare(sql);
+    if (/SELECT s.key,s.value FROM messages m JOIN settings/u.test(sql)) {
+      return { *iterate(...args) {
+        for (const row of query.iterate(...args)) {
+          candidateReads.push(Number(row.key.split(':').at(-1)));
+          yield row;
+        }
+      } };
+    }
     if (!/SELECT id,message_key,trainer_id,original_text,original_at,received_at,revision/u.test(sql)) return query;
     return { get(id) { archiveReads.push(id); return query.get(id); } };
   } };
-  const message = { message_id: 500, chat: { id: 7 }, text: '/kpiholds 2026-12 id a' };
-  let reply;
-  await sendKpiHoldsReport(observer, trainers, message, parseKpiHoldsRequest(message), async text => { reply = text; });
+  const requestPage = async (message_id, text) => {
+    const message = { message_id, chat: { id: 7 }, text };
+    let reply;
+    await sendKpiHoldsReport(observer, trainers, message, parseKpiHoldsRequest(message), async text => { reply = text; });
+    return reply;
+  };
+  const first = await requestPage(500, '/kpiholds 2026-12 id a');
+  assert.deepEqual(candidateReads.sort((a, b) => a - b), [1, 4003]);
+  assert.deepEqual(archiveReads.sort((a, b) => a - b), [1, 4003]);
+  assert.match(first, /\/kpicard 4003[^]*\/kpicard 1\b/u);
+  candidateReads.length = archiveReads.length = 0;
+  const older = await requestPage(501, '/kpiholds 2026-12 id a قبل 4003');
+  assert.deepEqual(candidateReads, [1], 'SQL must not return newer receipts for this page');
   assert.deepEqual(archiveReads, [1]);
-  assert.match(reply, /\/kpicard 1\b/u);
-  assert.doesNotMatch(reply, /\/kpicard [2-9]|سارة|٧٦٪|محتوى تجريبي/u);
-  assert.equal(db.prepare('SELECT count(*) AS total FROM messages').get().total, 4002);
+  assert.match(older, /\/kpicard 1\b/u);
+  assert.doesNotMatch(older, /\/kpicard [2-9]|سارة|٧٦٪|محتوى تجريبي/u);
+  assert.equal(db.prepare('SELECT count(*) AS total FROM messages').get().total, 4003);
 });
 
 test('/planmissing privately lists exact missing plan rows including closed and undated tasks', async t => {
