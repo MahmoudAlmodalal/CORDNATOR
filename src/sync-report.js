@@ -245,25 +245,36 @@ function telegramStatusText(db, asOf) {
   return lines.join('\n');
 }
 
+function previousPartialExcelText(previous) {
+  const receipt = readTelegramArchiveReceipt(previous?.value);
+  const unconfirmed = previous?.value === 'tracking-timeout' || previous?.value === 'tracking-unconfirmed';
+  if (!receipt && !unconfirmed) return '';
+  const detail = receipt?.trackingRejected ? 'تأكّد إرسال الأرشيف؛ رفض Telegram إرسال ملف المتابعة.'
+    : unconfirmed ? 'تأكّد إرسال الأرشيف؛ تعذّر تأكيد وصول ملف المتابعة. راجع المحادثة.'
+      : 'تأكّد إرسال الأرشيف فقط؛ لم يتأكّد إرسال ملف المتابعة.';
+  return `\nطلب Excel السابق (#${previous.command_id}): ${detail}`;
+}
+
 function telegramExcelText(db, chatId, asOf, canDownload) {
   if (!Number.isSafeInteger(chatId) || chatId <= 0) return '';
   const prefix = `telegram_export:${chatId}:`;
   // Request IDs order the commands, not the order in which retries arrive.
   // These are recorded delivery outcomes, not a queue of all requests.
-  const latest = db.prepare(`SELECT command_id, value FROM (
+  const [latest, previous] = db.prepare(`SELECT command_id, value FROM (
     SELECT substr(key, ?) AS command_id, value FROM settings WHERE key GLOB ?
   ) WHERE command_id NOT GLOB '*[^0-9]*' AND CAST(command_id AS INTEGER) <= 9007199254740991
-    ORDER BY CAST(command_id AS INTEGER) DESC LIMIT 1`).get(prefix.length + 1, prefix + '[1-9]*');
+    ORDER BY CAST(command_id AS INTEGER) DESC LIMIT 2`).all(prefix.length + 1, prefix + '[1-9]*');
   if (!latest) return '';
   const label = `آخر طلب Excel مسجّل في Telegram (#${latest.command_id}): `;
   if (latest.value === '1') return label + 'تأكّد إرسال الملفّين.';
   if (latest.value === 'archive-deferred') {
     const retryAt = telegramRetryAt(db, asOf);
     const state = label + 'تأجّل الطلب قبل إرسال الأرشيف؛ لم يتأكّد إرسال أي ملف.';
-    if (!canDownload) return state;
-    return state
-      + (retryAt == null ? ' إذا لزمك الملفّان، أرسل /export كرسالة جديدة.'
-        : ` انتظر حتى نحو ${formatDeadline(Math.ceil(retryAt / 60_000) * 60_000)} بتوقيت القدس قبل طلب الملفّين.`);
+    const next = !canDownload ? '' : retryAt == null ? ' إذا لزمك الملفّان، أرسل /export كرسالة جديدة.'
+      : ` انتظر حتى نحو ${formatDeadline(Math.ceil(retryAt / 60_000) * 60_000)} بتوقيت القدس قبل طلب الملفّين.`;
+    // Don't bury the outcome of a partially delivered request just
+    // because the immediately following request hasn't started.
+    return state + next + previousPartialExcelText(previous);
   }
   if (latest.value === 'archive-rejected') {
     return label + 'رفض Telegram إرسال ملف الأرشيف؛ لم تُجرَ محاولة إرسال ملف المتابعة.';

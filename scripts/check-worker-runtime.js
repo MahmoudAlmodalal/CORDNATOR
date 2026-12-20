@@ -3065,10 +3065,11 @@ async function check(bundle, tooling) {
     const latestDeferredExcel = sends.at(-1).text.split('\n').find(line => line.includes('آخر طلب Excel'));
     assert.match(latestDeferredExcel, /\(#2177\): تأجّل الطلب قبل إرسال الأرشيف[^\n]+بتوقيت القدس/u);
     assert.doesNotMatch(latestDeferredExcel, /تأكّد إرسال الملفّين/u);
+    assert.match(sends.at(-1).text, /طلب Excel السابق \(#2176\): تأكّد إرسال الأرشيف فقط؛ لم يتأكّد إرسال ملف المتابعة/u);
     assert.equal(downloads.length, beforeDeferredDownload);
     await runtime.dispose();
     runtime = undefined;
-    console.log('Local workerd reported the newer deferred Excel request after restart without downloading either file.');
+    console.log('Local workerd separated a new deferred Excel request from the prior partial one without starting a download.');
 
 
 

@@ -1109,7 +1109,8 @@ for (const bodyDelay of [90, undefined, 'invalid']) test(`Worker defers Excel re
   assert.equal(state(15), 'archive-deferred');
   await send(16, '/sync');
   assert.match(reports.at(-1), /\(#15\): تأجّل الطلب قبل إرسال الأرشيف[^\n]+حتى نحو 2026-12-13 14:02/u);
-  assert.doesNotMatch(reports.at(-1), /\(#14\)|تأكّد إرسال الملفّين/u);
+  assert.match(reports.at(-1), /طلب Excel السابق \(#14\): تأكّد إرسال الأرشيف فقط؛ لم يتأكّد إرسال ملف المتابعة/u);
+  assert.doesNotMatch(reports.at(-1), /تأكّد إرسال الملفّين|[a-f0-9]{64}/u);
   assert.equal(state(14), checkpoint);
   assert.equal(downloads.length, 4, 'no upload occurs during the delay');
 
@@ -1120,6 +1121,9 @@ for (const bodyDelay of [90, undefined, 'invalid']) test(`Worker defers Excel re
   assert.deepEqual(await (await send(14)).json(), { ok: true, exported: true });
   assert.equal((await send(14)).status, 200);
   assert.equal(state(14), '1');
+  await send(18, '/sync');
+  assert.match(reports.at(-1), /\(#15\): تأجّل الطلب قبل إرسال الأرشيف/u);
+  assert.doesNotMatch(reports.at(-1), /\(#14\)|تأكّد إرسال الملفّين/u);
   assert.deepEqual(downloads, [
     'أرشيف الرسائل.xlsx', 'متابعة التكليفات.xlsx',
     'أرشيف الرسائل.xlsx', 'متابعة التكليفات.xlsx', 'متابعة التكليفات.xlsx',
@@ -2297,4 +2301,36 @@ test('an archive rate limit records the latest Excel request without claiming de
   assert.deepEqual(await (await command(41)).json(), { ok: true, exported: true });
   assert.equal(state(41), '1');
   assert.deepEqual(files.slice(3), ['أرشيف الرسائل.xlsx', 'أرشيف الرسائل.xlsx', 'متابعة التكليفات.xlsx']);
+});
+
+test('the deferred Excel status keeps only the immediately prior partial delivery in view', async t => {
+  const { db, call } = workerTracker(t);
+  const saved = db.prepare('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value');
+  for (const [key, value] of [
+    ['telegram_export:1:41', '1'], ['telegram_export:1:42', 'tracking-unconfirmed'],
+    ['telegram_export:1:43', 'archive-deferred'], ['telegram_export:1:50x', 'tracking-unconfirmed'],
+    ['telegram_export:1:0', 'tracking-unconfirmed'], ['telegram_export:1:9007199254740992', 'archive-deferred'],
+    ['telegram_export:2:52', 'tracking-unconfirmed'],
+  ]) saved.run(key, value);
+  const reports = [];
+  fixtureFetch = async (address, options) => {
+    const url = new URL(address);
+    assert.equal(url.hostname, 'api.telegram.org');
+    assert.ok(url.pathname.endsWith('/sendMessage'));
+    reports.push(JSON.parse(options.body).text);
+    return Response.json({ ok: true, result: { message_id: 300 + reports.length, chat: { id: 1 } } });
+  };
+  const report = message_id => call('/update', { message: {
+    message_id, text: '/sync', from: { id: 1 }, chat: { id: 1, type: 'private' },
+  } });
+  const snapshot = () => db.prepare("SELECT key,value FROM settings WHERE key GLOB 'telegram_export:*' ORDER BY key").all();
+  const before = snapshot();
+  await report(46);
+  assert.match(reports.at(-1), /\(#43\): تأجّل الطلب قبل إرسال الأرشيف[^\n]*\nطلب Excel السابق \(#42\): تأكّد إرسال الأرشيف؛ تعذّر تأكيد وصول ملف المتابعة/u);
+  assert.doesNotMatch(reports.at(-1), /#41\b|#52\b|#50x|9007199254740992|تأكّد إرسال الملفّين/u);
+  assert.deepEqual(snapshot(), before);
+  saved.run('telegram_export:1:43', '1');
+  await report(47);
+  assert.match(reports.at(-1), /\(#43\): تأكّد إرسال الملفّين/u);
+  assert.doesNotMatch(reports.at(-1), /طلب Excel السابق|#42\b/u);
 });
