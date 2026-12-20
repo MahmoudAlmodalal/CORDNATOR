@@ -32,7 +32,16 @@ function resolveKpiHold(db, trainers, { noteId, action, token }) {
   if (desired && mappedFile === null) {
     return `لم يُحفظ التغيير؛ لا يوجد ملف مرتبط بهذا الشهر.\nحالة الشهر والمدرّب: /sync ${context.month} id ${trainer.id}\nبطاقة التقييم: /kpicard ${noteId}`;
   }
-  if (desired === held) return held ? 'هذه الرسالة مستثناة بالفعل من مزامنة التقييم.' : 'لا يوجد استثناء فعّال لإلغائه لهذه الرسالة.';
+  if (desired && held) return 'هذه الرسالة مستثناة بالفعل من مزامنة التقييم.';
+  if (!desired && !held) {
+    if (existing !== undefined && !saved) {
+      return `لم يُلغَ الاستثناء؛ تعذّرت قراءة سجلّ الاستثناء المحفوظ. لم يتغيّر السجل.\nبطاقة التقييم: /kpicard ${noteId}`;
+    }
+    if (saved?.held) {
+      return `لم يُلغَ الاستثناء؛ الاستثناء المحفوظ لم يعد يطابق التقييم الحالي. لم يتغيّر السجل.\nبطاقة التقييم: /kpicard ${noteId}`;
+    }
+    return 'لا يوجد استثناء فعّال لإلغائه لهذه الرسالة.';
+  }
 
   const code = createHash('sha256').update(JSON.stringify([
     context.binding, context.revision, mappedFile, trainer.name, action, existing ?? null,

@@ -5907,6 +5907,9 @@ test('a private coordinator can preview, confirm and undo a hold for one invalid
 
   await command(12, '/kpihold 42 hold');
   assert.match(messages.at(-1), /لا توجد بهذا الرقم/u);
+  await command(65, '/kpihold 41 clear');
+  assert.match(messages.at(-1), /لا يوجد استثناء فعّال/u);
+  assert.equal(receipt(), undefined);
   await command(13, '/kpihold ٤١ hold');
   const hold = messages.at(-1).match(/\/kpihold 41 hold [a-f0-9]{16}/u)?.[0];
   assert.ok(hold);
@@ -6009,8 +6012,13 @@ test('a private coordinator can preview, confirm and undo a hold for one invalid
   assert.deepEqual(writes, ['fixture-kpi-month'], 'a changed archive cannot reuse the old hold');
   assert.equal(receipt(), saved, 'the mismatch is not an implicit deletion');
   assert.deepEqual(staleKpiHoldCounts(db), { changed: 1, ineligible: 0 });
-  setText.run(original.find(row => row.id === 41).original_text);
   editNote.run(null, 41);
+  await command(66, '/kpihold 41 clear');
+  assert.match(messages.at(-1), /لم يعد يطابق التقييم الحالي[^]*لم يتغيّر السجل[^]*بطاقة التقييم: \/kpicard 41$/u);
+  assert.doesNotMatch(messages.at(-1), /٧٩٪|٨٠٪|fixture-|[a-f0-9]{16}|\/kpihold/u);
+  assert.equal(receipt(), saved, 'an old hold is preserved without offering a confirmation');
+  assert.deepEqual(events, []);
+  setText.run(original.find(row => row.id === 41).original_text);
   await sync();
   assert.equal(receipt(), saved);
   await command(23, '/sync 2026-12 id a');
@@ -6058,8 +6066,19 @@ test('a private coordinator can preview, confirm and undo a hold for one invalid
   assert.deepEqual(events, []);
   assert.deepEqual(archive(), original);
 
+  await command(67, '/kpihold 41 clear');
+  assert.match(messages.at(-1), /لا يوجد استثناء فعّال/u);
+  assert.equal(receipt(), cleared);
   const damaged = '{fixture private malformed receipt';
   db.prepare('UPDATE settings SET value=? WHERE key=?').run(damaged, kpiHoldKey(41));
+  for (const [id, text] of [[68, '/kpihold 41 clear'], [69, undo]]) {
+    await command(id, text);
+    assert.match(messages.at(-1), /تعذّرت قراءة سجلّ الاستثناء المحفوظ[^]*لم يتغيّر السجل[^]*بطاقة التقييم: \/kpicard 41$/u);
+    assert.doesNotMatch(messages.at(-1), /٨٠٪|fixture|[a-f0-9]{16}|\/kpihold/u);
+    assert.equal(receipt(), damaged);
+  }
+  assert.deepEqual(events, []);
+  assert.deepEqual(archive(), original);
   await command(51, '/kpihold 41 hold');
   const replace = messages.at(-1).match(/\/kpihold 41 hold [a-f0-9]{16}/u)?.[0];
   assert.ok(replace);
