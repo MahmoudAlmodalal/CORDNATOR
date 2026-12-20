@@ -5,6 +5,7 @@ const { mkdirSync, mkdtempSync, rmSync, writeFileSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join, resolve } = require('node:path');
 const { run } = require('../src/runtime');
+const { handleUpdate } = require('../src/bot');
 const { openDb } = require('../src/db');
 const { sheetTargets, syncTrainerSheets } = require('../src/trainer-sheets');
 
@@ -304,6 +305,26 @@ async function planWeekReview({ options, cards, update, message, press, command 
   assert.match(cleared, /أُلغي اختيار أسبوع الخطة/u);
   const reopened = await command(59, '/planconflicts 2026-01 id demo');
   assert.equal(reopened, list);
+
+  await expectConflict(press(cardId, 'تعديل الموعد', 'plan-move-start'));
+  await expectConflict(update({ message: { ...message(65, '٢٠٢٦-٠٢-٠١'), reply_to_message: { message_id: cardId } } }));
+  // Exercise the actual coordinator reply handler, but do not run the
+  // separate provider-write stage after changing the recorded deadline.
+  const localDb = openDb(options.filename);
+  try {
+    await handleUpdate(localDb, { message: { ...message(66, '١٥:٣٠'), reply_to_message: { message_id: cardId } } },
+      options.config, options.api, new Date(options.clock()));
+    const task = localDb.prepare('SELECT due_at,due_draft FROM tasks WHERE id=42').get();
+    assert.equal(task.due_at, '2026-02-01T13:30:00.000Z');
+    assert.equal(task.due_draft, null);
+  } finally { localDb.close(); }
+  const moved = await command(67, '/planpreview 42');
+  const missing = await command(68, '/planmissing 2026-02 id demo');
+  const oldFile = await command(69, '/sync 2026-01 id demo');
+  assert.match(moved, /معاينة خطة التكليف #42 · 2026-02[^]*لا يوجد ملف خطة مرتبط[^\n]+\/planmissing 2026-02 id demo/u);
+  assert.match(missing, /تكليفات محفوظة بلا ملف خطة[^]*\/task 42[^\n]+الموعد المحفوظ: 2026-02-01/u);
+  assert.match(oldFile, /لم يعد ضمن نطاق الملف[^\n]+لم يتأكّد تحديث الملف/u);
+  assert.doesNotMatch(oldFile, /\/planweek\b|\/planpreview 42|2026-02/u);
   assert.equal(providerCalls, 0);
   return [
     'تجربة أسبوع الخطة: بيانات تجريبية فقط. لم يُستخدم Telegram أو Google Sheets أو OneDrive.',
@@ -312,6 +333,8 @@ async function planWeekReview({ options, cards, update, message, press, command 
     'أُلغيت مسودّة الموعد قبل متابعة التجربة؛ لم يتغيّر الموعد المحفوظ.',
     '', '٣. بعد تأكيد اختيار الأسبوع الثالث', saved, status,
     '', '٤. معاينة الإلغاء، ثم العودة إلى التعارض بعد تأكيد الإلغاء', after, cleared, reopened,
+    '', '٥. بعد حفظ موعد في شباط: التكليف ينتظر ملف خطة الشهر الجديد',
+    'حُفظ الموعد من ردّ المنسّق، ونعرض التشخيص المحلي قبل أي مزامنة.', moved, missing, oldFile,
     '', 'حفظ الاختيار أو إلغاؤه لا يؤكّد تحديث الملف. تُنشئ الأوامر رموزًا للتجربة فقط ولا يضمّنها هذا النص.',
   ];
 }

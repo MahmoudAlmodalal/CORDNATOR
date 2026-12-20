@@ -183,7 +183,12 @@ test('the offline plan-week demo distinguishes saving a choice from confirming a
   assert.match(transcript, /بيانات تجريبية فقط/u);
   assert.match(transcript, /لم يُحدَّد الأسبوع: تعارض في أسابيع الطلب[^]*حُفظ الأسبوع 3[^]*لم يتأكّد تحديث الملف/u);
   assert.match(transcript, /المعاينة تخصّ يناير المحفوظ[^]*تعديل الموعد لم يُحفظ بعد[^]*التعارض يخصّ الشهر المحفوظ[^]*أُلغيت مسودّة الموعد/u);
-  assert.doesNotMatch(transcript, /2026-02-01/u);
+  const [beforeMove, afterMove] = transcript.split('٥. بعد حفظ موعد في شباط');
+  assert.doesNotMatch(beforeMove, /2026-02-01/u);
+  assert.match(afterMove, /معاينة خطة التكليف #42 · 2026-02[^]*\/planmissing 2026-02 id demo[^]*تكليفات محفوظة بلا ملف خطة/u);
+  const oldFile = afterMove.match(/2026-01: آخر فحص[^\n]+/u)?.[0];
+  assert.match(oldFile, /لم يعد ضمن نطاق الملف[^]*لم يتأكّد تحديث الملف/u);
+  assert.doesNotMatch(oldFile, /\/planweek|\/planpreview/u);
   assert.match(transcript, /لمعاينة إلغاء اختيار الأسبوع: \/planweek 42 clear[^]*أُلغي اختيار أسبوع الخطة[^]*أسابيع متعارضة في الطلب/u);
   assert.doesNotMatch(transcript, /[a-f0-9]{16}|fixture-plan-file|للتأكيد أرسل/u);
   assert.equal(run().status, 1, 'an existing output directory must not be overwritten');
