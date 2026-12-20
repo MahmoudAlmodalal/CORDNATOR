@@ -5,7 +5,7 @@ const { readDirectory, transaction } = require('./db');
 const { sheetTargets } = require('./trainer-sheets');
 const { planWeekConflictContext, planPlacementPreview, unresolvedPlanWeeks } = require('./trainer-sheet-data');
 const { planWeekDecisionKey, inspectPlanWeekDecision } = require('./plan-week-receipt');
-const { planConflictsCommand, planMissingCommand } = require('./plan-missing-report');
+const { planConflictsCommand, planMissingCommand, planSyncCommand } = require('./plan-missing-report');
 const { sendCommandReply } = require('./command-reply');
 
 function confirmationCode(context, choice, current) {
@@ -80,7 +80,9 @@ function resolvePlanWeekCommand(db, trainers, { taskId, choice, token }) {
   const message = `حُفظ الأسبوع ${selected} لخطة التكليف #${taskId} في شهر ${context.month} دون تغيير الموعد أو التذكير.`;
   return remaining
     ? `${message}\nبقي تعارض آخر في أسابيع هذا الملف. راجع ${planConflictsCommand(context.month, context.target.trainer.id)}.`
-    : `${message}\nلا توجد تعارضات أسابيع أخرى محليًا لهذا الملف؛ الفحص المجدول يتحقّق من بقية الشروط قبل الكتابة.`;
+    : `${message}\nلا توجد تعارضات أسابيع أخرى محليًا لهذا الملف؛ الفحص المجدول يتحقّق من بقية الشروط قبل الكتابة.` +
+      '\nلعرض آخر حالة محفوظة دون بدء المزامنة (قد تسبق هذا الاختيار):' +
+      `\n${planSyncCommand(context.month, context.target.trainer.id)}`;
 }
 
 function sendPlanWeekReply(db, trainers, message, request, send) {
