@@ -212,6 +212,11 @@ test('the local KPI hold demo confirms and cancels an exception without storing 
   const filename = join(output, 'اقرأني.txt');
   const transcript = readFileSync(filename, 'utf8');
   assert.match(transcript, /بيانات تجريبية فقط/u);
+  const beforeLink = transcript.split('٠. مراجعة مسودّة قبل ربط ملف الشهر')[1]?.split('١. تاريخ غير قابل للقراءة')[0];
+  assert.ok(beforeLink);
+  assert.match(beforeLink, /تواريخ محفوظة تحتاج مراجعة: 1[^]*\/pending تصحيح id demo[^]*\/correction 41/u);
+  assert.match(beforeLink, /دون تغيير التقييم أو بدء المزامنة/u);
+  assert.doesNotMatch(beforeLink, /\/kpicard 41|\/kpihold 41|private training draft/u);
   assert.match(transcript, /تاريخ غير صالح[^]*المعاينة لم تحفظ استثناءً[^]*استُثني التقييم #41[^]*لم تبدأ كتابة الآن/u);
   assert.match(transcript, /\/kpihold 41 clear[^]*أُلغي استثناء التقييم #41[^]*تاريخ غير صالح[^]*\/kpihold 41 hold/u);
   assert.match(transcript, /استثناء قديم بعد تغيير التقييم التجريبي[^]*لم يعد يطابق التقييم الحالي[^]*المعاينة لا تغيّره[^]*لا توجد استثناءات تقييم فعّالة[^]*بقي السجل القديم محفوظًا دون تطبيقه/u);

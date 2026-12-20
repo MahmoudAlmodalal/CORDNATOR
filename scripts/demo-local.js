@@ -380,8 +380,8 @@ function checkSyntheticKpiHoldBackup(filename) {
 
 async function kpiHoldReview({ options, command }) {
   const month = '2026-12';
-  const trainers = [{ ...options.trainers[0], google_sheets: { [month]: 'fixture-kpi-workbook' } }];
-  options.trainers = trainers;
+  const unlinkedTrainers = options.trainers;
+  const trainers = [{ ...unlinkedTrainers[0], google_sheets: { [month]: 'fixture-kpi-workbook' } }];
   let providerCalls = 0;
   const rejectProvider = async () => {
     providerCalls++;
@@ -397,9 +397,34 @@ async function kpiHoldReview({ options, command }) {
       INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review)
         VALUES(41,'fixture:kpi-hold-41','تقييم جودة الشرح للأسبوع ٤ شهر ٢٠٢٦-١٢: ٧٦٪','invalid fixture date','demo','note','recorded');
     `);
-    await assert.rejects(syncTrainerSheets(db, sheetTargets(trainers), options.api.sheets,
-      new Date(options.clock()), options.clock), /Invalid date in recorded KPI note/u);
   } finally { db.close(); }
+
+  let missingWorkbook, draftReview;
+  const phaseDb = openDb(options.filename);
+  const setDraft = phaseDb.prepare('UPDATE messages SET draft=? WHERE id=41');
+  try {
+    setDraft.run(JSON.stringify({ type: 'note', trainer_id: 'demo', task_id: null, fixture: 'private training draft' }));
+    const readNote = phaseDb.prepare('SELECT * FROM messages WHERE id=41');
+    const saved = readNote.get();
+    missingWorkbook = await command(48, `/sync ${month} id demo`);
+    assert.match(missingWorkbook, /مدخلات تقييم بلا ملف شهر مرتبط[^]*تواريخ محفوظة تحتاج مراجعة: 1/u);
+    assert.doesNotMatch(missingWorkbook, /\/kpicard 41|\/kpihold 41/u);
+    const review = missingWorkbook.match(/لمراجعة مسودّات هذا المدرّب: (\/pending تصحيح id demo)$/mu)?.[1];
+    assert.ok(review);
+    draftReview = await command(49, review);
+    assert.match(draftReview, /\/correction 41\b/u);
+    assert.deepEqual(readNote.get(), saved);
+    assert.equal(providerCalls, 0);
+  } finally {
+    setDraft.run(null);
+    phaseDb.close();
+    options.trainers = trainers;
+  }
+  const linkedDb = openDb(options.filename);
+  try {
+    await assert.rejects(syncTrainerSheets(linkedDb, sheetTargets(trainers), options.api.sheets,
+      new Date(options.clock()), options.clock), /Invalid date in recorded KPI note/u);
+  } finally { linkedDb.close(); }
 
   const splitPreview = reply => {
     const lines = reply.split('\n');
@@ -449,6 +474,8 @@ async function kpiHoldReview({ options, command }) {
   assert.equal(providerCalls, 0);
   const transcript = [
     'تجربة استثناء تقييم: بيانات تجريبية فقط. لم يُستخدم Telegram أو Google Sheets أو OneDrive.',
+    '', '٠. مراجعة مسودّة قبل ربط ملف الشهر', missingWorkbook, draftReview,
+    'نُسخ الاختصار من التقرير. القائمة تعرض مسودّات المدرّب دون تغيير التقييم أو بدء المزامنة.',
     '', '١. تاريخ غير قابل للقراءة في الفحص المحلي', report, hold.safeText,
     'المعاينة لم تحفظ استثناءً. في التشغيل الفعلي، انسخ أمر التأكيد الذي يظهر في ردّ البوت نفسه.',
     '', '٢. بعد تأكيد الاستثناء', confirmed, listed,
@@ -459,7 +486,7 @@ async function kpiHoldReview({ options, command }) {
     '', ...checkSyntheticKpiHoldBackup(options.filename),
     '', 'يحفظ البوت الاستثناء أو إلغاءه محليًا فقط. لا يفيد أيّ منهما بأن الملف تحدّث.',
   ];
-  assert.doesNotMatch(transcript.join('\n'), /[a-f0-9]{16}|٧[٦٧٨]٪|fixture-kpi-workbook|invalid fixture date|unreadable-training-value/u);
+  assert.doesNotMatch(transcript.join('\n'), /[a-f0-9]{16}|٧[٦٧٨]٪|fixture-kpi-workbook|invalid fixture date|unreadable-training-value|private training draft/u);
   return transcript;
 }
 
