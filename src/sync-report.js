@@ -10,7 +10,7 @@ const { telegramRetryAt, telegramRetryDelayUnreadable } = require('./telegram-de
 const { dueReminderCount, unreadableReminderReceiptCount, unconfirmedReminderCount } = require('./reminders');
 const { summaryDeliveryStatus, deadlineDecisionStatus, pendingCardCounts, blockedCardCommand, blockedCardHeading, unconfirmedCardCommand, groupedKpiCommand,
   reminderReceiptCommand, unconfirmedReminderCommand, invalidDeadlineCount, invalidDeadlineCommand, damagedDraftCommand,
-  brokenRequestLinksCommand, brokenRequestLinkCount, brokenRequestReviewCommand, unassignedIntakeCommand } = require('./summary');
+  brokenRequestLinksCommand, brokenRequestLinkCount, brokenRequestReviewCommand, unassignedIntakeCommand, zoneDecisionCommand } = require('./summary');
 const { scheduledCheckTimestamp, scheduledExecutionStart, scheduledResult } = require('./schedule-status');
 const { readDirectory } = require('./db');
 const { parseTrainerScope, trainersMatchingAlias } = require('./trainers');
@@ -328,7 +328,7 @@ function coordinatorQueueText(db, scoped) {
   const { review, correction } = db.prepare(`SELECT
     (SELECT count(*) FROM messages m WHERE ${awaitingReview()}) AS review,
     (SELECT count(*) FROM messages m WHERE ${awaitingCorrection()}) AS correction`).get();
-  const { actionable, unreadable, recoveryCards } = deadlineDecisionStatus(db);
+  const { actionable, unreadable, recoveryCards, timezone } = deadlineDecisionStatus(db);
   const invalidDeadlines = invalidDeadlineCount(db);
   const brokenLinks = brokenRequestLinkCount(db);
   if (!intake && !review && !correction && !actionable && !unreadable && !invalidDeadlines && !brokenLinks) return '';
@@ -338,6 +338,7 @@ function coordinatorQueueText(db, scoped) {
   if (review) lines.push(`ردود بانتظار تأكيد الربط: ${review} · /pending مراجعة`);
   if (correction) lines.push(`مسودّات تصحيح معلّقة: ${correction} · /pending تصحيح`);
   if (actionable) lines.push(`مواعيد بانتظار الاختيار: ${actionable} · /pending توضيح الموعد`);
+  if (timezone) lines.push(`منها تحتاج تأكيد التوقيت: ${timezone} · ${zoneDecisionCommand}`);
   if (invalidDeadlines) {
     lines.push(`مواعيد محفوظة غير صالحة لكلّ المدرّبين: ${invalidDeadlines} · ${invalidDeadlineCommand}`);
     lines.push('لا تُرسل تذكيرات لهذه المواعيد. افتح بطاقة التكليف من القائمة وحدّد موعدًا كاملًا بتوقيت القدس.');

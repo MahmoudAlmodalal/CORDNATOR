@@ -314,7 +314,7 @@ test('lists open assignments under their trainer and includes reopened assignmen
 test('deadline diagnostics stream drafts while keeping counts and recovery links identical', async t => {
   const db = openDb();
   t.after(() => db.close());
-  const { startDue } = require('../src/dates');
+  const { startDue, parseDue } = require('../src/dates');
   const { sendSyncReport } = require('../src/sync-report');
   const now = '2026-01-15T15:00:00.000Z';
   const raw = JSON.stringify(startDue(now).draft);
@@ -332,6 +332,8 @@ test('deadline diagnostics stream drafts while keeping counts and recovery links
       CASE WHEN id=1 THEN 'pending' ELSE 'recorded' END
     FROM tasks WHERE id IN (1,3,5,7,9)`);
   db.prepare('UPDATE tasks SET due_draft=? WHERE id<=2000 AND id%2=0').run(raw);
+  const zone = parseDue('التسليم بكرا الساعة ١٧:٣٠ UTC', now).draft;
+  db.prepare('UPDATE tasks SET due_draft=? WHERE id<=2000 AND id%4=0').run(JSON.stringify(zone));
   const counts = { streamed: 0, bulk: 0 };
   const adapter = streaming => ({ prepare(sql) {
     const statement = db.prepare(sql);
@@ -347,7 +349,7 @@ test('deadline diagnostics stream drafts while keeping counts and recovery links
       } } : {}),
     };
   } });
-  const expected = { actionable: 1000, unreadable: 1000, recoveryCards: [3,5,7] };
+  const expected = { actionable: 1000, unreadable: 1000, recoveryCards: [3,5,7], timezone: 500 };
   assert.deepEqual(deadlineDecisionStatus(adapter(false)), expected);
   assert.deepEqual(deadlineDecisionStatus(adapter(true)), expected);
   assert.deepEqual(counts, { streamed: 2000, bulk: 0 });
@@ -355,6 +357,7 @@ test('deadline diagnostics stream drafts while keeping counts and recovery links
   await sendSyncReport(db, [], { message_id: 205, chat: { id: 7 } }, { month: '' },
     async text => { reply = text; }, () => Date.parse(now));
   assert.match(reply, /مواعيد بانتظار الاختيار: 1000/u);
+  assert.match(reply, /منها تحتاج تأكيد التوقيت: 500 · \/pending توضيح الموعد توقيت/u);
   assert.match(reply, /مسودّات موعد غير قابلة للقراءة: 1000 · \/task 3، \/task 5، \/task 7/u);
   assert.doesNotMatch(reply, /synthetic|تجريبي خاص|\/task [19]\b|\/task 200[12]/u);
   assert.equal(db.prepare('SELECT due_draft FROM tasks WHERE id=1').get().due_draft, 'synthetic raw draft 1');

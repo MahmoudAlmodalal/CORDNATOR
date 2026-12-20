@@ -24,6 +24,8 @@ const taskCardAvailable = "(request.id IS NOT NULL AND request.review IS 'record
 const openTask = "tasks.status IN ('waiting', 'following')";
 const invalidDeadlineLabel = 'مواعيد غير صالحة';
 const invalidDeadlineCommand = `/pending ${invalidDeadlineLabel}`;
+const zoneDecisionLabel = 'توضيح الموعد توقيت';
+const zoneDecisionCommand = `/pending ${zoneDecisionLabel}`;
 const damagedDraftLabel = 'مسودات موعد تالفة';
 const damagedDraftCommand = `/pending ${damagedDraftLabel}`;
 // Legacy blank values, like NULL, mean no saved deadline rather than a corrupt date.
@@ -37,18 +39,21 @@ function invalidDeadlineCount(db) {
 }
 
 function deadlineDecisionStatus(db) {
-  let actionable = 0, unreadable = 0;
+  let actionable = 0, unreadable = 0, timezone = 0;
   const recoveryCards = [];
   const query = db.prepare(`SELECT tasks.id, tasks.due_draft, ${taskCardAvailable} AS has_task_card FROM ${taskSources}
     WHERE ${openTask} AND ${unlockedDeadlineDraft} ORDER BY tasks.id`);
   for (const { id, due_draft: raw, has_task_card } of readRows(query)) {
-    if (readDueDraft(raw)) actionable++;
-    else {
+    const draft = readDueDraft(raw);
+    if (draft) {
+      actionable++;
+      if (draft.zoneReview) timezone++;
+    } else {
       unreadable++;
       if (has_task_card && recoveryCards.length < 3) recoveryCards.push(id);
     }
   }
-  return { actionable, unreadable, recoveryCards };
+  return { actionable, unreadable, recoveryCards, timezone };
 }
 
 function summarySchedule(now) {
@@ -306,7 +311,7 @@ function parseTaskFilter(argument) {
   if (['tomorrow', 'بكرا', 'بكرة', 'غدا', 'الغد'].includes(label)) return 'tomorrow';
   if (['7 ايام', '7 days', 'سبعة ايام', 'سبع ايام'].includes(label)) return 'next_week';
   if (label === 'deadline choices' || label === 'توضيح الموعد') return 'deadline_draft';
-  if (label === 'deadline zone' || label === 'توضيح الموعد توقيت') return 'deadline_zone_draft';
+  if (label === 'deadline zone' || label === zoneDecisionLabel) return 'deadline_zone_draft';
   if (label === 'proposed reply' || label === 'رد مقترح') return 'proposed_reply';
   if (label === 'reminders' || label === 'تذكيرات') return 'due_reminders';
   return null;
@@ -380,7 +385,7 @@ const pendingViews = {
   date: { heading: 'تكليفات التاريخ المحدّد (بتوقيت القدس)', empty: 'لا توجد تكليفات تستحق في هذا التاريخ', prefix: '' },
   month: { heading: 'تكليفات الشهر المحدّد (بتوقيت القدس)', empty: 'لا توجد تكليفات تستحق في هذا الشهر', prefix: '' },
   deadline_draft: { heading: 'مواعيد بانتظار اختيار المنسّق (بتوقيت القدس)', empty: 'لا توجد مواعيد تنتظر اختيارًا', prefix: 'توضيح الموعد ' },
-  deadline_zone_draft: { heading: 'مواعيد تحتاج تأكيد التوقيت (بتوقيت القدس)', empty: 'لا توجد مواعيد تحتاج تأكيد التوقيت', prefix: 'توضيح الموعد توقيت ' },
+  deadline_zone_draft: { heading: 'مواعيد تحتاج تأكيد التوقيت (بتوقيت القدس)', empty: 'لا توجد مواعيد تحتاج تأكيد التوقيت', prefix: `${zoneDecisionLabel} ` },
   damaged_deadline_draft: { heading: 'مسودّات مواعيد تحتاج إلى مراجعة (بتوقيت القدس)',
     empty: 'لا توجد مسودّات مواعيد غير قابلة للقراءة', prefix: `${damagedDraftLabel} ` },
   due_reminders: { heading: 'تذكيرات مستحقة لم يُؤكّد إرسالها (بتوقيت القدس)', empty: 'لا توجد تذكيرات مستحقة غير مؤكّدة', prefix: 'تذكيرات ' },
@@ -965,4 +970,4 @@ async function sendOpenTasks(db, now, message, request, send, clock = () => now.
 module.exports = { sendSummary, dailySummaryProgress, summaryDeliveryStatus, deadlineDecisionStatus,
   parsePendingRequest, sendOpenTasks, groupedKpiCommand, pendingReportBackupWarnings, pendingCardCounts, blockedCardCommand, blockedCardHeading, unconfirmedCardCommand, reminderReceiptCommand, unconfirmedReminderCommand,
   invalidDeadlineCount, invalidDeadlineCommand, damagedDraftCommand, brokenRequestLinksCommand, brokenRequestLinkCount,
-  brokenRequestReviewCommand, unassignedIntakeCommand };
+  brokenRequestReviewCommand, unassignedIntakeCommand, zoneDecisionCommand };

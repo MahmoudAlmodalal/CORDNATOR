@@ -4724,3 +4724,42 @@ test('/pending توضيح الموعد توقيت isolates valid foreign zone dr
   assert.match(reports[3], /^لا توجد مواعيد تحتاج تأكيد التوقيت لهذا المدرب: مدرب ثالث\.$/mu);
   assert.deepEqual(snapshot(), before);
 });
+
+test('/sync counts timezone clarification as a private subset of actionable deadline drafts', async t => {
+  const at = '2026-01-15T12:00:00Z';
+  const source = 'أرسل التقرير بكرا GMT+3 الساعة ٥ المسا';
+  const zone = JSON.stringify(parseDue(source, at).draft);
+  const ordinary = JSON.stringify(parseDue('التسليم بكرا الصبح', at).draft);
+  const { request, filename } = fixture(t, db => {
+    db.exec("INSERT INTO trainers(id,name,alias) VALUES ('a','مدرب أول','أحمد'),('b','مدرب ثان','سليم')");
+    const task = db.prepare('INSERT INTO tasks(id,trainer_id,title,due_at,due_draft,status) VALUES (?,?,?,?,?,?)');
+    const link = db.prepare("INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,task_id,draft) VALUES (?,?,?,?,?,'request','recorded',?,?)");
+    for (const [id, trainer, raw, status, correction] of [
+      [11, 'a', zone, 'waiting', null], [12, 'b', zone, 'waiting', null],
+      [13, 'a', ordinary, 'waiting', null], [14, 'a', '{"zoneReview":true,invalid', 'waiting', null],
+      [15, 'b', zone, 'done', null], [16, 'b', zone, 'waiting', '{"synthetic":"held"}'],
+    ]) {
+      task.run(id, trainer, 'عنوان خاص ' + id, id === 12 ? '2026-01-14T14:30:00Z' : null, raw, status);
+      link.run(id, 'fixture:summary-zone:' + id, source, at, trainer, id, correction);
+    }
+  });
+  const snapshot = () => {
+    const db = openDb(filename);
+    try { return db.prepare('SELECT * FROM tasks ORDER BY id').all(); }
+    finally { db.close(); }
+  };
+  const before = snapshot(), sent = [];
+  const api = { async send(text) { sent.push(text); },
+    async card() { assert.fail('diagnostics must not edit cards'); },
+    async upload() { assert.fail('diagnostics must not export'); } };
+  await request('/sync', api, 96, 99);
+  await request('/sync', api, 97, 7, 'group');
+  assert.deepEqual(sent, []);
+  for (const command of ['/sync', '/sync ٢٠٢٦-٠١ #أحمد']) await request(command, api, 98 + sent.length);
+  for (const report of sent) {
+    assert.match(report, /مواعيد بانتظار الاختيار: 3 · \/pending توضيح الموعد\nمنها تحتاج تأكيد التوقيت: 2 · \/pending توضيح الموعد توقيت/u);
+    assert.doesNotMatch(report, /GMT\+3|عنوان خاص|الساعة ٥|\/task 1[12356]/u);
+  }
+  assert.match(sent[1], /بانتظار قرار المنسّق \(كلّ المدرّبين\)/u);
+  assert.deepEqual(snapshot(), before);
+});

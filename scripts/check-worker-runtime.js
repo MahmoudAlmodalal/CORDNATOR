@@ -2728,6 +2728,10 @@ async function check(bundle, tooling) {
     assert.match(sends.at(-1).text, /موعد بانتظار التحديد · توقيت مختلف؛ حدّد الموعد بتوقيت القدس · \/task 2015/u);
     assert.doesNotMatch(sends.at(-1).text, /GMT\+3|الساعة ٥ ونص/u);
     assert.deepEqual([reminderAttempts.length, downloads.length, edits.length], beforeZoneQueue);
+    await webhook({ message_id: 2028, text: '/sync' });
+    assert.match(sends.at(-1).text, /منها تحتاج تأكيد التوقيت: 1 · \/pending توضيح الموعد توقيت/u);
+    assert.doesNotMatch(sends.at(-1).text, /GMT\+3|الساعة ٥ ونص|\/task 2015/u);
+    assert.deepEqual([reminderAttempts.length, downloads.length, edits.length], beforeZoneQueue);
     await webhook({ message_id: 2016, text: '/task 2015' });
     assert.equal(edits.at(-1).message_id, foreignCard);
     assert.match(edits.at(-1).text, /الموعد مكتوب بتوقيت آخر/u);
