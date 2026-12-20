@@ -5914,8 +5914,10 @@ test('linking the missing KPI month recovers saved evaluations after a failed fi
 });
 
 test('an explicit KPI month without a workbook reports archive dates that also need review', async t => {
-  const db = openDb();
-  t.after(() => db.close());
+  const dir = mkdtempSync(join(tmpdir(), 'cordnator-unlinked-kpi-draft-'));
+  const filename = join(dir,'tracker.sqlite');
+  const db = openDb(filename);
+  t.after(() => { db.close(); rmSync(dir, { recursive: true, force: true }); });
   const trainers = [{ id: 'a', name: 'أحمد التجريبي' }, { id: 'b', name: 'سارة التجريبية' }];
   loadTrainers(db, trainers);
   const put = db.prepare(`INSERT INTO messages(id,message_key,original_text,original_at,received_at,trainer_id,type,review)
@@ -5938,11 +5940,39 @@ test('an explicit KPI month without a workbook reports archive dates that also n
   assert.match(result, /\/kpicard 1\b/u);
   assert.doesNotMatch(result, /\/kpicard [23]\b/u);
   assert.doesNotMatch(await report('2026-12', undefined), /\/kpicard/u);
-  db.prepare("UPDATE messages SET draft='{}' WHERE id=1").run();
+  const setDraft = db.prepare('UPDATE messages SET draft=? WHERE id=?');
+  const draft = id => JSON.stringify({ type: 'note', trainer_id: id, task_id: null, fixture: 'private draft text' });
+  setDraft.run(draft('a'), 2);
+  assert.doesNotMatch(await report('2026-12', 'a'), /لمراجعة مسودّات هذا المدرّب/u, 'a valid archive date needs no shortcut');
+  setDraft.run(null, 2);
+  setDraft.run(draft('a'), 1);
+  setDraft.run(draft('b'), 3);
+  const savedDrafts = db.prepare('SELECT * FROM messages ORDER BY id').all();
   const withDraft = await report('2026-12', 'a');
   assert.match(withDraft, /تواريخ محفوظة تحتاج مراجعة: 1/u);
   assert.doesNotMatch(withDraft, /\/kpicard/u);
-  db.prepare('UPDATE messages SET draft=NULL WHERE id=1').run();
+  const follows = withDraft.match(/لمراجعة مسودّات هذا المدرّب: (\/pending تصحيح id a)(?:\n|$)/u)?.[1];
+  assert.ok(follows);
+  assert.doesNotMatch(withDraft, /سارة|٨٦٪|2026-02-30|private draft text/u);
+  assert.doesNotMatch(await report('2026-12', undefined), /لمراجعة مسودّات هذا المدرّب/u);
+  assert.doesNotMatch(await report(undefined, 'a'), /لمراجعة مسودّات هذا المدرّب/u);
+  const review = [];
+  const now = new Date('2027-01-02T09:00:00Z');
+  await run({ filename, trainers, now, clock: () => now.getTime(), config: { chatId: 7, coordinatorId: 7 },
+    update: { message: { message_id: 199, text: follows, from: { id: 7 }, chat: { id: 7, type: 'private' } } },
+    api: {
+      async send(text) { review.push(text); },
+      async card() { assert.fail('review must only send the list'); },
+      async upload() { assert.fail('review must not export'); },
+      get sheets() { assert.fail('review must not read a workbook'); },
+    },
+  });
+  assert.equal(review.length, 1);
+  assert.match(review[0], /\/correction 1\b/u);
+  assert.doesNotMatch(review[0], /\/correction 3\b|سارة|٨٦٪|private draft text/u);
+  assert.deepEqual(db.prepare('SELECT * FROM messages ORDER BY id').all(), savedDrafts);
+  setDraft.run(null, 1);
+  setDraft.run(null, 3);
   assert.doesNotMatch(result, /سارة|٨٦٪|2026-02-30|جودة الشرح/u);
   assert.doesNotMatch(await report('2026-11', 'a'), /تواريخ محفوظة تحتاج مراجعة/u);
   assert.deepEqual(db.prepare('SELECT * FROM messages ORDER BY id').all(), before);

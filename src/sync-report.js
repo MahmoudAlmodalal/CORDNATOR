@@ -497,10 +497,11 @@ function missingMonthsText(groups, currentMonth, heading, action, scopedTrainer 
   // The enclosing report already names the selected trainer. Avoid
   // repeating a long name across several months of the same trainer.
   const showTrainer = !scopedTrainer || top.length === 1;
-  const lines = top.map(({ trainer, month, count, badDates, dateCardIds }) =>
+  const lines = top.map(({ trainer, month, count, badDates, dateCardIds, hasDateCorrection }) =>
     `• ${showTrainer ? trainerName(trainer.name) + ' · ' : ''}${month}: ${count}${rowAction ? ' · ' + rowAction(month, trainer.id) : ''}`
     + (badDates ? ` · تواريخ محفوظة تحتاج مراجعة: ${badDates}` : '')
-    + (dateCardIds?.length ? ' · بطاقات للمراجعة: ' + dateCardIds.map(id => '/kpicard ' + id).join('، ') : ''));
+    + (dateCardIds?.length ? ' · بطاقات للمراجعة: ' + dateCardIds.map(id => '/kpicard ' + id).join('، ') : '')
+    + (hasDateCorrection ? ` · في بعضها مسودّات تصحيح؛ لمراجعة مسودّات هذا المدرّب: /pending تصحيح id ${trainer.id}` : ''));
   if (top.some(group => group.badDates)) lines.push('ربط الملف وحده لا يكفي لهذه التقييمات؛ راجع التاريخ في أرشيف المدرّب.');
   if (omitted) lines.push(`و${omitted} فترات أخرى؛ ضيّق العرض بذكر الشهر أو المدرّب.`);
   return [heading, ...lines, action].join('\n');

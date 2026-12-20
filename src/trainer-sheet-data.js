@@ -490,6 +490,7 @@ function* unlinkedKpiGroups(db, trainers, targets, month, includeDateCards = fal
       counts.count++;
       if (sent == null) {
         counts.badDates++;
+        if (includeDateCards && !openable) counts.hasDateCorrection = true;
         if (includeDateCards && openable && Number.isSafeInteger(id) && id > 0) {
           counts.dateCardIds.push(id);
           counts.dateCardIds.sort((a, b) => a - b);
