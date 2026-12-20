@@ -561,7 +561,7 @@ function unresolvedMessageReport(db, after, correction, trainer, unassigned = fa
     : `لا توجد رسائل بانتظار الفرز${savedTrainer}.${unassignedHint}`;
   const max = 20;
   // Inspect only the page of drafts or intake rows, not their message bodies.
-  const detail = correction ? `, m.draft, (${brokenRequestCardLink()}) AS link_blocked` : unassigned ? '' :
+  const detail = correction ? `, m.draft, CASE WHEN (${brokenRequestCardLink()}) THEN ${blockedCardReasonSql} END AS blocked_reason` : unassigned ? '' :
     ', (SELECT active FROM trainers WHERE id=m.trainer_id) AS trainer_active';
   const nextRows = db.prepare(`SELECT m.id, m.type, m.trainer_id, m.card_id, m.card_creation_unconfirmed, ${received} AS received${detail}
     FROM messages m WHERE ${predicate} ${scope} ${cursor.sql}
@@ -572,17 +572,17 @@ function unresolvedMessageReport(db, after, correction, trainer, unassigned = fa
   if (after === undefined && nextRows.length > max) lines.push(`عرض أقدم ${max} رسالة.`);
   for (const row of rows) {
     const time = row.received == null ? 'وقت التحويل غير متاح' : formatDeadline(instantMillis(row.received));
-    const needs = correction ? row.link_blocked ? 'مسودّة موقوفة: رابط الطلب غير صالح'
+    const needs = correction ? row.blocked_reason ? `مسودّة موقوفة: رابط الطلب غير صالح؛ ${blockedCardReasons[row.blocked_reason]}`
       : readCorrectionDraft(row.draft, row.id) ? 'تصحيح بانتظار المراجعة' : 'مسودّة غير قابلة للقراءة؛ ألغِها من البطاقة'
       : row.type === 'unknown' ? row.trainer_id == null ? 'تحديد النوع والمدرب' : 'تحديد النوع' : 'تحديد المدرب';
     const inactive = row.trainer_active === 0 ? ' · المدرّب المحفوظ غير نشط' : '';
-    const missing = row.link_blocked ? '' : missingCardHint(row);
+    const missing = row.blocked_reason ? '' : missingCardHint(row);
     lines.push(`• رسالة #${row.id} · ${time} · ${needs}${inactive}${missing}`);
   }
-  const available = correction ? rows.filter(row => !row.link_blocked) : rows;
+  const available = correction ? rows.filter(row => !row.blocked_reason) : rows;
   lines.push('أوقات التحويل بتوقيت القدس.');
   if (available.length) lines.push(...openCardLines(correction ? 'correction' : 'intake', available[0].id, available.length > 1));
-  const blockedRows = correction ? rows.filter(row => row.link_blocked) : [];
+  const blockedRows = correction ? rows.filter(row => row.blocked_reason) : [];
   if (blockedRows.length) {
     lines.push('للمسودّات الموقوفة، راجع الطلب المؤرشف.');
     for (const { id } of blockedRows) {
@@ -599,6 +599,13 @@ function unresolvedMessageReport(db, after, correction, trainer, unassigned = fa
 
 const blockedCardCommand = '/pending بطاقات موقوفة';
 const blockedCardHeading = 'بطاقات موقوفة بسبب رابط طلب غير صالح';
+// Use this only after the shared delivery guard has identified a broken link.
+const blockedCardReasonSql = `CASE
+  WHEN NOT EXISTS (SELECT 1 FROM tasks t WHERE t.id=m.id) THEN 'missing_task'
+  WHEN m.task_id IS NULL THEN 'missing_reference'
+  WHEN m.task_id IS NOT m.id THEN 'wrong_task'
+  WHEN m.review IS NOT 'recorded' THEN 'unrecorded_request'
+  ELSE 'wrong_trainer' END`;
 const blockedCardReasons = {
   unrecorded_request: 'الطلب غير مسجّل',
   missing_task: 'سجلّ التكليف مفقود',
@@ -629,12 +636,7 @@ function pendingCardReport(db, now, after, filter) {
   if (!total) return `لا توجد ${heading}.`;
   const cardFilter = onlyBlocked ? brokenRequestCardLink() : onlyUnconfirmed ? unconfirmedCardSql : '1';
   // Explain only rows already matched by the same predicate used to stop delivery.
-  const reasonSql = onlyBlocked ? `CASE
-      WHEN NOT EXISTS (SELECT 1 FROM tasks t WHERE t.id=m.id) THEN 'missing_task'
-      WHEN m.task_id IS NULL THEN 'missing_reference'
-      WHEN m.task_id IS NOT m.id THEN 'wrong_task'
-      WHEN m.review IS NOT 'recorded' THEN 'unrecorded_request'
-      ELSE 'wrong_trainer' END` : 'NULL';
+  const reasonSql = onlyBlocked ? blockedCardReasonSql : 'NULL';
   const max = 20;
   const rows = db.prepare(`SELECT m.id, m.card_id, m.card_creation_unconfirmed, ${reasonSql} AS reason, CASE
       WHEN ${onlyBlocked ? '1' : brokenRequestCardLink()} THEN 'broken_request'

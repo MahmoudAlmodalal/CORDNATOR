@@ -4786,7 +4786,7 @@ test('correction queue keeps blocked drafts visible without offering an unusable
   await request('/pending تصحيح', api, 244);
   assert.match(sent[0], /مسودّات التصحيح المعلّقة: 5/u);
   assert.deepEqual([...sent[0].matchAll(/^• رسالة #(\d+)/gmu)].map(([, id]) => Number(id)), [84, 81, 82, 83, 85]);
-  assert.match(sent[0], /#81[^\n]+مسودّة موقوفة: رابط الطلب غير صالح/u);
+  assert.match(sent[0], /#81[^\n]+مسودّة موقوفة: رابط الطلب غير صالح؛ الطلب غير مسجّل/u);
   assert.match(sent[0], /#83[^\n]+تصحيح بانتظار المراجعة/u);
   assert.match(sent[0], /^\/correction 82$/mu);
   assert.match(sent[0], /استبدل الرقم برقم رسالتها/u);
@@ -4799,6 +4799,7 @@ test('correction queue keeps blocked drafts visible without offering an unusable
   assert.match(sent.at(-1), /#81 · الطلب غير مسجّل/u);
   await request('/pending تصحيح id c', api, 247);
   assert.match(sent.at(-1), /للمسودّات الموقوفة، راجع الطلب المؤرشف/u);
+  assert.match(sent.at(-1), /#84[^\n]+رابط الطلب غير صالح؛ الطلب غير مسجّل/u);
   assert.doesNotMatch(sent.at(-1), /\/pending روابط|\/pending بطاقات|\/correction/u);
   await request('/pending تصحيح id d', api, 248);
   const blockedShortcut = sent.at(-1).split('\n').at(-1);
@@ -4810,6 +4811,49 @@ test('correction queue keeps blocked drafts visible without offering an unusable
     assert.doesNotMatch(line, /\/correction 81|ألغِها من البطاقة|synthetic|fixture:|عنوان خاص|طلب خاص|رد خاص/u);
   }
   assert.deepEqual(records(), before);
+});
+
+test('blocked correction drafts explain the saved link problem without opening cards', async t => {
+  const { request, filename } = fixture(t, db => db.exec(`
+    INSERT INTO trainers(id,name) VALUES ('a','أحمد'),('b','مدرّب مختلف');
+    INSERT INTO tasks(id,trainer_id,title,status) VALUES
+      (92,'a','private task','waiting'), (93,'a','private task','waiting'),
+      (94,'b','private task','done'), (95,'a','private task','done'),
+      (96,'a','private task','waiting');
+    INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,task_id,draft) VALUES
+      (91,'fixture:91','private request','2026-01-15T10:00:00Z','a','request','recorded',91,'{}'),
+      (92,'fixture:92','private request','2026-01-15T10:00:00Z','a','request','recorded',NULL,'{}'),
+      (93,'fixture:93','private request','2026-01-15T10:00:00Z','a','request','recorded',999,'{}'),
+      (94,'fixture:94','private request','2026-01-15T10:00:00Z','a','request','recorded',94,'{}'),
+      (95,'fixture:95','private request','2026-01-15T10:00:00Z','a','request','recorded',95,'{}'),
+      (96,'fixture:96','private request','2026-01-15T10:00:00Z','a','request','recorded',96,'{"type":"request","trainer_id":"a","task_id":null}');
+  `));
+  const stored = () => {
+    const db = openDb(filename);
+    try { return ['messages','tasks'].map(table => db.prepare(`SELECT * FROM ${table} ORDER BY id`).all()); }
+    finally { db.close(); }
+  };
+  const before = stored(), reports = [];
+  const api = { async send(text) { reports.push(text); },
+    async card() { assert.fail('the diagnostic must not open cards'); },
+    async upload() { assert.fail('the diagnostic must not export'); } };
+  await request('/pending تصحيح id a', api, 250, 99);
+  await request('/pending تصحيح id a', api, 250, 7, 'group');
+  assert.deepEqual(reports, []);
+  await request('/pending تصحيح id a', api, 250);
+  assert.equal(reports.length, 1);
+  const page = reports[0];
+  for (const [id, reason] of [[91,'سجلّ التكليف مفقود'],[92,'الطلب بلا رقم تكليف مرتبط'],
+    [93,'الطلب مرتبط بتكليف آخر'],[94,'مدرّب الطلب لا يطابق التكليف']]) {
+    assert.match(page, new RegExp(`^• رسالة #${id}[^\\n]+رابط الطلب غير صالح؛ ${reason}$`, 'mu'));
+    assert.doesNotMatch(page, new RegExp(`^/correction ${id}$`, 'mu'));
+  }
+  assert.match(page, /#95[^\n]+مسودّة غير قابلة للقراءة/u);
+  assert.match(page, /#96[^\n]+تصحيح بانتظار المراجعة/u);
+  assert.match(page, /^\/correction 95$/mu);
+  assert.doesNotMatch(page, /private|مدرّب مختلف|999|fixture:|trainer_id/u);
+  assert.ok(page.length <= 4096);
+  assert.deepEqual(stored(), before);
 });
 
 test('private reports treat forwarded command text as content, not a new request', async t => {
