@@ -304,9 +304,16 @@ export class TrainerTrackerDO extends DurableObject {
 
   async sendExcelToTelegram(tgApi, message, clock) {
     const key = `telegram_export:${message.chat.id}:${message.message_id}`;
-    const previous = this.db.prepare('SELECT value FROM settings WHERE key=?').get(key)?.value;
+    const receipt = this.db.prepare('SELECT value FROM settings WHERE key=?').get(key);
+    const previous = receipt?.value;
     if (previous === '1') return { ok: true, exported: true };
     if (['archive-timeout', 'tracking-timeout', 'archive-unconfirmed', 'tracking-unconfirmed'].includes(previous)) {
+      return { ok: true, exported: false, unconfirmed: true };
+    }
+    const previousArchive = readTelegramArchiveReceipt(previous);
+    // A damaged receipt may represent a completed send. Keep it for
+    // diagnosis, and don't replay the download just because it is unreadable.
+    if (receipt && !previousArchive && previous !== 'archive-deferred' && previous !== 'archive-rejected') {
       return { ok: true, exported: false, unconfirmed: true };
     }
     const save = this.db.prepare('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value');
@@ -319,7 +326,6 @@ export class TrainerTrackerDO extends DurableObject {
     }
     const snapshot = archiveSnapshot(this.db);
     const checkpoint = `archive:${snapshot.hash}`;
-    const previousArchive = readTelegramArchiveReceipt(previous);
     const clear = this.db.prepare('DELETE FROM settings WHERE key=?');
     const [archive, tracking] = await Promise.all([
       previousArchive?.hash === snapshot.hash ? null : snapshot.workbook(),

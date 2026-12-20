@@ -2334,3 +2334,39 @@ test('the deferred Excel status keeps only the immediately prior partial deliver
   assert.match(reports.at(-1), /\(#43\): تأكّد إرسال الملفّين/u);
   assert.doesNotMatch(reports.at(-1), /طلب Excel السابق|#42\b/u);
 });
+
+test('an unreadable saved Excel receipt blocks only replay of its own request', async t => {
+  const { db, call } = workerTracker(t);
+  const save = db.prepare('INSERT INTO settings(key,value) VALUES(?,?)');
+  const cases = [[41, 'archive:fixture-invalid'], [42, ''], [43, 'synthetic damaged value']];
+  const files = [], reports = [];
+  fixtureFetch = async (address, options) => {
+    const url = new URL(address);
+    assert.equal(url.hostname, 'api.telegram.org');
+    if (url.pathname.endsWith('/sendDocument')) {
+      const file = options.body.get('document');
+      files.push(file.name);
+      return documentReceipt(file, 100 + files.length);
+    }
+    assert.ok(url.pathname.endsWith('/sendMessage'));
+    reports.push(JSON.parse(options.body).text);
+    return Response.json({ ok: true, result: { message_id: 200 + reports.length, chat: { id: 1 } } });
+  };
+  const command = (message_id, text = '/export') => call('/update', { message: {
+    message_id, text, from: { id: 1 }, chat: { id: 1, type: 'private' },
+  } });
+  const state = id => db.prepare('SELECT value FROM settings WHERE key=?').get('telegram_export:1:' + id)?.value;
+  for (const [id, value] of cases) {
+    save.run('telegram_export:1:' + id, value);
+    assert.deepEqual(await (await command(id)).json(), { ok: true, exported: false, unconfirmed: true });
+    assert.equal(state(id), value);
+  }
+  await command(44, '/sync');
+  assert.match(reports.at(-1), /\(#43\): تعذّر قراءة تأكيد الإرسال/u);
+  assert.match(reports.at(-1), /لن يُعاد إرسال الملفّين من هذا الطلب/u);
+  assert.doesNotMatch(reports.at(-1), /fixture-invalid|synthetic damaged value/u);
+  assert.deepEqual(files, []);
+  assert.deepEqual(await (await command(45)).json(), { ok: true, exported: true });
+  assert.deepEqual(files, ['أرشيف الرسائل.xlsx', 'متابعة التكليفات.xlsx']);
+  for (const [id, value] of cases) assert.equal(state(id), value);
+});

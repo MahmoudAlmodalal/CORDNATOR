@@ -295,7 +295,8 @@ function telegramExcelText(db, chatId, asOf, canDownload) {
         + ' إذا أعاد Telegram تسليم الطلب نفسه بعد المهلة، يُستأنف إرسال ملف المتابعة ما دام الأرشيف لم يتغيّر.';
     return label + 'تأكّد إرسال الأرشيف فقط؛ لم يتأكّد إرسال ملف المتابعة.' + delay;
   }
-  return label + 'تعذّر قراءة تأكيد الإرسال.';
+  return label + 'تعذّر قراءة تأكيد الإرسال. لن يُعاد إرسال الملفّين من هذا الطلب. راجع المحادثة.'
+    + (canDownload ? ' إذا بقيت بحاجة إليهما، أرسل /export كرسالة جديدة.' : '');
 }
 
 const scheduledServiceLabels = { telegram: 'Telegram', onedrive: 'OneDrive', sheets: 'Google Sheets' };

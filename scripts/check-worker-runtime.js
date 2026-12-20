@@ -3071,6 +3071,35 @@ async function check(bundle, tooling) {
     runtime = undefined;
     console.log('Local workerd separated a new deferred Excel request from the prior partial one without starting a download.');
 
+    stateDir = mkdtempSync(join(dataDir, 'unreadable-excel-receipt-probe-'));
+    runtime = boot();
+    await webhook({ ...datedRequest, message_id: 2180 });
+    await runtime.dispose();
+    runtime = undefined;
+    const damagedReceiptFile = findDisposableTracker(stateDir, [2180]);
+    const damagedReceiptSeed = new DatabaseSync(damagedReceiptFile);
+    const damagedReceiptKey = 'telegram_export:7:2181';
+    const damagedReceipt = 'archive:synthetic-unreadable-receipt';
+    try {
+      damagedReceiptSeed.prepare('INSERT INTO settings(key,value) VALUES (?,?)').run(damagedReceiptKey, damagedReceipt);
+    } finally { damagedReceiptSeed.close(); }
+    runtime = boot();
+    const beforeDamagedReceipt = downloads.length;
+    await webhook({ message_id: 2181, text: '/export' }, { ok: true, exported: false, unconfirmed: true });
+    await webhook({ message_id: 2182, text: '/sync' });
+    assert.match(sends.at(-1).text, /تعذّر قراءة تأكيد الإرسال. لن يُعاد إرسال الملفّين من هذا الطلب/u);
+    assert.doesNotMatch(sends.at(-1).text, /synthetic-unreadable-receipt/u);
+    assert.equal(downloads.length, beforeDamagedReceipt);
+    await webhook({ message_id: 2183, text: '/export' }, { ok: true, exported: true });
+    assert.deepEqual(downloads.slice(beforeDamagedReceipt), ['أرشيف الرسائل.xlsx', 'متابعة التكليفات.xlsx']);
+    await runtime.dispose();
+    runtime = undefined;
+    const damagedReceiptCheck = new DatabaseSync(damagedReceiptFile, { readOnly: true });
+    try { assert.equal(damagedReceiptCheck.prepare('SELECT value FROM settings WHERE key=?').get(damagedReceiptKey).value, damagedReceipt); }
+    finally { damagedReceiptCheck.close(); }
+    console.log('Local workerd preserved an unreadable Excel receipt after restart without repeating its download.');
+
+
 
 
 
