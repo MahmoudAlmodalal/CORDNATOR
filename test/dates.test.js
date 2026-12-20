@@ -2906,3 +2906,19 @@ test('counted calendar weeks use the message date and reject a borrowed meeting 
     ['2027-01-02', '2027-01-22']);
   assert.equal(parseDue('أرسل تقرير الأسبوع الثالث بكرا الساعة ١٧', at).dueAt, '2027-01-02T15:00:00.000Z');
 });
+
+test('explicit weekly offsets and written dates agree or need a fresh exact deadline', () => {
+  const at = '2026-12-31T22:10:00Z';
+  assert.equal(parseDue('أرسل التقرير بعد أسبوع بتاريخ ٢٠٢٧-٠١-٠٨ الساعة ١٧', at).dueAt, '2027-01-08T15:00:00.000Z');
+  assert.equal(parseDue('أرسل التقرير بعد ثلاثة أسابيع بتاريخ ٢٠٢٧-٠١-٢٢ الساعة ١٧', at).dueAt, '2027-01-22T15:00:00.000Z');
+  for (const s of [
+    'أرسل التقرير بعد ثلاثة أسابيع بتاريخ ٢٠٢٧-٠١-٢١ الساعة ١٧',
+    'التسليم ٢١ يناير ٢٠٢٧ يعني بعد ثلاثة أسابيع الساعة ١٧',
+  ]) {
+    const { dueAt, draft } = parseDue(s, at);
+    assert.equal(dueAt, null, s);
+    assert.deepEqual([draft?.day, draft?.hour, draft?.offsetConflictReview], [null, null, true], s);
+  }
+  const reference = parseDue('أرسل التقرير بعد ثلاثة أسابيع من الاجتماع بتاريخ ٢٠٢٧-٠١-٢٢ الساعة ١٧', at);
+  assert.deepEqual([reference.dueAt, reference.draft?.day, reference.draft?.hour], [null, null, null]);
+});

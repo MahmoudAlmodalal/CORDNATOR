@@ -298,20 +298,19 @@ function civilOffsetDays(offset) {
 // in its own clause, not a date belonging to a reference event or alternative.
 const dateAttachedToOffset = new RegExp(String.raw`^${inlineSpace}(?:من${inlineSpace}(?:الان|اليوم)${inlineSpace})?(?:بتاريخ${inlineSpace}|الموافق${inlineSpace})?(${standaloneDate})(?![\p{L}\p{M}\p{N}_-])`, 'u');
 const dateExplainedByOffset = new RegExp(String.raw`(?<![\p{L}\p{M}\p{N}_/-])(${standaloneDate})${inlineSpace}(?:يعني|اي)${inlineSpace}$`, 'u');
-function civilOffsetDateConflict(text, anchor) {
-  const offset = calendarOffset.exec(text);
-  if (!offset || offset[2] || offset[4] !== undefined) return false;
+function pairedOffsetDates(text, offset, anchor) {
   const attached = dateAttachedToOffset.exec(text.slice(offset.index + offset[0].length));
   const explained = dateExplainedByOffset.exec(text.slice(0, offset.index));
-  if (!attached && !explained) return false;
+  return [attached, explained].filter(Boolean)
+    .map(match => ordinaryCalendarCandidates(match[1], anchor)[0]).filter(Boolean);
+}
+function civilOffsetDateConflict(text, anchor) {
+  const offset = calendarOffset.exec(text);
+  if (!offset) return false;
   const days = civilOffsetDays(offset);
   if (!Number.isSafeInteger(days) || days < 1 || days > 366) return false;
   const expected = shiftDay(anchor, days);
-  return [attached, explained].some(match => {
-    if (!match) return false;
-    const [date] = ordinaryCalendarCandidates(match[1], anchor);
-    return Boolean(date && date !== expected);
-  });
+  return pairedOffsetDates(text, offset, anchor).some(date => date !== expected);
 }
 
 function needsOffsetAnchor(text) {
@@ -410,9 +409,14 @@ function ordinaryCalendarCandidates(text, anchor) {
     }),
   ];
   const offset = calendarOffset.exec(text);
-  // A relative week and a written date in the same clause may disagree.
-  // Do not let the written date silently override the relative instruction.
-  if (explicit.length && (offset?.[2] || offset?.[4] !== undefined)) return [null];
+  // A relative week and a written date may disagree. Accept only one
+  // complete, explicitly paired date that matches the civil offset.
+  if (explicit.length && (offset?.[2] || offset?.[4] !== undefined)) {
+    const days = civilOffsetDays(offset);
+    const paired = pairedOffsetDates(text, offset, anchor);
+    if (!Number.isSafeInteger(days) || days < 1 || days > 366 || explicit.length !== 1 ||
+        paired.length !== 1 || paired[0] !== shiftDay(anchor, days)) return [null];
+  }
   if (explicit.length) return explicit.map(candidate => {
     if (!candidate) return null;
     const [year, month, day] = candidate;

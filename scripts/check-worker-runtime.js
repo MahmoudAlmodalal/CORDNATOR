@@ -2840,7 +2840,7 @@ async function check(bundle, tooling) {
     stateDir = mkdtempSync(join(dataDir, 'relative-date-conflict-probe-'));
     runtime = boot();
     const dateConflict = { ...datedRequest, message_id: 2050,
-      text: 'أرسل التقرير بتاريخ ٢٠٢٠-٠١-٢٠ يعني بعد ثلاثة أيام الساعة ١٧' };
+      text: 'أرسل التقرير بتاريخ ٢٠٢٠-٠١-٢٠ يعني بعد ثلاثة أسابيع الساعة ١٧' };
     const beforeDateConflict = reminderAttempts.length;
     await webhook(dateConflict);
     const dateConflictCard = 100 + sends.length;
