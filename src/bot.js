@@ -249,8 +249,9 @@ async function showCard(db, api, message, { kind, id }) {
   const result = transaction(db, () => {
     if (db.prepare('SELECT 1 FROM settings WHERE key=?').get(key)) return;
     if (!Number.isSafeInteger(id) || id <= 0) return {
-      notice: review || confirmedReply ? `استخدم الأمر مع رقم الردّ، مثل /${kind} 42.`
-        : intake || correction || queued || grouped || evaluation ? `استخدم الأمر مع رقم الرسالة، مثل /${kind} 42.` : 'استخدم الأمر مع رقم التكليف، مثل /task 42.',
+      notice: review || confirmedReply ? `اكتب الأمر ورقم الردّ في سطر واحد، مثل /${kind} 42.`
+        : intake || correction || queued || grouped || evaluation ? `اكتب الأمر ورقم الرسالة في سطر واحد، مثل /${kind} 42.`
+          : 'اكتب الأمر ورقم التكليف في سطر واحد، مثل /task 42.',
     };
     const isTask = kind === 'task';
     const row = db.prepare(review ? `SELECT m.id, m.card_id FROM messages m WHERE m.id=?
@@ -465,10 +466,10 @@ async function deliverCard(db, api, id) {
 function cardLookupInput(message) {
   const input = Number.isSafeInteger(message?.message_id) && !isForwarded(message) && typeof message.text === 'string'
     ? message.text.trim() : '';
-  const match = input.match(/^\/(task|review|reply|intake|correction|card|kpigroup|kpicard)(?=\s|$)/u);
+  const match = input.match(/^\/(task|review|reply|intake|correction|card|kpigroup|kpicard)(?=[\s\u0085]|$)/u);
   if (!match) return null;
   const argument = input.slice(match[0].length).replace(/[٠-٩۰-۹]/gu, digit => String(digit.charCodeAt(0) & 15));
-  return { kind: match[1], id: Number(argument.match(/^\s+#?(\d+)$/u)?.[1]) };
+  return { kind: match[1], id: Number(argument.match(/^[\t\p{Zs}]+#?(\d+)$/u)?.[1]) };
 }
 
 async function acknowledgeDirectoryHeldTap(db, query, api, record) {

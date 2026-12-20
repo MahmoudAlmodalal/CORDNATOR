@@ -2361,13 +2361,23 @@ test('/task only opens the requested card, leaving other card and export retries
     INSERT INTO settings(key,value) VALUES ('export_pending','1');`));
   const opened = [];
   const replies = [];
-  await request('/task ١', {
+  const api = {
     async card(id) { opened.push(id); return id; },
     async send(text, replyTo) { replies.push([text, replyTo]); },
     async upload() { assert.fail('lookup must not upload'); },
-  });
+    sheets: {
+      async read() { assert.fail('lookup must not read a workbook'); },
+      async write() { assert.fail('lookup must not write a workbook'); },
+    },
+  };
+  for (const [index, text] of ['/task\n١', '/kpicard\u0085١', '/review\u2028١'].entries()) {
+    await request(text, api, 10 + index);
+    assert.match(replies.at(-1)[0], /في سطر واحد/u);
+  }
+  assert.deepEqual(opened, [], 'malformed card requests must not open or edit a card');
+  await request('/task\t\u00a0#۱', api, 13);
   assert.deepEqual(opened, [101]);
-  assert.deepEqual(replies, [['بطاقة التكليف #1', 101]]);
+  assert.deepEqual(replies.at(-1), ['بطاقة التكليف #1', 101]);
   const db = openDb(filename);
   try {
     assert.equal(db.prepare('SELECT pending_view FROM messages WHERE id=2').get().pending_view, '{}');
@@ -4628,9 +4638,12 @@ test('forwarded numbered commands do not reopen task, evaluation or correction c
   }
   assert.deepEqual(events, [], 'forwarded lookalikes must not open stored cards');
   assert.deepEqual(snapshot(), before, 'no lookup receipt, draft change or card update');
-  for (const kind of ['task', 'card', 'review', 'intake', 'correction', 'kpigroup', 'kpicard']) {
+  for (const kind of ['task', 'card', 'review', 'reply', 'intake', 'correction', 'kpigroup', 'kpicard']) {
     const message = { message_id: 73, text: '/' + kind + ' ٤٢' };
     assert.deepEqual(cardLookupInput(message), { kind, id: 42 });
+    for (const separator of ['\n', '\r\n', '\v', '\f', '\u0085', '\u2028', '\u2029']) {
+      assert.deepEqual(cardLookupInput({ ...message, text: '/' + kind + separator + '٤٢' }), { kind, id: NaN });
+    }
     assert.equal(cardLookupInput({ ...message, forward_date: 1768478300 }), null);
     assert.equal(cardLookupInput({ ...message, forward_origin: { type: 'user' } }), null);
   }
