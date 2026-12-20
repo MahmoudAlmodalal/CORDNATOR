@@ -2495,7 +2495,28 @@ async function check(bundle, tooling) {
     assert.match(disabledPending, /الرفع إلى OneDrive غير مفعّل/u);
     assert.match(disabledPending, /يوجد رفع محفوظ محليًا؛ لن يبدأ ما دام OneDrive غير مفعّل/u);
     assert.doesNotMatch(disabledPending, /لا يشمل الرفع المعلّق|private-partial-fixture|synthetic later archive text/u);
-    await restart(localMicrosoft);
+    await runtime.dispose();
+    runtime = undefined;
+    const updateQueue = value => {
+      const store = new DatabaseSync(finalOneDrivePath);
+      try {
+        const old = store.prepare("SELECT value FROM settings WHERE key='export_pending'").get()?.value;
+        assert.equal(store.prepare("UPDATE settings SET value=? WHERE key='export_pending'").run(value).changes, 1);
+        return old;
+      } finally { store.close(); }
+    };
+    const unreadableFixture = 'invalid synthetic queue receipt';
+    assert.equal(updateQueue(unreadableFixture), '1');
+    runtime = boot({ MS_CLIENT_ID: { type: 'json', value: 'private-partial-fixture' } });
+    const disabledUnreadable = await status(1861);
+    assert.match(disabledUnreadable, /الرفع إلى OneDrive غير مفعّل/u);
+    assert.match(disabledUnreadable, /تعذّر قراءة سجلّ انتظار الرفع؛ تفعيل OneDrive لا يصلح السجلّ/u);
+    assert.doesNotMatch(disabledUnreadable, /يوجد رفع محفوظ محليًا|لا يشمل الرفع المعلّق|invalid synthetic queue receipt/u);
+    assert.deepEqual([oneDriveProbe.lookups, oneDriveProbe.puts.length], beforeStatus);
+    await runtime.dispose();
+    runtime = undefined;
+    assert.equal(updateQueue('1'), unreadableFixture, 'the diagnostic did not rewrite the saved value');
+    runtime = boot(localMicrosoft);
     const pendingReport = await status(1859);
     assert.match(pendingReport, /آخر رفع مؤكّد للملفّين: \d{4}-\d{2}-\d{2} \d{2}:\d{2}؛ لا يشمل الرفع المعلّق/u);
     assert.match(pendingReport, /ملفّا الأرشيف والمتابعة بانتظار الرفع/u);

@@ -1337,13 +1337,19 @@ for (const [env, configured, missing = []] of [
       const replaceQueue = db.prepare("UPDATE settings SET value=? WHERE key='export_pending'");
       replaceQueue.run('synthetic invalid queue');
       await sync(6);
-      assert.doesNotMatch(report, /يوجد رفع محفوظ محليًا|synthetic invalid queue/u);
+      assert.match(report, /الرفع إلى OneDrive غير مفعّل/u);
+      assert.match(report, /تعذّر قراءة سجلّ انتظار الرفع؛ تفعيل OneDrive لا يصلح السجلّ/u);
+      assert.match(report, /آخر رفع مؤكّد للملفّين: 2026-12-12 12:00/u);
+      assert.doesNotMatch(report, /يوجد رفع محفوظ محليًا|لا يشمل الرفع المعلّق|synthetic invalid queue/u);
       assert.equal(pending.get().value, 'synthetic invalid queue');
       db.exec("DELETE FROM settings WHERE key='export_pending'");
       await sync(7);
-      assert.doesNotMatch(report, /يوجد رفع محفوظ محليًا/u);
+      assert.doesNotMatch(report, /يوجد رفع محفوظ محليًا|تعذّر قراءة سجلّ انتظار الرفع/u);
       assert.equal(pending.get(), undefined);
       db.prepare("INSERT INTO settings(key,value) VALUES ('export_pending',?)").run(before);
+      await sync(8);
+      assert.match(report, /يوجد رفع محفوظ محليًا/u);
+      assert.doesNotMatch(report, /تعذّر قراءة سجلّ انتظار الرفع/u);
     }
     const health = await call('/health');
     assert.doesNotMatch(await health.text(), /OneDrive|MS_CLIENT|MS_REFRESH|private-client-fixture/u);

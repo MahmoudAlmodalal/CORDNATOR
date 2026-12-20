@@ -138,9 +138,11 @@ function oneDriveStatusText(db, asOf, configured, telegramExportAvailable, missi
     lines.push(telegramExportAvailable ? `${disabled} ${telegramExcelDownloadHint(db, asOf)}.` : disabled);
     if (missing.length) lines.push(`إعداد OneDrive غير مكتمل. راجع الحقول الناقصة: ${missing.join('، ')}.`);
     // Do not show a routine local queue as a previously started transfer.
-    if (archiveUploaded || archiveNeedsRefresh) {
+    if (pendingUnreadable) {
+      lines.push('تعذّر قراءة سجلّ انتظار الرفع؛ تفعيل OneDrive لا يصلح السجلّ. راجع سجلّ التشغيل أو نسخة احتياطية موثوقة.');
+    } else if (archiveUploaded || archiveNeedsRefresh) {
       lines.push('تأكّد رفع الأرشيف في محاولة سابقة. الرفع المعلّق لن يُستأنف ما دام OneDrive غير مفعّل.');
-    } else if (pending && !pendingUnreadable) {
+    } else if (pending) {
       lines.push('يوجد رفع محفوظ محليًا؛ لن يبدأ ما دام OneDrive غير مفعّل.');
     }
     return lines.join('\n');
