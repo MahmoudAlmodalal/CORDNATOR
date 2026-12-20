@@ -2109,8 +2109,9 @@ test('extra clauses cannot silently borrow the meeting day for a labeled deliver
     'الاجتماع بكرا؛ آخر موعد للتسليم السبت الساعة ١٧:٠٠؛ المرفق PDF بس قصدي الأحد',
     'ملاحظة: للتنسيق؛ موعد التسليم السبت الساعة ١٧:٠٠؛ الاجتماع بكرا',
     'الاجتماع بكرا؛ التسليم السبت الساعة ١٧:٠٠؛ أو الأحد',
-    'الاجتماع بكرا؛ التسليم السبت الساعة ١٧:٠٠؛ التسليم الأحد الساعة ١٨:٠٠',
   ]) assert.deepEqual(parseDue(text, anchor), startDue(anchor), text);
+  const conflicting = parseDue('الاجتماع بكرا؛ التسليم السبت الساعة ١٧:٠٠؛ التسليم الأحد الساعة ١٨:٠٠', anchor);
+  assert.deepEqual(conflicting, { dueAt: null, draft: { ...startDue(anchor).draft, deliveryConflictReview: true } });
   const foreign = parseDue('الاجتماع بكرا؛ التسليم السبت الساعة ١٧:٠٠؛ بتوقيت القاهرة', anchor);
   assert.equal(foreign.dueAt, null);
   assert.equal(foreign.draft?.zoneReview, true);
@@ -3726,4 +3727,26 @@ test('separate competing delivery clauses require a fresh date and time', () => 
   assert.equal(parseDue('أرسل التقرير ٥؛ موعد التسليم السبت الساعة ١٨:٣٠', at).dueAt, '2027-01-02T16:30:00.000Z');
   const foreign = parseDue('أرسل التقرير بكرا الساعة ١٧؛ موعد التسليم السبت الساعة ١٨:٣٠ بتوقيت القاهرة', at);
   assert.deepEqual([foreign.dueAt, foreign.draft?.day, foreign.draft?.zoneReview], [null, null, true]);
+});
+
+test('the delivery deadline conflict reason survives reload until a new day is chosen', () => {
+  const at = '2026-12-31T14:00:00Z';
+  const result = parseDue('أرسل التقرير بكرا الساعة ١٧؛ موعد التسليم السبت الساعة ١٨:٣٠', at);
+  const reloaded = readDueDraft(JSON.stringify(result.draft));
+  assert.equal(reloaded?.deliveryConflictReview, true);
+  assert.match(duePrompt(reloaded).text, /ورد أكثر من موعد للتسليم/u);
+  const moved = clarifyDue(reloaded, 'w2027-01-07');
+  assert.match(duePrompt(moved.draft).text, /ورد أكثر من موعد للتسليم/u);
+  for (const invalid of [{ deliveryConflictReview: false }, { zoneReview: true }, { rangeReview: true },
+    { day: '2027-01-02' }, { hour: 18 }, { calendarChoices: ['2027-01-01', '2027-01-02'] }]) {
+    assert.equal(readDueDraft(JSON.stringify({ ...reloaded, ...invalid })), null);
+  }
+  for (const chosen of [enterDueDate(reloaded, '2027-01-02'), clarifyDue(reloaded, '2027-01-02')]) {
+    assert.equal(chosen.dueAt, null);
+    assert.equal(chosen.draft.deliveryConflictReview, undefined);
+    assert.equal(chosen.draft.hour, null);
+    assert.equal(enterDueTime(chosen.draft, '١٨:٣٠').dueAt, '2027-01-02T16:30:00.000Z');
+  }
+  assert.equal(enterDueDate(reloaded, '2027-01-02 18:30').dueAt, '2027-01-02T16:30:00.000Z');
+  assert.deepEqual(readDueDraft(JSON.stringify(startDue(at).draft)), startDue(at).draft);
 });

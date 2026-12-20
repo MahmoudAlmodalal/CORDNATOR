@@ -152,6 +152,7 @@ function summaryPages(db, now, {
       else if (deadlineChoices && draft?.negatedReview) when += ' · ورد موعد منفيّ';
       else if (deadlineChoices && draft?.elapsedReview) when += ' · مدة تحتاج موعدًا محددًا';
       else if (deadlineChoices && draft?.offsetConflictReview) when += ' · التاريخ لا يطابق المدة';
+      else if (deadlineChoices && draft?.deliveryConflictReview) when += ' · أكثر من موعد للتسليم';
       else if (deadlineChoices && draft?.invalidCorrectionClockReview) when += ' · الساعة المصححة غير صالحة';
       else if (deadlineChoices && draft?.invalidCorrectionDateReview) when += ' · تاريخ التصحيح غير صالح';
       else if (deadlineChoices && draft?.replacedDayReview) when += ' · ورد استبدال لليوم';
@@ -177,9 +178,10 @@ function summaryPages(db, now, {
     const suffix = ` — ${statuses[row.status]} · ${when}${review} · ${reference}`;
     // Reserve room for the trainer and deadline even when one title fills a page.
     const maxTitle = limit - continuation.length - trainer.length - prefix.length - suffix.length - linkHint.length;
-    // Task titles are copied from the request and can include the foreign clock or bound.
+    // Task titles are copied from the request and can include the timing being reviewed.
     // Use the task number for this review instead of repeating that text.
-    const title = deadlineChoices && (draft?.zoneReview || draft?.clockBoundReview) ? 'تكليف #' + row.id : row.title;
+    const title = deadlineChoices && (draft?.zoneReview || draft?.clockBoundReview || draft?.deliveryConflictReview)
+      ? 'تكليف #' + row.id : row.title;
     const item = prefix + preview(title, maxTitle) + suffix;
     let group = trainerId === row.trainer_id ? '' : trainer;
     const broken = offersCard && !row.has_task_card;

@@ -43,7 +43,7 @@ function readDueDraft(raw) {
       ![null, 'am', 'pm', '24h'].includes(draft.period)) return null;
   if (draft.zoneReview != null && draft.zoneReview !== true) return null;
   // These reasons require a fresh clock choice. Only a clock range may retain a calendar day.
-  const reviews = ['weekdayReview', 'yearReview', 'rangeReview', 'clockRangeReview', 'calendarReview', 'negatedReview', 'elapsedReview', 'offsetConflictReview', 'replacedDayReview', 'replacedClockReview', 'invalidCorrectionDateReview', 'invalidCorrectionClockReview']
+  const reviews = ['weekdayReview', 'yearReview', 'rangeReview', 'clockRangeReview', 'calendarReview', 'negatedReview', 'elapsedReview', 'offsetConflictReview', 'deliveryConflictReview', 'replacedDayReview', 'replacedClockReview', 'invalidCorrectionDateReview', 'invalidCorrectionClockReview']
     .filter(key => Object.hasOwn(draft, key));
   if (reviews.length > 1 || (reviews.length === 1 && (draft[reviews[0]] !== true ||
       (!['clockRangeReview', 'replacedClockReview', 'invalidCorrectionClockReview'].includes(reviews[0]) && (draft.day != null || draft.calendarChoices != null)) ||
@@ -573,7 +573,7 @@ function enterDueDate(draft, text) {
   if (hour == null && spoken == null && (draft.day || withoutZone !== normalized)) return null;
   const [day] = calendarCandidates(date, draft.page);
   if (!day || day.startsWith('0000-')) return null;
-  const { calendarChoices, weekdayReview, yearReview, rangeReview, calendarReview, negatedReview, elapsedReview, offsetConflictReview, replacedDayReview, invalidCorrectionDateReview, ...base } = draft;
+  const { calendarChoices, weekdayReview, yearReview, rangeReview, calendarReview, negatedReview, elapsedReview, offsetConflictReview, deliveryConflictReview, replacedDayReview, invalidCorrectionDateReview, ...base } = draft;
   const dated = { ...base, day };
   if (spoken == null) return hour == null ? finish(dated) : finishExactClock(dated, hour, minute);
   // When replying with a date and time together, the clock cannot borrow
@@ -1180,7 +1180,7 @@ function parseDue(text, anchorIso) {
       if (!timing.dueAt || (dueAt && timing.dueAt !== dueAt)) agree = false;
       dueAt ||= timing.dueAt;
     }
-    if (!agree) return startDue(anchorIso);
+    if (!agree) return finish({ page: anchor, day: null, hour: null, minute: 0, period: null, deliveryConflictReview: true });
     // Still read the full message if another clause could correct either claim.
     if (claims.length === deliveryClauses.length) {
       return { dueAt, draft: null };
@@ -1401,6 +1401,7 @@ function duePrompt(draft) {
       : draft.replacedDayReview ? 'ورد استبدال لليوم. اختر التاريخ والوقت المقصودين.'
       : draft.replacedClockReview ? 'ورد استبدال للساعة. اختر التاريخ والوقت المقصودين.'
       : draft.offsetConflictReview ? 'التاريخ المكتوب لا يطابق المدة من يوم الرسالة. اختر تاريخ التسليم ووقته.'
+      : draft.deliveryConflictReview ? 'ورد أكثر من موعد للتسليم. اختر التاريخ والوقت المقصودين بتوقيت القدس.'
       : draft.elapsedReview ? 'المذكور مدة، وليس موعد تسليم محددًا. اختر التاريخ والوقت بتوقيت القدس.'
       : draft.negatedReview ? 'ورد موعد منفيّ. اختر التاريخ والوقت المقصودين.'
         : draft.weekdayReview ? 'اسم يوم الأسبوع لا يطابق التاريخ المكتوب. اختر التاريخ والوقت المقصودين.'
@@ -1450,7 +1451,7 @@ function clarifyDue(draft, value) {
   if (draft.alternatives) return { dueAt: draft.alternatives[Number(value.slice(3))], draft: null };
   if (value.startsWith('w')) return { dueAt: null, draft: { ...draft, page: value.slice(1) } };
   if (!draft.day) {
-    const { calendarChoices, weekdayReview, yearReview, rangeReview, calendarReview, negatedReview, elapsedReview, offsetConflictReview, replacedDayReview, invalidCorrectionDateReview, ...base } = draft;
+    const { calendarChoices, weekdayReview, yearReview, rangeReview, calendarReview, negatedReview, elapsedReview, offsetConflictReview, deliveryConflictReview, replacedDayReview, invalidCorrectionDateReview, ...base } = draft;
     return value === 'calendar' ? { dueAt: null, draft: base } : finish({ ...base, day: value });
   }
   if (draft.nightBoundary) {

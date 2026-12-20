@@ -2917,19 +2917,26 @@ async function check(bundle, tooling) {
       text: 'أرسل التقرير بكرا الساعة ١٧؛ موعد التسليم ١٨ يناير ٢٠٢٠ الساعة ١٨:٣٠' });
     const deliveryConflictCard = 100 + sends.length;
     assert.match(sends.at(-1).text, /^الموعد: غير محدد$/mu);
+    assert.match(sends.at(-1).text, /ورد أكثر من موعد للتسليم/u);
     await restart();
+    await webhook({ message_id: 2152, text: '/pending توضيح الموعد' });
+    assert.match(sends.at(-1).text, /تكليف #2150.*أكثر من موعد للتسليم · \/task 2150/u);
+    assert.doesNotMatch(sends.at(-1).text, /أرسل التقرير/u);
     await tick(200);
     assert.equal(reminderAttempts.length, beforeDeliveryConflict);
     await webhook({ message_id: 2151, text: '١٨ يناير ٢٠٢٠ ١٨:٣٠',
       reply_to_message: { message_id: deliveryConflictCard } });
     assert.match(edits.at(-1).text, /^الموعد: 2020-01-18 18:30$/mu);
+    assert.doesNotMatch(edits.at(-1).text, /ورد أكثر من موعد للتسليم/u);
+    await webhook({ message_id: 2153, text: '/pending توضيح الموعد' });
+    assert.doesNotMatch(sends.at(-1).text, /أكثر من موعد للتسليم/u);
     await tick(200);
     await tick(200);
     assert.deepEqual(reminderAttempts.slice(beforeDeliveryConflict).map(message => message.reply_parameters?.message_id),
       [deliveryConflictCard]);
     await runtime.dispose();
     runtime = undefined;
-    console.log('Local workerd held conflicting delivery deadlines across restart and reminded once after clarification.');
+    console.log('Local workerd kept the delivery conflict reason after restart without repeating the request and reminded once after clarification.');
 
     stateDir = mkdtempSync(join(dataDir, 'replacement-day-probe-'));
     runtime = boot();
