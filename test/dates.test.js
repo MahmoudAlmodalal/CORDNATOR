@@ -3505,5 +3505,27 @@ test('an exact local reply can replace a clock-change choice without guessing an
   assert.equal(readDueDraft(JSON.stringify(repeated.draft))?.repeated, true);
   assert.equal(clarifyDue(repeated.draft, 'dst1').dueAt, '2025-10-25T23:45:00.000Z');
   assert.equal(enterDueTime({ ...autumn, alternatives: [...autumn.alternatives].reverse() }, '٠٤:٠٠'), null);
-  assert.equal(enterDueDate(autumn, '2025-10-27 04:00'), null);
+  assert.equal(enterDueDate(autumn, '2025-10-27'), null);
+});
+
+test('a full date and exact hour can replace a pending clock-change choice', () => {
+  const autumn = parseDue('التسليم اليوم الساعة ١:٣٠ صباحًا', '2025-10-26T09:30:00Z').draft;
+  const base = structuredClone(autumn);
+  const date = enterDueDate(autumn, '2025-10-27 04:00');
+  assert.deepEqual(date, { dueAt: '2025-10-27T02:00:00.000Z', draft: null });
+  assert.equal(enterDueDate(autumn, '٢٧ أكتوبر ٢٠٢٥ الصبح الساعة ٤ بتوقيت القدس')?.dueAt, date.dueAt);
+  for (const phrase of [
+    '2025-10-27', '2025-10-27 الساعة ٤', '2025-10-27 ٤ صفحات',
+    '2025-10-27 04:00 بتوقيت القاهرة', '2025-10-27 الساعة ١٢ إلا ربع صباحًا',
+  ]) assert.equal(enterDueDate(autumn, phrase), null, phrase);
+  assert.equal(deadlineReplyHasForeignZone(autumn, '2025-10-27 04:00 بتوقيت القاهرة'), true);
+  assert.equal(enterDueDate({ ...autumn, alternatives: [...autumn.alternatives].reverse() }, '2025-10-27 04:00'), null);
+  const gap = enterDueDate(autumn, '2025-03-28 الصبح الساعة ٢ ونص');
+  assert.equal(gap?.dueAt, null);
+  assert.equal(gap?.draft.day, '2025-03-28');
+  assert.equal(gap?.draft.repeated, false);
+  assert.deepEqual(gap?.draft.alternatives, ['2025-03-27T23:30:00.000Z', '2025-03-28T00:30:00.000Z']);
+  assert.deepEqual(readDueDraft(JSON.stringify(gap.draft)), gap.draft);
+  assert.deepEqual(autumn, base);
+  assert.match(duePrompt(autumn).text, /تاريخًا كاملًا ووقتًا دقيقًا/u);
 });

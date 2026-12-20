@@ -529,8 +529,26 @@ function finishExactClock(draft, hour, minute) {
   return finish({ ...base, hour: Number(hour), minute: Number(minute), period: '24h' });
 }
 
+function freshClockDraft(draft) {
+  const checked = draft.alternatives ? readDueDraft(JSON.stringify(draft)) : draft;
+  if (!checked) return null;
+  const { alternatives, repeated, beforeHour, nightBoundary, zoneReview, ...rest } = checked;
+  return { ...rest, hour: null, minute: 0, period: null };
+}
+
+function preciseClockResult(parsed, day) {
+  const candidates = parsed?.dueAt ? [parsed.dueAt] : parsed?.draft?.alternatives;
+  return candidates?.length && (!day || candidates.every(iso => formatDeadline(Date.parse(iso)).slice(0, 10) === day))
+    ? parsed : null;
+}
+
 function enterDueDate(draft, text) {
-  if (!draft || draft.alternatives || typeof text !== 'string') return null;
+  if (!draft || typeof text !== 'string') return null;
+  const replacingClockChange = !!draft.alternatives;
+  if (replacingClockChange) {
+    draft = freshClockDraft(draft);
+    if (!draft) return null;
+  }
   const normalized = normalize(text.trim());
   const withoutZone = normalized.replace(localReplyZone, '');
   // A Jerusalem suffix is valid only when paired with an exact local clock.
@@ -546,24 +564,17 @@ function enterDueDate(draft, text) {
   if (spoken == null) return hour == null ? finish(dated) : finishExactClock(dated, hour, minute);
   // When replying with a date and time together, the clock cannot borrow
   // an old hour or period. Only a complete new time (or DST choice) may apply.
-  const { beforeHour, nightBoundary, zoneReview, ...fresh } = dated;
-  const precise = enterNormalizedDueTime({ ...fresh, hour: null, minute: 0, period: null }, spoken);
-  return precise?.dueAt || precise?.draft?.alternatives ? precise : null;
+  const parsed = enterNormalizedDueTime(freshClockDraft(dated), spoken);
+  return preciseClockResult(parsed, replacingClockChange ? day : undefined);
 }
 
 function enterDueTime(draft, text) {
   if (!draft?.day || typeof text !== 'string') return null;
   const normalized = normalize(text.trim()).replace(localReplyZone, '');
   if (draft.alternatives) {
-    const checked = readDueDraft(JSON.stringify(draft));
-    if (!checked?.alternatives) return null;
-    // The coordinator can replace a DST choice with a new precise hour.
     // Do not borrow the old period or silently move to a different day.
-    const { alternatives, repeated, beforeHour, nightBoundary, ...day } = checked;
-    const parsed = enterNormalizedDueTime({ ...day, hour: null, minute: 0, period: null }, normalized);
-    const candidates = parsed?.dueAt ? [parsed.dueAt] : parsed?.draft?.alternatives;
-    return candidates?.length && candidates.every(iso => formatDeadline(Date.parse(iso)).slice(0, 10) === day.day)
-      ? parsed : null;
+    const fresh = freshClockDraft(draft);
+    return fresh ? preciseClockResult(enterNormalizedDueTime(fresh, normalized), fresh.day) : null;
   }
   if (draft.hour !== null && !draft.nightBoundary) return null;
   return enterNormalizedDueTime(draft, normalized);
@@ -1276,7 +1287,7 @@ function duePrompt(draft) {
       const label = formatDeadline(new Date(iso));
       return { label: draft.repeated ? labelOccurrence(label, i) : label, value: 'dst' + i };
     });
-    return { text: 'تتغير الساعة في هذا اليوم. اختر التوقيت المقصود أو ردّ بوقت دقيق بتوقيت القدس لليوم نفسه.', options };
+    return { text: 'تتغير الساعة في هذا اليوم. اختر التوقيت المقصود أو ردّ بوقت دقيق بتوقيت القدس لليوم نفسه. لتغيير اليوم، اكتب تاريخًا كاملًا ووقتًا دقيقًا معًا.', options };
   }
   if (!draft.day) {
     const typedDate = 'أو ردّ على البطاقة بتاريخ مثل 2027-02-03، ويمكنك إضافة الوقت: 2027-02-03 17:30 أو ٣ شباط ٢٠٢٧ ١٧:٣٠.';
