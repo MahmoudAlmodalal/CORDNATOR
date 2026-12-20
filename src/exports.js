@@ -224,8 +224,9 @@ async function exportPending(db, upload, clock = Date.now) {
       remove.run(lastExportIssue);
       remove.run(destinationKey);
       remove.run(destinationIssueKey);
-      save.run(lastExportSuccess, new Date(clock()).toISOString());
     }
+    // The earlier pair can be confirmed even while fresher data still waits.
+    if (completed.changes || newerPending) save.run(lastExportSuccess, new Date(clock()).toISOString());
   });
 }
 

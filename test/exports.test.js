@@ -1071,9 +1071,13 @@ test('upgrading the queue trigger clears stale fingerprints only when a new expo
 });
 
 test('a change during an upload remains eligible for the next export', async t => {
-  const db = openDb();
-  t.after(() => db.close());
+  const dir = mkdtempSync(join(tmpdir(), 'trainer-newer-export-'));
+  const filename = join(dir, 'tracker.sqlite');
+  let db = openDb(filename);
+  t.after(() => { db.close(); rmSync(dir, { recursive: true, force: true }); });
   const published = [];
+  let wall = Date.parse('2026-12-10T12:00:00Z');
+  const clock = () => wall;
   markDirty(db);
   await exportPending(db, async (file, data) => {
     if (file === archive) {
@@ -1081,9 +1085,36 @@ test('a change during an upload remains eligible for the next export', async t =
         VALUES(5,'1:5','2026-12-10T12:00:00Z','ملاحظة جديدة')`);
       markDirty(db);
     }
+    if (file === tracking) wall += 60_000;
     published.push([file, data]);
+  }, clock);
+  const olderSuccess = wall;
+  const read = key => db.prepare('SELECT value FROM settings WHERE key=?').get(key)?.value;
+  const newerGeneration = read('export_pending');
+  const archiveReceipt = read('export_archive_uploaded');
+  assert.notEqual(newerGeneration, archiveReceipt, 'a newer generation must remain pending');
+  assert.deepEqual(published.map(([file]) => file), [archive, tracking]);
+  db.close();
+  db = openDb(filename);
+  assert.equal(exportStatus(db, wall).lastSuccess, olderSuccess);
+  assert.equal(exportStatus(db, wall).archiveNeedsRefresh, true);
+  assert.equal(read('export_pending'), newerGeneration);
+  assert.equal(read('export_archive_uploaded'), archiveReceipt);
+  const reports = [];
+  await run({ filename, trainers: [], now: new Date(wall), clock, config: { chatId: 7, coordinatorId: 7 },
+    update: { message: { message_id: 2800, chat: { id: 7, type: 'private' }, from: { id: 7 }, text: '/sync' } },
+    api: { async send(text) { reports.push(text); }, async upload() { assert.fail('/sync must not upload'); } },
   });
-  await exportPending(db, async (file, data) => { published.push([file, data]); });
+  assert.equal(reports.length, 1);
+  assert.match(reports[0], /آخر رفع مؤكّد للملفّين: 2026-12-10 14:01/u);
+  assert.match(reports[0], /ملفّا الأرشيف والمتابعة بانتظار الرفع/u);
+  assert.doesNotMatch(reports[0], /ملاحظة جديدة|لا يوجد رفع مؤكّد/u);
+  assert.equal(read('export_pending'), newerGeneration);
+
+  wall += 60_000;
+  await exportPending(db, async (file, data) => { published.push([file, data]); }, clock);
+  assert.equal(exportStatus(db, wall).lastSuccess, wall);
+  assert.equal(read('export_pending'), undefined);
   assert.deepEqual(published.map(([file]) => file), [archive, tracking, archive, tracking]);
   assert.equal((await rows(published[0][1])).length, 1);
   assert.ok((await rows(published[2][1])).some(row => row.includes('ملاحظة جديدة')));
@@ -1169,6 +1200,7 @@ for (const archiveChanged of [true, false]) {
       await upload(file, data);
     }, () => now), /synthetic tracking failure/u);
     assert.equal(status().archiveUploaded, true);
+    assert.equal(status().lastSuccess, null, 'the missing tracking receipt does not confirm the pair');
     await exportPending(db, async (file, data) => {
       assert.equal(file, tracking, 'a matching archive does not upload again on this retry');
       await Promise.resolve();
@@ -1187,12 +1219,13 @@ for (const archiveChanged of [true, false]) {
     await command(901);
     if (archiveChanged) assert.match(reports.at(-1), /تغيّر الأرشيف المحلي بعد آخر رفع مؤكّد للأرشيف/u);
     else assert.match(reports.at(-1), /الأرشيف المرفوع مطابق؛ ملف المتابعة بانتظار الرفع/u);
-    assert.doesNotMatch(reports.at(-1), /آخر رفع مؤكّد للملفّين:|تقرير تجريبي|أرسل التقرير|[a-f0-9]{64}/u);
+    assert.match(reports.at(-1), /آخر رفع مؤكّد للملفّين: 2026-12-17 12:00/u);
+    assert.doesNotMatch(reports.at(-1), /تقرير تجريبي|أرسل التقرير|[a-f0-9]{64}/u);
     assert.deepEqual(sent.map(([file]) => file), [archive, tracking], 'status is a local read only');
     assert.equal(status().pending, true);
     assert.equal(status().archiveUploaded, !archiveChanged);
     assert.equal(status().archiveNeedsRefresh, archiveChanged);
-    assert.equal(db.prepare("SELECT value FROM settings WHERE key='export_last_success'").get(), undefined);
+    assert.equal(status().lastSuccess, now);
     await exportPending(db, upload, () => now + 60_000);
     await exportPending(db, upload, () => now + 60_000);
     assert.deepEqual(sent.map(([file]) => file), archiveChanged ? [archive, tracking, archive, tracking] : [archive, tracking, tracking]);
