@@ -1356,9 +1356,17 @@ test('a reused workbook never reports the old mapping success as the new month',
   let wall = Date.parse('2027-01-02T11:00:00Z');
   let workbook = fakeWorkbook(trainer.name, 12, 2026).workbook;
   const writes = [], reads = [];
+  let loseNextWrite = false;
   const sync = () => syncTrainerSheets(db, sheetTargets([trainer]), {
     async read() { reads.push(id); return structuredClone(workbook); },
-    async write(spreadsheetId, changes) { writes.push(spreadsheetId); applyCellChanges(workbook, changes); },
+    async write(spreadsheetId, changes) {
+      writes.push(spreadsheetId);
+      applyCellChanges(workbook, changes);
+      if (loseNextWrite) {
+        loseNextWrite = false;
+        throw Error('fixture December write response lost');
+      }
+    },
   }, new Date(wall), () => wall);
   const status = async (message_id, month) => {
     let saved;
@@ -1374,36 +1382,53 @@ test('a reused workbook never reports the old mapping success as the new month',
   const { mapping, ...legacy } = confirmed;
   const progress = settings.get(progressKey).value;
   db.prepare('UPDATE settings SET value=? WHERE key=?').run(JSON.stringify(legacy), statusKey);
+  const qualifier = /لا يشمل الكتابة غير المؤكّدة/u;
+  const switchProgress = db.prepare('UPDATE settings SET value=? WHERE key=?');
+  switchProgress.run('pending', progressKey);
   const unbound = await status(15, '2026-12');
   assert.match(unbound, /آخر نجاح سابق: 2027-01-02 13:00؛ لم يُتحقّق من مطابقته للربط الحالي/u);
+  assert.match(unbound, /آخر كتابة بلا تأكيد محفوظ/u);
   assert.doesNotMatch(unbound, /آخر نجاح مؤكّد/u);
+  assert.doesNotMatch(unbound, qualifier);
+  assert.equal(settings.get(progressKey).value, 'pending');
+  switchProgress.run(progress, progressKey);
   assert.deepEqual(JSON.parse(settings.get(statusKey).value), legacy, 'the report stays read-only');
   await sync();
   assert.deepEqual(JSON.parse(settings.get(statusKey).value), { ...legacy, mapping });
   assert.equal(settings.get(progressKey).value, progress);
   assert.deepEqual(reads, [id], 'binding an unchanged legacy result requires no new read');
   assert.deepEqual(writes, [id], 'binding an unchanged legacy result requires no new write');
+  put.run('december-change', 'تقييم جودة الشرح للأسبوع ٤ شهر ٢٠٢٦-١٢: ٩٠٪', '2026-12-31T09:00:00Z');
+  loseNextWrite = true;
+  await assert.rejects(sync(), /fixture December write response lost/u);
+  assert.equal(settings.get(progressKey).value, 'pending');
+  const decemberPending = await status(16, '2026-12');
+  assert.match(decemberPending, /آخر نجاح مؤكّد: 2027-01-02 13:00/u);
+  assert.match(decemberPending, qualifier);
+  assert.doesNotMatch(decemberPending, /٩٠٪|fixture December/u);
   trainer.google_sheets = { '2027-01': id };
   wall += 60_000;
-  const switchProgress = db.prepare('UPDATE settings SET value=? WHERE key=?');
-  switchProgress.run('pending', progressKey);
   const held = await status(12, '2027-01');
   assert.match(held, /تغيّر ربط الملف؛ لم يُؤكّد نجاح المزامنة للربط الحالي/u);
-  assert.doesNotMatch(held, /آخر نجاح مؤكّد/u);
+  assert.doesNotMatch(held, /آخر نجاح مؤكّد|2027-01-02 13:00|٩٠٪/u);
+  assert.doesNotMatch(held, qualifier);
   assert.match(held, /في هذا الملف كتابة سابقة بلا تأكيد محفوظ؛ لم يُتحقّق منها بعد/u);
   assert.equal(settings.get(progressKey).value, 'pending', 'the report must not consume an unconfirmed write');
-  assert.deepEqual(reads, [id], 'the report must not read Google Sheets');
-  assert.deepEqual(writes, [id]);
+  assert.deepEqual(reads, [id, id], 'neither report reads Google Sheets');
+  assert.deepEqual(writes, [id, id]);
   await assert.rejects(sync());
-  assert.doesNotMatch(await status(13, '2027-01'), /آخر نجاح مؤكّد/u);
-  assert.deepEqual(writes, [id]);
+  const failed = await status(13, '2027-01');
+  assert.doesNotMatch(failed, /آخر نجاح مؤكّد/u);
+  assert.doesNotMatch(failed, qualifier);
+  assert.deepEqual(writes, [id, id]);
   workbook = fakeWorkbook(trainer.name, 1, 2027).workbook;
   wall += 60_000;
   await sync();
   const verified = await status(14, '2027-01');
   assert.match(verified, /آخر نجاح مؤكّد: 2027-01-02 13:02/u);
   assert.doesNotMatch(verified, /بلا تأكيد محفوظ/u);
-  assert.deepEqual(writes, [id, id]);
+  assert.doesNotMatch(verified, qualifier);
+  assert.deepEqual(writes, [id, id, id]);
 });
 
 test('a failed check cannot promote a legacy Sheets success to the current mapping', async t => {
