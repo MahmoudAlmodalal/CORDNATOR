@@ -2974,3 +2974,21 @@ test('a calendar-day replacement does not schedule the rejected day or borrow it
   }
   assert.equal(parseDue('أرسل التقرير بدل الملخص بكرا الساعة ١٧', at).dueAt, '2027-01-02T15:00:00.000Z');
 });
+
+test('a replacement between written clocks cannot schedule the discarded clock', () => {
+  const at = '2026-12-31T22:10:00Z';
+  for (const s of [
+    'التسليم بكرا 16:00 بدل الساعة ١٧',
+    'التسليم بكرا الساعة ١٦ بدل 17:00',
+    'التسليم بكرا الساعة ١٦ بدلًا من الساعة ١٧',
+  ]) {
+    const { dueAt, draft } = parseDue(s, at);
+    assert.equal(dueAt, null, s);
+    assert.deepEqual([draft?.day, draft?.hour], ['2027-01-02', null], s);
+    assert.equal(enterDueTime(draft, '١٦:٣٠').dueAt, '2027-01-02T14:30:00.000Z', s);
+  }
+  assert.equal(parseDue('أرسل التقرير بدل الملخص بكرا الساعة ١٧', at).dueAt, '2027-01-02T15:00:00.000Z');
+  const zone = parseDue('التسليم بكرا 16:00 بدل الساعة ١٧ بتوقيت القاهرة', at);
+  assert.equal(zone.draft?.zoneReview, true);
+  assert.equal(zone.draft?.day, null);
+});

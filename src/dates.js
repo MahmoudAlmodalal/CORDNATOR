@@ -646,7 +646,9 @@ const colloquialDaySpanEnd = String.raw`ل(?:[^\S\r\n\u2028\u2029]*${mixedDateEn
 const firstDateEndpoint = String.raw`${mixedDateEndpoint}${dayEndpointClock}`;
 // A clock beside either of two replaced days might belong to the rejected
 // option. Only recognize the connector between explicit calendar endpoints.
-const replacedCalendarDay = dayPhrase(String.raw`${firstDateEndpoint}${inlineSpace}بدلا?(?:${inlineSpace}من)?${inlineSpace}${mixedDateEndpoint}`);
+const replacementConnector = String.raw`${inlineSpace}بدلا?(?:${inlineSpace}من)?${inlineSpace}`;
+const replacedCalendarDay = dayPhrase(String.raw`${firstDateEndpoint}${replacementConnector}${mixedDateEndpoint}`);
+const replacedDeliveryClock = dayPhrase(String.raw`${markedRangeClock}${replacementConnector}${markedRangeClock}`);
 // An explicit connector can join two days without a leading "from".
 // "And" alone needs the opener, so independent clauses stay independent.
 const calendarDaySpan = dayPhrase(
@@ -1040,6 +1042,9 @@ function parseDue(text, anchorIso) {
     // workday or noon cutoff likewise is not the end of the calendar day.
     return finish({ ...dateDraft, hour: null, minute: 0, period: null });
   }
+  // Preserve an independently identified date, but do not reuse either
+  // clock when "instead" explicitly connects two written times.
+  if (replacedDeliveryClock.test(deadlineText)) return finish({ ...dateDraft, hour: null, minute: 0, period: null });
   if (deliveryClockRange.test(deadlineText)) {
     return finish({ ...dateDraft, hour: null, minute: 0, period: null, clockRangeReview: true });
   }
