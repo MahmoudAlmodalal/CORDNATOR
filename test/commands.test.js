@@ -1766,8 +1766,11 @@ test('/pending خارج المراجعة finds archived unlinked replies without
   assert.deepEqual(ids(0), Array.from({ length: 20 }, (_, i) => i + 4));
   assert.match(inbox[0][0], /\/pending خارج المراجعة بعد 23 id a/u);
   assert.match(inbox[0][0], /^\/review 4$/mu);
-  await request('/pending خارج المراجعة بعد ٢٣ id a', api, 111);
+  const copyNext = inbox[0][0].match(/^\/pending خارج المراجعة بعد 23 id a$/mu)?.[0];
+  assert.ok(copyNext);
+  await request(copyNext, api, 111);
   assert.deepEqual(ids(1), [24, 25]);
+  assert.doesNotMatch(inbox[1][0], /لبقية الردود، انسخ الأمر|^\/pending/mu);
   assert.match(inbox[1][0], /^\/review 24$/mu);
   assert.ok(inbox.every(([text]) => !/private body|يحتاج اختيار تكليف/u.test(text) && text.length <= 4096));
   const db = openDb(filename);
@@ -1862,7 +1865,8 @@ test('private review continuation includes every reply when 20 rows would exceed
     if (!i) assert.match(text, new RegExp('عرض أقدم ' + ids.length + ' ردًّا', 'u'));
     assert.match(text, new RegExp('^/review ' + ids[0] + '$', 'mu'));
     received.push(...ids);
-    command = text.match(/^لبقية الردود: (.+)$/mu)?.[1];
+    command = text.match(/^لبقية الردود، انسخ الأمر:\n(\/pending [^\n]+)$/mu)?.[1];
+    if (!command) assert.doesNotMatch(text, /لبقية الردود، انسخ الأمر|^\/pending/mu);
     if (command) assert.equal(command, `/pending مراجعة متابعة بعد ${ids.at(-1)} id ${trainer}`);
   }
   assert.equal(command, undefined);
@@ -3437,7 +3441,7 @@ test('review lists flag stale matching proposals privately without changing save
   assert.doesNotMatch(reports[0], /رسالة #10[^\n]+التكليف المقترح #1/u);
   assert.match(reports[0], /رسالة #11[^\n]+التكليف المقترح #1/u);
   assert.doesNotMatch(reports[0], /رسالة #80|رابط تقرير الحضور|انحذف/u);
-  const next = reports[0].match(/لبقية الردود: (.+)$/mu)?.[1];
+  const next = reports[0].match(/^لبقية الردود، انسخ الأمر:\n(\/pending [^\n]+)$/mu)?.[1];
   assert.equal(next, '/pending مراجعة تسليم بعد 29 id a');
   await request(next, api, 911);
   assert.match(reports[1], /رسالة #30[^\n]+لا يوجد تكليف مطابق/u);

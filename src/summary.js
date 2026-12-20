@@ -506,7 +506,7 @@ function reviewReport(db, view, after, trainer, kind) {
     const lines = [heading];
     if (after === undefined && hasMore) lines.push(`عرض أقدم ${count} ردًّا.`);
     lines.push(...rows.slice(0, count), 'أوقات التحويل بتوقيت القدس.', ...openCardLines('review', nextRows[0].id, count > 1));
-    if (hasMore) lines.push(`لبقية الردود: ${reviewCommand(view, nextRows[count - 1].id, trainer?.id, kind)}`);
+    if (hasMore) lines.push('لبقية الردود، انسخ الأمر:', reviewCommand(view, nextRows[count - 1].id, trainer?.id, kind));
     return lines.join('\n');
   };
   // Reserve room for navigation by measuring the whole message. The cursor
