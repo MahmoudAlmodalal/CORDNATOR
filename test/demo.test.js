@@ -167,3 +167,23 @@ test('the offline OneDrive demo holds a changed destination and resumes only the
   assert.equal(run().status, 1, 'an existing output directory must not be overwritten');
   assert.equal(readFileSync(join(output, 'اقرأني.txt'), 'utf8'), transcript);
 });
+
+test('the offline plan-week demo distinguishes saving a choice from confirming a workbook update', t => {
+  const work = mkdtempSync(join(tmpdir(), 'cordnator-plan-demo-test-'));
+  t.after(() => rmSync(work, { recursive: true, force: true }));
+  const output = join(work, 'plan');
+  const run = () => spawnSync(process.execPath, [resolve(__dirname, '../scripts/demo-local.js'), '--plan-week', output], {
+    cwd: work, env: {}, encoding: 'utf8',
+  });
+  const result = run();
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(readdirSync(output), ['اقرأني.txt']);
+  const outputFile = join(output, 'اقرأني.txt');
+  const transcript = readFileSync(outputFile, 'utf8');
+  assert.match(transcript, /بيانات تجريبية فقط/u);
+  assert.match(transcript, /لم يُحدَّد الأسبوع: تعارض في أسابيع الطلب[^]*حُفظ الأسبوع 3[^]*لم يتأكّد تحديث الملف/u);
+  assert.match(transcript, /لمعاينة إلغاء اختيار الأسبوع: \/planweek 42 clear[^]*أُلغي اختيار أسبوع الخطة[^]*أسابيع متعارضة في الطلب/u);
+  assert.doesNotMatch(transcript, /[a-f0-9]{16}|fixture-plan-file|للتأكيد أرسل/u);
+  assert.equal(run().status, 1, 'an existing output directory must not be overwritten');
+  assert.equal(readFileSync(outputFile, 'utf8'), transcript);
+});

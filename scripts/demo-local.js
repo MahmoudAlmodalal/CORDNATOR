@@ -6,6 +6,7 @@ const { tmpdir } = require('node:os');
 const { join, resolve } = require('node:path');
 const { run } = require('../src/runtime');
 const { openDb } = require('../src/db');
+const { sheetTargets, syncTrainerSheets } = require('../src/trainer-sheets');
 
 async function legacyReview({ filename, cards, command, press, uploads }) {
   const withDb = action => {
@@ -235,6 +236,65 @@ async function oneDriveRetry({ options, forward, update, command, tick, workbook
   ];
 }
 
+async function planWeekReview({ options, command }) {
+  const month = '2026-01';
+  const trainers = [{ ...options.trainers[0], google_sheets: { [month]: 'fixture-plan-file' } }];
+  options.trainers = trainers;
+  let providerCalls = 0;
+  const rejectProvider = async () => {
+    providerCalls++;
+    assert.fail('the plan-week demo must not access a provider');
+  };
+  options.api.sheets = { read: rejectProvider, write: rejectProvider };
+  options.api.upload = rejectProvider;
+  const db = openDb(options.filename);
+  try {
+    db.exec(`
+      INSERT INTO trainers(id,name) VALUES('demo','مدرّب تجريبي');
+      INSERT INTO tasks(id,trainer_id,title,due_at)
+        VALUES(42,'demo','تقرير تجريبي','2026-01-15T13:00:00Z');
+      INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,task_id)
+        VALUES(42,'fixture:plan-42','أرسل تقرير التدريب للأسبوع الثاني أو الثالث','2026-01-15T10:00:00Z','demo','request','recorded',42);
+    `);
+    const now = new Date(options.clock());
+    // Local preflight records the conflict without attempting a workbook read.
+    await assert.rejects(syncTrainerSheets(db, sheetTargets(trainers), options.api.sheets, now, options.clock),
+      /Conflicting plan weeks for task #42/u);
+  } finally { db.close(); }
+
+  const list = await command(51, '/planconflicts 2026-01 id demo');
+  assert.match(list, /أسابيع متعارضة في الطلب[^\n]+\/planpreview 42/u);
+  const preview = await command(52, '/planpreview 42');
+  assert.match(preview, /لم يُحدَّد الأسبوع: تعارض في أسابيع الطلب/u);
+  const confirmation = (reply, action) => {
+    const line = reply.split('\n').find(line => line.startsWith('للتأكيد أرسل: '));
+    assert.ok(line);
+    const request = line.slice('للتأكيد أرسل: '.length);
+    assert.ok(request.startsWith('/planweek 42 ' + action + ' '));
+    return request;
+  };
+  const saved = await command(54, confirmation(await command(53, '/planweek 42 3'), '3'));
+  assert.match(saved, /حُفظ الأسبوع 3/u);
+  const status = await command(55, '/sync 2026-01 id demo');
+  assert.match(status, /اختيار الأسبوع 3 محفوظ محليًا[^\n]+لم يتأكّد تحديث الملف[^\n]+\/planpreview 42/u);
+  const after = await command(56, '/planpreview 42');
+  assert.match(after, /اختيار محفوظ للربط الحالي/u);
+  const undo = after.match(/لمعاينة إلغاء اختيار الأسبوع: (\/planweek 42 clear)$/mu)?.[1];
+  assert.ok(undo);
+  const cleared = await command(58, confirmation(await command(57, undo), 'clear'));
+  assert.match(cleared, /أُلغي اختيار أسبوع الخطة/u);
+  const reopened = await command(59, '/planconflicts 2026-01 id demo');
+  assert.equal(reopened, list);
+  assert.equal(providerCalls, 0);
+  return [
+    'تجربة أسبوع الخطة: بيانات تجريبية فقط. لم يُستخدم Telegram أو Google Sheets أو OneDrive.',
+    '', '١. ظهور التعارض في الفحص المحلي قبل أي اتصال بالملف', list, preview,
+    '', '٢. بعد تأكيد اختيار الأسبوع الثالث', saved, status,
+    '', '٣. معاينة الإلغاء، ثم العودة إلى التعارض بعد تأكيد الإلغاء', after, cleared, reopened,
+    '', 'حفظ الاختيار أو إلغاؤه لا يؤكّد تحديث الملف. تُنشئ الأوامر رموزًا للتجربة فقط ولا يضمّنها هذا النص.',
+  ];
+}
+
 function writeExample(output, lines, workbooks) {
   mkdirSync(output); // Require a fresh directory; never overwrite existing sample files.
   writeFileSync(join(output, 'اقرأني.txt'), lines.join('\n') + '\n', { flag: 'wx' });
@@ -284,6 +344,12 @@ async function demo(output, mode) {
         message: { message_id: id, chat } } });
     };
 
+    if (mode === '--plan-week') {
+      wall = Date.parse('2026-01-15T11:00:00Z');
+      const transcript = await planWeekReview({ options, command });
+      writeExample(output, transcript, workbooks);
+      return;
+    }
     if (mode === '--onedrive-retry') {
       const transcript = await oneDriveRetry({ options, forward, update, command, tick, workbooks,
         originalSecond: wall / 1000 - 60 });
@@ -406,10 +472,10 @@ async function demo(output, mode) {
 }
 
 const args = process.argv.slice(2);
-const mode = ['--legacy-review', '--report-review', '--onedrive-retry'].includes(args[0]) ? args[0] : undefined;
+const mode = ['--legacy-review', '--report-review', '--onedrive-retry', '--plan-week'].includes(args[0]) ? args[0] : undefined;
 const [target] = mode ? args.slice(1) : args;
 if (!target || target.startsWith('--') || args.length !== (mode ? 2 : 1)) {
-  console.error('الاستخدام: npm run demo:local -- [--legacy-review | --report-review | --onedrive-retry] <مجلد-جديد>');
+  console.error('الاستخدام: npm run demo:local -- [--legacy-review | --report-review | --onedrive-retry | --plan-week] <مجلد-جديد>');
   process.exitCode = 1;
 } else {
   const output = resolve(target);
