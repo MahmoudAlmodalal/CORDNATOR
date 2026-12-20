@@ -4856,6 +4856,52 @@ test('blocked correction drafts explain the saved link problem without opening c
   assert.deepEqual(stored(), before);
 });
 
+test('/sync counts blocked correction drafts even when a closed task has no queued card', async t => {
+  const { request, filename } = fixture(t, db => db.exec(`
+    INSERT INTO trainers(id,name) VALUES ('a','مدرّب الاختبار'),('b','مدرّب خاص آخر');
+    INSERT INTO tasks(id,trainer_id,title,status) VALUES
+      (51,'a','private open','waiting'),(52,'b','private closed','done'),
+      (53,'a','private active','waiting'),(54,'b','private excluded','done');
+    INSERT INTO messages(id,message_key,trainer_id,type,review,task_id,draft,original_text,received_at) VALUES
+      (51,'synthetic:51','a','request','pending',51,'{}','private request','2026-01-15T10:00:00Z'),
+      (52,'synthetic:52','b','request','recorded',NULL,'{}','private request','2026-01-15T10:00:00Z'),
+      (53,'synthetic:53','a','request','recorded',53,'{}','private request','2026-01-15T10:00:00Z'),
+      (54,'synthetic:54','b','request','excluded',54,'{}','private request','2026-01-15T10:00:00Z');
+  `));
+  const db = openDb(filename);
+  t.after(() => db.close());
+  const snapshot = () => ['tasks','messages'].map(table => db.prepare(`SELECT * FROM ${table} ORDER BY id`).all());
+  const before = snapshot(), reports = [];
+  const api = { async send(text) { reports.push(text); },
+    async card() { assert.fail('/sync must not open a card'); },
+    async upload() { assert.fail('/sync must not schedule an export'); },
+    get sheets() { assert.fail('/sync must not read Sheets'); } };
+  const count = /مسودّات تصحيح معلّقة: 3 · \/pending تصحيح/u;
+  await request('/sync 2026-01 id a', api, 254, 99);
+  await request('/sync 2026-01 id a', api, 254, 7, 'group');
+  assert.deepEqual(reports, []);
+  await request('/sync 2026-01 id a', api, 254);
+  assert.match(reports[0], /بانتظار قرار المنسّق \(كلّ المدرّبين\)/u);
+  assert.match(reports[0], count);
+  assert.match(reports[0], /منها مسودّات موقوفة بسبب رابط الطلب: 2/u);
+  assert.match(reports[0], /تكليفات مفتوحة بروابط طلبات غير صالحة: 1/u);
+  assert.deepEqual(snapshot(), before);
+  db.exec("UPDATE messages SET review='recorded' WHERE id=51");
+  const withClosedBlocked = snapshot();
+  await request('/sync', api, 255);
+  assert.match(reports[1], count);
+  assert.match(reports[1], /منها مسودّات موقوفة بسبب رابط الطلب: 1/u);
+  assert.doesNotMatch(reports[1], /تكليفات مفتوحة بروابط طلبات غير صالحة|بطاقات موقوفة بسبب رابط طلب/u);
+  assert.deepEqual(snapshot(), withClosedBlocked);
+  db.exec('UPDATE messages SET task_id=id WHERE id=52');
+  const repaired = snapshot();
+  await request('/sync', api, 256);
+  assert.match(reports[2], count);
+  assert.doesNotMatch(reports[2], /منها مسودّات موقوفة بسبب رابط الطلب/u);
+  assert.deepEqual(snapshot(), repaired);
+  assert.ok(reports.every(text => !/private|مدرّب خاص آخر|#[5][1-4]|synthetic:|\{\}/u.test(text)));
+});
+
 test('private reports treat forwarded command text as content, not a new request', async t => {
   const { options, filename } = fixture(t);
   const { isHelpRequest } = require('../src/help');

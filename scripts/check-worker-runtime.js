@@ -1428,6 +1428,7 @@ async function check(bundle, tooling) {
         } finally { restoreDraftLink.close(); }
 
         runtime = boot();
+        assert.doesNotMatch(await status(1431), /منها مسودّات موقوفة بسبب رابط الطلب/u);
         await webhook({ message_id: 1427, text: '/pending تصحيح' });
         const repairedDraftReport = sends.at(-1).text;
         assert.match(repairedDraftReport, /مسودّات التصحيح المعلّقة: 2/u);
@@ -1461,6 +1462,9 @@ async function check(bundle, tooling) {
         } finally { removeBacklink.close(); }
         const beforeClosedDraftReport = effects();
         runtime = boot();
+        const closedDraftStatus = await status(1430);
+        assert.match(closedDraftStatus, /مسودّات تصحيح معلّقة: 2[^\n]*\nمنها مسودّات موقوفة بسبب رابط الطلب: 1/u);
+        assert.doesNotMatch(closedDraftStatus, /تكليفات مفتوحة بروابط طلبات غير صالحة|بطاقات موقوفة بسبب رابط طلب|140[12]/u);
         await webhook({ message_id: 1429, text: '/pending تصحيح id a' });
         const closedDraftReport = sends.at(-1).text;
         assert.match(closedDraftReport, /مسودّات التصحيح المعلّقة: 2/u);

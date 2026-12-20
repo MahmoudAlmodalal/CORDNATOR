@@ -14,7 +14,7 @@ const { summaryDeliveryStatus, deadlineDecisionStatus, pendingCardCounts, blocke
 const { scheduledCheckTimestamp, scheduledExecutionStart, scheduledResult } = require('./schedule-status');
 const { readDirectory } = require('./db');
 const { parseTrainerScope, trainersMatchingAlias } = require('./trainers');
-const { awaitingIntake, isForwarded } = require('./archive');
+const { awaitingIntake, isForwarded, brokenRequestCardLink } = require('./archive');
 const { awaitingReview } = require('./replies');
 const { awaitingCorrection } = require('./corrections');
 const { kpiLabels, unlinkedKpiGroups, unlinkedPlanMonths, unresolvedPlanWeeks, planPlacementPreview, currentPlanDate, currentKpiDate, archivedKpiHoldContext, groupedKpiIds } = require('./trainer-sheet-data');
@@ -348,9 +348,10 @@ function scheduleStatusText(db, asOf, runtime) {
 function coordinatorQueueText(db, scoped) {
   const { intake, unassigned } = db.prepare(`SELECT count(*) AS intake,
     count(*) FILTER (WHERE m.trainer_id IS NULL) AS unassigned FROM messages m WHERE ${awaitingIntake()}`).get();
-  const { review, correction } = db.prepare(`SELECT
+  const { review, correction, blockedCorrection } = db.prepare(`SELECT
     (SELECT count(*) FROM messages m WHERE ${awaitingReview()}) AS review,
-    (SELECT count(*) FROM messages m WHERE ${awaitingCorrection()}) AS correction`).get();
+    count(*) AS correction, count(*) FILTER (WHERE ${brokenRequestCardLink()}) AS blockedCorrection
+    FROM messages m WHERE ${awaitingCorrection()}`).get();
   const { actionable, unreadable, recoveryCards, timezone, deliveryConflicts } = deadlineDecisionStatus(db);
   const invalidDeadlines = invalidDeadlineCount(db);
   const brokenLinks = brokenRequestLinkCount(db);
@@ -360,6 +361,7 @@ function coordinatorQueueText(db, scoped) {
   if (unassigned) lines.push(`منها بلا مدرّب: ${unassigned} · ${unassignedIntakeCommand}`);
   if (review) lines.push(`ردود بانتظار تأكيد الربط: ${review} · /pending مراجعة`);
   if (correction) lines.push(`مسودّات تصحيح معلّقة: ${correction} · /pending تصحيح`);
+  if (blockedCorrection) lines.push(`منها مسودّات موقوفة بسبب رابط الطلب: ${blockedCorrection}`);
   if (actionable) lines.push(`مواعيد بانتظار الاختيار: ${actionable} · /pending توضيح الموعد`);
   if (timezone) lines.push(`منها تحتاج تأكيد التوقيت: ${timezone} · ${zoneDecisionCommand}`);
   if (deliveryConflicts) lines.push(`منها مواعيد تسليم متضاربة: ${deliveryConflicts} · ${deliveryConflictCommand}`);
