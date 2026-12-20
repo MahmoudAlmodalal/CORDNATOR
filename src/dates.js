@@ -703,6 +703,9 @@ function hasSharedNumberedDayClock(text, dates) {
   return sharedNumberedDayClock.test(text.slice(bounds.end)) && !findClock(text.slice(0, bounds.start));
 }
 const inlineCorrection = String.raw`(?<![\p{L}\p{M}\p{N}_])(?:قصدي|اقصد)(?![\p{L}\p{M}\p{N}_])`;
+// An apology alone is not a correction. Normalize only one that directly
+// introduces recognizable date/time wording, leaving the archived text intact.
+const apologyWithTiming = new RegExp(String.raw`(?<![\p{L}\p{M}\p{N}_])(?:عفوا|اسف)(?:${inlineSpace}|[^\S\r\n]*[،,][^\S\r\n]*)(?=(?:${mixedDateEndpoint}|${markedRangeClock})(?![\p{L}\p{M}\p{N}_]))`, 'gu');
 const inlineDayCorrection = new RegExp(inlineCorrection, 'u');
 const inlineClockChoices = new RegExp(String.raw`${inlineCorrection}|${clockSlash}`, 'u');
 // A period without a clock still identifies the corrected day, but cannot
@@ -923,7 +926,7 @@ function parseDue(text, anchorIso) {
   const anchorTime = Date.parse(anchorIso);
   if (!Number.isFinite(anchorTime)) return { dueAt: null, draft: null };
   const anchor = jerusalem.format(anchorTime).slice(0, 10);
-  const normalized = normalize(text);
+  const normalized = normalize(text).replace(apologyWithTiming, 'قصدي ');
   const reportDate = afterAnnualReportTitle(normalized.trim());
   const delivery = reportDate && markedReportDate.test(reportDate.replace(localReplyZone, ''))
     ? { text: reportDate } : separateDeliveryClause(normalized, anchor);

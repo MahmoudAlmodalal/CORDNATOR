@@ -2922,3 +2922,23 @@ test('explicit weekly offsets and written dates agree or need a fresh exact dead
   const reference = parseDue('أرسل التقرير بعد ثلاثة أسابيع من الاجتماع بتاريخ ٢٠٢٧-٠١-٢٢ الساعة ١٧', at);
   assert.deepEqual([reference.dueAt, reference.draft?.day, reference.draft?.hour], [null, null, null]);
 });
+
+test('an apology introducing a corrected date does not leave the first reminder scheduled', () => {
+  const at = '2026-12-31T22:10:00Z';
+  for (const s of ['التسليم بكرا الساعة ١٧، عفواً الأحد الساعة ١٦', 'التسليم بكرا الساعة ١٧ عفواً الأحد الساعة ١٦',
+    'التسليم بكرا الساعة ١٧، عفوًا، الأحد الساعة ١٦']) {
+    const { dueAt, draft } = parseDue(s, at);
+    assert.equal(dueAt, null, s);
+    assert.deepEqual(draft?.calendarChoices, ['2027-01-02', '2027-01-03'], s);
+    assert.equal(draft?.hour, null, s);
+  }
+  const time = parseDue('التسليم بكرا الساعة ١٧، عفوًا الساعة ١٦', at);
+  assert.equal(time.dueAt, null);
+  assert.equal(time.draft?.hour, null);
+  const weeks = parseDue('أرسل التقرير بعد أسبوعين، عفواً بعد ثلاثة أسابيع الساعة ١٧', at);
+  assert.equal(weeks.dueAt, null);
+  assert.deepEqual(weeks.draft?.calendarChoices, ['2027-01-15', '2027-01-22']);
+  for (const s of ['عفواً أرسل التقرير بكرا الساعة ١٧', 'التسليم بكرا، عفواً على الإزعاج، الساعة ١٧']) {
+    assert.equal(parseDue(s, at).dueAt, '2027-01-02T15:00:00.000Z', s);
+  }
+});
