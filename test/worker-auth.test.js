@@ -2168,3 +2168,38 @@ test('a Worker OneDrive upload accepted for later processing is not a completed 
   assert.equal((await tick()).status, 200);
   assert.deepEqual(writes, [archive, tracking, tracking]);
 });
+
+test('/export saves an interruption marker before either workbook reaches Telegram', async t => {
+  const { db, call } = workerTracker(t);
+  const current = id => db.prepare('SELECT value FROM settings WHERE key=?').get('telegram_export:1:' + id)?.value;
+  const files = [], reports = [];
+  fixtureFetch = async (address, options) => {
+    const url = new URL(address);
+    assert.equal(url.hostname, 'api.telegram.org');
+    if (url.pathname.endsWith('/sendDocument')) {
+      const file = options.body.get('document');
+      files.push(file.name);
+      assert.equal(current(41), files.length === 1 ? 'archive-unconfirmed' : 'tracking-unconfirmed');
+      return documentReceipt(file, 100 + files.length);
+    }
+    assert.ok(url.pathname.endsWith('/sendMessage'));
+    reports.push(JSON.parse(options.body).text);
+    return Response.json({ ok: true, result: { message_id: 200 + reports.length, chat: { id: 1 } } });
+  };
+  const cmd = (message_id, text = '/export') => call('/update', { message: {
+    message_id, text, from: { id: 1 }, chat: { id: 1, type: 'private' },
+  } });
+  assert.deepEqual(await (await cmd(41)).json(), { ok: true, exported: true });
+  assert.equal(current(41), '1');
+  const seed = db.prepare('INSERT INTO settings(key,value) VALUES(?,?)');
+  for (const [id, file] of [[42, 'archive'], [44, 'tracking']]) {
+    seed.run('telegram_export:1:' + id, file + '-unconfirmed');
+    assert.deepEqual(await (await cmd(id)).json(), { ok: true, exported: false, unconfirmed: true });
+    await cmd(id + 1, '/sync');
+    assert.match(reports.at(-1), file === 'archive' ? /تعذّر تأكيد وصول ملف الأرشيف/u
+      : /تأكّد إرسال الأرشيف؛ تعذّر تأكيد وصول ملف المتابعة/u);
+    assert.match(reports.at(-1), /هذا الطلب لن يُعاد تلقائيًا/u);
+    assert.equal(current(id), file + '-unconfirmed');
+  }
+  assert.deepEqual(files, ['أرشيف الرسائل.xlsx', 'متابعة التكليفات.xlsx']);
+});

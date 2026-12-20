@@ -2983,6 +2983,30 @@ async function check(bundle, tooling) {
     runtime = undefined;
     console.log('Local workerd explained unsupported Excel download arguments once across restart without starting file delivery.');
 
+    // With the worker stopped, emulate a process exit after initiating
+    // each file send but before committing a delivery confirmation.
+    const interruptedStore = findDisposableTracker(stateDir, [2150, 2154]);
+    const interruptedSeed = new DatabaseSync(interruptedStore);
+    try {
+      const saveAttempt = interruptedSeed.prepare('INSERT INTO settings(key,value) VALUES (?,?)');
+      saveAttempt.run('telegram_export:7:2163', 'archive-unconfirmed');
+      saveAttempt.run('telegram_export:7:2164', 'tracking-unconfirmed');
+    } finally { interruptedSeed.close(); }
+    runtime = boot();
+    const beforeInterruptedDownloads = downloads.length;
+    for (const message_id of [2163, 2164]) {
+      await webhook({ message_id, text: '/export' }, { ok: true, exported: false, unconfirmed: true });
+    }
+    await webhook({ message_id: 2165, text: '/sync' });
+    assert.match(sends.at(-1).text, /تأكّد إرسال الأرشيف؛ تعذّر تأكيد وصول ملف المتابعة/u);
+    assert.match(sends.at(-1).text, /هذا الطلب لن يُعاد تلقائيًا/u);
+    assert.equal(downloads.length, beforeInterruptedDownloads);
+    await webhook({ message_id: 2166, text: '/export' }, { ok: true, exported: true });
+    assert.deepEqual(downloads.slice(beforeInterruptedDownloads), ['أرشيف الرسائل.xlsx', 'متابعة التكليفات.xlsx']);
+    await runtime.dispose();
+    runtime = undefined;
+    console.log('Local workerd held interrupted Excel sends after restart and sent both files only for a fresh request.');
+
     stateDir = mkdtempSync(join(dataDir, 'replacement-day-probe-'));
     runtime = boot();
     const replacement = { ...datedRequest, message_id: 2060, text: 'أرسل التقرير الأحد، بدل بكرا الساعة ١٧' };
