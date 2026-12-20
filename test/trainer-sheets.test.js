@@ -1869,15 +1869,18 @@ for (const outside of [false, true]) test(
       async write(id, changes) { writes.push(id); applyCellChanges(book, changes); },
     }, fixed, clock);
     let reportId = 700;
-    const report = async mapping => {
+    const report = async (mapping, filters = { month: '2026-01' }) => {
       let value;
-      await sendSyncReport(db, [mapping], { message_id: reportId++, chat: { id: 7 } }, { month: '2026-01' },
+      await sendSyncReport(db, [mapping], { message_id: reportId++, chat: { id: 7 } }, filters,
         async text => { value = text; }, clock);
+      assert.ok(value.length <= 4096);
       assert.doesNotMatch(value, /synthetic-jan-workbook|synthetic-other-workbook|طلب خاص|عنوان خاص|[a-f0-9]{64}/u);
       return value;
     };
     await assert.rejects(sync([changed]), /Conflicting plan weeks/u);
-    assert.match(await report(changed), /اختيار الأسبوع المحفوظ للتكليف #1 لا يطابق الربط الحالي[^\n]+\/planweek/u);
+    for (const filters of [undefined, {}]) {
+      assert.match(await report(changed, filters), /اختيار الأسبوع المحفوظ للتكليف #1 لا يطابق الربط الحالي[^\n]+\/planweek/u);
+    }
     const reportScoped = async mapping => {
       const message = { message_id: reportId++, chat: { id: 7 } };
       let value;
@@ -1914,14 +1917,17 @@ for (const outside of [false, true]) test(
     assert.match(await reportScoped(changed), /\/planweek 1/u);
     const moveForPreview = db.prepare('UPDATE tasks SET due_at=? WHERE id=1');
     moveForPreview.run('2026-02-13T15:00:00Z');
-    const movedReport = await reportScoped(changed);
-    assert.match(movedReport, /آخر فحص[^\n]+التكليف لم يعد ضمن نطاق الملف[^\n]+لم يتأكّد تحديث الملف/u);
-    assert.doesNotMatch(movedReport, /\/(?:planpreview|planweek|task)\b|2026-02/u);
-    assert.doesNotMatch(movedReport, draftIssue);
+    for (const movedReport of [await reportScoped(changed), await report(changed), await report(changed, {})]) {
+      const oldFile = movedReport.match(/آخر فحص[^\n]+التكليف لم يعد ضمن نطاق الملف[^\n]+لم يتأكّد تحديث الملف[^\n]*/u)?.[0];
+      assert.ok(oldFile);
+      assert.doesNotMatch(oldFile, /\/(?:planpreview|planweek|task)\b|2026-02/u);
+      assert.doesNotMatch(movedReport, draftIssue);
+    }
     moveForPreview.run('2026-02-30T15:00:00Z');
-    const invalidNewDate = await reportScoped(changed);
-    assert.match(invalidNewDate, /آخر فحص[^\n]+تاريخ التكليف الحالي غير صالح/u);
-    assert.doesNotMatch(invalidNewDate, /\/(?:planpreview|planweek|task)\b|2026-02-30/u);
+    for (const invalidNewDate of [await reportScoped(changed), await report(changed, {})]) {
+      assert.match(invalidNewDate, /آخر فحص[^\n]+تاريخ التكليف الحالي غير صالح/u);
+      assert.doesNotMatch(invalidNewDate, /\/(?:planpreview|planweek|task)\b|2026-02-30/u);
+    }
     moveForPreview.run(before.task.due_at);
     setDueDraft.run(null);
     assert.doesNotMatch(await reportScoped(changed), draftIssue);
@@ -1969,10 +1975,11 @@ for (const outside of [false, true]) test(
     assert.deepEqual(reads, []);
     assert.deepEqual(writes, []);
     overwrite.run(JSON.stringify(row));
-    const choice = await reportScoped(trainer);
-    assert.match(choice, /آخر فحص[^\n]+اختيار الأسبوع 3 محفوظ محليًا[^\n]+لم يتأكّد تحديث الملف[^\n]+\/planpreview 1/u);
-    assert.match(choice, /الملفات: 1 · بها مشكلة: 1/u);
-    assert.doesNotMatch(choice, /\/(?:planweek|task)\b|آخر نجاح مؤكّد|تعديل الموعد لم يُحفظ/u);
+    for (const choice of [await reportScoped(trainer), await report(trainer), await report(trainer, {})]) {
+      assert.match(choice, /آخر فحص[^\n]+اختيار الأسبوع 3 محفوظ محليًا[^\n]+لم يتأكّد تحديث الملف[^\n]+\/planpreview 1/u);
+      assert.match(choice, /الملفات: 1 · بها مشكلة: 1/u);
+      assert.doesNotMatch(choice, /\/(?:planweek|task)\b|آخر نجاح مؤكّد|تعديل الموعد لم يُحفظ/u);
+    }
     setDueDraft.run(dueDraft);
     setDraft.run(pendingDraft);
     const choiceDuringEdits = await reportScoped(trainer);

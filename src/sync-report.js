@@ -714,9 +714,11 @@ function buildReport(db, trainers, { month, alias, localId }, asOf, { runtime = 
       Number.isSafeInteger(state.issue.taskId) && state.issue.taskId > 0;
     const planPreview = state.issue?.code === 'plan_week_conflict'
       ? planPlacementPreview(db, [target], state.issue.taskId) : null;
+    // A historical conflict remains visible until the next sync, but any
+    // action it suggests must still make sense for the current saved plan.
     const showCurrentPlan = state.issue?.code === 'plan_week_conflict' &&
-      ((month && trainer) || planPreview?.hasTaskCard !== true ||
-        (planPreview && 'mapped' in planPreview && planPreview.hasDraft));
+      ((month && trainer) || !planPreview?.hasTaskCard || !('mapped' in planPreview) || !planPreview.mapped ||
+        planPreview.trainerId !== targetTrainer.id || planPreview.hasDraft || planPreview.week != null);
     const issue = !state.issue ? '' : showCurrentPlan
       ? `${currentPlanConflictText(planPreview, target, state.issue)}. `
       : state.issue.code === 'record_link' ? `${archivedRequestIssueText(db, target, state.issue)}. `
