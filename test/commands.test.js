@@ -3956,6 +3956,45 @@ test('/kpiholds privately pages through matching confirmed exclusions without ru
   assert.deepEqual(snapshot(), before);
 });
 
+test('a trainer-scoped KPI hold list does not load other archived note bodies', async t => {
+  const { kpiHoldKey } = require('../src/kpi-hold-receipt');
+  const { archivedKpiHoldContext } = require('../src/trainer-sheet-data');
+  const { parseKpiHoldsRequest, sendKpiHoldsReport } = require('../src/sync-report');
+  const trainers = [{ id: 'a', name: 'أحمد' }, { id: 'b', name: 'سارة' }];
+  const { filename } = fixture(t, db => {
+    loadTrainers(db, trainers);
+    const note = 'تقييم جودة الشرح للأسبوع ٤ شهر ٢٠٢٦-١٢: ٧٦٪';
+    const put = db.prepare(`INSERT INTO messages(id,message_key,trainer_id,type,review,original_text,received_at)
+      VALUES (?,? ,?,'note','recorded',?,'invalid date')`);
+    const save = db.prepare('INSERT INTO settings(key,value) VALUES (?,?)');
+    for (const [id, trainerId] of [[1, 'a'], [2, 'b']]) {
+      put.run(id, 'held:' + id, trainerId, note);
+      const { binding } = archivedKpiHoldContext(db, id);
+      save.run(kpiHoldKey(id), JSON.stringify({ binding, held: true, version: 'a'.repeat(16) }));
+    }
+    db.exec(`WITH RECURSIVE ids(id) AS (VALUES(3) UNION ALL SELECT id+1 FROM ids WHERE id<4002)
+      INSERT INTO messages(id,message_key,trainer_id,type,review,original_text,received_at)
+      SELECT id,'outside:' || id,'b','note','recorded','محتوى تجريبي آخر','invalid date' FROM ids`);
+    db.prepare(`INSERT INTO settings(key,value) SELECT ? || id, ? FROM messages WHERE id >= 3`)
+      .run(kpiHoldKey(''), JSON.stringify({ binding: 'b'.repeat(64), held: true, version: 'b'.repeat(16) }));
+  });
+  const db = openDb(filename);
+  t.after(() => db.close());
+  const archiveReads = [];
+  const observer = { prepare(sql) {
+    const query = db.prepare(sql);
+    if (!/SELECT id,message_key,trainer_id,original_text,original_at,received_at,revision/u.test(sql)) return query;
+    return { get(id) { archiveReads.push(id); return query.get(id); } };
+  } };
+  const message = { message_id: 500, chat: { id: 7 }, text: '/kpiholds 2026-12 id a' };
+  let reply;
+  await sendKpiHoldsReport(observer, trainers, message, parseKpiHoldsRequest(message), async text => { reply = text; });
+  assert.deepEqual(archiveReads, [1]);
+  assert.match(reply, /\/kpicard 1\b/u);
+  assert.doesNotMatch(reply, /\/kpicard [2-9]|سارة|٧٦٪|محتوى تجريبي/u);
+  assert.equal(db.prepare('SELECT count(*) AS total FROM messages').get().total, 4002);
+});
+
 test('/planmissing privately lists exact missing plan rows including closed and undated tasks', async t => {
   const start = '2025-12-31T22:00:00Z', jan3 = '2026-01-03T12:00:00Z', old = '2025-12-31T21:59:59Z';
   const { request, options, filename } = fixture(t, db => {

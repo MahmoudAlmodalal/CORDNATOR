@@ -509,7 +509,8 @@ function activeKpiHoldsPage(db, trainers, targets, month, before, limit) {
   const rows = [];
   let count = 0;
   if (scoped.size) {
-    for (const { id, binding } of activeKpiHoldReceipts(db)) {
+    const trainerId = scoped.size === 1 ? scoped.keys().next().value : null;
+    for (const { id, binding } of activeKpiHoldReceipts(db, trainerId)) {
       if (before != null && id >= before) continue;
       const context = archivedKpiHoldContext(db, id);
       if (context?.binding !== binding) continue;

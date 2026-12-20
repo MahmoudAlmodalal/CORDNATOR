@@ -38,8 +38,14 @@ function unreadableKpiHoldCount(db) {
   return count;
 }
 
-function* activeKpiHoldReceipts(db) {
-  for (const { key, value } of db.prepare('SELECT key,value FROM settings WHERE key GLOB ?').iterate(prefix + '*')) {
+function* activeKpiHoldReceipts(db, trainerId = null) {
+  // A scoped report needs only receipt rows for that trainer's recorded notes.
+  // The all-records scan remains useful to diagnose orphaned receipts in backups.
+  const candidates = trainerId == null
+    ? db.prepare('SELECT key,value FROM settings WHERE key GLOB ?').iterate(prefix + '*')
+    : db.prepare(`SELECT s.key,s.value FROM messages m JOIN settings s ON s.key = ? || m.id
+      WHERE m.trainer_id=? AND m.type='note' AND m.review='recorded'`).iterate(prefix, trainerId);
+  for (const { key, value } of candidates) {
     const suffix = key.slice(prefix.length);
     const id = Number(suffix);
     if (!/^[1-9]\d*$/u.test(suffix) || !Number.isSafeInteger(id)) continue;
