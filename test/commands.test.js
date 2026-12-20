@@ -4634,3 +4634,45 @@ test('forwarded numbered commands do not reopen task, evaluation or correction c
   assert.equal(read(db => db.prepare("SELECT value FROM settings WHERE key='export_pending'").get().value), '1');
   assert.deepEqual(snapshot().slice(0, 2), before.slice(0, 2), 'direct viewing leaves the task and correction draft unchanged');
 });
+
+test('/pending توضيح الموعد explains a foreign clock without exposing it or changing reminders', async t => {
+  const at = '2026-01-15T12:00:00Z';
+  const original = 'أرسل التقرير بكرا GMT+3 الساعة ٥ المسا';
+  const foreign = JSON.stringify(parseDue(original, at).draft);
+  const ordinary = JSON.stringify(parseDue('التسليم بكرا الصبح', at).draft);
+  const { request, filename } = fixture(t, db => {
+    db.exec("INSERT INTO trainers(id,name,alias) VALUES ('a','مدرب أول','أحمد'),('b','مدرب ثان','سليم')");
+    const insert = db.prepare("INSERT INTO tasks(id,trainer_id,title,due_at,due_draft,status,last_reminder_for) VALUES (?,?,?,?,?,'waiting',?)");
+    insert.run(1, 'a', original, null, foreign, null);
+    insert.run(2, 'a', 'تعديل موعد محفوظ GMT+3', '2026-01-14T14:30:00Z', foreign, '2026-01-14T14:30:00Z');
+    insert.run(3, 'a', 'اختيار ساعة', null, ordinary, null);
+    insert.run(4, 'b', 'موعد مدرب آخر', null, foreign, null);
+    const link = db.prepare("INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,task_id) VALUES (?,?,?,?,?,'request','recorded',?)");
+    for (const [id, trainer] of [[1, 'a'], [2, 'a'], [3, 'a'], [4, 'b']]) {
+      link.run(id, 'fixture:zone:' + id, original, at, trainer, id);
+    }
+    db.prepare('INSERT INTO settings(key,value) VALUES (?,?)').run('export_pending', '1');
+  });
+  const snapshot = () => {
+    const db = openDb(filename);
+    try { return [db.prepare('SELECT * FROM tasks ORDER BY id').all(), db.prepare("SELECT value FROM settings WHERE key='export_pending'").get()]; }
+    finally { db.close(); }
+  };
+  const before = snapshot(), sent = [];
+  const api = { async send(text) { sent.push(text); },
+    async card() { assert.fail('diagnostics must not edit cards'); },
+    async upload() { assert.fail('diagnostics must not start exports'); } };
+  const command = '/pending توضيح الموعد #أحمد';
+  await request(command, api, 80, 99);
+  await request(command, api, 81, 7, 'group');
+  assert.deepEqual(sent, []);
+  await request(command, api, 82);
+  assert.match(sent[0], /تكليف #1[^\n]+موعد بانتظار التحديد · توقيت مختلف؛ حدّد الموعد بتوقيت القدس · \/task 1/u);
+  assert.match(sent[0], /تكليف #2[^\n]+2026-01-14 16:30 \(متأخر\) · تعديل الموعد بانتظار الاختيار · توقيت مختلف؛ حدّد الموعد بتوقيت القدس · \/task 2/u);
+  assert.match(sent[0], /اختيار ساعة[^\n]+موعد بانتظار التحديد · \/task 3/u);
+  assert.doesNotMatch(sent[0], /GMT\+3|الساعة ٥|موعد مدرب آخر/u);
+  await request('/pending', api, 83);
+  assert.doesNotMatch(sent[1], /توقيت مختلف؛ حدّد الموعد/u);
+  assert.equal(sent.length, 2);
+  assert.deepEqual(snapshot(), before);
+});

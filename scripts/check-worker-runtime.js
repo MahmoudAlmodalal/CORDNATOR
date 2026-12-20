@@ -2721,6 +2721,11 @@ async function check(bundle, tooling) {
     assert.deepEqual(reminderAttempts.slice(reminderBaseline).map(message => message.reply_parameters?.message_id),
       [keptCard, localCard]);
     assert.match(reminderAttempts.at(-1).text, /الموعد: 2020-01-17 17:00 بتوقيت القدس/u);
+    const beforeZoneQueue = [reminderAttempts.length, downloads.length, edits.length];
+    await webhook({ message_id: 2027, text: '/pending توضيح الموعد' });
+    assert.match(sends.at(-1).text, /موعد بانتظار التحديد · توقيت مختلف؛ حدّد الموعد بتوقيت القدس · \/task 2015/u);
+    assert.doesNotMatch(sends.at(-1).text, /GMT\+3|الساعة ٥ ونص/u);
+    assert.deepEqual([reminderAttempts.length, downloads.length, edits.length], beforeZoneQueue);
     await webhook({ message_id: 2016, text: '/task 2015' });
     assert.equal(edits.at(-1).message_id, foreignCard);
     assert.match(edits.at(-1).text, /الموعد مكتوب بتوقيت آخر/u);
