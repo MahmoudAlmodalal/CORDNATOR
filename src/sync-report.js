@@ -454,7 +454,10 @@ function currentPlanConflictText(current, target, issue) {
     const currentWeek = current.source === 'saved' ? `اختيار الأسبوع ${current.week} محفوظ محليًا`
       : current.source === 'explicit' ? `الأسبوع الحالي محدّد محليًا من الطلب: ${current.week}`
         : `الأسبوع الحالي محسوب محليًا من التاريخ: ${current.week}`;
-    return `${history}؛ ${currentWeek}. ${pending}`;
+    const preview = `؛ معاينة الخطة: /planpreview ${issue.taskId}`;
+    const deadlineDraft = current.hasDueDraft ? '؛ تعديل الموعد لم يُحفظ بعد؛ المعاينة تخصّ الشهر المحفوظ' : '';
+    const correction = current.hasDraft ? `؛ مسودّة تصحيح قيد المراجعة: /pending تصحيح id ${target.trainer.id}` : '';
+    return `${history}؛ ${currentWeek}. ${pending}${preview}${deadlineDraft}${correction}`;
   }
   const why = current.problem === 'unreadable' ? 'اختيار الأسبوع المحفوظ غير قابل للقراءة'
     : current.problem === 'stale' ? 'اختيار الأسبوع المحفوظ لا يطابق الربط الحالي'
