@@ -411,9 +411,11 @@ function taskDateIssueText(db, target, taskId) {
     return current.cardLinked ? `${detail}؛ راجع البطاقة عبر /task ${taskId}`
       : withBrokenRequestReview(db, target.trainer.id, taskId, `${detail}؛ الطلب غير مسجّل، راجع الأرشيف`);
   }
-  const detail = current.month === target.month ? 'التاريخ صالح الآن محليًا'
+  const sameMonth = current.month === target.month;
+  const detail = sameMonth ? 'التاريخ صالح الآن محليًا'
     : `أصبح التكليف ضمن خطة شهر ${current.month} محليًا`;
-  return `${history}؛ ${detail}. ${pending}`;
+  const preview = sameMonth && current.cardLinked ? `؛ معاينة الخطة: /planpreview ${taskId}` : '';
+  return `${history}؛ ${detail}. ${pending}${preview}`;
 }
 
 function kpiDateIssueText(db, target, issue) {

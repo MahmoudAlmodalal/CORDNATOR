@@ -453,13 +453,23 @@ test('an unusable deadline holds only its trainer’s Sheets and /sync points to
   const priorIssue = savedIssue();
   updateDate('2026-01-16T14:40:00Z');
   await report(88);
-  assert.match(messages.at(-1), /آخر فحص وجد تاريخًا غير صالح[^\n]+التاريخ صالح الآن محليًا[^\n]+لم يتأكّد تحديث الملف/u);
+  assert.match(messages.at(-1), /آخر فحص وجد تاريخًا غير صالح[^\n]+التاريخ صالح الآن محليًا[^\n]+لم يتأكّد تحديث الملف[^\n]+\/planpreview 1/u);
   assert.match(messages.at(-1), /بها مشكلة: 1/u);
   assert.doesNotMatch(messages.at(-1), /14:40|16:40|أرسل الحضور|راجع البطاقة عبر \/task 1/u);
+  const followPlan = messages.at(-1).match(/معاينة الخطة: (\/planpreview 1)\b/u)?.[1];
+  assert.ok(followPlan);
+  await run({ ...options, update: { message: {
+    message_id: 100, chat: { id: 7, type: 'private' }, from: { id: 7 }, text: followPlan,
+  } } });
+  assert.match(messages.at(-1), /معاينة خطة التكليف #1 · 2026-01[^]*الموعد المحفوظ: 2026-01-16/u);
+  assert.match(messages.at(-1), /ليست تأكيدًا للكتابة في Google Sheets/u);
+  assert.equal(savedIssue(), priorIssue);
+  assert.deepEqual(reads, ['fake-january-b']);
+  assert.deepEqual(writes, ['fake-january-b']);
   updateDate('2026-01-31T22:30:00Z'); // February in Jerusalem, January in UTC.
   await report(89);
   assert.match(messages.at(-1), /أصبح التكليف ضمن خطة شهر 2026-02 محليًا[^\n]+لم يتأكّد تحديث الملف/u);
-  assert.doesNotMatch(messages.at(-1), /22:30|00:30|راجع البطاقة عبر \/task 1/u);
+  assert.doesNotMatch(messages.at(-1), /22:30|00:30|راجع البطاقة عبر \/task 1|\/planpreview 1/u);
   assert.equal(savedIssue(), priorIssue, 'read-only diagnostics do not change the saved workbook failure');
   updateDate('2026-02-30T13:00:00Z');
 
@@ -471,7 +481,7 @@ test('an unusable deadline holds only its trainer’s Sheets and /sync points to
   changeReview('pending');
   await report(90);
   assert.match(messages.at(-1), /تاريخ غير صالح للتكليف #1؛ الطلب غير مسجّل، راجع الأرشيف/u);
-  assert.doesNotMatch(messages.at(-1), /\/task 1\b|أرسل الحضور|fake-january/u);
+  assert.doesNotMatch(messages.at(-1), /\/(?:task|planpreview) 1\b|أرسل الحضور|fake-january/u);
   const followReview = async (pattern, message_id, expected) => {
     const command = messages.at(-1).match(pattern)?.[1];
     assert.ok(command);
@@ -500,7 +510,7 @@ test('an unusable deadline holds only its trainer’s Sheets and /sync points to
   updateDate('2026-01-16T14:40:00Z');
   await report(93);
   assert.match(messages.at(-1), /التاريخ صالح الآن محليًا[^\n]+لم يتأكّد تحديث الملف/u);
-  assert.doesNotMatch(messages.at(-1), /قائمة المراجعة:|\/task 1\b|14:40|fake-january/u);
+  assert.doesNotMatch(messages.at(-1), /قائمة المراجعة:|\/task 1\b|\/planpreview 1|14:40|fake-january/u);
   assert.equal(savedIssue(), priorIssue);
   changeReview('recorded');
   updateDate('2026-02-30T13:00:00Z');
@@ -515,7 +525,7 @@ test('an unusable deadline holds only its trainer’s Sheets and /sync points to
     changeLink(trainer, task);
     await report(91 + i);
     assert.match(messages.at(-1), /تاريخ غير صالح للتكليف #1؛ رابط الطلب غير صالح/u);
-    assert.doesNotMatch(messages.at(-1), /\/task 1\b|أرسل الحضور|fake-january/u);
+    assert.doesNotMatch(messages.at(-1), /\/(?:task|planpreview) 1\b|أرسل الحضور|fake-january/u);
     await followReview(/قائمة المراجعة: (\/pending روابط الطلبات id a)/u, 98 + i,
       i === 0 ? /#1 · المدرّب في الأرشيف لا يطابق التكليف/u : /#1 · الطلب القديم بلا رقم تكليف مرتبط/u);
   }
