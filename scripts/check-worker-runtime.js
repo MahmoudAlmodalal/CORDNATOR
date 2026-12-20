@@ -1780,6 +1780,9 @@ async function check(bundle, tooling) {
       { name: 'malformed-replacement-clock', anchor: '2020-01-14T09:00:00Z',
         when: 'بكرا ١٧:٩٩ بدل الساعة ١٦', day: '2020-01-15', forwardDelay: 0, replacementClock: true,
         chosen: '١٦:٣٠', localTime: '16:30', utcTime: '14:30' },
+      { name: 'mixed-clock-replacement', anchor: '2020-01-14T09:00:00Z',
+        when: 'بكرا ٥ ونص المسا، بدل الساعة ٦ وربع المسا', day: '2020-01-15', forwardDelay: 0, replacementClock: true,
+        chosen: '١٧:٤٥', localTime: '17:45', utcTime: '15:45', replayOriginal: true },
       { name: 'spoken-third-hour', anchor: '2020-01-14T09:00:00Z', when: 'بكرا المسا', day: '2020-01-15',
         forwardDelay: 0, chosen: 'الساعة ٥ إلا تلت المسا', localTime: '16:40', utcTime: '14:40' },
       { name: 'fractional-delivery-range', anchor: '2020-01-14T09:00:00Z', when: 'بكرا بين ٥ إلا تلت والـ٦ مساءً',
@@ -1844,6 +1847,7 @@ async function check(bundle, tooling) {
       const beforeMorning = readMorning();
       assert.equal(beforeMorning.due_at, null);
       const savedHourDraft = JSON.parse(beforeMorning.due_draft);
+      if (fixture.replacementClock) assert.equal(savedHourDraft.replacedClockReview, true);
       if (fixture.invalidCorrectionClock) assert.equal(savedHourDraft.invalidCorrectionClockReview, true);
       assert.equal(savedHourDraft.day, fixture.dateRange ? null : fixture.day);
       assert.equal(savedHourDraft.hour, null);
@@ -1855,6 +1859,10 @@ async function check(bundle, tooling) {
       assert.equal(beforeMorning.last_reminder_for, null);
 
       runtime = boot();
+      if (fixture.replacementClock) {
+        await webhook({ message_id: 1756, text: '/pending توضيح الموعد' });
+        assert.match(sends.at(-1).text, / · ورد استبدال للساعة · \/task 1751$/u);
+      }
       if (fixture.dateRange) {
         await webhook({ message_id: 1756, text: '/pending توضيح الموعد' });
         assert.match(sends.at(-1).text, / · موعد بانتظار التحديد · نطاق تواريخ يحتاج موعدًا محددًا · \/task 1751$/u);

@@ -689,7 +689,12 @@ const compactRangeEnd = String.raw`(?=\s*(?:\.(?!\d)|[،,؛;!?؟)]|$))`;
 const colloquialFromClockRange = String.raw`(?:${markedRangeClock}${markedTillClock}${clockPhraseEnd}|${bareRangeHour}${markedTillClock}${compactRangeEnd}|${markedRangeClock}${colloquialTill}${bareRangeHour}${compactRangeEnd})`;
 const periodMarkedHour = String.raw`(?:[01]?\d|2[0-3]|${namedHour})(?:${inlineClockFractionGap}(?:${inlineClockFraction}))?${inlineSpace}(?:${clockQualifierWords})`;
 const writtenRangeEndpoint = String.raw`(?:${markedRangeClock}|${periodMarkedHour})`;
-const replacedBareClock = dayPhrase(String.raw`${periodMarkedHour}${replacementConnector}${writtenRangeEndpoint}`);
+const replacedBareClock = dayPhrase(String.raw`${periodMarkedHour}${replacementConnector}${periodMarkedHour}`);
+// Both clocks do not need a label, but the unlabelled endpoint must have
+// a period. Keep amounts such as "instead of six pages" outside the pair.
+const markedReplacementClock = String.raw`(?:${clockLabel}${periodMarkedHour}|${replacementClockEndpoint})`
+  .replaceAll(String.raw`\s`, String.raw`[^\S\r\n\u2028\u2029]`);
+const replacedMixedClock = dayPhrase(String.raw`(?:${markedReplacementClock}${replacementConnector}${periodMarkedHour}|${periodMarkedHour}${replacementConnector}${markedReplacementClock})`);
 // Two marked clocks can appear in prose. One unmarked hour needs a word
 // separator and a closed phrase, so units and decimals aren't stripped.
 const compactDeliveryClockRange = String.raw`${writtenRangeEndpoint}(?:${dateRangeConnector}${writtenRangeEndpoint}|${inlineSpace}للساع[ةه]\s*${markedHourValue})`;
@@ -1113,7 +1118,8 @@ function parseDue(text, anchorIso) {
   }
   // Preserve an independently identified date, but do not reuse either
   // clock when "instead" explicitly connects two written times.
-  if (replacedDeliveryClock.test(deadlineText) || (adjacentClocks.length && replacedBareClock.test(deadlineText))) {
+  if (replacedDeliveryClock.test(deadlineText) || (markedClock && replacedMixedClock.test(deadlineText)) ||
+      (adjacentClocks.length && replacedBareClock.test(deadlineText))) {
     return finish({ ...dateDraft, hour: null, minute: 0, period: null, replacedClockReview: true });
   }
   if (deliveryClockRange.test(deadlineText)) {

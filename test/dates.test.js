@@ -3219,3 +3219,21 @@ test('an unlabelled hour with a spoken fraction and a period stays tied to its d
   assert.equal(midnight.draft?.nightBoundary, true);
   assert.equal(midnight.draft?.minute, 45);
 });
+
+test('replacing a clock keeps its date but never selects between marked and colloquial times', () => {
+  const at = '2026-12-31T22:10:00Z';
+  for (const phrase of [
+    'التسليم بكرا الساعة ٥ المسا بدل ٦ المسا',
+    'التسليم بكرا ٥ المسا بدل الساعة ٦ المسا',
+    'التسليم بكرا الساعة ٥ ونص المسا، بدل ٦ وربع المسا',
+    'التسليم بكرا ٥ ونص المسا، بدل الساعة ٦ وربع المسا',
+  ]) {
+    const result = parseDue(phrase, at);
+    assert.deepEqual([result.dueAt, result.draft?.day, result.draft?.hour, result.draft?.replacedClockReview],
+      [null, '2027-01-02', null, true], phrase);
+  }
+  for (const phrase of [
+    'التسليم بكرا الساعة ٥ ونص المسا بدل ٦ صفحات',
+    'أرسل التقرير بدل الملخص بكرا ٥ ونص المسا',
+  ]) assert.equal(parseDue(phrase, at).dueAt, '2027-01-02T15:30:00.000Z', phrase);
+});
