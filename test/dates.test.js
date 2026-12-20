@@ -2992,3 +2992,22 @@ test('a replacement between written clocks cannot schedule the discarded clock',
   assert.equal(zone.draft?.zoneReview, true);
   assert.equal(zone.draft?.day, null);
 });
+
+test('a replacement draft explains which part of the deadline needs confirmation', () => {
+  const at = '2026-12-31T22:10:00Z';
+  const date = parseDue('أرسل التقرير التجريبي الخاص الأحد بدل بكرا الساعة ١٧', at);
+  const clock = parseDue('التسليم بكرا 16:00 بدل الساعة ١٧', at);
+  const savedDate = readDueDraft(JSON.stringify(date.draft));
+  const savedClock = readDueDraft(JSON.stringify(clock.draft));
+  assert.match(duePrompt(savedDate).text, /استبدال لليوم/u);
+  assert.match(duePrompt(savedClock).text, /استبدال للساعة/u);
+  assert.doesNotMatch(duePrompt(savedDate).text, /التجريبي الخاص/u);
+  assert.deepEqual([savedDate.day, savedClock.day, savedClock.hour], [null, '2027-01-02', null]);
+  assert.equal(enterDueDate(savedDate, '٣ يناير ٢٠٢٧ ١٦:٣٠').dueAt, '2027-01-03T14:30:00.000Z');
+  assert.equal(enterDueTime(savedClock, '١٦:٣٠').dueAt, '2027-01-02T14:30:00.000Z');
+  assert.equal(enterDueDate(savedDate, '٣ يناير ٢٠٢٧').draft.replacedDayReview, undefined);
+  assert.equal(clarifyDue(savedClock, 'pm').draft.replacedClockReview, undefined);
+  assert.equal(readDueDraft(JSON.stringify({ ...savedDate, day: '2027-01-03' })), null);
+  assert.equal(readDueDraft(JSON.stringify({ ...savedClock, replacedClockReview: 'fake note' })), null);
+  assert.equal(readDueDraft(JSON.stringify({ ...savedClock, negatedReview: true })), null);
+});

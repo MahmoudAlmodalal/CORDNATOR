@@ -1778,7 +1778,7 @@ async function check(bundle, tooling) {
         when: 'بكرا الساعة ١٧، عفواً، موعد التسليم: الساعة ١٦', day: '2020-01-15', forwardDelay: 0,
         chosen: '١٦:٣٠', localTime: '16:30', utcTime: '14:30' },
       { name: 'replacement-clock', anchor: '2020-01-14T09:00:00Z',
-        when: 'بكرا 16:00 بدل الساعة ١٧', day: '2020-01-15', forwardDelay: 0,
+        when: 'بكرا 16:00 بدل الساعة ١٧', day: '2020-01-15', forwardDelay: 0, replacementClock: true,
         chosen: '١٦:٣٠', localTime: '16:30', utcTime: '14:30' },
       { name: 'spoken-third-hour', anchor: '2020-01-14T09:00:00Z', when: 'بكرا المسا', day: '2020-01-15',
         forwardDelay: 0, chosen: 'الساعة ٥ إلا تلت مساءً', localTime: '16:40', utcTime: '14:40' },
@@ -1815,6 +1815,7 @@ async function check(bundle, tooling) {
       } else {
         assert.match(sends.at(-1).text, /وقت دقيق/u);
       }
+      if (fixture.replacementClock) assert.match(sends.at(-1).text, /ورد استبدال للساعة/u);
       if (fixture.clockRange) {
         assert.match(sends.at(-1).text, /اليوم المختار \(لم يُحفظ\): 2021-01-01 بتوقيت القدس/u);
         assert.match(sends.at(-1).text, /المذكور نطاق ساعات/u);
@@ -2875,7 +2876,10 @@ async function check(bundle, tooling) {
     await webhook(replacement);
     const replacementCard = 100 + sends.length;
     assert.match(sends.at(-1).text, /^الموعد: غير محدد$/mu);
+    assert.match(sends.at(-1).text, /ورد استبدال لليوم/u);
     await restart();
+    await webhook({ message_id: 2062, text: '/pending توضيح الموعد' });
+    assert.match(sends.at(-1).text, / · ورد استبدال لليوم · \/task 2060/u);
     await tick(200);
     assert.equal(reminderAttempts.length, beforeReplacement);
     await webhook({ message_id: 2061, text: '١٩ يناير ٢٠٢٠ ١٦:٣٠', reply_to_message: { message_id: replacementCard } });
