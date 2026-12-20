@@ -2947,6 +2947,14 @@ async function check(bundle, tooling) {
     await webhook(helpMessage);
     await webhook(helpTypo);
     assert.equal(sends.length, beforeDeadlineHelp + 3);
+    const invalidExport = { message_id: 2162, text: '/export ٢٠٢٦-١٢' };
+    await webhook(invalidExport);
+    assert.equal(sends.at(-1).reply_parameters?.message_id, 2162);
+    assert.match(sends.at(-1).text, /\/export دون إضافات/u);
+    assert.doesNotMatch(sends.at(-1).text, /٢٠٢٦/u);
+    await restart();
+    await webhook(invalidExport);
+    assert.equal(sends.length, beforeDeadlineHelp + 4);
 
     await webhook({ message_id: 2152, text: '/pending توضيح الموعد تضارب id a' });
     assert.match(sends.at(-1).text, /تكليف #2150.*أكثر من موعد للتسليم · \/task 2150/u);
@@ -2973,7 +2981,7 @@ async function check(bundle, tooling) {
       [deliveryConflictCard]);
     await runtime.dispose();
     runtime = undefined;
-    console.log('Local workerd explained malformed help commands once across restart without changing queued work.');
+    console.log('Local workerd explained unsupported Excel download arguments once across restart without starting file delivery.');
 
     stateDir = mkdtempSync(join(dataDir, 'replacement-day-probe-'));
     runtime = boot();

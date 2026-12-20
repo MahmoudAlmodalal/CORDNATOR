@@ -1,6 +1,8 @@
 'use strict';
 const { archiveFingerprint, archiveSnapshot, writeWorkbook, localTimestamp } = require('./archive-export');
 const { transaction } = require('./db');
+const { isForwarded, usableMessageId } = require('./archive');
+const { sendCommandReply } = require('./command-reply');
 const { validDestination, readDestinationBinding, destinationKey, sameDestination, destinationLookupIssue, readDestinationIssue } = require('./onedrive-destination');
 const { ProviderRequestError, MicrosoftTokenRefreshError, MissingUploadConfirmationError } = require('./provider-errors');
 const { readThrottle, nextThrottle } = require('./provider-throttle');
@@ -227,4 +229,19 @@ async function exportPending(db, upload, clock = Date.now) {
   });
 }
 
-module.exports = { exportPending, exportStatus, trackingWorkbook };
+function parseExcelDownloadRequest(message, allowAliases = false) {
+  if (!usableMessageId(message?.message_id) || isForwarded(message) || typeof message.text !== 'string') return null;
+  const text = message.text.trim();
+  if (/^\/export$/iu.test(text) || (allowAliases && /^(?:اكسل|إكسل|تصدير|excel)$/iu.test(text))) return 'download';
+  return /^\/export(?=\s)/iu.test(text) ? 'usage' : null;
+}
+
+function sendExcelDownloadNotice(db, message, send, runtime) {
+  const key = `export_command_notice:${message.chat.id}:${message.message_id}`;
+  const notice = runtime === 'Cloudflare'
+    ? 'أرسل /export دون إضافات لطلب ملفَّي Excel الحاليَّين. لم يُطلب تنزيل أو رفع.'
+    : 'تنزيل ملفَّي Excel عبر Telegram متاح في Cloudflare فقط. استخدم /sync لمعرفة حالة الرفع في n8n.';
+  return sendCommandReply(db, key, send, () => notice);
+}
+
+module.exports = { exportPending, exportStatus, trackingWorkbook, parseExcelDownloadRequest, sendExcelDownloadNotice };

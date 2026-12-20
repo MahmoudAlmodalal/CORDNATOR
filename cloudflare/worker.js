@@ -2,10 +2,10 @@ import { DurableObject } from 'cloudflare:workers';
 import { cloudflareTrainerDirectory } from '../src/cloudflare-trainers.js';
 import { initSchema, loadTrainers, TrainerDirectoryError } from '../src/db.js';
 import { handleUpdate, settleUpdate, deliverCard, cardLookupInput, isGroupedKpiCardAction, passiveCardUpdate, PassiveCardDeliveryFailure, acknowledgeDirectoryHeldUpdate } from '../src/bot.js';
-import { authorized, usableMessageId, isForwarded } from '../src/archive.js';
+import { authorized, usableMessageId } from '../src/archive.js';
 import { sendSummary, parsePendingRequest, sendOpenTasks } from '../src/summary.js';
 import { sendReminders, remindDuringDirectoryFailure } from '../src/reminders.js';
-import { exportPending, trackingWorkbook } from '../src/exports.js';
+import { exportPending, trackingWorkbook, parseExcelDownloadRequest, sendExcelDownloadNotice } from '../src/exports.js';
 import { folderMetadataUrl, readFolderMetadata, workbookUploadUrl } from '../src/onedrive-destination.js';
 import { archiveSnapshot } from '../src/archive-export.js';
 import { readTelegramArchiveReceipt } from '../src/export-receipts.js';
@@ -363,7 +363,7 @@ export class TrainerTrackerDO extends DurableObject {
     const clock = Date.now;
     const telegram = telegramDelivery(this.db, telegramApi(config.token, config.chatId), clock);
     const message = update?.message;
-    const text = message?.text?.trim();
+    const excelDownload = parseExcelDownloadRequest(message, true);
     const oneDrive = oneDriveConfigStatus(this.env);
     const uploader = createUploader(this.env, oneDrive.configured);
     const now = new Date(clock());
@@ -396,6 +396,10 @@ export class TrainerTrackerDO extends DurableObject {
       }
       if (isHelpRequest(message)) {
         await sendHelp(this.db, message, reply, 'Cloudflare');
+        return { ok: true };
+      }
+      if (excelDownload === 'usage') {
+        await sendExcelDownloadNotice(this.db, message, reply, 'Cloudflare');
         return { ok: true };
       }
       const missingPlan = parsePlanMissingRequest(message);
@@ -449,8 +453,8 @@ export class TrainerTrackerDO extends DurableObject {
         }
         throw error;
       }
-      // A forwarded command is archived content, not permission to send both files.
-      if (message && !isForwarded(message) && text && /^(\/export|اكسل|إكسل|تصدير|excel)$/i.test(text)) {
+      // A direct download still requires a valid directory after the usage check.
+      if (excelDownload === 'download') {
         const result = await this.sendExcelToTelegram(telegram, message, clock);
         telegram.finish();
         return result;

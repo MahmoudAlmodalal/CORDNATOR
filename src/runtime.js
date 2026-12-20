@@ -4,7 +4,7 @@ const { handleUpdate, settleUpdate, deliverCard, cardLookupInput, isGroupedKpiCa
 const { authorized } = require('./archive');
 const { sendSummary, parsePendingRequest, sendOpenTasks } = require('./summary');
 const { sendReminders, remindDuringDirectoryFailure } = require('./reminders');
-const { exportPending } = require('./exports');
+const { exportPending, parseExcelDownloadRequest, sendExcelDownloadNotice } = require('./exports');
 const { sheetTargets, syncTrainerSheets } = require('./trainer-sheets');
 const { parseSyncRequest, sendSyncReport, parseKpiHoldsRequest, sendKpiHoldsReport } = require('./sync-report');
 const { isHelpRequest, sendHelp } = require('./help');
@@ -45,6 +45,10 @@ async function execute({
     if (await acknowledgeDirectoryHeldUpdate(db, update, config, telegram)) { telegram.finish(); return; }
     if (isHelpRequest(message)) {
       await sendHelp(db, message, reply);
+      return;
+    }
+    if (parseExcelDownloadRequest(message)) {
+      await sendExcelDownloadNotice(db, message, reply, 'n8n');
       return;
     }
     const syncRequest = parseSyncRequest(message);

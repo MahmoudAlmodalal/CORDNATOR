@@ -4942,3 +4942,35 @@ test('unknown help topics reply once without retrying queued work', async t => {
   try { assert.equal(db.prepare("SELECT value FROM settings WHERE key='export_pending'").get().value, '1'); }
   finally { db.close(); }
 });
+
+test('n8n redirects direct Excel downloads without processing its export queue', async t => {
+  const { parseExcelDownloadRequest } = require('../src/exports');
+  const command = { message_id: 90, text: '/export' };
+  assert.equal(parseExcelDownloadRequest({ ...command, forward_date: 1768478300 }, true), null);
+  assert.equal(parseExcelDownloadRequest({ ...command, forward_origin: { type: 'user' } }, true), null);
+  assert.equal(parseExcelDownloadRequest({ ...command, text: '/export_status' }, true), null);
+  assert.equal(parseExcelDownloadRequest({ ...command, text: 'Excel' }), null);
+  assert.equal(parseExcelDownloadRequest({ ...command, text: 'Excel' }, true), 'download');
+  const { request, filename } = fixture(t, db => {
+    db.exec("INSERT INTO settings(key,value) VALUES ('export_pending','1')");
+  });
+  const sent = [];
+  const api = { async send(text, replyTo) { sent.push({ text, replyTo }); },
+    async card() { assert.fail('download redirect must not open cards'); },
+    async upload() { assert.fail('download redirect must not retry OneDrive'); },
+    get sheets() { assert.fail('download redirect must not open Sheets'); } };
+  await request('/export', api, 91, 99);
+  await request('/export', api, 91, 7, 'group');
+  assert.deepEqual(sent, []);
+  await request('/export', api, 92);
+  await request('/export', api, 92);
+  await request('/export ٢٠٢٦-١٢', api, 93);
+  assert.deepEqual(sent.map(reply => reply.replyTo), [92, 93]);
+  for (const { text } of sent) {
+    assert.match(text, /متاح في Cloudflare فقط.*\/sync.*n8n/u);
+    assert.doesNotMatch(text, /٢٠٢٦/u);
+  }
+  const db = openDb(filename);
+  try { assert.equal(db.prepare("SELECT value FROM settings WHERE key='export_pending'").get().value, '1'); }
+  finally { db.close(); }
+});

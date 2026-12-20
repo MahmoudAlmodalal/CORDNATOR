@@ -186,11 +186,16 @@ test('a Telegram Excel download does not cancel the queued OneDrive upload', asy
   const tracker = new Tracker({ storage: {} }, env);
   tracker.initialized = true;
   tracker.db = db; // Exercise Worker orchestration with a real local SQLite database.
-  const downloads = [], uploads = [];
+  const downloads = [], uploads = [], usage = [];
   let tokenRequests = 0;
   fixtureFetch = async (address, options) => {
     const url = new URL(address);
     if (url.hostname === 'graph.microsoft.com' && options.method === 'GET') return oneDriveMetadata(url);
+    if (url.hostname === 'api.telegram.org' && url.pathname.endsWith('/sendMessage')) {
+      const body = JSON.parse(options.body);
+      usage.push(body);
+      return Response.json({ ok: true, result: { message_id: 99, chat: { id: 1 } } });
+    }
     if (url.hostname === 'api.telegram.org' && url.pathname.endsWith('/sendDocument')) {
       const document = options.body.get('document');
       assert.equal(options.body.get('chat_id'), '1');
@@ -214,6 +219,17 @@ test('a Telegram Excel download does not cancel the queued OneDrive upload', asy
   const downloadRequest = { message: {
     message_id: 42, text: '/export', from: { id: 1 }, chat: { id: 1, type: 'private' },
   } };
+  const invalid = { message: { ...downloadRequest.message, message_id: 41, text: '/export ٢٠٢٦-١٢' } };
+  await tracker.fetch(internal('/update', invalid));
+  await tracker.fetch(internal('/update', invalid));
+  assert.equal(tokenRequests, 0);
+  assert.deepEqual(downloads, []);
+  assert.deepEqual(uploads, []);
+  assert.equal(usage.length, 1);
+  assert.equal(usage[0].reply_parameters?.message_id, 41);
+  assert.match(usage[0].text, /\/export دون إضافات/u);
+  assert.doesNotMatch(usage[0].text, /٢٠٢٦/u);
+  assert.equal(setting.get('export_pending')?.value, queued);
   const response = await tracker.fetch(internal('/update', downloadRequest));
   assert.deepEqual(await response.json(), { ok: true, exported: true });
   await tracker.fetch(internal('/update', downloadRequest));
