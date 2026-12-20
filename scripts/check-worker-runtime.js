@@ -2516,11 +2516,42 @@ async function check(bundle, tooling) {
     await runtime.dispose();
     runtime = undefined;
     assert.equal(updateQueue('1'), unreadableFixture, 'the diagnostic did not rewrite the saved value');
+
+    const damagedRetry = 'unreadable local retry fixture';
+    const retryStore = new DatabaseSync(finalOneDrivePath);
+    try { retryStore.prepare("INSERT INTO settings(key,value) VALUES ('export_throttle',?)").run(damagedRetry); }
+    finally { retryStore.close(); }
+    runtime = boot({ MS_CLIENT_ID: { type: 'json', value: 'private-partial-fixture' } });
+    const disabledRetry = await status(1862);
+    assert.match(disabledRetry, /يوجد رفع محفوظ محليًا/u);
+    assert.match(disabledRetry, /تعذّر قراءة مهلة إعادة الرفع؛ سيبقى الرفع متوقّفًا بعد تفعيل OneDrive/u);
+    assert.doesNotMatch(disabledRetry, /تعذّر قراءة سجلّ انتظار الرفع|unreadable local retry fixture/u);
+    assert.deepEqual([oneDriveProbe.lookups, oneDriveProbe.puts.length], beforeStatus);
+
+    await restart(localMicrosoft);
+    const enabledRetry = await status(1863);
+    assert.match(enabledRetry, /تعذّر قراءة مهلة إعادة الرفع المحفوظة في OneDrive؛ أُوقف الرفع التلقائي/u);
+    assert.match(enabledRetry, /آخر رفع مؤكّد للملفّين:[^\n]+لا يشمل الرفع المعلّق/u);
+    assert.doesNotMatch(enabledRetry, /الرفع مؤجّل حتى|unreadable local retry fixture/u);
+    await tick(500);
+    assert.deepEqual([oneDriveProbe.lookups, oneDriveProbe.puts.length], beforeStatus);
+    await runtime.dispose();
+    runtime = undefined;
+    const retryRepair = new DatabaseSync(finalOneDrivePath);
+    try {
+      const setting = retryRepair.prepare('SELECT value FROM settings WHERE key=?');
+      assert.equal(setting.get('export_last_success').value, previousSuccess);
+      assert.equal(setting.get('export_pending').value, '1');
+      assert.equal(setting.get('export_throttle').value, damagedRetry);
+      assert.equal(setting.get('export_archive_uploaded'), undefined);
+      assert.equal(retryRepair.prepare("DELETE FROM settings WHERE key='export_throttle' AND value=?").run(damagedRetry).changes, 1);
+    } finally { retryRepair.close(); }
+
     runtime = boot(localMicrosoft);
     const pendingReport = await status(1859);
     assert.match(pendingReport, /آخر رفع مؤكّد للملفّين: \d{4}-\d{2}-\d{2} \d{2}:\d{2}؛ لا يشمل الرفع المعلّق/u);
     assert.match(pendingReport, /ملفّا الأرشيف والمتابعة بانتظار الرفع/u);
-    assert.doesNotMatch(pendingReport, /synthetic later archive text|fixture-original-drive/u);
+    assert.doesNotMatch(pendingReport, /تعذّر قراءة مهلة إعادة الرفع|synthetic later archive text|fixture-original-drive/u);
     assert.deepEqual([oneDriveProbe.lookups, oneDriveProbe.puts.length], beforeStatus);
     await runtime.dispose();
     runtime = undefined;
@@ -2542,6 +2573,7 @@ async function check(bundle, tooling) {
     runtime = undefined;
     oneDriveProbe = null;
     console.log('Local workerd reported a pending OneDrive upload without replacing the prior success time or contacting the provider.');
+    console.log('Local workerd held OneDrive across reactivation with an unreadable retry delay and uploaded only after the disposable delay was removed.');
     console.log('Local workerd retained the pinned OneDrive folder across restart, refused a different drive, and finished only the previously unconfirmed workbook.');
     console.log('Local workerd did not follow a OneDrive upload redirect or mark its workbook confirmed.');
     console.log('Local workerd did not confirm a workbook accepted by OneDrive for later processing.');
