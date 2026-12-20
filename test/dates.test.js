@@ -3262,3 +3262,33 @@ test('explicit spoken clock corrections do not make an earlier or later clock th
     assert.equal(r.draft?.zoneReview, true);
   }
 });
+
+test('written hours without a label need a day and a period on the same line', () => {
+  const at = '2026-12-31T22:10:00Z';
+  for (const [phrase, expected] of [
+    ['التسليم بكرا الخامسة المسا', '2027-01-02T15:00:00.000Z'],
+    ['التسليم الأحد التاسعة الصبح', '2027-01-03T07:00:00.000Z'],
+    ['التسليم بكرا خمسة ونص المسا', '2027-01-02T15:30:00.000Z'],
+    ['التسليم بكرا الخامسة إلا ربع المسا', '2027-01-02T14:45:00.000Z'],
+    ['التسليم بكرا السادسة مساءً', '2027-01-02T16:00:00.000Z'],
+    ['التسليم بكرا الحادية عشرة الصبح', '2027-01-02T09:00:00.000Z'],
+    ['التسليم بكرا الخامسة المسا، عفواً الساعة ١٧', '2027-01-02T15:00:00.000Z'],
+    ['المطلوب خمسة صفحات بكرا', '2027-01-02T21:59:00.000Z'],
+    ['أرسل التقرير بكرا الخامسة نسخة', '2027-01-02T21:59:00.000Z'],
+    ['التسليم بكرا الحادية\nعشرة الصبح', '2027-01-02T21:59:00.000Z'],
+  ]) assert.equal(parseDue(phrase, at).dueAt, expected, phrase);
+  for (const phrase of [
+    'التسليم بكرا الخامسة المسا أو السادسة المسا',
+    'التسليم بكرا الخامسة المسا، عفواً السادسة المسا',
+    'التسليم بكرا الخامسة المسا حتى السادسة المسا',
+  ]) {
+    const r = parseDue(phrase, at);
+    assert.deepEqual([r.dueAt, r.draft?.day, r.draft?.hour], [null, '2027-01-02', null], phrase);
+  }
+  const midnight = parseDue('التسليم بكرا تناش بالليل', at);
+  assert.equal(midnight.dueAt, null);
+  assert.equal(midnight.draft?.nightBoundary, true);
+  const foreign = parseDue('التسليم بكرا الخامسة المسا بتوقيت القاهرة', at);
+  assert.equal(foreign.dueAt, null);
+  assert.equal(foreign.draft?.zoneReview, true);
+});

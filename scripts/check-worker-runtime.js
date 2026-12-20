@@ -2928,7 +2928,7 @@ async function check(bundle, tooling) {
 
     stateDir = mkdtempSync(join(dataDir, 'bare-colloquial-clock-probe-'));
     runtime = boot();
-    const bareClock = { ...datedRequest, message_id: 2080, text: 'أرسل التقرير بكرا ٥ ونص المسا' };
+    const bareClock = { ...datedRequest, message_id: 2080, text: 'أرسل التقرير بكرا الخامسة ونص المسا' };
     const beforeBareClock = reminderAttempts.length;
     await webhook(bareClock);
     const bareClockCard = 100 + sends.length;
@@ -2939,7 +2939,7 @@ async function check(bundle, tooling) {
     assert.deepEqual(reminderAttempts.slice(beforeBareClock).map(msg => msg.reply_parameters?.message_id), [bareClockCard]);
     await runtime.dispose();
     runtime = undefined;
-    console.log('Local workerd preserved the fractional colloquial deadline across restart and issued one reminder.');
+    console.log('Local workerd preserved the written colloquial hour with a fraction across restart and issued one reminder.');
 
     stateDir = mkdtempSync(join(dataDir, 'schedule-result-probe-'));
     runtime = boot();

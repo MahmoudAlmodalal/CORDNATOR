@@ -641,11 +641,12 @@ const numberedCalendarDaySpan = dayPhrase(
 const fullDateEndpoint = String.raw`(?:يوم${inlineSpace})?${standaloneDate}`;
 const weekdayEndpointSuffix = String.raw`(?:${inlineSpace}(?:${nextWeekdayWords})[ةه]?)?`;
 const relativeDayEndpoint = String.raw`(?:اليوم|(?:بعد${inlineSpace})?(?:${tomorrowWords})|(?:يوم${inlineSpace})?(?:${weekdayAlternation})${weekdayEndpointSuffix})`;
-// A bare number and optional fraction need a day and period on the
-// same line. Reuse the clock grammar rather than treating counts as minutes.
+// A number or named hour and optional fraction need a day and period
+// on the same line. Reuse the clock grammar rather than treating counts as minutes.
 const inlineClockFraction = clockFraction.replaceAll(String.raw`\s`, String.raw`[^\S\r\n\u2028\u2029]`);
 const inlineClockFractionGap = String.raw`[^\S\r\n\u2028\u2029]*`;
-const bareClockAtom = String.raw`(?<clock>(?<hour>\d{1,2})(?:${inlineClockFractionGap}(?<fraction>${inlineClockFraction}))?)`;
+const inlineNamedHour = namedHour.replaceAll(String.raw`\s`, String.raw`[^\S\r\n\u2028\u2029]`);
+const bareClockAtom = String.raw`(?<clock>(?<hour>\d{1,2}|${inlineNamedHour})(?:${inlineClockFractionGap}(?<fraction>${inlineClockFraction}))?)`;
 const adjacentClockPeriod = String.raw`${inlineSpace}(?:${clockQualifierWords})(?![\p{L}\p{M}\p{N}_])`;
 const dateAdjacentClock = dayPhrase(String.raw`(?:${fullDateEndpoint}|${relativeDayEndpoint})${inlineSpace}${bareClockAtom}(?=${adjacentClockPeriod})`, 'gu');
 function bareClockMatch(match) {
