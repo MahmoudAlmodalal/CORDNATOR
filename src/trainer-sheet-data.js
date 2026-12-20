@@ -670,14 +670,15 @@ function unlinkedPlanTasks(db, trainerId, linked, month, after, limit) {
   if (!validCalendarMonth(month) || !linked.size || linked.has(month)) return [];
   // A malformed saved deadline must not fall back to the request date.
   const match = `SELECT t.id,${planTaskCardLink} AS can_open,m.review IS NOT 'recorded' AS unrecorded,
-    ${planMonthInstant} AS instant,t.due_at,m.original_at
+    ${planMonthInstant} AS instant,t.due_at,m.original_at,t.due_draft IS NOT NULL AS has_due_draft
     FROM tasks t ${planRequestJoin} WHERE t.trainer_id=? AND t.id>?`;
   // Only classify the source for returned rows, not the whole trainer history.
   const source = `CASE WHEN due_at IS NOT NULL AND due_at<>'' THEN 'deadline'
     WHEN ${sqlExactInstant('original_at')} IS NOT NULL THEN 'original' ELSE 'receipt' END`;
-  const display = ({ id, can_open, unrecorded, instant, source }) => ({ id, can_open, unrecorded, day: localDay.format(localDate(instant)), source });
+  const display = ({ id, can_open, unrecorded, instant, source, has_due_draft }) =>
+    ({ id, can_open, unrecorded, day: localDay.format(localDate(instant)), source, hasDueDraft: Boolean(has_due_draft) });
   const bounds = planMonthBounds(month);
-  if (bounds) return db.prepare(`SELECT id,can_open,unrecorded,instant,${source} AS source FROM (
+  if (bounds) return db.prepare(`SELECT id,can_open,unrecorded,instant,has_due_draft,${source} AS source FROM (
     SELECT * FROM (${match}) WHERE instant>=? AND instant<? ORDER BY id LIMIT ?
   ) ORDER BY id`).all(trainerId, after, ...bounds, limit).map(display);
   const rows = [];

@@ -4515,6 +4515,18 @@ test('moving a deadline to an unlinked month reports the missing plan until the 
   const missing = await report(92, '/planmissing ٢٠٢٦-٠١ id trainer');
   assert.match(missing, /\/task 1 · الموعد المحفوظ: 2026-01-01 · \/planpreview 1/u);
   assert.doesNotMatch(missing, /fake-|تقرير الحضور|اليدوية/u);
+  await press('تعديل الموعد');
+  await update({ message: { chat, from, message_id: 3, text: '٢٠٢٦-٠٢-٠٣', reply_to_message: { message_id: 300 } } });
+  const beforePlanMissing = provisional();
+  assert.equal(JSON.parse(beforePlanMissing.due_draft).day, '2026-02-03');
+  const whileUnlinkedEditing = await report(96, '/planmissing ٢٠٢٦-٠١ id trainer');
+  assert.match(whileUnlinkedEditing, /\/task 1 · الموعد المحفوظ: 2026-01-01 · \/planpreview 1 · اختيار الموعد لم يُحفظ بعد/u);
+  assert.doesNotMatch(whileUnlinkedEditing, /2026-02|fake-|تقرير الحضور/u);
+  assert.doesNotMatch(await report(97, '/planmissing ٢٠٢٦-٠٢ id trainer'), /\/task 1|\/planpreview 1/u);
+  assert.deepEqual(provisional(), beforePlanMissing);
+  await press('إلغاء تعديل الموعد');
+  assert.equal(provisional().due_draft, null);
+  assert.equal(await report(98, '/planmissing ٢٠٢٦-٠١ id trainer'), missing);
   assert.equal(reads.length, readCount);
   assert.equal(batches.length, 2);
   assert.ok(!reads.includes('fake-january'), 'an unlinked month is never read');

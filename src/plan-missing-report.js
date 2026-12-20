@@ -77,11 +77,11 @@ function buildReport(db, trainers, { month, alias, localId, after }, conflicts =
   const name = displayTrainerName(trainer);
   const sourceLabels = { deadline: 'الموعد المحفوظ', original: 'تاريخ الطلب', receipt: 'وقت التحويل' };
   const lines = [`تكليفات محفوظة بلا ملف خطة · ${name} · ${month} (بتوقيت القدس)`,
-    ...rows.slice(0, 10).map(({ id, can_open, unrecorded, day, source }) => {
+    ...rows.slice(0, 10).map(({ id, can_open, unrecorded, day, source, hasDueDraft }) => {
       const reason = `${sourceLabels[source]}: ${day}`;
       const row = can_open ? `• /task ${id} · ${reason}`
         : `• #${id} · ${reason} · ${unrecorded ? 'الطلب غير مسجّل' : 'ربط قديم'}؛ راجع رقم الرسالة في الأرشيف`;
-      return `${row} · /planpreview ${id}`;
+      return `${row} · /planpreview ${id}` + (hasDueDraft ? ' · اختيار الموعد لم يُحفظ بعد' : '');
     })];
   if (rows.length > 10) lines.push('التالي: ' + planMissingCommand(month, trainer.id, rows[9].id));
   return lines.join('\n');
