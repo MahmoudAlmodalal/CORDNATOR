@@ -129,8 +129,9 @@ function telegramExcelDownloadHint(db, asOf) {
 function oneDriveStatusText(db, asOf, configured, telegramExportAvailable, missing) {
   const { pending, pendingUnreadable, archiveUploaded, archiveMatchesEarlier, archiveNeedsRefresh, archiveReceiptUnreadable,
     lastSuccess, lastSuccessUnreadable, issue, issueUnreadable, destinationIssue, destinationLookupStatus, retryAt, retryDelayUnreadable } = exportStatus(db, asOf);
+  const waiting = configured && pending && !pendingUnreadable ? '؛ لا يشمل الرفع المعلّق' : '';
   const lines = ['OneDrive (بتوقيت القدس)', lastSuccess != null
-    ? `آخر رفع مؤكّد للملفّين: ${formatDeadline(lastSuccess)}`
+    ? `آخر رفع مؤكّد للملفّين: ${formatDeadline(lastSuccess)}${waiting}`
     : lastSuccessUnreadable ? 'وقت آخر رفع محفوظ غير صالح؛ سيظهر الوقت بعد رفع ناجح.' : 'لا يوجد رفع مؤكّد للملفّين بعد'];
   if (!configured) {
     const disabled = 'الرفع إلى OneDrive غير مفعّل في نسخة Cloudflare.';

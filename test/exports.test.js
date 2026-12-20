@@ -677,6 +677,7 @@ test('an invalid local OneDrive queue stops upload and stays distinct from a pro
   await report(801);
   assert.match(messages.at(-1), /تعذّر قراءة سجلّ انتظار الرفع في OneDrive؛ أُوقف الرفع التلقائي/u);
   assert.match(messages.at(-1), /آخر رفع مؤكّد للملفّين: 2026-12-14 10:59/u);
+  assert.doesNotMatch(messages.at(-1), /لا يشمل الرفع المعلّق/u);
   assert.match(messages.at(-1), /الخدمات التي تعثّرت في هذا الفحص: OneDrive/u);
   assert.doesNotMatch(messages.at(-1), /fixture private|922337|ملفّا الأرشيف والمتابعة بانتظار الرفع/u);
 
@@ -1106,7 +1107,7 @@ test('a change during an upload remains eligible for the next export', async t =
     api: { async send(text) { reports.push(text); }, async upload() { assert.fail('/sync must not upload'); } },
   });
   assert.equal(reports.length, 1);
-  assert.match(reports[0], /آخر رفع مؤكّد للملفّين: 2026-12-10 14:01/u);
+  assert.match(reports[0], /آخر رفع مؤكّد للملفّين: 2026-12-10 14:01؛ لا يشمل الرفع المعلّق/u);
   assert.match(reports[0], /ملفّا الأرشيف والمتابعة بانتظار الرفع/u);
   assert.doesNotMatch(reports[0], /ملاحظة جديدة|لا يوجد رفع مؤكّد/u);
   assert.equal(read('export_pending'), newerGeneration);
@@ -1161,7 +1162,7 @@ test('a newer unconfirmed tracking upload leaves the earlier confirmed OneDrive 
   db.close();
   db = openDb(filename);
   await report(2901);
-  assert.match(reports[0], /آخر رفع مؤكّد للملفّين: 2026-12-20 13:00/u);
+  assert.match(reports[0], /آخر رفع مؤكّد للملفّين: 2026-12-20 13:00؛ لا يشمل الرفع المعلّق/u);
   assert.match(reports[0], /رُفع الأرشيف؛ ملف المتابعة بانتظار الرفع/u);
   assert.match(reports[0], /ملف المتابعة: لم يصل تأكيد الرفع/u);
   assert.doesNotMatch(reports[0], /13:01|رسالة تجريبية أحدث|fixture-(drive|folder)/u);
@@ -1187,7 +1188,7 @@ test('a newer unconfirmed tracking upload leaves the earlier confirmed OneDrive 
   assert.equal(exportStatus(db, wall).lastSuccess, wall);
   await report(2902);
   assert.match(reports[1], /آخر رفع مؤكّد للملفّين: 2026-12-20 13:02/u);
-  assert.doesNotMatch(reports[1], /لم يصل تأكيد الرفع|بانتظار الرفع|fixture-(drive|folder)/u);
+  assert.doesNotMatch(reports[1], /لا يشمل الرفع المعلّق|لم يصل تأكيد الرفع|بانتظار الرفع|fixture-(drive|folder)/u);
 });
 
 test('renaming a referenced trainer refreshes both workbooks without another message', async t => {
