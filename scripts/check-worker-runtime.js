@@ -1407,6 +1407,17 @@ async function check(bundle, tooling) {
         } finally { stageDrafts.close(); }
         const beforeCorrection = effects();
         runtime = boot();
+        const blockedDraftCommand = (await status(1432))
+          .match(/منها مسودّات موقوفة بسبب رابط الطلب: 1 · (\/pending تصحيح موقوفة)$/mu)?.[1];
+        assert.ok(blockedDraftCommand);
+        await webhook({ message_id: 1433, text: blockedDraftCommand });
+        const blockedOnlyReport = sends.at(-1);
+        assert.equal(blockedOnlyReport.reply_parameters?.message_id, 1433);
+        assert.match(blockedOnlyReport.text, /مسودّات التصحيح الموقوفة: 1/u);
+        assert.match(blockedOnlyReport.text, /رسالة #1401[^\n]+الطلب غير مسجّل/u);
+        assert.doesNotMatch(blockedOnlyReport.text, /رسالة #1402|\/correction|trainer_id/u);
+        assert.ok(!blockedOnlyReport.text.includes(brokenText));
+        assert.deepEqual(effects(), beforeCorrection);
         await webhook({ message_id: 1426, text: '/pending تصحيح' });
         const heldDraftReport = sends.at(-1).text;
         assert.match(heldDraftReport, /مسودّات التصحيح المعلّقة: 2/u);
@@ -1429,6 +1440,10 @@ async function check(bundle, tooling) {
 
         runtime = boot();
         assert.doesNotMatch(await status(1431), /منها مسودّات موقوفة بسبب رابط الطلب/u);
+        await webhook({ message_id: 1434, text: blockedDraftCommand });
+        assert.equal(sends.at(-1).reply_parameters?.message_id, 1434);
+        assert.match(sends.at(-1).text, /لا توجد مسودّات تصحيح موقوفة/u);
+        assert.doesNotMatch(sends.at(-1).text, /140[12]|\/correction/u);
         await webhook({ message_id: 1427, text: '/pending تصحيح' });
         const repairedDraftReport = sends.at(-1).text;
         assert.match(repairedDraftReport, /مسودّات التصحيح المعلّقة: 2/u);
@@ -1472,6 +1487,12 @@ async function check(bundle, tooling) {
         assert.match(closedDraftReport, /^\/correction 1401$/mu);
         assert.doesNotMatch(closedDraftReport, /\/correction 1402\b|\/pending (?:روابط الطلبات|بطاقات موقوفة)|trainer_id/u);
         assert.ok(!closedDraftReport.includes(brokenText));
+        await webhook({ message_id: 1435, text: blockedDraftCommand + ' id a' });
+        const scopedBlocked = sends.at(-1);
+        assert.equal(scopedBlocked.reply_parameters?.message_id, 1435);
+        assert.match(scopedBlocked.text, /مسودّات التصحيح الموقوفة: 1 · المدرب المحفوظ: أحمد/u);
+        assert.match(scopedBlocked.text, /رسالة #1402[^\n]+الطلب بلا رقم تكليف مرتبط/u);
+        assert.doesNotMatch(scopedBlocked.text, /رسالة #1401|\/correction/u);
         assert.deepEqual(effects(), beforeClosedDraftReport);
         await runtime.dispose();
         runtime = undefined;
@@ -1481,6 +1502,7 @@ async function check(bundle, tooling) {
           assert.deepEqual(cardTasks(preservedClosedDraft), expectedTasks);
         } finally { preservedClosedDraft.close(); }
         console.log('Local workerd explained a closed task’s missing request backlink after restart without offering an unusable shortcut.');
+        console.log('Local workerd followed the blocked-draft report shortcut, then removed only the repaired item from the filtered list.');
 
 
       }
