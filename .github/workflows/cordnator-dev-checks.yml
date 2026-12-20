@@ -170,6 +170,7 @@ jobs:
             local archive="$backup_dir/n8n-backup.tar.gz" copy_dir="$backup_dir/broken-link"
             local warning="$backup_dir/tracker-check-warning.log" expected_warning
             local bad_archive="$backup_dir/broken-link.tar.gz" output before member strict_status
+            local clean_dir="$backup_dir/clean-control" clean_archive="$backup_dir/clean-control.tar.gz"
             before="$(sha256sum "$archive")"
             output="$(NODE_NO_WARNINGS=1 node scripts/check-backup.js "$archive" 2> "$warning")"
             [[ "$output" == 'Tracking database passed its local integrity check.' ]]
@@ -190,11 +191,32 @@ jobs:
             [[ "$(sha256sum "$archive")" == "$before" ]]
             printf '%s\n' 'Strict backup checking returned 2 for the saved archive with the expected review warning.'
 
-            # Make a negative control from only the tracker file in the synthetic
-            # archive. Preserve the genuine archive used for the restore rehearsal.
-            mkdir -m 700 "$copy_dir"
+            # Extract only the tracker file into disposable control directories.
             member="$(tar -tzf "$archive" | grep -xE '(\./)?trainer-tracking\.sqlite')"
             [[ "$member" == './trainer-tracking.sqlite' || "$member" == 'trainer-tracking.sqlite' ]]
+            # Clear only the known synthetic attempt on a separate copy. This
+            # clean control is never restored and must not emit review warnings.
+            mkdir -m 700 "$clean_dir"
+            tar -xOzf "$archive" -- "$member" > "$clean_dir/trainer-tracking.sqlite"
+            NODE_NO_WARNINGS=1 node --input-type=commonjs - "$clean_dir/trainer-tracking.sqlite" <<'CLEAR_FIXTURE_WARNING'
+          const { DatabaseSync } = require('node:sqlite');
+          const db = new DatabaseSync(process.argv[2]);
+          try {
+            const result = db.prepare('DELETE FROM reminder_unconfirmed WHERE task_id=? AND deadline=?')
+              .run(42, '2026-01-01T09:00:00.000Z');
+            if (result.changes !== 1) throw Error('Could not create the clean backup control.');
+          } finally { db.close(); }
+          CLEAR_FIXTURE_WARNING
+            tar -czf "$clean_archive" -C "$clean_dir" -- trainer-tracking.sqlite
+            if ! output="$(NODE_NO_WARNINGS=1 node scripts/check-backup.js --fail-on-warning "$clean_archive" 2> "$warning")"; then
+              echo 'Strict backup checking rejected the clean control.' >&2
+              return 1
+            fi
+            [[ "$output" == 'Tracking database passed its local integrity check.' && ! -s "$warning" ]]
+            printf '%s\n' 'Strict backup checking returned 0 without warnings for the clean control.'
+
+            # Keep the broken-link control and the real restore archive separate.
+            mkdir -m 700 "$copy_dir"
             tar -xOzf "$archive" -- "$member" > "$copy_dir/trainer-tracking.sqlite"
             NODE_NO_WARNINGS=1 node --input-type=commonjs - "$copy_dir/trainer-tracking.sqlite" <<'BREAK_FIXTURE_LINK'
           const { DatabaseSync } = require('node:sqlite');
