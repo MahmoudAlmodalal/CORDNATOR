@@ -634,7 +634,9 @@ function buildReport(db, trainers, { month, alias, localId, splitLine }, asOf, {
     scheduleStatusText(db, asOf, runtime)]
     .filter(Boolean).join('\n\n');
   if (runtime === 'Cloudflare') {
-    return `${status}${directoryIssue}\n\nمزامنة Google Sheets غير متاحة في نسخة Cloudflare.`;
+    const scopeNotice = month || alias || localId
+      ? 'هذه حالة عامة لكلّ المدرّبين. لم يُطبّق فلتر الشهر أو المدرّب؛ فلترة Google Sheets متاحة في n8n فقط.\n\n' : '';
+    return `${scopeNotice}${status}${directoryIssue}\n\nمزامنة Google Sheets غير متاحة في نسخة Cloudflare.`;
   }
   let directory;
   try { directory = readDirectory(trainers); } catch {

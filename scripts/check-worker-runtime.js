@@ -3002,7 +3002,13 @@ async function check(bundle, tooling) {
     await webhook({ message_id: 2152, text: '/pending توضيح الموعد تضارب id a' });
     assert.match(sends.at(-1).text, /تكليف #2150.*أكثر من موعد للتسليم · \/task 2150/u);
     assert.doesNotMatch(sends.at(-1).text, /أرسل التقرير|\/task 2154/u);
+    await webhook({ message_id: 9910006, text: '/sync ٢٠٢٦-٠١ id a' });
+    assert.equal(sends.at(-1).reply_parameters?.message_id, 9910006);
+    assert.match(sends.at(-1).text, /^هذه حالة عامة لكلّ المدرّبين[^\n]+لم يُطبّق فلتر الشهر أو المدرّب/u);
+    assert.match(sends.at(-1).text, /مواعيد بانتظار الاختيار: 2/u);
+    assert.doesNotMatch(sends.at(-1).text, /٢٠٢٦-٠١| id a/u);
     await webhook({ message_id: 2156, text: '/sync' });
+    assert.doesNotMatch(sends.at(-1).text, /لم يُطبّق فلتر/u);
     assert.match(sends.at(-1).text, /مواعيد بانتظار الاختيار: 2 · \/pending توضيح الموعد/u);
     assert.match(sends.at(-1).text, /منها مواعيد تسليم متضاربة: 1 · \/pending توضيح الموعد تضارب/u);
     assert.doesNotMatch(sends.at(-1).text, /أرسل التقرير|\/task 2150/u);
