@@ -1,7 +1,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const { mkdtempSync, readFileSync, readdirSync, rmSync } = require('node:fs');
+const { cpSync, mkdtempSync, readFileSync, readdirSync, rmSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join, resolve } = require('node:path');
 const { DatabaseSync } = require('node:sqlite');
@@ -3071,36 +3071,61 @@ async function check(bundle, tooling) {
     runtime = undefined;
     console.log('Local workerd separated a new deferred Excel request from the prior partial one without starting a download.');
 
-    stateDir = mkdtempSync(join(dataDir, 'unreadable-excel-receipt-probe-'));
+    stateDir = mkdtempSync(join(dataDir, 'excel-copy-source-'));
     runtime = boot();
     await webhook({ ...datedRequest, message_id: 2180 });
+    const sourceComplete = { message_id: 2184, text: '/export' };
+    const sourceUnconfirmed = { message_id: 2185, text: '/export' };
+    const sourcePartial = { message_id: 2186, text: '/export' };
+    await webhook(sourceComplete, { ok: true, exported: true });
+    trackingFailure = 'wrong-size';
+    await webhook(sourceUnconfirmed, null);
+    trackingFailure = 'rejected';
+    await webhook(sourcePartial, null);
     await runtime.dispose();
     runtime = undefined;
-    const damagedReceiptFile = findDisposableTracker(stateDir, [2180]);
-    const damagedReceiptSeed = new DatabaseSync(damagedReceiptFile);
-    const damagedReceiptKey = 'telegram_export:7:2181';
+    const sourceExcelStore = findDisposableTracker(stateDir, [2180]);
+    const sourceExcelSeed = new DatabaseSync(sourceExcelStore);
+    const damagedReceiptKey = 'telegram_export:7:2190';
     const damagedReceipt = 'archive:synthetic-unreadable-receipt';
     try {
-      damagedReceiptSeed.prepare('INSERT INTO settings(key,value) VALUES (?,?)').run(damagedReceiptKey, damagedReceipt);
-    } finally { damagedReceiptSeed.close(); }
+      sourceExcelSeed.prepare('INSERT INTO settings(key,value) VALUES (?,?)').run(damagedReceiptKey, damagedReceipt);
+    } finally { sourceExcelSeed.close(); }
+
+    // Exercise a separate restored persistence tree, not the original store.
+    // Both trees contain only fixtures, and the source Worker is stopped.
+    const sourceExcelBytes = readFileSync(sourceExcelStore);
+    const restoreExcelDir = join(dataDir, 'excel-restored-copy');
+    cpSync(stateDir, restoreExcelDir, { recursive: true, force: false, errorOnExist: true });
+    assert.notEqual(restoreExcelDir, stateDir);
+    stateDir = restoreExcelDir;
+    const restoredExcelStore = findDisposableTracker(stateDir, [2180]);
+    assert.notEqual(restoredExcelStore, sourceExcelStore);
+    assert.deepEqual(readFileSync(restoredExcelStore), sourceExcelBytes);
     runtime = boot();
-    const beforeDamagedReceipt = downloads.length;
-    await webhook({ message_id: 2181, text: '/export' }, { ok: true, exported: false, unconfirmed: true });
-    await webhook({ message_id: 2182, text: '/sync' });
+    const beforeRestoredDownloads = downloads.length;
+    await webhook(sourceComplete, { ok: true, exported: true });
+    await webhook(sourceUnconfirmed, { ok: true, exported: false, unconfirmed: true });
+    await webhook({ message_id: 2190, text: '/export' }, { ok: true, exported: false, unconfirmed: true });
+    await webhook({ message_id: 2191, text: '/sync' });
     assert.match(sends.at(-1).text, /تعذّر قراءة تأكيد الإرسال. لن يُعاد إرسال الملفّين من هذا الطلب/u);
     assert.doesNotMatch(sends.at(-1).text, /synthetic-unreadable-receipt/u);
-    assert.equal(downloads.length, beforeDamagedReceipt);
-    await webhook({ message_id: 2183, text: '/export' }, { ok: true, exported: true });
-    assert.deepEqual(downloads.slice(beforeDamagedReceipt), ['أرشيف الرسائل.xlsx', 'متابعة التكليفات.xlsx']);
+    assert.equal(downloads.length, beforeRestoredDownloads);
+    await webhook(sourcePartial, { ok: true, exported: true });
+    assert.deepEqual(downloads.slice(beforeRestoredDownloads), ['متابعة التكليفات.xlsx']);
+    await webhook({ message_id: 2192, text: '/export' }, { ok: true, exported: true });
+    assert.deepEqual(downloads.slice(beforeRestoredDownloads + 1), ['أرشيف الرسائل.xlsx', 'متابعة التكليفات.xlsx']);
     await runtime.dispose();
     runtime = undefined;
-    const damagedReceiptCheck = new DatabaseSync(damagedReceiptFile, { readOnly: true });
-    try { assert.equal(damagedReceiptCheck.prepare('SELECT value FROM settings WHERE key=?').get(damagedReceiptKey).value, damagedReceipt); }
-    finally { damagedReceiptCheck.close(); }
-    console.log('Local workerd preserved an unreadable Excel receipt after restart without repeating its download.');
-
-
-
+    const copiedReceiptCheck = new DatabaseSync(restoredExcelStore, { readOnly: true });
+    try {
+      const receipt = copiedReceiptCheck.prepare('SELECT value FROM settings WHERE key=?');
+      assert.equal(receipt.get(damagedReceiptKey).value, damagedReceipt);
+      assert.equal(receipt.get('telegram_export:7:2185').value, 'tracking-unconfirmed');
+      assert.equal(receipt.get('telegram_export:7:2186').value, '1');
+    } finally { copiedReceiptCheck.close(); }
+    assert.deepEqual(readFileSync(sourceExcelStore), sourceExcelBytes, 'restored downloads must not update the source SQLite');
+    console.log('Local workerd used a restored Excel receipt copy without resending confirmed or uncertain files or modifying the source.');
 
 
     stateDir = mkdtempSync(join(dataDir, 'replacement-day-probe-'));
