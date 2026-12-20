@@ -29,10 +29,10 @@ test('check:backup reads only the tracker database and its journal from a compre
       assert.equal(result.status, 0, result.stderr);
       return file;
     };
-    const verify = file => {
+    const verify = (file, ...flags) => {
       const bytes = readFileSync(file);
       const work = readdirSync(dir);
-      const result = spawnSync(process.execPath, [script, file], { cwd: dir, encoding: 'utf8',
+      const result = spawnSync(process.execPath, [script, ...flags, file], { cwd: dir, encoding: 'utf8',
         env: { HOME: dir, PATH: process.env.PATH, TMPDIR: tmp, TAR_OPTIONS: '--invalid-option-deliberate-fixture' } });
       const output = (result.stdout + result.stderr).replace('private coordinator chat', 'coordinator chat');
       assert.doesNotMatch(output, /private|synthetic|2026-01-15/u);
@@ -71,7 +71,16 @@ test('check:backup reads only the tracker database and its journal from a compre
     assert.match(good.stderr, /Archived messages with an unusable original timestamp: 1/u);
     assert.match(good.stderr, /Archived messages with an unusable forwarding timestamp: 1/u);
     assert.match(good.stderr, /Archive Excel leaves those timestamp cells blank/u);
+    const strictJournal = verify(withWal, '--fail-on-warning');
+    assert.equal(strictJournal.status, 2, strictJournal.stderr);
+    assert.equal(strictJournal.stdout, good.stdout);
+    assert.match(strictJournal.stderr, /Google Sheets workbooks with unconfirmed writes: 1/u);
+    assert.match(strictJournal.stderr, /Unconfirmed daily summary delivery: 0 of 2 pages confirmed/u);
+    assert.match(strictJournal.stderr, /Review the backup warnings before proceeding/u);
     assert.equal(verify(lostWal).status, 1, 'schema should not pass when its journal is missing');
+    const strictLostJournal = verify(lostWal, '--fail-on-warning');
+    assert.equal(strictLostJournal.status, 1);
+    assert.doesNotMatch(strictLostJournal.stdout + strictLostJournal.stderr, /passed its local integrity check|Review the backup warnings before proceeding/u);
 
     const draftFailure = verify(damagedDraft);
     assert.equal(draftFailure.status, 1);
@@ -102,7 +111,25 @@ test('check:backup reads only the tracker database and its journal from a compre
       assert.match(result.stderr, expected);
     }
 
-    const checkpointed = verify(build('private-checkpoint', [tracker, 'private-config']));
+    const checkpointArchive = build('private-checkpoint', [tracker, 'private-config']);
+    const checkpointed = verify(checkpointArchive);
     assert.equal(checkpointed.status, 0, checkpointed.stderr);
     assert.match(checkpointed.stderr, /Google Sheets workbooks with unconfirmed writes: 1/u);
+    const strictCheckpoint = verify(checkpointArchive, '--fail-on-warning');
+    assert.equal(strictCheckpoint.status, 2);
+    assert.equal(strictCheckpoint.stdout, checkpointed.stdout);
+    assert.match(strictCheckpoint.stderr, /Google Sheets workbooks with unconfirmed writes: 1/u);
+    assert.match(strictCheckpoint.stderr, /Review the backup warnings before proceeding/u);
+    for (const unusable of [duplicate, duplicateWal, linked, corrupt]) {
+      const strictFailure = verify(unusable, '--fail-on-warning');
+      assert.equal(strictFailure.status, 1);
+      assert.doesNotMatch(strictFailure.stdout + strictFailure.stderr, /passed its local integrity check|Review the backup warnings before proceeding/u);
+    }
+    const empty = join(dir, 'clean-fixture');
+    mkdirSync(empty);
+    openDb(join(empty, tracker)).close();
+    const strictClean = verify(build('private-clean', [tracker], empty), '--fail-on-warning');
+    assert.equal(strictClean.status, 0, strictClean.stderr);
+    assert.match(strictClean.stdout, /passed its local integrity check/u);
+    assert.doesNotMatch(strictClean.stderr, /Review the backup warnings before proceeding/u);
   });
