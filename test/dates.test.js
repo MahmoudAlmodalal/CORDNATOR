@@ -3011,3 +3011,21 @@ test('a replacement draft explains which part of the deadline needs confirmation
   assert.equal(readDueDraft(JSON.stringify({ ...savedClock, replacedClockReview: 'fake note' })), null);
   assert.equal(readDueDraft(JSON.stringify({ ...savedClock, negatedReview: true })), null);
 });
+
+test('a comma beside instead does not authorize the replaced date or time', () => {
+  const at = '2026-12-31T22:10:00Z';
+  for (const [s, day] of [
+    ['التسليم الأحد، بدل بكرا الساعة ١٧', null],
+    ['التسليم الأحد بدل، بكرا الساعة ١٧', null],
+    ['التسليم بكرا 16:00، بدل الساعة ١٧', '2027-01-02'],
+    ['التسليم بكرا 16:00 بدل، الساعة ١٧', '2027-01-02'],
+    ['التسليم بكرا 16:00, بدلًا من الساعة ١٧', '2027-01-02'],
+    ['التسليم الأحد،بدل،بكرا الساعة ١٧', null],
+  ]) {
+    const { dueAt, draft } = parseDue(s, at);
+    assert.equal(dueAt, null, s);
+    assert.deepEqual([draft?.day, draft?.hour], [day, null], s);
+  }
+  assert.equal(parseDue('التسليم الأحد، بدل الملخص بكرا الساعة ١٧', at).dueAt, '2027-01-02T15:00:00.000Z');
+  assert.equal(parseDue('التسليم الأحد؛ بدل الملخص بكرا الساعة ١٧', at).dueAt, '2027-01-02T15:00:00.000Z');
+});

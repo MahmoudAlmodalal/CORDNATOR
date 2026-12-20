@@ -1778,7 +1778,7 @@ async function check(bundle, tooling) {
         when: 'بكرا الساعة ١٧، عفواً، موعد التسليم: الساعة ١٦', day: '2020-01-15', forwardDelay: 0,
         chosen: '١٦:٣٠', localTime: '16:30', utcTime: '14:30' },
       { name: 'replacement-clock', anchor: '2020-01-14T09:00:00Z',
-        when: 'بكرا 16:00 بدل الساعة ١٧', day: '2020-01-15', forwardDelay: 0, replacementClock: true,
+        when: 'بكرا 16:00 بدل، الساعة ١٧', day: '2020-01-15', forwardDelay: 0, replacementClock: true,
         chosen: '١٦:٣٠', localTime: '16:30', utcTime: '14:30' },
       { name: 'spoken-third-hour', anchor: '2020-01-14T09:00:00Z', when: 'بكرا المسا', day: '2020-01-15',
         forwardDelay: 0, chosen: 'الساعة ٥ إلا تلت مساءً', localTime: '16:40', utcTime: '14:40' },
@@ -2871,7 +2871,7 @@ async function check(bundle, tooling) {
 
     stateDir = mkdtempSync(join(dataDir, 'replacement-day-probe-'));
     runtime = boot();
-    const replacement = { ...datedRequest, message_id: 2060, text: 'أرسل التقرير الأحد بدل بكرا الساعة ١٧' };
+    const replacement = { ...datedRequest, message_id: 2060, text: 'أرسل التقرير الأحد، بدل بكرا الساعة ١٧' };
     const beforeReplacement = reminderAttempts.length;
     await webhook(replacement);
     const replacementCard = 100 + sends.length;

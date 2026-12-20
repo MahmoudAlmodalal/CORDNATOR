@@ -646,7 +646,10 @@ const colloquialDaySpanEnd = String.raw`ل(?:[^\S\r\n\u2028\u2029]*${mixedDateEn
 const firstDateEndpoint = String.raw`${mixedDateEndpoint}${dayEndpointClock}`;
 // A clock beside either of two replaced days might belong to the rejected
 // option. Only recognize the connector between explicit calendar endpoints.
-const replacementConnector = String.raw`${inlineSpace}بدلا?(?:${inlineSpace}من)?${inlineSpace}`;
+// A comma is a pause within this correction, not a license to join
+// independently written sentences or different lines.
+const replacementSeam = String.raw`(?:${inlineSpace}|[^\S\r\n\u2028\u2029]*[،,][^\S\r\n\u2028\u2029]*)`;
+const replacementConnector = String.raw`${replacementSeam}بدلا?(?:${inlineSpace}من)?${replacementSeam}`;
 const replacedCalendarDay = dayPhrase(String.raw`${firstDateEndpoint}${replacementConnector}${mixedDateEndpoint}`);
 const replacedDeliveryClock = dayPhrase(String.raw`${markedRangeClock}${replacementConnector}${markedRangeClock}`);
 // An explicit connector can join two days without a leading "from".
