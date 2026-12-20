@@ -10,14 +10,14 @@ function parsePlanPreviewRequest(message) {
   if (!Number.isSafeInteger(message?.message_id) || message.forward_origin || message.forward_date ||
       typeof message.text !== 'string') return null;
   const text = message.text.trim();
-  if (!/^\/planpreview(?=\s|$)/u.test(text)) return null;
+  if (!/^\/planpreview(?=[\s\u0085]|$)/u.test(text)) return null;
   const normalized = text.replace(/[٠-٩۰-۹]/gu, digit => String(digit.charCodeAt(0) & 15));
-  const id = Number(normalized.match(/^\/planpreview\s+#?([1-9]\d*)$/u)?.[1]);
+  const id = Number(normalized.match(/^\/planpreview[\t\p{Zs}]+#?([1-9]\d*)$/u)?.[1]);
   return { taskId: Number.isSafeInteger(id) ? id : null };
 }
 
 function buildPreview(db, trainers, taskId) {
-  if (taskId == null) return 'استخدم /planpreview 42 مع رقم التكليف لمعاينة شهر وأسبوع الخطة.';
+  if (taskId == null) return 'اكتب الأمر في سطر واحد: /planpreview 42 لمعاينة شهر وأسبوع الخطة.';
   let targets;
   try { readDirectory(trainers); targets = sheetTargets(trainers); }
   catch { return 'تعذّر التحقّق من ربط ملفات الخطة. راجع /sync.'; }

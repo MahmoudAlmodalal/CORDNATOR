@@ -4499,7 +4499,7 @@ test('a scheduled tick backfills a cross-year assignment after its destination s
       INSERT INTO tasks(id,trainer_id,title,due_at) VALUES(1,'trainer','تقرير الحضور','2026-12-31T23:30:00.000Z');`);
   } finally { db.close(); }
   const previews = [];
-  const preview = (message_id, trainers = [trainer]) => run({
+  const preview = (message_id, trainers = [trainer], text = '/planpreview ١') => run({
     filename, trainers, api: {
       async send(text) { previews.push(text); },
       async upload() { assert.fail('preview must not export'); },
@@ -4511,7 +4511,7 @@ test('a scheduled tick backfills a cross-year assignment after its destination s
     },
     config: { chatId: 7, coordinatorId: 7 },
     now: new Date('2026-12-28T10:00:00Z'),
-    update: { message: { message_id, text: '/planpreview ١', chat: { id: 7, type: 'private' }, from: { id: 7 } } },
+    update: { message: { message_id, text, chat: { id: 7, type: 'private' }, from: { id: 7 } } },
   });
   await preview(10);
   assert.match(previews[0], /خطة التكليف #1 · 2027-01 · الأسبوع 1/u);
@@ -4521,6 +4521,24 @@ test('a scheduled tick backfills a cross-year assignment after its destination s
   await preview(11, [{ ...trainer, google_sheets: {} }]);
   assert.match(previews[1], /لا يوجد ملف خطة مرتبط/u);
   assert.doesNotMatch(previews[1], /\/planmissing/u);
+  const saved = () => {
+    const instance = openDb(filename);
+    try {
+      return [instance.prepare('SELECT * FROM messages ORDER BY id').all(),
+        instance.prepare('SELECT * FROM tasks ORDER BY id').all()];
+    } finally { instance.close(); }
+  };
+  const beforePreview = saved();
+  for (const [index, separator] of ['\n', '\r\n', '\v', '\f', '\u0085', '\u2028', '\u2029'].entries()) {
+    await preview(30 + index, [trainer], '/planpreview' + separator + '١');
+    assert.match(previews.at(-1), /سطر واحد: \/planpreview 42/u);
+    assert.doesNotMatch(previews.at(-1), /2027-01|تقرير الحضور|fake-december/u);
+  }
+  await preview(37, [trainer], '/planpreview ١ extra');
+  assert.match(previews.at(-1), /سطر واحد: \/planpreview 42/u);
+  await preview(38, [trainer], '/planpreview\t\u00a0#۱');
+  assert.equal(previews.at(-1), previews[0], 'copied horizontal spacing and Persian digits are accepted');
+  assert.deepEqual(saved(), beforePreview, 'neither kind of preview modifies the archived task or request');
 
   const reads = [];
   const writes = [];
@@ -4544,8 +4562,8 @@ test('a scheduled tick backfills a cross-year assignment after its destination s
   // This UTC timestamp is January 1 at 01:30 in Jerusalem.
   trainer.google_sheets['2027-01'] = 'fake-january';
   await preview(12);
-  assert.match(previews[2], /خطة التكليف #1 · 2027-01 · الأسبوع 1/u);
-  assert.doesNotMatch(previews[2], /لا يوجد ملف خطة مرتبط|\/planmissing|fake-january/u);
+  assert.match(previews.at(-1), /خطة التكليف #1 · 2027-01 · الأسبوع 1/u);
+  assert.doesNotMatch(previews.at(-1), /لا يوجد ملف خطة مرتبط|\/planmissing|fake-january/u);
   await tick('01');
   await tick('02');
   assert.deepEqual(reads, ['fake-january']);
