@@ -3162,3 +3162,31 @@ test('explicit clocks honor colloquial morning, evening and night qualifiers', (
   assert.equal(midnight.dueAt, null);
   assert.equal(midnight.draft?.nightBoundary, true);
 });
+
+test('a bare numeric hour between a day and a colloquial period does not default to midnight', () => {
+  const at = '2026-12-31T22:10:00Z';
+  for (const [s, dueAt] of [
+    ['التسليم بكرا ٥ المسا', '2027-01-02T15:00:00.000Z'],
+    ['التسليم الأحد ٩ الصبح', '2027-01-03T07:00:00.000Z'],
+    ['التسليم بكرا ٩ صباحًا', '2027-01-02T07:00:00.000Z'],
+    ['التسليم 2027-01-02 ٥ المسا', '2027-01-02T15:00:00.000Z'],
+    ['التسليم بكرا\n٥ المسا', '2027-01-02T21:59:00.000Z'],
+    ['أرسل التقرير بكرا ٥ صفحات المسا', '2027-01-02T21:59:00.000Z'],
+    ['أرسل تقرير ٥ الصبح بكرا الساعة ١٧', '2027-01-02T15:00:00.000Z'],
+  ]) assert.equal(parseDue(s, at).dueAt, dueAt, s);
+  const midnight = parseDue('التسليم بكرا ١٢ بالليل', at);
+  assert.equal(midnight.dueAt, null);
+  assert.equal(midnight.draft?.nightBoundary, true);
+  for (const phrase of ['التسليم بكرا ٥ المسا بتوقيت القاهرة', 'التسليم بكرا ٥ المسا UTC']) {
+    const zone = parseDue(phrase, at);
+    assert.equal(zone.dueAt, null);
+    assert.equal(zone.draft?.zoneReview, true);
+  }
+  for (const phrase of [
+    'التسليم بكرا ٥ الصبح أو المسا', 'التسليم بكرا ٥ المسا أو ٦ المسا',
+    'التسليم بكرا ٢٩ المسا', 'التسليم قبل بكرا ٥ المسا', 'أرسل التقرير بعد الاجتماع بكرا ٥ المسا',
+  ]) assert.equal(parseDue(phrase, at).dueAt, null, phrase);
+  const replacement = parseDue('التسليم بكرا ٥ المسا بدل ٤ المسا', at);
+  assert.equal(replacement.dueAt, null);
+  assert.equal(replacement.draft?.replacedClockReview, true);
+});

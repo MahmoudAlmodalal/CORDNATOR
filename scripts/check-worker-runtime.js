@@ -2915,6 +2915,21 @@ async function check(bundle, tooling) {
     runtime = undefined;
     console.log('Local workerd did not reuse either deadline field after an impossible Gregorian correction.');
 
+    stateDir = mkdtempSync(join(dataDir, 'bare-colloquial-clock-probe-'));
+    runtime = boot();
+    const bareClock = { ...datedRequest, message_id: 2080, text: 'أرسل التقرير بكرا ٥ المسا' };
+    const beforeBareClock = reminderAttempts.length;
+    await webhook(bareClock);
+    const bareClockCard = 100 + sends.length;
+    assert.match(sends.at(-1).text, /^الموعد: 2020-01-16 17:00$/mu);
+    await restart();
+    await tick(200);
+    await tick(200);
+    assert.deepEqual(reminderAttempts.slice(beforeBareClock).map(msg => msg.reply_parameters?.message_id), [bareClockCard]);
+    await runtime.dispose();
+    runtime = undefined;
+    console.log('Local workerd preserved the bare colloquial deadline across restart and issued one reminder.');
+
     stateDir = mkdtempSync(join(dataDir, 'schedule-result-probe-'));
     runtime = boot();
     assert.match(await status(1601), /لم يُسجّل فحص مجدول بعد/u);

@@ -278,7 +278,7 @@ function clockPeriod(text, match, hour) {
   const suffixPeriod = adjacentClockQualifier(tail);
   const afterWord = suffixPeriod?.[1];
   // In «٥:٣٠ صباحًا أو مساءً», both periods qualify the same clock.
-  const alternative = suffixPeriod && /^[^\S\r\n]+او[^\S\r\n]+/u.exec(tail.slice(suffixPeriod[0].length));
+  const alternative = suffixPeriod && /^[^\S\r\n]+او(?=[^\S\r\n]+)/u.exec(tail.slice(suffixPeriod[0].length));
   const second = alternative && adjacentClockQualifier(tail.slice(suffixPeriod[0].length + alternative[0].length))?.[1];
   if (second && (periodOf(afterWord) !== periodOf(second) ||
       isNightBoundary(afterWord, hour) !== isNightBoundary(second, hour))) return { period: null, conflictingPeriod: true };
@@ -641,6 +641,17 @@ const numberedCalendarDaySpan = dayPhrase(
 const fullDateEndpoint = String.raw`(?:يوم${inlineSpace})?${standaloneDate}`;
 const weekdayEndpointSuffix = String.raw`(?:${inlineSpace}(?:${nextWeekdayWords})[ةه]?)?`;
 const relativeDayEndpoint = String.raw`(?:اليوم|(?:بعد${inlineSpace})?(?:${tomorrowWords})|(?:يوم${inlineSpace})?(?:${weekdayAlternation})${weekdayEndpointSuffix})`;
+// A bare digit is a clock only beside a supported day and a known
+// period on the same line. Keep the match on the digits for clockPeriod.
+const dateAdjacentClock = dayPhrase(String.raw`(?:${fullDateEndpoint}|${relativeDayEndpoint})${inlineSpace}(?<hour>\d{1,2})(?=${inlineSpace}(?:${clockQualifierWords})(?![\p{L}\p{M}\p{N}_]))`, 'gu');
+function dateAdjacentClocks(text) {
+  return [...text.matchAll(dateAdjacentClock)].filter(match => !/[\r\n\u2028\u2029]/u.test(match[0])).map(match => {
+    const { hour } = match.groups;
+    return Object.assign([hour, hour], { index: match.index + match[0].length - hour.length });
+  });
+}
+
+const bareClockZoneTail = new RegExp(String.raw`^${inlineSpace}(?:${clockQualifierWords})${inlineSpace}(?:UTC|GMT)(?![\p{L}\p{M}\p{N}_])`, 'iu');
 const weekEnd = String.raw`(?:نهاي[ةه]|اخر)${inlineSpace}الاسبوع`;
 const mixedDateEndpoint = String.raw`(?:${fullDateEndpoint}|${calendarBoundaryPhrase}|${calendarOffsetPhrase}|${weekEnd}|${relativeDayEndpoint})`;
 // A direct negation of a day or written clock cannot authorize a reminder.
@@ -676,6 +687,7 @@ const compactRangeEnd = String.raw`(?=\s*(?:\.(?!\d)|[،,؛;!?؟)]|$))`;
 const colloquialFromClockRange = String.raw`(?:${markedRangeClock}${markedTillClock}${clockPhraseEnd}|${bareRangeHour}${markedTillClock}${compactRangeEnd}|${markedRangeClock}${colloquialTill}${bareRangeHour}${compactRangeEnd})`;
 const periodMarkedHour = String.raw`(?:[01]?\d|2[0-3]|${namedHour})${inlineSpace}(?:${clockQualifierWords})`;
 const writtenRangeEndpoint = String.raw`(?:${markedRangeClock}|${periodMarkedHour})`;
+const replacedBareClock = dayPhrase(String.raw`${periodMarkedHour}${replacementConnector}${writtenRangeEndpoint}`);
 // Two marked clocks can appear in prose. One unmarked hour needs a word
 // separator and a closed phrase, so units and decimals aren't stripped.
 const compactDeliveryClockRange = String.raw`${writtenRangeEndpoint}(?:${dateRangeConnector}${writtenRangeEndpoint}|${inlineSpace}للساع[ةه]\s*${markedHourValue})`;
@@ -844,13 +856,13 @@ const compactAlternativeEnding = String.raw`${clockPeriodSuffix}\s*[.،,؛;!?؟)
 const compactClockTail = new RegExp('^' + compactAlternativeEnding, 'u');
 const compactRightHour = new RegExp(String.raw`^\s*(?:[01]?\d|2[0-3]|${namedHour})${compactAlternativeEnding}`, 'u');
 
-function compactClockAlternatives(clauses) {
+function compactClockAlternatives(clauses, findWritten = findClock) {
   // Allow a bare hour only immediately after an explicit clock followed by
   // "or". A number with a unit, a date, or unrelated prose isn't a clock.
   let previous = null;
   const clocks = [];
   for (const clause of clauses) {
-    const written = findClock(clause);
+    const written = findWritten(clause);
     const bare = !written && previous ? compactRightHour.exec(clause) : null;
     if (bare) {
       const labeled = 'الساعه ' + clause.trim();
@@ -1029,12 +1041,17 @@ function parseDue(text, anchorIso) {
   const page = ambiguousDay ? alternatives[0] : anchor;
   const dateDraft = { page, day, ...(alternatives.length > 1
     ? { calendarChoices: alternatives.slice(0, maxCalendarChoices) } : {}) };
-  const clockMatch = findClock(deadlineText);
+  const markedClock = findClock(deadlineText);
+  const adjacentClocks = !markedClock && day && !hasOtherEventMention(deadlineText) &&
+    !beforeDate.test(deadlineText) && !beforeNamedDate.test(deadlineText)
+    ? dateAdjacentClocks(deadlineText) : [];
+  const clockMatch = markedClock ?? adjacentClocks[0];
   // A safely separated meeting can have its own clock and zone. When the
   // clauses aren't independent, keep checking the entire original wording.
   const otherZone = [...wording.matchAll(statedZone)]
     .some(([, name]) => !isJerusalemZone.test(name));
-  if (clockWithOffset.test(wording) || clockWithZoneName.test(wording) || (otherZone && (findClock(wording) || dates.length))) {
+  const bareZone = adjacentClocks.some(match => bareClockZoneTail.test(deadlineText.slice(match.index + match[0].length)));
+  if (clockWithOffset.test(wording) || clockWithZoneName.test(wording) || bareZone || (otherZone && (findClock(wording) || dates.length))) {
     // A non-local clock can cross midnight during conversion. Ask for both
     // fields instead of applying the configured zone to the written date.
     return finish({ page: anchor, day: null, hour: null, minute: 0, period: null, zoneReview: true });
@@ -1093,7 +1110,7 @@ function parseDue(text, anchorIso) {
   }
   // Preserve an independently identified date, but do not reuse either
   // clock when "instead" explicitly connects two written times.
-  if (replacedDeliveryClock.test(deadlineText)) {
+  if (replacedDeliveryClock.test(deadlineText) || (adjacentClocks.length && replacedBareClock.test(deadlineText))) {
     return finish({ ...dateDraft, hour: null, minute: 0, period: null, replacedClockReview: true });
   }
   if (deliveryClockRange.test(deadlineText)) {
@@ -1101,16 +1118,17 @@ function parseDue(text, anchorIso) {
   }
   // Inline corrections and slash choices change how we compare clocks,
   // not how day anchors and duration references are interpreted.
+  const findClauseClock = clause => findClock(clause) ?? (adjacentClocks.length ? dateAdjacentClocks(clause)[0] : null);
   const clockClauses = clauses.flatMap(clause => clause.split(inlineClockChoices));
   const clauseClocks = clockClauses.length > 1 ? clockClauses.flatMap(clause => {
-    const match = findClock(clause);
+    const match = findClauseClock(clause);
     return match ? [readClock(clause, match)] : [];
   }) : [];
-  const compactClocks = clauses.length > 1 ? compactClockAlternatives(clauses) : [];
+  const compactClocks = clauses.length > 1 ? compactClockAlternatives(clauses, findClauseClock) : [];
   const ambiguousClock = new Set([...clauseClocks, ...compactClocks].map(clockKey)).size > 1;
   const sameClauseDates = candidates.some(days => new Set(days).size > 1);
   const sharedClock = sameClauseDates && clauses.length === 1 && hasSharedNumberedDayClock(deadlineText, dates);
-  if (missingAnchor.includes(true) || ambiguousClock || (ambiguousDay && (!clockMatch || clauseClocks.length > 1
+  if (missingAnchor.includes(true) || adjacentClocks.length > 1 || ambiguousClock || (ambiguousDay && (!clockMatch || clauseClocks.length > 1
       || (sameClauseDates && !sharedClock)))) {
     // Keep a known day without taking one of its competing clocks. For
     // competing dates, don't borrow a clock from the unchosen date either.
