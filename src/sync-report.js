@@ -556,8 +556,16 @@ function buildKpiHoldsReport(db, trainers, { month, alias, localId, before, spli
   if (alias && matches.length > 1) {
     const heading = before == null ? 'وجدت أكثر من مدرّب. اختر بالمعرّف المحلي:'
       : 'وجدت أكثر من مدرّب. اختر بالمعرّف المحلي لعرض قائمته من البداية:';
-    return [heading, ...matches.slice(0, 8)
-      .map(trainer => `${trainerName(trainer.name).slice(0, 70).replace(/[\uD800-\uDBFF]$/u, '')}: ${kpiHoldsCommand(month, trainer.id)}`)].join('\n');
+    const choices = matches.slice(0, 8);
+    const lines = [heading];
+    for (const trainer of choices) {
+      const name = trainerName(trainer.name.replace(/\p{Bidi_Control}/gu, '')).slice(0, 70).replace(/[\uD800-\uDBFF]$/u, '');
+      lines.push(`• ${name} · id ${trainer.id}`, kpiHoldsCommand(month, trainer.id));
+    }
+    if (matches.length > choices.length) {
+      lines.push(`عُرض أول ${choices.length} مدرّبين من ${matches.length}. استخدم الاسم الكامل لتضييق البحث أو اكتب المعرّف المحلي مباشرةً.`);
+    }
+    return lines.join('\n');
   }
   let targets = null;
   try { targets = sheetTargets(trainers); } catch {

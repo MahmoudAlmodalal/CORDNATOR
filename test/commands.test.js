@@ -3943,12 +3943,27 @@ test('/kpiholds privately pages through matching confirmed exclusions without ru
   const disambiguation = replies.at(-1).text;
   assert.match(disambiguation, /^وجدت أكثر من مدرّب[^\n]+من البداية/u);
   assert.doesNotMatch(disambiguation, /قبل|\/kpicard|استثناءات تقييم فعّالة/u);
-  const scopes = [...disambiguation.matchAll(/(\/kpiholds 2026-12 id [ab])$/gmu)].map(match => match[1]);
+  const scopes = [...disambiguation.matchAll(/^(\/kpiholds 2026-12 id [ab])$/gmu)].map(match => match[1]);
   assert.deepEqual(scopes.sort(), ['/kpiholds 2026-12 id a', '/kpiholds 2026-12 id b']);
   await request(scopes[1], api, 183);
   assert.deepEqual(ids(replies.at(-1).text), [37], 'a cursor from the ambiguous view cannot hide newer holds');
   await request('/kpiholds 2026-12 id a قبل 24', api, 184);
   assert.deepEqual(ids(replies.at(-1).text), [23, 22, 21], 'a uniquely scoped continuation keeps its cursor');
+  options.trainers = [...options.trainers, ...Array.from({ length: 7 }, (_, index) => ({
+    id: 'demo-' + index, name: `مدرّب تجريبي ${index}\u202e`, alias: 'احمد',
+  }))];
+  await request('/kpiholds 2026-12 #أحمد', api, 185);
+  const capped = replies.at(-1).text;
+  assert.match(capped, /عُرض أول 8 مدرّبين من 9[^\n]+المعرّف المحلي/u);
+  const visible = [...capped.matchAll(/^\/kpiholds 2026-12 id ([a-z0-9-]+)$/gmu)].map(match => match[1]);
+  assert.equal(new Set(visible).size, 8);
+  assert.doesNotMatch(capped, /\p{Bidi_Control}|\/kpicard|قبل/u);
+  const missingTrainer = options.trainers.find(trainer => !visible.includes(trainer.id));
+  assert.ok(missingTrainer);
+  await request('/kpiholds 2026-12 id ' + missingTrainer.id, api, 186);
+  const expected = { a: [33, 32, 31, 30, 29, 28, 27, 26, 25, 24], b: [37] };
+  assert.deepEqual(ids(replies.at(-1).text), expected[missingTrainer.id] ?? []);
+  assert.doesNotMatch(replies.at(-1).text, /لم أجد مدرّبًا|وجدت أكثر من مدرّب/u);
   for (const { text } of replies) {
     assert.doesNotMatch(text, /٧٦٪|جودة الشرح|تعليق تجريبي خاص|private-source|private-workbook|aaaaaaaaaaaaaaaa/u);
     assert.ok(text.length <= 4096);
