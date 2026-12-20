@@ -2468,16 +2468,58 @@ async function check(bundle, tooling) {
     assert.match(await status(1850), /آخر رفع مؤكّد للملفّين:/u);
     await runtime.dispose();
     runtime = undefined;
-    oneDriveProbe = null;
-    const finalOneDrive = new DatabaseSync(findDisposableTracker(stateDir, [exportTaskId]), { readOnly: true });
+    const finalOneDrivePath = findDisposableTracker(stateDir, [exportTaskId]);
+    const finalOneDrive = new DatabaseSync(finalOneDrivePath, { readOnly: true });
+    let previousSuccess;
     try {
       const setting = finalOneDrive.prepare('SELECT value FROM settings WHERE key=?');
       for (const key of ['export_pending', 'export_archive_uploaded', 'export_archive_snapshot',
         'export_onedrive_destination', 'export_onedrive_destination_issue', 'export_last_issue']) {
         assert.equal(setting.get(key), undefined, key);
       }
-      assert.ok(setting.get('export_last_success')?.value);
+      previousSuccess = setting.get('export_last_success')?.value;
+      assert.ok(previousSuccess);
     } finally { finalOneDrive.close(); }
+
+    const newerOneDrive = new DatabaseSync(finalOneDrivePath);
+    try {
+      newerOneDrive.exec(`BEGIN;
+        INSERT INTO messages(id,message_key,original_text,received_at,type,review)
+          VALUES(18996,'onedrive:pending-label','synthetic later archive text','2026-12-20T12:01:00Z','note','recorded');
+        INSERT INTO settings(key,value) VALUES('export_pending','1');
+        COMMIT;`);
+    } finally { newerOneDrive.close(); }
+    const beforeStatus = [oneDriveProbe.lookups, oneDriveProbe.puts.length];
+    runtime = boot({ MS_CLIENT_ID: { type: 'json', value: 'private-partial-fixture' } });
+    const disabledPending = await status(1858);
+    assert.match(disabledPending, /الرفع إلى OneDrive غير مفعّل/u);
+    assert.doesNotMatch(disabledPending, /لا يشمل الرفع المعلّق|private-partial-fixture|synthetic later archive text/u);
+    await restart(localMicrosoft);
+    const pendingReport = await status(1859);
+    assert.match(pendingReport, /آخر رفع مؤكّد للملفّين: \d{4}-\d{2}-\d{2} \d{2}:\d{2}؛ لا يشمل الرفع المعلّق/u);
+    assert.match(pendingReport, /ملفّا الأرشيف والمتابعة بانتظار الرفع/u);
+    assert.doesNotMatch(pendingReport, /synthetic later archive text|fixture-original-drive/u);
+    assert.deepEqual([oneDriveProbe.lookups, oneDriveProbe.puts.length], beforeStatus);
+    await runtime.dispose();
+    runtime = undefined;
+    const pendingInspection = new DatabaseSync(finalOneDrivePath, { readOnly: true });
+    try {
+      const setting = pendingInspection.prepare('SELECT value FROM settings WHERE key=?');
+      assert.equal(setting.get('export_last_success').value, previousSuccess);
+      assert.equal(setting.get('export_pending').value, '1');
+      assert.equal(setting.get('export_archive_uploaded'), undefined);
+    } finally { pendingInspection.close(); }
+
+    runtime = boot(localMicrosoft);
+    await tick(200);
+    assert.deepEqual(oneDriveProbe.puts.slice(beforeStatus[1]), bothFiles);
+    const afterUpload = await status(1860);
+    assert.match(afterUpload, /آخر رفع مؤكّد للملفّين:/u);
+    assert.doesNotMatch(afterUpload, /لا يشمل الرفع المعلّق|بانتظار الرفع/u);
+    await runtime.dispose();
+    runtime = undefined;
+    oneDriveProbe = null;
+    console.log('Local workerd reported a pending OneDrive upload without replacing the prior success time or contacting the provider.');
     console.log('Local workerd retained the pinned OneDrive folder across restart, refused a different drive, and finished only the previously unconfirmed workbook.');
     console.log('Local workerd did not follow a OneDrive upload redirect or mark its workbook confirmed.');
     console.log('Local workerd did not confirm a workbook accepted by OneDrive for later processing.');
