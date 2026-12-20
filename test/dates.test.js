@@ -3121,3 +3121,21 @@ test('an invalid clock beside instead cannot authorize a rejected time', () => {
     assert.equal(parseDue(s, at).dueAt, '2027-01-02T14:00:00.000Z', s);
   }
 });
+
+test('an explicitly written clock after noon is PM without guessing a time for afternoon alone', () => {
+  const at = '2026-12-31T22:10:00Z';
+  for (const s of ['التسليم بكرا الساعة ٥ بعد الظهر', 'التسليم بكرا الساعة الخامسة بعد الضهر']) {
+    assert.equal(parseDue(s, at).dueAt, '2027-01-02T15:00:00.000Z', s);
+  }
+  const separate = parseDue('التسليم بكرا الساعة ٥\nبعد الظهر اجتماع', at);
+  assert.deepEqual([separate.dueAt, separate.draft?.period], [null, null]);
+  const approximate = parseDue('التسليم بكرا بعد الظهر', at);
+  assert.deepEqual([approximate.dueAt, approximate.draft?.day, approximate.draft?.hour], [null, '2027-01-02', null]);
+  const zone = parseDue('التسليم بكرا الساعة ٥ بعد الظهر بتوقيت القاهرة', at);
+  assert.equal(zone.draft?.zoneReview, true);
+  assert.equal(zone.dueAt, null);
+  assert.equal(parseDue('التسليم بكرا الساعة ١٧ صباحًا', at).dueAt, null);
+  assert.equal(enterDueTime(approximate.draft, 'الساعة الخامسة بعد الظهر').dueAt, '2027-01-02T15:00:00.000Z');
+  const range = parseDue('التسليم بكرا من الساعة ٤ بعد الظهر للساعة ٥ بعد الظهر', at);
+  assert.deepEqual([range.dueAt, range.draft?.day, range.draft?.hour], [null, '2027-01-02', null]);
+});

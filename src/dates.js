@@ -207,6 +207,10 @@ const pastWeekday = /^\s+(?:(?:اللي|الي)\s+)?(?:الماضي|السابق
 const morningWords = 'صباحا?|فجرا?';
 const eveningWords = 'مساء|عصرا?|ظهرا?|ليلا?';
 const periodWords = `${morningWords}|${eveningWords}`;
+// A literal clock can be qualified as afternoon. The standalone phrase
+// still describes a part of the day, not a clock.
+const afternoonClockWords = String.raw`بعد${inlineSpace}ال[ظض]هر`;
+const clockQualifierWords = `${periodWords}|${afternoonClockWords}`;
 const workHoursBoundary = String.raw`(?:(?:قبل\s+(?:(?:بدء|بداي[ةه])\s+)?|بعد\s+(?:(?:نهاي[ةه]|انتهاء|ما\s+(?:يخلص|ينتهي))\s+)?|خلال\s+|اثناء\s+)(?:الدوام|دوام))`;
 const prayerOrIftarBoundary = String.raw`(?:قبل|بعد)\s+(?:صلا[ةه]\s+(?:الفجر|الظهر|العصر|المغرب|العشاء|الجمع[ةه])|الافطار)`;
 const deadlineBoundary = String.raw`قبل\s+(?:الظهر|وقت\s+الظهر|ما\s+ينتهي\s+الدوام)|(?:قبل\s+)?ب?(?:نهاي[ةه]|انتهاء|اخر)\s+(?:الدوام|دوام)|${workHoursBoundary}|${prayerOrIftarBoundary}`;
@@ -246,18 +250,20 @@ const hourWords = [...writtenHours.keys()].sort((a, b) => b.length - a.length)
 const namedHour = String.raw`(?:${hourWords})(?![\p{L}\p{M}\p{N}_])`;
 // A bare number after "and" is a minute only when the time phrase ends there.
 // "17 and 20 pages" must not quietly move a 17:00 deadline to 17:20.
-const numberedMinutes = String.raw`و\s*\d+(?:\s*(?:دقيق[ةه]|دقائق|دقايق)(?![\p{L}\p{M}\p{N}_])|(?=\s*(?:(?:${periodWords})(?![\p{L}\p{M}\p{N}_])|[.،,؛!?؟)]|$)))`;
+const numberedMinutes = String.raw`و\s*\d+(?:\s*(?:دقيق[ةه]|دقائق|دقايق)(?![\p{L}\p{M}\p{N}_])|(?=\s*(?:(?:${clockQualifierWords})(?![\p{L}\p{M}\p{N}_])|[.،,؛!?؟)]|$)))`;
 // A third can describe part of a report. Accept it only where a clock can end.
-const clockPhraseEnd = String.raw`(?=\s*(?:(?:${periodWords}|بتوقيت)(?![\p{L}\p{M}\p{N}_])|[.،,؛!?؟)]|$))`;
+const clockPhraseEnd = String.raw`(?=\s*(?:(?:${clockQualifierWords}|بتوقيت)(?![\p{L}\p{M}\p{N}_])|[.،,؛!?؟)]|$))`;
 const thirdHourWords = String.raw`(?:و\s*|الا\s+)(?:ثلث|تلت)`;
 const otherClockFractions = String.raw`و\s*(?:ال)?(?:نصف?|ربع)|الا\s+ربع`;
 const clockFraction = String.raw`${otherClockFractions}|${thirdHourWords}${clockPhraseEnd}|${numberedMinutes}`;
 const hourName = word => writtenHours.get(word?.replace(/\s+/gu, ' '));
 const labeledClock = new RegExp(String.raw`الساع[ةه]\s*(\d[\d:]*|${namedHour})(?:\s*(${clockFraction})(?![\p{L}\p{M}\p{N}_]))?`, 'u');
-const standaloneClock = new RegExp(String.raw`^(?:(الساع[ةه])\s*)?(\d{1,2}|${namedHour})(?:\s*(${clockFraction}))?(?:\s*(${periodWords}))?$`, 'u');
-const standaloneNumericClock = new RegExp(String.raw`^(?:الساع[ةه]\s*)?([01]?\d|2[0-3]):([0-5]\d)(?:\s*(${periodWords}))?$`, 'u');
+const standaloneClock = new RegExp(String.raw`^(?:(الساع[ةه])\s*)?(\d{1,2}|${namedHour})(?:\s*(${clockFraction}))?(?:\s*(${clockQualifierWords}))?$`, 'u');
+const standaloneNumericClock = new RegExp(String.raw`^(?:الساع[ةه]\s*)?([01]?\d|2[0-3]):([0-5]\d)(?:\s*(${clockQualifierWords}))?$`, 'u');
 const clockPeriodBefore = new RegExp(String.raw`(?<![\p{L}\p{M}\p{N}_])(${periodWords})\s+(?:عند\s+)?$`, 'u');
 const clockPeriodAfter = new RegExp(String.raw`^\s*(${periodWords})(?![\p{L}\p{M}\p{N}_])`, 'u');
+const afternoonOnSameLine = new RegExp(String.raw`^${inlineSpace}(${afternoonClockWords})(?![\p{L}\p{M}\p{N}_])`, 'u');
+const adjacentClockQualifier = tail => clockPeriodAfter.exec(tail) ?? afternoonOnSameLine.exec(tail);
 const morningPhrase = dayPhrase(morningWords);
 const eveningPhrase = dayPhrase(eveningWords);
 const periodOf = word => !word ? null : /^(?:صباح|فجر)/u.test(word) ? 'am' : 'pm';
@@ -268,11 +274,11 @@ const incompatiblePeriod = (hour, period) => (hour === 0 && period === 'pm') || 
 function clockPeriod(text, match, hour) {
   const beforeWord = text.slice(0, match.index).match(clockPeriodBefore)?.[1];
   const tail = text.slice(match.index + match[0].length);
-  const suffixPeriod = clockPeriodAfter.exec(tail);
+  const suffixPeriod = adjacentClockQualifier(tail);
   const afterWord = suffixPeriod?.[1];
   // In «٥:٣٠ صباحًا أو مساءً», both periods qualify the same clock.
   const alternative = suffixPeriod && /^[^\S\r\n]+او[^\S\r\n]+/u.exec(tail.slice(suffixPeriod[0].length));
-  const second = alternative && clockPeriodAfter.exec(tail.slice(suffixPeriod[0].length + alternative[0].length))?.[1];
+  const second = alternative && adjacentClockQualifier(tail.slice(suffixPeriod[0].length + alternative[0].length))?.[1];
   if (second && (periodOf(afterWord) !== periodOf(second) ||
       isNightBoundary(afterWord, hour) !== isNightBoundary(second, hour))) return { period: null, conflictingPeriod: true };
   // "12 at night" may refer to either end of the named date, never noon.
@@ -605,7 +611,7 @@ const clockWithZoneName = /(?:(?<![\d:])\d{1,2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?|(
 const exactClock = String.raw`(?:[01]?\d|2[0-3]):[0-5]\d`;
 // A delivery window isn't a choice of either endpoint. Bare numbers only
 // count as times here when at least one endpoint has an explicit clock label.
-const clockPeriodSuffix = String.raw`(?:\s+(?:${periodWords})(?![\p{L}\p{M}\p{N}_]))?`;
+const clockPeriodSuffix = String.raw`(?:(?:\s+(?:${periodWords})|${inlineSpace}${afternoonClockWords})(?![\p{L}\p{M}\p{N}_]))?`;
 const rangeHour = String.raw`(?:${exactClock}|[01]?\d|2[0-3])${clockPeriodSuffix}`;
 const rangeExactClock = String.raw`${exactClock}${clockPeriodSuffix}`;
 const clockLabel = String.raw`الساع[ةه]\s*`;
@@ -667,7 +673,7 @@ const colloquialTill = String.raw`\s+(?:لحد|لغاي[ةه]|حتى)\s+`;
 const markedTillClock = String.raw`(?:${colloquialTill}${markedRangeClock}|\s+للساع[ةه]\s*${markedHourValue})`;
 const compactRangeEnd = String.raw`(?=\s*(?:\.(?!\d)|[،,؛;!?؟)]|$))`;
 const colloquialFromClockRange = String.raw`(?:${markedRangeClock}${markedTillClock}${clockPhraseEnd}|${bareRangeHour}${markedTillClock}${compactRangeEnd}|${markedRangeClock}${colloquialTill}${bareRangeHour}${compactRangeEnd})`;
-const periodMarkedHour = String.raw`(?:[01]?\d|2[0-3]|${namedHour})${inlineSpace}(?:${periodWords})`;
+const periodMarkedHour = String.raw`(?:[01]?\d|2[0-3]|${namedHour})${inlineSpace}(?:${clockQualifierWords})`;
 const writtenRangeEndpoint = String.raw`(?:${markedRangeClock}|${periodMarkedHour})`;
 // Two marked clocks can appear in prose. One unmarked hour needs a word
 // separator and a closed phrase, so units and decimals aren't stripped.

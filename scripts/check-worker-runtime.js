@@ -1788,7 +1788,7 @@ async function check(bundle, tooling) {
         when: 'بكرا بعد المحاضرة الساعة ١٧', day: '2021-01-01', forwardDelay: 21600,
         chosen: '١٨:٣٠', localTime: '18:30', utcTime: '16:30', replayOriginal: true },
       { name: 'sunset-without-exact-hour', anchor: '2020-12-31T14:00:00Z', when: 'بكرا قبل الغروب',
-        day: '2021-01-01', forwardDelay: 21600, chosen: '١٦:٣٠', localTime: '16:30', utcTime: '14:30',
+        day: '2021-01-01', forwardDelay: 21600, chosen: 'الساعة ٤ ونص بعد الظهر', localTime: '16:30', utcTime: '14:30',
         replayOriginal: true },
       { name: 'written-hour-window-across-new-year', anchor: '2020-12-31T21:50:00Z', when: 'بكرا من الساعة الرابعة مساءً للساعة الخامسة مساءً',
         day: '2021-01-01', forwardDelay: 21600, chosen: '١٦:٣٠', localTime: '16:30', utcTime: '14:30', clockRange: true },
