@@ -158,6 +158,9 @@ function telegramApi(token, chatId) {
       if (res.status === 502 && status === 502 && !explicitRejection) {
         throw new TelegramDocumentUnconfirmedError('gateway response without confirmation');
       }
+      if (res.ok && status == null && data?.ok !== true) {
+        throw new TelegramDocumentUnconfirmedError('invalid response');
+      }
       if (status != null || !res.ok || data?.ok !== true) {
         throw new ProviderRequestError('Telegram sendDocument', status, data?.parameters?.retry_after, res.headers?.get('Retry-After'));
       }

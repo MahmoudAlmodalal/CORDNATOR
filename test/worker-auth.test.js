@@ -2215,3 +2215,44 @@ test('/export saves an interruption marker before either workbook reaches Telegr
   }
   assert.deepEqual(files, ['أرشيف الرسائل.xlsx', 'متابعة التكليفات.xlsx']);
 });
+
+for (const [shape, fileIndex, response] of [
+  ['empty 204', 1, () => new Response(null, { status: 204 })],
+  ['unreadable 200', 2, () => new Response('<html>synthetic opaque success</html>', { status: 200 })],
+  ['partial 200', 1, () => Response.json({ result: {} })],
+  ['unstructured API failure in 200', 2, () => Response.json({ ok: false })],
+]) {
+  test(`/export treats ${shape} as unconfirmed without retrying either workbook`, async t => {
+    const { db, call } = workerTracker(t);
+    const downloads = [], reports = [];
+    fixtureFetch = async (address, options) => {
+      const url = new URL(address);
+      assert.equal(url.hostname, 'api.telegram.org');
+      if (url.pathname.endsWith('/sendDocument')) {
+        const file = options.body.get('document');
+        const count = downloads.push(file.name);
+        return count === fileIndex ? response() : documentReceipt(file, 200 + count);
+      }
+      assert.ok(url.pathname.endsWith('/sendMessage'));
+      reports.push(JSON.parse(options.body).text);
+      return Response.json({ ok: true, result: { message_id: 300 + reports.length, chat: { id: 1 } } });
+    };
+    const command = (message_id, text = '/export') => call('/update', { message: {
+      message_id, text, from: { id: 1 }, chat: { id: 1, type: 'private' },
+    } });
+    await assert.rejects(command(41), /Telegram sendDocument: invalid response; delivery unconfirmed/u);
+    assert.equal(downloads.length, fileIndex);
+    const state = db.prepare("SELECT value FROM settings WHERE key='telegram_export:1:41'");
+    const expected = fileIndex === 1 ? 'archive-unconfirmed' : 'tracking-unconfirmed';
+    assert.equal(state.get()?.value, expected);
+    assert.deepEqual(await (await command(41)).json(), { ok: true, exported: false, unconfirmed: true });
+    await command(42, '/sync');
+    assert.match(reports.at(-1), fileIndex === 1 ? /تعذّر تأكيد وصول ملف الأرشيف/u
+      : /تأكّد إرسال الأرشيف؛ تعذّر تأكيد وصول ملف المتابعة/u);
+    assert.doesNotMatch(reports.at(-1), /synthetic opaque success/u);
+    assert.equal(downloads.length, fileIndex);
+    assert.equal(state.get()?.value, expected);
+    assert.deepEqual(await (await command(43)).json(), { ok: true, exported: true });
+    assert.deepEqual(downloads.slice(fileIndex), ['أرشيف الرسائل.xlsx', 'متابعة التكليفات.xlsx']);
+  });
+}

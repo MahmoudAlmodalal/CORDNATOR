@@ -75,6 +75,7 @@ async function check(bundle, tooling) {
   const reportPageOutcomes = new Map();
   let trackingFailure = null;
   let gatewayFile = null;
+  let opaqueExcelReceipt = null;
   let rejectNextArchive = false;
   let rejectNextCard = false;
   let rejectNextAnswer = false;
@@ -159,6 +160,12 @@ async function check(bundle, tooling) {
             if (document.name === 'أرشيف الرسائل.xlsx' && rejectNextArchive) {
               rejectNextArchive = false;
               return Response.json({ ok: false, error_code: 403 }, { status: 403 });
+            }
+            if (document.name === opaqueExcelReceipt) {
+              opaqueExcelReceipt = null;
+              return document.name === 'أرشيف الرسائل.xlsx'
+                ? new Response(null, { status: 204 })
+                : new Response('synthetic opaque success', { status: 200 });
             }
             if (document.name === gatewayFile) {
               gatewayFile = null;
@@ -3023,6 +3030,29 @@ async function check(bundle, tooling) {
     await runtime.dispose();
     runtime = undefined;
     console.log('Local workerd withheld a repeated download after an incomplete file receipt and allowed a fresh request.');
+
+    runtime = boot();
+    const names = ['أرشيف الرسائل.xlsx', 'متابعة التكليفات.xlsx'];
+    for (const [index, file] of names.entries()) {
+      opaqueExcelReceipt = file;
+      const id = 2170 + index * 3;
+      const command = { message_id: id, text: '/export' };
+      const beforeOpaque = downloads.length;
+      await webhook(command, null);
+      await restart();
+      await webhook(command, { ok: true, exported: false, unconfirmed: true });
+      await webhook({ message_id: id + 1, text: '/sync' });
+      assert.match(sends.at(-1).text, index === 0 ? /تعذّر تأكيد وصول ملف الأرشيف/u
+        : /تأكّد إرسال الأرشيف؛ تعذّر تأكيد وصول ملف المتابعة/u);
+      assert.doesNotMatch(sends.at(-1).text, /synthetic opaque success/u);
+      assert.deepEqual(downloads.slice(beforeOpaque), names.slice(0, index + 1));
+      await webhook({ message_id: id + 2, text: '/export' }, { ok: true, exported: true });
+      assert.deepEqual(downloads.slice(beforeOpaque + index + 1), names);
+    }
+    await runtime.dispose();
+    runtime = undefined;
+    console.log('Local workerd held empty and unreadable Excel success responses across restart without resending the old request.');
+
 
 
     stateDir = mkdtempSync(join(dataDir, 'replacement-day-probe-'));
