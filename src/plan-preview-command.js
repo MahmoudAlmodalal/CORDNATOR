@@ -45,6 +45,10 @@ function buildPreview(db, trainers, taskId) {
     lines.push(`المعاينة من البيانات المحفوظة فقط. راجع مسودّات تصحيح هذا المدرّب قبل اختيار أسبوع: /pending تصحيح id ${info.trainerId}`);
   }
   if (pendingDeadline) lines.push(pendingDeadline);
+  if (info.source === 'saved' && info.mapped && !info.hasDraft) {
+    lines.push(`لمعاينة إلغاء اختيار الأسبوع: /planweek ${taskId} clear`);
+    lines.push('تعود مشكلة الأسبوع للمراجعة فقط بعد تأكيد الإلغاء.');
+  }
   if (!info.mapped) {
     const otherMonthMapped = targets.some(target => target.trainer.id === info.trainerId);
     const next = otherMonthMapped

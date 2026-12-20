@@ -1805,9 +1805,19 @@ for (const outside of [false, true]) test(
   await command(136, '/planpreview 1');
   assert.match(inbox.at(-1), /خطة التكليف #1 · 2026-01 · الأسبوع 3/u);
   assert.match(inbox.at(-1), /اختيار محفوظ للربط الحالي/u);
+  const undoFromPreview = inbox.at(-1).match(/لمعاينة إلغاء اختيار الأسبوع: (\/planweek 1 clear)$/mu)?.[1];
+  assert.ok(undoFromPreview);
+  assert.match(inbox.at(-1), /مشكلة الأسبوع للمراجعة فقط بعد تأكيد الإلغاء/u);
+  assert.doesNotMatch(inbox.at(-1), /[a-f0-9]{16}/u);
+  assert.deepEqual(JSON.parse(decision()), row);
+  assert.deepEqual(saved(), before);
   await command(137, '/planpreview 1', { trainers: [changed] });
   assert.match(inbox.at(-1), /لم يُحدَّد الأسبوع: اختيار الأسبوع المحفوظ لا يطابق الربط الحالي/u);
-  assert.doesNotMatch(inbox.at(-1), /الأسبوع 3/u);
+  assert.doesNotMatch(inbox.at(-1), /الأسبوع 3|\/planweek 1 clear/u);
+  const unlinked = { ...trainer, google_sheets: {} };
+  await command(147, '/planpreview 1', { trainers: [unlinked] });
+  assert.match(inbox.at(-1), /لا يوجد ملف خطة مرتبط/u);
+  assert.doesNotMatch(inbox.at(-1), /اختيار محفوظ للربط الحالي|\/planweek 1 clear/u);
   assert.deepEqual(JSON.parse(decision()), row, 'preview does not change the saved selection');
   await command(141, '/planweek 1 clear', { trainers: [changed] });
   assert.match(inbox.at(-1), /الاختيار المحفوظ لا يطابق ربط الملف الحالي[^\n]+\/planpreview 1/u);
@@ -1835,6 +1845,7 @@ for (const outside of [false, true]) test(
   await command(139, '/planpreview 1');
   assert.match(inbox.at(-1), /2026-01 · الأسبوع 3/u);
   assert.match(inbox.at(-1), /معاينة من البيانات المحفوظة[^\n]+مسودّات تصحيح هذا المدرّب[^\n]+\/pending تصحيح id a/u);
+  assert.doesNotMatch(inbox.at(-1), /\/planweek 1 clear/u);
   inspect(db => db.prepare('UPDATE messages SET draft=NULL WHERE id=1').run());
   await command(140, '/planpreview 1', { trainers: [changed] });
   assert.match(inbox.at(-1), /\/planweek 1/u);
@@ -1880,6 +1891,10 @@ for (const outside of [false, true]) test(
     const setDueDraft = db.prepare('UPDATE tasks SET due_draft=? WHERE id=1');
     const dueDraft = JSON.stringify({ page: '2026-02-22', day: '2026-02-22', hour: null, minute: 0, period: null });
     setDueDraft.run(dueDraft);
+    await command(148, '/planpreview 1');
+    assert.match(inbox.at(-1), /2026-01 · الأسبوع 3[^]*تعديل الموعد لم يُحفظ بعد[^]*\/planweek 1 clear/u);
+    assert.doesNotMatch(inbox.at(-1), /2026-02-22/u);
+    assert.deepEqual(JSON.parse(decision()), row);
     const draftIssue = /اختيار الموعد لم يُحفظ بعد؛ التعارض يخصّ الشهر المحفوظ/u;
     const waitingForDate = await reportScoped(changed);
     assert.match(waitingForDate, draftIssue);
@@ -1921,11 +1936,17 @@ for (const outside of [false, true]) test(
     const corrected = await reportScoped(changed);
     assert.match(corrected, /آخر فحص[^\n]+الأسبوع الحالي محدّد محليًا من الطلب: 2[^\n]+لم يتأكّد تحديث الملف/u);
     assert.doesNotMatch(corrected, /\/(?:planweek|task)\b/u);
+    await command(149, '/planpreview 1');
+    assert.match(inbox.at(-1), /الأسبوع مذكور في الطلب/u);
+    assert.doesNotMatch(inbox.at(-1), /\/planweek 1 clear/u);
     editOriginal.run(before.request.original_text);
     assert.deepEqual(reads, []);
     const overwrite = db.prepare("UPDATE settings SET value=? WHERE key='sheets_plan_week:v1:1'");
     overwrite.run(JSON.stringify({ binding: row.binding, week: row.week }));
     const damagedChoice = decision();
+    await command(150, '/planpreview 1');
+    assert.match(inbox.at(-1), /اختيار الأسبوع المحفوظ غير قابل للقراءة/u);
+    assert.doesNotMatch(inbox.at(-1), /\/planweek 1 clear/u);
     await command(142, '/planweek 1 clear');
     assert.match(inbox.at(-1), /تعذّر قراءة اختيار الأسبوع المحفوظ[^\n]+\/planpreview 1/u);
     assert.equal(confirmation(), undefined);
@@ -1971,7 +1992,7 @@ for (const outside of [false, true]) test(
     assert.deepEqual(reads, ['synthetic-jan-workbook'], 'the previous decision cannot follow a changed month or original request');
   } finally { db.close(); }
 
-  await command(33, '/planweek 1 clear');
+  await command(33, undoFromPreview);
   const clear = confirmation();
   assert.ok(clear);
   assert.equal(JSON.parse(decision()).week, 3, 'preview must not clear the choice');
