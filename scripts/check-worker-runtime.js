@@ -2959,9 +2959,29 @@ async function check(bundle, tooling) {
     assert.equal(sends.at(-1).reply_parameters?.message_id, 2162);
     assert.match(sends.at(-1).text, /\/export دون إضافات/u);
     assert.doesNotMatch(sends.at(-1).text, /٢٠٢٦/u);
+    const splitCommands = [
+      { message_id: 9910001, text: '/sync\n٢٠٢٦-٠١ id a' },
+      { message_id: 9910002, text: '/pending توضيح الموعد\u2028id a' },
+      { message_id: 9910003, text: '/task\n٢١٥٠' },
+    ];
+    const beforeSplitReplies = sends.length;
+    const sideEffectCounts = () => [edits.length, answers.length, downloads.length, reminderAttempts.length, unexpectedPreviewUploads];
+    const beforeSplitEffects = sideEffectCounts();
+    for (const [i, message] of splitCommands.entries()) {
+      await webhook(message);
+      assert.equal(sends.length, beforeSplitReplies + i + 1);
+      assert.match(sends.at(-1).text, /في سطر واحد/u);
+      assert.doesNotMatch(sends.at(-1).text, /OneDrive|تقرير|مواعيد بانتظار الاختيار|#2150/u);
+      if (i < 2) assert.equal(sends.at(-1).reply_parameters?.message_id, message.message_id);
+      await webhook(message);
+      assert.equal(sends.length, beforeSplitReplies + i + 1);
+    }
     await restart();
     await webhook(invalidExport);
-    assert.equal(sends.length, beforeDeadlineHelp + 4);
+    for (const message of splitCommands) await webhook(message);
+    assert.equal(sends.length, beforeSplitReplies + splitCommands.length);
+    assert.deepEqual(sideEffectCounts(), beforeSplitEffects);
+    console.log('Local workerd replied once to split reports and card commands across restart without starting queued work.');
 
     await webhook({ message_id: 2152, text: '/pending توضيح الموعد تضارب id a' });
     assert.match(sends.at(-1).text, /تكليف #2150.*أكثر من موعد للتسليم · \/task 2150/u);
@@ -2995,6 +3015,7 @@ async function check(bundle, tooling) {
     const interruptedStore = findDisposableTracker(stateDir, [2150, 2154]);
     const interruptedSeed = new DatabaseSync(interruptedStore);
     try {
+      assert.equal(interruptedSeed.prepare('SELECT count(*) AS total FROM messages WHERE id BETWEEN 9910001 AND 9910003').get().total, 0);
       const saveAttempt = interruptedSeed.prepare('INSERT INTO settings(key,value) VALUES (?,?)');
       saveAttempt.run('telegram_export:7:2163', 'archive-unconfirmed');
       saveAttempt.run('telegram_export:7:2164', 'tracking-unconfirmed');
