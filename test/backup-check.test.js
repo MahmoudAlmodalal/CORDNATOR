@@ -10,6 +10,40 @@ const { DatabaseSync } = require('node:sqlite');
 const { openDb } = require('../src/db');
 const { parseDue } = require('../src/dates');
 
+test('backup integrity success can coexist with warnings but a missing table fails', t => {
+  const { kpiHoldKey } = require('../src/kpi-hold-receipt');
+  const dir = mkdtempSync(join(tmpdir(), 'cordnator-backup-results-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const healthy = join(dir, 'structure-ok.sqlite');
+  const broken = join(dir, 'structure-broken.sqlite');
+  const fixture = openDb(healthy);
+  try {
+    fixture.prepare('INSERT INTO settings(key,value) VALUES (?,?)').run(kpiHoldKey(41), '{fixture-hidden-receipt');
+  } finally { fixture.close(); }
+  copyFileSync(healthy, broken);
+  const badFixture = new DatabaseSync(broken);
+  try { badFixture.exec('DROP TABLE tasks'); } finally { badFixture.close(); }
+  const runCheck = source => {
+    const bytes = readFileSync(source);
+    const files = readdirSync(dir);
+    const output = spawnSync(process.execPath, [resolve(__dirname, '../scripts/check-backup.js'), source],
+      { cwd: dir, env: {}, encoding: 'utf8' });
+    assert.deepEqual(readFileSync(source), bytes);
+    assert.deepEqual(readdirSync(dir), files);
+    assert.doesNotMatch(output.stdout + output.stderr, /fixture-hidden-receipt|structure-ok\.sqlite|structure-broken\.sqlite/u);
+    return output;
+  };
+  const warned = runCheck(healthy);
+  assert.equal(warned.status, 0, warned.stderr);
+  assert.match(warned.stdout, /passed its local integrity check/u);
+  assert.doesNotMatch(warned.stdout, /Unreadable saved Google Sheets KPI holds/u);
+  assert.match(warned.stderr, /Unreadable saved Google Sheets KPI holds: 1\./u);
+  const failed = runCheck(broken);
+  assert.equal(failed.status, 1);
+  assert.doesNotMatch(failed.stdout, /passed its local integrity check/u);
+  assert.match(failed.stderr, /not a CORDNATOR tracking database/u);
+});
+
 test('backup validation distinguishes missing, unreadable and future scheduled-check timestamps', t => {
   const dir = mkdtempSync(join(tmpdir(), 'cordnator-backup-schedule-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
