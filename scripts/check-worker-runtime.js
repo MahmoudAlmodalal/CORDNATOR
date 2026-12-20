@@ -2918,25 +2918,31 @@ async function check(bundle, tooling) {
     const deliveryConflictCard = 100 + sends.length;
     assert.match(sends.at(-1).text, /^الموعد: غير محدد$/mu);
     assert.match(sends.at(-1).text, /ورد أكثر من موعد للتسليم/u);
+    await webhook({ ...datedRequest, message_id: 2154, text: 'أرسل التقرير بكرا بعد الساعة ١٧' });
+    assert.match(sends.at(-1).text, /^الموعد: غير محدد$/mu);
     await restart();
-    await webhook({ message_id: 2152, text: '/pending توضيح الموعد' });
+    await webhook({ message_id: 2155, text: '/pending توضيح الموعد' });
+    assert.match(sends.at(-1).text, /\/task 2154/u);
+    const beforeConflictReview = [edits.length, downloads.length, reminderAttempts.length];
+    await webhook({ message_id: 2152, text: '/pending توضيح الموعد تضارب id a' });
     assert.match(sends.at(-1).text, /تكليف #2150.*أكثر من موعد للتسليم · \/task 2150/u);
-    assert.doesNotMatch(sends.at(-1).text, /أرسل التقرير/u);
+    assert.doesNotMatch(sends.at(-1).text, /أرسل التقرير|\/task 2154/u);
+    assert.deepEqual([edits.length, downloads.length, reminderAttempts.length], beforeConflictReview);
     await tick(200);
     assert.equal(reminderAttempts.length, beforeDeliveryConflict);
     await webhook({ message_id: 2151, text: '١٨ يناير ٢٠٢٠ ١٨:٣٠',
       reply_to_message: { message_id: deliveryConflictCard } });
     assert.match(edits.at(-1).text, /^الموعد: 2020-01-18 18:30$/mu);
     assert.doesNotMatch(edits.at(-1).text, /ورد أكثر من موعد للتسليم/u);
-    await webhook({ message_id: 2153, text: '/pending توضيح الموعد' });
-    assert.doesNotMatch(sends.at(-1).text, /أكثر من موعد للتسليم/u);
+    await webhook({ message_id: 2153, text: '/pending توضيح الموعد تضارب' });
+    assert.match(sends.at(-1).text, /^لا توجد مواعيد تسليم متضاربة\.$/mu);
     await tick(200);
     await tick(200);
     assert.deepEqual(reminderAttempts.slice(beforeDeliveryConflict).map(message => message.reply_parameters?.message_id),
       [deliveryConflictCard]);
     await runtime.dispose();
     runtime = undefined;
-    console.log('Local workerd held comma-separated delivery deadlines across restart and reminded only after clarification.');
+    console.log('Local workerd scoped the private delivery-conflict list after restart and reminded only after clarification.');
 
     stateDir = mkdtempSync(join(dataDir, 'replacement-day-probe-'));
     runtime = boot();

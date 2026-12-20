@@ -26,6 +26,7 @@ const invalidDeadlineLabel = 'مواعيد غير صالحة';
 const invalidDeadlineCommand = `/pending ${invalidDeadlineLabel}`;
 const zoneDecisionLabel = 'توضيح الموعد توقيت';
 const zoneDecisionCommand = `/pending ${zoneDecisionLabel}`;
+const deliveryConflictLabel = 'توضيح الموعد تضارب';
 const damagedDraftLabel = 'مسودات موعد تالفة';
 const damagedDraftCommand = `/pending ${damagedDraftLabel}`;
 // Legacy blank values, like NULL, mean no saved deadline rather than a corrupt date.
@@ -74,7 +75,8 @@ function summaryPages(db, now, {
   const firstHeading = heading + asOfLabel;
   const continuation = `${heading} (متابعة)${asOfLabel}`;
   const zoneChoices = filter === 'deadline_zone_draft';
-  const deadlineChoices = zoneChoices || filter === 'deadline_draft';
+  const deliveryConflicts = filter === 'deadline_delivery_conflict';
+  const deadlineChoices = zoneChoices || deliveryConflicts || filter === 'deadline_draft';
   const damagedDrafts = filter === 'damaged_deadline_draft';
   const invalidDeadlines = filter === 'invalid_deadline';
   const proposedReplies = filter === 'proposed_reply';
@@ -141,6 +143,7 @@ function summaryPages(db, now, {
     if (dayRange && (!localDay || localDay < dayRange.first || localDay > dayRange.last)) continue;
     const draft = readDueDraft(row.due_draft);
     if ((deadlineChoices && !draft) || (damagedDrafts && draft) || (zoneChoices && !draft?.zoneReview)) continue;
+    if (deliveryConflicts && !draft?.deliveryConflictReview) continue;
     let when = dated ? localDeadline + (due < asOf ? ' (متأخر)' : '')
       : row.due_at ? 'موعد غير صالح' : 'بلا موعد';
     // Keep the saved date (and its overdue status) authoritative during edits.
@@ -318,6 +321,7 @@ function parseTaskFilter(argument) {
   if (['7 ايام', '7 days', 'سبعة ايام', 'سبع ايام'].includes(label)) return 'next_week';
   if (label === 'deadline choices' || label === 'توضيح الموعد') return 'deadline_draft';
   if (label === 'deadline zone' || label === zoneDecisionLabel) return 'deadline_zone_draft';
+  if (label === 'deadline conflict' || label === deliveryConflictLabel) return 'deadline_delivery_conflict';
   if (label === 'proposed reply' || label === 'رد مقترح') return 'proposed_reply';
   if (label === 'reminders' || label === 'تذكيرات') return 'due_reminders';
   return null;
@@ -392,6 +396,8 @@ const pendingViews = {
   month: { heading: 'تكليفات الشهر المحدّد (بتوقيت القدس)', empty: 'لا توجد تكليفات تستحق في هذا الشهر', prefix: '' },
   deadline_draft: { heading: 'مواعيد بانتظار اختيار المنسّق (بتوقيت القدس)', empty: 'لا توجد مواعيد تنتظر اختيارًا', prefix: 'توضيح الموعد ' },
   deadline_zone_draft: { heading: 'مواعيد تحتاج تأكيد التوقيت (بتوقيت القدس)', empty: 'لا توجد مواعيد تحتاج تأكيد التوقيت', prefix: `${zoneDecisionLabel} ` },
+  deadline_delivery_conflict: { heading: 'مواعيد تسليم متضاربة (بتوقيت القدس)',
+    empty: 'لا توجد مواعيد تسليم متضاربة', prefix: `${deliveryConflictLabel} ` },
   damaged_deadline_draft: { heading: 'مسودّات مواعيد تحتاج إلى مراجعة (بتوقيت القدس)',
     empty: 'لا توجد مسودّات مواعيد غير قابلة للقراءة', prefix: `${damagedDraftLabel} ` },
   due_reminders: { heading: 'تذكيرات مستحقة لم يُؤكّد إرسالها (بتوقيت القدس)', empty: 'لا توجد تذكيرات مستحقة غير مؤكّدة', prefix: 'تذكيرات ' },
