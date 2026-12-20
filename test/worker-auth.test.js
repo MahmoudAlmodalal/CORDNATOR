@@ -1887,6 +1887,62 @@ test('a deferred OneDrive upload offers a separate Excel download without bypass
   assert.deepEqual(oneDrive(), waiting);
 });
 
+for (const { state, key, warning } of [
+  { state: 'an unreadable OneDrive queue', key: 'export_pending', warning: /تعذّر قراءة سجلّ انتظار الرفع في OneDrive/u },
+  { state: 'an unreadable OneDrive retry delay', key: 'export_throttle', warning: /تعذّر قراءة مهلة إعادة الرفع المحفوظة في OneDrive/u },
+]) {
+  test(`Worker offers an independent Excel download with ${state}`, async t => {
+    t.mock.method(Date, 'now', () => Date.parse('2026-12-13T12:00:00Z'));
+    const { db, call } = workerTracker(t, {
+      MS_CLIENT_ID: 'synthetic-microsoft-client',
+      MS_CLIENT_SECRET: 'synthetic-microsoft-secret',
+      MS_REFRESH_TOKEN: 'synthetic-microsoft-refresh',
+    });
+    markDirty(db);
+    const set = db.prepare('INSERT OR REPLACE INTO settings(key,value) VALUES (?,?)');
+    set.run('export_last_success', '2026-12-12T10:00:00Z');
+    set.run(key, 'synthetic-unreadable-state');
+    const oneDrive = () => db.prepare("SELECT key,value FROM settings WHERE key GLOB 'export_*' ORDER BY key").all();
+    const before = oneDrive();
+    const replies = [], files = [];
+    fixtureFetch = async (address, options) => {
+      const url = new URL(address);
+      assert.equal(url.hostname, 'api.telegram.org', 'the command must not contact Microsoft');
+      if (url.pathname.endsWith('/sendDocument')) {
+        assert.equal(String(options.body.get('chat_id')), '1');
+        const file = options.body.get('document');
+        files.push(file.name);
+        return documentReceipt(file, 201 + files.length);
+      }
+      assert.ok(url.pathname.endsWith('/sendMessage'));
+      const { chat_id, text } = JSON.parse(options.body);
+      assert.equal(String(chat_id), '1');
+      replies.push(text);
+      return Response.json({ ok: true, result: { message_id: 101 + replies.length, chat: { id: 1 } } });
+    };
+    const command = (message_id, text) => call('/update', { message: {
+      message_id, text, from: { id: 1 }, chat: { id: 1, type: 'private' },
+    } });
+
+    await command(711, '/sync');
+    const report = replies.at(-1);
+    assert.match(report, warning);
+    assert.match(report, /آخر رفع مؤكّد للملفّين: 2026-12-12 12:00/u);
+    assert.doesNotMatch(report, /synthetic-(?:unreadable|microsoft)/u);
+    const download = report.match(/الخاصة: (\/export) \(لا يغيّر حالة رفع OneDrive\)/u)?.[1];
+    assert.ok(download, 'the status report offers the independent download');
+    assert.deepEqual(files, [], '/sync must not send the files itself');
+    assert.deepEqual(oneDrive(), before);
+
+    await command(712, download);
+    await command(712, download);
+    assert.deepEqual(files, ['أرشيف الرسائل.xlsx', 'متابعة التكليفات.xlsx']);
+    await command(713, '/sync');
+    assert.match(replies.at(-1), warning);
+    assert.deepEqual(oneDrive(), before);
+  });
+}
+
 test('forwarded Excel lookalikes cannot create a document delivery receipt', async t => {
   const { db, call } = workerTracker(t);
   const files = [];
