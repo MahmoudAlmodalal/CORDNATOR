@@ -1327,6 +1327,15 @@ for (const [env, configured, missing = []] of [
       await sync(4);
       assert.match(report, /الرفع إلى OneDrive غير مفعّل[^\n]+بعد التحقّق من حالة الإرسال في Telegram: \/export/u);
       assert.doesNotMatch(report, /synthetic unreadable/u);
+      const driveThrottle = db.prepare("SELECT value FROM settings WHERE key='export_throttle'");
+      db.exec("INSERT INTO settings(key,value) VALUES ('export_throttle','synthetic invalid drive retry')");
+      await sync(9);
+      assert.match(report, /يوجد رفع محفوظ محليًا/u);
+      assert.match(report, /تعذّر قراءة مهلة إعادة الرفع؛ سيبقى الرفع متوقّفًا بعد تفعيل OneDrive/u);
+      assert.match(report, /آخر رفع مؤكّد للملفّين: 2026-12-12 12:00/u);
+      assert.doesNotMatch(report, /synthetic invalid drive retry|الرفع مؤجّل حتى/u);
+      assert.equal(driveThrottle.get().value, 'synthetic invalid drive retry');
+      assert.equal(pending.get().value, before);
       tracker.env.TRAINERS_JSON = '{synthetic-invalid';
       await sync(5);
       assert.match(report, /الرفع إلى OneDrive غير مفعّل/u);
@@ -1342,14 +1351,17 @@ for (const [env, configured, missing = []] of [
       assert.match(report, /آخر رفع مؤكّد للملفّين: 2026-12-12 12:00/u);
       assert.doesNotMatch(report, /يوجد رفع محفوظ محليًا|لا يشمل الرفع المعلّق|synthetic invalid queue/u);
       assert.equal(pending.get().value, 'synthetic invalid queue');
+      assert.doesNotMatch(report, /تعذّر قراءة مهلة إعادة الرفع/u);
+      assert.equal(driveThrottle.get().value, 'synthetic invalid drive retry');
       db.exec("DELETE FROM settings WHERE key='export_pending'");
       await sync(7);
       assert.doesNotMatch(report, /يوجد رفع محفوظ محليًا|تعذّر قراءة سجلّ انتظار الرفع/u);
       assert.equal(pending.get(), undefined);
       db.prepare("INSERT INTO settings(key,value) VALUES ('export_pending',?)").run(before);
+      db.exec("DELETE FROM settings WHERE key='export_throttle'");
       await sync(8);
       assert.match(report, /يوجد رفع محفوظ محليًا/u);
-      assert.doesNotMatch(report, /تعذّر قراءة سجلّ انتظار الرفع/u);
+      assert.doesNotMatch(report, /تعذّر قراءة سجلّ انتظار الرفع|تعذّر قراءة مهلة إعادة الرفع/u);
     }
     const health = await call('/health');
     assert.doesNotMatch(await health.text(), /OneDrive|MS_CLIENT|MS_REFRESH|private-client-fixture/u);

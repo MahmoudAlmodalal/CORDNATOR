@@ -145,6 +145,9 @@ function oneDriveStatusText(db, asOf, configured, telegramExportAvailable, missi
     } else if (pending) {
       lines.push('يوجد رفع محفوظ محليًا؛ لن يبدأ ما دام OneDrive غير مفعّل.');
     }
+    if (pending && !pendingUnreadable && retryDelayUnreadable) {
+      lines.push('تعذّر قراءة مهلة إعادة الرفع؛ سيبقى الرفع متوقّفًا بعد تفعيل OneDrive ما دامت المهلة غير مقروءة.');
+    }
     return lines.join('\n');
   }
   if (pendingUnreadable) lines.push('تعذّر قراءة سجلّ انتظار الرفع في OneDrive؛ أُوقف الرفع التلقائي. راجع سجلّ التشغيل والنسخة الاحتياطية.');
