@@ -3441,3 +3441,27 @@ test('a forwarded deadline checks zones before a clock and on later same-hour al
     'التسليم بكرا الساعة ٥ ونص المسا أو الساعة ٥ ونص المسا',
   ]) assert.equal(parseDue(phrase, at).dueAt, '2027-01-02T15:30:00.000Z', phrase);
 });
+
+test('a foreign zone before an exact card reply clock is reported but never applied', () => {
+  const at = '2026-12-31T22:10:00Z';
+  const draft = parseDue('التسليم بكرا قبل الظهر', at).draft;
+  for (const phrase of [
+    'GMT+3 الساعة ٥ المسا',
+    'UTC الساعة ٥ المسا',
+    '+03:00 المسا الساعة ٥',
+    '2027-01-02 GMT+03:00 الساعة ٥ المسا',
+    '٢ يناير ٢٠٢٧ UTC بعد الظهر الساعة ٥ ونص',
+    'بتوقيت القاهرة المسا الساعة ٥',
+    '٢ يناير ٢٠٢٧ بتوقيت القاهرة بعد الظهر الساعة ٥ ونص',
+    'GMT+3 الساعة ٥ المسا بتوقيت القدس',
+  ]) {
+    assert.equal(enterDueDate(draft, phrase) ?? enterDueTime(draft, phrase), null, phrase);
+    assert.equal(deadlineReplyHasForeignZone(draft, phrase), true, phrase);
+  }
+  for (const phrase of [
+    'GMT+3 ٥ صفحات', 'GMT+3 الساعة ٥', 'UTC\nالمسا الساعة ٥',
+    '2027-01-02 UTC', '2027-02-30 UTC الساعة ٥ المسا', 'UTC الساعة ١٨ الصبح',
+    'المسا الساعة ٥ بتوقيت القدس', 'بتوقيت القدس المسا الساعة ٥',
+  ]) assert.equal(deadlineReplyHasForeignZone(draft, phrase), false, phrase);
+  assert.equal(enterDueTime(draft, 'المسا الساعة ٥ بتوقيت القدس')?.dueAt, '2027-01-02T15:00:00.000Z');
+});

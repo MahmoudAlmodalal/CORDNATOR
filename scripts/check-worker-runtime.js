@@ -2895,7 +2895,7 @@ async function check(bundle, tooling) {
     assert.match(sends.at(-1).text, / · ورد استبدال لليوم · \/task 2060/u);
     await tick(200);
     assert.equal(reminderAttempts.length, beforeReplacement);
-    const foreignReplacement = { message_id: 2063, text: '١٩ يناير ٢٠٢٠ بعد الظهر الساعة ٤ ونص GMT+3',
+    const foreignReplacement = { message_id: 2063, text: '١٩ يناير ٢٠٢٠ GMT+3 بعد الظهر الساعة ٤ ونص',
       reply_to_message: { message_id: replacementCard } };
     const beforeForeignReplacement = [sends.length, edits.length];
     await webhook(foreignReplacement);
@@ -2914,7 +2914,7 @@ async function check(bundle, tooling) {
     assert.deepEqual(reminderAttempts.slice(beforeReplacement).map(message => message.reply_parameters?.message_id), [replacementCard]);
     await runtime.dispose();
     runtime = undefined;
-    console.log('Local workerd warned once for a GMT-offset date reply across restart and reminded only after the Jerusalem reply.');
+    console.log('Local workerd warned once for a prefixed GMT offset in a date reply across restart and reminded only after the Jerusalem reply.');
 
     stateDir = mkdtempSync(join(dataDir, 'yearless-correction-probe-'));
     runtime = boot();

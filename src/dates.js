@@ -620,10 +620,23 @@ const replyOffsetMinutes = String.raw`[+−-](?:0\d|1[0-4]):?[0-5]\d`;
 const replyNamedOffset = String.raw`(?:UTC|GMT)(?:${replyOffsetMinutes}|[+−-](?:0?\d|1[0-4]))?`;
 const replyZoneOffset = new RegExp(String.raw`(?:(?<=\d:\d{2})[^\S\r\n\u2028\u2029]*|${inlineSpace})(?:Z|${replyNamedOffset}|${replyOffsetMinutes})$`, 'iu');
 
+const replyZoneBeforeTime = new RegExp(String.raw`^(?:(?:${replyNamedOffset}|${replyOffsetMinutes})|(?:بتوقيت|بالتوقيت|حسب${inlineSpace}توقيت)${inlineSpace}(?<zoneName>[\p{L}\p{M}]+(?:/[\p{L}\p{M}_]+)?))${inlineSpace}(?:عند${inlineSpace})?`, 'iu');
+function hasForeignReplyPrefix(draft, normalized) {
+  const full = typedCalendarSpokenReply.exec(normalized)?.groups;
+  const time = full?.spoken ?? normalized;
+  const zone = replyZoneBeforeTime.exec(time);
+  if (!zone || isJerusalemZone.test(zone.groups.zoneName ?? '')) return false;
+  const clock = time.slice(zone[0].length);
+  if (/[\r\n\u2028\u2029]/u.test(clock)) return false;
+  const exact = full ? enterDueDate(draft, full.date + ' ' + clock) : enterDueTime(draft, clock);
+  return Boolean(exact?.dueAt || exact?.draft?.alternatives);
+}
+
 // Only diagnose an otherwise valid deadline reply; never use the stripped
 // value to save a time whose original timezone was different or ambiguous.
 function deadlineReplyHasForeignZone(draft, text) {
   const normalized = normalize(text.trim());
+  if (hasForeignReplyPrefix(draft, normalized)) return true;
   const named = replyNamedZone.exec(normalized);
   if (named && isJerusalemZone.test(named[1])) return false;
   const zone = named ?? replyZoneOffset.exec(normalized);
