@@ -169,7 +169,7 @@ jobs:
           check_archived_tracker_integrity() {
             local archive="$backup_dir/n8n-backup.tar.gz" copy_dir="$backup_dir/broken-link"
             local warning="$backup_dir/tracker-check-warning.log" expected_warning
-            local bad_archive="$backup_dir/broken-link.tar.gz" output before member
+            local bad_archive="$backup_dir/broken-link.tar.gz" output before member strict_status
             before="$(sha256sum "$archive")"
             output="$(NODE_NO_WARNINGS=1 node scripts/check-backup.js "$archive" 2> "$warning")"
             [[ "$output" == 'Tracking database passed its local integrity check.' ]]
@@ -179,6 +179,16 @@ jobs:
               'After restoring, use /pending محاولات التذكير to list current attempts without resending them.')"
             [[ "$(cat "$warning")" == "$expected_warning" ]]
             printf '%s\n' 'The tracker integrity check passed on the exact saved backup archive.'
+            if output="$(NODE_NO_WARNINGS=1 node scripts/check-backup.js --fail-on-warning "$archive" 2> "$warning")"; then
+              echo 'Strict backup checking did not require review for the unconfirmed reminder.' >&2
+              return 1
+            else
+              strict_status=$?
+            fi
+            [[ "$strict_status" == 2 && "$output" == 'Tracking database passed its local integrity check.' ]]
+            [[ "$(cat "$warning")" == "$expected_warning"$'\n''Review the backup warnings before proceeding.' ]]
+            [[ "$(sha256sum "$archive")" == "$before" ]]
+            printf '%s\n' 'Strict backup checking returned 2 for the saved archive with the expected review warning.'
 
             # Make a negative control from only the tracker file in the synthetic
             # archive. Preserve the genuine archive used for the restore rehearsal.
@@ -200,6 +210,13 @@ jobs:
               return 1
             fi
             [[ "$output" == 'A saved task is missing its matching recorded request.' ]]
+            if output="$(NODE_NO_WARNINGS=1 node scripts/check-backup.js --fail-on-warning "$bad_archive" 2>&1)"; then
+              echo 'Strict backup checking accepted the broken-link control.' >&2
+              return 1
+            else
+              strict_status=$?
+            fi
+            [[ "$strict_status" == 1 && "$output" == 'A saved task is missing its matching recorded request.' ]]
             [[ "$(sha256sum "$archive")" == "$before" ]]
             printf '%s\n' 'The tracker integrity check rejected a missing request without changing the good archive.'
           }
