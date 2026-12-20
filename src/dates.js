@@ -751,6 +751,21 @@ const zoneBeforeClock = new RegExp(String.raw`(?<![\p{L}\p{M}\p{N}_:+−-])(?:${
 const allLabeledClocks = new RegExp(labeledClock.source, 'gu');
 // An offset with a colon is not itself a clock for the adjacency check.
 const allUnlabelledExactClocks = /(?<![\d:+−-])(?:[01]?\d|2[0-3]):[0-5]\d(?![\w:])/gu;
+const clockLowerBoundPrefix = new RegExp(String.raw`(?<![\p{L}\p{M}\p{N}_])بعد${inlineSpace}$`, 'u');
+const dateAdjacentBareLowerBound = dayPhrase(String.raw`(?:${fullDateEndpoint}|${relativeDayEndpoint})${inlineSpace}بعد${inlineSpace}${bareClockAtom}(?=${adjacentClockPeriod})`, 'gu');
+function hasClockLowerBound(text, day) {
+  const isBound = match => !/[\r\n\u2028\u2029]/u.test(match[0]) && clockLowerBoundPrefix.test(text.slice(0, match.index));
+  for (const matches of [text.matchAll(allLabeledClocks), text.matchAll(allUnlabelledExactClocks)]) {
+    for (const match of matches) if (isBound(match)) return true;
+  }
+  if (day) {
+    for (const match of text.matchAll(dateAdjacentBareLowerBound)) {
+      if (!/[\r\n\u2028\u2029]/u.test(match[0])) return true;
+    }
+  }
+  return false;
+}
+
 function someClockHasZone(text, bareClocks) {
   const groups = [text.matchAll(allLabeledClocks), text.matchAll(allUnlabelledExactClocks), bareClocks];
   for (const clocks of groups) {
@@ -1256,6 +1271,10 @@ function parseDue(text, anchorIso) {
   }
   if (deliveryClockRange.test(deadlineText)) {
     return finish({ ...dateDraft, hour: null, minute: 0, period: null, clockRangeReview: true });
+  }
+  // "After 17:00" gives a lower bound, not the deadline itself.
+  if (hasClockLowerBound(deadlineText, day)) {
+    return finish({ ...dateDraft, hour: null, minute: 0, period: null });
   }
   // Inline corrections and slash choices change how we compare clocks,
   // not how day anchors and duration references are interpreted.

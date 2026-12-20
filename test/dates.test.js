@@ -3608,3 +3608,29 @@ test('a complete parenthesized offset next to a clock keeps foreign deadlines un
     assert.equal(deadlineReplyHasForeignZone(draft, phrase), false, phrase);
   }
 });
+
+test('a clock after an explicit lower bound is not a delivery time', () => {
+  const at = '2026-12-31T14:00:00Z';
+  for (const phrase of [
+    'أرسل التقرير بكرا بعد الساعة ١٧', 'أرسل التقرير بكرا بعد ١٧:٠٠',
+    'أرسل التقرير بكرا بعد الساعة ٥ المسا', 'أرسل التقرير بكرا بعد ٥ المسا',
+    'أرسل التقرير بكرا الساعة ١٧ أو بعد الساعة ١٧',
+  ]) {
+    const result = parseDue(phrase, at);
+    assert.deepEqual([result.dueAt, result.draft?.day, result.draft?.hour, result.draft?.period],
+      [null, '2027-01-01', null, null], phrase);
+    assert.equal(enterDueTime(result.draft, '١٨:٣٠')?.dueAt, '2027-01-01T16:30:00.000Z');
+  }
+  const withoutDay = parseDue('أرسل التقرير بعد الساعة ١٧', at);
+  assert.deepEqual([withoutDay.dueAt, withoutDay.draft?.day, withoutDay.draft?.hour], [null, null, null]);
+  for (const [phrase, expected] of [
+    ['أرسل التقرير بعد يومين الساعة ١٧', '2027-01-02T15:00:00.000Z'],
+    ['أرسل التقرير بكرا الساعة ٥ بعد الظهر', '2027-01-01T15:00:00.000Z'],
+    ['أرسل التقرير بكرا الساعة ١٧ كحد أقصى', '2027-01-01T15:00:00.000Z'],
+    ['أرسل التقرير بكرا بعد ٥ صفحات المسا', '2027-01-01T21:59:00.000Z'],
+    ['أرسل تقرير ما بعد التدقيق بكرا الساعة ١٧', '2027-01-01T15:00:00.000Z'],
+  ]) assert.equal(parseDue(phrase, at).dueAt, expected, phrase);
+  const foreign = parseDue('أرسل التقرير بكرا بعد الساعة ١٧ (UTC+3)', at);
+  assert.equal(foreign.dueAt, null);
+  assert.equal(foreign.draft?.zoneReview, true);
+});
