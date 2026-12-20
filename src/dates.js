@@ -226,7 +226,8 @@ const oneCalendarDay = String.raw`يوم${inlineSpace}واحد(?:ا)?`;
 const civilDayQualifier = String.raw`(?:${inlineSpace}تقويمي(?:ين|ان|[ةه]|ا)?)?`;
 const calendarOffsetPhrase = String.raw`بعد\s+(?:يومين${civilDayQualifier}|(\d+|${writtenCount})\s+(?:ايام|يوما?)${civilDayQualifier}|(اسبوع(?:ين)?)|(${oneCalendarDay})${civilDayQualifier})`;
 const calendarOffset = dayPhrase(calendarOffsetPhrase);
-const withinCalendarWeeks = dayPhrase(String.raw`خلال\s+اسبوع(?:ين)?`);
+const weekWindowAmount = String.raw`(?:اسبوع(?:ين)?|(?:0*[1-9]\d*|${writtenCount})${inlineSpace}(?:اسابيع|اسبوعا?))`;
+const withinCalendarWeeks = dayPhrase(String.raw`خلال${inlineSpace}${weekWindowAmount}`);
 const offsetAnchorPrefix = String.raw`^(?:\s+من\s+(?:الان|اليوم)(?![\p{L}\p{M}\p{N}_]))?[\s،,.;؛!?؟]*`;
 const approximateOffsetTail = new RegExp(String.raw`${offsetAnchorPrefix}(?:${approximateHourWords})(?![\p{L}\p{M}\p{N}_])`, 'u');
 const calendarOffsetTail = new RegExp(String.raw`${offsetAnchorPrefix}(?:$|(?:عند\s+)?الساع[ةه](?![\p{L}\p{M}\p{N}_])|\d{1,2}:|(?:${periodWords}|${deadlineBoundary}|${approximateHourWords})(?![\p{L}\p{M}\p{N}_]))`, 'u');
@@ -767,7 +768,7 @@ const businessDayEvent = new RegExp(String.raw`^(?:خلال|قبل|بعد|عقب
 const monthDurationAmount = String.raw`(?:شهرين|شهر(?!${inlineSpace}(?:${namedCalendarMonths(inlineSpace)})(?![\p{L}\p{M}\p{N}_]))|${elapsedCount}${inlineSpace}(?:اشهر|شهور|شهرا?))`;
 const monthDuration = dayPhrase(String.raw`(?:خلال|قبل|بعد|عقب)${inlineSpace}${monthDurationAmount}`);
 const monthDurationEvent = new RegExp(String.raw`^(?:خلال|قبل|بعد|عقب)${inlineSpace}${monthDurationAmount}${inlineSpace}من${inlineSpace}(?:موعد${inlineSpace})?(?:${sessionWords}|${workStartWords})(?![\p{L}\p{M}\p{N}_])`, 'u');
-const withinTimedEvent = new RegExp(String.raw`^خلال${inlineSpace}(?:${eventElapsedOffset}|${dayWindowAmount}${inlineSpace}من${inlineSpace})(?:موعد\s+)?(?:${sessionWords}|${workStartWords})(?![\p{L}\p{M}\p{N}_])`, 'u');
+const withinTimedEvent = new RegExp(String.raw`^خلال${inlineSpace}(?:${eventElapsedOffset}|(?:${dayWindowAmount}|${weekWindowAmount})${inlineSpace}من${inlineSpace})(?:موعد\s+)?(?:${sessionWords}|${workStartWords})(?![\p{L}\p{M}\p{N}_])`, 'u');
 const sessionEnding = String.raw`(?:ما\s+)?(?:يخلص|تخلص|ينتهي|تنتهي|انتهاء|نهاي[ةه])\s+`;
 const relativeSession = dayPhrase(String.raw`(?:بعد|عقب)\s+(?:${eventElapsedOffset})?(?:${sessionEnding}|موعد\s+)?${sessionWords}`);
 const relativeWorkStart = dayPhrase(String.raw`(?:بعد|عقب)\s+(?:${eventElapsedOffset})?(?:موعد\s+)?${workStartWords}`);
@@ -942,7 +943,8 @@ function parseDue(text, anchorIso) {
   // An elapsed-time window or offset is not a civil deadline. Keep both
   // fields unset rather than treating the time of an event as delivery.
   if (elapsedDeadline.test(deadlineText) || withinDayWindow.test(deadlineText) || monthDuration.test(deadlineText) ||
-      businessDayDuration.test(deadlineText)) {
+      businessDayDuration.test(deadlineText) ||
+      (withinCalendarWeeks.test(deadlineText) && !alternativeDays.test(deadlineText))) {
     return elapsedClarification();
   }
   const clauses = splitOutsideNumberedCalendarDays(deadlineText, alternativeDays);

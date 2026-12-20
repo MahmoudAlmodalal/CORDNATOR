@@ -2865,3 +2865,23 @@ test('explicit calendar days use the source date without using a meeting or work
     assert.deepEqual([draft?.day, draft?.hour], [null, null], text);
   }
 });
+
+test('weekly windows neither borrow a meeting clock nor hide a separate marked deadline', () => {
+  const at = '2026-12-31T22:10:00Z';
+  for (const text of [
+    'أرسل التقرير خلال ثلاثة أسابيع من الاجتماع بكرا الساعة ١٧',
+    'أرسل التقرير خلال ٣ أسابيع من الاجتماع بكرا الساعة ١٧',
+    'أرسل التقرير خلال أسبوع الساعة ١٧',
+  ]) {
+    const { dueAt, draft } = parseDue(text, at);
+    assert.equal(dueAt, null, text);
+    assert.deepEqual([draft?.day, draft?.hour], [null, null], text);
+  }
+  assert.equal(parseDue('خلال أسبوعين من بدء العمل بكرا الساعة ١٧، موعد التسليم الخميس الساعة ١٦', at).dueAt,
+    '2027-01-07T14:00:00.000Z');
+  assert.equal(parseDue('أرسل التقرير بعد أسبوع الساعة ١٧', at).dueAt, '2027-01-08T15:00:00.000Z');
+  assert.equal(parseDue('أرسل تقرير أسبوع العمل بكرا الساعة ١٧', at).dueAt, '2027-01-02T15:00:00.000Z');
+  const alternative = parseDue('أرسل التقرير خلال أسبوع أو بكرا الساعة ١٧', at);
+  assert.equal(alternative.dueAt, null);
+  assert.equal(alternative.draft?.day, null);
+});
