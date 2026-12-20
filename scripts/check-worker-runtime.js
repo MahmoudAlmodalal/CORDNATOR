@@ -2678,7 +2678,7 @@ async function check(bundle, tooling) {
     const separateMeeting = { ...datedRequest, message_id: 2014,
       text: 'أرسل الملخص: الاجتماع ١٦ يناير ٢٠٢٠ الساعة ١٨:٠٠ بتوقيت القاهرة؛ آخر موعد للتسليم ١٧ يناير ٢٠٢٠ الساعة ١٧:٠٠ بتوقيت القدس؛ صيغة الملف: PDF' };
     const foreignDelivery = { ...datedRequest, message_id: 2015,
-      text: 'أرسل التقرير: الاجتماع ١٦ يناير ٢٠٢٠ الساعة ١٨:٠٠ بتوقيت القدس؛ موعد التسليم ١٧ يناير ٢٠٢٠ الساعة ١٧:٠٠ بتوقيت القاهرة' };
+      text: 'أرسل التقرير: الاجتماع ١٦ يناير ٢٠٢٠ الساعة ١٨:٠٠ بتوقيت القدس؛ موعد التسليم ١٧ يناير ٢٠٢٠ بعد الظهر الساعة ٥ ونص GMT+3' };
     await webhook(separateMeeting);
     const localCard = 100 + sends.length;
     assert.match(sends.at(-1).text, /^الموعد: 2020-01-17 17:00$/mu);

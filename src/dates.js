@@ -687,7 +687,10 @@ function dateAdjacentClocks(text) {
   return [...text.matchAll(dateAdjacentClock)].filter(match => !/[\r\n\u2028\u2029]/u.test(match[0])).map(bareClockMatch);
 }
 
-const bareClockZoneTail = new RegExp(String.raw`^${inlineSpace}(?:${clockQualifierWords})${inlineSpace}(?:UTC|GMT)(?![\p{L}\p{M}\p{N}_])`, 'iu');
+// Inspect only the text immediately after a recognized clock. The period
+// may come after its minutes, before the explicit timezone abbreviation.
+const spokenClockZoneTail = new RegExp(String.raw`^(?:${adjacentClockPeriod})?${inlineSpace}(?:${replyNamedOffset}|${replyOffsetMinutes}|Z)(?![\p{L}\p{M}\p{N}_:+−-])`, 'iu');
+const clockHasZoneTail = (text, match) => spokenClockZoneTail.test(text.slice(match.index + match[0].length));
 const weekEnd = String.raw`(?:نهاي[ةه]|اخر)${inlineSpace}الاسبوع`;
 const mixedDateEndpoint = String.raw`(?:${fullDateEndpoint}|${calendarBoundaryPhrase}|${calendarOffsetPhrase}|${weekEnd}|${relativeDayEndpoint})`;
 // A direct negation of a day or written clock cannot authorize a reminder.
@@ -804,7 +807,7 @@ function colloquialCorrectionClocks(text) {
     if (marked) return [readClock(clause, marked)];
     if (!adjacent) return [];
     bare = true;
-    foreign ||= bareClockZoneTail.test(clause.slice(adjacent.index + adjacent[0].length));
+    foreign ||= clockHasZoneTail(clause, adjacent);
     return [readClock(clause, adjacent)];
   });
   return { clocks: bare ? clocks : [], foreign };
@@ -1104,9 +1107,9 @@ function parseDue(text, anchorIso) {
   const dateDraft = { page, day, ...(alternatives.length > 1
     ? { calendarChoices: alternatives.slice(0, maxCalendarChoices) } : {}) };
   const markedClock = findClock(deadlineText);
-  const adjacentClocks = !markedClock && day && !hasOtherEventMention(deadlineText) &&
-    !beforeDate.test(deadlineText) && !beforeNamedDate.test(deadlineText)
-    ? dateAdjacentClocks(deadlineText) : [];
+  const bareClocks = day && !hasOtherEventMention(deadlineText) && !beforeDate.test(deadlineText) &&
+    !beforeNamedDate.test(deadlineText) ? dateAdjacentClocks(deadlineText) : [];
+  const adjacentClocks = markedClock ? [] : bareClocks;
   const clockMatch = markedClock ?? adjacentClocks[0];
   const colloquialCorrections = day && !hasOtherEventMention(deadlineText) && !beforeDate.test(deadlineText) &&
     !beforeNamedDate.test(deadlineText) ? colloquialCorrectionClocks(deadlineText) : { clocks: [], foreign: false };
@@ -1114,8 +1117,12 @@ function parseDue(text, anchorIso) {
   // clauses aren't independent, keep checking the entire original wording.
   const otherZone = [...wording.matchAll(statedZone)]
     .some(([, name]) => !isJerusalemZone.test(name));
-  const bareZone = adjacentClocks.some(match => bareClockZoneTail.test(deadlineText.slice(match.index + match[0].length)));
-  if (clockWithOffset.test(wording) || clockWithZoneName.test(wording) || bareZone || colloquialCorrections.foreign || (otherZone && (findClock(wording) || dates.length))) {
+  // A colon offset after a bare clock can itself look like a marked hour.
+  // Check the anchored bare clock even if we found that numeric token first.
+  const adjacentZone = (markedClock && clockHasZoneTail(deadlineText, markedClock)) ||
+    bareClocks.some(match => clockHasZoneTail(deadlineText, match));
+  if (clockWithOffset.test(wording) || clockWithZoneName.test(wording) || adjacentZone ||
+      colloquialCorrections.foreign || (otherZone && (findClock(wording) || dates.length))) {
     // A non-local clock can cross midnight during conversion. Ask for both
     // fields instead of applying the configured zone to the written date.
     return finish({ page: anchor, day: null, hour: null, minute: 0, period: null, zoneReview: true });
