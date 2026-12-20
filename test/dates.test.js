@@ -3062,3 +3062,22 @@ test('a date correction without a year never carries over either old deadline fi
     'أرسل التقرير بكرا الساعة ١٧، قصدي تقرير ٣١ يناير',
   ]) assert.equal(parseDue(text, at).dueAt, '2027-01-02T15:00:00.000Z', text);
 });
+
+test('impossible complete date corrections discard the first deadline clock', () => {
+  const at = '2026-12-31T22:10:00Z';
+  for (const s of [
+    'التسليم بكرا الساعة ١٧، عفوًا ٢٠٢٧-٠٢-٣١',
+    'التسليم بكرا الساعة ١٧، قصدي ٣١ فبراير ٢٠٢٧',
+    'التسليم بكرا الساعة ١٧، عفوًا ٢٩ فبراير ٢٠٢٧ الساعة ١٦',
+  ]) {
+    const { dueAt, draft } = parseDue(s, at);
+    assert.equal(dueAt, null, s);
+    assert.deepEqual([draft?.day, draft?.hour], [null, null], s);
+    assert.match(duePrompt(draft).text, /التاريخ المكتوب غير صالح/u, s);
+    assert.equal(readDueDraft(JSON.stringify(draft)).invalidCorrectionDateReview, true);
+    assert.equal(enterDueDate(draft, '٢٨ فبراير ٢٠٢٧ ١٦:٣٠').dueAt, '2027-02-28T14:30:00.000Z');
+    assert.equal(readDueDraft(JSON.stringify({ ...draft, hour: 17 })), null);
+  }
+  const validLeap = parseDue('التسليم بكرا الساعة ١٧، عفوًا ٢٩ فبراير ٢٠٢٨ الساعة ١٦', at);
+  assert.deepEqual(validLeap.draft?.calendarChoices, ['2027-01-02', '2028-02-29']);
+});

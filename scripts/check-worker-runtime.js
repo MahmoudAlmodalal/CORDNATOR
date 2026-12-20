@@ -2893,15 +2893,15 @@ async function check(bundle, tooling) {
 
     stateDir = mkdtempSync(join(dataDir, 'yearless-correction-probe-'));
     runtime = boot();
-    const yearless = { ...datedRequest, message_id: 2070, text: 'أرسل التقرير بكرا الساعة ١٧، عفوًا ١ فبراير الساعة ١٦' };
+    const yearless = { ...datedRequest, message_id: 2070, text: 'أرسل التقرير بكرا الساعة ١٧، عفوًا ٢٠٢٠-٠٢-٣١' };
     const beforeYearless = reminderAttempts.length;
     await webhook(yearless);
     const yearlessCard = 100 + sends.length;
     assert.match(sends.at(-1).text, /^الموعد: غير محدد$/mu);
-    assert.match(sends.at(-1).text, /السنة غير واضحة/u);
+    assert.match(sends.at(-1).text, /التاريخ المكتوب غير صالح/u);
     await restart();
     await webhook({ message_id: 2072, text: '/pending توضيح الموعد' });
-    assert.match(sends.at(-1).text, / · السنة غير واضحة · \/task 2070/u);
+    assert.match(sends.at(-1).text, / · تاريخ التصحيح غير صالح · \/task 2070/u);
     await tick(200);
     assert.equal(reminderAttempts.length, beforeYearless);
     await webhook({ message_id: 2071, text: '١ فبراير ٢٠٢٠ ١٦:٣٠', reply_to_message: { message_id: yearlessCard } });
@@ -2911,7 +2911,7 @@ async function check(bundle, tooling) {
     assert.deepEqual(reminderAttempts.slice(beforeYearless).map(message => message.reply_parameters?.message_id), [yearlessCard]);
     await runtime.dispose();
     runtime = undefined;
-    console.log('Local workerd did not reuse either deadline field after a yearless correction.');
+    console.log('Local workerd did not reuse either deadline field after an impossible Gregorian correction.');
 
     stateDir = mkdtempSync(join(dataDir, 'schedule-result-probe-'));
     runtime = boot();

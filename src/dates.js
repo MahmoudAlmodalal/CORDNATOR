@@ -43,7 +43,7 @@ function readDueDraft(raw) {
       ![null, 'am', 'pm', '24h'].includes(draft.period)) return null;
   if (draft.zoneReview != null && draft.zoneReview !== true) return null;
   // These reasons require a fresh clock choice. Only a clock range may retain a calendar day.
-  const reviews = ['weekdayReview', 'yearReview', 'rangeReview', 'clockRangeReview', 'calendarReview', 'negatedReview', 'elapsedReview', 'offsetConflictReview', 'replacedDayReview', 'replacedClockReview']
+  const reviews = ['weekdayReview', 'yearReview', 'rangeReview', 'clockRangeReview', 'calendarReview', 'negatedReview', 'elapsedReview', 'offsetConflictReview', 'replacedDayReview', 'replacedClockReview', 'invalidCorrectionDateReview']
     .filter(key => Object.hasOwn(draft, key));
   if (reviews.length > 1 || (reviews.length === 1 && (draft[reviews[0]] !== true ||
       (!['clockRangeReview', 'replacedClockReview'].includes(reviews[0]) && (draft.day != null || draft.calendarChoices != null)) ||
@@ -511,7 +511,7 @@ function enterDueDate(draft, text) {
   if (hour == null && (draft.day || withoutZone !== normalized)) return null;
   const [day] = calendarCandidates(date, draft.page);
   if (!day || day.startsWith('0000-')) return null;
-  const { calendarChoices, weekdayReview, yearReview, rangeReview, calendarReview, negatedReview, elapsedReview, offsetConflictReview, replacedDayReview, ...base } = draft;
+  const { calendarChoices, weekdayReview, yearReview, rangeReview, calendarReview, negatedReview, elapsedReview, offsetConflictReview, replacedDayReview, invalidCorrectionDateReview, ...base } = draft;
   const dated = { ...base, day };
   return hour == null ? finish(dated) : finishExactClock(dated, hour, minute);
 }
@@ -724,6 +724,15 @@ const apologyWithTiming = new RegExp(String.raw`(?<![\p{L}\p{M}\p{N}_])(?:عفو
 const inlineDayCorrection = new RegExp(inlineCorrection, 'u');
 const yearlessCorrection = new RegExp(String.raw`^[^\S\r\n]*(?:${deliveryLabelBody}(?:${inlineSpace}|[^\S\r\n]*:[^\S\r\n]*))?${yearlessCorrectionShape}(?![\p{L}\p{M}\p{N}_:/])`, 'u');
 const inlineClockChoices = new RegExp(String.raw`${inlineCorrection}|${clockSlash}`, 'u');
+// Only a complete Gregorian date directly attached to a correction can
+// trigger this reason; dates in titles and incidental prose are not edits.
+const completeCorrectionDate = new RegExp(String.raw`^[^\S\r\n]*(?:${deliveryLabelBody}(?:${inlineSpace}|[^\S\r\n]*:[^\S\r\n]*))?(${standaloneDate})(?:${dayEndpointClock})[^\S\r\n]*[،.!؟?)]*$`, 'u');
+function hasInvalidCorrectionDate(text, anchor) {
+  return text.split(inlineDayCorrection).slice(1).some(clause => {
+    const match = completeCorrectionDate.exec(clause);
+    return Boolean(match && !ordinaryCalendarCandidates(match[1], anchor).some(Boolean));
+  });
+}
 // A period without a clock still identifies the corrected day, but cannot
 // supply a reminder time. Keep the whole correction anchored.
 const approximatePeriodSuffix = String.raw`${inlineSpace}(?:${periodWords}|${approximateHourWords})`;
@@ -1026,6 +1035,9 @@ function parseDue(text, anchorIso) {
   if (hasWeekdayDateConflict(deadlineText, anchor)) {
     return finish({ page: anchor, day: null, hour: null, minute: 0, period: null, weekdayReview: true });
   }
+  if (hasInvalidCorrectionDate(deadlineText, anchor)) {
+    return finish({ page: anchor, day: null, hour: null, minute: 0, period: null, invalidCorrectionDateReview: true });
+  }
   // Don't pick the next Friday when the message also specifies a day and month without a year.
   if (deadlineText.split(inlineDayCorrection).slice(1).some(clause => yearlessCorrection.test(clause)) ||
       weekdayWithYearlessDate.test(deadlineText) || weekdayWithShortDate.test(deadlineText) ||
@@ -1125,6 +1137,7 @@ function duePrompt(draft) {
     options.push({ label: 'الأسبوع السابق', value: 'w' + shiftDay(draft.page, -7) },
       { label: 'الأسبوع التالي', value: 'w' + shiftDay(draft.page, 7) });
     const reason = draft.zoneReview ? 'الموعد مكتوب بتوقيت آخر. اختر التاريخ والوقت بتوقيت القدس.'
+      : draft.invalidCorrectionDateReview ? 'التاريخ المكتوب غير صالح. اختر تاريخًا صالحًا ووقت التسليم.'
       : draft.replacedDayReview ? 'ورد استبدال لليوم. اختر التاريخ والوقت المقصودين.'
       : draft.replacedClockReview ? 'ورد استبدال للساعة. اختر التاريخ والوقت المقصودين.'
       : draft.offsetConflictReview ? 'التاريخ المكتوب لا يطابق المدة من يوم الرسالة. اختر تاريخ التسليم ووقته.'
@@ -1173,7 +1186,7 @@ function clarifyDue(draft, value) {
   if (draft.alternatives) return { dueAt: draft.alternatives[Number(value.slice(3))], draft: null };
   if (value.startsWith('w')) return { dueAt: null, draft: { ...draft, page: value.slice(1) } };
   if (!draft.day) {
-    const { calendarChoices, weekdayReview, yearReview, rangeReview, calendarReview, negatedReview, elapsedReview, offsetConflictReview, replacedDayReview, ...base } = draft;
+    const { calendarChoices, weekdayReview, yearReview, rangeReview, calendarReview, negatedReview, elapsedReview, offsetConflictReview, replacedDayReview, invalidCorrectionDateReview, ...base } = draft;
     return value === 'calendar' ? { dueAt: null, draft: base } : finish({ ...base, day: value });
   }
   if (draft.nightBoundary) {
