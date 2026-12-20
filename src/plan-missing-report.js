@@ -5,7 +5,7 @@ const { readDirectory } = require('./db');
 const { sendCommandReply } = require('./command-reply');
 const { sheetTargets } = require('./trainer-sheets');
 const { unlinkedPlanTasks, unresolvedPlanWeeks } = require('./trainer-sheet-data');
-const { parseTrainerScope, trainersMatchingAlias } = require('./trainers');
+const { parseTrainerScope, trainersMatchingAlias, oneLineTrainerName } = require('./trainers');
 
 const digits = value => value.replace(/[٠-٩۰-۹]/gu, digit => String(digit.charCodeAt(0) & 15));
 const command = '/planmissing';
@@ -41,7 +41,7 @@ function reportCommand(prefix, month, trainerId, after) {
 }
 
 function displayTrainerName(trainer) {
-  const name = trainer.name.replace(/\p{Bidi_Control}/gu, '').replace(/[\s\p{Cc}]+/gu, ' ').trim();
+  const name = oneLineTrainerName(trainer.name);
   return name.length > 100 ? name.slice(0, 99).replace(/[\uD800-\uDBFF]$/u, '') + '…' : name;
 }
 

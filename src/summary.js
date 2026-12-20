@@ -1,7 +1,7 @@
 'use strict';
 const { statuses } = require('./labels');
 const { formatDeadline, formatSavedDeadline, readDueDraft, shiftDay, validCalendarMonth, validCalendarDay, calendarMidnight } = require('./dates');
-const { trainerChoices, parseTrainerScope } = require('./trainers');
+const { trainerChoices, parseTrainerScope, oneLineTrainerName } = require('./trainers');
 const { sqlExactInstant, sqlDeadline, instantMillis } = require('./sql-timestamps');
 const { reminderQueue, reminderAttemptMatches, unreadableReminderReceipt, unreadableReminderReceiptCountSql, unreadableReminderReceiptPageSql,
   unconfirmedReminderCountSql, unconfirmedReminderPageSql } = require('./reminder-query');
@@ -894,9 +894,12 @@ function pendingPages(db, now, { filter, alias, localId, after, day, month, revi
         const period = day ?? month;
         const prefix = period ? `${period} ` : view?.prefix;
         const command = queueCommand ? queueCommand(undefined, option.id) : `/pending ${prefix}id ${option.id}`;
-        return `${preview(option.name, 100)}${retired}: ${command}`;
+        const name = oneLineTrainerName(option.name) || 'اسم غير متاح';
+        return `${preview(name, 100)}${retired}: ${command}`;
       });
-      if (matches.length > choices.length) choices.push('استخدم الاسم الكامل لتضييق البحث.');
+      if (matches.length > choices.length) {
+        choices.push(`عُرض أول ${choices.length} من ${matches.length} مدرّبًا. استخدم الاسم الكامل أو المعرّف المحلي لتضييق البحث.`);
+      }
       const heading = restart ? 'وجدت أكثر من مدرب. اختر بالمعرّف المحلي لعرض قائمته من البداية:'
         : 'وجدت أكثر من مدرب. اختر بالمعرّف المحلي:';
       return [`${heading}\n${choices.join('\n')}`];

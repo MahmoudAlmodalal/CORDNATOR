@@ -5003,6 +5003,44 @@ test('blocked correction aliases include an inactive trainer only while that tra
   assert.ok(reports.every(text => !/private text|fixture:/u.test(text)));
 });
 
+test('a crowded shared /pending alias explains the result cap and keeps names and commands on one line', async t => {
+  const { request, filename } = fixture(t, db => {
+    const train = db.prepare("INSERT INTO trainers(id,name,alias) VALUES (?,?,'مشترك')");
+    const draft = db.prepare(`INSERT INTO messages(id,message_key,trainer_id,received_at,type,review,original_text,draft)
+      VALUES (?,?,?,'2026-01-15T10:00:00Z','request','recorded','private title','{}')`);
+    for (let i = 1; i <= 14; i++) {
+      const id = 't' + String(i).padStart(2, '0');
+      const name = i === 1 ? id + '\n\u202Eمدرّب\u0001أول' : id + ' ' + '📎'.repeat(i === 2 ? 80 : 1);
+      train.run(id, name);
+      draft.run(200 + i, 'synthetic:' + id, id);
+    }
+  });
+  const reports = [];
+  const api = { async send(text) { reports.push(text); },
+    async card() { assert.fail('chooser must not open a card'); },
+    async upload() { assert.fail('chooser must not export'); } };
+  const db = openDb(filename);
+  t.after(() => db.close());
+  const drafts = () => db.prepare('SELECT id,trainer_id,draft FROM messages ORDER BY id').all();
+  const before = drafts();
+  await request('/pending تصحيح موقوفة بعد 201 #مشترك', api, 280);
+  const menu = reports[0];
+  assert.match(menu, /أكثر من مدرب[^\n]+من البداية/u);
+  assert.match(menu, /عُرض أول 12 من 14 مدرّبًا/u);
+  assert.match(menu, /^t01 مدرّب أول: \/pending تصحيح موقوفة id t01$/mu);
+  assert.doesNotMatch(menu, /\p{Bidi_Control}|\u0001|بعد 201|private title|synthetic:/u);
+  assert.ok(menu.length <= 4096 && menu.isWellFormed());
+  const choices = [...menu.matchAll(/(\/pending تصحيح موقوفة id (t\d+))$/gmu)];
+  assert.deepEqual(choices.map(([, , id]) => id), Array.from({ length: 12 }, (_, i) => 't' + String(i + 1).padStart(2, '0')));
+  await request(choices[0][1], api, 281);
+  assert.match(reports[1], /رسالة #201[^\n]+سجلّ التكليف مفقود/u);
+  assert.doesNotMatch(reports[1], /رسالة #20[2-9]/u);
+  await request('/pending تصحيح موقوفة id t14', api, 282);
+  assert.match(reports[2], /رسالة #214[^\n]+سجلّ التكليف مفقود/u);
+  assert.doesNotMatch(reports[2], /رسالة #201|private title/u);
+  assert.deepEqual(drafts(), before);
+});
+
 test('private reports treat forwarded command text as content, not a new request', async t => {
   const { options, filename } = fixture(t);
   const { isHelpRequest } = require('../src/help');

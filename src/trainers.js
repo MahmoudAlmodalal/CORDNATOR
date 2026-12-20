@@ -74,6 +74,10 @@ function trainerChoices(db, alias, {
   return trainersMatchingAlias(rows, alias);
 }
 
+function oneLineTrainerName(name) {
+  return name.replace(/\p{Bidi_Control}/gu, '').replace(/[\s\p{Cc}]+/gu, ' ').trim();
+}
+
 function trainerIdentity(db, id) {
   return id == null ? null : db.prepare('SELECT name, active FROM trainers WHERE id=?').get(id);
 }
@@ -83,4 +87,4 @@ function trainerLabel(db, id) {
 }
 
 module.exports = { identify, trainerChoices, formerTrainerReplySelection, canSelectTrainer, trainerIdentity, trainerLabel,
-  parseTrainerScope, trainersMatchingAlias };
+  parseTrainerScope, trainersMatchingAlias, oneLineTrainerName };
