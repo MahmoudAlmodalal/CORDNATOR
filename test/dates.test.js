@@ -3044,3 +3044,21 @@ test('an apology followed by an invalid marked clock cannot reuse the original c
   assert.equal(parseDue('أرسل التقرير بكرا الساعة ١٧، عفوًا على الإزعاج', at).dueAt, '2027-01-02T15:00:00.000Z');
   assert.equal(parseDue('أرسل التقرير بكرا الساعة ١٧، عفوًا ١٢ صفحة', at).dueAt, '2027-01-02T15:00:00.000Z');
 });
+
+test('a date correction without a year never carries over either old deadline field', () => {
+  const at = '2026-12-31T22:10:00Z';
+  for (const text of [
+    'التسليم بكرا الساعة ١٧، عفوًا ١ فبراير الساعة ١٦',
+    'التسليم بكرا الساعة ١٧، عفوًا ١/٢ الساعة ١٦',
+    'التسليم بكرا الساعة ١٧، قصدي ١ فبراير',
+    'التسليم بكرا الساعة ١٧، قصدي ١ فبراير الساعة ١٦',
+  ]) {
+    const { dueAt, draft } = parseDue(text, at);
+    assert.equal(dueAt, null, text);
+    assert.deepEqual([draft?.day, draft?.hour, draft?.yearReview], [null, null, true], text);
+  }
+  for (const text of [
+    'أرسل التقرير بكرا الساعة ١٧، عفوًا ١/٢ التقرير',
+    'أرسل التقرير بكرا الساعة ١٧، قصدي تقرير ٣١ يناير',
+  ]) assert.equal(parseDue(text, at).dueAt, '2027-01-02T15:00:00.000Z', text);
+});
