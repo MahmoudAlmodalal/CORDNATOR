@@ -2942,3 +2942,20 @@ test('an apology introducing a corrected date does not leave the first reminder 
     assert.equal(parseDue(s, at).dueAt, '2027-01-02T15:00:00.000Z', s);
   }
 });
+
+test('a dated delivery label immediately after an apology is a correction, not a separate clock to ignore', () => {
+  const at = '2026-12-31T22:10:00Z';
+  for (const s of [
+    'التسليم بكرا الساعة ١٧، عفوًا موعد التسليم الأحد الساعة ١٦',
+    'التسليم بكرا الساعة ١٧، عفوًا، التسليم الأحد الساعة ١٦',
+    'التسليم بكرا الساعة ١٧، عفوًا، موعد التسليم: الأحد الساعة ١٦',
+    'أرسل التقرير بكرا الساعة ١٧؛ آسف آخر موعد للتسليم الأحد الساعة ١٦',
+  ]) {
+    const { dueAt, draft } = parseDue(s, at);
+    assert.equal(dueAt, null, s);
+    assert.deepEqual(draft?.calendarChoices, ['2027-01-02', '2027-01-03'], s);
+    assert.equal(draft?.hour, null, s);
+  }
+  assert.equal(parseDue('عفوًا، موعد التسليم الأحد الساعة ١٦', at).dueAt, '2027-01-03T14:00:00.000Z');
+  assert.equal(parseDue('التسليم بكرا، عفوًا على الإزعاج، الساعة ١٧', at).dueAt, '2027-01-02T15:00:00.000Z');
+});

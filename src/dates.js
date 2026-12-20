@@ -703,9 +703,10 @@ function hasSharedNumberedDayClock(text, dates) {
   return sharedNumberedDayClock.test(text.slice(bounds.end)) && !findClock(text.slice(0, bounds.start));
 }
 const inlineCorrection = String.raw`(?<![\p{L}\p{M}\p{N}_])(?:قصدي|اقصد)(?![\p{L}\p{M}\p{N}_])`;
+const deliveryLabelBody = String.raw`[وف]?(?:(?:موعد\s+)?(?:ال)?تسليم|(?:اخر\s+(?:موعد|وقت)|(?:الموعد|الوقت)\s+النهائي)\s+(?:لل|ل|ال)?تسليم)(?![\p{L}\p{M}\p{N}_])`;
 // An apology alone is not a correction. Normalize only one that directly
 // introduces recognizable date/time wording, leaving the archived text intact.
-const apologyWithTiming = new RegExp(String.raw`(?<![\p{L}\p{M}\p{N}_])(?:عفوا|اسف)(?:${inlineSpace}|[^\S\r\n]*[،,][^\S\r\n]*)(?=(?:${mixedDateEndpoint}|${markedRangeClock})(?![\p{L}\p{M}\p{N}_]))`, 'gu');
+const apologyWithTiming = new RegExp(String.raw`(?<![\p{L}\p{M}\p{N}_])(?:عفوا|اسف)(?:${inlineSpace}|[^\S\r\n]*[،,][^\S\r\n]*)(?=(?:${deliveryLabelBody}(?:${inlineSpace}|[^\S\r\n]*:[^\S\r\n]*))?(?:${mixedDateEndpoint}|${markedRangeClock})(?![\p{L}\p{M}\p{N}_]))`, 'gu');
 const inlineDayCorrection = new RegExp(inlineCorrection, 'u');
 const inlineClockChoices = new RegExp(String.raw`${inlineCorrection}|${clockSlash}`, 'u');
 // A period without a clock still identifies the corrected day, but cannot
@@ -750,7 +751,7 @@ const separateSession = new RegExp(String.raw`(?:^|:\s*)(?:(?:عندي|عندن�
 const workStartWords = String.raw`(?:بدء|بداي[ةه])\s+العمل`;
 const separateWorkStart = new RegExp(String.raw`(?:^|:\s*)(?:موعد\s+)?${workStartWords}(?![\p{L}\p{M}\p{N}_])`, 'u');
 // A final deadline is independently labeled only when it explicitly says delivery.
-const deliveryLabel = /^[وف]?(?:(?:موعد\s+)?(?:ال)?تسليم|(?:اخر\s+(?:موعد|وقت)|(?:الموعد|الوقت)\s+النهائي)\s+(?:لل|ل|ال)?تسليم)(?![\p{L}\p{M}\p{N}_])/u;
+const deliveryLabel = new RegExp('^' + deliveryLabelBody, 'u');
 // Recognize an independently phrased delivery instruction, not every mention of an offset.
 const deliveryInstruction = /^(?:(?:يرجى|الرجاء|برجاء|نرجو|من فضلك|لو سمحت)\s+)?(?:ارسل|ارسال|ابعت(?:لي|لنا)?|ابعث(?:لي|لنا)?|ارفع|رفع|سلم|تسليم)\s+/u;
 const meetingOrWorkMention = dayPhrase(String.raw`(?:${meetingWords}|${workStartWords})`);
