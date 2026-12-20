@@ -645,12 +645,15 @@ const relativeDayEndpoint = String.raw`(?:اليوم|(?:بعد${inlineSpace})?(?
 // same line. Reuse the clock grammar rather than treating counts as minutes.
 const inlineClockFraction = clockFraction.replaceAll(String.raw`\s`, String.raw`[^\S\r\n\u2028\u2029]`);
 const inlineClockFractionGap = String.raw`[^\S\r\n\u2028\u2029]*`;
-const dateAdjacentClock = dayPhrase(String.raw`(?:${fullDateEndpoint}|${relativeDayEndpoint})${inlineSpace}(?<clock>(?<hour>\d{1,2})(?:${inlineClockFractionGap}(?<fraction>${inlineClockFraction}))?)(?=${inlineSpace}(?:${clockQualifierWords})(?![\p{L}\p{M}\p{N}_]))`, 'gu');
+const bareClockAtom = String.raw`(?<clock>(?<hour>\d{1,2})(?:${inlineClockFractionGap}(?<fraction>${inlineClockFraction}))?)`;
+const adjacentClockPeriod = String.raw`${inlineSpace}(?:${clockQualifierWords})(?![\p{L}\p{M}\p{N}_])`;
+const dateAdjacentClock = dayPhrase(String.raw`(?:${fullDateEndpoint}|${relativeDayEndpoint})${inlineSpace}${bareClockAtom}(?=${adjacentClockPeriod})`, 'gu');
+function bareClockMatch(match) {
+  const { clock, hour, fraction } = match.groups;
+  return Object.assign([clock, hour, fraction], { index: match.index + match[0].length - clock.length });
+}
 function dateAdjacentClocks(text) {
-  return [...text.matchAll(dateAdjacentClock)].filter(match => !/[\r\n\u2028\u2029]/u.test(match[0])).map(match => {
-    const { clock, hour, fraction } = match.groups;
-    return Object.assign([clock, hour, fraction], { index: match.index + match[0].length - clock.length });
-  });
+  return [...text.matchAll(dateAdjacentClock)].filter(match => !/[\r\n\u2028\u2029]/u.test(match[0])).map(bareClockMatch);
 }
 
 const bareClockZoneTail = new RegExp(String.raw`^${inlineSpace}(?:${clockQualifierWords})${inlineSpace}(?:UTC|GMT)(?![\p{L}\p{M}\p{N}_])`, 'iu');
@@ -749,12 +752,32 @@ const deliveryLabelBody = String.raw`[وف]?(?:(?:موعد\s+)?(?:ال)?تسلي
 // A named day/month must end the correction or introduce a marked clock.
 // A slash date needs that clock to distinguish it from a fraction.
 const yearlessCorrectionShape = String.raw`(?:${yearlessDayMonth}(?:${inlineSpace}${markedRangeClock}|(?=[^\S\r\n]*[.!؟?)]*$))|${shortNumericDate}${inlineSpace}${markedRangeClock})`;
-const apologyWithTiming = new RegExp(String.raw`(?<![\p{L}\p{M}\p{N}_])(?:عفوا|اسف)(?:${inlineSpace}|[^\S\r\n]*[،,][^\S\r\n]*)(?=(?:${deliveryLabelBody}(?:${inlineSpace}|[^\S\r\n]*:[^\S\r\n]*))?(?:${mixedDateEndpoint}|${markedRangeClock}|${clockShapedCorrection}|${yearlessCorrectionShape})(?![\p{L}\p{M}\p{N}_]))`, 'gu');
+const apologyWithTiming = new RegExp(String.raw`(?<![\p{L}\p{M}\p{N}_])(?:عفوا|اسف)(?:${inlineSpace}|[^\S\r\n]*[،,][^\S\r\n]*)(?=(?:${deliveryLabelBody}(?:${inlineSpace}|[^\S\r\n]*:[^\S\r\n]*))?(?:${mixedDateEndpoint}|${markedRangeClock}|${clockShapedCorrection}|${periodMarkedHour}|${yearlessCorrectionShape})(?![\p{L}\p{M}\p{N}_]))`, 'gu');
 const inlineDayCorrection = new RegExp(inlineCorrection, 'u');
 const yearlessCorrection = new RegExp(String.raw`^[^\S\r\n]*(?:${deliveryLabelBody}(?:${inlineSpace}|[^\S\r\n]*:[^\S\r\n]*))?${yearlessCorrectionShape}(?![\p{L}\p{M}\p{N}_:/])`, 'u');
 const inlineClockChoices = new RegExp(String.raw`${inlineCorrection}|${clockSlash}`, 'u');
 const numericCorrectionPrefix = new RegExp(String.raw`^[^\S\r\n]*(?:${deliveryLabelBody}(?:${inlineSpace}|[^\S\r\n]*:[^\S\r\n]*))?`, 'u');
 const numericCorrectionClock = new RegExp(String.raw`^(?:الساع[ةه]${inlineSpace})?(\d{1,2}):(\d{1,2})(?![\p{L}\p{M}\p{N}_:])|^(?:الساع[ةه]${inlineSpace})(\d{1,2})(?![\p{L}\p{M}\p{N}_:])`, 'u');
+const correctedBareClock = new RegExp(String.raw`^${bareClockAtom}(?=${adjacentClockPeriod}(?:${inlineSpace}(?:بتوقيت|UTC|GMT)(?![\p{L}\p{M}\p{N}_])|${inlineSpace}او${inlineSpace}|[.,،؛!?؟)]|[^\S\r\n\u2028\u2029]*$))`, 'iu');
+// A complete, period-qualified clock directly after a correction may
+// borrow the written day, not the original clock. Compare both before saving.
+function colloquialCorrectionClocks(text) {
+  const parts = text.split(inlineDayCorrection);
+  if (parts.length < 2) return { clocks: [], foreign: false };
+  let bare = false, foreign = false;
+  const clocks = parts.flatMap((part, i) => {
+    const clause = i ? part.replace(numericCorrectionPrefix, '') : part;
+    const corrected = i ? correctedBareClock.exec(clause) : null;
+    const adjacent = corrected ? bareClockMatch(corrected) : dateAdjacentClocks(clause)[0];
+    const marked = findClock(clause);
+    if (marked) return [readClock(clause, marked)];
+    if (!adjacent) return [];
+    bare = true;
+    foreign ||= bareClockZoneTail.test(clause.slice(adjacent.index + adjacent[0].length));
+    return [readClock(clause, adjacent)];
+  });
+  return { clocks: bare ? clocks : [], foreign };
+}
 function hasInvalidCorrectionClock(text) {
   return text.split(inlineDayCorrection).slice(1).some(clause => {
     const match = numericCorrectionClock.exec(clause.replace(numericCorrectionPrefix, ''));
@@ -1054,12 +1077,14 @@ function parseDue(text, anchorIso) {
     !beforeDate.test(deadlineText) && !beforeNamedDate.test(deadlineText)
     ? dateAdjacentClocks(deadlineText) : [];
   const clockMatch = markedClock ?? adjacentClocks[0];
+  const colloquialCorrections = day && !hasOtherEventMention(deadlineText) && !beforeDate.test(deadlineText) &&
+    !beforeNamedDate.test(deadlineText) ? colloquialCorrectionClocks(deadlineText) : { clocks: [], foreign: false };
   // A safely separated meeting can have its own clock and zone. When the
   // clauses aren't independent, keep checking the entire original wording.
   const otherZone = [...wording.matchAll(statedZone)]
     .some(([, name]) => !isJerusalemZone.test(name));
   const bareZone = adjacentClocks.some(match => bareClockZoneTail.test(deadlineText.slice(match.index + match[0].length)));
-  if (clockWithOffset.test(wording) || clockWithZoneName.test(wording) || bareZone || (otherZone && (findClock(wording) || dates.length))) {
+  if (clockWithOffset.test(wording) || clockWithZoneName.test(wording) || bareZone || colloquialCorrections.foreign || (otherZone && (findClock(wording) || dates.length))) {
     // A non-local clock can cross midnight during conversion. Ask for both
     // fields instead of applying the configured zone to the written date.
     return finish({ page: anchor, day: null, hour: null, minute: 0, period: null, zoneReview: true });
@@ -1134,7 +1159,7 @@ function parseDue(text, anchorIso) {
     return match ? [readClock(clause, match)] : [];
   }) : [];
   const compactClocks = clauses.length > 1 ? compactClockAlternatives(clauses, findClauseClock) : [];
-  const ambiguousClock = new Set([...clauseClocks, ...compactClocks].map(clockKey)).size > 1;
+  const ambiguousClock = new Set([...clauseClocks, ...compactClocks, ...colloquialCorrections.clocks].map(clockKey)).size > 1;
   const sameClauseDates = candidates.some(days => new Set(days).size > 1);
   const sharedClock = sameClauseDates && clauses.length === 1 && hasSharedNumberedDayClock(deadlineText, dates);
   if (missingAnchor.includes(true) || adjacentClocks.length > 1 || ambiguousClock || (ambiguousDay && (!clockMatch || clauseClocks.length > 1

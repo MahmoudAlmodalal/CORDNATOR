@@ -3237,3 +3237,28 @@ test('replacing a clock keeps its date but never selects between marked and coll
     'أرسل التقرير بدل الملخص بكرا ٥ ونص المسا',
   ]) assert.equal(parseDue(phrase, at).dueAt, '2027-01-02T15:30:00.000Z', phrase);
 });
+
+test('explicit spoken clock corrections do not make an earlier or later clock the default', () => {
+  const at = '2026-12-31T22:10:00Z';
+  for (const phrase of [
+    'التسليم بكرا الساعة ٥ المسا، عفواً ٦ وربع المسا',
+    'التسليم بكرا ٥ المسا، عفواً الساعة ٦ المسا',
+    'التسليم بكرا ٥ ونص المسا، عفواً ٦ ونص المسا',
+    'التسليم بكرا الساعة ٥ المسا، قصدي ٦ المسا',
+    'التسليم بكرا الساعة ٥ المسا، عفواً، موعد التسليم: ٦ المسا',
+  ]) {
+    const r = parseDue(phrase, at);
+    assert.deepEqual([r.dueAt, r.draft?.day, r.draft?.hour], [null, '2027-01-02', null], phrase);
+  }
+  for (const phrase of [
+    'التسليم بكرا الساعة ٥ المسا، عفوا ٦ صفحات',
+    'التسليم بكرا الساعة ٥ المسا، عفواً ٥ المسا',
+    'التسليم بكرا ٥ المسا، عفواً الساعة ١٧',
+    'التسليم بكرا ٥ المسا، عفواً ٥ المسا',
+  ]) assert.equal(parseDue(phrase, at).dueAt, '2027-01-02T15:00:00.000Z', phrase);
+  for (const suffix of ['بتوقيت القاهرة', 'GMT']) {
+    const r = parseDue('التسليم بكرا الساعة ٥ المسا، قصدي ٦ المسا ' + suffix, at);
+    assert.equal(r.dueAt, null);
+    assert.equal(r.draft?.zoneReview, true);
+  }
+});
