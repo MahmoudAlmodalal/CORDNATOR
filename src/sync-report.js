@@ -394,7 +394,8 @@ function archivedRequestIssueText(db, target, issue) {
   }
   if (current.linked) {
     const date = current.month == null ? ' لكن تاريخ الخطة الحالي غير صالح، و' : ' لكن ';
-    return `${prior}؛ رابط الطلب مطابق الآن في الأرشيف،${date}${pending}`;
+    const preview = current.cardLinked && current.month === target.month ? `؛ معاينة الخطة: /planpreview ${taskId}` : '';
+    return `${prior}؛ رابط الطلب مطابق الآن في الأرشيف،${date}${pending}${preview}`;
   }
   return withBrokenRequestReview(db, target.trainer.id, taskId, describeIssue(issue));
 }

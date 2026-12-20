@@ -1572,21 +1572,35 @@ test('an invalid archived request link holds only the known affected Sheets mont
   const moved = await report(8);
   assert.match(moved, /آخر فحص[^\n]+لم يعد التكليف ضمن نطاق الملف/u);
   assert.match(moved, /تكليفات مفتوحة بروابط طلبات غير صالحة: 1 · \/pending روابط الطلبات\n/u);
-  assert.doesNotMatch(moved, /قائمة المراجعة:|\/task 31|2026-02-10/u);
+  assert.doesNotMatch(moved, /قائمة المراجعة:|\/(?:task|planpreview) 31|2026-02-10/u);
   deadline.run('2026-01-15T15:00:00Z');
 
   db.exec(`INSERT INTO messages(id,message_key,trainer_id,type,review,task_id,original_text,received_at) VALUES
     (31,'fixture:restored','a','request','recorded',31,'أرسل التقرير','2026-01-15T08:00:00Z')`);
+  const statusKey = 'google_sheets_status:fake-january-a';
+  const failure = db.prepare('SELECT value FROM settings WHERE key=?').get(statusKey).value;
+  const repaired = await report(15);
+  assert.match(repaired, /آخر فحص[^\n]+رابط الطلب مطابق الآن[^\n]+لم يتأكّد تحديث الملف[^\n]+\/planpreview 31/u);
+  assert.doesNotMatch(repaired, /أرسل التقرير|fake-january|قائمة المراجعة:/u);
+  deadline.run('2026-02-30T13:00:00Z');
+  const repairedWithBadDate = await report(16);
+  assert.match(repairedWithBadDate, /رابط الطلب مطابق الآن[^\n]+تاريخ الخطة الحالي غير صالح/u);
+  assert.doesNotMatch(repairedWithBadDate, /\/planpreview 31|2026-02-30/u);
+  deadline.run('2026-01-15T15:00:00Z');
+  db.exec("UPDATE messages SET review='pending' WHERE id=31");
+  assert.doesNotMatch(await report(17), /\/planpreview 31/u);
+  db.exec("UPDATE messages SET review='recorded' WHERE id=31");
+  assert.equal(db.prepare('SELECT value FROM settings WHERE key=?').get(statusKey).value, failure);
+  assert.deepEqual(reads, ['fake-february-a', 'fake-january-b']);
+  assert.deepEqual(writes, ['fake-february-a', 'fake-january-b']);
   // A legacy NULL back-reference is acceptable to the plan writer but is
   // not a verified card link. Keep the local warning, not the Sheets-specific shortcut.
   db.exec('UPDATE messages SET task_id=NULL WHERE id=31');
   const restored = await report(9);
   assert.match(restored, /آخر فحص[^\n]+رابط الطلب مطابق الآن[^\n]+لم يتأكّد تحديث الملف/u);
   assert.match(restored, /تكليفات مفتوحة بروابط طلبات غير صالحة: 1 · \/pending روابط الطلبات\n/u);
-  assert.doesNotMatch(restored, /قائمة المراجعة:|\/task 31/u);
+  assert.doesNotMatch(restored, /قائمة المراجعة:|\/(?:task|planpreview) 31/u);
 
-  const statusKey = 'google_sheets_status:fake-january-a';
-  const failure = db.prepare('SELECT value FROM settings WHERE key=?').get(statusKey).value;
   const timestamps = db.prepare('UPDATE messages SET original_at=?,received_at=? WHERE id=31');
   deadline.run(null);
   timestamps.run('2026-01-31T20:30:00Z', '2026-01-31T22:30:00Z');
@@ -1595,7 +1609,7 @@ test('an invalid archived request link holds only the known affected Sheets mont
   timestamps.run('2026-01-32T09:00:00Z', '2026-01-31T22:30:00Z');
   const byReceipt = await report(11);
   assert.match(byReceipt, /آخر فحص[^\n]+أصبح التكليف ضمن خطة شهر 2026-02 محليًا[^\n]+لم يتأكّد تحديث الملف/u);
-  assert.doesNotMatch(byReceipt, /رابط الطلب مطابق الآن|قائمة المراجعة:|\/task 31|22:30|00:30|أرسل التقرير/u);
+  assert.doesNotMatch(byReceipt, /رابط الطلب مطابق الآن|قائمة المراجعة:|\/(?:task|planpreview) 31|22:30|00:30|أرسل التقرير/u);
   deadline.run('2026-02-30T13:00:00Z');
   assert.match(await report(12), /رابط الطلب مطابق الآن[^\n]+تاريخ الخطة الحالي غير صالح/u);
   assert.equal(db.prepare('SELECT value FROM settings WHERE key=?').get(statusKey).value, failure);
