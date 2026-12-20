@@ -3417,3 +3417,27 @@ test('a forwarded deadline does not adopt a foreign zone after a spoken clock', 
     ['أرسل التقرير بكرا الساعة ٥ ونص المسا\nGMT+3', '2027-01-02T15:30:00.000Z'],
   ]) assert.equal(parseDue(phrase, at).dueAt, expected, phrase);
 });
+
+test('a forwarded deadline checks zones before a clock and on later same-hour alternatives', () => {
+  const at = '2026-12-31T22:10:00Z';
+  for (const phrase of [
+    'التسليم بكرا GMT+3 الساعة ٥ ونص المسا',
+    'التسليم بكرا GMT+03:00 الساعة ٥ ونص المسا',
+    'التسليم بكرا +03:00 الساعة ٥ ونص المسا',
+    'التسليم بكرا UTC الساعة ١٧:٣٠',
+    'التسليم بكرا GMT+3 عند الساعة ٥ المسا',
+    'التسليم بكرا GMT+03:00 ١٧:٣٠',
+    'التسليم بكرا الساعة ٥ ونص المسا، عفواً الساعة ٥ ونص المسا GMT+3',
+    'التسليم بكرا الساعة ٥ ونص المسا أو الساعة ٥ ونص المسا GMT+3',
+  ]) {
+    const result = parseDue(phrase, at);
+    assert.deepEqual([result.dueAt, result.draft?.day, result.draft?.hour, result.draft?.zoneReview],
+      [null, null, null, true], phrase);
+  }
+  for (const phrase of [
+    'أرسل تقرير UTC بكرا الساعة ٥ ونص المسا',
+    'التسليم بكرا UTC\nالساعة ٥ ونص المسا',
+    'التسليم بكرا NOTUTC الساعة ٥ ونص المسا',
+    'التسليم بكرا الساعة ٥ ونص المسا أو الساعة ٥ ونص المسا',
+  ]) assert.equal(parseDue(phrase, at).dueAt, '2027-01-02T15:30:00.000Z', phrase);
+});

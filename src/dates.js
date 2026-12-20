@@ -691,6 +691,20 @@ function dateAdjacentClocks(text) {
 // may come after its minutes, before the explicit timezone abbreviation.
 const spokenClockZoneTail = new RegExp(String.raw`^(?:${adjacentClockPeriod})?${inlineSpace}(?:${replyNamedOffset}|${replyOffsetMinutes}|Z)(?![\p{L}\p{M}\p{N}_:+−-])`, 'iu');
 const clockHasZoneTail = (text, match) => spokenClockZoneTail.test(text.slice(match.index + match[0].length));
+const zoneBeforeClock = new RegExp(String.raw`(?<![\p{L}\p{M}\p{N}_:+−-])(?:${replyNamedOffset}|${replyOffsetMinutes})${inlineSpace}(?:(?:${clockQualifierWords})${inlineSpace})?(?:عند${inlineSpace})?$`, 'iu');
+const allLabeledClocks = new RegExp(labeledClock.source, 'gu');
+// An offset with a colon is not itself a clock for the adjacency check.
+const allUnlabelledExactClocks = /(?<![\d:+−-])(?:[01]?\d|2[0-3]):[0-5]\d(?![\w:])/gu;
+function someClockHasZone(text, bareClocks) {
+  const groups = [text.matchAll(allLabeledClocks), text.matchAll(allUnlabelledExactClocks), bareClocks];
+  for (const clocks of groups) {
+    for (const match of clocks) {
+      if (clockHasZoneTail(text, match) ||
+          (!/[\r\n\u2028\u2029]/u.test(match[0]) && zoneBeforeClock.test(text.slice(0, match.index)))) return true;
+    }
+  }
+  return false;
+}
 const weekEnd = String.raw`(?:نهاي[ةه]|اخر)${inlineSpace}الاسبوع`;
 const mixedDateEndpoint = String.raw`(?:${fullDateEndpoint}|${calendarBoundaryPhrase}|${calendarOffsetPhrase}|${weekEnd}|${relativeDayEndpoint})`;
 // A direct negation of a day or written clock cannot authorize a reminder.
@@ -1117,10 +1131,9 @@ function parseDue(text, anchorIso) {
   // clauses aren't independent, keep checking the entire original wording.
   const otherZone = [...wording.matchAll(statedZone)]
     .some(([, name]) => !isJerusalemZone.test(name));
-  // A colon offset after a bare clock can itself look like a marked hour.
-  // Check the anchored bare clock even if we found that numeric token first.
-  const adjacentZone = (markedClock && clockHasZoneTail(deadlineText, markedClock)) ||
-    bareClocks.some(match => clockHasZoneTail(deadlineText, match));
+  // An offset can look like a clock, and a later alternative can carry
+  // a different zone even when its hour matches the first clock.
+  const adjacentZone = someClockHasZone(deadlineText, bareClocks);
   if (clockWithOffset.test(wording) || clockWithZoneName.test(wording) || adjacentZone ||
       colloquialCorrections.foreign || (otherZone && (findClock(wording) || dates.length))) {
     // A non-local clock can cross midnight during conversion. Ask for both
