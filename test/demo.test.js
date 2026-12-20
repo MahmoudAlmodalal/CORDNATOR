@@ -210,7 +210,8 @@ test('the local KPI hold demo confirms and cancels an exception without storing 
   assert.match(transcript, /بيانات تجريبية فقط/u);
   assert.match(transcript, /تاريخ غير صالح[^]*المعاينة لم تحفظ استثناءً[^]*استُثني التقييم #41[^]*لم تبدأ كتابة الآن/u);
   assert.match(transcript, /\/kpihold 41 clear[^]*أُلغي استثناء التقييم #41[^]*تاريخ غير صالح[^]*\/kpihold 41 hold/u);
-  assert.doesNotMatch(transcript, /[a-f0-9]{16}|للتأكيد أرسل|fixture-kpi-workbook|invalid fixture date|٧٦٪/u);
+  assert.match(transcript, /استثناء قديم بعد تغيير التقييم التجريبي[^]*لم يعد يطابق التقييم الحالي[^]*المعاينة لا تغيّره[^]*لا توجد استثناءات تقييم فعّالة[^]*بقي السجل القديم محفوظًا دون تطبيقه/u);
+  assert.doesNotMatch(transcript, /[a-f0-9]{16}|للتأكيد أرسل|fixture-kpi-workbook|invalid fixture date|٧[٦٧]٪/u);
   assert.equal(run().status, 1);
   assert.equal(readFileSync(filename, 'utf8'), transcript);
 });

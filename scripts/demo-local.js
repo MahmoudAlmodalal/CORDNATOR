@@ -7,6 +7,7 @@ const { join, resolve } = require('node:path');
 const { run } = require('../src/runtime');
 const { handleUpdate } = require('../src/bot');
 const { openDb } = require('../src/db');
+const { kpiHoldKey } = require('../src/kpi-hold-receipt');
 const { sheetTargets, syncTrainerSheets } = require('../src/trainer-sheets');
 
 async function legacyReview({ filename, cards, command, press, uploads }) {
@@ -384,6 +385,29 @@ async function kpiHoldReview({ options, command }) {
   assert.match(cleared, /أُلغي استثناء التقييم #41/u);
   const reopened = await command(59, '/sync 2026-12 id demo');
   assert.match(reopened, /ملاحظة تقييم #41[^\n]+\/kpihold 41 hold/u);
+
+  // Use a new hold, then simulate a change to this disposable archived note.
+  // The existing decision must not automatically apply to the changed note.
+  await command(61, splitPreview(await command(60, '/kpihold 41 hold')).confirm);
+  const trainingDb = openDb(options.filename);
+  let staleClear, replacement, absentHold;
+  try {
+    const getReceipt = trainingDb.prepare('SELECT value FROM settings WHERE key=?');
+    const key = kpiHoldKey(41);
+    const saved = getReceipt.get(key).value;
+    assert.equal(JSON.parse(saved).held, true);
+    const newText = 'تقييم جودة الشرح للأسبوع ٤ شهر ٢٠٢٦-١٢: ٧٧٪';
+    trainingDb.prepare('UPDATE messages SET original_text=? WHERE id=41').run(newText);
+    staleClear = await command(62, '/kpihold 41 clear');
+    assert.match(staleClear, /الاستثناء المحفوظ لم يعد يطابق التقييم الحالي[^]*لم يتغيّر السجل/u);
+    assert.doesNotMatch(staleClear, /للتأكيد أرسل/u);
+    replacement = splitPreview(await command(63, '/kpihold 41 hold')).safeText;
+    assert.match(replacement, /التأكيد سيستبدل سجلّ الاستثناء القديم[^]*المعاينة لا تغيّره/u);
+    absentHold = await command(64, '/kpiholds 2026-12 id demo');
+    assert.match(absentHold, /لا توجد استثناءات تقييم فعّالة/u);
+    assert.equal(getReceipt.get(key).value, saved);
+    assert.equal(trainingDb.prepare('SELECT original_text FROM messages WHERE id=41').get().original_text, newText);
+  } finally { trainingDb.close(); }
   assert.equal(providerCalls, 0);
   const transcript = [
     'تجربة استثناء تقييم: بيانات تجريبية فقط. لم يُستخدم Telegram أو Google Sheets أو OneDrive.',
@@ -391,9 +415,12 @@ async function kpiHoldReview({ options, command }) {
     'المعاينة لم تحفظ استثناءً. في التشغيل الفعلي، انسخ أمر التأكيد الذي يظهر في ردّ البوت نفسه.',
     '', '٢. بعد تأكيد الاستثناء', confirmed, listed,
     '', '٣. معاينة الإلغاء ثم تأكيده', clear.safeText, cleared, reopened,
+    '', '٤. استثناء قديم بعد تغيير التقييم التجريبي',
+    'في حالة منفصلة، حُفظ استثناء جديد ثم تغيّر التقييم التجريبي في الأرشيف.',
+    staleClear, replacement, absentHold, 'لم نؤكّد البديل في التجربة؛ بقي السجل القديم محفوظًا دون تطبيقه.',
     '', 'يحفظ البوت الاستثناء أو إلغاءه محليًا فقط. لا يفيد أيّ منهما بأن الملف تحدّث.',
   ];
-  assert.doesNotMatch(transcript.join('\n'), /[a-f0-9]{16}|٧٦٪|fixture-kpi-workbook|invalid fixture date/u);
+  assert.doesNotMatch(transcript.join('\n'), /[a-f0-9]{16}|٧[٦٧]٪|fixture-kpi-workbook|invalid fixture date/u);
   return transcript;
 }
 
