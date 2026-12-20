@@ -221,7 +221,10 @@ const writtenCountStems = new Map([
 ]);
 const writtenCount = String.raw`(?:${[...writtenCountStems.keys()].join('|')})(?:[ةه])?`;
 const oneCalendarDay = String.raw`يوم${inlineSpace}واحد(?:ا)?`;
-const calendarOffsetPhrase = String.raw`بعد\s+(?:يومين|(\d+|${writtenCount})\s+(?:ايام|يوما?)|(اسبوع(?:ين)?)|(${oneCalendarDay}))`;
+// An explicit calendar qualifier does not authorize a workday calculation
+// or change the reference: the existing tail checks still apply after it.
+const civilDayQualifier = String.raw`(?:${inlineSpace}تقويمي(?:ين|ان|[ةه]|ا)?)?`;
+const calendarOffsetPhrase = String.raw`بعد\s+(?:يومين${civilDayQualifier}|(\d+|${writtenCount})\s+(?:ايام|يوما?)${civilDayQualifier}|(اسبوع(?:ين)?)|(${oneCalendarDay})${civilDayQualifier})`;
 const calendarOffset = dayPhrase(calendarOffsetPhrase);
 const withinCalendarWeeks = dayPhrase(String.raw`خلال\s+اسبوع(?:ين)?`);
 const offsetAnchorPrefix = String.raw`^(?:\s+من\s+(?:الان|اليوم)(?![\p{L}\p{M}\p{N}_]))?[\s،,.;؛!?؟]*`;

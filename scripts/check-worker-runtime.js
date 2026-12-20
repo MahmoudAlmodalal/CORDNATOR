@@ -1768,8 +1768,8 @@ async function check(bundle, tooling) {
         localTime: '19:15', utcTime: '17:15', replayOriginal: true, dateRange: true, rejected: ['١٨:٣٠'] },
       // The original message was already on Dec 30 in Jerusalem, even though UTC was still Dec 29.
       { name: 'morning-across-new-year', anchor: '2020-12-29T22:30:00Z', when: 'بعد يومين الصبح', day: '2021-01-01', forwardDelay: 172800 },
-      { name: 'written-day-offset-across-new-year', anchor: '2020-12-31T22:10:00Z',
-        when: 'بعد ثلاثة أيام الصبح', day: '2021-01-04', forwardDelay: 21600,
+      { name: 'calendar-qualified-offset-across-new-year', anchor: '2020-12-31T22:10:00Z',
+        when: 'بعد ثلاثة أيام تقويمية الصبح', day: '2021-01-04', forwardDelay: 21600,
         chosen: '١٦:٣٠', localTime: '16:30', utcTime: '14:30', replayOriginal: true },
       { name: 'spoken-third-hour', anchor: '2020-01-14T09:00:00Z', when: 'بكرا المسا', day: '2020-01-15',
         forwardDelay: 0, chosen: 'الساعة ٥ إلا تلت مساءً', localTime: '16:40', utcTime: '14:40' },

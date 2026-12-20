@@ -2849,3 +2849,19 @@ test('an explicitly written business-day duration needs an actual delivery date 
   assert.equal(parseDue('خلال يومي عمل من الاجتماع بكرا الساعة ١٧، موعد التسليم الخميس الساعة ١٦', at).dueAt,
     '2027-01-07T14:00:00.000Z');
 });
+
+test('explicit calendar days use the source date without using a meeting or working calendar', () => {
+  const at = '2026-12-31T22:10:00Z';
+  assert.equal(parseDue('أرسل التقرير بعد يومين تقويميين الساعة ١٧', at).dueAt, '2027-01-03T15:00:00.000Z');
+  assert.equal(parseDue('أرسل التقرير بعد ثلاثة أيام تقويمية من الآن الساعة ١٧', at).dueAt, '2027-01-04T15:00:00.000Z');
+  assert.equal(parseDue('أرسل التقرير بعد يوم واحد تقويمي الساعة ١٧', at).dueAt, '2027-01-02T15:00:00.000Z');
+  for (const text of [
+    'أرسل التقرير بعد يومين تقويميين من الاجتماع بكرا الساعة ١٧',
+    'أرسل التقرير بعد ثلاثة أيام تقويمية بتاريخ ٢٠٢٧-٠١-٠٣ الساعة ١٧',
+    'أرسل التقرير بعد يومين عمل الساعة ١٧',
+  ]) {
+    const { dueAt, draft } = parseDue(text, at);
+    assert.equal(dueAt, null, text);
+    assert.deepEqual([draft?.day, draft?.hour], [null, null], text);
+  }
+});
