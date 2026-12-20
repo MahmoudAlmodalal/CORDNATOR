@@ -2855,37 +2855,75 @@ test('Sheets does not plan or write changes using a different workbook response'
   assert.deepEqual(sheetSyncStatus(db, spreadsheetId, instant), { lastSuccess: new Date(instant).toISOString() });
 });
 
-test('Sheets re-reads after an incomplete receipt and does not repeat applied changes', async t => {
-  const { db, workbook, weeks } = fixture(t);
-  const spreadsheetId = 'fake-sheet-01', instant = Date.parse('2025-12-03T10:00:00Z');
-  const trainers = [{ id: 'trainer', name: 'مدرب تجريبي', google_sheets: { '2025-12': spreadsheetId } }];
-  const calls = [];
-  const api = googleSheetsApi({ helpers: { async httpRequestWithAuthentication(_credential, options) {
-    calls.push(options.method);
-    if (options.method === 'GET') return { ...structuredClone(workbook), spreadsheetId };
-    applyCellChanges(workbook, options.body.requests);
-    return { spreadsheetId, replies: [], untrusted: 'synthetic-private-receipt' };
-  } } });
-  const sync = () => syncTrainerSheets(db, sheetTargets(trainers), api, new Date(instant), () => instant);
-  const status = () => sheetSyncStatus(db, spreadsheetId, instant);
-  await assert.rejects(sync(), error => {
-    assert.match(error.message, /Google Sheets write: missing or invalid confirmation/u);
-    assert.doesNotMatch(error.message, /synthetic-private-receipt/u);
-    return true;
-  });
-  assert.equal(weeks[1].data[0].rowData[7].values[3].userEnteredValue.numberValue, 0.8);
-  assert.deepEqual(status(), { pendingWrite: true, issue: { code: 'write_unconfirmed' } });
-  const report = [];
-  await sendSyncReport(db, trainers, { message_id: 31, chat: { id: 7 } }, { month: '' },
-    async text => { report.push(text); }, () => instant);
-  assert.match(report[0], /لم يصل تأكيد الكتابة[^\n]+لا يوجد نجاح مؤكّد بعد/u);
-  assert.doesNotMatch(report[0], /synthetic-private-receipt|fake-sheet-01|آخر كتابة بلا تأكيد محفوظ/u);
+for (const previousSuccess of [false, true]) {
+  test('Sheets re-reads after an incomplete receipt and does not repeat applied changes (' +
+    (previousSuccess ? 'after confirmed sync' : 'first write') + ')', async t => {
+    const { db, workbook, weeks } = fixture(t);
+    const spreadsheetId = 'fake-sheet-01';
+    const start = Date.parse('2025-12-03T10:00:00Z');
+    let instant = start;
+    const trainers = [{ id: 'trainer', name: 'مدرب تجريبي', google_sheets: { '2025-12': spreadsheetId } }];
+    const calls = [];
+    let incomplete = !previousSuccess;
+    const api = googleSheetsApi({ helpers: { async httpRequestWithAuthentication(_credential, options) {
+      calls.push(options.method);
+      if (options.method === 'GET') return { ...structuredClone(workbook), spreadsheetId };
+      assert.equal(options.method, 'POST');
+      applyCellChanges(workbook, options.body.requests);
+      return incomplete ? { spreadsheetId, replies: [], untrusted: 'synthetic-private-receipt' }
+        : { spreadsheetId, replies: options.body.requests.map(() => ({})) };
+    } } });
+    const sync = () => syncTrainerSheets(db, sheetTargets(trainers), api, new Date(instant), () => instant);
+    const status = () => sheetSyncStatus(db, spreadsheetId, instant);
+    if (previousSuccess) {
+      await sync();
+      assert.deepEqual(status(), { lastSuccess: new Date(start).toISOString() });
+      instant += 60_000;
+      db.exec(`INSERT INTO messages (message_key, original_text, received_at, trainer_id, type, review)
+        VALUES ('receipt:second','تقييم جودة الشرح للأسبوع ٢: ٦٠٪','2025-12-03T10:01:00Z','trainer','note','recorded');`);
+      incomplete = true;
+    }
+    const score = () => weeks[1].data[0].rowData[7].values[3].userEnteredValue.numberValue;
+    await assert.rejects(sync(), error => {
+      assert.match(error.message, /Google Sheets write: missing or invalid confirmation/u);
+      assert.doesNotMatch(error.message, /synthetic-private-receipt/u);
+      return true;
+    });
+    assert.equal(score(), previousSuccess ? 0.6 : 0.8);
+    assert.deepEqual(status(), {
+      ...(previousSuccess ? { lastSuccess: new Date(start).toISOString() } : {}),
+      pendingWrite: true, issue: { code: 'write_unconfirmed' },
+    });
 
-  await sync();
-  await sync();
-  assert.deepEqual(calls, ['GET', 'POST', 'GET']);
-  assert.deepEqual(status(), { lastSuccess: new Date(instant).toISOString() });
-});
+    const report = async message_id => {
+      const message = { message_id, chat: { id: 7, type: 'private' }, text: '/sync 2025-12 id trainer' };
+      let reply;
+      await sendSyncReport(db, trainers, message, parseSyncRequest(message), async text => { reply = text; }, () => instant);
+      assert.doesNotMatch(reply, /synthetic-private-receipt|fake-sheet-01|آخر كتابة بلا تأكيد محفوظ|٦٠٪/u);
+      return reply;
+    };
+    const pending = await report(31);
+    const qualifier = /لا يشمل الكتابة غير المؤكّدة/u;
+    if (previousSuccess) {
+      assert.match(pending, /لم يصل تأكيد الكتابة[^\n]+آخر نجاح مؤكّد: 2025-12-03 12:00؛ لا يشمل الكتابة غير المؤكّدة/u);
+    } else {
+      assert.match(pending, /لم يصل تأكيد الكتابة[^\n]+لا يوجد نجاح مؤكّد بعد/u);
+      assert.doesNotMatch(pending, qualifier);
+    }
+    const applied = previousSuccess ? ['GET', 'POST', 'GET', 'POST'] : ['GET', 'POST'];
+    assert.deepEqual(calls, applied, '/sync does not request the workbook');
+
+    instant = start + 120_000;
+    await sync();
+    await sync();
+    assert.deepEqual(status(), { lastSuccess: new Date(instant).toISOString() });
+    const recovered = await report(32);
+    assert.match(recovered, /آخر نجاح مؤكّد: 2025-12-03 12:02/u);
+    assert.doesNotMatch(recovered, /لم يصل تأكيد الكتابة|لا يشمل الكتابة غير المؤكّدة/u);
+    assert.deepEqual(calls, [...applied, 'GET'], 'verification must not repeat an applied POST');
+    assert.equal(score(), previousSuccess ? 0.6 : 0.8);
+  });
+}
 
 test('/sync identifies a Sheets write permission failure after a successful read', async t => {
   const { db, api, targets, calls, weeks } = fixture(t);
