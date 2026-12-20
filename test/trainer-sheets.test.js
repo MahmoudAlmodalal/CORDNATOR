@@ -5072,6 +5072,45 @@ test('/sync lists the closest missing plan and KPI months before older backlog a
   assert.doesNotMatch(whole, /خاص تجريبي|٧٦٪|2031-01|fixture-august/u);
 });
 
+test('/sync keeps an older unconfirmed Sheets write visible in a crowded report', async t => {
+  const db = openDb();
+  t.after(() => db.close());
+  const months = Array.from({ length: 48 }, (_, index) =>
+    `${2023 + Math.floor(index / 12)}-${String(1 + index % 12).padStart(2, '0')}`);
+  const mappings = months.map(month => [month, 'fixture-budget-' + month]);
+  const trainer = { id: 'a', name: 'أحمد التجريبي', google_sheets: Object.fromEntries(mappings) };
+  loadTrainers(db, [trainer]);
+  const save = db.prepare('INSERT INTO settings(key,value) VALUES (?,?)');
+  for (const [month, id] of mappings) {
+    if (month === '2023-01') save.run('google_sheets:' + id, 'pending');
+    else save.run('google_sheets_status:' + id, JSON.stringify({ issue: { code: 'plan_trainer_name' } }));
+  }
+  const settings = () => db.prepare("SELECT key,value FROM settings WHERE key GLOB 'google_sheets*' ORDER BY key").all();
+  const before = settings();
+  const status = async (message_id, input) => {
+    const message = { message_id, text: input, chat: { id: 7, type: 'private' } };
+    let answer;
+    await sendSyncReport(db, [trainer], message, parseSyncRequest(message), async reply => { answer = reply; },
+      () => Date.parse('2026-12-15T12:00:00Z'));
+    assert.ok(answer.length <= 4096);
+    assert.doesNotMatch(answer, /fixture-budget/u);
+    return answer;
+  };
+
+  const full = await status(1, '/sync id a');
+  assert.match(full, /الملفات: 48 · بها مشكلة: 48/u);
+  const rows = full.split('\n').filter(line => line.startsWith('• '));
+  assert.match(rows[0], /2023-01: آخر كتابة بلا تأكيد محفوظ/u);
+  assert.match(rows[1], /2026-12: اسم المدرب في B2/u);
+  assert.match(rows[2], /2026-11: اسم المدرب في B2/u);
+  assert.match(full, new RegExp(`و${48 - rows.length} ملفات أخرى`));
+  assert.ok(rows.length < 48, 'this fixture must exercise the report cap');
+  const scoped = await status(2, '/sync 2026-12 id a');
+  assert.match(scoped, /الملفات: 1 · بها مشكلة: 1/u);
+  assert.doesNotMatch(scoped, /2023-01|بلا تأكيد محفوظ/u);
+  assert.deepEqual(settings(), before);
+});
+
 test('/sync distinguishes unreadable Sheets retry times and respects the selected file scope', async t => {
   const db = openDb();
   t.after(() => db.close());

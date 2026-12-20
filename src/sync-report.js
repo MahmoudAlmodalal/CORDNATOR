@@ -742,7 +742,9 @@ function buildReport(db, trainers, { month, alias, localId, splitLine }, asOf, {
   const unboundSuccesses = states.filter(({ state }) => state.legacyMapping && state.lastSuccess).length;
   const hasProtectionNotice = state => Boolean(state.protectedScores?.length || state.protectedPlanDeadlines || state.stalePlanDeadlines ||
     state.unreadablePlanObservation || state.unreadableScoreObservation);
-  states.sort((a, b) => Number(b.hasProblem) - Number(a.hasProblem) ||
+  // Keep unconfirmed writes visible ahead of other issues when the reply is capped.
+  states.sort((a, b) => Number(Boolean(b.state.pendingWrite)) - Number(Boolean(a.state.pendingWrite)) ||
+    Number(b.hasProblem) - Number(a.hasProblem) ||
     Number(hasProtectionNotice(b.state)) - Number(hasProtectionNotice(a.state)) || b.month.localeCompare(a.month));
   const period = (month ? ` · ${month}` : '') + (trainer ? ` · ${trainerName(trainer.name)}` : '');
   const { retryAt, unreadable } = reader.retry();
