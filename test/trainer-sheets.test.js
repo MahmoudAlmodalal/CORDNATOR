@@ -1855,12 +1855,21 @@ for (const outside of [false, true]) test(
       return value;
     };
     assert.match(await reportScoped(changed), /لا يطابق الربط الحالي[^\n]+\/planpreview 1\b[^\n]+\/planconflicts 2026-01 id a/u);
+    const setDueDraft = db.prepare('UPDATE tasks SET due_draft=? WHERE id=1');
+    const dueDraft = JSON.stringify({ page: '2026-02-22', day: '2026-02-22', hour: null, minute: 0, period: null });
+    setDueDraft.run(dueDraft);
+    const draftIssue = /اختيار الموعد لم يُحفظ بعد؛ التعارض يخصّ الشهر المحفوظ/u;
+    const waitingForDate = await reportScoped(changed);
+    assert.match(waitingForDate, draftIssue);
+    assert.doesNotMatch(waitingForDate, /2026-02-22/u);
+    assert.equal(db.prepare('SELECT due_draft FROM tasks WHERE id=1').get().due_draft, dueDraft);
     const setDraft = db.prepare('UPDATE messages SET draft=? WHERE id=1');
     const pendingDraft = JSON.stringify({ type: 'note', trainer_id: 'a', task_id: null, fixture: 'private draft' });
     setDraft.run(pendingDraft);
     for (const value of [await report(changed), await reportScoped(changed)]) {
       assert.match(value, /لا يطابق الربط الحالي[^\n]+\/planpreview 1[^\n]+راجع مسودّة التصحيح في \/pending تصحيح id a قبل اختيار الأسبوع/u);
       assert.doesNotMatch(value, /\/planweek|private draft/u);
+      assert.match(value, draftIssue);
     }
     assert.equal(db.prepare('SELECT draft FROM messages WHERE id=1').get().draft, pendingDraft);
     assert.deepEqual(JSON.parse(decision()), row);
@@ -1871,11 +1880,14 @@ for (const outside of [false, true]) test(
     const movedReport = await reportScoped(changed);
     assert.match(movedReport, /آخر فحص[^\n]+التكليف لم يعد ضمن نطاق الملف[^\n]+لم يتأكّد تحديث الملف/u);
     assert.doesNotMatch(movedReport, /\/(?:planpreview|planweek|task)\b|2026-02/u);
+    assert.doesNotMatch(movedReport, draftIssue);
     moveForPreview.run('2026-02-30T15:00:00Z');
     const invalidNewDate = await reportScoped(changed);
     assert.match(invalidNewDate, /آخر فحص[^\n]+تاريخ التكليف الحالي غير صالح/u);
     assert.doesNotMatch(invalidNewDate, /\/(?:planpreview|planweek|task)\b|2026-02-30/u);
     moveForPreview.run(before.task.due_at);
+    setDueDraft.run(null);
+    assert.doesNotMatch(await reportScoped(changed), draftIssue);
     const link = db.prepare('UPDATE messages SET task_id=? WHERE id=1');
     link.run(999);
     const broken = await reportScoped(changed);
