@@ -2753,3 +2753,18 @@ test('a civil day offset cannot be silently replaced by a conflicting written da
   assert.deepEqual(parseDue('أرسل التقرير بعد ثلاثة أيام أو ٢٠٢٧-٠١-٠٣ الساعة ١٧', at).draft?.calendarChoices,
     ['2027-01-03', '2027-01-04']);
 });
+
+test('a written date followed by an explicitly linked day offset must agree', () => {
+  const at = '2026-12-31T22:10:00Z';
+  for (const wording of [
+    'أرسل التقرير بتاريخ ٢٠٢٧-٠١-٠٣ يعني بعد ثلاثة أيام الساعة ١٧',
+    'التسليم ٣ يناير ٢٠٢٧ أي بعد ثلاثة أيام الساعة ١٧',
+  ]) {
+    const { dueAt, draft } = parseDue(wording, at);
+    assert.equal(dueAt, null, wording);
+    assert.deepEqual([draft?.day, draft?.hour], [null, null], wording);
+    assert.equal(enterDueDate(draft, '٤ يناير ٢٠٢٧ ١٦:٣٠').dueAt, '2027-01-04T14:30:00.000Z', wording);
+  }
+  assert.equal(parseDue('التسليم ٤ يناير ٢٠٢٧ أي بعد ثلاثة أيام الساعة ١٧', at).dueAt, '2027-01-04T15:00:00.000Z');
+  assert.equal(parseDue('أرسل التقرير بتاريخ ٢٠٢٧-٠١-٠٣ الساعة ١٧؛ الاجتماع بعد ثلاثة أيام', at).dueAt, '2027-01-03T15:00:00.000Z');
+});

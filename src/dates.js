@@ -289,15 +289,21 @@ function civilOffsetDays(offset) {
 // Only compare a complete date explicitly attached to a calendar-day offset
 // in its own clause, not a date belonging to a reference event or alternative.
 const dateAttachedToOffset = new RegExp(String.raw`^${inlineSpace}(?:من${inlineSpace}(?:الان|اليوم)${inlineSpace})?(?:بتاريخ${inlineSpace}|الموافق${inlineSpace})?(${standaloneDate})(?![\p{L}\p{M}\p{N}_-])`, 'u');
+const dateExplainedByOffset = new RegExp(String.raw`(?<![\p{L}\p{M}\p{N}_/-])(${standaloneDate})${inlineSpace}(?:يعني|اي)${inlineSpace}$`, 'u');
 function civilOffsetDateConflict(text, anchor) {
   const offset = calendarOffset.exec(text);
   if (!offset || offset[2]) return false;
   const attached = dateAttachedToOffset.exec(text.slice(offset.index + offset[0].length));
-  if (!attached) return false;
+  const explained = dateExplainedByOffset.exec(text.slice(0, offset.index));
+  if (!attached && !explained) return false;
   const days = civilOffsetDays(offset);
   if (!Number.isSafeInteger(days) || days < 1 || days > 366) return false;
-  const [date] = ordinaryCalendarCandidates(attached[1], anchor);
-  return Boolean(date && date !== shiftDay(anchor, days));
+  const expected = shiftDay(anchor, days);
+  return [attached, explained].some(match => {
+    if (!match) return false;
+    const [date] = ordinaryCalendarCandidates(match[1], anchor);
+    return Boolean(date && date !== expected);
+  });
 }
 
 function needsOffsetAnchor(text) {
