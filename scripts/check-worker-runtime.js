@@ -2895,14 +2895,20 @@ async function check(bundle, tooling) {
     assert.match(sends.at(-1).text, / · ورد استبدال لليوم · \/task 2060/u);
     await tick(200);
     assert.equal(reminderAttempts.length, beforeReplacement);
-    await webhook({ message_id: 2061, text: '١٩ يناير ٢٠٢٠ ١٦:٣٠', reply_to_message: { message_id: replacementCard } });
+    await webhook({ message_id: 2063, text: '١٩ يناير ٢٠٢٠ بعد الظهر الساعة ٤ ونص بتوقيت القاهرة',
+      reply_to_message: { message_id: replacementCard } });
+    assert.match(sends.at(-1).text, /ما انحفظ الموعد لأنه مكتوب بتوقيت مختلف/u);
+    await tick(200);
+    assert.equal(reminderAttempts.length, beforeReplacement);
+    await webhook({ message_id: 2061, text: '١٩ يناير ٢٠٢٠ بعد الظهر الساعة ٤ ونص بتوقيت القدس',
+      reply_to_message: { message_id: replacementCard } });
     assert.match(edits.at(-1).text, /^الموعد: 2020-01-19 16:30$/mu);
     await tick(200);
     await tick(200);
     assert.deepEqual(reminderAttempts.slice(beforeReplacement).map(message => message.reply_parameters?.message_id), [replacementCard]);
     await runtime.dispose();
     runtime = undefined;
-    console.log('Local workerd withheld the rejected delivery day and reminded once for the confirmed date.');
+    console.log('Local workerd withheld the rejected delivery day and reminded once for the confirmed spoken date and hour.');
 
     stateDir = mkdtempSync(join(dataDir, 'yearless-correction-probe-'));
     runtime = boot();

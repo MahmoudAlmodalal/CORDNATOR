@@ -188,6 +188,7 @@ const namedDate = namedDatePattern(String.raw`\s+`);
 const numericDate = String.raw`\d{4}-\d{1,2}-\d{1,2}|\d{1,2}/\d{1,2}/\d{4}`;
 const standaloneDate = String.raw`(?:${numericDate}|${namedDatePattern(inlineSpace)})`;
 const typedCalendarReply = new RegExp(String.raw`^(?<date>${standaloneDate})(?:${inlineSpace}(?:الساع[ةه]${inlineSpace})?(?<hour>[01]?\d|2[0-3]):(?<minute>[0-5]\d))?$`, 'u');
+const typedCalendarSpokenReply = new RegExp(String.raw`^(?<date>${standaloneDate})${inlineSpace}(?<spoken>[^\r\n\u2028\u2029]+)$`, 'u');
 const weekdayDateSeparator = String.raw`${inlineSpace}(?:الموافق${inlineSpace})?`;
 // Parentheses must wrap exactly one date, not an unrelated note.
 const wrappedDatePattern = date => String.raw`(?:${weekdayDateSeparator})?\((?:${inlineSpace})?${date}(?:${inlineSpace})?\)`;
@@ -522,22 +523,30 @@ function enterDueDate(draft, text) {
   const normalized = normalize(text.trim());
   const withoutZone = normalized.replace(localReplyZone, '');
   // A Jerusalem suffix is valid only when paired with an exact local clock.
-  const choice = withoutZone.match(typedCalendarReply);
+  const choice = withoutZone.match(typedCalendarReply) ?? withoutZone.match(typedCalendarSpokenReply);
   if (!choice?.groups) return null;
-  const { date, hour, minute } = choice.groups;
+  const { date, hour, minute, spoken } = choice.groups;
   // A chosen day needs an explicit replacement clock as well as a new date.
-  if (hour == null && (draft.day || withoutZone !== normalized)) return null;
+  if (hour == null && spoken == null && (draft.day || withoutZone !== normalized)) return null;
   const [day] = calendarCandidates(date, draft.page);
   if (!day || day.startsWith('0000-')) return null;
   const { calendarChoices, weekdayReview, yearReview, rangeReview, calendarReview, negatedReview, elapsedReview, offsetConflictReview, replacedDayReview, invalidCorrectionDateReview, ...base } = draft;
   const dated = { ...base, day };
-  return hour == null ? finish(dated) : finishExactClock(dated, hour, minute);
+  if (spoken == null) return hour == null ? finish(dated) : finishExactClock(dated, hour, minute);
+  // When replying with a date and time together, the clock cannot borrow
+  // an old hour or period. Only a complete new time (or DST choice) may apply.
+  const { beforeHour, nightBoundary, zoneReview, ...fresh } = dated;
+  const precise = enterNormalizedDueTime({ ...fresh, hour: null, minute: 0, period: null }, spoken);
+  return precise?.dueAt || precise?.draft?.alternatives ? precise : null;
 }
 
 function enterDueTime(draft, text) {
   if (!draft?.day || draft.alternatives || typeof text !== 'string') return null;
   if (draft.hour !== null && !draft.nightBoundary) return null;
-  const normalized = normalize(text.trim()).replace(localReplyZone, '');
+  return enterNormalizedDueTime(draft, normalize(text.trim()).replace(localReplyZone, ''));
+}
+
+function enterNormalizedDueTime(draft, normalized) {
   const prefix = standaloneClockPrefix.exec(normalized);
   // The whole reply must still be a clock, not a sentence or a second line.
   if (prefix && /[\r\n\u2028\u2029]/u.test(normalized)) return null;
@@ -616,7 +625,7 @@ function deadlineReplyHasForeignZone(draft, text) {
   const zone = named ?? replyZoneOffset.exec(normalized);
   if (!zone) return false;
   const localLookingText = normalized.slice(0, zone.index);
-  if (typedCalendarReply.exec(localLookingText)?.groups?.hour != null) {
+  if (typedCalendarReply.exec(localLookingText)?.groups?.hour != null || typedCalendarSpokenReply.test(localLookingText)) {
     return Boolean(enterDueDate(draft, localLookingText));
   }
   return Boolean(enterDueTime(draft, localLookingText));

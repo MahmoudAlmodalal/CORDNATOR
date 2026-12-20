@@ -3345,3 +3345,33 @@ test('a coordinator can reply to a deadline card with the period before a clock'
   assert.equal(midnight?.draft.day, '2027-01-02');
   assert.equal(enterDueTime({ ...draft, hour: 9 }, 'المسا الساعة ٥'), null);
 });
+
+test('an exact Arabic clock can accompany a complete date in a deadline card reply', () => {
+  const at = '2026-12-31T22:10:00Z';
+  const empty = startDue(at).draft;
+  const selected = parseDue('التسليم الأحد الصبح', at).draft;
+  const snapshot = structuredClone(selected);
+  for (const draft of [empty, selected, { ...selected, hour: 9, period: 'am' }]) {
+    for (const [phrase, instant] of [
+      ['2027-01-02 المسا الساعة ٥', '2027-01-02T15:00:00.000Z'],
+      ['٢ يناير ٢٠٢٧ بعد الظهر الساعة ٥ ونص', '2027-01-02T15:30:00.000Z'],
+      ['2027-01-02 الساعة ٥ المسا', '2027-01-02T15:00:00.000Z'],
+      ['2027-01-02 المسا الساعة ٥ بتوقيت القدس', '2027-01-02T15:00:00.000Z'],
+      ['2027-01-02 الساعة ١٧:٣٠', '2027-01-02T15:30:00.000Z'],
+    ]) assert.equal(enterDueDate(draft, phrase)?.dueAt, instant, phrase);
+    for (const phrase of [
+      '2027-01-02 الساعة ٥', '2027-01-02 ٥ صفحات', '2027-01-02 بالليل الساعة ١٢',
+      '2027-01-02 المسا الساعة ٩ الصبح', '2027-01-02\nالمسا الساعة ٥',
+      '2027-01-02 المسا الساعة ٥ بتوقيت القاهرة', '2027-02-30 المسا الساعة ٥',
+      '2027-01-02 المسا الساعة ٥ بتوقيت القدس بتوقيت القدس',
+    ]) assert.equal(enterDueDate(draft, phrase), null, phrase);
+  }
+  assert.deepEqual(selected, snapshot);
+  assert.equal(enterDueDate(empty, '2027-01-02')?.draft.day, '2027-01-02');
+  assert.equal(deadlineReplyHasForeignZone(empty, '2027-01-02 بتوقيت القاهرة'), false);
+  assert.equal(deadlineReplyHasForeignZone(selected, '2027-01-02 المسا الساعة ٥ بتوقيت القاهرة'), true);
+  const overlap = enterDueDate(empty, '2025-10-26 الصبح الساعة ١ ونص');
+  assert.equal(overlap?.dueAt, null);
+  assert.deepEqual(overlap?.draft.alternatives, ['2025-10-25T22:30:00.000Z', '2025-10-25T23:30:00.000Z']);
+  assert.equal(readDueDraft(JSON.stringify(overlap.draft))?.repeated, true);
+});
