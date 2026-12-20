@@ -476,26 +476,46 @@ async function check(bundle, tooling) {
       await webhook({ message_id, text: '/sync' });
       return sends.at(-1).text;
     };
+    const dueReminders = async message_id => {
+      const before = [sends.length, reminderAttempts.length, edits.length, downloads.length, answers.length];
+      await webhook({ message_id, text: '/pending تذكيرات' });
+      assert.deepEqual([sends.length, reminderAttempts.length, edits.length, downloads.length, answers.length],
+        [before[0] + 1, ...before.slice(1)], 'viewing the private list must only reply to the command');
+      assert.equal(sends.at(-1).reply_parameters?.message_id, message_id);
+      return sends.at(-1).text;
+    };
+    const possibleDelivery = /قد يكون التذكير وصل بلا تأكيد/u;
     reminderOutcome = 'rejected';
     await tick(500);
     assert.doesNotMatch(await status(102), /محاولات تذكير بلا تأكيد وصول/u,
       'workerd must clear the new marker on explicit rejection');
+    const rejectedList = await dueReminders(107);
+    assert.match(rejectedList, /2020-01-15 17:30[^\n]+\/task 101/u);
+    assert.doesNotMatch(rejectedList, possibleDelivery);
     reminderOutcome = 'missing-receipt';
     await tick(500);
     assert.match(await status(103), /محاولات تذكير بلا تأكيد وصول: 1/u);
+    const uncertainList = await dueReminders(108);
+    assert.match(uncertainList, /2020-01-15 17:30[^\n]+قد يكون التذكير وصل بلا تأكيد · \/task 101/u);
     assert.equal(reminderAttempts.length, 2);
     await restart();
     assert.match(await status(104), /محاولات تذكير بلا تأكيد وصول: 1/u);
+    const uncertainRow = text => text.split('\n').find(row => row.startsWith('• '));
+    assert.equal(uncertainRow(await dueReminders(109)), uncertainRow(uncertainList));
     await webhook({ message_id: 105, text: '/pending محاولات التذكير' });
     assert.match(sends.at(-1).text, /\/task 101 · أحمد · 2020-01-15 17:30/u);
     assert.doesNotMatch(sends.at(-1).text, /تقرير التذكير التجريبي/u);
     assert.equal(reminderAttempts.length, 2, 'viewing the restored report is not a delivery attempt');
     await tick(200);
     assert.doesNotMatch(await status(106), /محاولات تذكير بلا تأكيد وصول/u);
+    const confirmedList = await dueReminders(110);
+    assert.match(confirmedList, /لا توجد تذكيرات مستحقة غير مؤكّدة/u);
+    assert.doesNotMatch(confirmedList, /قد يكون التذكير وصل بلا تأكيد|\/task 101/u);
     await tick(200);
     assert.equal(reminderAttempts.length, 3, 'a confirmed retry is not repeated');
     assert.ok(reminderAttempts.every(reminder => reminder.reply_parameters?.message_id === reminderCard));
     console.log('Local workerd kept the uncertain reminder through restart and cleared it only after a confirmed retry.');
+    console.log('The private due-reminder list marked possible delivery across restart and did not send a reminder.');
 
     stateDir = mkdtempSync(join(dataDir, 'deadline-upgrade-probe-'));
     await restart();
