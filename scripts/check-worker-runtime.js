@@ -2941,6 +2941,21 @@ async function check(bundle, tooling) {
     runtime = undefined;
     console.log('Local workerd preserved the written colloquial hour with a fraction across restart and issued one reminder.');
 
+    stateDir = mkdtempSync(join(dataDir, 'prefix-colloquial-clock-probe-'));
+    runtime = boot();
+    const prefixClock = { ...datedRequest, message_id: 2083, text: 'أرسل التقرير بكرا بعد الظهر الساعة ٥ ونص' };
+    const beforePrefixClock = reminderAttempts.length;
+    await webhook(prefixClock);
+    const prefixClockCard = 100 + sends.length;
+    assert.match(sends.at(-1).text, /^الموعد: 2020-01-16 17:30$/mu);
+    await restart();
+    await tick(200);
+    await tick(200);
+    assert.deepEqual(reminderAttempts.slice(beforePrefixClock).map(msg => msg.reply_parameters?.message_id), [prefixClockCard]);
+    await runtime.dispose();
+    runtime = undefined;
+    console.log('Local workerd preserved the afternoon qualifier before a written clock across restart and issued one reminder.');
+
     stateDir = mkdtempSync(join(dataDir, 'schedule-result-probe-'));
     runtime = boot();
     assert.match(await status(1601), /لم يُسجّل فحص مجدول بعد/u);

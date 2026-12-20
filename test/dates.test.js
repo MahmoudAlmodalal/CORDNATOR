@@ -3292,3 +3292,30 @@ test('written hours without a label need a day and a period on the same line', (
   assert.equal(foreign.dueAt, null);
   assert.equal(foreign.draft?.zoneReview, true);
 });
+
+test('a colloquial period immediately before an explicit clock qualifies that clock', () => {
+  const at = '2026-12-31T22:10:00Z';
+  for (const [text, expected] of [
+    ['التسليم بكرا المسا الساعة ٥', '2027-01-02T15:00:00.000Z'],
+    ['التسليم الأحد الصبح الساعة ٩', '2027-01-03T07:00:00.000Z'],
+    ['التسليم بكرا بعد الظهر الساعة ٥ ونص', '2027-01-02T15:30:00.000Z'],
+    ['التسليم بكرا المسا عند الساعة ٥', '2027-01-02T15:00:00.000Z'],
+    ['التسليم بكرا المسا ٥:٣٠', '2027-01-02T15:30:00.000Z'],
+    ['التسليم بكرا صباحا الساعة ٩', '2027-01-02T07:00:00.000Z'],
+  ]) assert.equal(parseDue(text, at).dueAt, expected, text);
+  for (const text of [
+    'التسليم بكرا المسا الساعة ٩ الصبح', 'التسليم بكرا الصبح الساعة ١٨',
+    'التسليم بكرا المسا\nالساعة ٥', 'أرسل تقرير الصبح بكرا الساعة ٩',
+    'التسليم بكرا بالليل الساعة ١٢ صباحًا',
+  ]) {
+    const result = parseDue(text, at);
+    assert.deepEqual([result.dueAt, result.draft?.day, result.draft?.period], [null, '2027-01-02', null], text);
+  }
+  const midnight = parseDue('التسليم بكرا بالليل الساعة ١٢', at);
+  assert.equal(midnight.dueAt, null);
+  assert.equal(midnight.draft?.nightBoundary, true);
+  assert.equal(parseDue('التسليم بكرا بالليل الساعة ١٢ صباحًا', at).draft?.nightBoundary, undefined);
+  const zone = parseDue('التسليم بكرا المسا الساعة ٥ بتوقيت القاهرة', at);
+  assert.equal(zone.dueAt, null);
+  assert.equal(zone.draft?.zoneReview, true);
+});

@@ -262,6 +262,7 @@ const labeledClock = new RegExp(String.raw`الساع[ةه]\s*(\d[\d:]*|${namedH
 const standaloneClock = new RegExp(String.raw`^(?:(الساع[ةه])\s*)?(\d{1,2}|${namedHour})(?:\s*(${clockFraction}))?(?:\s*(${clockQualifierWords}))?$`, 'u');
 const standaloneNumericClock = new RegExp(String.raw`^(?:الساع[ةه]\s*)?([01]?\d|2[0-3]):([0-5]\d)(?:\s*(${clockQualifierWords}))?$`, 'u');
 const clockPeriodBefore = new RegExp(String.raw`(?<![\p{L}\p{M}\p{N}_])(${periodWords})\s+(?:عند\s+)?$`, 'u');
+const localClockPeriodBefore = new RegExp(String.raw`(?<![\p{L}\p{M}\p{N}_])(${localClockQualifiers})${inlineSpace}(?:عند${inlineSpace})?$`, 'u');
 const clockPeriodAfter = new RegExp(String.raw`^\s*(${periodWords})(?![\p{L}\p{M}\p{N}_])`, 'u');
 const localQualifierOnSameLine = new RegExp(String.raw`^${inlineSpace}((?:${localClockQualifiers}))(?![\p{L}\p{M}\p{N}_])`, 'u');
 const adjacentClockQualifier = tail => clockPeriodAfter.exec(tail) ?? localQualifierOnSameLine.exec(tail);
@@ -273,7 +274,9 @@ const isNightBoundary = (word, hour) => hour === 12 && /^(?:ليل|بالليل)
 const incompatiblePeriod = (hour, period) => (hour === 0 && period === 'pm') || (hour > 12 && period === 'am');
 
 function clockPeriod(text, match, hour) {
-  const beforeWord = text.slice(0, match.index).match(clockPeriodBefore)?.[1];
+  const prefix = text.slice(0, match.index);
+  const localBefore = !/[\r\n\u2028\u2029]/u.test(match[0]) && localClockPeriodBefore.exec(prefix)?.[1];
+  const beforeWord = prefix.match(clockPeriodBefore)?.[1] ?? (localBefore || null);
   const tail = text.slice(match.index + match[0].length);
   const suffixPeriod = adjacentClockQualifier(tail);
   const afterWord = suffixPeriod?.[1];
@@ -282,15 +285,18 @@ function clockPeriod(text, match, hour) {
   const second = alternative && adjacentClockQualifier(tail.slice(suffixPeriod[0].length + alternative[0].length))?.[1];
   if (second && (periodOf(afterWord) !== periodOf(second) ||
       isNightBoundary(afterWord, hour) !== isNightBoundary(second, hour))) return { period: null, conflictingPeriod: true };
-  // "12 at night" may refer to either end of the named date, never noon.
-  if (isNightBoundary(beforeWord, hour) || isNightBoundary(afterWord, hour)) return { period: null, nightBoundary: true };
   const before = periodOf(beforeWord);
   const after = periodOf(afterWord);
-  // A qualifier elsewhere in the forwarded message may describe its subject,
-  // not the deadline. Competing qualifiers next to the clock need clarification.
+  const nightBefore = isNightBoundary(beforeWord, hour);
+  const nightAfter = isNightBoundary(afterWord, hour);
+  // Competing qualifiers next to the clock need clarification, including
+  // "12 at night" versus a noon or morning qualifier.
   const period = after ?? before;
-  const conflictingPeriod = (before != null && after != null && before !== after) || incompatiblePeriod(hour, period);
-  return { period: conflictingPeriod ? null : period, conflictingPeriod };
+  if ((before != null && after != null && (before !== after || nightBefore !== nightAfter)) ||
+      incompatiblePeriod(hour, period)) return { period: null, conflictingPeriod: true };
+  // "12 at night" may refer to either end of the named date, never noon.
+  if (nightBefore || nightAfter) return { period: null, nightBoundary: true };
+  return { period, conflictingPeriod: false };
 }
 
 function civilOffsetDays(offset) {
