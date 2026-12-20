@@ -215,7 +215,12 @@ const boundaryWithoutClock = dayPhrase(deadlineBoundary);
 // subject like "تقرير الصبح" mentioning a period elsewhere in the request.
 const approximateHourWords = String.raw`(?:عند|قبل|بعد)\s+(?:الفجر|ال[ظض]هر|العصر|المغرب|العشاء)|(?:(?:على|وقت)\s+|ع\s*)?ال[ظض]هر|العصر|(?:قبل|بعد)\s+الغروب|الصبح|الصباح|المسا(?:ء)?|بالليل`;
 const dayWithApproximateHour = dayPhrase(String.raw`(?:${tomorrowWords}|اليوم|(?:${weekdayAlternation})(?:\s+${nextWeekdayWords})?|${standaloneDate})\s+(?:${approximateHourWords})`);
-const calendarOffsetPhrase = String.raw`بعد\s+(?:يومين|(\d+)\s+(?:ايام|يوما?)|(اسبوع(?:ين)?))`;
+const writtenCountStems = new Map([
+  ['ثلاث', 3], ['تلات', 3], ['اربع', 4], ['خمس', 5], ['ست', 6], ['سبع', 7],
+  ['ثمان', 8], ['ثماني', 8], ['تمان', 8], ['تماني', 8], ['تسع', 9], ['عشر', 10],
+]);
+const writtenCount = String.raw`(?:${[...writtenCountStems.keys()].join('|')})(?:[ةه])?`;
+const calendarOffsetPhrase = String.raw`بعد\s+(?:يومين|(\d+|${writtenCount})\s+(?:ايام|يوما?)|(اسبوع(?:ين)?))`;
 const calendarOffset = dayPhrase(calendarOffsetPhrase);
 const withinCalendarWeeks = dayPhrase(String.raw`خلال\s+اسبوع(?:ين)?`);
 const offsetAnchorPrefix = String.raw`^(?:\s+من\s+(?:الان|اليوم)(?![\p{L}\p{M}\p{N}_]))?[\s،,.;؛!?؟]*`;
@@ -385,7 +390,7 @@ function ordinaryCalendarCandidates(text, anchor) {
     // Apply only calendar days from the message. Don't guess another event's
     // date or interpret working days as calendar days.
     const weeks = offset[2];
-    const days = weeks ? (weeks === 'اسبوعين' ? 14 : 7) : Number(offset[1] ?? 2);
+    const days = weeks ? (weeks === 'اسبوعين' ? 14 : 7) : (writtenCountStems.get(offset[1]?.replace(/[ةه]$/u, '')) ?? Number(offset[1] ?? 2));
     if (!Number.isSafeInteger(days) || days < 1 || days > 366
         || !calendarOffsetTail.test(text.slice(offset.index + offset[0].length))) return [null];
     const day = shiftDay(anchor, days);
@@ -711,7 +716,7 @@ const deliveryLabel = /^[وف]?(?:(?:موعد\s+)?(?:ال)?تسليم|(?:اخر\
 const deliveryInstruction = /^(?:(?:يرجى|الرجاء|برجاء|نرجو|من فضلك|لو سمحت)\s+)?(?:ارسل|ارسال|ابعت(?:لي|لنا)?|ابعث(?:لي|لنا)?|ارفع|رفع|سلم|تسليم)\s+/u;
 const meetingOrWorkMention = dayPhrase(String.raw`(?:${meetingWords}|${workStartWords})`);
 // A written count is timing only next to an explicit hour or minute unit.
-const elapsedCount = String.raw`(?:0*[1-9]\d*|(?:ثلاث|تلات|اربع|خمس|ست|سبع|ثماني?|تماني?|تسع|عشر)(?:[ةه])?)`;
+const elapsedCount = String.raw`(?:0*[1-9]\d*|${writtenCount})`;
 const elapsedHourAmount = String.raw`(?:(?:(?:نصف?|ربع|ثلث|تلت)${inlineSpace})?ساع[ةه]|ساعت(?:ين|ان)|${elapsedCount}${inlineSpace}ساع(?:[ةه]|ات))`;
 const elapsedMinuteAmount = String.raw`(?:دقيق[ةه]|دقيقت(?:ين|ان)|${elapsedCount}${inlineSpace}(?:دقيق[ةه]|دقائق|دقايق))`;
 const elapsedAmount = String.raw`(?:${elapsedHourAmount}|${elapsedMinuteAmount})`;

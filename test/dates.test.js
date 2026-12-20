@@ -2717,3 +2717,21 @@ test('a within-days window does not take the meeting clock as a deadline', () =>
   assert.equal(parseDue('أرسل التقرير خلال ثلاث صفحات من التقرير بكرا الساعة ١٧', at).dueAt, '2026-12-14T15:00:00.000Z');
   assert.equal(parseDue('أرسل التقرير خلال يوم الخميس الساعة ١٧', at).dueAt, '2026-12-17T15:00:00.000Z');
 });
+
+test('written calendar-day counts use the source date but not a meeting or workday clock', () => {
+  const at = '2026-12-31T22:10:00Z'; // Jan 1 in Jerusalem.
+  assert.equal(parseDue('أرسل التقرير بعد ثلاثة أيام الساعة ١٧', at).dueAt, '2027-01-04T15:00:00.000Z');
+  assert.equal(parseDue('ارفع التقرير بعد خمس أيام من الآن الساعة ١٧', at).dueAt, '2027-01-06T15:00:00.000Z');
+  assert.equal(parseDue('أرسل التقرير بعد ثلاث صفحات بكرا الساعة ١٧', at).dueAt, '2027-01-02T15:00:00.000Z');
+  for (const wording of [
+    'أرسل التقرير بعد تلات أيام من الاجتماع بكرا الساعة ١٧',
+    'أرسل التقرير بعد ثلاث أيام عمل الساعة ١٧',
+  ]) {
+    const { dueAt, draft } = parseDue(wording, at);
+    assert.equal(dueAt, null, wording);
+    assert.deepEqual([draft?.day, draft?.hour], [null, null], wording);
+  }
+  const choices = parseDue('أرسل التقرير بعد ثلاثة أيام أو بكرا الساعة ١٧', at);
+  assert.equal(choices.dueAt, null);
+  assert.deepEqual(choices.draft?.calendarChoices, ['2027-01-02', '2027-01-04']);
+});
