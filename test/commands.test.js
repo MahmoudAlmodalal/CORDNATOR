@@ -3913,6 +3913,20 @@ test('/kpiholds privately pages through matching confirmed exclusions without ru
   await request(next.replace('24', '٢٤'), api, 171);
   assert.deepEqual(ids(replies[1].text), [23, 22, 21]);
   assert.doesNotMatch(replies[1].text, /قبل/u);
+  for (const [index, text] of [
+    first.replace(' ', '\n'),
+    first.replace(' #', '\u2028#'),
+    next.replace(' قبل ', '\tقبل\r\n'),
+    next.replace(' 24', '\u0085٢٤'),
+  ].entries()) {
+    await request(text, api, 177 + index);
+    assert.equal(replies.at(-1).replyTo, 177 + index);
+    assert.match(replies.at(-1).text, /^اكتب أمر \/kpiholds وفلاتره في سطر واحد/u);
+    assert.doesNotMatch(replies.at(-1).text, /استثناءات تقييم فعّالة|\/kpicard|أحمد|سارة/u);
+  }
+  const horizontal = next.replace(' 24', '\t\u00a0۲۴');
+  await request(horizontal, api, 181);
+  assert.deepEqual(ids(replies.at(-1).text), [23, 22, 21]);
   await request('/kpiholds 2026-11 id a', api, 172);
   assert.match(replies.at(-1).text, /2026-11 · الملف غير مرتبط · \/kpicard 36 · \/kpihold 36 clear/u);
   await request('/kpiholds 2026-12 id unknown', api, 173);

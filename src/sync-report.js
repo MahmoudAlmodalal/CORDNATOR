@@ -47,9 +47,9 @@ function parseReportScope(argument) {
 function parseKpiHoldsRequest(message) {
   if (!Number.isSafeInteger(message?.message_id) || isForwarded(message) || typeof message.text !== 'string') return null;
   const input = message.text.trim();
-  if (!/^\/kpiholds(?=\s|$)/u.test(input)) return null;
+  if (!/^\/kpiholds(?=[\s\u0085]|$)/u.test(input)) return null;
+  if (/[\r\n\v\f\u0085\u2028\u2029]/u.test(input)) return { month: null, splitLine: true };
   const argument = input.slice('/kpiholds'.length).trim();
-  if (/[\r\n]/u.test(argument)) return { month: null };
   const position = argument.match(/(?:^|\s)قبل\s+([0-9٠-٩۰-۹]+)$/u);
   if (!position && /(?:^|\s)قبل(?=\s|$)/u.test(argument)) return { month: null };
   const before = position ? Number(position[1].replace(/[٠-٩۰-۹]/gu, digit => String(digit.charCodeAt(0) & 15))) : null;
@@ -543,7 +543,8 @@ function activeKpiHoldsText(db, trainers, targets, month, localId) {
   return [`استثناءات تقييم فعّالة: ${count} (فتح البطاقة ومعاينة الإلغاء)`, ...lines].join('\n');
 }
 
-function buildKpiHoldsReport(db, trainers, { month, alias, localId, before }) {
+function buildKpiHoldsReport(db, trainers, { month, alias, localId, before, splitLine }) {
+  if (splitLine) return 'اكتب أمر /kpiholds وفلاتره في سطر واحد، مثل /kpiholds 2026-12 id a. للمتابعة انسخ سطر «قبل» كاملًا.';
   if (month == null) return 'استخدم /kpiholds أو /kpiholds 2026-12 #أحمد. للمتابعة استخدم أمر «قبل» الظاهر أسفل القائمة.';
   let directory;
   try { directory = readDirectory(trainers); } catch {
