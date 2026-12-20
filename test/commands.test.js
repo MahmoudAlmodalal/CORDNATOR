@@ -4843,3 +4843,43 @@ test('/pending توضيح الموعد تضارب lists only actionable conflict
   assert.match(reports[3], /^لا توجد مواعيد تسليم متضاربة لهذا المدرب: مدرب ثالث\.$/mu);
   assert.deepEqual(snapshot(), before);
 });
+
+test('/sync links the actionable competing-deadline subset without publishing titles', async t => {
+  const at = '2026-01-15T12:00:00Z';
+  const conflict = JSON.stringify(parseDue('أرسل التقرير بكرا الساعة ١٧، موعد التسليم السبت الساعة ١٨:٣٠', at).draft);
+  const generic = JSON.stringify(parseDue('التسليم بكرا الصبح', at).draft);
+  const { request, filename } = fixture(t, db => {
+    db.exec("INSERT INTO trainers(id,name,alias) VALUES ('a','مدرب أول','أحمد'),('b','مدرب ثان','سليم')");
+    const task = db.prepare('INSERT INTO tasks(id,trainer_id,title,due_at,due_draft,status) VALUES (?,?,?,?,?,?)');
+    const link = db.prepare("INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,task_id,draft) VALUES (?,?,?,?,?,'request','recorded',?,?)");
+    for (const [id, trainer, draft, status, correction] of [
+      [41, 'a', conflict, 'waiting', null], [42, 'b', conflict, 'following', null], [43, 'a', generic, 'waiting', null],
+      [44, 'b', conflict, 'done', null], [45, 'a', conflict, 'waiting', '{}'],
+      [46, 'b', '{"deliveryConflictReview":true,invalid', 'waiting', null],
+    ]) {
+      task.run(id, trainer, 'عنوان تجريبي محجوب', id === 41 ? '2026-01-14T14:30:00Z' : null, draft, status);
+      link.run(id, 'fixture:sync-conflicts:' + id, 'نص تجريبي محجوب', at, trainer, id, correction);
+    }
+  });
+  const snapshot = () => {
+    const db = openDb(filename);
+    try { return db.prepare('SELECT * FROM tasks ORDER BY id').all(); }
+    finally { db.close(); }
+  };
+  const before = snapshot(), sent = [];
+  const api = { async send(text) { sent.push(text); },
+    async card() { assert.fail('diagnostics must not edit cards'); },
+    async upload() { assert.fail('diagnostics must not export'); } };
+  for (const command of ['/sync', '/sync ٢٠٢٦-٠١ #أحمد']) await request(command, api, 92 + sent.length);
+  for (const report of sent) {
+    assert.match(report, /مواعيد بانتظار الاختيار: 3 · \/pending توضيح الموعد\nمنها مواعيد تسليم متضاربة: 2 · \/pending توضيح الموعد تضارب/u);
+    assert.doesNotMatch(report, /تجريبي محجوب|\/task 4[1-5]/u);
+  }
+  assert.match(sent[1], /بانتظار قرار المنسّق \(كلّ المدرّبين\)/u);
+  assert.deepEqual(snapshot(), before);
+  const db = openDb(filename);
+  try { db.exec('UPDATE tasks SET due_draft=NULL WHERE id IN (41,42)'); } finally { db.close(); }
+  await request('/sync', api, 94);
+  assert.match(sent[2], /مواعيد بانتظار الاختيار: 1/u);
+  assert.doesNotMatch(sent[2], /مواعيد تسليم متضاربة|\/pending توضيح الموعد تضارب/u);
+});

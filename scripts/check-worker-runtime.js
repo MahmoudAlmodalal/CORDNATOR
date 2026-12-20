@@ -2927,6 +2927,10 @@ async function check(bundle, tooling) {
     await webhook({ message_id: 2152, text: '/pending توضيح الموعد تضارب id a' });
     assert.match(sends.at(-1).text, /تكليف #2150.*أكثر من موعد للتسليم · \/task 2150/u);
     assert.doesNotMatch(sends.at(-1).text, /أرسل التقرير|\/task 2154/u);
+    await webhook({ message_id: 2156, text: '/sync' });
+    assert.match(sends.at(-1).text, /مواعيد بانتظار الاختيار: 2 · \/pending توضيح الموعد/u);
+    assert.match(sends.at(-1).text, /منها مواعيد تسليم متضاربة: 1 · \/pending توضيح الموعد تضارب/u);
+    assert.doesNotMatch(sends.at(-1).text, /أرسل التقرير|\/task 2150/u);
     assert.deepEqual([edits.length, downloads.length, reminderAttempts.length], beforeConflictReview);
     await tick(200);
     assert.equal(reminderAttempts.length, beforeDeliveryConflict);
@@ -2936,13 +2940,16 @@ async function check(bundle, tooling) {
     assert.doesNotMatch(edits.at(-1).text, /ورد أكثر من موعد للتسليم/u);
     await webhook({ message_id: 2153, text: '/pending توضيح الموعد تضارب' });
     assert.match(sends.at(-1).text, /^لا توجد مواعيد تسليم متضاربة\.$/mu);
+    await webhook({ message_id: 2157, text: '/sync' });
+    assert.match(sends.at(-1).text, /مواعيد بانتظار الاختيار: 1/u);
+    assert.doesNotMatch(sends.at(-1).text, /مواعيد تسليم متضاربة/u);
     await tick(200);
     await tick(200);
     assert.deepEqual(reminderAttempts.slice(beforeDeliveryConflict).map(message => message.reply_parameters?.message_id),
       [deliveryConflictCard]);
     await runtime.dispose();
     runtime = undefined;
-    console.log('Local workerd scoped the private delivery-conflict list after restart and reminded only after clarification.');
+    console.log('Local workerd reported only the actionable delivery-conflict count after restart and cleared it after clarification.');
 
     stateDir = mkdtempSync(join(dataDir, 'replacement-day-probe-'));
     runtime = boot();
