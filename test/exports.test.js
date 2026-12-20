@@ -1120,6 +1120,76 @@ test('a change during an upload remains eligible for the next export', async t =
   assert.ok((await rows(published[2][1])).some(row => row.includes('ملاحظة جديدة')));
 });
 
+test('a newer unconfirmed tracking upload leaves the earlier confirmed OneDrive time after restart', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'trainer-newer-unconfirmed-export-'));
+  const filename = join(dir, 'tracker.sqlite');
+  let db = openDb(filename);
+  t.after(() => { db.close(); rmSync(dir, { recursive: true, force: true }); });
+  const first = Date.parse('2026-12-20T11:00:00Z');
+  let wall = first, phase = 'older', destination = { driveId: 'fixture-drive', folderId: 'fixture-folder' };
+  const originalDestination = destination;
+  const calls = [], reports = [];
+  const clock = () => wall;
+  const upload = Object.assign(async (name, data, pinned) => {
+    assert.deepEqual(pinned, originalDestination);
+    calls.push({ phase, name, data });
+    if (phase === 'older' && name === archive) {
+      db.exec(`INSERT INTO messages(id,message_key,received_at,original_text)
+        VALUES (1,'fixture:1','2026-12-20T11:00:00Z','رسالة تجريبية أحدث')`);
+      markDirty(db);
+    }
+    if (phase === 'newer-unconfirmed' && name === tracking) throw new MissingUploadConfirmationError();
+  }, { resolveDestination: async () => destination });
+  const report = async message_id => run({ filename, trainers: [], now: new Date(wall), clock,
+    config: { chatId: 7, coordinatorId: 7 },
+    update: { message: { message_id, chat: { id: 7, type: 'private' }, from: { id: 7 }, text: '/sync' } },
+    api: { async send(text) { reports.push(text); }, async upload() { assert.fail('/sync must not upload'); } },
+  });
+  markDirty(db);
+  await exportPending(db, upload, clock);
+  assert.equal(exportStatus(db, wall).lastSuccess, first);
+  assert.equal(exportStatus(db, wall).pending, true);
+
+  wall += 60_000;
+  phase = 'newer-unconfirmed';
+  await assert.rejects(exportPending(db, upload, clock), MissingUploadConfirmationError);
+  const read = key => db.prepare('SELECT value FROM settings WHERE key=?').get(key)?.value;
+  const pending = read('export_pending');
+  const receipt = read('export_archive_snapshot');
+  assert.ok(receipt);
+  assert.equal(read('export_archive_uploaded'), pending);
+  db.close();
+  db = openDb(filename);
+  await report(2901);
+  assert.match(reports[0], /آخر رفع مؤكّد للملفّين: 2026-12-20 13:00/u);
+  assert.match(reports[0], /رُفع الأرشيف؛ ملف المتابعة بانتظار الرفع/u);
+  assert.match(reports[0], /ملف المتابعة: لم يصل تأكيد الرفع/u);
+  assert.doesNotMatch(reports[0], /13:01|رسالة تجريبية أحدث|fixture-(drive|folder)/u);
+  assert.equal(exportStatus(db, wall).lastSuccess, first);
+  assert.equal(read('export_archive_snapshot'), receipt);
+  assert.deepEqual(calls.map(x => x.name), [archive, tracking, archive, tracking]);
+
+  destination = { ...originalDestination, folderId: 'fixture-other-folder' };
+  await assert.rejects(exportPending(db, upload, clock), /OneDrive destination changed/u);
+  assert.equal(calls.length, 4);
+  assert.equal(read('export_pending'), pending);
+  assert.equal(exportStatus(db, wall).lastSuccess, first);
+
+  destination = originalDestination;
+  wall += 60_000;
+  phase = 'newer-confirmed';
+  await exportPending(db, upload, clock);
+  await exportPending(db, upload, clock);
+  assert.deepEqual(calls.map(x => x.name), [archive, tracking, archive, tracking, tracking]);
+  assert.deepEqual(await rows(calls[3].data), await rows(calls[4].data));
+  assert.equal(read('export_pending'), undefined);
+  assert.equal(read('export_archive_snapshot'), undefined);
+  assert.equal(exportStatus(db, wall).lastSuccess, wall);
+  await report(2902);
+  assert.match(reports[1], /آخر رفع مؤكّد للملفّين: 2026-12-20 13:02/u);
+  assert.doesNotMatch(reports[1], /لم يصل تأكيد الرفع|بانتظار الرفع|fixture-(drive|folder)/u);
+});
+
 test('renaming a referenced trainer refreshes both workbooks without another message', async t => {
   const db = openDb();
   t.after(() => db.close());
