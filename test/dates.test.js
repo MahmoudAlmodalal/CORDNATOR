@@ -3103,3 +3103,21 @@ test('invalid corrected clocks explain why a clear delivery day still has no tim
   const valid = parseDue('التسليم بكرا الساعة ١٧، عفوًا الساعة ١٦', at);
   assert.doesNotMatch(duePrompt(valid.draft).text, /الساعة المصححة غير صالحة/u);
 });
+
+test('an invalid clock beside instead cannot authorize a rejected time', () => {
+  const at = '2026-12-31T22:10:00Z';
+  for (const s of [
+    'التسليم بكرا ١٧:٩٩ بدل الساعة ١٦',
+    'التسليم بكرا ٢٤:٠٠ بدل الساعة ١٧',
+    'التسليم بكرا الساعة ١٦ بدل ١٧:٩٩',
+    'التسليم بكرا ١٧:٩٩، بدل الساعة ١٦',
+  ]) {
+    const { dueAt, draft } = parseDue(s, at);
+    assert.equal(dueAt, null, s);
+    assert.deepEqual([draft?.day, draft?.hour], ['2027-01-02', null], s);
+    assert.equal(draft?.replacedClockReview, true, s);
+  }
+  for (const s of ['التسليم بكرا الساعة ١٦ بدل ١٢ صفحة', 'التسليم بكرا الساعة ١٦ بدل ما نأجل']) {
+    assert.equal(parseDue(s, at).dueAt, '2027-01-02T14:00:00.000Z', s);
+  }
+});

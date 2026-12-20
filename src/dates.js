@@ -651,7 +651,13 @@ const firstDateEndpoint = String.raw`${mixedDateEndpoint}${dayEndpointClock}`;
 const replacementSeam = String.raw`(?:${inlineSpace}|[^\S\r\n\u2028\u2029]*[،,][^\S\r\n\u2028\u2029]*)`;
 const replacementConnector = String.raw`${replacementSeam}بدلا?(?:${inlineSpace}من)?${replacementSeam}`;
 const replacedCalendarDay = dayPhrase(String.raw`${firstDateEndpoint}${replacementConnector}${mixedDateEndpoint}`);
-const replacedDeliveryClock = dayPhrase(String.raw`${markedRangeClock}${replacementConnector}${markedRangeClock}`);
+// Recognize the intent to correct even an invalid clock. Clock parsing
+// still validates the ranges; a bare number without a label is not a clock.
+const clockShapedCorrection = String.raw`(?:(?:الساع[ةه]${inlineSpace})?\d{1,2}:\d{1,2}|الساع[ةه]${inlineSpace}\d{1,2})(?![\p{L}\p{M}\p{N}_:])`;
+// A malformed endpoint still invalidates the assumption that the other
+// written clock is authorized. Leave the final time to the coordinator.
+const replacementClockEndpoint = String.raw`(?:${markedRangeClock}|${clockShapedCorrection})`;
+const replacedDeliveryClock = dayPhrase(String.raw`${replacementClockEndpoint}${replacementConnector}${replacementClockEndpoint}`);
 // An explicit connector can join two days without a leading "from".
 // "And" alone needs the opener, so independent clauses stay independent.
 const calendarDaySpan = dayPhrase(
@@ -714,9 +720,6 @@ const inlineCorrection = String.raw`(?<![\p{L}\p{M}\p{N}_])(?:قصدي|اقصد)
 const deliveryLabelBody = String.raw`[وف]?(?:(?:موعد\s+)?(?:ال)?تسليم|(?:اخر\s+(?:موعد|وقت)|(?:الموعد|الوقت)\s+النهائي)\s+(?:لل|ل|ال)?تسليم)(?![\p{L}\p{M}\p{N}_])`;
 // An apology alone is not a correction. Normalize only one that directly
 // introduces recognizable date/time wording, leaving the archived text intact.
-// Recognize the intent to correct even an invalid clock. Clock parsing
-// still validates the ranges; a bare number without a label is not a clock.
-const clockShapedCorrection = String.raw`(?:(?:الساع[ةه]${inlineSpace})?\d{1,2}:\d{1,2}|الساع[ةه]${inlineSpace}\d{1,2})(?![\p{L}\p{M}\p{N}_:])`;
 // A named day/month must end the correction or introduce a marked clock.
 // A slash date needs that clock to distinguish it from a fraction.
 const yearlessCorrectionShape = String.raw`(?:${yearlessDayMonth}(?:${inlineSpace}${markedRangeClock}|(?=[^\S\r\n]*[.!؟?)]*$))|${shortNumericDate}${inlineSpace}${markedRangeClock})`;
