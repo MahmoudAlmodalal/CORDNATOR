@@ -717,7 +717,11 @@ const elapsedMinuteAmount = String.raw`(?:دقيق[ةه]|دقيقت(?:ين|ان)
 const elapsedAmount = String.raw`(?:${elapsedHourAmount}|${elapsedMinuteAmount})`;
 const eventElapsedOffset = String.raw`${elapsedAmount}\s+من\s+`;
 const elapsedDeadline = dayPhrase(String.raw`(?:خلال|بعد|عقب|قبل)${inlineSpace}${elapsedAmount}`);
-const withinElapsedEvent = new RegExp(String.raw`^خلال${inlineSpace}${eventElapsedOffset}(?:موعد\s+)?(?:${sessionWords}|${workStartWords})(?![\p{L}\p{M}\p{N}_])`, 'u');
+// A window in days is distinct from both "after two days" and the named
+// day in "during Thursday". Require a count, which can be the dual noun.
+const dayWindowAmount = String.raw`(?:يومين|${elapsedCount}${inlineSpace}(?:ايام|يوما?))`;
+const withinDayWindow = dayPhrase(String.raw`خلال${inlineSpace}${dayWindowAmount}`);
+const withinTimedEvent = new RegExp(String.raw`^خلال${inlineSpace}(?:${eventElapsedOffset}|${dayWindowAmount}${inlineSpace}من${inlineSpace})(?:موعد\s+)?(?:${sessionWords}|${workStartWords})(?![\p{L}\p{M}\p{N}_])`, 'u');
 const sessionEnding = String.raw`(?:ما\s+)?(?:يخلص|تخلص|ينتهي|تنتهي|انتهاء|نهاي[ةه])\s+`;
 const relativeSession = dayPhrase(String.raw`(?:بعد|عقب)\s+(?:${eventElapsedOffset})?(?:${sessionEnding}|موعد\s+)?${sessionWords}`);
 const relativeWorkStart = dayPhrase(String.raw`(?:بعد|عقب)\s+(?:${eventElapsedOffset})?(?:موعد\s+)?${workStartWords}`);
@@ -779,7 +783,7 @@ function isSeparateEvent(clause, anchor) {
   if (separateWorkStart.test(clause)) return true;
   const session = separateSession.exec(clause);
   if ((session || relativeSession.test(clause) || beforeEvent.exec(clause)?.index === 0 ||
-      withinElapsedEvent.test(clause)) && findClock(clause)) return true;
+      withinTimedEvent.test(clause)) && findClock(clause)) return true;
   if (!session) return false;
   const details = clause.slice(session.index + session[0].length);
   return numberedCalendarDaySpan.test(details) || calendarDaySpan.test(details) || unresolvedAnnualBoundary.test(details)
@@ -891,7 +895,7 @@ function parseDue(text, anchorIso) {
   }
   // An elapsed-time window or offset is not a civil deadline. Keep both
   // fields unset rather than treating the time of an event as delivery.
-  if (elapsedDeadline.test(deadlineText)) return elapsedClarification();
+  if (elapsedDeadline.test(deadlineText) || withinDayWindow.test(deadlineText)) return elapsedClarification();
   const clauses = splitOutsideNumberedCalendarDays(deadlineText, alternativeDays);
   // A date or time attached to a duration's reference may be the start of
   // the duration, not the deadline (e.g. "two days after a dated meeting").

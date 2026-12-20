@@ -2696,3 +2696,24 @@ test('hours written as words do not make the referenced event a delivery deadlin
     'أرسل التقرير خلال ثلاث صفحات من التقرير بكرا الساعة ١٧',
   ]) assert.equal(parseDue(wording, at).dueAt, '2026-12-14T15:00:00.000Z', wording);
 });
+
+test('a within-days window does not take the meeting clock as a deadline', () => {
+  const at = '2026-12-13T10:00:00.000Z';
+  for (const wording of [
+    'أرسل التقرير خلال يومين من الاجتماع بكرا الساعة ١٧',
+    'أرسل التقرير خلال ٣ أيام من الاجتماع بكرا الساعة ١٧',
+    'أرسل التقرير خلال ثلاث أيام من الاجتماع بكرا الساعة ١٧',
+    'أرسل التقرير خلال يومين بكرا الساعة ١٧',
+    'أرسل التقرير خلال ٣ أيام',
+  ]) {
+    const { dueAt, draft } = parseDue(wording, at);
+    assert.equal(dueAt, null, wording);
+    assert.deepEqual([draft?.day, draft?.hour], [null, null], wording);
+    assert.equal(enterDueDate(draft, '١٥ ديسمبر ٢٠٢٦ ١٦:٣٠').dueAt, '2026-12-15T14:30:00.000Z', wording);
+  }
+  assert.equal(parseDue('خلال يومين من الاجتماع بكرا الساعة ١٧، موعد التسليم الخميس الساعة ١٦', at).dueAt,
+    '2026-12-17T14:00:00.000Z');
+  assert.equal(parseDue('أرسل التقرير بعد يومين الساعة ١٧', at).dueAt, '2026-12-15T15:00:00.000Z');
+  assert.equal(parseDue('أرسل التقرير خلال ثلاث صفحات من التقرير بكرا الساعة ١٧', at).dueAt, '2026-12-14T15:00:00.000Z');
+  assert.equal(parseDue('أرسل التقرير خلال يوم الخميس الساعة ١٧', at).dueAt, '2026-12-17T15:00:00.000Z');
+});
