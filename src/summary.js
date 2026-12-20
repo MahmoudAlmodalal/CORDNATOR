@@ -593,7 +593,7 @@ function unresolvedMessageReport(db, after, correction, trainer, unassigned = fa
     }
   }
   if (unassignedHint) lines.push(unassignedHint.trim());
-  if (nextRows.length > max) lines.push(`لبقية الرسائل: ${unresolvedCommand(correction, rows.at(-1).id, trainer?.id, unassigned)}`);
+  if (nextRows.length > max) lines.push('لبقية الرسائل، انسخ الأمر:', unresolvedCommand(correction, rows.at(-1).id, trainer?.id, unassigned));
   return lines.join('\n');
 }
 

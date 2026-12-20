@@ -3005,14 +3005,17 @@ test('private intake can filter by saved trainer without hiding unassigned messa
   await request('/pending فرز id a', api, 182);
   assert.match(pages.at(-1), /الرسائل بانتظار الفرز: 21 · المدرب المحفوظ: أحمد/u);
   assert.deepEqual(ids(pages.at(-1)), Array.from({ length: 20 }, (_, index) => index + 1));
-  assert.match(pages.at(-1), /لبقية الرسائل: \/pending فرز بعد 20 id a/u);
+  const follow = pages.at(-1).match(/^\/pending فرز بعد 20 id a$/mu)?.[0];
+  assert.ok(follow);
+  assert.ok(pages.at(-1).length <= 4096);
   assert.match(pages.at(-1), /لعرض الرسائل غير المسندة، استخدم \/pending فرز بلا مدرب/u);
   const db = openDb(filename);
   try { assert.equal(db.prepare("SELECT count(*) AS n FROM messages WHERE review='pending'").get().n, 23); }
   finally { db.close(); }
 
-  await request('/pending فرز بعد ٢٠ id a', api, 183);
+  await request(follow, api, 183);
   assert.deepEqual(ids(pages.at(-1)), [21]);
+  assert.doesNotMatch(pages.at(-1), /لبقية الرسائل|^\/pending فرز بعد/mu);
   await request('/pending intake id b', api, 184);
   assert.deepEqual(ids(pages.at(-1)), [22]);
   assert.match(pages.at(-1), /رسالة #22[^\n]+تحديد النوع · المدرّب المحفوظ غير نشط/u);
@@ -3053,9 +3056,12 @@ test('unassigned intake lists only unresolved forwards without a trainer across 
   await request('/pending فرز بلا مدرب', api, 191);
   assert.match(pages.at(-1), /الرسائل بانتظار الفرز: 22 · بلا مدرّب/u);
   assert.deepEqual(ids(pages.at(-1)), Array.from({ length: 20 }, (_, index) => index + 1));
-  assert.match(pages.at(-1), /لبقية الرسائل: \/pending فرز بلا مدرب بعد 20/u);
-  await request('/pending فرز بلا مدرب بعد ٢٠', api, 192);
+  const follow = pages.at(-1).match(/^\/pending فرز بلا مدرب بعد 20$/mu)?.[0];
+  assert.ok(follow);
+  assert.ok(pages.at(-1).length <= 4096);
+  await request(follow, api, 192);
   assert.deepEqual(ids(pages.at(-1)), [22, 23]);
+  assert.doesNotMatch(pages.at(-1), /لبقية الرسائل|^\/pending فرز بلا مدرب بعد/mu);
   assert.match(pages.at(-1), /رسالة #23[^\n]+وقت التحويل غير متاح/u);
   await request('/pending فرز بلا مدرب بعد ٢٣', api, 193);
   assert.match(pages.at(-1), /لا توجد رسائل أخرى[^\n]+\/pending فرز بلا مدرب/u);
@@ -3185,7 +3191,7 @@ test('scoped correction pages cross tied instants and missing dates without drop
   const api = { async send(text) { reports.push(text); }, async upload() { assert.fail('must not upload'); },
     async card() { assert.fail('must not change cards'); } };
   const list = text => [...text.matchAll(/^• رسالة #(\d+)/gmu)].map(([, id]) => Number(id));
-  const cursor = text => /^لبقية الرسائل: (\/pending تصحيح بعد \d+ id a)$/mu.exec(text)?.[1];
+  const cursor = text => /^لبقية الرسائل، انسخ الأمر:\n(\/pending تصحيح بعد \d+ id a)$/mu.exec(text)?.[1];
   const db = openDb(filename);
   t.after(() => db.close());
   const snapshot = () => db.prepare('SELECT id, received_at, trainer_id, draft FROM messages ORDER BY id').all();
