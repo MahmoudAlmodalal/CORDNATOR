@@ -43,10 +43,10 @@ function readDueDraft(raw) {
       ![null, 'am', 'pm', '24h'].includes(draft.period)) return null;
   if (draft.zoneReview != null && draft.zoneReview !== true) return null;
   // These reasons require a fresh clock choice. Only a clock range may retain a calendar day.
-  const reviews = ['weekdayReview', 'yearReview', 'rangeReview', 'clockRangeReview', 'calendarReview', 'negatedReview', 'elapsedReview', 'offsetConflictReview', 'replacedDayReview', 'replacedClockReview', 'invalidCorrectionDateReview']
+  const reviews = ['weekdayReview', 'yearReview', 'rangeReview', 'clockRangeReview', 'calendarReview', 'negatedReview', 'elapsedReview', 'offsetConflictReview', 'replacedDayReview', 'replacedClockReview', 'invalidCorrectionDateReview', 'invalidCorrectionClockReview']
     .filter(key => Object.hasOwn(draft, key));
   if (reviews.length > 1 || (reviews.length === 1 && (draft[reviews[0]] !== true ||
-      (!['clockRangeReview', 'replacedClockReview'].includes(reviews[0]) && (draft.day != null || draft.calendarChoices != null)) ||
+      (!['clockRangeReview', 'replacedClockReview', 'invalidCorrectionClockReview'].includes(reviews[0]) && (draft.day != null || draft.calendarChoices != null)) ||
       draft.hour !== null || draft.minute !== 0 || draft.period !== null ||
       draft.zoneReview != null || draft.alternatives != null ||
       draft.repeated != null || draft.beforeHour != null || draft.nightBoundary != null))) return null;
@@ -452,9 +452,9 @@ function ordinaryCalendarCandidates(text, anchor) {
 const hourIn24 = (hour, period) => period === 'am' ? hour % 12 : period === 'pm' ? hour % 12 + 12 : hour;
 
 function finish(draft) {
-  if ((draft.clockRangeReview || draft.replacedClockReview) && (draft.hour !== null || draft.period !== null)) {
+  if ((draft.clockRangeReview || draft.replacedClockReview || draft.invalidCorrectionClockReview) && (draft.hour !== null || draft.period !== null)) {
     // Once a new hour or period is selected, don't carry the old ambiguity into the new draft.
-    const { clockRangeReview, replacedClockReview, ...chosen } = draft;
+    const { clockRangeReview, replacedClockReview, invalidCorrectionClockReview, ...chosen } = draft;
     draft = chosen;
   }
   if (draft.day && draft.period && draft.hour !== null) {
@@ -724,6 +724,17 @@ const apologyWithTiming = new RegExp(String.raw`(?<![\p{L}\p{M}\p{N}_])(?:عفو
 const inlineDayCorrection = new RegExp(inlineCorrection, 'u');
 const yearlessCorrection = new RegExp(String.raw`^[^\S\r\n]*(?:${deliveryLabelBody}(?:${inlineSpace}|[^\S\r\n]*:[^\S\r\n]*))?${yearlessCorrectionShape}(?![\p{L}\p{M}\p{N}_:/])`, 'u');
 const inlineClockChoices = new RegExp(String.raw`${inlineCorrection}|${clockSlash}`, 'u');
+const numericCorrectionPrefix = new RegExp(String.raw`^[^\S\r\n]*(?:${deliveryLabelBody}(?:${inlineSpace}|[^\S\r\n]*:[^\S\r\n]*))?`, 'u');
+const numericCorrectionClock = new RegExp(String.raw`^(?:الساع[ةه]${inlineSpace})?(\d{1,2}):(\d{1,2})(?![\p{L}\p{M}\p{N}_:])|^(?:الساع[ةه]${inlineSpace})(\d{1,2})(?![\p{L}\p{M}\p{N}_:])`, 'u');
+function hasInvalidCorrectionClock(text) {
+  return text.split(inlineDayCorrection).slice(1).some(clause => {
+    const match = numericCorrectionClock.exec(clause.replace(numericCorrectionPrefix, ''));
+    if (!match) return false;
+    const [, hour, minute, labeledHour] = match;
+    return hour === undefined ? Number(labeledHour) > 23
+      : Number(hour) > 23 || Number(minute) > 59 || minute.length !== 2;
+  });
+}
 // Only a complete Gregorian date directly attached to a correction can
 // trigger this reason; dates in titles and incidental prose are not edits.
 const completeCorrectionDate = new RegExp(String.raw`^[^\S\r\n]*(?:${deliveryLabelBody}(?:${inlineSpace}|[^\S\r\n]*:[^\S\r\n]*))?(${standaloneDate})(?:${dayEndpointClock})[^\S\r\n]*[،.!؟?)]*$`, 'u');
@@ -1059,6 +1070,9 @@ function parseDue(text, anchorIso) {
   if (correctedDays) return correctedDays.length
     ? finish({ page: correctedDays[0], day: null, calendarChoices: correctedDays, hour: null, minute: 0, period: null })
     : startDue(anchorIso);
+  if (hasInvalidCorrectionClock(deadlineText)) {
+    return finish({ ...dateDraft, hour: null, minute: 0, period: null, invalidCorrectionClockReview: true });
+  }
   const offset = !clockMatch && calendarOffset.exec(deadlineText);
   if (!clockMatch && (labeledDelivery || boundaryWithoutClock.test(deadlineText) || dayWithApproximateHour.test(deadlineText)
       || (offset && approximateOffsetTail.test(deadlineText.slice(offset.index + offset[0].length)))
@@ -1126,7 +1140,8 @@ function duePrompt(draft) {
       const exact = knownHour && !beforeHour && !nightBoundary && Number.isInteger(minute) && minute >= 0 && minute <= 59;
       const clock = exact
         ? `\nالوقت المكتوب: ${String(hourIn24(hour, period)).padStart(2, '0')}:${String(minute).padStart(2, '0')} بتوقيت القدس.` : '';
-      const range = draft.replacedClockReview ? ' ورد استبدال للساعة؛ بعد اختيار اليوم حدّد وقت التسليم.'
+      const range = draft.invalidCorrectionClockReview ? ' الساعة المصححة غير صالحة؛ بعد اختيار اليوم حدّد وقتًا صالحًا.'
+        : draft.replacedClockReview ? ' ورد استبدال للساعة؛ بعد اختيار اليوم حدّد وقت التسليم.'
         : draft.clockRangeReview ? ' المذكور نطاق ساعات؛ بعد اختيار اليوم حدّد وقتًا دقيقًا واحدًا.' : '';
       return { text: `وجدت أكثر من تاريخ. اختر الموعد المقصود أو افتح التقويم، ${typedDate}${clock}${range}`, options };
     }
@@ -1138,6 +1153,7 @@ function duePrompt(draft) {
       { label: 'الأسبوع التالي', value: 'w' + shiftDay(draft.page, 7) });
     const reason = draft.zoneReview ? 'الموعد مكتوب بتوقيت آخر. اختر التاريخ والوقت بتوقيت القدس.'
       : draft.invalidCorrectionDateReview ? 'التاريخ المكتوب غير صالح. اختر تاريخًا صالحًا ووقت التسليم.'
+      : draft.invalidCorrectionClockReview ? 'الساعة المصححة غير صالحة. اختر التاريخ والوقت المقصودين.'
       : draft.replacedDayReview ? 'ورد استبدال لليوم. اختر التاريخ والوقت المقصودين.'
       : draft.replacedClockReview ? 'ورد استبدال للساعة. اختر التاريخ والوقت المقصودين.'
       : draft.offsetConflictReview ? 'التاريخ المكتوب لا يطابق المدة من يوم الرسالة. اختر تاريخ التسليم ووقته.'
@@ -1171,7 +1187,8 @@ function duePrompt(draft) {
     return { text: 'في أي ساعة يحين الموعد؟ ردّ بوقت دقيق مثل 17:30 أو ٥ ونص مساءً.' + typedReplacement, options };
   }
   return {
-    text: (draft.replacedClockReview ? 'ورد استبدال للساعة. ردّ بوقت دقيق مثل 17:30، أو اختر الفترة ثم الساعة.'
+    text: (draft.invalidCorrectionClockReview ? 'الساعة المصححة غير صالحة. ردّ بوقت دقيق مثل 17:30، أو اختر الفترة ثم الساعة.'
+      : draft.replacedClockReview ? 'ورد استبدال للساعة. ردّ بوقت دقيق مثل 17:30، أو اختر الفترة ثم الساعة.'
       : draft.clockRangeReview ? 'المذكور نطاق ساعات. ردّ بوقت دقيق واحد مثل 17:30، أو اختر الفترة ثم الساعة.'
       : draft.hour === null ? 'اختر الفترة أو ردّ على البطاقة بوقت دقيق مثل 17:30 أو ٥ ونص مساءً.'
         : 'في أي فترة يحين الموعد؟') + typedReplacement,

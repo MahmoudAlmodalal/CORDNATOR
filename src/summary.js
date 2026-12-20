@@ -145,6 +145,7 @@ function summaryPages(db, now, {
       if (deadlineChoices && draft?.negatedReview) when += ' · ورد موعد منفيّ';
       else if (deadlineChoices && draft?.elapsedReview) when += ' · مدة تحتاج موعدًا محددًا';
       else if (deadlineChoices && draft?.offsetConflictReview) when += ' · التاريخ لا يطابق المدة';
+      else if (deadlineChoices && draft?.invalidCorrectionClockReview) when += ' · الساعة المصححة غير صالحة';
       else if (deadlineChoices && draft?.invalidCorrectionDateReview) when += ' · تاريخ التصحيح غير صالح';
       else if (deadlineChoices && draft?.replacedDayReview) when += ' · ورد استبدال لليوم';
       else if (deadlineChoices && draft?.replacedClockReview) when += ' · ورد استبدال للساعة';

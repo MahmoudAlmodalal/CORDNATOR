@@ -1775,7 +1775,7 @@ async function check(bundle, tooling) {
         when: 'بعد ثلاثة أيام تقويمية الصبح', day: '2021-01-04', forwardDelay: 21600,
         chosen: '١٦:٣٠', localTime: '16:30', utcTime: '14:30', replayOriginal: true },
       { name: 'malformed-apology-clock-correction', anchor: '2020-01-14T09:00:00Z',
-        when: 'بكرا الساعة ١٧، عفواً، موعد التسليم: ١٧:٩٩', day: '2020-01-15', forwardDelay: 0,
+        when: 'بكرا الساعة ١٧، عفواً، موعد التسليم: ١٧:٩٩', day: '2020-01-15', forwardDelay: 0, invalidCorrectionClock: true,
         chosen: '١٦:٣٠', localTime: '16:30', utcTime: '14:30' },
       { name: 'replacement-clock', anchor: '2020-01-14T09:00:00Z',
         when: 'بكرا 16:00 بدل، الساعة ١٧', day: '2020-01-15', forwardDelay: 0, replacementClock: true,
@@ -1816,6 +1816,7 @@ async function check(bundle, tooling) {
         assert.match(sends.at(-1).text, /وقت دقيق/u);
       }
       if (fixture.replacementClock) assert.match(sends.at(-1).text, /ورد استبدال للساعة/u);
+      if (fixture.invalidCorrectionClock) assert.match(sends.at(-1).text, /الساعة المصححة غير صالحة/u);
       if (fixture.clockRange) {
         assert.match(sends.at(-1).text, /اليوم المختار \(لم يُحفظ\): 2021-01-01 بتوقيت القدس/u);
         assert.match(sends.at(-1).text, /المذكور نطاق ساعات/u);
@@ -1843,6 +1844,7 @@ async function check(bundle, tooling) {
       const beforeMorning = readMorning();
       assert.equal(beforeMorning.due_at, null);
       const savedHourDraft = JSON.parse(beforeMorning.due_draft);
+      if (fixture.invalidCorrectionClock) assert.equal(savedHourDraft.invalidCorrectionClockReview, true);
       assert.equal(savedHourDraft.day, fixture.dateRange ? null : fixture.day);
       assert.equal(savedHourDraft.hour, null);
       if (fixture.dateRange) {

@@ -3081,3 +3081,25 @@ test('impossible complete date corrections discard the first deadline clock', ()
   const validLeap = parseDue('التسليم بكرا الساعة ١٧، عفوًا ٢٩ فبراير ٢٠٢٨ الساعة ١٦', at);
   assert.deepEqual(validLeap.draft?.calendarChoices, ['2027-01-02', '2028-02-29']);
 });
+
+test('invalid corrected clocks explain why a clear delivery day still has no time', () => {
+  const at = '2026-12-31T22:10:00Z';
+  for (const s of [
+    'التسليم بكرا الساعة ١٧، عفوًا ١٧:٩٩',
+    'التسليم بكرا الساعة ١٧، قصدي الساعة ٢٤:٠٠',
+    'التسليم بكرا الساعة ١٧، عفوًا موعد التسليم: ١٧:٧٠',
+  ]) {
+    const { dueAt, draft } = parseDue(s, at);
+    assert.equal(dueAt, null, s);
+    const restored = readDueDraft(JSON.stringify(draft));
+    assert.deepEqual([restored?.day, restored?.hour], ['2027-01-02', null], s);
+    assert.match(duePrompt(restored).text, /الساعة المصححة غير صالحة/u, s);
+    assert.equal(restored.invalidCorrectionClockReview, true);
+    assert.equal(clarifyDue(restored, 'pm').draft.invalidCorrectionClockReview, undefined);
+    assert.equal(readDueDraft(JSON.stringify({ ...restored, invalidCorrectionClockReview: 'text' })), null);
+    assert.equal(readDueDraft(JSON.stringify({ ...restored, hour: 17 })), null);
+    assert.equal(enterDueTime(restored, '١٦:٣٠').dueAt, '2027-01-02T14:30:00.000Z', s);
+  }
+  const valid = parseDue('التسليم بكرا الساعة ١٧، عفوًا الساعة ١٦', at);
+  assert.doesNotMatch(duePrompt(valid.draft).text, /الساعة المصححة غير صالحة/u);
+});
