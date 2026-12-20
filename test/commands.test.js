@@ -48,6 +48,49 @@ for (const [command, heading] of [['/help', /\/pending متأخر #أحمد/u], 
   });
 }
 
+test('split scoped reports give usage without showing results or retrying queued work', async t => {
+  const { request, options, filename } = fixture(t, db => db.exec(`
+    INSERT INTO trainers(id,name) VALUES('a','أحمد'),('b','سارة');
+    INSERT INTO tasks(id,trainer_id,title,due_at) VALUES
+      (1,'a','تكليف تجريبي أول','2026-01-15T16:00:00Z'),(2,'b','تكليف تجريبي ثانٍ','2026-01-15T16:00:00Z');
+    INSERT INTO settings(key,value) VALUES('export_pending','1');
+  `));
+  options.trainers = [{ id: 'a', name: 'أحمد' }, { id: 'b', name: 'سارة' }];
+  const replies = [];
+  const api = {
+    async send(text) { replies.push(text); },
+    async card() { assert.fail('report must not create a card'); },
+    async upload() { assert.fail('report must not retry an export'); },
+    get sheets() { assert.fail('report must not access a workbook'); },
+  };
+  for (const [index, separator] of ['\n', '\r\n', '\v', '\f', '\u0085', '\u2028', '\u2029'].entries()) {
+    await request('/sync ٢٠٢٦-٠١' + separator + 'id a', api, 20 + index);
+    assert.match(replies.at(-1), /^اكتب أمر \/sync واختياراته في سطر واحد/u);
+    await request('/pending' + separator + 'اليوم id b', api, 30 + index);
+    assert.match(replies.at(-1), /^اكتب أمر \/pending واختياراته في سطر واحد/u);
+  }
+  assert.equal(replies.length, 14);
+  assert.ok(replies.every(text => !/تكليف تجريبي|OneDrive|أحمد|سارة/u.test(text)));
+  await request('/pending اليوم\t\u00a0id a', api, 40);
+  assert.match(replies.at(-1), /تكليف تجريبي أول/u);
+  assert.doesNotMatch(replies.at(-1), /تكليف تجريبي ثانٍ/u);
+  await request('/sync\t\u00a0۲۰۲۶-۰۱ id a', api, 41);
+  assert.match(replies.at(-1), /OneDrive/u);
+
+  const { parseSyncRequest, sendSyncReport } = require('../src/sync-report');
+  const db = openDb(filename);
+  try {
+    const message = { message_id: 42, chat: { id: 7 }, text: '/sync\n2026-01 id a' };
+    await sendSyncReport(db, options.trainers, message, parseSyncRequest(message),
+      async text => { replies.push(text); }, () => options.now.getTime(), { runtime: 'Cloudflare' });
+    assert.match(replies.at(-1), /^اكتب أمر \/sync واختياراته في سطر واحد/u);
+    assert.doesNotMatch(replies.at(-1), /OneDrive|التذكيرات/u);
+    assert.equal(db.prepare("SELECT value FROM settings WHERE key='export_pending'").get().value, '1');
+    assert.equal(db.prepare('SELECT count(*) AS total FROM messages').get().total, 0);
+    assert.equal(db.prepare('SELECT count(*) AS total FROM tasks').get().total, 2);
+  } finally { db.close(); }
+});
+
 test('n8n help explains how to preview and separately confirm a plan week choice', async t => {
   const { request, filename } = fixture(t);
   const replies = [];

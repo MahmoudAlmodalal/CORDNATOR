@@ -333,6 +333,9 @@ function parsePendingRequest(message) {
   if (!Number.isSafeInteger(message?.message_id) || isForwarded(message) || typeof message.text !== 'string') return null;
   const input = message.text.trim();
   if (input === '/pending') return { filter: 'all' };
+  if (/^\/pending(?=[\s\u0085])/u.test(input) && /[\r\n\v\f\u0085\u2028\u2029]/u.test(input)) {
+    return { filter: 'split_line' };
+  }
   const argument = input.match(/^\/pending\s+([\s\S]+)$/u)?.[1];
   if (argument == null) return null;
   const cards = filterLabel(argument).match(/^(?:بطاقات|cards)(?: (بلا تاكيد|unconfirmed|موقوفة|blocked))?(?: (?:بعد|after) (.+))?$/u);
@@ -824,6 +827,7 @@ function replyClassificationAudit(db, after, trainer) {
 }
 
 function pendingPages(db, now, { filter, alias, localId, after, day, month, reviewKind }) {
+  if (filter === 'split_line') return ['اكتب أمر /pending واختياراته في سطر واحد، مثل /pending اليوم id a.'];
   if (filter === 'unassigned_intake') return [unresolvedMessageReport(db, after, false, null, true)];
   if (filter === 'invalid_unassigned_intake') {
     return [`لا تجمع فلتر «بلا مدرّب» مع وسم أو معرّف مدرّب. استخدم ${unassignedIntakeCommand} وحده.`];

@@ -25,6 +25,9 @@ function parseSyncRequest(message) {
   if (!Number.isSafeInteger(message?.message_id) || isForwarded(message) || typeof message.text !== 'string') return null;
   const input = message.text.trim();
   if (input === '/sync') return { month: '' };
+  if (/^\/sync(?=[\s\u0085])/u.test(input) && /[\r\n\v\f\u0085\u2028\u2029]/u.test(input)) {
+    return { month: null, splitLine: true };
+  }
   const argument = input.match(/^\/sync\s+([\s\S]+)$/u)?.[1];
   if (argument == null) return null;
   return parseReportScope(argument);
@@ -614,7 +617,8 @@ function groupedKpiStatusText(db, trainerId) {
   return '';
 }
 
-function buildReport(db, trainers, { month, alias, localId }, asOf, { runtime = 'n8n', oneDriveConfigured = true, oneDriveMissing = [], chatId }) {
+function buildReport(db, trainers, { month, alias, localId, splitLine }, asOf, { runtime = 'n8n', oneDriveConfigured = true, oneDriveMissing = [], chatId }) {
+  if (splitLine) return 'اكتب أمر /sync واختياراته في سطر واحد، مثل /sync 2026-01 id a.';
   if (month === null && runtime !== 'Cloudflare') return 'اكتب الشهر بصيغة السنة-الشهر مثل /sync 2026-01، أو اختر مدرّبًا مثل /sync #أحمد. استخدم /sync لعرض الكل.';
   let directoryIssue = '';
   if (runtime === 'Cloudflare') {
