@@ -2895,10 +2895,16 @@ async function check(bundle, tooling) {
     assert.match(sends.at(-1).text, / · ورد استبدال لليوم · \/task 2060/u);
     await tick(200);
     assert.equal(reminderAttempts.length, beforeReplacement);
-    await webhook({ message_id: 2063, text: '١٩ يناير ٢٠٢٠ بعد الظهر الساعة ٤ ونص بتوقيت القاهرة',
-      reply_to_message: { message_id: replacementCard } });
+    const foreignReplacement = { message_id: 2063, text: '١٩ يناير ٢٠٢٠ بعد الظهر الساعة ٤ ونص GMT+3',
+      reply_to_message: { message_id: replacementCard } };
+    const beforeForeignReplacement = [sends.length, edits.length];
+    await webhook(foreignReplacement);
     assert.match(sends.at(-1).text, /ما انحفظ الموعد لأنه مكتوب بتوقيت مختلف/u);
+    assert.deepEqual([sends.length, edits.length], [beforeForeignReplacement[0] + 1, beforeForeignReplacement[1]]);
+    await restart();
+    await webhook(foreignReplacement);
     await tick(200);
+    assert.deepEqual([sends.length, edits.length], [beforeForeignReplacement[0] + 1, beforeForeignReplacement[1]]);
     assert.equal(reminderAttempts.length, beforeReplacement);
     await webhook({ message_id: 2061, text: '١٩ يناير ٢٠٢٠ بعد الظهر الساعة ٤ ونص بتوقيت القدس',
       reply_to_message: { message_id: replacementCard } });
@@ -2908,7 +2914,7 @@ async function check(bundle, tooling) {
     assert.deepEqual(reminderAttempts.slice(beforeReplacement).map(message => message.reply_parameters?.message_id), [replacementCard]);
     await runtime.dispose();
     runtime = undefined;
-    console.log('Local workerd withheld the rejected delivery day and reminded once for the confirmed spoken date and hour.');
+    console.log('Local workerd warned once for a GMT-offset date reply across restart and reminded only after the Jerusalem reply.');
 
     stateDir = mkdtempSync(join(dataDir, 'yearless-correction-probe-'));
     runtime = boot();

@@ -614,7 +614,11 @@ const statedZone = new RegExp(String.raw`(?<![\p{L}\p{M}\p{N}_])${statedZonePref
 const localReplyZone = new RegExp(String.raw`[^\S\r\n]+${statedZonePrefix}(?:${jerusalemZoneNames})$`, 'iu');
 const isJerusalemZone = new RegExp(String.raw`^(?:${jerusalemZoneNames})$`, 'iu');
 const replyNamedZone = new RegExp(String.raw`[^\S\r\n]+${statedZonePrefix}([\p{L}\p{M}]+(?:/[\p{L}\p{M}_]+)?)$`, 'iu');
-const replyZoneOffset = /(?<=\d:\d{2})[^\S\r\n]*(?:Z|UTC|GMT|[+−-](?:0\d|1[0-4]):?[0-5]\d)$/iu;
+// ISO-style suffixes may touch HH:MM. A spoken clock needs a space;
+// require a signed offset, not a bare number that could be part of the date.
+const replyOffsetMinutes = String.raw`[+−-](?:0\d|1[0-4]):?[0-5]\d`;
+const replyNamedOffset = String.raw`(?:UTC|GMT)(?:${replyOffsetMinutes}|[+−-](?:0?\d|1[0-4]))?`;
+const replyZoneOffset = new RegExp(String.raw`(?:(?<=\d:\d{2})[^\S\r\n\u2028\u2029]*|${inlineSpace})(?:Z|${replyNamedOffset}|${replyOffsetMinutes})$`, 'iu');
 
 // Only diagnose an otherwise valid deadline reply; never use the stripped
 // value to save a time whose original timezone was different or ambiguous.

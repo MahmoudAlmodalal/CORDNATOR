@@ -3375,3 +3375,24 @@ test('an exact Arabic clock can accompany a complete date in a deadline card rep
   assert.deepEqual(overlap?.draft.alternatives, ['2025-10-25T22:30:00.000Z', '2025-10-25T23:30:00.000Z']);
   assert.equal(readDueDraft(JSON.stringify(overlap.draft))?.repeated, true);
 });
+
+test('UTC, GMT offsets and numeric offsets on deadline replies trigger a warning without saving', () => {
+  const at = '2026-12-31T22:10:00Z';
+  const draft = parseDue('التسليم بكرا قبل الغروب', at).draft;
+  for (const phrase of [
+    'المسا الساعة ٥ UTC', 'بعد الظهر الساعة ٥ ونص GMT', 'المسا الساعة ٥ +03:00',
+    '2027-01-02 المسا الساعة ٥ UTC', '٢ يناير ٢٠٢٧ بعد الظهر الساعة ٥ ونص GMT+3',
+    '2027-01-02 17:00GMT+3', '2027-01-02 17:00 UTC−03:30',
+    '١٧:٠٠ UTC', '١٧:٠٠Z', '2027-01-02 17:00+03:00',
+    'المسا الساعة ٥ بتوقيت القاهرة',
+  ]) {
+    assert.equal(enterDueDate(draft, phrase) ?? enterDueTime(draft, phrase), null, phrase);
+    assert.equal(deadlineReplyHasForeignZone(draft, phrase), true, phrase);
+  }
+  for (const phrase of [
+    '٥ صفحات UTC', '2027-01-02 UTC', '2027-01-02 بكره GMT', 'المسا الساعة ٢٩ GMT',
+    'المسا الساعة ٥ GMT+٣١', 'المسا الساعة ٥ +٠٣:٩٠', 'المسا الساعة ٥\nUTC',
+    '2027-01-02 المسا الساعة ٥ بتوقيت القدس',
+  ]) assert.equal(deadlineReplyHasForeignZone(draft, phrase), false, phrase);
+  assert.equal(enterDueTime(draft, 'المسا الساعة ٥ بتوقيت القدس')?.dueAt, '2027-01-02T15:00:00.000Z');
+});
