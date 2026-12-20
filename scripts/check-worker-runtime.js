@@ -2986,6 +2986,29 @@ async function check(bundle, tooling) {
     runtime = undefined;
     console.log('Local workerd preserved the afternoon qualifier before a written clock across restart and issued one reminder.');
 
+    stateDir = mkdtempSync(join(dataDir, 'clock-change-queue-probe-'));
+    runtime = boot();
+    const repeatedClock = { ...datedRequest, message_id: 2084, text: 'أرسل التقرير ٢٦ أكتوبر ٢٠٢٥ الساعة ١:٣٠ صباحًا' };
+    const beforeClockChange = reminderAttempts.length;
+    await webhook(repeatedClock);
+    const repeatedCard = 100 + sends.length;
+    const secondClock = deadlineButton(sends.at(-1), '2025-10-26 01:30 (الثانية)');
+    assert.match(sends.at(-1).text, /^الموعد: غير محدد$/mu);
+    await restart();
+    await webhook({ message_id: 2085, text: '/pending توضيح الموعد' });
+    assert.match(sends.at(-1).text, /موعد بانتظار التحديد · ساعة مكرّرة؛ اختر المرة المقصودة · \/task 2084/u);
+    assert.doesNotMatch(sends.at(-1).text, /2025-10-26|الأولى|الثانية/u);
+    await tick(200);
+    assert.equal(reminderAttempts.length, beforeClockChange);
+    await press(repeatedCard, secondClock);
+    assert.match(edits.at(-1).text, /^الموعد: 2025-10-26 01:30 \(الثانية\)$/mu);
+    await tick(200);
+    await tick(200);
+    assert.deepEqual(reminderAttempts.slice(beforeClockChange).map(msg => msg.reply_parameters?.message_id), [repeatedCard]);
+    await runtime.dispose();
+    runtime = undefined;
+    console.log('Local workerd showed the repeated-clock reason after restart and reminded only for the chosen occurrence.');
+
     stateDir = mkdtempSync(join(dataDir, 'schedule-result-probe-'));
     runtime = boot();
     assert.match(await status(1601), /لم يُسجّل فحص مجدول بعد/u);

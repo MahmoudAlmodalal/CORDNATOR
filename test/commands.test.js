@@ -1032,8 +1032,8 @@ test('/sync counts first dates and replacements that /pending توضيح الم�
   assert.match(inbox[0], /\/pending توضيح الموعد id a/u);
   assert.match(inbox[0], /أحمد السابق \(غير نشط\): \/pending توضيح الموعد id b/u);
   await request('/pending تَوضيح الموعد id a', api, 62);
-  assert.match(inbox[1], /موعد أول[^\n]+موعد بانتظار التحديد · \/task 1/u);
-  assert.match(inbox[1], /موعد بديل[^\n]+2026-01-15 16:30 · تعديل الموعد بانتظار الاختيار · \/task 2/u);
+  assert.match(inbox[1], /موعد أول[^\n]+موعد بانتظار التحديد · اختر بداية اليوم أو نهايته · \/task 1/u);
+  assert.match(inbox[1], /موعد بديل[^\n]+2026-01-15 16:30 · تعديل الموعد بانتظار الاختيار · اختر بداية اليوم أو نهايته · \/task 2/u);
   assert.doesNotMatch(inbox[1], /\/task [3-6]|synthetic-corrupt|مسودة خاصة تالفة/u);
   await request('/pending توضيح الموعد #أحمد_السابق', api, 63);
   assert.match(inbox[2], /تكليف المدرب السابق[^\n]+\/task 6/u);
@@ -1203,7 +1203,7 @@ test('a deadline choice becomes actionable again after cancelling a pending card
     id: 'fixture', data: cancel.callback_data, from: { id: 7 }, message: { message_id: 107, chat: { id: 7, type: 'private' } },
   } } });
   await request('/pending توضيح الموعد', api, 84);
-  assert.match(sent.at(-1), /التقرير[^\n]+تعديل الموعد بانتظار الاختيار · \/task 1/u);
+  assert.match(sent.at(-1), /التقرير[^\n]+تعديل الموعد بانتظار الاختيار · اختر بداية اليوم أو نهايته · \/task 1/u);
   await request('/sync', api, 86);
   assert.match(sent.at(-1), /مواعيد بانتظار الاختيار: 1 · \/pending توضيح الموعد/u);
   const db = openDb(filename);
@@ -4761,5 +4761,38 @@ test('/sync counts timezone clarification as a private subset of actionable dead
     assert.doesNotMatch(report, /GMT\+3|عنوان خاص|الساعة ٥|\/task 1[12356]/u);
   }
   assert.match(sent[1], /بانتظار قرار المنسّق \(كلّ المدرّبين\)/u);
+  assert.deepEqual(snapshot(), before);
+});
+
+test('/pending توضيح الموعد distinguishes midnight, repeated hours and skipped hours', async t => {
+  const midnight = parseDue('التسليم بكرا الساعة ١٢ ليلًا', '2026-01-15T12:00:00Z').draft;
+  const repeated = parseDue('التسليم اليوم الساعة ١:٣٠ صباحًا', '2025-10-26T09:30:00Z').draft;
+  const skipped = parseDue('التسليم اليوم الساعة ٢:٣٠ صباحًا', '2025-03-28T07:00:00Z').draft;
+  assert.ok(midnight?.nightBoundary && repeated?.repeated && skipped?.repeated === false);
+  const { request, filename } = fixture(t, db => {
+    db.exec("INSERT INTO trainers(id,name,alias) VALUES ('a','مدرب تجريبي','أحمد')");
+    const task = db.prepare("INSERT INTO tasks(id,trainer_id,title,due_at,due_draft,status) VALUES (?,'a',?,?,?,'waiting')");
+    const link = db.prepare("INSERT INTO messages(id,message_key,trainer_id,type,original_text,received_at,task_id,review) VALUES (?,?,'a','request','synthetic original with private clock','2026-01-15T11:00:00Z',?,'recorded')");
+    task.run(1, 'تكليف أول', null, JSON.stringify(midnight));
+    task.run(2, 'تكليف ثان', '2026-01-14T14:30:00Z', JSON.stringify(repeated));
+    task.run(3, 'تكليف ثالث', null, JSON.stringify(skipped));
+    for (const id of [1, 2, 3]) link.run(id, 'fixture:clock-change:' + id, id);
+  });
+  const snapshot = () => {
+    const db = openDb(filename);
+    try { return db.prepare('SELECT * FROM tasks ORDER BY id').all(); }
+    finally { db.close(); }
+  };
+  const before = snapshot(), sent = [];
+  const api = { async send(text) { sent.push(text); },
+    async card() { assert.fail('list must not edit cards'); },
+    async upload() { assert.fail('list must not export'); } };
+  await request('/pending توضيح الموعد #أحمد', api, 110);
+  assert.match(sent[0], /تكليف أول[^\n]+موعد بانتظار التحديد · اختر بداية اليوم أو نهايته · \/task 1/u);
+  assert.match(sent[0], /تكليف ثان[^\n]+2026-01-14 16:30 \(متأخر\) · تعديل الموعد بانتظار الاختيار · ساعة مكرّرة؛ اختر المرة المقصودة · \/task 2/u);
+  assert.match(sent[0], /تكليف ثالث[^\n]+موعد بانتظار التحديد · ساعة غير موجودة بسبب تغيير التوقيت · \/task 3/u);
+  assert.doesNotMatch(sent[0], /synthetic|2025-10-26|2025-03-28|01:30|03:30/u);
+  await request('/pending', api, 111);
+  assert.doesNotMatch(sent[1], /اختر بداية اليوم|ساعة مكرّرة|ساعة غير موجودة/u);
   assert.deepEqual(snapshot(), before);
 });

@@ -161,6 +161,9 @@ function summaryPages(db, now, {
       else if (deadlineChoices && draft?.rangeReview) when += ' · نطاق تواريخ يحتاج موعدًا محددًا';
       else if (deadlineChoices && draft?.calendarReview) when += ' · بداية السنة أو نهايتها تحتاج موعدًا محددًا';
       else if (deadlineChoices && draft?.clockRangeReview) when += ' · نطاق ساعات يحتاج وقتًا محددًا';
+      else if (deadlineChoices && draft?.nightBoundary) when += ' · اختر بداية اليوم أو نهايته';
+      else if (deadlineChoices && draft?.alternatives) when += draft.repeated
+        ? ' · ساعة مكرّرة؛ اختر المرة المقصودة' : ' · ساعة غير موجودة بسبب تغيير التوقيت';
       if (row.correction_pending) when += ' · راجع تصحيح البطاقة أولًا';
     }
     const trainer = `\n\n${preview(row.name, 250)}`;
