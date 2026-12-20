@@ -753,6 +753,12 @@ const elapsedDeadline = dayPhrase(String.raw`(?:خلال|بعد|عقب|قبل)${
 // day in "during Thursday". Require a count, which can be the dual noun.
 const dayWindowAmount = String.raw`(?:يومين|${oneCalendarDay}|${elapsedCount}${inlineSpace}(?:ايام|يوما?))`;
 const withinDayWindow = dayPhrase(String.raw`خلال${inlineSpace}${dayWindowAmount}`);
+// Business days depend on the working calendar. The construct "يومي عمل"
+// and the separated count "يوم عمل واحد" are not civil-day offsets.
+const businessDayUnit = String.raw`(?:عمل|دوام|شغل)`;
+const businessDayAmount = String.raw`(?:يومي${inlineSpace}${businessDayUnit}|يوم${inlineSpace}${businessDayUnit}(?:${inlineSpace}واحد(?:ا)?)?|${dayWindowAmount}${inlineSpace}${businessDayUnit})`;
+const businessDayDuration = dayPhrase(String.raw`(?:خلال|قبل|بعد|عقب)${inlineSpace}${businessDayAmount}`);
+const businessDayEvent = new RegExp(String.raw`^(?:خلال|قبل|بعد|عقب)${inlineSpace}${businessDayAmount}${inlineSpace}من${inlineSpace}(?:موعد${inlineSpace})?(?:${sessionWords}|${workStartWords})(?![\p{L}\p{M}\p{N}_])`, 'u');
 // Month arithmetic needs a calendar policy. Do not infer it, or read a
 // named calendar month (e.g. "شهر يناير") as a generic month duration.
 const monthDurationAmount = String.raw`(?:شهرين|شهر(?!${inlineSpace}(?:${namedCalendarMonths(inlineSpace)})(?![\p{L}\p{M}\p{N}_]))|${elapsedCount}${inlineSpace}(?:اشهر|شهور|شهرا?))`;
@@ -820,7 +826,7 @@ function isSeparateEvent(clause, anchor) {
   if (separateWorkStart.test(clause)) return true;
   const session = separateSession.exec(clause);
   if ((session || relativeSession.test(clause) || beforeEvent.exec(clause)?.index === 0 ||
-      withinTimedEvent.test(clause) || monthDurationEvent.test(clause)) && findClock(clause)) return true;
+      withinTimedEvent.test(clause) || monthDurationEvent.test(clause) || businessDayEvent.test(clause)) && findClock(clause)) return true;
   if (!session) return false;
   const details = clause.slice(session.index + session[0].length);
   return numberedCalendarDaySpan.test(details) || calendarDaySpan.test(details) || unresolvedAnnualBoundary.test(details)
@@ -932,7 +938,8 @@ function parseDue(text, anchorIso) {
   }
   // An elapsed-time window or offset is not a civil deadline. Keep both
   // fields unset rather than treating the time of an event as delivery.
-  if (elapsedDeadline.test(deadlineText) || withinDayWindow.test(deadlineText) || monthDuration.test(deadlineText)) {
+  if (elapsedDeadline.test(deadlineText) || withinDayWindow.test(deadlineText) || monthDuration.test(deadlineText) ||
+      businessDayDuration.test(deadlineText)) {
     return elapsedClarification();
   }
   const clauses = splitOutsideNumberedCalendarDays(deadlineText, alternativeDays);

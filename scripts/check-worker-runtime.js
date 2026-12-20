@@ -2809,7 +2809,7 @@ async function check(bundle, tooling) {
 
     stateDir = mkdtempSync(join(dataDir, 'elapsed-deadline-probe-'));
     runtime = boot();
-    const elapsed = { ...datedRequest, message_id: 2040, text: 'أرسل التقرير خلال يوم واحد من الاجتماع بكرا الساعة ١٧' };
+    const elapsed = { ...datedRequest, message_id: 2040, text: 'أرسل التقرير خلال يومي عمل من الاجتماع بكرا الساعة ١٧' };
     const beforeElapsed = reminderAttempts.length;
     await webhook(elapsed);
     const elapsedCard = 100 + sends.length;

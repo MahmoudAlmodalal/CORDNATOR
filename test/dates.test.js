@@ -2829,3 +2829,23 @@ test('one day written as words follows the source date, not a meeting clock', ()
   assert.equal(parseDue('أرسل التقرير خلال يوم الخميس الساعة ١٧', at).dueAt, '2027-01-07T15:00:00.000Z');
   assert.equal(parseDue('أرسل تقرير يوم واحد بكرا الساعة ١٧', at).dueAt, '2027-01-02T15:00:00.000Z');
 });
+
+test('an explicitly written business-day duration needs an actual delivery date and clock', () => {
+  const at = '2026-12-31T22:10:00Z';
+  for (const wording of [
+    'أرسل التقرير خلال يومي عمل من الاجتماع بكرا الساعة ١٧',
+    'أرسل التقرير بعد يومي عمل من الاجتماع بكرا الساعة ١٧',
+    'أرسل التقرير خلال يومي عمل',
+    'أرسل التقرير بعد يومي عمل الساعة ١٧',
+    'أرسل التقرير خلال يوم عمل واحد الساعة ١٧',
+    'أرسل التقرير بعد يومين عمل بكرا الساعة ١٧',
+    'أرسل التقرير خلال ٣ أيام عمل من الاجتماع بكرا الساعة ١٧',
+  ]) {
+    const { dueAt, draft } = parseDue(wording, at);
+    assert.equal(dueAt, null, wording);
+    assert.deepEqual([draft?.day, draft?.hour], [null, null], wording);
+  }
+  assert.equal(parseDue('أرسل تقرير يومي عمل بكرا الساعة ١٧', at).dueAt, '2027-01-02T15:00:00.000Z');
+  assert.equal(parseDue('خلال يومي عمل من الاجتماع بكرا الساعة ١٧، موعد التسليم الخميس الساعة ١٦', at).dueAt,
+    '2027-01-07T14:00:00.000Z');
+});
