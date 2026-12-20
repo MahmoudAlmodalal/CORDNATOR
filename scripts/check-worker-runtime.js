@@ -3009,6 +3009,30 @@ async function check(bundle, tooling) {
     runtime = undefined;
     console.log('Local workerd showed the repeated-clock reason after restart and reminded only for the chosen occurrence.');
 
+    stateDir = mkdtempSync(join(dataDir, 'clock-change-reply-probe-'));
+    runtime = boot();
+    const skippedClock = { ...datedRequest, message_id: 2086, text: 'أرسل التقرير ٢٨ مارس ٢٠٢٥ الساعة ٢:٣٠ صباحًا' };
+    const beforeSkippedClock = reminderAttempts.length;
+    await webhook(skippedClock);
+    const skippedCard = 100 + sends.length;
+    assert.match(sends.at(-1).text, /ردّ بوقت دقيق بتوقيت القدس لليوم نفسه/u);
+    assert.match(sends.at(-1).text, /^الموعد: غير محدد$/mu);
+    await restart();
+    const beforeSkippedReply = edits.length;
+    await webhook({ message_id: 2087, text: '٠٤:٠٠ بتوقيت القاهرة', reply_to_message: { message_id: skippedCard } });
+    assert.match(sends.at(-1).text, /ما انحفظ الموعد لأنه مكتوب بتوقيت مختلف/u);
+    await tick(200);
+    assert.equal(edits.length, beforeSkippedReply);
+    assert.equal(reminderAttempts.length, beforeSkippedClock);
+    await webhook({ message_id: 2088, text: 'الصبح الساعة ٤ بتوقيت القدس', reply_to_message: { message_id: skippedCard } });
+    assert.match(edits.at(-1).text, /^الموعد: 2025-03-28 04:00$/mu);
+    await tick(200);
+    await tick(200);
+    assert.deepEqual(reminderAttempts.slice(beforeSkippedClock).map(msg => msg.reply_parameters?.message_id), [skippedCard]);
+    await runtime.dispose();
+    runtime = undefined;
+    console.log('Local workerd accepted a different exact hour on the skipped-clock card after restarting, with one reminder.');
+
     stateDir = mkdtempSync(join(dataDir, 'schedule-result-probe-'));
     runtime = boot();
     assert.match(await status(1601), /لم يُسجّل فحص مجدول بعد/u);

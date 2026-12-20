@@ -552,9 +552,21 @@ function enterDueDate(draft, text) {
 }
 
 function enterDueTime(draft, text) {
-  if (!draft?.day || draft.alternatives || typeof text !== 'string') return null;
+  if (!draft?.day || typeof text !== 'string') return null;
+  const normalized = normalize(text.trim()).replace(localReplyZone, '');
+  if (draft.alternatives) {
+    const checked = readDueDraft(JSON.stringify(draft));
+    if (!checked?.alternatives) return null;
+    // The coordinator can replace a DST choice with a new precise hour.
+    // Do not borrow the old period or silently move to a different day.
+    const { alternatives, repeated, beforeHour, nightBoundary, ...day } = checked;
+    const parsed = enterNormalizedDueTime({ ...day, hour: null, minute: 0, period: null }, normalized);
+    const candidates = parsed?.dueAt ? [parsed.dueAt] : parsed?.draft?.alternatives;
+    return candidates?.length && candidates.every(iso => formatDeadline(Date.parse(iso)).slice(0, 10) === day.day)
+      ? parsed : null;
+  }
   if (draft.hour !== null && !draft.nightBoundary) return null;
-  return enterNormalizedDueTime(draft, normalize(text.trim()).replace(localReplyZone, ''));
+  return enterNormalizedDueTime(draft, normalized);
 }
 
 function enterNormalizedDueTime(draft, normalized) {
@@ -1264,7 +1276,7 @@ function duePrompt(draft) {
       const label = formatDeadline(new Date(iso));
       return { label: draft.repeated ? labelOccurrence(label, i) : label, value: 'dst' + i };
     });
-    return { text: 'تتغير الساعة في هذا اليوم. اختر التوقيت المقصود', options };
+    return { text: 'تتغير الساعة في هذا اليوم. اختر التوقيت المقصود أو ردّ بوقت دقيق بتوقيت القدس لليوم نفسه.', options };
   }
   if (!draft.day) {
     const typedDate = 'أو ردّ على البطاقة بتاريخ مثل 2027-02-03، ويمكنك إضافة الوقت: 2027-02-03 17:30 أو ٣ شباط ٢٠٢٧ ١٧:٣٠.';

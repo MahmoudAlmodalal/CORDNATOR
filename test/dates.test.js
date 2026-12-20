@@ -3488,3 +3488,22 @@ test('a foreign deadline keeps the Jerusalem prompt until an exact local clock i
   assert.equal(clarifyDue(legacy, 'dst1').dueAt, '2025-10-25T23:30:00.000Z');
   assert.equal(readDueDraft(JSON.stringify({ ...legacy, alternatives: [...legacy.alternatives].reverse() })), null);
 });
+
+test('an exact local reply can replace a clock-change choice without guessing an occurrence', () => {
+  const spring = parseDue('التسليم اليوم الساعة ٢:٣٠ صباحًا', '2025-03-28T07:00:00Z').draft;
+  const autumn = parseDue('التسليم اليوم الساعة ١:٣٠ صباحًا', '2025-10-26T09:30:00Z').draft;
+  assert.match(duePrompt(spring).text, /ردّ بوقت دقيق بتوقيت القدس لليوم نفسه/u);
+  assert.equal(enterDueTime(spring, '٠٤:٠٠')?.dueAt, '2025-03-28T01:00:00.000Z');
+  assert.equal(enterDueTime(autumn, 'الصبح الساعة ٤ بتوقيت القدس')?.dueAt, '2025-10-26T02:00:00.000Z');
+  for (const phrase of ['٤', 'الساعة ٤', '٤ صفحات', '٠٤:٠٠ بتوقيت القاهرة', 'الساعة ١٢ إلا ربع صباحًا']) {
+    assert.equal(enterDueTime(autumn, phrase), null, phrase);
+  }
+  assert.equal(deadlineReplyHasForeignZone(autumn, '٠٤:٠٠ بتوقيت القاهرة'), true);
+  const repeated = enterDueTime(autumn, 'الصبح الساعة ١ و٤٥ دقيقة');
+  assert.equal(repeated?.dueAt, null);
+  assert.deepEqual(repeated?.draft.alternatives, ['2025-10-25T22:45:00.000Z', '2025-10-25T23:45:00.000Z']);
+  assert.equal(readDueDraft(JSON.stringify(repeated.draft))?.repeated, true);
+  assert.equal(clarifyDue(repeated.draft, 'dst1').dueAt, '2025-10-25T23:45:00.000Z');
+  assert.equal(enterDueTime({ ...autumn, alternatives: [...autumn.alternatives].reverse() }, '٠٤:٠٠'), null);
+  assert.equal(enterDueDate(autumn, '2025-10-27 04:00'), null);
+});
