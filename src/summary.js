@@ -701,7 +701,8 @@ function reminderReviewReport(db, now, view, after, trainer) {
   const next = db.prepare(view.page(scoped)).all(...params, after ?? 0, max + 1);
   const lines = [`${view.heading}: ${total} (بتوقيت القدس)`];
   if (!next.length) return `${lines[0]}\nلا توجد تكليفات أخرى بعد هذا الرقم. للعودة: ${reminderReviewCommand(view, undefined, trainer?.id)}`;
-  for (const row of next.slice(0, max)) {
+  const visible = next.slice(0, max);
+  for (const row of visible) {
     const link = row.has_task_card ? `/task ${row.id}` : `#${row.id} · رابط الطلب غير صالح`;
     lines.push(`• ${link} · ${preview(row.name, 80)} · ${formatSavedDeadline(instantMillis(row.due_instant))}`);
   }
@@ -710,6 +711,9 @@ function reminderReviewReport(db, now, view, after, trainer) {
     const retryAt = telegramRetryAt(db, now.getTime());
     if (retryAt) lines.push(`وقت إعداد القائمة، كانت مهلة Telegram حتى نحو ${formatDeadline(Math.ceil(retryAt / 60_000) * 60_000)} بتوقيت القدس.`);
     else if (telegramRetryDelayUnreadable(db)) lines.push('تعذّر قراءة مهلة Telegram؛ لا يمكن تحديد وقت المحاولة التالية من السجلّ المحفوظ.');
+  }
+  if (visible.some(row => !row.has_task_card)) {
+    lines.push(`لمراجعة روابط الطلبات: ${brokenRequestLinksCommand(undefined, trainer?.id)}`);
   }
   if (next.length > max) lines.push(`للمتابعة: ${reminderReviewCommand(view, next[max - 1].id, trainer?.id)}`);
   return lines.join('\n');

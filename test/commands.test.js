@@ -294,11 +294,14 @@ test('/pending محاولات التذكير matches the private sync count and 
   assert.match(reports[0], /تكليفات لها محاولة تذكير بلا تأكيد وصول: 22/u);
   assert.match(reports[0], /للمتابعة: \/pending محاولات التذكير بعد 20 id a/u);
   assert.ok(reports[0].length <= 4096);
+  assert.equal(reports[0].match(/لمراجعة روابط الطلبات: \/pending روابط الطلبات id a$/gmu)?.length, 1);
   await request(command + ' بعد ٢٠ id a', api, 101);
   await request(command + ' بعد 20', api, 102);
   const ids = text => [...text.matchAll(/#(\d+) · رابط الطلب غير صالح/gu)].map(match => Number(match[1]));
   assert.deepEqual(ids(reports[1]), [21, 22]);
+  assert.match(reports[1], /لمراجعة روابط الطلبات: \/pending روابط الطلبات id a$/u);
   assert.deepEqual(ids(reports[2]), [21, 22, 23]);
+  assert.match(reports[2], /لمراجعة روابط الطلبات: \/pending روابط الطلبات$/u);
   await request('/sync', api, 103);
   assert.match(reports[3], /محاولات تذكير بلا تأكيد وصول: 23/u);
   assert.match(reports[3], /تعذّر قراءة تأكيد تذكير محفوظ: 2/u);
@@ -454,14 +457,24 @@ test('/pending تأكيد التذكيرات shows a private paged list without 
   assert.match(replies[0].text, /للمتابعة: \/pending تأكيد التذكيرات بعد 20 id a/u);
   assert.doesNotMatch(replies[0].text, /hidden|سمير|\/task 2[1-7]\b/u);
   assert.ok(replies[0].text.length <= 4096);
+  assert.doesNotMatch(replies[0].text, /روابط الطلبات/u, 'a broken look-ahead row cannot affect this page');
   await request(command + ' بعد ٢٠ id a', api, 92);
   assert.deepEqual([...replies[1].text.matchAll(/\/task (\d+) ·/gu)].map(match => Number(match[1])), []);
   assert.match(replies[1].text, /#21 · رابط الطلب غير صالح/u);
   assert.match(replies[1].text, /#22 · رابط الطلب غير صالح/u);
+  const scopedReview = replies[1].text.match(/\/pending روابط الطلبات id a$/u)?.[0];
+  assert.ok(scopedReview);
   await request(command + ' بعد 20', api, 93);
   assert.match(replies[2].text, /مراجعة تأكيد التذكير: 23/u);
   assert.deepEqual([...replies[2].text.matchAll(/\/task (\d+) ·/gu)].map(match => Number(match[1])), [23]);
   assert.doesNotMatch(replies[2].text, /hidden|2026-02-30/u);
+  assert.match(replies[2].text, /لمراجعة روابط الطلبات: \/pending روابط الطلبات$/u);
+  await request(scopedReview, api, 94);
+  assert.match(replies[3].text, /#21 · الطلب الأصلي غير موجود/u);
+  assert.match(replies[3].text, /#22 · المدرّب في الأرشيف لا يطابق التكليف/u);
+  assert.doesNotMatch(replies[3].text, /سمير|hidden|#23/u);
+  await request(command + ' بعد 22 id a', api, 95);
+  assert.doesNotMatch(replies[4].text, /روابط الطلبات/u, 'no shortcut on an empty page');
   const db = openDb(filename);
   try { assert.equal(db.prepare('SELECT last_reminder_for FROM tasks WHERE id=1').get().last_reminder_for, 'hidden receipt'); }
   finally { db.close(); }
