@@ -3684,3 +3684,22 @@ test('a clock bound keeps its clarification reason without saving the cutoff', (
   assert.equal(repeated.draft.clockBoundReview, undefined);
   assert.equal(clarifyDue(repeated.draft, 'dst1').dueAt, '2025-10-25T23:30:00.000Z');
 });
+
+test('an independent first-person availability clause cannot supply the delivery day or time', () => {
+  const at = '2026-12-31T14:00:00Z';
+  for (const phrase of [
+    'أرسل التقرير: أنا متاح بكرا بعد الساعة ١٧؛ موعد التسليم السبت الساعة ١٨:٣٠',
+    'أرسل التقرير: بتلاقيني بكرا بعد الساعة ١٧؛ موعد التسليم السبت الساعة ١٨:٣٠',
+    'موعد التسليم السبت الساعة ١٨:٣٠؛ أنا متواجد بكرا بعد الساعة ٥ المسا',
+    'أرسل التقرير: أنا متاح بكرا الساعة ١٧ بتوقيت القاهرة؛ موعد التسليم السبت الساعة ١٨:٣٠',
+    'أرسل التقرير: الاجتماع بكرا بعد الساعة ١٧؛ موعد التسليم السبت الساعة ١٨:٣٠',
+  ]) assert.equal(parseDue(phrase, at).dueAt, '2027-01-02T16:30:00.000Z', phrase);
+  const foreign = parseDue('أرسل التقرير: أنا متاح بكرا بعد الساعة ١٧؛ موعد التسليم السبت الساعة ١٨:٣٠ بتوقيت القاهرة', at);
+  assert.equal(foreign.dueAt, null);
+  assert.equal(foreign.draft?.zoneReview, true);
+  for (const phrase of [
+    'أرسل التقرير بكرا بعد الساعة ١٧؛ موعد التسليم السبت الساعة ١٨:٣٠',
+    'أنا متاح بكرا بعد الساعة ١٧؛ موعد التسليم السبت الساعة ١٨:٣٠؛ موعد التسليم الأحد الساعة ١٧',
+    'أرسل التقرير بكرا بعد الساعة ١٧: أنا متاح اليوم؛ موعد التسليم السبت الساعة ١٨:٣٠',
+  ]) assert.equal(parseDue(phrase, at).dueAt, null, phrase);
+});

@@ -1063,6 +1063,22 @@ function isSeparateEvent(clause, anchor) {
     || calendarCandidates(details, anchor).some(Boolean);
 }
 
+const availabilityStart = new RegExp(String.raw`^[وف]?(?:انا${inlineSpace}(?:متاح[ةه]?|متواجد[ةه]?)|بتلاقيني)${inlineSpace}`, 'u');
+const embeddedDelivery = new RegExp(String.raw`(?<![\p{L}\p{M}\p{N}_])(?:${deliveryLabelBody}|${deliveryInstruction.source.slice(1)})`, 'u');
+function isSeparateAvailability(clause, anchor) {
+  // A neutral request title before a colon is not delivery timing.
+  const colon = clause.indexOf(':');
+  const title = colon < 0 ? '' : clause.slice(0, colon);
+  const eligibleTitle = deliveryInstruction.test(title) && !findClock(title) && !calendarCandidates(title, anchor).some(Boolean);
+  const availability = eligibleTitle ? clause.slice(colon + 1).trim() : clause;
+  const opening = availabilityStart.exec(availability);
+  if (!opening) return false;
+  const details = availability.slice(opening[0].length);
+  // Don't discard an additional request or correction in the same clause.
+  return !embeddedDelivery.test(details) && !inlineDayCorrection.test(details) &&
+    (Boolean(findClock(details)) || calendarCandidates(details, anchor).some(Boolean));
+}
+
 function separateDeliveryClause(normalized, anchor) {
   // Do not strip references inside a deadline or discard an extra clause
   // that might correct it. Only a complete format label has no timing content.
@@ -1092,7 +1108,7 @@ function separateDeliveryClause(normalized, anchor) {
   if (clauses.length > 2) {
     const explicitDelivery = clauses.some(clause => deliveryLabel.test(clause) && !hasOtherEventMention(clause));
     const separateContext = explicitDelivery && clauses.some(clause => !deliveryLabel.test(clause) &&
-      (isSeparateEvent(clause, anchor) || afterAnnualReportTitle(clause) === ''));
+      (isSeparateEvent(clause, anchor) || isSeparateAvailability(clause, anchor) || afterAnnualReportTitle(clause) === ''));
     return separateContext ? { competingClauses: true } : null;
   }
   const delivery = clauses.filter(clause => {
@@ -1106,7 +1122,8 @@ function separateDeliveryClause(normalized, anchor) {
   if (delivery.length !== 1 || hasOtherEventMention(delivery[0])) return null;
   const other = clauses.find(clause => clause !== delivery[0]);
   const reportTail = afterAnnualReportTitle(other);
-  return isSeparateEvent(other, anchor) || (deliveryLabel.test(delivery[0]) && reportTail === '')
+  return isSeparateEvent(other, anchor) || (deliveryLabel.test(delivery[0]) &&
+    (reportTail === '' || isSeparateAvailability(other, anchor)))
     ? { text: delivery[0] } : null;
 }
 

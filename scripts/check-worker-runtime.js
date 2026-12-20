@@ -2686,7 +2686,7 @@ async function check(bundle, tooling) {
     assert.equal(reminderAttempts.at(-1).reply_parameters?.message_id, keptCard);
     assert.match(reminderAttempts.at(-1).text, /الموعد: 2020-01-15 17:30 بتوقيت القدس/u);
     const separateMeeting = { ...datedRequest, message_id: 2014,
-      text: 'أرسل الملخص: الاجتماع ١٦ يناير ٢٠٢٠ الساعة ١٨:٠٠ بتوقيت القاهرة؛ آخر موعد للتسليم ١٧ يناير ٢٠٢٠ الساعة ١٧:٠٠ بتوقيت القدس؛ صيغة الملف: PDF' };
+      text: 'أرسل الملخص: أنا متاح ١٦ يناير ٢٠٢٠ بعد الساعة ١٨:٠٠ بتوقيت القاهرة؛ آخر موعد للتسليم ١٧ يناير ٢٠٢٠ الساعة ١٧:٠٠ بتوقيت القدس؛ صيغة الملف: PDF' };
     const foreignDelivery = { ...datedRequest, message_id: 2015,
       text: 'أرسل التقرير: الاجتماع ١٦ يناير ٢٠٢٠ الساعة ١٨:٠٠ بتوقيت القدس؛ موعد التسليم ١٧ يناير ٢٠٢٠ الساعة ٥ ونص المسا (GMT+3)' };
     await webhook(separateMeeting);
@@ -2829,7 +2829,7 @@ async function check(bundle, tooling) {
     } finally { keptStore.close(); }
     console.log('Local workerd preserved the archived format note and the explicit deadline after a report-title colon and sent its reminder once across restarts; a conflicting correction stayed unscheduled until an exact reply.');
     console.log('Local workerd kept the archived punctuation and all three grouped correction dates across restart, sent no reminder after choosing the day alone, and sent one after saving a new clock.');
-    console.log('Local workerd kept meeting and delivery zones separate across restart and reminded on a foreign deadline only after an exact Jerusalem reply.');
+    console.log('Local workerd kept availability and delivery zones separate across restart and reminded on a foreign deadline only after an exact Jerusalem reply.');
     console.log('Local workerd preserved a shared clock across restart and sent one reminder for the selected written Gregorian date, leaving the missing year unresolved.');
 
     stateDir = mkdtempSync(join(dataDir, 'negated-deadline-probe-'));
