@@ -1410,7 +1410,7 @@ async function check(bundle, tooling) {
         await webhook({ message_id: 1426, text: '/pending تصحيح' });
         const heldDraftReport = sends.at(-1).text;
         assert.match(heldDraftReport, /مسودّات التصحيح المعلّقة: 2/u);
-        assert.match(heldDraftReport, /رسالة #1401[^\n]+مسودّة موقوفة: رابط الطلب غير صالح/u);
+        assert.match(heldDraftReport, /رسالة #1401[^\n]+مسودّة موقوفة: رابط الطلب غير صالح؛ الطلب غير مسجّل/u);
         assert.match(heldDraftReport, /رسالة #1402[^\n]+تصحيح بانتظار المراجعة/u);
         assert.match(heldDraftReport, /\/correction 1402\b/u);
         assert.match(heldDraftReport, /لمراجعة سبب إيقاف #1401/u);
@@ -1432,7 +1432,7 @@ async function check(bundle, tooling) {
         const repairedDraftReport = sends.at(-1).text;
         assert.match(repairedDraftReport, /مسودّات التصحيح المعلّقة: 2/u);
         assert.match(repairedDraftReport, /\/correction 1401\b/u);
-        assert.doesNotMatch(repairedDraftReport, /مسودّة موقوفة|trainer_id/u);
+        assert.doesNotMatch(repairedDraftReport, /مسودّة موقوفة|الطلب غير مسجّل|trainer_id/u);
         assert.deepEqual(effects(), beforeCorrection);
         await webhook({ message_id: 1428, text: '/correction 1401' });
         assert.equal(edits.at(-1).message_id, beforeDrafts[0].card_id);
@@ -1446,6 +1446,38 @@ async function check(bundle, tooling) {
           assert.deepEqual(cardTasks(inspectedDraft), expectedTasks);
         } finally { inspectedDraft.close(); }
         console.log('Local workerd restored the correction shortcut after archive repair without applying either saved draft.');
+
+        // This closed task cannot appear in the open-task repair queue, but its
+        // correction draft must still show the actual reason after startup.
+        const removeBacklink = new DatabaseSync(cardFilename);
+        let closedDraftFixture;
+        try {
+          assert.equal(removeBacklink.prepare(
+            "UPDATE messages SET task_id=NULL WHERE id=1402 AND review='recorded' AND pending_view IS NULL"
+          ).run().changes, 1);
+          closedDraftFixture = savedDrafts(removeBacklink);
+          assert.deepEqual(closedDraftFixture.map(row => ({ ...row })),
+            beforeDrafts.map(row => ({ ...row, task_id: row.id === 1402 ? null : row.task_id })));
+        } finally { removeBacklink.close(); }
+        const beforeClosedDraftReport = effects();
+        runtime = boot();
+        await webhook({ message_id: 1429, text: '/pending تصحيح id a' });
+        const closedDraftReport = sends.at(-1).text;
+        assert.match(closedDraftReport, /مسودّات التصحيح المعلّقة: 2/u);
+        assert.match(closedDraftReport, /رسالة #1402[^\n]+مسودّة موقوفة: رابط الطلب غير صالح؛ الطلب بلا رقم تكليف مرتبط/u);
+        assert.match(closedDraftReport, /^\/correction 1401$/mu);
+        assert.doesNotMatch(closedDraftReport, /\/correction 1402\b|\/pending (?:روابط الطلبات|بطاقات موقوفة)|trainer_id/u);
+        assert.ok(!closedDraftReport.includes(brokenText));
+        assert.deepEqual(effects(), beforeClosedDraftReport);
+        await runtime.dispose();
+        runtime = undefined;
+        const preservedClosedDraft = new DatabaseSync(cardFilename, { readOnly: true });
+        try {
+          assert.deepEqual(savedDrafts(preservedClosedDraft), closedDraftFixture);
+          assert.deepEqual(cardTasks(preservedClosedDraft), expectedTasks);
+        } finally { preservedClosedDraft.close(); }
+        console.log('Local workerd explained a closed task’s missing request backlink after restart without offering an unusable shortcut.');
+
 
       }
     }
