@@ -60,6 +60,13 @@ function readDueDraft(raw) {
     const expected = finish(requested).draft;
     if (!expected?.alternatives || expected.repeated !== repeated || expected.alternatives.length !== alternatives.length ||
         expected.alternatives.some((value, i) => alternatives[i] !== value)) return null;
+    // A legacy choice may still carry the old foreign-zone flag after an
+    // exact local clock was chosen. The validated DST alternatives are now
+    // the only decision. Leave the stored draft untouched until the next edit.
+    if (draft.zoneReview) {
+      const { zoneReview, ...resolved } = draft;
+      draft = resolved;
+    }
   }
   if (draft.calendarChoices != null && (draft.day != null || draft.alternatives != null ||
       !Array.isArray(draft.calendarChoices) || draft.calendarChoices.length < 2 ||
@@ -477,6 +484,10 @@ function finish(draft) {
     draft = chosen;
   }
   if (draft.day && draft.period && draft.hour !== null) {
+    if (draft.zoneReview) {
+      const { zoneReview, ...resolved } = draft;
+      draft = resolved;
+    }
     let day = draft.day;
     let hour = hourIn24(draft.hour, draft.period);
     if (draft.beforeHour) {
@@ -1293,11 +1304,12 @@ function duePrompt(draft) {
                 : 'في أي يوم يحين الموعد؟ اختر يومًا';
     return { text: `${reason} ${typedDate}`, options };
   }
+  const zoneHint = draft.zoneReview ? 'حدّد الساعة بتوقيت القدس. ' : '';
   if (draft.nightBoundary) {
     const date = offset => shiftDay(draft.day, offset - (draft.beforeHour ? 1 : 0));
     const time = (draft.beforeHour ? '23:' : '00:') + String(draft.minute).padStart(2, '0');
     return {
-      text: 'أيّ منتصف ليل تقصد؟ اختر التاريخ والوقت، أو ردّ بوقت دقيق لليوم المحدّد.',
+      text: zoneHint + 'أيّ منتصف ليل تقصد؟ اختر التاريخ والوقت، أو ردّ بوقت دقيق لليوم المحدّد.',
       options: [
         { label: 'بداية اليوم · ' + date(0) + ' ' + time, value: 'midStart' },
         { label: 'نهاية اليوم · ' + date(1) + ' ' + time, value: 'midEnd' },
@@ -1310,10 +1322,10 @@ function duePrompt(draft) {
       const hour = draft.period === 'pm' ? i + 12 : i;
       return { label: String(hour).padStart(2, '0') + ':00', value: 'h' + hour };
     });
-    return { text: 'في أي ساعة يحين الموعد؟ ردّ بوقت دقيق مثل 17:30 أو ٥ ونص مساءً.' + typedReplacement, options };
+    return { text: zoneHint + 'في أي ساعة يحين الموعد؟ ردّ بوقت دقيق مثل 17:30 أو ٥ ونص مساءً.' + typedReplacement, options };
   }
   return {
-    text: (draft.invalidCorrectionClockReview ? 'الساعة المصححة غير صالحة. ردّ بوقت دقيق مثل 17:30، أو اختر الفترة ثم الساعة.'
+    text: zoneHint + (draft.invalidCorrectionClockReview ? 'الساعة المصححة غير صالحة. ردّ بوقت دقيق مثل 17:30، أو اختر الفترة ثم الساعة.'
       : draft.replacedClockReview ? 'ورد استبدال للساعة. ردّ بوقت دقيق مثل 17:30، أو اختر الفترة ثم الساعة.'
       : draft.clockRangeReview ? 'المذكور نطاق ساعات. ردّ بوقت دقيق واحد مثل 17:30، أو اختر الفترة ثم الساعة.'
       : draft.hour === null ? 'اختر الفترة أو ردّ على البطاقة بوقت دقيق مثل 17:30 أو ٥ ونص مساءً.'

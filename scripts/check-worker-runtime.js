@@ -2735,13 +2735,20 @@ async function check(bundle, tooling) {
     await webhook({ message_id: 2016, text: '/task 2015' });
     assert.equal(edits.at(-1).message_id, foreignCard);
     assert.match(edits.at(-1).text, /الموعد مكتوب بتوقيت آخر/u);
-    await webhook({ message_id: 2017, text: '١٨ يناير ٢٠٢٠ ١٩:١٥', reply_to_message: { message_id: foreignCard } });
+    await press(foreignCard, deadlineButton(edits.at(-1), '2020-01-18'));
+    assert.match(edits.at(-1).text, /اليوم المختار \(لم يُحفظ\): 2020-01-18 بتوقيت القدس/u);
+    assert.match(edits.at(-1).text, /حدّد الساعة بتوقيت القدس/u);
+    await tick(200);
+    assert.equal(reminderAttempts.length, reminderBaseline + 2);
+    await webhook({ message_id: 2017, text: '١٩:١٥ بتوقيت القدس', reply_to_message: { message_id: foreignCard } });
     assert.match(edits.at(-1).text, /^الموعد: 2020-01-18 19:15$/mu);
     await tick(200);
     await tick(200);
     assert.deepEqual(reminderAttempts.slice(reminderBaseline).map(message => message.reply_parameters?.message_id),
       [keptCard, localCard, foreignCard]);
     assert.match(reminderAttempts.at(-1).text, /الموعد: 2020-01-18 19:15 بتوقيت القدس/u);
+    await webhook({ message_id: 2029, text: '/pending توضيح الموعد توقيت' });
+    assert.match(sends.at(-1).text, /لا توجد مواعيد تحتاج تأكيد التوقيت/u);
     const namedDateTap = buttonTap(choiceCard, deadlineButton(choiceOptions, '2020-02-03'));
     await update(namedDateTap);
     assert.equal(edits.at(-1).message_id, choiceCard);

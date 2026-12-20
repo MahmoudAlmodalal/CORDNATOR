@@ -3465,3 +3465,26 @@ test('a foreign zone before an exact card reply clock is reported but never appl
   ]) assert.equal(deadlineReplyHasForeignZone(draft, phrase), false, phrase);
   assert.equal(enterDueTime(draft, 'المسا الساعة ٥ بتوقيت القدس')?.dueAt, '2027-01-02T15:00:00.000Z');
 });
+
+test('a foreign deadline keeps the Jerusalem prompt until an exact local clock is chosen', () => {
+  const initial = parseDue('التسليم بكرا ١:٣٠ UTC', '2025-10-25T09:00:00Z').draft;
+  const chosenDay = clarifyDue(initial, '2025-10-26');
+  assert.equal(chosenDay.dueAt, null);
+  assert.equal(chosenDay.draft.zoneReview, true);
+  assert.match(duePrompt(chosenDay.draft).text, /بتوقيت القدس/u);
+  const morning = clarifyDue(chosenDay.draft, 'am');
+  assert.equal(morning.dueAt, null);
+  assert.equal(morning.draft.zoneReview, true);
+  assert.match(duePrompt(morning.draft).text, /بتوقيت القدس/u);
+  assert.equal(enterDueTime(morning.draft, '١:٣٠ UTC'), null);
+
+  const repeated = enterDueTime(morning.draft, 'الصبح الساعة ١ ونص بتوقيت القدس');
+  assert.equal(repeated.dueAt, null);
+  assert.equal(repeated.draft.zoneReview, undefined);
+  assert.equal(repeated.draft.repeated, true);
+  assert.deepEqual(repeated.draft.alternatives, ['2025-10-25T22:30:00.000Z', '2025-10-25T23:30:00.000Z']);
+  const legacy = readDueDraft(JSON.stringify({ ...repeated.draft, zoneReview: true }));
+  assert.deepEqual(legacy, repeated.draft);
+  assert.equal(clarifyDue(legacy, 'dst1').dueAt, '2025-10-25T23:30:00.000Z');
+  assert.equal(readDueDraft(JSON.stringify({ ...legacy, alternatives: [...legacy.alternatives].reverse() })), null);
+});
