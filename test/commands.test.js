@@ -4902,6 +4902,59 @@ test('/sync counts blocked correction drafts even when a closed task has no queu
   assert.ok(reports.every(text => !/private|مدرّب خاص آخر|#[5][1-4]|synthetic:|\{\}/u.test(text)));
 });
 
+test('the blocked correction filter keeps only blocked drafts and keeps scope across pages', async t => {
+  const { request, filename } = fixture(t, db => db.exec(`
+    INSERT INTO trainers(id,name,alias) VALUES ('a','أحمد الأول','أحمد'),('b','أحمد الثاني','أحمد');
+    WITH RECURSIVE ids(id) AS (VALUES(1) UNION ALL SELECT id+1 FROM ids WHERE id<25)
+      INSERT INTO tasks(id,trainer_id,title,status)
+      SELECT id,CASE WHEN id=24 THEN 'b' ELSE 'a' END,'private task','done' FROM ids;
+    INSERT INTO messages(id,message_key,trainer_id,type,review,task_id,draft,original_text,received_at)
+      SELECT id,'synthetic:'||id,trainer_id,'request',
+        CASE WHEN id=25 THEN 'excluded' ELSE 'recorded' END,
+        CASE WHEN id=23 THEN id ELSE NULL END,'{}','private request','2026-01-15T10:00:00Z'
+      FROM tasks;
+  `));
+  const reports = [];
+  const api = { async send(text) { reports.push(text); },
+    async card() { assert.fail('listing must not open a card'); },
+    async upload() { assert.fail('listing must not export'); } };
+  const db = openDb(filename);
+  t.after(() => db.close());
+  const snapshot = () => db.prepare('SELECT id,trainer_id,review,task_id,draft FROM messages ORDER BY id').all();
+  const before = snapshot();
+  const command = '/pending تصحيح موقوفة';
+  await request(command, api, 260, 99);
+  await request(command, api, 260, 7, 'group');
+  assert.deepEqual(reports, []);
+  await request('/sync', api, 260);
+  assert.match(reports[0], /منها مسودّات موقوفة بسبب رابط الطلب: 23 · \/pending تصحيح موقوفة/u);
+  await request(command + ' بعد 20 #أحمد', api, 261);
+  const scoped = reports[1].match(/(\/pending تصحيح موقوفة id a)$/mu)?.[1];
+  assert.ok(scoped);
+  assert.match(reports[1], /من البداية/u);
+  await request(scoped, api, 262);
+  const first = reports[2], ids = text => [...text.matchAll(/^• رسالة #(\d+)/gmu)].map(m => Number(m[1]));
+  assert.match(first, /مسودّات التصحيح الموقوفة: 22/u);
+  assert.deepEqual(ids(first), Array.from({ length: 20 }, (_, i) => i + 1));
+  const next = first.match(/^(\/pending تصحيح موقوفة بعد 20 id a)$/mu)?.[1];
+  assert.ok(next);
+  assert.deepEqual(snapshot(), before);
+  db.exec('UPDATE messages SET task_id=id WHERE id=20');
+  const repaired = snapshot();
+  await request(next, api, 263);
+  assert.deepEqual(ids(reports[3]), [21, 22]);
+  assert.match(reports[3], /مسودّات التصحيح الموقوفة: 21/u);
+  assert.doesNotMatch(reports[3], /لبقية الرسائل/u);
+  await request('/pending correction blocked id b', api, 264);
+  assert.deepEqual(ids(reports[4]), [24]);
+  await request(command + ' بعد 99 id a', api, 265);
+  assert.match(reports[5], /ابدأ من جديد بالأمر \/pending تصحيح موقوفة id a/u);
+  await request('/pending تصحيح\nموقوفة id a', api, 266);
+  assert.match(reports[6], /في سطر واحد/u);
+  assert.ok(reports.every(text => text.length <= 4096 && !/private request|synthetic:|\/correction \d/u.test(text)));
+  assert.deepEqual(snapshot(), repaired);
+});
+
 test('private reports treat forwarded command text as content, not a new request', async t => {
   const { options, filename } = fixture(t);
   const { isHelpRequest } = require('../src/help');

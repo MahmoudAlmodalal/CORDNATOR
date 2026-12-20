@@ -367,6 +367,8 @@ function parsePendingRequest(message) {
     : { filter: 'unassigned_intake', after: readCursorNumber(unassignedIntake[1]) };
   const intake = filterLabel(filterText).match(/^(?:فرز|intake)(?: (?:بعد|after) (.+))?$/u);
   if (intake) return { filter: 'intake', after: readCursorNumber(intake[1]), ...scoped };
+  const blockedCorrection = filterLabel(filterText).match(/^(?:تصحيح موقوفة|correction blocked)(?: (?:بعد|after) (.+))?$/u);
+  if (blockedCorrection) return { filter: 'blocked_correction', after: readCursorNumber(blockedCorrection[1]), ...scoped };
   const correction = filterLabel(filterText).match(/^(?:تصحيح|correction)(?: (?:بعد|after) (.+))?$/u);
   if (correction) return { filter: 'correction', after: readCursorNumber(correction[1]), ...scoped };
   const day = westernDigits(filterText.trim());
@@ -537,27 +539,29 @@ function reportDayRange(now, { filter, day, month }) {
 }
 
 const unassignedIntakeCommand = '/pending فرز بلا مدرب';
+const blockedCorrectionCommand = '/pending تصحيح موقوفة';
 
-function unresolvedCommand(correction, after, trainerId, unassigned = false) {
-  const prefix = unassigned ? unassignedIntakeCommand : `/pending ${correction ? 'تصحيح' : 'فرز'}`;
+function unresolvedCommand(correction, after, trainerId, unassigned = false, blockedOnly = false) {
+  const prefix = blockedOnly ? blockedCorrectionCommand : unassigned ? unassignedIntakeCommand : `/pending ${correction ? 'تصحيح' : 'فرز'}`;
   return `${prefix}${after === undefined ? '' : ` بعد ${after}`}${trainerId == null ? '' : ` id ${trainerId}`}`;
 }
 
-function unresolvedMessageReport(db, after, correction, trainer, unassigned = false) {
-  const restart = unresolvedCommand(correction, undefined, trainer?.id, unassigned);
+function unresolvedMessageReport(db, after, correction, trainer, unassigned = false, blockedOnly = false) {
+  const restart = unresolvedCommand(correction, undefined, trainer?.id, unassigned, blockedOnly);
   if (after !== undefined && (!Number.isSafeInteger(after) || after <= 0)) {
     return `رقم المتابعة غير صالح. ابدأ من جديد بالأمر ${restart}.`;
   }
   const received = sqlExactInstant('m.received_at');
   const cursor = receivedCursor(db, received, after);
   if (!cursor) return `رقم المتابعة غير متاح. ابدأ من جديد بالأمر ${restart}.`;
-  const predicate = correction ? awaitingCorrection() : awaitingIntake();
+  const predicate = blockedOnly ? `${awaitingCorrection()} AND (${brokenRequestCardLink()})`
+    : correction ? awaitingCorrection() : awaitingIntake();
   const scope = unassigned ? 'AND m.trainer_id IS NULL' : trainer ? 'AND m.trainer_id=?' : '';
   const params = trainer ? [trainer.id] : [];
   const savedTrainer = unassigned ? ' · بلا مدرّب' : trainer ? ` · المدرب المحفوظ: ${preview(trainer.name, 100)}` : '';
   const { total } = db.prepare(`SELECT count(*) AS total FROM messages m WHERE ${predicate} ${scope}`).get(...params);
   const unassignedHint = !correction && trainer ? `\nلعرض الرسائل غير المسندة، استخدم ${unassignedIntakeCommand}.` : '';
-  if (!total) return correction ? `لا توجد مسودّات تصحيح معلّقة${savedTrainer}.`
+  if (!total) return correction ? `لا توجد مسودّات تصحيح ${blockedOnly ? 'موقوفة' : 'معلّقة'}${savedTrainer}.`
     : `لا توجد رسائل بانتظار الفرز${savedTrainer}.${unassignedHint}`;
   const max = 20;
   // Inspect only the page of drafts or intake rows, not their message bodies.
@@ -567,7 +571,9 @@ function unresolvedMessageReport(db, after, correction, trainer, unassigned = fa
     FROM messages m WHERE ${predicate} ${scope} ${cursor.sql}
     ORDER BY received IS NULL, received, m.id LIMIT ?`).all(...params, ...cursor.params, max + 1);
   const rows = nextRows.slice(0, max);
-  const lines = [`${correction ? 'مسودّات التصحيح المعلّقة' : 'الرسائل بانتظار الفرز'}: ${total}${savedTrainer}`];
+  const heading = blockedOnly ? 'مسودّات التصحيح الموقوفة'
+    : correction ? 'مسودّات التصحيح المعلّقة' : 'الرسائل بانتظار الفرز';
+  const lines = [`${heading}: ${total}${savedTrainer}`];
   if (!rows.length) return `لا توجد رسائل أخرى بعد هذا الرقم. للعودة إلى البداية، أرسل ${restart}.\n${lines[0]}${unassignedHint}`;
   if (after === undefined && nextRows.length > max) lines.push(`عرض أقدم ${max} رسالة.`);
   for (const row of rows) {
@@ -593,7 +599,7 @@ function unresolvedMessageReport(db, after, correction, trainer, unassigned = fa
     }
   }
   if (unassignedHint) lines.push(unassignedHint.trim());
-  if (nextRows.length > max) lines.push('لبقية الرسائل، انسخ الأمر:', unresolvedCommand(correction, rows.at(-1).id, trainer?.id, unassigned));
+  if (nextRows.length > max) lines.push('لبقية الرسائل، انسخ الأمر:', unresolvedCommand(correction, rows.at(-1).id, trainer?.id, unassigned, blockedOnly));
   return lines.join('\n');
 }
 
@@ -851,7 +857,8 @@ function pendingPages(db, now, { filter, alias, localId, after, day, month, revi
   if (['card_queue', 'unconfirmed_card_queue', 'blocked_card_queue'].includes(filter)) {
     return [pendingCardReport(db, now, after, filter)];
   }
-  const correction = filter === 'correction';
+  const blockedCorrection = filter === 'blocked_correction';
+  const correction = filter === 'correction' || blockedCorrection;
   const intake = filter === 'intake';
   const reminderView = reminderReviewViews[filter];
   const replyView = replyViews[filter];
@@ -859,7 +866,7 @@ function pendingPages(db, now, { filter, alias, localId, after, day, month, revi
     : filter === 'broken_request_links' ? brokenRequestLinksCommand
     : filter === 'legacy_kpi' ? legacyKpiCommand
     : filter === 'grouped_kpi' ? groupedKpiCommand
-    : correction || intake ? (cursor, id) => unresolvedCommand(correction, cursor, id)
+    : correction || intake ? (cursor, id) => unresolvedCommand(correction, cursor, id, false, blockedCorrection)
     : replyView ? (cursor, id) => reviewCommand(replyView, cursor, id, reviewKind)
     : reminderView ? (cursor, id) => reminderReviewCommand(reminderView, cursor, id) : null;
   if (queueCommand && !intake && after !== undefined && (!Number.isSafeInteger(after) || after <= 0)) {
@@ -899,7 +906,7 @@ function pendingPages(db, now, { filter, alias, localId, after, day, month, revi
   if (filter === 'broken_request_links') return [brokenRequestLinksReport(db, after, trainer)];
   if (filter === 'legacy_kpi') return [legacyKpiReport(db, after, trainer)];
   if (filter === 'grouped_kpi') return [groupedKpiReport(db, after, trainer)];
-  if (correction || intake) return [unresolvedMessageReport(db, after, correction, trainer)];
+  if (correction || intake) return [unresolvedMessageReport(db, after, correction, trainer, false, blockedCorrection)];
   if (replyView) return [reviewReport(db, replyView, after, trainer, reviewKind)];
   if (reminderView) return [reminderReviewReport(db, now, reminderView, after, trainer)];
   const scopeText = trainer ? ` لهذا المدرب: ${preview(trainer.name, 100)}` : '';
@@ -1004,4 +1011,4 @@ async function sendOpenTasks(db, now, message, request, send, clock = () => now.
 module.exports = { sendSummary, dailySummaryProgress, summaryDeliveryStatus, deadlineDecisionStatus,
   parsePendingRequest, sendOpenTasks, groupedKpiCommand, pendingReportBackupWarnings, pendingCardCounts, blockedCardCommand, blockedCardHeading, unconfirmedCardCommand, reminderReceiptCommand, unconfirmedReminderCommand,
   invalidDeadlineCount, invalidDeadlineCommand, damagedDraftCommand, brokenRequestLinksCommand, brokenRequestLinkCount,
-  brokenRequestReviewCommand, unassignedIntakeCommand, zoneDecisionCommand, deliveryConflictCommand };
+  brokenRequestReviewCommand, unassignedIntakeCommand, blockedCorrectionCommand, zoneDecisionCommand, deliveryConflictCommand };
