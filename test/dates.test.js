@@ -3575,3 +3575,36 @@ test('dawn, morning and evening variants qualify a neighboring clock without gue
   assert.equal(enterDueTime(draft, 'بالصبح الساعة ٩')?.dueAt, '2027-01-02T07:00:00.000Z');
   assert.equal(enterDueTime(draft, '٥ بالمساء')?.dueAt, '2027-01-02T15:00:00.000Z');
 });
+
+test('a complete parenthesized offset next to a clock keeps foreign deadlines unscheduled', () => {
+  const at = '2026-12-31T14:00:00Z';
+  for (const phrase of [
+    'أرسل التقرير بكرا الساعة ١٧:٠٠ (UTC+3)',
+    'أرسل التقرير بكرا الساعة ١٧:٠٠ (+03:00)',
+    'أرسل التقرير بكرا الساعة ٥ ونص المسا (GMT+3)',
+    'أرسل التقرير بكرا ٥ ونص المسا ( GMT+3 )',
+    'أرسل التقرير بكرا الساعة ١٧:٠٠ بتوقيت القدس (+03:00)',
+    'أرسل التقرير بكرا (UTC+3) الساعة ١٧:٠٠',
+  ]) {
+    const r = parseDue(phrase, at);
+    assert.deepEqual([r.dueAt, r.draft?.day, r.draft?.hour, r.draft?.zoneReview], [null, null, null, true], phrase);
+  }
+  for (const phrase of [
+    'أرسل التقرير بكرا الساعة ١٧:٠٠ (PDF)',
+    'أرسل التقرير بكرا الساعة ١٧:٠٠ بتوقيت القدس',
+    'أرسل التقرير بكرا الساعة ١٧:٠٠\n(UTC+3)',
+    'أرسل التقرير بكرا الساعة ١٧:٠٠ (مثال UTC+3)',
+  ]) assert.equal(parseDue(phrase, at).dueAt, '2027-01-01T15:00:00.000Z', phrase);
+  const draft = parseDue('التسليم بكرا قبل الغروب', at).draft;
+  for (const phrase of [
+    'الساعة ١٧:٠٠ (UTC+3)', '٥ ونص المسا (+03:00)',
+    '٣ يناير ٢٠٢٧ ٥ ونص المسا (GMT+3)', '(UTC+3) الساعة ١٧:٠٠',
+    'الساعة ١٧:٠٠ بتوقيت القدس (+03:00)',
+  ]) {
+    assert.equal(enterDueDate(draft, phrase) ?? enterDueTime(draft, phrase), null, phrase);
+    assert.equal(deadlineReplyHasForeignZone(draft, phrase), true, phrase);
+  }
+  for (const phrase of ['الساعة ١٧:٠٠ (PDF)', 'الساعة ١٧:٠٠\n(UTC+3)', '٣ يناير ٢٠٢٧ (UTC+3)']) {
+    assert.equal(deadlineReplyHasForeignZone(draft, phrase), false, phrase);
+  }
+});

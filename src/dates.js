@@ -655,9 +655,14 @@ const replyNamedZone = new RegExp(String.raw`[^\S\r\n]+${statedZonePrefix}([\p{L
 // require a signed offset, not a bare number that could be part of the date.
 const replyOffsetMinutes = String.raw`[+−-](?:0\d|1[0-4]):?[0-5]\d`;
 const replyNamedOffset = String.raw`(?:UTC|GMT)(?:${replyOffsetMinutes}|[+−-](?:0?\d|1[0-4]))?`;
-const replyZoneOffset = new RegExp(String.raw`(?:(?<=\d:\d{2})[^\S\r\n\u2028\u2029]*|${inlineSpace})(?:Z|${replyNamedOffset}|${replyOffsetMinutes})$`, 'iu');
+const clockOffsetToken = String.raw`(?:Z|${replyNamedOffset}|${replyOffsetMinutes})`;
+const clockOffsetSpace = String.raw`[^\S\r\n\u2028\u2029]*`;
+// Treat only a complete offset annotation as a zone, not arbitrary notes
+// in parentheses such as a file format or a quoted example.
+const wrappedClockOffset = String.raw`\(${clockOffsetSpace}${clockOffsetToken}${clockOffsetSpace}\)`;
+const replyZoneOffset = new RegExp(String.raw`(?:(?<=\d:\d{2})${clockOffsetSpace}|${inlineSpace})(?:${clockOffsetToken}|${wrappedClockOffset})$`, 'iu');
 
-const replyZoneBeforeTime = new RegExp(String.raw`^(?:(?:${replyNamedOffset}|${replyOffsetMinutes})|(?:بتوقيت|بالتوقيت|حسب${inlineSpace}توقيت)${inlineSpace}(?<zoneName>[\p{L}\p{M}]+(?:/[\p{L}\p{M}_]+)?))${inlineSpace}(?:عند${inlineSpace})?`, 'iu');
+const replyZoneBeforeTime = new RegExp(String.raw`^(?:(?:${replyNamedOffset}|${replyOffsetMinutes}|${wrappedClockOffset})|(?:بتوقيت|بالتوقيت|حسب${inlineSpace}توقيت)${inlineSpace}(?<zoneName>[\p{L}\p{M}]+(?:/[\p{L}\p{M}_]+)?))${inlineSpace}(?:عند${inlineSpace})?`, 'iu');
 function hasForeignReplyPrefix(draft, normalized) {
   const full = typedCalendarSpokenReply.exec(normalized)?.groups;
   const time = full?.spoken ?? normalized;
@@ -739,9 +744,10 @@ function dateAdjacentClocks(text) {
 
 // Inspect only the text immediately after a recognized clock. The period
 // may come after its minutes, before the explicit timezone abbreviation.
-const spokenClockZoneTail = new RegExp(String.raw`^(?:${adjacentClockPeriod})?${inlineSpace}(?:${replyNamedOffset}|${replyOffsetMinutes}|Z)(?![\p{L}\p{M}\p{N}_:+−-])`, 'iu');
+const sameLineJerusalem = String.raw`(?:بتوقيت|بالتوقيت|حسب${inlineSpace}توقيت)${inlineSpace}(?:${jerusalemZoneNames})(?![\p{L}\p{M}\p{N}_])`;
+const spokenClockZoneTail = new RegExp(String.raw`^(?:${adjacentClockPeriod})?(?:${inlineSpace}${clockOffsetToken}(?![\p{L}\p{M}\p{N}_:+−-])|(?:${inlineSpace}${sameLineJerusalem})?${clockOffsetSpace}${wrappedClockOffset})`, 'iu');
 const clockHasZoneTail = (text, match) => spokenClockZoneTail.test(text.slice(match.index + match[0].length));
-const zoneBeforeClock = new RegExp(String.raw`(?<![\p{L}\p{M}\p{N}_:+−-])(?:${replyNamedOffset}|${replyOffsetMinutes})${inlineSpace}(?:(?:${clockQualifierWords})${inlineSpace})?(?:عند${inlineSpace})?$`, 'iu');
+const zoneBeforeClock = new RegExp(String.raw`(?<![\p{L}\p{M}\p{N}_:+−-])(?:${replyNamedOffset}|${replyOffsetMinutes}|${wrappedClockOffset})${inlineSpace}(?:(?:${clockQualifierWords})${inlineSpace})?(?:عند${inlineSpace})?$`, 'iu');
 const allLabeledClocks = new RegExp(labeledClock.source, 'gu');
 // An offset with a colon is not itself a clock for the adjacency check.
 const allUnlabelledExactClocks = /(?<![\d:+−-])(?:[01]?\d|2[0-3]):[0-5]\d(?![\w:])/gu;

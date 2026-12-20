@@ -2678,7 +2678,7 @@ async function check(bundle, tooling) {
     const separateMeeting = { ...datedRequest, message_id: 2014,
       text: 'أرسل الملخص: الاجتماع ١٦ يناير ٢٠٢٠ الساعة ١٨:٠٠ بتوقيت القاهرة؛ آخر موعد للتسليم ١٧ يناير ٢٠٢٠ الساعة ١٧:٠٠ بتوقيت القدس؛ صيغة الملف: PDF' };
     const foreignDelivery = { ...datedRequest, message_id: 2015,
-      text: 'أرسل التقرير: الاجتماع ١٦ يناير ٢٠٢٠ الساعة ١٨:٠٠ بتوقيت القدس؛ موعد التسليم ١٧ يناير ٢٠٢٠ الساعة ٥ ونص المسا، عفواً GMT+3 الساعة ٥ ونص المسا' };
+      text: 'أرسل التقرير: الاجتماع ١٦ يناير ٢٠٢٠ الساعة ١٨:٠٠ بتوقيت القدس؛ موعد التسليم ١٧ يناير ٢٠٢٠ الساعة ٥ ونص المسا (GMT+3)' };
     await webhook(separateMeeting);
     const localCard = 100 + sends.length;
     assert.match(sends.at(-1).text, /^الموعد: 2020-01-17 17:00$/mu);
@@ -2913,7 +2913,7 @@ async function check(bundle, tooling) {
     assert.match(sends.at(-1).text, / · ورد استبدال لليوم · \/task 2060/u);
     await tick(200);
     assert.equal(reminderAttempts.length, beforeReplacement);
-    const foreignReplacement = { message_id: 2063, text: '١٩ يناير ٢٠٢٠ GMT+3 بعد الظهر الساعة ٤ ونص',
+    const foreignReplacement = { message_id: 2063, text: '١٩ يناير ٢٠٢٠ بعد الظهر الساعة ٤ ونص (GMT+3)',
       reply_to_message: { message_id: replacementCard } };
     const beforeForeignReplacement = [sends.length, edits.length];
     await webhook(foreignReplacement);
@@ -2932,7 +2932,7 @@ async function check(bundle, tooling) {
     assert.deepEqual(reminderAttempts.slice(beforeReplacement).map(message => message.reply_parameters?.message_id), [replacementCard]);
     await runtime.dispose();
     runtime = undefined;
-    console.log('Local workerd warned once for a prefixed GMT offset in a date reply across restart and reminded only after the Jerusalem reply.');
+    console.log('Local workerd warned once for a parenthesized GMT offset in a date reply across restart and reminded only after the Jerusalem reply.');
 
     stateDir = mkdtempSync(join(dataDir, 'yearless-correction-probe-'));
     runtime = boot();
