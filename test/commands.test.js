@@ -4955,6 +4955,54 @@ test('the blocked correction filter keeps only blocked drafts and keeps scope ac
   assert.deepEqual(snapshot(), repaired);
 });
 
+test('blocked correction aliases include an inactive trainer only while that trainer has a blocked draft', async t => {
+  const { request, filename } = fixture(t, db => db.exec(`
+    INSERT INTO trainers(id,name,alias,active) VALUES ('a','مدرّب حالي','مشترك',1),('b','مدرّب سابق','مشترك',0);
+    INSERT INTO tasks(id,trainer_id,title,status) VALUES
+      (71,'a','private task','waiting'),(72,'b','private task','done');
+    INSERT INTO messages(id,message_key,trainer_id,received_at,type,review,task_id,draft,original_text) VALUES
+      (71,'fixture:71','a','2026-01-15T10:00:00Z','request','recorded',NULL,'{}','private text'),
+      (72,'fixture:72','b','2026-01-15T11:00:00Z','request','recorded',72,'{}','private text');
+  `));
+  const reports = [];
+  const api = { async send(text) { reports.push(text); },
+    async card() { assert.fail('lists must not open cards'); },
+    async upload() { assert.fail('lists must not export'); } };
+  const db = openDb(filename);
+  t.after(() => db.close());
+  const read = () => db.prepare('SELECT id,trainer_id,task_id,draft FROM messages ORDER BY id').all();
+  const initial = read(), command = '/pending تصحيح موقوفة';
+  await request(command + ' #مشترك', api, 270);
+  assert.match(reports[0], /مسودّات التصحيح الموقوفة: 1[^\n]+مدرّب حالي/u);
+  assert.match(reports[0], /رسالة #71/u);
+  assert.doesNotMatch(reports[0], /أكثر من مدرب|مدرّب سابق|رسالة #72/u);
+  await request('/pending تصحيح #مشترك', api, 271);
+  assert.match(reports[1], /أكثر من مدرب/u);
+  assert.match(reports[1], /مدرّب سابق \(غير نشط\): \/pending تصحيح id b/u);
+  await request(command + ' id b', api, 272);
+  assert.match(reports[2], /لا توجد مسودّات تصحيح موقوفة[^\n]+مدرّب سابق/u);
+  assert.deepEqual(read(), initial);
+
+  db.exec('UPDATE messages SET task_id=NULL WHERE id=72');
+  const broken = read();
+  await request(command + ' بعد 71 #مشترك', api, 273);
+  assert.match(reports[3], /أكثر من مدرب[^\n]+من البداية/u);
+  const choice = reports[3].match(/مدرّب سابق \(غير نشط\): (\/pending تصحيح موقوفة id b)$/mu)?.[1];
+  assert.ok(choice);
+  assert.doesNotMatch(reports[3], /بعد 71/u);
+  await request(choice, api, 274);
+  assert.match(reports[4], /رسالة #72[^\n]+الطلب بلا رقم تكليف مرتبط/u);
+  assert.doesNotMatch(reports[4], /رسالة #71|\/correction/u);
+  assert.deepEqual(read(), broken);
+
+  db.exec('UPDATE messages SET task_id=id WHERE id=72');
+  await request(command + ' #مشترك', api, 275);
+  assert.doesNotMatch(reports[5], /أكثر من مدرب|مدرّب سابق/u);
+  assert.match(reports[5], /رسالة #71/u);
+  assert.deepEqual(read(), initial);
+  assert.ok(reports.every(text => !/private text|fixture:/u.test(text)));
+});
+
 test('private reports treat forwarded command text as content, not a new request', async t => {
   const { options, filename } = fixture(t);
   const { isHelpRequest } = require('../src/help');

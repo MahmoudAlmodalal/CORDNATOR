@@ -1,5 +1,5 @@
 const { awaitingReview, excludedFromReview } = require('./replies');
-const { awaitingIntake } = require('./archive');
+const { awaitingIntake, brokenRequestCardLink } = require('./archive');
 const { awaitingCorrection } = require('./corrections');
 
 function identify(db, message, config) {
@@ -42,6 +42,17 @@ function canSelectTrainer(db, message, id) {
     AND (active=1 OR (? AND ${openHistory}))`).get(id, Number(formerTrainerReplySelection(message))));
 }
 
+/**
+ * @param {any} db
+ * @param {string | null | undefined} alias
+ * @param {{
+ *   includeInactiveWithOpenTasks?: boolean,
+ *   includeInactiveWithReplyState?: 'review' | 'excluded' | null,
+ *   includeInactiveWithCorrection?: boolean | 'blocked',
+ *   includeInactiveWithIntake?: boolean,
+ *   includeInactiveForArchive?: boolean
+ * }} [options]
+ */
 function trainerChoices(db, alias, {
   includeInactiveWithOpenTasks = false, includeInactiveWithReplyState = null, includeInactiveWithCorrection = false, includeInactiveWithIntake = false, includeInactiveForArchive = false,
 } = {}) {
@@ -51,8 +62,9 @@ function trainerChoices(db, alias, {
   const replyHistory = replyFilter ? `OR EXISTS (
     SELECT 1 FROM messages m WHERE m.trainer_id=trainers.id AND ${replyFilter}
   )` : '';
+  const blockedCorrectionScope = includeInactiveWithCorrection === 'blocked' ? `AND (${brokenRequestCardLink()})` : '';
   const correctionHistory = includeInactiveWithCorrection ? `OR EXISTS (
-    SELECT 1 FROM messages m WHERE m.trainer_id=trainers.id AND ${awaitingCorrection()}
+    SELECT 1 FROM messages m WHERE m.trainer_id=trainers.id AND ${awaitingCorrection()} ${blockedCorrectionScope}
   )` : '';
   const intakeHistory = includeInactiveWithIntake ? `OR EXISTS (
     SELECT 1 FROM messages m WHERE m.trainer_id=trainers.id AND ${awaitingIntake()}
