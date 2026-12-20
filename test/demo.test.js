@@ -216,6 +216,7 @@ test('the local KPI hold demo confirms and cancels an exception without storing 
   assert.ok(beforeLink);
   assert.match(beforeLink, /تواريخ محفوظة تحتاج مراجعة: 1[^]*\/pending تصحيح id demo[^]*\/correction 41/u);
   assert.match(beforeLink, /دون تغيير التقييم أو بدء المزامنة/u);
+  assert.match(beforeLink, /^\/correction 41$/mu);
   assert.doesNotMatch(beforeLink, /\/kpicard 41|\/kpihold 41|private training draft/u);
   assert.match(transcript, /تاريخ غير صالح[^]*المعاينة لم تحفظ استثناءً[^]*استُثني التقييم #41[^]*لم تبدأ كتابة الآن/u);
   assert.match(transcript, /\/kpihold 41 clear[^]*أُلغي استثناء التقييم #41[^]*تاريخ غير صالح[^]*\/kpihold 41 hold/u);

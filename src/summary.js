@@ -574,9 +574,12 @@ function unresolvedMessageReport(db, after, correction, trainer, unassigned = fa
     const missing = row.link_blocked ? '' : missingCardHint(row);
     lines.push(`• رسالة #${row.id} · ${time} · ${needs}${inactive}${missing}`);
   }
-  const available = correction ? rows.find(row => !row.link_blocked) : rows[0];
-  const shortcut = available ? ` لفتح بطاقة، أرسل /${correction ? 'correction' : 'intake'} ${available.id} مع رقم الرسالة المطلوبة.` : '';
-  lines.push(`أوقات التحويل بتوقيت القدس.${shortcut}`);
+  const available = correction ? rows.filter(row => !row.link_blocked) : rows;
+  lines.push('أوقات التحويل بتوقيت القدس.');
+  if (available.length) {
+    lines.push('لفتح البطاقة، انسخ الأمر كما هو:', `/${correction ? 'correction' : 'intake'} ${available[0].id}`);
+    if (available.length > 1) lines.push('لبطاقة أخرى متاحة في الصفحة، استبدل الرقم برقم رسالتها.');
+  }
   const blockedRows = correction ? rows.filter(row => row.link_blocked) : [];
   if (blockedRows.length) {
     lines.push('للمسودّات الموقوفة، راجع الطلب المؤرشف.');

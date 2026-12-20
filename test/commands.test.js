@@ -2902,7 +2902,11 @@ test('intake can find and reopen forwarded messages before they become tasks', a
   assert.match(reports[0].text, /رسالة #2[^\n]+تحديد النوع/u);
   assert.match(reports[0].text, /رسالة #1[^\n]+تحديد المدرب/u);
   assert.doesNotMatch(reports[0].text, /تفاصيل خاصة|التقرير التجريبي|رسالة #[34]/u);
-  assert.match(reports[0].text, /\/intake 2/u);
+  const intakeShortcut = reports[0].text.match(/^\/intake 2$/mu)?.[0];
+  assert.ok(intakeShortcut, 'the first available intake command can be copied as a whole line');
+  assert.match(reports[0].text, /استبدل الرقم برقم رسالتها/u);
+  await request(intakeShortcut, api, 29);
+  assert.match(reports.at(-1).text, /^بطاقة الرسالة #2$/u);
   await request('/intake ١', api, 31);
   assert.deepEqual(reports.at(-1), { text: 'بطاقة الرسالة #1', replyTo: 100 });
   await request('/intake ٣', api, 32);
@@ -3080,6 +3084,8 @@ test('a saved reply correction can be found and reopened without applying it', a
   await request('/pending تصحيح', api, 60);
   assert.match(reports.at(-1).text, /مسودّات التصحيح المعلّقة: 2/u);
   assert.match(reports.at(-1).text, /رسالة #22[^\n]+مسودّة غير قابلة للقراءة/u);
+  const correctionShortcut = reports.at(-1).text.match(/^\/correction 21$/mu)?.[0];
+  assert.ok(correctionShortcut);
   assert.doesNotMatch(reports.at(-1).text, /private |تم الإرسال|#23|#24|أحمد/u);
   await request('/pending مراجعة', api, 62);
   assert.match(reports.at(-1).text, /رسالة #23/u);
@@ -3087,7 +3093,7 @@ test('a saved reply correction can be found and reopened without applying it', a
   await request('/pending فرز', api, 63);
   assert.match(reports.at(-1).text, /رسالة #24/u);
   assert.doesNotMatch(reports.at(-1).text, /#21|#22|#23/u);
-  await request('/correction ٢١', api, 64);
+  await request(correctionShortcut, api, 64);
   assert.deepEqual(reports.at(-1), { text: 'بطاقة الرسالة #21', replyTo: 101 });
   await request('/correction ٢٢', api, 65);
   assert.match(cards.get(102).text, /تعذّر قراءة مسودّة التصحيح/u);
@@ -4726,6 +4732,8 @@ test('choosing among matching trainers restarts correction review without losing
   // The previous page's draft was resolved, but its saved position still works.
   await request(command + ' بعد ٣٠٢ id a', api, 323);
   assert.deepEqual(rows(reports.at(-1)), [201]);
+  assert.match(reports.at(-1), /^\/correction 201$/mu);
+  assert.doesNotMatch(reports.at(-1), /استبدل الرقم/u);
   await request(command + ' بعد ٣٠٢ #أحمد_مروان', api, 324);
   assert.deepEqual(rows(reports.at(-1)), [202]);
   for (const report of reports) assert.doesNotMatch(report, /محتوى خاص|fixture:|trainer_id/u);
@@ -4759,7 +4767,9 @@ test('correction queue keeps blocked drafts visible without offering an unusable
   assert.deepEqual([...sent[0].matchAll(/^• رسالة #(\d+)/gmu)].map(([, id]) => Number(id)), [84, 81, 82, 83, 85]);
   assert.match(sent[0], /#81[^\n]+مسودّة موقوفة: رابط الطلب غير صالح/u);
   assert.match(sent[0], /#83[^\n]+تصحيح بانتظار المراجعة/u);
-  assert.match(sent[0], /\/correction 82\b/u);
+  assert.match(sent[0], /^\/correction 82$/mu);
+  assert.match(sent[0], /استبدل الرقم برقم رسالتها/u);
+  assert.ok(sent[0].length <= 4096);
   assert.match(sent[0], /#81[^\n]+أرسل:\n\/pending روابط الطلبات بعد 80$/u);
   await request('/pending تصحيح id a', api, 245);
   assert.match(sent[1], /مسودّات التصحيح المعلّقة: 1/u);
