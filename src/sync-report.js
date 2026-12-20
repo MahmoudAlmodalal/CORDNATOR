@@ -718,7 +718,7 @@ function buildReport(db, trainers, { month, alias, localId }, asOf, { runtime = 
     // action it suggests must still make sense for the current saved plan.
     const showCurrentPlan = state.issue?.code === 'plan_week_conflict' &&
       ((month && trainer) || !planPreview?.hasTaskCard || !('mapped' in planPreview) || !planPreview.mapped ||
-        planPreview.trainerId !== targetTrainer.id || planPreview.hasDraft || planPreview.week != null);
+        planPreview.trainerId !== targetTrainer.id || planPreview.hasDraft || planPreview.hasDueDraft || planPreview.week != null);
     const issue = !state.issue ? '' : showCurrentPlan
       ? `${currentPlanConflictText(planPreview, target, state.issue)}. `
       : state.issue.code === 'record_link' ? `${archivedRequestIssueText(db, target, state.issue)}. `

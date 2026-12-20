@@ -1899,14 +1899,16 @@ for (const outside of [false, true]) test(
     assert.doesNotMatch(inbox.at(-1), /2026-02-22/u);
     assert.deepEqual(JSON.parse(decision()), row);
     const draftIssue = /اختيار الموعد لم يُحفظ بعد؛ التعارض يخصّ الشهر المحفوظ/u;
-    const waitingForDate = await reportScoped(changed);
-    assert.match(waitingForDate, draftIssue);
-    assert.doesNotMatch(waitingForDate, /2026-02-22/u);
+    for (const waitingForDate of [await reportScoped(changed), await report(changed), await report(changed, {})]) {
+      assert.match(waitingForDate, draftIssue);
+      assert.match(waitingForDate, /للاختيار استخدم \/planweek 1/u);
+      assert.doesNotMatch(waitingForDate, /2026-02-22/u);
+    }
     assert.equal(db.prepare('SELECT due_draft FROM tasks WHERE id=1').get().due_draft, dueDraft);
     const setDraft = db.prepare('UPDATE messages SET draft=? WHERE id=1');
     const pendingDraft = JSON.stringify({ type: 'note', trainer_id: 'a', task_id: null, fixture: 'private draft' });
     setDraft.run(pendingDraft);
-    for (const value of [await report(changed), await reportScoped(changed)]) {
+    for (const value of [await report(changed), await report(changed, {}), await reportScoped(changed)]) {
       assert.match(value, /لا يطابق الربط الحالي[^\n]+\/planpreview 1[^\n]+راجع مسودّة التصحيح في \/pending تصحيح id a قبل اختيار الأسبوع/u);
       assert.doesNotMatch(value, /\/planweek|private draft/u);
       assert.match(value, draftIssue);
@@ -1930,7 +1932,10 @@ for (const outside of [false, true]) test(
     }
     moveForPreview.run(before.task.due_at);
     setDueDraft.run(null);
-    assert.doesNotMatch(await reportScoped(changed), draftIssue);
+    for (const value of [await report(changed), await report(changed, {}), await reportScoped(changed)]) {
+      assert.doesNotMatch(value, draftIssue);
+      assert.match(value, /\/planweek\b/u);
+    }
     const link = db.prepare('UPDATE messages SET task_id=? WHERE id=1');
     link.run(999);
     const broken = await reportScoped(changed);
