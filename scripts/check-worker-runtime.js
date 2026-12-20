@@ -2834,6 +2834,26 @@ async function check(bundle, tooling) {
     runtime = undefined;
     console.log('Local workerd preserved the duration clarification reason across restart and reminded once after coordinator confirmation.');
 
+    stateDir = mkdtempSync(join(dataDir, 'relative-date-conflict-probe-'));
+    runtime = boot();
+    const dateConflict = { ...datedRequest, message_id: 2050,
+      text: 'أرسل التقرير بعد ثلاثة أيام بتاريخ ٢٠٢٠-٠١-٢٠ الساعة ١٧' };
+    const beforeDateConflict = reminderAttempts.length;
+    await webhook(dateConflict);
+    const dateConflictCard = 100 + sends.length;
+    assert.match(sends.at(-1).text, /^الموعد: غير محدد$/mu);
+    await restart();
+    await tick(200);
+    assert.equal(reminderAttempts.length, beforeDateConflict);
+    await webhook({ message_id: 2051, text: '٢١ يناير ٢٠٢٠ ١٦:٥٠', reply_to_message: { message_id: dateConflictCard } });
+    assert.match(edits.at(-1).text, /^الموعد: 2020-01-21 16:50$/mu);
+    await tick(200);
+    await tick(200);
+    assert.deepEqual(reminderAttempts.slice(beforeDateConflict).map(message => message.reply_parameters?.message_id), [dateConflictCard]);
+    await runtime.dispose();
+    runtime = undefined;
+    console.log('Local workerd kept a contradictory day offset unscheduled and reminded once for the confirmed date.');
+
     stateDir = mkdtempSync(join(dataDir, 'schedule-result-probe-'));
     runtime = boot();
     assert.match(await status(1601), /لم يُسجّل فحص مجدول بعد/u);

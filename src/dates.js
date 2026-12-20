@@ -281,6 +281,25 @@ function clockPeriod(text, match, hour) {
   return { period: conflictingPeriod ? null : period, conflictingPeriod };
 }
 
+function civilOffsetDays(offset) {
+  const count = offset[1];
+  return writtenCountStems.get(count?.replace(/[ةه]$/u, '')) ?? Number(count ?? 2);
+}
+
+// Only compare a complete date explicitly attached to a calendar-day offset
+// in its own clause, not a date belonging to a reference event or alternative.
+const dateAttachedToOffset = new RegExp(String.raw`^${inlineSpace}(?:من${inlineSpace}(?:الان|اليوم)${inlineSpace})?(?:بتاريخ${inlineSpace}|الموافق${inlineSpace})?(${standaloneDate})(?![\p{L}\p{M}\p{N}_-])`, 'u');
+function civilOffsetDateConflict(text, anchor) {
+  const offset = calendarOffset.exec(text);
+  if (!offset || offset[2]) return false;
+  const attached = dateAttachedToOffset.exec(text.slice(offset.index + offset[0].length));
+  if (!attached) return false;
+  const days = civilOffsetDays(offset);
+  if (!Number.isSafeInteger(days) || days < 1 || days > 366) return false;
+  const [date] = ordinaryCalendarCandidates(attached[1], anchor);
+  return Boolean(date && date !== shiftDay(anchor, days));
+}
+
 function needsOffsetAnchor(text) {
   if (withinCalendarWeeks.test(text)) return true;
   const offset = calendarOffset.exec(text);
@@ -390,7 +409,7 @@ function ordinaryCalendarCandidates(text, anchor) {
     // Apply only calendar days from the message. Don't guess another event's
     // date or interpret working days as calendar days.
     const weeks = offset[2];
-    const days = weeks ? (weeks === 'اسبوعين' ? 14 : 7) : (writtenCountStems.get(offset[1]?.replace(/[ةه]$/u, '')) ?? Number(offset[1] ?? 2));
+    const days = weeks ? (weeks === 'اسبوعين' ? 14 : 7) : civilOffsetDays(offset);
     if (!Number.isSafeInteger(days) || days < 1 || days > 366
         || !calendarOffsetTail.test(text.slice(offset.index + offset[0].length))) return [null];
     const day = shiftDay(anchor, days);
@@ -915,6 +934,9 @@ function parseDue(text, anchorIso) {
     return !!offset && !/^\s+من\s+(?:الان|اليوم)(?![\p{L}\p{M}\p{N}_])/u
       .test(clause.slice(offset.index + offset[0].length));
   });
+  if (clauses.some((clause, i) => !missingAnchor[i] && civilOffsetDateConflict(clause, anchor))) {
+    return startDue(anchorIso);
+  }
   const candidates = clauses.map((clause, i) => missingAnchor[i] ? [null] : calendarCandidates(clause, anchor));
   const dates = candidates.flat();
   const alternatives = [...new Set(dates.filter(Boolean))].sort();

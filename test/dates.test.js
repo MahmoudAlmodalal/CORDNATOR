@@ -2735,3 +2735,21 @@ test('written calendar-day counts use the source date but not a meeting or workd
   assert.equal(choices.dueAt, null);
   assert.deepEqual(choices.draft?.calendarChoices, ['2027-01-02', '2027-01-04']);
 });
+
+test('a civil day offset cannot be silently replaced by a conflicting written date', () => {
+  const at = '2026-12-31T22:10:00Z';
+  for (const wording of [
+    'أرسل التقرير بعد ثلاثة أيام بتاريخ ٢٠٢٧-٠١-٠٣ الساعة ١٧',
+    'أرسل التقرير بعد يومين بتاريخ ٢٠٢٧-٠١-٠٢ الساعة ١٧',
+    'أرسل التقرير بعد ٣ أيام من الاجتماع بتاريخ ٢٠٢٧-٠١-٠٢ الساعة ١٧',
+  ]) {
+    const { dueAt, draft } = parseDue(wording, at);
+    assert.equal(dueAt, null, wording);
+    assert.deepEqual([draft?.day, draft?.hour], [null, null], wording);
+    assert.equal(enterDueDate(draft, '٤ يناير ٢٠٢٧ ١٦:٣٠').dueAt, '2027-01-04T14:30:00.000Z', wording);
+  }
+  assert.equal(parseDue('أرسل التقرير بعد ٣ أيام بتاريخ ٢٠٢٧-٠١-٠٤ الساعة ١٧', at).dueAt, '2027-01-04T15:00:00.000Z');
+  assert.equal(parseDue('أرسل التقرير بتاريخ ٢٠٢٧-٠١-٠٣ الساعة ١٧', at).dueAt, '2027-01-03T15:00:00.000Z');
+  assert.deepEqual(parseDue('أرسل التقرير بعد ثلاثة أيام أو ٢٠٢٧-٠١-٠٣ الساعة ١٧', at).draft?.calendarChoices,
+    ['2027-01-03', '2027-01-04']);
+});
