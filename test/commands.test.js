@@ -1610,11 +1610,21 @@ test('/pending مراجعة lists unconfirmed replies without changing tasks or 
   assert.match(report, /الردود بانتظار تأكيد الربط: 3/u);
   assert.deepEqual([...report.matchAll(/رسالة #([0-9]+)/gu)].map(match => Number(match[1])), [22, 21, 23]);
   assert.match(report, /رسالة #21[^\n]+التكليف المقترح #10 · اقتراح: تسليم/u);
-  assert.match(report, /\/review 22/u);
+  assert.match(report, /^\/review 22$/mu);
+  assert.match(report, /استبدل الرقم برقم رسالتها/u);
   assert.match(report, /رسالة #22[^\n]+يحتاج اختيار تكليف · اقتراح: متابعة[^\n]+لم تُرسل البطاقة/u);
   assert.match(report, /رسالة #23[^\n]+يحتاج اختيار تكليف/u);
   assert.doesNotMatch(report, /رسالة #23[^\n]+اقتراح:/u);
   assert.doesNotMatch(report, /private|عنوان خاص|#11|#24|#25|#26/u);
+  await request('/pending مراجعة تسليم id a', api, 63);
+  const single = inbox.at(-1)[0];
+  const copy = single.match(/^\/review 21$/mu)?.[0];
+  assert.ok(copy);
+  assert.doesNotMatch(single, /استبدل الرقم|#22|#23/u);
+  const cardIds = [];
+  await request(copy, { ...api, async card(id) { cardIds.push(id); return id; } }, 64);
+  assert.deepEqual(cardIds, [101]);
+
   const db = openDb(filename);
   try {
     assert.equal(db.prepare('SELECT status FROM tasks WHERE id=10').get().status, 'waiting');
@@ -1755,9 +1765,10 @@ test('/pending خارج المراجعة finds archived unlinked replies without
   assert.match(inbox[0][0], /^• رسالة #4 · أحمد · سابق · /mu);
   assert.deepEqual(ids(0), Array.from({ length: 20 }, (_, i) => i + 4));
   assert.match(inbox[0][0], /\/pending خارج المراجعة بعد 23 id a/u);
-  assert.match(inbox[0][0], /\/review 4/u);
+  assert.match(inbox[0][0], /^\/review 4$/mu);
   await request('/pending خارج المراجعة بعد ٢٣ id a', api, 111);
   assert.deepEqual(ids(1), [24, 25]);
+  assert.match(inbox[1][0], /^\/review 24$/mu);
   assert.ok(inbox.every(([text]) => !/private body|يحتاج اختيار تكليف/u.test(text) && text.length <= 4096));
   const db = openDb(filename);
   try {
@@ -1798,7 +1809,7 @@ test('private reply lists distinguish unconfirmed card delivery from unsent card
     assert.match(rows[0], /لم تُرسل البطاقة بعد$/u);
     assert.match(rows[1], /لم يتأكّد وصول البطاقة$/u);
     assert.doesNotMatch(rows[2], /لم تُرسل|لم يتأكّد/u);
-    assert.match(text, new RegExp('/review ' + (3 * i + 1) + ' ', 'u'));
+    assert.match(text, new RegExp('^/review ' + (3 * i + 1) + '$', 'mu'));
     assert.doesNotMatch(text, /private reply/u);
   }
   assert.equal(inbox.length, 2);
@@ -1849,7 +1860,7 @@ test('private review continuation includes every reply when 20 rows would exceed
     const ids = [...text.matchAll(/^• رسالة #(\d+) · /gmu)].map(match => Number(match[1]));
     assert.ok(ids.length > 0 && ids.length <= 20);
     if (!i) assert.match(text, new RegExp('عرض أقدم ' + ids.length + ' ردًّا', 'u'));
-    assert.match(text, new RegExp('/review ' + ids[0] + ' ', 'u'));
+    assert.match(text, new RegExp('^/review ' + ids[0] + '$', 'mu'));
     received.push(...ids);
     command = text.match(/^لبقية الردود: (.+)$/mu)?.[1];
     if (command) assert.equal(command, `/pending مراجعة متابعة بعد ${ids.at(-1)} id ${trainer}`);

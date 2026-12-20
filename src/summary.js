@@ -442,6 +442,12 @@ function reviewTrainerLabel(name, active, max) {
   return preview(name ?? 'مدرّب غير محدد', max - badge.length) + badge;
 }
 
+function openCardLines(command, id, multiple) {
+  const lines = ['لفتح البطاقة، انسخ الأمر كما هو:', `/${command} ${id}`];
+  if (multiple) lines.push('لبطاقة أخرى متاحة في الصفحة، استبدل الرقم برقم رسالتها.');
+  return lines;
+}
+
 function reviewReport(db, view, after, trainer, kind) {
   const received = sqlExactInstant('m.received_at');
   const restart = reviewCommand(view, undefined, trainer?.id, kind);
@@ -495,12 +501,11 @@ function reviewReport(db, view, after, trainer, kind) {
     const card = missingCardHint(row);
     return `• رسالة #${row.id} · ${trainerName} · ${time} · ${candidate}${proposal}${card}`;
   });
-  const open = `أوقات التحويل بتوقيت القدس. لفتح بطاقة، أرسل /review ${nextRows[0].id} مع رقم الرد المطلوب.`;
   const render = count => {
     const hasMore = nextRows.length > count;
     const lines = [heading];
     if (after === undefined && hasMore) lines.push(`عرض أقدم ${count} ردًّا.`);
-    lines.push(...rows.slice(0, count), open);
+    lines.push(...rows.slice(0, count), 'أوقات التحويل بتوقيت القدس.', ...openCardLines('review', nextRows[0].id, count > 1));
     if (hasMore) lines.push(`لبقية الردود: ${reviewCommand(view, nextRows[count - 1].id, trainer?.id, kind)}`);
     return lines.join('\n');
   };
@@ -576,10 +581,7 @@ function unresolvedMessageReport(db, after, correction, trainer, unassigned = fa
   }
   const available = correction ? rows.filter(row => !row.link_blocked) : rows;
   lines.push('أوقات التحويل بتوقيت القدس.');
-  if (available.length) {
-    lines.push('لفتح البطاقة، انسخ الأمر كما هو:', `/${correction ? 'correction' : 'intake'} ${available[0].id}`);
-    if (available.length > 1) lines.push('لبطاقة أخرى متاحة في الصفحة، استبدل الرقم برقم رسالتها.');
-  }
+  if (available.length) lines.push(...openCardLines(correction ? 'correction' : 'intake', available[0].id, available.length > 1));
   const blockedRows = correction ? rows.filter(row => row.link_blocked) : [];
   if (blockedRows.length) {
     lines.push('للمسودّات الموقوفة، راجع الطلب المؤرشف.');
