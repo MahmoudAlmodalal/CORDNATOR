@@ -3139,3 +3139,26 @@ test('an explicitly written clock after noon is PM without guessing a time for a
   const range = parseDue('التسليم بكرا من الساعة ٤ بعد الظهر للساعة ٥ بعد الظهر', at);
   assert.deepEqual([range.dueAt, range.draft?.day, range.draft?.hour], [null, '2027-01-02', null]);
 });
+
+test('explicit clocks honor colloquial morning, evening and night qualifiers', () => {
+  const at = '2026-12-31T22:10:00Z';
+  for (const [s, dueAt] of [
+    ['التسليم بكرا الساعة ٥ المسا', '2027-01-02T15:00:00.000Z'],
+    ['التسليم بكرا الساعة ٥ العصر', '2027-01-02T15:00:00.000Z'],
+    ['التسليم بكرا الساعة ٩ الصبح', '2027-01-02T07:00:00.000Z'],
+    ['التسليم بكرا الساعة ٩ بالليل', '2027-01-02T19:00:00.000Z'],
+    ['أرسل تقرير الصبح بكرا الساعة ١٧', '2027-01-02T15:00:00.000Z'],
+  ]) assert.equal(parseDue(s, at).dueAt, dueAt, s);
+  for (const s of ['التسليم بكرا المسا', 'التسليم بكرا الصبح', 'التسليم بكرا بالليل', 'التسليم بكرا الساعة ١٧ الصبح']) {
+    assert.equal(parseDue(s, at).dueAt, null, s);
+  }
+  const separated = parseDue('التسليم بكرا الساعة ٥\nالصبح اجتماع', at);
+  assert.deepEqual([separated.dueAt, separated.draft?.period], [null, null]);
+  const foreign = parseDue('التسليم بكرا الساعة ٩ الصبح بتوقيت القاهرة', at);
+  assert.equal(foreign.draft?.zoneReview, true);
+  const missing = parseDue('التسليم بكرا بالليل', at);
+  assert.equal(enterDueTime(missing.draft, '٩ بالليل').dueAt, '2027-01-02T19:00:00.000Z');
+  const midnight = parseDue('التسليم بكرا الساعة ١٢ بالليل', at);
+  assert.equal(midnight.dueAt, null);
+  assert.equal(midnight.draft?.nightBoundary, true);
+});

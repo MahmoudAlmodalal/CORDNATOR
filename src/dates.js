@@ -210,7 +210,8 @@ const periodWords = `${morningWords}|${eveningWords}`;
 // A literal clock can be qualified as afternoon. The standalone phrase
 // still describes a part of the day, not a clock.
 const afternoonClockWords = String.raw`بعد${inlineSpace}ال[ظض]هر`;
-const clockQualifierWords = `${periodWords}|${afternoonClockWords}`;
+const localClockQualifiers = `${afternoonClockWords}|الصبح|العصر|المسا(?:ء)?|بالليل`;
+const clockQualifierWords = `${periodWords}|${localClockQualifiers}`;
 const workHoursBoundary = String.raw`(?:(?:قبل\s+(?:(?:بدء|بداي[ةه])\s+)?|بعد\s+(?:(?:نهاي[ةه]|انتهاء|ما\s+(?:يخلص|ينتهي))\s+)?|خلال\s+|اثناء\s+)(?:الدوام|دوام))`;
 const prayerOrIftarBoundary = String.raw`(?:قبل|بعد)\s+(?:صلا[ةه]\s+(?:الفجر|الظهر|العصر|المغرب|العشاء|الجمع[ةه])|الافطار)`;
 const deadlineBoundary = String.raw`قبل\s+(?:الظهر|وقت\s+الظهر|ما\s+ينتهي\s+الدوام)|(?:قبل\s+)?ب?(?:نهاي[ةه]|انتهاء|اخر)\s+(?:الدوام|دوام)|${workHoursBoundary}|${prayerOrIftarBoundary}`;
@@ -262,12 +263,12 @@ const standaloneClock = new RegExp(String.raw`^(?:(الساع[ةه])\s*)?(\d{1,2
 const standaloneNumericClock = new RegExp(String.raw`^(?:الساع[ةه]\s*)?([01]?\d|2[0-3]):([0-5]\d)(?:\s*(${clockQualifierWords}))?$`, 'u');
 const clockPeriodBefore = new RegExp(String.raw`(?<![\p{L}\p{M}\p{N}_])(${periodWords})\s+(?:عند\s+)?$`, 'u');
 const clockPeriodAfter = new RegExp(String.raw`^\s*(${periodWords})(?![\p{L}\p{M}\p{N}_])`, 'u');
-const afternoonOnSameLine = new RegExp(String.raw`^${inlineSpace}(${afternoonClockWords})(?![\p{L}\p{M}\p{N}_])`, 'u');
-const adjacentClockQualifier = tail => clockPeriodAfter.exec(tail) ?? afternoonOnSameLine.exec(tail);
+const localQualifierOnSameLine = new RegExp(String.raw`^${inlineSpace}((?:${localClockQualifiers}))(?![\p{L}\p{M}\p{N}_])`, 'u');
+const adjacentClockQualifier = tail => clockPeriodAfter.exec(tail) ?? localQualifierOnSameLine.exec(tail);
 const morningPhrase = dayPhrase(morningWords);
 const eveningPhrase = dayPhrase(eveningWords);
-const periodOf = word => !word ? null : /^(?:صباح|فجر)/u.test(word) ? 'am' : 'pm';
-const isNightBoundary = (word, hour) => hour === 12 && word?.startsWith('ليل');
+const periodOf = word => !word ? null : /^(?:صباح|فجر|الصبح)/u.test(word) ? 'am' : 'pm';
+const isNightBoundary = (word, hour) => hour === 12 && /^(?:ليل|بالليل)/u.test(word ?? '');
 
 const incompatiblePeriod = (hour, period) => (hour === 0 && period === 'pm') || (hour > 12 && period === 'am');
 
@@ -611,7 +612,7 @@ const clockWithZoneName = /(?:(?<![\d:])\d{1,2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?|(
 const exactClock = String.raw`(?:[01]?\d|2[0-3]):[0-5]\d`;
 // A delivery window isn't a choice of either endpoint. Bare numbers only
 // count as times here when at least one endpoint has an explicit clock label.
-const clockPeriodSuffix = String.raw`(?:(?:\s+(?:${periodWords})|${inlineSpace}${afternoonClockWords})(?![\p{L}\p{M}\p{N}_]))?`;
+const clockPeriodSuffix = String.raw`(?:(?:\s+(?:${periodWords})|${inlineSpace}(?:${localClockQualifiers}))(?![\p{L}\p{M}\p{N}_]))?`;
 const rangeHour = String.raw`(?:${exactClock}|[01]?\d|2[0-3])${clockPeriodSuffix}`;
 const rangeExactClock = String.raw`${exactClock}${clockPeriodSuffix}`;
 const clockLabel = String.raw`الساع[ةه]\s*`;

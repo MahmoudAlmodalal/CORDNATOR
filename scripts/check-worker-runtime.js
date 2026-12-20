@@ -1781,7 +1781,7 @@ async function check(bundle, tooling) {
         when: 'بكرا ١٧:٩٩ بدل الساعة ١٦', day: '2020-01-15', forwardDelay: 0, replacementClock: true,
         chosen: '١٦:٣٠', localTime: '16:30', utcTime: '14:30' },
       { name: 'spoken-third-hour', anchor: '2020-01-14T09:00:00Z', when: 'بكرا المسا', day: '2020-01-15',
-        forwardDelay: 0, chosen: 'الساعة ٥ إلا تلت مساءً', localTime: '16:40', utcTime: '14:40' },
+        forwardDelay: 0, chosen: 'الساعة ٥ إلا تلت المسا', localTime: '16:40', utcTime: '14:40' },
       { name: 'fractional-delivery-range', anchor: '2020-01-14T09:00:00Z', when: 'بكرا بين ٥ إلا تلت والـ٦ مساءً',
         day: '2020-01-15', forwardDelay: 0, chosen: '١٧:٣٠', localTime: '17:30', utcTime: '15:30' },
       { name: 'referenced-lecture-across-new-year', anchor: '2020-12-31T14:00:00Z',
