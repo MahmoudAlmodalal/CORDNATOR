@@ -552,8 +552,12 @@ function buildKpiHoldsReport(db, trainers, { month, alias, localId, before, spli
   }
   const matches = localId ? [directory.get(localId)].filter(Boolean) : trainersMatchingAlias([...directory.values()], alias);
   if ((alias || localId) && !matches.length) return 'لم أجد مدرّبًا مطابقًا في الإعدادات. جرّب الوسم أو المعرّف المحلي.';
-  if (alias && matches.length > 1) return ['وجدت أكثر من مدرّب. اختر بالمعرّف المحلي:', ...matches.slice(0, 8)
-    .map(trainer => `${trainerName(trainer.name).slice(0, 70).replace(/[\uD800-\uDBFF]$/u, '')}: ${kpiHoldsCommand(month, trainer.id, before)}`)].join('\n');
+  if (alias && matches.length > 1) {
+    const heading = before == null ? 'وجدت أكثر من مدرّب. اختر بالمعرّف المحلي:'
+      : 'وجدت أكثر من مدرّب. اختر بالمعرّف المحلي لعرض قائمته من البداية:';
+    return [heading, ...matches.slice(0, 8)
+      .map(trainer => `${trainerName(trainer.name).slice(0, 70).replace(/[\uD800-\uDBFF]$/u, '')}: ${kpiHoldsCommand(month, trainer.id)}`)].join('\n');
+  }
   let targets = null;
   try { targets = sheetTargets(trainers); } catch {
     // A stored hold can still be reviewed if the mapping is broken. Do not

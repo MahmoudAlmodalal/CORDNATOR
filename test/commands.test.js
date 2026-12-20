@@ -3937,6 +3937,18 @@ test('/kpiholds privately pages through matching confirmed exclusions without ru
   assert.match(replies.at(-1).text, /لا توجد استثناءات تقييم فعّالة/u);
   await request('/sync 2026-12 id a', api, 176);
   assert.match(replies.at(-1).text, /و9 أخرى[^\n]+\/kpiholds 2026-12 id a قبل 30/u);
+
+  options.trainers = options.trainers.map(trainer => trainer.id === 'b' ? { ...trainer, alias: 'احمد' } : trainer);
+  await request('/kpiholds ٢٠٢٦-١٢ #أحمد قبل ٢٤', api, 182);
+  const disambiguation = replies.at(-1).text;
+  assert.match(disambiguation, /^وجدت أكثر من مدرّب[^\n]+من البداية/u);
+  assert.doesNotMatch(disambiguation, /قبل|\/kpicard|استثناءات تقييم فعّالة/u);
+  const scopes = [...disambiguation.matchAll(/(\/kpiholds 2026-12 id [ab])$/gmu)].map(match => match[1]);
+  assert.deepEqual(scopes.sort(), ['/kpiholds 2026-12 id a', '/kpiholds 2026-12 id b']);
+  await request(scopes[1], api, 183);
+  assert.deepEqual(ids(replies.at(-1).text), [37], 'a cursor from the ambiguous view cannot hide newer holds');
+  await request('/kpiholds 2026-12 id a قبل 24', api, 184);
+  assert.deepEqual(ids(replies.at(-1).text), [23, 22, 21], 'a uniquely scoped continuation keeps its cursor');
   for (const { text } of replies) {
     assert.doesNotMatch(text, /٧٦٪|جودة الشرح|تعليق تجريبي خاص|private-source|private-workbook|aaaaaaaaaaaaaaaa/u);
     assert.ok(text.length <= 4096);
