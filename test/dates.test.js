@@ -3703,3 +3703,27 @@ test('an independent first-person availability clause cannot supply the delivery
     'أرسل التقرير بكرا بعد الساعة ١٧: أنا متاح اليوم؛ موعد التسليم السبت الساعة ١٨:٣٠',
   ]) assert.equal(parseDue(phrase, at).dueAt, null, phrase);
 });
+
+test('separate competing delivery clauses require a fresh date and time', () => {
+  const at = '2026-12-31T14:00:00Z';
+  for (const phrase of [
+    'أرسل التقرير بكرا الساعة ١٧؛ موعد التسليم السبت الساعة ١٨:٣٠',
+    'موعد التسليم بكرا الساعة ١٧؛ موعد التسليم السبت الساعة ١٨:٣٠',
+    'أرسل التقرير بكرا بعد الساعة ١٧؛ موعد التسليم السبت الساعة ١٨:٣٠',
+    'موعد التسليم بكرا الساعة ١٧\nموعد التسليم بكرا الساعة ١٨',
+    'أرسل التقرير بكرا الساعة ١٧؛ موعد التسليم بكرا',
+    'أنا متاح اليوم الساعة ١٦؛ موعد التسليم بكرا الساعة ١٧؛ موعد التسليم السبت الساعة ١٨:٣٠',
+  ]) {
+    const result = parseDue(phrase, at);
+    assert.deepEqual([result.dueAt, result.draft?.day, result.draft?.hour], [null, null, null], phrase);
+    assert.equal(enterDueTime(result.draft, '١٦:٣٠')?.dueAt ?? null, null, phrase);
+    assert.equal(enterDueDate(result.draft, '2027-01-02 18:30')?.dueAt, '2027-01-02T16:30:00.000Z', phrase);
+  }
+  for (const phrase of [
+    'أرسل التقرير بكرا الساعة ١٧؛ موعد التسليم بكرا الساعة ١٧',
+    'أرسل التقرير بكرا الساعة ٥ المسا؛ موعد التسليم الجمعة الساعة ١٧',
+  ]) assert.equal(parseDue(phrase, at).dueAt, '2027-01-01T15:00:00.000Z', phrase);
+  assert.equal(parseDue('أرسل التقرير ٥؛ موعد التسليم السبت الساعة ١٨:٣٠', at).dueAt, '2027-01-02T16:30:00.000Z');
+  const foreign = parseDue('أرسل التقرير بكرا الساعة ١٧؛ موعد التسليم السبت الساعة ١٨:٣٠ بتوقيت القاهرة', at);
+  assert.deepEqual([foreign.dueAt, foreign.draft?.day, foreign.draft?.zoneReview], [null, null, true]);
+});

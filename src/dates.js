@@ -1162,9 +1162,37 @@ function parseDue(text, anchorIso) {
   if (!Number.isFinite(anchorTime)) return { dueAt: null, draft: null };
   const anchor = jerusalem.format(anchorTime).slice(0, 10);
   const normalized = normalize(text).replace(apologyWithTiming, 'قصدي ');
+  const deliveryClauses = splitOutsideNumberedCalendarDays(normalized, /[؛;\r\n]+/u)
+    .map(clause => clause.trim()).filter(Boolean);
+  const claims = deliveryClauses.length > 1 && deliveryClauses.some(clause => deliveryLabel.test(clause))
+    ? deliveryClauses.filter(clause => (deliveryLabel.test(clause) || deliveryInstruction.test(clause)) &&
+      !isSeparateAvailability(clause, anchor) && !isSeparateEvent(clause, anchor) &&
+      (Boolean(findClock(clause)) || calendarCandidates(clause, anchor).some(Boolean)))
+    : [];
+  if (claims.length > 1 && claims.some(clause => deliveryLabel.test(clause))) {
+    // Interpret each claim independently: date extraction over the whole
+    // message can silently prefer the first date and borrow its clock.
+    let dueAt;
+    let agree = true;
+    for (const claim of claims) {
+      const timing = parseDueWording(normalized, anchorIso, anchor, { text: claim });
+      if (timing.draft?.zoneReview) return timing;
+      if (!timing.dueAt || (dueAt && timing.dueAt !== dueAt)) agree = false;
+      dueAt ||= timing.dueAt;
+    }
+    if (!agree) return startDue(anchorIso);
+    // Still read the full message if another clause could correct either claim.
+    if (claims.length === deliveryClauses.length) {
+      return { dueAt, draft: null };
+    }
+  }
   const reportDate = afterAnnualReportTitle(normalized.trim());
   const delivery = reportDate && markedReportDate.test(reportDate.replace(localReplyZone, ''))
     ? { text: reportDate } : separateDeliveryClause(normalized, anchor);
+  return parseDueWording(normalized, anchorIso, anchor, delivery);
+}
+
+function parseDueWording(normalized, anchorIso, anchor, delivery) {
   const labeledDelivery = delivery?.text;
   const wording = labeledDelivery ?? normalized;
   const elapsedClarification = () =>

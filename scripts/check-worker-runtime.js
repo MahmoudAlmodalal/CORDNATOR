@@ -2910,6 +2910,27 @@ async function check(bundle, tooling) {
     runtime = undefined;
     console.log('Local workerd preserved the contradictory day offset reason across restart and reminded once for the confirmed date.');
 
+    stateDir = mkdtempSync(join(dataDir, 'separate-delivery-conflict-probe-'));
+    runtime = boot();
+    const beforeDeliveryConflict = reminderAttempts.length;
+    await webhook({ ...datedRequest, message_id: 2150,
+      text: 'أرسل التقرير بكرا الساعة ١٧؛ موعد التسليم ١٨ يناير ٢٠٢٠ الساعة ١٨:٣٠' });
+    const deliveryConflictCard = 100 + sends.length;
+    assert.match(sends.at(-1).text, /^الموعد: غير محدد$/mu);
+    await restart();
+    await tick(200);
+    assert.equal(reminderAttempts.length, beforeDeliveryConflict);
+    await webhook({ message_id: 2151, text: '١٨ يناير ٢٠٢٠ ١٨:٣٠',
+      reply_to_message: { message_id: deliveryConflictCard } });
+    assert.match(edits.at(-1).text, /^الموعد: 2020-01-18 18:30$/mu);
+    await tick(200);
+    await tick(200);
+    assert.deepEqual(reminderAttempts.slice(beforeDeliveryConflict).map(message => message.reply_parameters?.message_id),
+      [deliveryConflictCard]);
+    await runtime.dispose();
+    runtime = undefined;
+    console.log('Local workerd held conflicting delivery deadlines across restart and reminded once after clarification.');
+
     stateDir = mkdtempSync(join(dataDir, 'replacement-day-probe-'));
     runtime = boot();
     const replacement = { ...datedRequest, message_id: 2060, text: 'أرسل التقرير الأحد، بدل بكرا الساعة ١٧' };
