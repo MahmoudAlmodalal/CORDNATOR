@@ -2791,3 +2791,24 @@ test('contradictory calendar offsets retain the reason only until an explicit da
     }
   }
 });
+
+test('a month duration never borrows a meeting day or clock', () => {
+  const at = '2026-12-31T22:10:00Z';
+  for (const wording of [
+    'أرسل التقرير خلال شهر من الاجتماع بكرا الساعة ١٧',
+    'أرسل التقرير بعد شهر من بدء العمل بكرا الساعة ١٧',
+    'أرسل التقرير خلال شهرين بكرا الساعة ١٧',
+    'أرسل التقرير خلال ثلاثة أشهر من الاجتماع بكرا الساعة ١٧',
+    'أرسل التقرير قبل شهر من الاجتماع بكرا الساعة ١٧',
+    'أرسل التقرير خلال شهر',
+  ]) {
+    const { dueAt, draft } = parseDue(wording, at);
+    assert.equal(dueAt, null, wording);
+    assert.deepEqual([draft?.day, draft?.hour], [null, null], wording);
+  }
+  const named = parseDue('أرسل التقرير خلال شهر يناير الساعة ١٧', at);
+  assert.deepEqual([named.draft?.day, named.draft?.hour], [null, 17]);
+  assert.equal(parseDue('أرسل تقرير شهر يناير بكرا الساعة ١٧', at).dueAt, '2027-01-02T15:00:00.000Z');
+  assert.equal(parseDue('خلال شهر من الاجتماع بكرا الساعة ١٧، موعد التسليم الخميس الساعة ١٦', at).dueAt,
+    '2027-01-07T14:00:00.000Z');
+});
