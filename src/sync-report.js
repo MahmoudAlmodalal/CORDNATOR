@@ -800,9 +800,10 @@ function buildReport(db, trainers, { month, alias, localId, splitLine }, asOf, {
       ? '؛ مواقع خلايا محمية قديمة لم يُتحقّق من ربطها الحالي' : '';
     const line = `\n• ${name} · ${fileMonth}: ${pauseWarning}${issue}${pending}${progressWarning}${result}${retry}${scoreNotice}${planNotice}${stalePlanNotice}${historicalCells}`;
     if (text.length + line.length > 3980) {
-      const hint = trainer ? ` أضف الشهر، مثل /sync 2026-01 id ${trainer.id}، لتضييق العرض.`
-        : ` أضف وسم المدرّب، مثل /sync ${month || '2026-01'} #أحمد.`;
-      return `${text}\nو${states.length - index} ملفات أخرى.${hint}`;
+      const footer = `\nو${states.length - index} ملفات أخرى.`;
+      const detail = `\nلعرض حالة أول ملف لم يظهر:\n/sync ${fileMonth} id ${targetTrainer.id}`;
+      if (states.length > 1 && text.length + footer.length + detail.length <= 4096) return text + footer + detail;
+      return text + footer;
     }
     text += line;
   }

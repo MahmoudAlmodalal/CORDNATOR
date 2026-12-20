@@ -4120,7 +4120,18 @@ test('/sync filters the Sheets status by trainer without hiding OneDrive or chan
   await request(23, '/sync #هند');
   assert.match(messages[3][0], /لا توجد ملفات Google Sheets مرتبطة للمدرّب هند/u);
   await request(24, '/sync 2026-01');
-  assert.match(messages[4][0], /\/sync 2026-01 #أحمد/u);
+  const monthReport = messages[4][0];
+  const shown = monthReport.split('\n').filter(line => line.startsWith('• ')).length;
+  const hidden = shown - 2; // The first two rows are the named January trainers.
+  assert.ok(hidden > 0 && hidden < 30);
+  const shortcut = monthReport.match(/^\/sync 2026-01 id other\d+$/mu)?.[0];
+  assert.equal(shortcut, `/sync 2026-01 id other${hidden}`);
+  await request(25, shortcut);
+  const [focused] = messages[5];
+  const [focusedRow] = focused.split('\n').filter(line => line.startsWith('• '));
+  assert.ok(focusedRow.startsWith(`• مدرب آخر ${hidden} `));
+  assert.match(focused, /الملفات: 1 · بها مشكلة: 0/u);
+  assert.doesNotMatch(focused, /fixture-|أحمد حسن|أحمد علي|2026-02/u);
   assert.ok(messages.every(([text]) => text.length <= 4096));
   const db = openDb(filename);
   try { assert.equal(db.prepare('SELECT COUNT(*) AS n FROM trainers').get().n, 0); }
@@ -5108,6 +5119,16 @@ test('/sync keeps an older unconfirmed Sheets write visible in a crowded report'
   assert.match(rows[2], /2026-11: اسم المدرب في B2/u);
   assert.match(full, new RegExp(`و${48 - rows.length} ملفات أخرى`));
   assert.ok(rows.length < 48, 'this fixture must exercise the report cap');
+  const nextMonth = [...months.slice(1)].reverse()[rows.length - 1];
+  const copy = answer => answer.match(/^[/]sync \d{4}-\d{2} id [\w-]+$/mu)?.[0];
+  const copied = copy(full);
+  assert.equal(copied, `/sync ${nextMonth} id a`);
+  const omitted = await status(7, copied);
+  assert.match(omitted, /الملفات: 1 · بها مشكلة: 1/u);
+  assert.deepEqual(omitted.split('\n').filter(line => line.startsWith('• ')), [
+    `• أحمد التجريبي · ${nextMonth}: اسم المدرب في B2 لا يطابق دليل المدربين؛ راجع خلية الاسم في تبويب الخطة. لا يوجد نجاح مؤكّد بعد`,
+  ]);
+  assert.equal(copy(omitted), undefined);
   const scoped = await status(2, '/sync 2026-12 id a');
   assert.match(scoped, /الملفات: 1 · بها مشكلة: 1/u);
   assert.doesNotMatch(scoped, /2023-01|بلا تأكيد محفوظ|كتابة غير مؤكّدة:/u);
@@ -5119,7 +5140,16 @@ test('/sync keeps an older unconfirmed Sheets write visible in a crowded report'
   assert.match(crowded, /الملفات: 48 · بها مشكلة: 48 · كتابة غير مؤكّدة: 46(?:\n|$)/u);
   const visibleWrites = crowded.split('\n').filter(line => /^• .*آخر كتابة بلا تأكيد محفوظ/u.test(line)).length;
   assert.ok(visibleWrites > 0 && visibleWrites < 46, 'the total includes unconfirmed rows beyond the reply limit');
-  assert.match(await status(5, '/sync'), /الملفات: 49 · بها مشكلة: 49 · كتابة غير مؤكّدة: 47(?:\n|$)/u);
+  const allCrowded = await status(5, '/sync');
+  assert.match(allCrowded, /الملفات: 49 · بها مشكلة: 49 · كتابة غير مؤكّدة: 47(?:\n|$)/u);
+  const allVisible = allCrowded.split('\n').filter(line => line.startsWith('• '));
+  const firstHidden = [...months.slice(0, 46)].reverse()[allVisible.length - 1];
+  assert.equal(copy(allCrowded), `/sync ${firstHidden} id a`);
+  const focused = await status(8, copy(allCrowded));
+  assert.match(focused, /الملفات: 1 · بها مشكلة: 1 · كتابة غير مؤكّدة: 1(?:\n|$)/u);
+  const focusedRow = focused.split('\n').find(line => line.startsWith(`• أحمد التجريبي · ${firstHidden}: `));
+  assert.match(focusedRow, /آخر كتابة بلا تأكيد محفوظ/u);
+  assert.doesNotMatch(focused, /سارة التجريبية/u);
   assert.match(await status(6, '/sync 2026-12 id b'), /الملفات: 1 · بها مشكلة: 1 · كتابة غير مؤكّدة: 1(?:\n|$)/u);
   assert.deepEqual(settings(), beforeCrowded);
 });
