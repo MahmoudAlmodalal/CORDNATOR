@@ -72,6 +72,11 @@ test('plan week previews require direct messages with usable message IDs', async
   const { parsePlanWeekCommand } = require('../src/plan-week-input');
   const text = '/planweek ٤٢ ٢';
   assert.deepEqual(parsePlanWeekCommand({ message_id: 8, text }), { taskId: 42, choice: '2', token: undefined });
+  assert.deepEqual(parsePlanWeekCommand({ message_id: 8, text: '/planweek\t٤٢\u00a0٢' }),
+    { taskId: 42, choice: '2', token: undefined });
+  for (const multiline of ['/planweek\n42 2', '/planweek 42\r\nclear', '/planweek 42 2\u2029abcdef0123456789']) {
+    assert.deepEqual(parsePlanWeekCommand({ message_id: 8, text: multiline }), { taskId: null });
+  }
   for (const message_id of [0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1, undefined]) {
     assert.equal(parsePlanWeekCommand({ message_id, text }), null);
   }

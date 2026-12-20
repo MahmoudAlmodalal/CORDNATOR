@@ -8,7 +8,7 @@ const { kpiHoldKey, parseKpiHold } = require('./kpi-hold-receipt');
 const { sendCommandReply } = require('./command-reply');
 
 function resolveKpiHold(db, trainers, { noteId, action, token }) {
-  if (noteId == null) return 'أرسل /kpihold 42 hold لمراجعة استثناء التقييم، أو /kpihold 42 clear لمراجعة إلغائه.';
+  if (noteId == null) return 'اكتب الأمر في سطر واحد: /kpihold 42 hold لمراجعة استثناء التقييم، أو /kpihold 42 clear لمراجعة إلغائه.';
   let directory, targets;
   try { directory = readDirectory(trainers); targets = sheetTargets(trainers); }
   catch { return 'إعدادات ربط Google Sheets غير صالحة. راجع /sync قبل استثناء التقييم.'; }

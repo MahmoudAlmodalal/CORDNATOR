@@ -1788,6 +1788,10 @@ for (const outside of [false, true]) test(
   const confirm = confirmation();
   assert.ok(confirm);
   assert.equal(decision(), undefined);
+  await command(146, confirm.replace(/ (?=[a-f0-9]{16}$)/u, '\n'));
+  assert.match(inbox.at(-1), /سطر واحد/u);
+  assert.equal(decision(), undefined);
+  assert.deepEqual(saved(), before);
   const changed = { ...trainer, google_sheets: { '2026-01': 'synthetic-other-workbook' } };
   await command(31, confirm, { trainers: [changed] });
   assert.match(inbox.at(-1), /لم يُحفظ الاختيار/u);
@@ -5908,6 +5912,10 @@ test('a private coordinator can preview, confirm and undo a hold for one invalid
   assert.ok(hold);
   assert.match(messages.at(-1), /التقييم #41 · مدرب تجريبي · 2026-12/u);
   assert.equal(receipt(), undefined);
+  await command(64, hold.replace(/ (?=[a-f0-9]{16}$)/u, '\n'));
+  assert.match(messages.at(-1), /سطر واحد/u);
+  assert.equal(receipt(), undefined);
+  assert.deepEqual(events, []);
   assert.deepEqual(archive(), original);
   assert.ok(messages.every(text => !/٨٠٪|٨٢٪|fixture-kpi-month|bad date/u.test(text)));
 
@@ -6072,8 +6080,10 @@ test('hold commands reject forwarded text, unsafe IDs and unsupported actions', 
   const { parseKpiHoldCommand } = require('../src/kpi-hold-input');
   assert.deepEqual(parseKpiHoldCommand({ message_id: 1, text: '/kpihold #٤١ hold' }),
     { noteId: 41, action: 'hold', token: undefined });
+  assert.deepEqual(parseKpiHoldCommand({ message_id: 1, text: '/kpihold\t#٤١\u00a0hold' }),
+    { noteId: 41, action: 'hold', token: undefined });
   for (const text of ['/kpihold -1 hold', '/kpihold 9007199254740992 hold', '/kpihold 41 delete',
-    '/kpihold 41 clear ffff', '/kpihold 41 hold 1234567890abcdef extra']) {
+    '/kpihold 41 clear ffff', '/kpihold 41 hold 1234567890abcdef extra', '/kpihold\n41 hold', '/kpihold 41\u2028hold']) {
     assert.deepEqual(parseKpiHoldCommand({ message_id: 1, text }), { noteId: null }, text);
   }
   assert.equal(parseKpiHoldCommand({ message_id: 1, text: '/kpihold 41 hold', forward_origin: {} }), null);

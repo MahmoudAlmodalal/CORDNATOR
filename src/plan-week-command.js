@@ -36,7 +36,7 @@ function unavailablePlanWeek(db, targets, taskId) {
 }
 
 function resolvePlanWeekCommand(db, trainers, { taskId, choice, token }) {
-  if (taskId == null) return 'أرسل /planweek 42 3 لمراجعة اختيار الأسبوع الثالث، أو /planweek 42 clear لمراجعة إلغائه.';
+  if (taskId == null) return 'اكتب الأمر في سطر واحد: /planweek 42 3 لمراجعة اختيار الأسبوع الثالث، أو /planweek 42 clear لمراجعة إلغائه.';
   let targets;
   try { readDirectory(trainers); targets = sheetTargets(trainers); }
   catch { return 'إعدادات ربط Google Sheets غير صالحة. راجع /sync قبل اختيار الأسبوع.'; }
