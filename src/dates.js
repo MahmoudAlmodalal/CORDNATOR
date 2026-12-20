@@ -261,6 +261,7 @@ const hourName = word => writtenHours.get(word?.replace(/\s+/gu, ' '));
 const labeledClock = new RegExp(String.raw`الساع[ةه]\s*(\d[\d:]*|${namedHour})(?:\s*(${clockFraction})(?![\p{L}\p{M}\p{N}_]))?`, 'u');
 const standaloneClock = new RegExp(String.raw`^(?:(الساع[ةه])\s*)?(\d{1,2}|${namedHour})(?:\s*(${clockFraction}))?(?:\s*(${clockQualifierWords}))?$`, 'u');
 const standaloneNumericClock = new RegExp(String.raw`^(?:الساع[ةه]\s*)?([01]?\d|2[0-3]):([0-5]\d)(?:\s*(${clockQualifierWords}))?$`, 'u');
+const standaloneClockPrefix = new RegExp(String.raw`^(${clockQualifierWords})${inlineSpace}(?:عند${inlineSpace})?`, 'u');
 const clockPeriodBefore = new RegExp(String.raw`(?<![\p{L}\p{M}\p{N}_])(${periodWords})\s+(?:عند\s+)?$`, 'u');
 const localClockPeriodBefore = new RegExp(String.raw`(?<![\p{L}\p{M}\p{N}_])(${localClockQualifiers})${inlineSpace}(?:عند${inlineSpace})?$`, 'u');
 const clockPeriodAfter = new RegExp(String.raw`^\s*(${periodWords})(?![\p{L}\p{M}\p{N}_])`, 'u');
@@ -285,6 +286,10 @@ function clockPeriod(text, match, hour) {
   const second = alternative && adjacentClockQualifier(tail.slice(suffixPeriod[0].length + alternative[0].length))?.[1];
   if (second && (periodOf(afterWord) !== periodOf(second) ||
       isNightBoundary(afterWord, hour) !== isNightBoundary(second, hour))) return { period: null, conflictingPeriod: true };
+  return clockQualifierPair(beforeWord, afterWord, hour);
+}
+
+function clockQualifierPair(beforeWord, afterWord, hour) {
   const before = periodOf(beforeWord);
   const after = periodOf(afterWord);
   const nightBefore = isNightBoundary(beforeWord, hour);
@@ -533,13 +538,19 @@ function enterDueTime(draft, text) {
   if (!draft?.day || draft.alternatives || typeof text !== 'string') return null;
   if (draft.hour !== null && !draft.nightBoundary) return null;
   const normalized = normalize(text.trim()).replace(localReplyZone, '');
-  const clock = normalized.match(standaloneNumericClock);
+  const prefix = standaloneClockPrefix.exec(normalized);
+  // The whole reply must still be a clock, not a sentence or a second line.
+  if (prefix && /[\r\n\u2028\u2029]/u.test(normalized)) return null;
+  const standalone = prefix ? normalized.slice(prefix[0].length) : normalized;
+  const before = prefix?.[1];
+  const clock = standalone.match(standaloneNumericClock);
   if (clock) {
     const [, rawHour, rawMinute, qualifier] = clock;
-    if (!qualifier) return finishExactClock(draft, rawHour, rawMinute);
-    const hour = Number(rawHour), minute = Number(rawMinute), period = periodOf(qualifier);
-    if (incompatiblePeriod(hour, period)) return null;
-    if (isNightBoundary(qualifier, hour)) {
+    if (!before && !qualifier) return finishExactClock(draft, rawHour, rawMinute);
+    const hour = Number(rawHour), minute = Number(rawMinute);
+    const { period, conflictingPeriod, nightBoundary } = clockQualifierPair(before, qualifier, hour);
+    if (conflictingPeriod) return null;
+    if (nightBoundary) {
       const { beforeHour, ...base } = draft;
       return finish({ ...base, hour, minute, period: null, nightBoundary: true });
     }
@@ -548,15 +559,15 @@ function enterDueTime(draft, text) {
   }
   if (draft.nightBoundary) return null;
   // Accept only a standalone time in a reply; don't treat other messages as a deadline.
-  const spoken = normalized.match(standaloneClock);
+  const spoken = standalone.match(standaloneClock);
   if (!spoken) return null;
   const [, label, rawHour, fraction, qualifier] = spoken;
-  if (!label && !fraction && !qualifier && !draft.period) return null;
+  if (!label && !fraction && !before && !qualifier && !draft.period) return null;
   const hour = hourName(rawHour) ?? Number(rawHour);
   const { beforeHour, minute } = spokenMinutes(fraction);
-  if (hour > 23 || minute > 59 || incompatiblePeriod(hour, periodOf(qualifier))) return null;
-  const nightBoundary = isNightBoundary(qualifier, hour);
-  const period = hour === 0 || hour > 12 ? '24h' : nightBoundary ? null : periodOf(qualifier) ?? draft.period;
+  const { period: qualifiedPeriod, conflictingPeriod, nightBoundary } = clockQualifierPair(before, qualifier, hour);
+  if (hour > 23 || minute > 59 || conflictingPeriod) return null;
+  const period = hour === 0 || hour > 12 ? '24h' : nightBoundary ? null : qualifiedPeriod ?? draft.period;
   return finish({ ...draft, hour, minute, period, ...(beforeHour ? { beforeHour } : {}),
     ...(nightBoundary ? { nightBoundary: true } : {}) });
 }

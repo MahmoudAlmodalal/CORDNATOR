@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { parseDue, duePrompt, clarifyDue, startDue, enterDueDate, enterDueTime, changeDueDay, readDueDraft,
-  formatDeadline, formatSavedDeadline, validCalendarDay, deadlineReplyRange } = require('../src/dates');
+  formatDeadline, formatSavedDeadline, validCalendarDay, deadlineReplyRange, deadlineReplyHasForeignZone } = require('../src/dates');
 
 test('calendar days reject year zero while retaining valid calendar boundaries', () => {
   assert.equal(validCalendarDay('0000-02-29'), false);
@@ -3318,4 +3318,30 @@ test('a colloquial period immediately before an explicit clock qualifies that cl
   const zone = parseDue('التسليم بكرا المسا الساعة ٥ بتوقيت القاهرة', at);
   assert.equal(zone.dueAt, null);
   assert.equal(zone.draft?.zoneReview, true);
+});
+
+test('a coordinator can reply to a deadline card with the period before a clock', () => {
+  const at = '2026-12-31T22:10:00Z';
+  const draft = parseDue('التسليم بكرا الصبح', at).draft;
+  for (const [phrase, expected] of [
+    ['المسا الساعة ٥', '2027-01-02T15:00:00.000Z'],
+    ['بعد الظهر الساعة ٥ ونص', '2027-01-02T15:30:00.000Z'],
+    ['الصبح الساعة ٩', '2027-01-02T07:00:00.000Z'],
+    ['المسا الساعة ٥ بتوقيت القدس', '2027-01-02T15:00:00.000Z'],
+    ['المسا ٥:٣٠', '2027-01-02T15:30:00.000Z'],
+    ['المسا الساعة ٥ المسا', '2027-01-02T15:00:00.000Z'],
+    ['الساعة ٥ المسا', '2027-01-02T15:00:00.000Z'],
+  ]) assert.equal(enterDueTime(draft, phrase)?.dueAt, expected, phrase);
+  for (const phrase of [
+    'المسا الساعة ٩ الصبح', 'الصبح ١٧:٣٠', 'المسا\nالساعة ٥',
+    'المسا الساعة\n٥', 'المسا الساعة ٥ صفحات', 'المسا الساعة ٥ بتوقيت القاهرة',
+    'بالليل الساعة ١٢ صباحًا',
+  ]) assert.equal(enterDueTime(draft, phrase), null, phrase);
+  assert.equal(deadlineReplyHasForeignZone(draft, 'المسا الساعة ٥ بتوقيت القاهرة'), true);
+  assert.equal(deadlineReplyHasForeignZone(draft, 'المسا الساعة ٥ بتوقيت القدس'), false);
+  const midnight = enterDueTime(draft, 'بالليل الساعة ١٢');
+  assert.equal(midnight?.dueAt, null);
+  assert.equal(midnight?.draft.nightBoundary, true);
+  assert.equal(midnight?.draft.day, '2027-01-02');
+  assert.equal(enterDueTime({ ...draft, hour: 9 }, 'المسا الساعة ٥'), null);
 });
