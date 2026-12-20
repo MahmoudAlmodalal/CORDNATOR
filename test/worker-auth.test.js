@@ -771,43 +771,55 @@ test('Excel export is marked complete only after confirmed delivery to the coord
   } });
   await assert.rejects(request(1), /Telegram sendDocument: missing or mismatched chat confirmation/u);
   assert.deepEqual(downloads, ['أرشيف الرسائل.xlsx']);
-  await request(1);
-  await request(1);
-  assert.deepEqual(downloads, ['أرشيف الرسائل.xlsx', 'أرشيف الرسائل.xlsx', 'متابعة التكليفات.xlsx']);
+  for (let i = 0; i < 2; i++) {
+    assert.deepEqual(await (await request(1)).json(), { ok: true, exported: false, unconfirmed: true });
+  }
+  assert.deepEqual(downloads, ['أرشيف الرسائل.xlsx']);
   await request(2);
-  assert.deepEqual(downloads.slice(3), ['أرشيف الرسائل.xlsx', 'متابعة التكليفات.xlsx']);
+  assert.deepEqual(downloads.slice(1), ['أرشيف الرسائل.xlsx', 'متابعة التكليفات.xlsx']);
 });
 
-test('/export never checkpoints a missing or contradictory workbook receipt', async t => {
-  const { db, call } = workerTracker(t);
-  const downloads = [];
-  const state = () => db.prepare("SELECT value FROM settings WHERE key='telegram_export:1:14'").get()?.value;
-  fixtureFetch = async (address, options) => {
-    const url = new URL(address);
-    assert.equal(url.hostname, 'api.telegram.org');
-    assert.ok(url.pathname.endsWith('/sendDocument'));
-    const file = options.body.get('document');
-    const count = downloads.push(file.name);
-    const message = { message_id: 100 + count, chat: { id: 1 } };
-    if (count !== 2) {
-      message.document = { file_id: 'synthetic-file', file_unique_id: 'synthetic-unique' };
-      if (count === 3) message.document.file_name = 'unrelated.xlsx';
-      if (count === 4) message.document.file_size = file.size - 1;
-    }
-    return Response.json({ ok: true, result: message });
-  };
-  const request = () => call('/update', { message: {
-    message_id: 14, text: '/export', from: { id: 1 }, chat: { id: 1, type: 'private' },
-  } });
-  for (let i = 0; i < 3; i++) {
-    await assert.rejects(request(), /Telegram sendDocument: missing or mismatched document confirmation/u);
-    assert.match(state(), /^archive:/u);
-  }
-  await request();
-  assert.equal(state(), '1');
-  await request();
-  assert.deepEqual(downloads, ['أرشيف الرسائل.xlsx', ...Array(4).fill('متابعة التكليفات.xlsx')]);
-});
+for (const fault of ['missing document', 'different name', 'different size', 'missing message ID']) {
+  test(`/export holds a tracking receipt with ${fault} instead of resending it`, async t => {
+    const { db, call } = workerTracker(t);
+    const downloads = [], reports = [];
+    const state = id => db.prepare('SELECT value FROM settings WHERE key=?').get('telegram_export:1:' + id)?.value;
+    fixtureFetch = async (address, options) => {
+      const url = new URL(address);
+      assert.equal(url.hostname, 'api.telegram.org');
+      if (url.pathname.endsWith('/sendMessage')) {
+        reports.push(JSON.parse(options.body).text);
+        return Response.json({ ok: true, result: { message_id: 200 + reports.length, chat: { id: 1 } } });
+      }
+      assert.ok(url.pathname.endsWith('/sendDocument'));
+      const file = options.body.get('document');
+      const count = downloads.push(file.name);
+      if (count !== 2) return documentReceipt(file, 100 + count);
+      const message = { message_id: 102, chat: { id: 1 },
+        document: { file_id: 'synthetic-file', file_name: file.name, file_size: file.size } };
+      if (fault === 'missing document') delete message.document;
+      if (fault === 'different name') message.document.file_name = 'unrelated.xlsx';
+      if (fault === 'different size') message.document.file_size--;
+      if (fault === 'missing message ID') delete message.message_id;
+      return Response.json({ ok: true, result: message });
+    };
+    const request = (message_id, text = '/export') => call('/update', { message: {
+      message_id, text, from: { id: 1 }, chat: { id: 1, type: 'private' },
+    } });
+    await assert.rejects(request(14), fault === 'missing message ID'
+      ? /Telegram sendDocument: missing or invalid message ID/u : /Telegram sendDocument: missing or mismatched document confirmation/u);
+    assert.equal(state(14), 'tracking-unconfirmed');
+    assert.deepEqual(await (await request(14)).json(), { ok: true, exported: false, unconfirmed: true });
+    await request(15, '/sync');
+    assert.match(reports.at(-1), /تأكّد إرسال الأرشيف؛ تعذّر تأكيد وصول ملف المتابعة/u);
+    assert.doesNotMatch(reports.at(-1), /unrelated\.xlsx|synthetic-file/u);
+    assert.deepEqual(downloads, ['أرشيف الرسائل.xlsx', 'متابعة التكليفات.xlsx']);
+    assert.deepEqual(await (await request(16)).json(), { ok: true, exported: true });
+    assert.equal(state(14), 'tracking-unconfirmed');
+    assert.equal(state(16), '1');
+    assert.deepEqual(downloads.slice(2), ['أرشيف الرسائل.xlsx', 'متابعة التكليفات.xlsx']);
+  });
+}
 
 for (const fileIndex of [1, 2]) {
   for (const failure of ['http', 'local', 'receipt']) test(`/export does not replay workbook ${fileIndex} after a ${failure} timeout`, async t => {

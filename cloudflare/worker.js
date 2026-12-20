@@ -161,8 +161,8 @@ function telegramApi(token, chatId) {
       if (status != null || !res.ok || data?.ok !== true) {
         throw new ProviderRequestError('Telegram sendDocument', status, data?.parameters?.retry_after, res.headers?.get('Retry-After'));
       }
-      if (!usableMessageId(data.result?.message_id)) throw new Error('Telegram sendDocument: missing or invalid message ID');
-      if (!sentToChat(data.result)) throw new Error('Telegram sendDocument: missing or mismatched chat confirmation');
+      if (!usableMessageId(data.result?.message_id)) throw new TelegramDocumentUnconfirmedError('missing or invalid message ID');
+      if (!sentToChat(data.result)) throw new TelegramDocumentUnconfirmedError('missing or mismatched chat confirmation');
       const document = data.result.document;
       // A successful message can only checkpoint the workbook if it carries
       // a file. The Bot API may omit the original name and byte count.
@@ -170,7 +170,7 @@ function telegramApi(token, chatId) {
           || (document.file_name !== undefined && (typeof document.file_name !== 'string'
             || document.file_name.normalize('NFC') !== filename.normalize('NFC')))
           || (document.file_size !== undefined && document.file_size !== buffer.byteLength)) {
-        throw new Error('Telegram sendDocument: missing or mismatched document confirmation');
+        throw new TelegramDocumentUnconfirmedError('missing or mismatched document confirmation');
       }
     },
   };

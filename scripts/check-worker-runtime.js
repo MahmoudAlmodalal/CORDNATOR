@@ -302,8 +302,8 @@ async function check(bundle, tooling) {
     assert.equal(sends[5].reply_parameters?.message_id, 101);
     await webhook(exportRequest, { ok: true, exported: true });
     assert.deepEqual(downloads, [...bothFiles, ...bothFiles]);
-    await webhook(partialExport, { ok: true, exported: true });
-    assert.deepEqual(downloads, [...bothFiles, ...bothFiles, bothFiles[1]]);
+    await webhook(partialExport, { ok: true, exported: false, unconfirmed: true });
+    assert.deepEqual(downloads, [...bothFiles, ...bothFiles]);
     await webhook({ message_id: 9, text: '/pending رد مقترح #أحمد' });
     assert.match(sends.at(-1).text, /لا توجد تكليفات مفتوحة لها ردّ مقترح/u);
     await webhook({ ...forward, message_id: 10, text: 'رفعت تقرير الحضور',
@@ -313,7 +313,7 @@ async function check(bundle, tooling) {
     assert.match(sends.at(-1).text, /تقرير الحضور[^\n]+بانتظار الرد[^\n]+ردّ مقترح بانتظار التأكيد[^\n]+#1/u);
     assert.doesNotMatch(sends.at(-1).text, /رفعت تقرير الحضور/u);
     assert.equal(sends.at(-1).reply_parameters?.message_id, 11);
-    assert.deepEqual(downloads, [...bothFiles, ...bothFiles, bothFiles[1]], 'the task report did not trigger downloads');
+    assert.deepEqual(downloads, [...bothFiles, ...bothFiles], 'the task report did not trigger downloads');
     await webhook({ ...forward, message_id: 12, text: 'يرجى إرسال تقرير الفرز التجريبي',
       forward_origin: { ...forward.forward_origin, sender_user: { id: 7 } } });
     const intakeCardId = 100 + sends.length;
@@ -328,7 +328,7 @@ async function check(bundle, tooling) {
     assert.match(sends.at(-1).text, /لا توجد رسائل أخرى بعد هذا الرقم/u);
     assert.equal(sends.at(-1).reply_parameters?.message_id, 15);
     await webhook({ message_id: 16, text: '/sync' });
-    assert.match(sends.at(-1).text, /آخر طلب Excel مسجّل في Telegram \(#8\): تأكّد إرسال الملفّين/u);
+    assert.match(sends.at(-1).text, /آخر طلب Excel مسجّل في Telegram \(#8\): تأكّد إرسال الأرشيف؛ تعذّر تأكيد وصول ملف المتابعة/u);
     assert.match(sends.at(-1).text, /رسائل بانتظار الفرز: 1[^\n]+\/pending فرز/u);
     assert.match(sends.at(-1).text, /ردود بانتظار تأكيد الربط: 1[^\n]+\/pending مراجعة/u);
     assert.doesNotMatch(sends.at(-1).text, /تقرير الفرز التجريبي|رفعت تقرير الحضور/u);
@@ -348,7 +348,7 @@ async function check(bundle, tooling) {
     await webhook({ message_id: 22, text: '/correction ١٠' });
     assert.match(edits.at(-1).text, /راجِع التعديل ثم أكّده/u);
     assert.equal(sends.at(-1).reply_parameters?.message_id, replyCardId);
-    assert.deepEqual(downloads, [...bothFiles, ...bothFiles, bothFiles[1]], 'intake did not trigger downloads');
+    assert.deepEqual(downloads, [...bothFiles, ...bothFiles], 'intake did not trigger downloads');
     rejectNextCard = true;
     await webhook({ ...forward, message_id: 26, text: 'أرسل التقرير الخاص بقائمة التسليم' }, null);
     const sentBeforeReport = sends.length;
@@ -396,7 +396,7 @@ async function check(bundle, tooling) {
     await webhook({ message_id: 25, text: '/pending تصحيح' });
     assert.match(sends.at(-1).text, /مسودّات التصحيح المعلّقة: 1[^]*رسالة #10/u);
     await webhook({ message_id: 18, text: '/export' }, null);
-    assert.deepEqual(downloads, [...bothFiles, ...bothFiles, bothFiles[1]], 'the invalid directory blocks exports');
+    assert.deepEqual(downloads, [...bothFiles, ...bothFiles], 'the invalid directory blocks exports');
     await restart();
     const beforeTapReplay = [edits.length, sends.length, downloads.length, answers.length];
     await update(heldTap);
@@ -3006,6 +3006,24 @@ async function check(bundle, tooling) {
     await runtime.dispose();
     runtime = undefined;
     console.log('Local workerd held interrupted Excel sends after restart and sent both files only for a fresh request.');
+
+    runtime = boot();
+    const beforeIncompleteReceipt = downloads.length;
+    const incompleteExcel = { message_id: 2167, text: '/export' };
+    trackingFailure = 'wrong-size';
+    await webhook(incompleteExcel, null);
+    assert.deepEqual(downloads.slice(beforeIncompleteReceipt), ['أرشيف الرسائل.xlsx', 'متابعة التكليفات.xlsx']);
+    await restart();
+    await webhook(incompleteExcel, { ok: true, exported: false, unconfirmed: true });
+    await webhook({ message_id: 2168, text: '/sync' });
+    assert.match(sends.at(-1).text, /تأكّد إرسال الأرشيف؛ تعذّر تأكيد وصول ملف المتابعة/u);
+    assert.equal(downloads.length, beforeIncompleteReceipt + 2);
+    await webhook({ message_id: 2169, text: '/export' }, { ok: true, exported: true });
+    assert.deepEqual(downloads.slice(beforeIncompleteReceipt + 2), ['أرشيف الرسائل.xlsx', 'متابعة التكليفات.xlsx']);
+    await runtime.dispose();
+    runtime = undefined;
+    console.log('Local workerd withheld a repeated download after an incomplete file receipt and allowed a fresh request.');
+
 
     stateDir = mkdtempSync(join(dataDir, 'replacement-day-probe-'));
     runtime = boot();
