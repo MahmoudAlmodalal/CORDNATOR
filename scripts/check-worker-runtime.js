@@ -1795,7 +1795,7 @@ async function check(bundle, tooling) {
         chosen: '١٨:٣٠', localTime: '18:30', utcTime: '16:30', replayOriginal: true },
       { name: 'before-clock-upper-bound', anchor: '2020-12-31T14:00:00Z', when: 'بكرا قبل الساعة ١٧',
         day: '2021-01-01', forwardDelay: 21600, chosen: '١٦:٣٠', localTime: '16:30', utcTime: '14:30',
-        replayOriginal: true },
+        replayOriginal: true, clockBound: true },
       { name: 'sunset-without-exact-hour', anchor: '2020-12-31T14:00:00Z', when: 'بكرا قبل الغروب',
         day: '2021-01-01', forwardDelay: 21600, chosen: 'بعد الظهر الساعة ٤ ونص بتوقيت القدس', localTime: '16:30', utcTime: '14:30',
         replayOriginal: true, rejected: ['المسا الساعة ٩ الصبح'] },
@@ -1825,6 +1825,7 @@ async function check(bundle, tooling) {
         assert.match(sends.at(-1).text, /وقت دقيق/u);
       }
       if (fixture.replacementClock) assert.match(sends.at(-1).text, /ورد استبدال للساعة/u);
+      if (fixture.clockBound) assert.match(sends.at(-1).text, /المذكور حدّ للوقت/u);
       if (fixture.invalidCorrectionClock) assert.match(sends.at(-1).text, /الساعة المصححة غير صالحة/u);
       if (fixture.clockRange) {
         assert.match(sends.at(-1).text, /اليوم المختار \(لم يُحفظ\): 2021-01-01 بتوقيت القدس/u);
@@ -1865,6 +1866,12 @@ async function check(bundle, tooling) {
       assert.equal(beforeMorning.last_reminder_for, null);
 
       runtime = boot();
+      if (fixture.clockBound) {
+        assert.equal(savedHourDraft.clockBoundReview, true);
+        await webhook({ message_id: 1756, text: '/pending توضيح الموعد' });
+        assert.match(sends.at(-1).text, /حدّ للوقت يحتاج ساعة تسليم دقيقة · \/task 1751$/u);
+        assert.doesNotMatch(sends.at(-1).text, /قبل الساعة|١٧:/u);
+      }
       if (fixture.replacementClock) {
         await webhook({ message_id: 1756, text: '/pending توضيح الموعد' });
         assert.match(sends.at(-1).text, / · ورد استبدال للساعة · \/task 1751$/u);

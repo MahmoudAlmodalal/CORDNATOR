@@ -161,6 +161,7 @@ function summaryPages(db, now, {
       else if (deadlineChoices && draft?.rangeReview) when += ' · نطاق تواريخ يحتاج موعدًا محددًا';
       else if (deadlineChoices && draft?.calendarReview) when += ' · بداية السنة أو نهايتها تحتاج موعدًا محددًا';
       else if (deadlineChoices && draft?.clockRangeReview) when += ' · نطاق ساعات يحتاج وقتًا محددًا';
+      else if (deadlineChoices && draft?.clockBoundReview) when += ' · حدّ للوقت يحتاج ساعة تسليم دقيقة';
       else if (deadlineChoices && draft?.nightBoundary) when += ' · اختر بداية اليوم أو نهايته';
       else if (deadlineChoices && draft?.alternatives) when += draft.repeated
         ? ' · ساعة مكرّرة؛ اختر المرة المقصودة' : ' · ساعة غير موجودة بسبب تغيير التوقيت';
@@ -176,9 +177,9 @@ function summaryPages(db, now, {
     const suffix = ` — ${statuses[row.status]} · ${when}${review} · ${reference}`;
     // Reserve room for the trainer and deadline even when one title fills a page.
     const maxTitle = limit - continuation.length - trainer.length - prefix.length - suffix.length - linkHint.length;
-    // Task titles are copied from the request and can include the foreign clock.
+    // Task titles are copied from the request and can include the foreign clock or bound.
     // Use the task number for this review instead of repeating that text.
-    const title = deadlineChoices && draft?.zoneReview ? 'تكليف #' + row.id : row.title;
+    const title = deadlineChoices && (draft?.zoneReview || draft?.clockBoundReview) ? 'تكليف #' + row.id : row.title;
     const item = prefix + preview(title, maxTitle) + suffix;
     let group = trainerId === row.trainer_id ? '' : trainer;
     const broken = offersCard && !row.has_task_card;

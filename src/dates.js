@@ -50,6 +50,12 @@ function readDueDraft(raw) {
       draft.hour !== null || draft.minute !== 0 || draft.period !== null ||
       draft.zoneReview != null || draft.alternatives != null ||
       draft.repeated != null || draft.beforeHour != null || draft.nightBoundary != null))) return null;
+  // A before/after bound may still need either the day, period or hour.
+  if (Object.hasOwn(draft, 'clockBoundReview') && (draft.clockBoundReview !== true ||
+      draft.zoneReview != null || reviews.length || draft.alternatives != null ||
+      draft.repeated != null || draft.nightBoundary != null || draft.period === '24h' ||
+      (draft.hour !== null && draft.period !== null) ||
+      (draft.hour === null && (draft.minute !== 0 || draft.beforeHour != null)))) return null;
   if (draft.nightBoundary != null && (draft.nightBoundary !== true || draft.hour !== 12 ||
       draft.period !== null || draft.alternatives != null)) return null;
   if (draft.alternatives != null) {
@@ -482,6 +488,10 @@ function ordinaryCalendarCandidates(text, anchor) {
 const hourIn24 = (hour, period) => period === 'am' ? hour % 12 : period === 'pm' ? hour % 12 + 12 : hour;
 
 function finish(draft) {
+  if (draft.clockBoundReview && (draft.nightBoundary || (draft.day && draft.period && draft.hour !== null))) {
+    const { clockBoundReview, ...resolved } = draft;
+    draft = resolved;
+  }
   if ((draft.clockRangeReview || draft.replacedClockReview || draft.invalidCorrectionClockReview) && (draft.hour !== null || draft.period !== null)) {
     // Once a new hour or period is selected, don't carry the old ambiguity into the new draft.
     const { clockRangeReview, replacedClockReview, invalidCorrectionClockReview, ...chosen } = draft;
@@ -1274,7 +1284,7 @@ function parseDue(text, anchorIso) {
   }
   // "Before/after 17:00" gives a bound, not an exact delivery time.
   if (hasClockBound(deadlineText, day)) {
-    return finish({ ...dateDraft, hour: null, minute: 0, period: null });
+    return finish({ ...dateDraft, hour: null, minute: 0, period: null, clockBoundReview: true });
   }
   // Inline corrections and slash choices change how we compare clocks,
   // not how day anchors and duration references are interpreted.
@@ -1330,7 +1340,8 @@ function duePrompt(draft) {
         ? `\nالوقت المكتوب: ${String(hourIn24(hour, period)).padStart(2, '0')}:${String(minute).padStart(2, '0')} بتوقيت القدس.` : '';
       const range = draft.invalidCorrectionClockReview ? ' الساعة المصححة غير صالحة؛ بعد اختيار اليوم حدّد وقتًا صالحًا.'
         : draft.replacedClockReview ? ' ورد استبدال للساعة؛ بعد اختيار اليوم حدّد وقت التسليم.'
-        : draft.clockRangeReview ? ' المذكور نطاق ساعات؛ بعد اختيار اليوم حدّد وقتًا دقيقًا واحدًا.' : '';
+        : draft.clockRangeReview ? ' المذكور نطاق ساعات؛ بعد اختيار اليوم حدّد وقتًا دقيقًا واحدًا.'
+          : draft.clockBoundReview ? ' المذكور حدّ للوقت؛ بعد اختيار اليوم حدّد ساعة التسليم.' : '';
       return { text: `وجدت أكثر من تاريخ. اختر الموعد المقصود أو افتح التقويم، ${typedDate}${clock}${range}`, options };
     }
     const options = Array.from({ length: 7 }, (_, i) => {
@@ -1351,16 +1362,18 @@ function duePrompt(draft) {
         : draft.yearReview ? 'السنة غير واضحة في التاريخ المكتوب. اختر التاريخ الكامل والوقت.'
           : draft.rangeReview ? 'المذكور نطاق تواريخ. اختر يومًا وساعة محدّدين بتوقيت القدس.'
             : draft.clockRangeReview ? 'المذكور نطاق ساعات. اختر يومًا ووقتًا دقيقًا واحدًا بتوقيت القدس.'
+              : draft.clockBoundReview ? 'المذكور حدّ للوقت، وليس موعدًا دقيقًا. اختر اليوم والساعة بتوقيت القدس.'
               : draft.calendarReview ? 'لم يتحدّد يوم بداية السنة أو نهايتها. اختر التاريخ والوقت بتوقيت القدس.'
                 : 'في أي يوم يحين الموعد؟ اختر يومًا';
     return { text: `${reason} ${typedDate}`, options };
   }
-  const zoneHint = draft.zoneReview ? 'حدّد الساعة بتوقيت القدس. ' : '';
+  const timeHint = draft.zoneReview ? 'حدّد الساعة بتوقيت القدس. '
+    : draft.clockBoundReview ? 'المذكور حدّ للوقت، وليس ساعة تسليم دقيقة. ' : '';
   if (draft.nightBoundary) {
     const date = offset => shiftDay(draft.day, offset - (draft.beforeHour ? 1 : 0));
     const time = (draft.beforeHour ? '23:' : '00:') + String(draft.minute).padStart(2, '0');
     return {
-      text: zoneHint + 'أيّ منتصف ليل تقصد؟ اختر التاريخ والوقت، أو ردّ بوقت دقيق بتوقيت القدس لليوم المحدّد.',
+      text: timeHint + 'أيّ منتصف ليل تقصد؟ اختر التاريخ والوقت، أو ردّ بوقت دقيق بتوقيت القدس لليوم المحدّد.',
       options: [
         { label: 'بداية اليوم · ' + date(0) + ' ' + time, value: 'midStart' },
         { label: 'نهاية اليوم · ' + date(1) + ' ' + time, value: 'midEnd' },
@@ -1373,10 +1386,10 @@ function duePrompt(draft) {
       const hour = draft.period === 'pm' ? i + 12 : i;
       return { label: String(hour).padStart(2, '0') + ':00', value: 'h' + hour };
     });
-    return { text: zoneHint + 'في أي ساعة يحين الموعد؟ ردّ بوقت دقيق مثل 17:30 أو ٥ ونص مساءً.' + typedReplacement, options };
+    return { text: timeHint + 'في أي ساعة يحين الموعد؟ ردّ بوقت دقيق مثل 17:30 أو ٥ ونص مساءً.' + typedReplacement, options };
   }
   return {
-    text: zoneHint + (draft.invalidCorrectionClockReview ? 'الساعة المصححة غير صالحة. ردّ بوقت دقيق مثل 17:30، أو اختر الفترة ثم الساعة.'
+    text: timeHint + (draft.invalidCorrectionClockReview ? 'الساعة المصححة غير صالحة. ردّ بوقت دقيق مثل 17:30، أو اختر الفترة ثم الساعة.'
       : draft.replacedClockReview ? 'ورد استبدال للساعة. ردّ بوقت دقيق مثل 17:30، أو اختر الفترة ثم الساعة.'
       : draft.clockRangeReview ? 'المذكور نطاق ساعات. ردّ بوقت دقيق واحد مثل 17:30، أو اختر الفترة ثم الساعة.'
       : draft.hour === null ? 'اختر الفترة أو ردّ على البطاقة بوقت دقيق مثل 17:30 أو ٥ ونص مساءً.'

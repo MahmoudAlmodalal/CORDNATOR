@@ -3658,3 +3658,29 @@ test('a strict before-clock cutoff does not become the exact delivery deadline',
   assert.equal(parseDue('التسليم بكرا قبل صلاة الفجر', at).draft?.hour, null);
   assert.equal(parseDue('التسليم بكرا قبل الساعة ١٧ بتوقيت القاهرة', at).draft?.zoneReview, true);
 });
+
+test('a clock bound keeps its clarification reason without saving the cutoff', () => {
+  const at = '2026-12-31T14:00:00Z';
+  for (const phrase of ['أرسل التقرير بكرا قبل الساعة ١٧', 'أرسل التقرير بعد الساعة ١٧']) {
+    const initial = parseDue(phrase, at);
+    assert.equal(initial.dueAt, null);
+    assert.equal(initial.draft?.clockBoundReview, true);
+    assert.match(duePrompt(initial.draft).text, /حدّ للوقت/u);
+    const day = initial.draft.day ? initial : clarifyDue(initial.draft, '2027-01-01');
+    const partial = clarifyDue(day.draft, 'pm');
+    const reloaded = readDueDraft(JSON.stringify(partial.draft));
+    assert.equal(reloaded.clockBoundReview, true);
+    assert.equal(reloaded.hour, null);
+    assert.match(duePrompt(reloaded).text, /حدّ للوقت/u);
+    assert.equal(enterDueTime(reloaded, '١٦:٣٠')?.dueAt, '2027-01-01T14:30:00.000Z');
+    assert.equal(readDueDraft(JSON.stringify({ ...reloaded, zoneReview: true })), null);
+    assert.equal(readDueDraft(JSON.stringify({ ...reloaded, hour: 16 })), null);
+    assert.equal(readDueDraft(JSON.stringify({ ...reloaded, clockBoundReview: 'true' })), null);
+  }
+  const autumn = parseDue('أرسل التقرير اليوم بعد الساعة ١', '2025-10-26T09:30:00Z').draft;
+  const repeated = enterDueTime(autumn, 'الصبح الساعة ١ ونص');
+  assert.equal(repeated.dueAt, null);
+  assert.equal(repeated.draft.repeated, true);
+  assert.equal(repeated.draft.clockBoundReview, undefined);
+  assert.equal(clarifyDue(repeated.draft, 'dst1').dueAt, '2025-10-25T23:30:00.000Z');
+});
