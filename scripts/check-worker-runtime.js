@@ -3038,6 +3038,35 @@ async function check(bundle, tooling) {
     runtime = undefined;
     console.log('Local workerd accepted a new day and hour on the skipped-clock card, rejected the stale button, and reminded once.');
 
+    stateDir = mkdtempSync(join(dataDir, 'midnight-clock-reply-probe-'));
+    runtime = boot();
+    const nightClock = { ...datedRequest, message_id: 2090, text: 'أرسل التقرير بكرا الساعة ١٢ بالليل' };
+    const beforeNightClock = reminderAttempts.length;
+    await webhook(nightClock);
+    const nightCard = 100 + sends.length;
+    const nightEnd = deadlineButton(sends.at(-1), 'نهاية اليوم · 2020-01-17 00:00');
+    assert.match(sends.at(-1).text, /ردّ بوقت دقيق بتوقيت القدس لليوم المحدّد/u);
+    await restart();
+    const beforeNightReply = edits.length;
+    await webhook({ message_id: 2091, text: 'الساعة ١٢', reply_to_message: { message_id: nightCard } });
+    await webhook({ message_id: 2092, text: 'الصبح الساعة ٤ بتوقيت القاهرة', reply_to_message: { message_id: nightCard } });
+    assert.match(sends.at(-1).text, /ما انحفظ الموعد لأنه مكتوب بتوقيت مختلف/u);
+    await tick(200);
+    assert.equal(edits.length, beforeNightReply);
+    assert.equal(reminderAttempts.length, beforeNightClock);
+    await webhook({ message_id: 2093, text: 'الصبح الساعة ٤ بتوقيت القدس', reply_to_message: { message_id: nightCard } });
+    assert.match(edits.at(-1).text, /^الموعد: 2020-01-16 04:00$/mu);
+    const afterNightReply = edits.length;
+    await press(nightCard, nightEnd);
+    assert.match(answers.at(-1).text, /افتح أحدث بطاقة/u);
+    assert.equal(edits.length, afterNightReply);
+    await tick(200);
+    await tick(200);
+    assert.deepEqual(reminderAttempts.slice(beforeNightClock).map(msg => msg.reply_parameters?.message_id), [nightCard]);
+    await runtime.dispose();
+    runtime = undefined;
+    console.log('Local workerd accepted an exact spoken reply on a midnight card after restart and rejected the stale night-end button.');
+
     stateDir = mkdtempSync(join(dataDir, 'schedule-result-probe-'));
     runtime = boot();
     assert.match(await status(1601), /لم يُسجّل فحص مجدول بعد/u);

@@ -3529,3 +3529,21 @@ test('a full date and exact hour can replace a pending clock-change choice', () 
   assert.deepEqual(autumn, base);
   assert.match(duePrompt(autumn).text, /تاريخًا كاملًا ووقتًا دقيقًا/u);
 });
+
+test('a midnight-choice draft accepts an exact spoken replacement on the chosen day', () => {
+  const draft = parseDue('التسليم بكرا الساعة ١٢ بالليل', '2026-01-15T12:00:00Z').draft;
+  assert.equal(draft.nightBoundary, true);
+  assert.match(duePrompt(draft).text, /ردّ بوقت دقيق بتوقيت القدس/u);
+  for (const phrase of ['٠٤:٠٠', 'الصبح الساعة ٤', '٤ فجرًا', 'الصبح الساعة ٤ بتوقيت القدس']) {
+    assert.deepEqual(enterDueTime(draft, phrase), { dueAt: '2026-01-16T02:00:00.000Z', draft: null }, phrase);
+  }
+  assert.equal(enterDueTime(draft, 'الساعة ١٧')?.dueAt, '2026-01-16T15:00:00.000Z');
+  assert.equal(enterDueTime(draft, '٠٠:٠٠')?.dueAt, '2026-01-15T22:00:00.000Z');
+  for (const phrase of ['بالليل الساعة ١٢', 'الساعة ١٢', 'الساعة ٠ إلا ربع', '٤ صفحات', 'الصبح الساعة ٤ بتوقيت القاهرة']) {
+    assert.equal(enterDueTime(draft, phrase), null, phrase);
+  }
+  assert.equal(deadlineReplyHasForeignZone(draft, 'الصبح الساعة ٤ بتوقيت القاهرة'), true);
+  assert.equal(enterDueTime({ ...draft, hour: 11 }, 'الصبح الساعة ٤'), null);
+  assert.equal(clarifyDue(draft, 'midEnd').dueAt, '2026-01-16T22:00:00.000Z');
+  assert.equal(enterDueDate(draft, '١٧ يناير ٢٠٢٦ الصبح الساعة ٤')?.dueAt, '2026-01-17T02:00:00.000Z');
+});

@@ -530,7 +530,7 @@ function finishExactClock(draft, hour, minute) {
 }
 
 function freshClockDraft(draft) {
-  const checked = draft.alternatives ? readDueDraft(JSON.stringify(draft)) : draft;
+  const checked = (draft.alternatives || draft.nightBoundary) ? readDueDraft(JSON.stringify(draft)) : draft;
   if (!checked) return null;
   const { alternatives, repeated, beforeHour, nightBoundary, zoneReview, ...rest } = checked;
   return { ...rest, hour: null, minute: 0, period: null };
@@ -571,12 +571,12 @@ function enterDueDate(draft, text) {
 function enterDueTime(draft, text) {
   if (!draft?.day || typeof text !== 'string') return null;
   const normalized = normalize(text.trim()).replace(localReplyZone, '');
-  if (draft.alternatives) {
+  if (draft.alternatives || draft.nightBoundary) {
     // Do not borrow the old period or silently move to a different day.
     const fresh = freshClockDraft(draft);
     return fresh ? preciseClockResult(enterNormalizedDueTime(fresh, normalized), fresh.day) : null;
   }
-  if (draft.hour !== null && !draft.nightBoundary) return null;
+  if (draft.hour !== null) return null;
   return enterNormalizedDueTime(draft, normalized);
 }
 
@@ -600,7 +600,6 @@ function enterNormalizedDueTime(draft, normalized) {
     const wallHour = hour === 0 || hour > 12 ? hour : hour % 12 + (period === 'pm' ? 12 : 0);
     return finishExactClock(draft, wallHour, minute);
   }
-  if (draft.nightBoundary) return null;
   // Accept only a standalone time in a reply; don't treat other messages as a deadline.
   const spoken = standalone.match(standaloneClock);
   if (!spoken) return null;
@@ -1332,7 +1331,7 @@ function duePrompt(draft) {
     const date = offset => shiftDay(draft.day, offset - (draft.beforeHour ? 1 : 0));
     const time = (draft.beforeHour ? '23:' : '00:') + String(draft.minute).padStart(2, '0');
     return {
-      text: zoneHint + 'أيّ منتصف ليل تقصد؟ اختر التاريخ والوقت، أو ردّ بوقت دقيق لليوم المحدّد.',
+      text: zoneHint + 'أيّ منتصف ليل تقصد؟ اختر التاريخ والوقت، أو ردّ بوقت دقيق بتوقيت القدس لليوم المحدّد.',
       options: [
         { label: 'بداية اليوم · ' + date(0) + ' ' + time, value: 'midStart' },
         { label: 'نهاية اليوم · ' + date(1) + ' ' + time, value: 'midEnd' },
