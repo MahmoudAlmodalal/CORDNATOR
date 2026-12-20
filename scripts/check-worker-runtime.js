@@ -2425,7 +2425,7 @@ async function check(bundle, tooling) {
     assert.doesNotMatch(disabledWithReceipt, /private-partial-fixture/u);
     assert.match(disabledWithReceipt, /الرفع إلى OneDrive غير مفعّل[^\n]+\/export/u);
     assert.match(disabledWithReceipt, /تأكّد رفع الأرشيف في محاولة سابقة.+الرفع المعلّق لن يُستأنف/u);
-    assert.doesNotMatch(disabledWithReceipt, /آخر رفع مؤكّد للملفّين:|fixture-folder/u);
+    assert.doesNotMatch(disabledWithReceipt, /آخر رفع مؤكّد للملفّين:|fixture-folder|يوجد رفع محفوظ محليًا/u);
     assert.equal(oneDriveProbe.lookups, 1, 'reading status with Microsoft disabled does not read Graph');
     assert.deepEqual(oneDriveProbe.puts, bothFiles);
 
@@ -2493,6 +2493,7 @@ async function check(bundle, tooling) {
     runtime = boot({ MS_CLIENT_ID: { type: 'json', value: 'private-partial-fixture' } });
     const disabledPending = await status(1858);
     assert.match(disabledPending, /الرفع إلى OneDrive غير مفعّل/u);
+    assert.match(disabledPending, /يوجد رفع محفوظ محليًا؛ لن يبدأ ما دام OneDrive غير مفعّل/u);
     assert.doesNotMatch(disabledPending, /لا يشمل الرفع المعلّق|private-partial-fixture|synthetic later archive text/u);
     await restart(localMicrosoft);
     const pendingReport = await status(1859);

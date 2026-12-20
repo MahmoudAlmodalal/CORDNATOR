@@ -1314,9 +1314,10 @@ for (const [env, configured, missing = []] of [
     assert.doesNotMatch(report, /private-client-fixture|private-secret-fixture/u);
     if (configured) {
       assert.match(report, /ملفّا الأرشيف والمتابعة بانتظار الرفع/u);
-      assert.doesNotMatch(report, /غير مفعّل/u);
+      assert.doesNotMatch(report, /غير مفعّل|يوجد رفع محفوظ محليًا/u);
     } else {
       assert.match(report, /الرفع إلى OneDrive غير مفعّل[^\n]+\/export/u);
+      assert.match(report, /يوجد رفع محفوظ محليًا؛ لن يبدأ ما دام OneDrive غير مفعّل/u);
       assert.doesNotMatch(report, /بانتظار الرفع|مؤجّل حتى/u);
       const throttle = db.prepare("INSERT OR REPLACE INTO settings(key,value) VALUES ('scheduled_telegram_throttle',?)");
       throttle.run(JSON.stringify({ until: Date.now() + 60_000, attempts: 1 }));
@@ -1331,6 +1332,18 @@ for (const [env, configured, missing = []] of [
       assert.match(report, /الرفع إلى OneDrive غير مفعّل/u);
       assert.match(report, /دليل المدربين في Cloudflare غير صالح/u);
       assert.doesNotMatch(report, /\/export/u);
+      assert.match(report, /يوجد رفع محفوظ محليًا/u);
+      assert.equal(pending.get().value, before);
+      const replaceQueue = db.prepare("UPDATE settings SET value=? WHERE key='export_pending'");
+      replaceQueue.run('synthetic invalid queue');
+      await sync(6);
+      assert.doesNotMatch(report, /يوجد رفع محفوظ محليًا|synthetic invalid queue/u);
+      assert.equal(pending.get().value, 'synthetic invalid queue');
+      db.exec("DELETE FROM settings WHERE key='export_pending'");
+      await sync(7);
+      assert.doesNotMatch(report, /يوجد رفع محفوظ محليًا/u);
+      assert.equal(pending.get(), undefined);
+      db.prepare("INSERT INTO settings(key,value) VALUES ('export_pending',?)").run(before);
     }
     const health = await call('/health');
     assert.doesNotMatch(await health.text(), /OneDrive|MS_CLIENT|MS_REFRESH|private-client-fixture/u);
@@ -1945,7 +1958,7 @@ test('a Worker reconnect cannot finish a partial OneDrive export in a different 
   assert.match(disabledReport, /تأكّد رفع الأرشيف في محاولة سابقة/u);
   assert.match(disabledReport, /الرفع المعلّق لن يُستأنف ما دام OneDrive غير مفعّل/u);
   assert.match(disabledReport, /\/export/u);
-  assert.doesNotMatch(disabledReport, /synthetic-folder|first-token|آخر رفع مؤكّد للملفّين:/u);
+  assert.doesNotMatch(disabledReport, /synthetic-folder|first-token|آخر رفع مؤكّد للملفّين:|يوجد رفع محفوظ محليًا/u);
   assert.deepEqual(writes, earlyWrites);
   assert.equal(get('export_pending'), pendingGeneration);
   assert.equal(get('export_archive_snapshot'), partialReceipt);

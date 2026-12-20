@@ -140,6 +140,8 @@ function oneDriveStatusText(db, asOf, configured, telegramExportAvailable, missi
     // Do not show a routine local queue as a previously started transfer.
     if (archiveUploaded || archiveNeedsRefresh) {
       lines.push('تأكّد رفع الأرشيف في محاولة سابقة. الرفع المعلّق لن يُستأنف ما دام OneDrive غير مفعّل.');
+    } else if (pending && !pendingUnreadable) {
+      lines.push('يوجد رفع محفوظ محليًا؛ لن يبدأ ما دام OneDrive غير مفعّل.');
     }
     return lines.join('\n');
   }
