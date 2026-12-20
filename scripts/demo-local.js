@@ -297,7 +297,10 @@ async function planWeekReview({ options, cards, update, message, press, command 
   };
   const saved = await command(54, confirmation(await command(53, '/planweek 42 3'), '3'));
   assert.match(saved, /حُفظ الأسبوع 3/u);
-  const status = await command(55, '/sync 2026-01 id demo');
+  // Exercise the exact command the coordinator copies, rather than a parallel example.
+  const followSync = saved.split('\n').filter(line => line.startsWith('/sync '));
+  assert.deepEqual(followSync, [`/sync ${month} id demo`]);
+  const status = await command(55, followSync[0]);
   assert.match(status, /اختيار الأسبوع 3 محفوظ محليًا[^\n]+لم يتأكّد تحديث الملف[^\n]+\/planpreview 42/u);
   const after = await command(56, '/planpreview 42');
   assert.match(after, /اختيار محفوظ للربط الحالي/u);
@@ -333,7 +336,8 @@ async function planWeekReview({ options, cards, update, message, press, command 
     '', '١. ظهور التعارض في الفحص المحلي قبل أي اتصال بالملف', list, preview,
     '', '٢. يوم في الشهر التالي بانتظار اختيار الساعة: المعاينة تخصّ يناير المحفوظ', draftPreview, draftStatus,
     'أُلغيت مسودّة الموعد قبل متابعة التجربة؛ لم يتغيّر الموعد المحفوظ.',
-    '', '٣. بعد تأكيد اختيار الأسبوع الثالث', saved, status,
+    '', '٣. بعد تأكيد اختيار الأسبوع الثالث', saved,
+    'نُسخ أمر حالة الملف من ردّ التأكيد. هذا ردّ من السجلّ المحلي، دون بدء المزامنة:', status,
     '', '٤. معاينة الإلغاء، ثم العودة إلى التعارض بعد تأكيد الإلغاء', after, cleared, reopened,
     '', '٥. بعد حفظ موعد في شباط: التكليف ينتظر ملف خطة الشهر الجديد',
     'حُفظ الموعد من ردّ المنسّق، ونعرض التشخيص المحلي قبل أي مزامنة.', moved, missing, oldFile,

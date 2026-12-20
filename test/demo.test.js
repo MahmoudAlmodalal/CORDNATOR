@@ -183,6 +183,10 @@ test('the offline plan-week demo distinguishes saving a choice from confirming a
   assert.match(transcript, /بيانات تجريبية فقط/u);
   assert.match(transcript, /لم يُحدَّد الأسبوع: تعارض في أسابيع الطلب[^]*حُفظ الأسبوع 3[^]*لم يتأكّد تحديث الملف/u);
   assert.match(transcript, /المعاينة تخصّ يناير المحفوظ[^]*تعديل الموعد لم يُحفظ بعد[^]*التعارض يخصّ الشهر المحفوظ[^]*أُلغيت مسودّة الموعد/u);
+  const savedStage = transcript.split('٣. بعد تأكيد اختيار الأسبوع الثالث')[1]?.split('٤. معاينة الإلغاء')[0];
+  assert.ok(savedStage);
+  assert.deepEqual(savedStage.split('\n').filter(line => line.startsWith('/sync ')), ['/sync 2026-01 id demo']);
+  assert.match(savedStage, /نُسخ أمر حالة الملف من ردّ التأكيد[^]*دون بدء المزامنة:[^]*لم يتأكّد تحديث الملف/u);
   const [beforeMove, afterMove] = transcript.split('٥. بعد حفظ موعد في شباط');
   assert.doesNotMatch(beforeMove, /2026-02-01/u);
   assert.match(afterMove, /معاينة خطة التكليف #42 · 2026-02[^]*\/planmissing 2026-02 id demo[^]*تكليفات محفوظة بلا ملف خطة/u);
