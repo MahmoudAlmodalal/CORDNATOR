@@ -17,7 +17,7 @@ const { parseTrainerScope, trainersMatchingAlias } = require('./trainers');
 const { awaitingIntake, isForwarded } = require('./archive');
 const { awaitingReview } = require('./replies');
 const { awaitingCorrection } = require('./corrections');
-const { kpiLabels, unlinkedKpiGroups, unlinkedPlanMonths, planPlacementPreview, currentPlanDate, currentKpiDate, archivedKpiHoldContext, groupedKpiIds } = require('./trainer-sheet-data');
+const { kpiLabels, unlinkedKpiGroups, unlinkedPlanMonths, unresolvedPlanWeeks, planPlacementPreview, currentPlanDate, currentKpiDate, archivedKpiHoldContext, groupedKpiIds } = require('./trainer-sheet-data');
 const { planMissingCommand, planConflictsCommand } = require('./plan-missing-report');
 const { kpiHoldRecordStatus, kpiHoldRecordWarning, activeKpiHoldReceipts } = require('./kpi-hold-receipt');
 
@@ -450,7 +450,7 @@ function kpiDateIssueText(db, target, issue) {
   return `${describeIssue(issue)}؛ البطاقة: /kpicard ${noteId}؛ ${warning ? warning + '؛ ' : ''}${hold}`;
 }
 
-function currentPlanConflictText(current, target, issue) {
+function currentPlanConflictText(db, current, target, issue, scoped) {
   const history = 'آخر فحص أوقف تحديث الملف بسبب تعارض في أسبوع الخطة';
   const pending = 'لم يتأكّد تحديث الملف في فحص جديد';
   if (!current) return `${history}؛ لا يوجد الآن رابط طلب مطابق للتكليف. ${pending}`;
@@ -467,7 +467,10 @@ function currentPlanConflictText(current, target, issue) {
     const preview = `؛ معاينة الخطة: /planpreview ${issue.taskId}`;
     const deadlineDraft = current.hasDueDraft ? '؛ تعديل الموعد لم يُحفظ بعد؛ المعاينة تخصّ الشهر المحفوظ' : '';
     const correction = current.hasDraft ? `؛ مسودّة تصحيح قيد المراجعة: /pending تصحيح id ${target.trainer.id}` : '';
-    return `${history}؛ ${currentWeek}. ${pending}${preview}${deadlineDraft}${correction}`;
+    // Check the rest of the saved plan only for an explicit, single-file request.
+    const remaining = scoped && unresolvedPlanWeeks(db, target, 0, 1).length
+      ? `؛ بقي تعارض أسبوع آخر محليًا: ${planConflictsCommand(target.month, target.trainer.id)}` : '';
+    return `${history}؛ ${currentWeek}. ${pending}${preview}${deadlineDraft}${correction}${remaining}`;
   }
   const why = current.problem === 'unreadable' ? 'اختيار الأسبوع المحفوظ غير قابل للقراءة'
     : current.problem === 'stale' ? 'اختيار الأسبوع المحفوظ لا يطابق الربط الحالي'
@@ -749,7 +752,7 @@ function buildReport(db, trainers, { month, alias, localId, splitLine }, asOf, {
       ((month && trainer) || !planPreview?.hasTaskCard || !('mapped' in planPreview) || !planPreview.mapped ||
         planPreview.trainerId !== targetTrainer.id || planPreview.hasDraft || planPreview.hasDueDraft || planPreview.week != null);
     const issue = !state.issue ? '' : showCurrentPlan
-      ? `${currentPlanConflictText(planPreview, target, state.issue)}. `
+      ? `${currentPlanConflictText(db, planPreview, target, state.issue, Boolean(month && trainer))}. `
       : state.issue.code === 'record_link' ? `${archivedRequestIssueText(db, target, state.issue)}. `
       : taskDateIssue ? `${taskDateIssueText(db, target, state.issue.taskId)}. `
       : state.issue.code === 'record_date' && state.issue.taskId == null ? `${kpiDateIssueText(db, target, state.issue)}. `

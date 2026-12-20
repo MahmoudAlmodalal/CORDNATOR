@@ -6632,6 +6632,7 @@ test('confirming each plan week shows remaining conflicts without touching the w
   await cmd(793, '/planconflicts 2026-01 id a');
   assert.match(replies.at(-1), /\/planweek 62/u);
   assert.doesNotMatch(replies.at(-1), /\/pending تصحيح/u);
+  await assert.rejects(sync(), /Conflicting plan weeks for task #61/u);
   await cmd(801, '/planweek 61 2');
   assert.doesNotMatch(replies.at(-1), /\/sync/u);
   assert.doesNotMatch(replies.at(-1), /\/planconflicts/u);
@@ -6646,6 +6647,23 @@ test('confirming each plan week shows remaining conflicts without touching the w
   assert.doesNotMatch(replies.at(-1), /\/sync/u);
   await cmd(803, first);
   assert.equal(replies.length, count);
+  const decisions = () => db.prepare("SELECT key,value FROM settings WHERE key LIKE 'sheets_plan_week:%' ORDER BY key").all();
+  const firstSaved = decisions();
+  await cmd(811, '/sync 2026-01 id a');
+  const withRemaining = replies.at(-1);
+  const follow = withRemaining.match(/بقي تعارض أسبوع آخر محليًا: (\/planconflicts 2026-01 id a)/u)?.[1];
+  assert.ok(follow);
+  assert.match(withRemaining, /اختيار الأسبوع 2 محفوظ محليًا[^\n]+لم يتأكّد تحديث الملف[^\n]+\/planpreview 61/u);
+  assert.doesNotMatch(withRemaining, /synthetic-january|عنوان خاص/u);
+  await cmd(812, follow);
+  assert.deepEqual([...replies.at(-1).matchAll(/\/planpreview (\d+)/gu)].map(x => Number(x[1])), [62]);
+  for (const [id, command] of [[813, '/sync'], [814, '/sync 2026-01'], [815, '/sync id a']]) {
+    await cmd(id, command);
+    assert.doesNotMatch(replies.at(-1), /بقي تعارض أسبوع آخر محليًا|\/planconflicts/u);
+  }
+  assert.deepEqual(decisions(), firstSaved);
+  assert.deepEqual(tasks(), original);
+  assert.deepEqual([reads,writes], [[],[]]);
   await assert.rejects(sync(), /Conflicting plan weeks/u);
   assert.deepEqual([reads,writes], [[],[]]);
 
@@ -6660,7 +6678,7 @@ test('confirming each plan week shows remaining conflicts without touching the w
   assert.match(replies.at(-1), /آخر حالة محفوظة دون بدء المزامنة \(قد تسبق هذا الاختيار\)/u);
   await cmd(810, statusCommand, [trainer, { ...other, google_sheets: { '2026-01': 'synthetic-other' } }]);
   assert.match(replies.at(-1), /أحمد[^\n]+2026-01|2026-01[^\n]+أحمد/u);
-  assert.doesNotMatch(replies.at(-1), /مدرّب آخر|synthetic-other|synthetic-january/u);
+  assert.doesNotMatch(replies.at(-1), /مدرّب آخر|synthetic-other|synthetic-january|بقي تعارض أسبوع آخر محليًا|\/planconflicts/u);
   assert.deepEqual([reads,writes], [[],[]]);
   await sync();
   assert.deepEqual(reads, ['synthetic-january']);
