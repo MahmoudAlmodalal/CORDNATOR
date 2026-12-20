@@ -3053,6 +3053,24 @@ async function check(bundle, tooling) {
     runtime = undefined;
     console.log('Local workerd held empty and unreadable Excel success responses across restart without resending the old request.');
 
+    runtime = boot();
+    trackingFailure = 'rate-limit';
+    await webhook({ message_id: 2176, text: '/export' }, null);
+    const beforeDeferredDownload = downloads.length;
+    const deferredExcelResponse = await postUpdate(coordinatorMessage({ message_id: 2177, text: '/export' }));
+    assert.equal(deferredExcelResponse.status, 503);
+    assert.deepEqual(await deferredExcelResponse.json(), { ok: false, exported: false, deferred: true });
+    await restart();
+    await webhook({ message_id: 2178, text: '/sync' });
+    const latestDeferredExcel = sends.at(-1).text.split('\n').find(line => line.includes('آخر طلب Excel'));
+    assert.match(latestDeferredExcel, /\(#2177\): تأجّل الطلب قبل إرسال الأرشيف[^\n]+بتوقيت القدس/u);
+    assert.doesNotMatch(latestDeferredExcel, /تأكّد إرسال الملفّين/u);
+    assert.equal(downloads.length, beforeDeferredDownload);
+    await runtime.dispose();
+    runtime = undefined;
+    console.log('Local workerd reported the newer deferred Excel request after restart without downloading either file.');
+
+
 
 
     stateDir = mkdtempSync(join(dataDir, 'replacement-day-probe-'));

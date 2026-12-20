@@ -245,7 +245,7 @@ function telegramStatusText(db, asOf) {
   return lines.join('\n');
 }
 
-function telegramExcelText(db, chatId, asOf) {
+function telegramExcelText(db, chatId, asOf, canDownload) {
   if (!Number.isSafeInteger(chatId) || chatId <= 0) return '';
   const prefix = `telegram_export:${chatId}:`;
   // Request IDs order the commands, not the order in which retries arrive.
@@ -257,6 +257,14 @@ function telegramExcelText(db, chatId, asOf) {
   if (!latest) return '';
   const label = `آخر طلب Excel مسجّل في Telegram (#${latest.command_id}): `;
   if (latest.value === '1') return label + 'تأكّد إرسال الملفّين.';
+  if (latest.value === 'archive-deferred') {
+    const retryAt = telegramRetryAt(db, asOf);
+    const state = label + 'تأجّل الطلب قبل إرسال الأرشيف؛ لم يتأكّد إرسال أي ملف.';
+    if (!canDownload) return state;
+    return state
+      + (retryAt == null ? ' إذا لزمك الملفّان، أرسل /export كرسالة جديدة.'
+        : ` انتظر حتى نحو ${formatDeadline(Math.ceil(retryAt / 60_000) * 60_000)} بتوقيت القدس قبل طلب الملفّين.`);
+  }
   if (latest.value === 'archive-rejected') {
     return label + 'رفض Telegram إرسال ملف الأرشيف؛ لم تُجرَ محاولة إرسال ملف المتابعة.';
   }
@@ -592,7 +600,7 @@ function buildReport(db, trainers, { month, alias, localId }, asOf, { runtime = 
     }
   }
   const status = [oneDriveStatusText(db, asOf, oneDriveConfigured, runtime === 'Cloudflare' && !directoryIssue, oneDriveMissing), telegramStatusText(db, asOf),
-    runtime === 'Cloudflare' ? telegramExcelText(db, chatId, asOf) : '',
+    runtime === 'Cloudflare' ? telegramExcelText(db, chatId, asOf, !directoryIssue) : '',
     coordinatorQueueText(db, Boolean(month || alias || localId)), !month && month !== null && !alias && !localId ? groupedKpiStatusText(db) : '',
     scheduleStatusText(db, asOf, runtime)]
     .filter(Boolean).join('\n\n');

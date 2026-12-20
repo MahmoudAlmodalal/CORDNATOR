@@ -309,14 +309,17 @@ export class TrainerTrackerDO extends DurableObject {
     if (['archive-timeout', 'tracking-timeout', 'archive-unconfirmed', 'tracking-unconfirmed'].includes(previous)) {
       return { ok: true, exported: false, unconfirmed: true };
     }
+    const save = this.db.prepare('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value');
     // Wait before generating workbooks as well as before sending them. Keep
     // an existing archive checkpoint intact for a replay of this request.
     const retryAt = telegramRetryAt(this.db, clock());
-    if (retryAt !== null) return { retryAt };
+    if (retryAt !== null) {
+      if (previous == null) save.run(key, 'archive-deferred');
+      return { retryAt };
+    }
     const snapshot = archiveSnapshot(this.db);
     const checkpoint = `archive:${snapshot.hash}`;
     const previousArchive = readTelegramArchiveReceipt(previous);
-    const save = this.db.prepare('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value');
     const clear = this.db.prepare('DELETE FROM settings WHERE key=?');
     const [archive, tracking] = await Promise.all([
       previousArchive?.hash === snapshot.hash ? null : snapshot.workbook(),
@@ -334,10 +337,13 @@ export class TrainerTrackerDO extends DurableObject {
           save.run(key, `${file}-timeout`);
         } else if (!(error instanceof TelegramDocumentUnconfirmedError)) {
           let outcome = fallback;
-          if (error instanceof ProviderRequestError && error.status >= 400 && error.status < 500 && error.status !== 429) {
+          if (error instanceof ProviderRequestError && error.status === 429 && file === 'archive' &&
+              (previous == null || previous === 'archive-deferred')) {
+            outcome = 'archive-deferred';
+          } else if (error instanceof ProviderRequestError && error.status >= 400 && error.status < 500 && error.status !== 429) {
             // Keep the existing archive receipt if a refreshed archive was rejected.
             if (file === 'tracking') outcome = `${checkpoint}:tracking-rejected`;
-            else if (previous == null || previous === 'archive-rejected') outcome = 'archive-rejected';
+            else if (previous == null || previous === 'archive-rejected' || previous === 'archive-deferred') outcome = 'archive-rejected';
           }
           // Preserve the existing retry policy for attempts with a known result.
           if (outcome == null) clear.run(key);
