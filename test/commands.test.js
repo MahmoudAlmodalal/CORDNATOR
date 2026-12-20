@@ -4885,7 +4885,7 @@ test('/sync links the actionable competing-deadline subset without publishing ti
   assert.doesNotMatch(sent[2], /مواعيد تسليم متضاربة|\/pending توضيح الموعد تضارب/u);
 });
 
-test('deadline help is brief and ignores forwarded or multiline requests', async t => {
+test('deadline help is brief and ignores forwarded requests', async t => {
   const { request, options, filename } = fixture(t, db => {
     db.exec("INSERT INTO trainers(id,name) VALUES ('a','مدرب تجريبي'); INSERT INTO tasks(id,trainer_id,title) VALUES (1,'a','عنوان خاص');");
   });
@@ -4895,8 +4895,6 @@ test('deadline help is brief and ignores forwarded or multiline requests', async
     async upload() { assert.fail('help must not start an upload'); } };
   await run({ ...options, api, update: { message: { message_id: 91, text: '/help مواعيد',
     from: { id: 7 }, chat: { id: 7, type: 'private' }, forward_date: 1768478300, date: 1768478400 } } });
-  await request('/help\nمواعيد', api, 92);
-  await request('/help مواعيد أخرى', api, 93);
   assert.deepEqual(output, []);
   Object.defineProperty(api, 'sheets', { get() { assert.fail('help must not open a workbook'); } });
   await request('/help مواعيد', api, 94);
@@ -4913,5 +4911,34 @@ test('deadline help is brief and ignores forwarded or multiline requests', async
   const db = openDb(filename);
   try { assert.deepEqual({ ...db.prepare('SELECT title,due_at,due_draft FROM tasks WHERE id=1').get() },
     { title: 'عنوان خاص', due_at: null, due_draft: null }); }
+  finally { db.close(); }
+});
+
+test('unknown help topics reply once without retrying queued work', async t => {
+  const { request, filename } = fixture(t, db => {
+    db.exec("INSERT INTO settings(key,value) VALUES ('export_pending','1')");
+  });
+  const { isHelpRequest } = require('../src/help');
+  for (const command of ['/helpdesk', '/helpful', '/help@otherbot']) {
+    assert.equal(isHelpRequest({ message_id: 91, text: command }), false);
+  }
+  const sent = [];
+  const api = { async send(text, replyTo) { sent.push({ text, replyTo }); },
+    async card() { assert.fail('help typo must not open a card'); },
+    async upload() { assert.fail('help typo must not retry uploads'); },
+    get sheets() { assert.fail('help typo must not open a workbook'); } };
+  await request('/help موعيد', api, 91, 99);
+  await request('/help موعيد', api, 91, 7, 'group');
+  assert.deepEqual(sent, []);
+  await request('/help موعيد', api, 92);
+  await request('/help موعيد', api, 92);
+  await request('/help\nمواعيد', api, 93);
+  assert.deepEqual(sent.map(reply => reply.replyTo), [92, 93]);
+  for (const { text } of sent) {
+    assert.match(text, /\/help.*\/help مواعيد/u);
+    assert.doesNotMatch(text, /موعيد|دليل مواعيد التسليم|OneDrive/u);
+  }
+  const db = openDb(filename);
+  try { assert.equal(db.prepare("SELECT value FROM settings WHERE key='export_pending'").get().value, '1'); }
   finally { db.close(); }
 });

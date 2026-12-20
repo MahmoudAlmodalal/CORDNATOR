@@ -82,7 +82,9 @@ function helpTopic(message) {
       typeof message.text !== 'string') return null;
   const text = message.text.trim();
   if (text === '/help') return 'general';
-  return /^\/help[\t\p{Zs}]+(?:مواعيد|deadlines)$/u.test(text) ? 'deadlines' : null;
+  if (!/^\/help(?=\s)/u.test(text)) return null;
+  // A topic typo is still a help request, not permission to retry queued work.
+  return /^\/help[\t\p{Zs}]+(?:مواعيد|deadlines)$/u.test(text) ? 'deadlines' : 'usage';
 }
 
 const isHelpRequest = message => helpTopic(message) !== null;
@@ -91,7 +93,9 @@ function sendHelp(db, message, send, runtime = 'n8n') {
   const topic = helpTopic(message);
   if (!topic) return;
   const key = `help:${message.chat.id}:${message.message_id}`;
-  return sendCommandReply(db, key, send, () => topic === 'deadlines' ? deadlineGuide
+  return sendCommandReply(db, key, send, () => topic === 'usage'
+    ? 'للمساعدة، أرسل /help لكل الأوامر أو /help مواعيد لدليل المواعيد. اكتب الأمر في سطر واحد.'
+    : topic === 'deadlines' ? deadlineGuide
     : runtime === 'Cloudflare' ? cloudflareGuide : n8nGuide);
 }
 

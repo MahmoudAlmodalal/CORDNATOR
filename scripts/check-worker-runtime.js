@@ -2935,9 +2935,18 @@ async function check(bundle, tooling) {
     assert.match(help.text, /\/pending توضيح الموعد تضارب/u);
     assert.doesNotMatch(help.text, /OneDrive|أرسل التقرير/u);
     assert.ok(help.text.length < 1000);
+    const helpTypo = { message_id: 2160, text: '/help موعيد' };
+    await webhook(helpTypo);
+    assert.equal(sends.at(-1).reply_parameters?.message_id, 2160);
+    assert.match(sends.at(-1).text, /أرسل \/help.*أو \/help مواعيد/u);
+    assert.doesNotMatch(sends.at(-1).text, /موعيد|دليل مواعيد التسليم/u);
+    await webhook({ message_id: 2161, text: '/help\nمواعيد' });
+    assert.equal(sends.at(-1).reply_parameters?.message_id, 2161);
+    assert.match(sends.at(-1).text, /اكتب الأمر في سطر واحد/u);
     await restart();
     await webhook(helpMessage);
-    assert.equal(sends.length, beforeDeadlineHelp + 1);
+    await webhook(helpTypo);
+    assert.equal(sends.length, beforeDeadlineHelp + 3);
 
     await webhook({ message_id: 2152, text: '/pending توضيح الموعد تضارب id a' });
     assert.match(sends.at(-1).text, /تكليف #2150.*أكثر من موعد للتسليم · \/task 2150/u);
@@ -2964,7 +2973,7 @@ async function check(bundle, tooling) {
       [deliveryConflictCard]);
     await runtime.dispose();
     runtime = undefined;
-    console.log('Local workerd served one private deadline guide across restart without changing the review queue.');
+    console.log('Local workerd explained malformed help commands once across restart without changing queued work.');
 
     stateDir = mkdtempSync(join(dataDir, 'replacement-day-probe-'));
     runtime = boot();
