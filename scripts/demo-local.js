@@ -208,18 +208,49 @@ async function oneDriveRetry({ options, forward, update, command, tick, workbook
   const partial = await status(2);
   assert.match(partial, /رُفع الأرشيف؛ ملف المتابعة بانتظار الرفع/u);
 
+  const withDb = action => {
+    const db = openDb(options.filename);
+    try { return action(db); } finally { db.close(); }
+  };
+  const exportSettings = () => withDb(db =>
+    db.prepare("SELECT key,value FROM settings WHERE key GLOB 'export_*' ORDER BY key").all());
+  const beforeHold = exportSettings();
+  const badDelay = 'fixture-unreadable-onedrive-delay';
+  withDb(db => db.prepare("INSERT OR REPLACE INTO settings(key,value) VALUES('export_throttle',?)").run(badDelay));
+  let delayHold;
+  try {
+    const duringHold = exportSettings();
+    const beforeLookups = lookups;
+    delayHold = await status(3);
+    assert.match(delayHold, /تعذّر قراءة مهلة إعادة الرفع المحفوظة في OneDrive؛ أُوقف الرفع التلقائي/u);
+    assert.match(delayHold, /رُفع الأرشيف؛ ملف المتابعة بانتظار الرفع/u);
+    assert.ok(!delayHold.includes(badDelay));
+    await assert.rejects(tick('2026-12-13T14:56:00Z'), /Unreadable saved OneDrive retry delay/u);
+    assert.equal(lookups, beforeLookups, 'the scheduler must not check the folder while the retry delay is unreadable');
+    assert.deepEqual(puts, [archive, tracking]);
+    assert.deepEqual(exportSettings(), duringHold);
+  } finally {
+    // Reset only the deliberately injected value in this disposable example.
+    const priorDelay = beforeHold.find(row => row.key === 'export_throttle');
+    withDb(db => {
+      if (priorDelay) db.prepare('UPDATE settings SET value=? WHERE key=?').run(priorDelay.value, priorDelay.key);
+      else db.prepare("DELETE FROM settings WHERE key='export_throttle'").run();
+    });
+  }
+  assert.deepEqual(exportSettings(), beforeHold);
+
   drive = alternateDrive;
-  await assert.rejects(tick('2026-12-13T14:56:00Z'), /OneDrive destination changed/u);
+  await assert.rejects(tick('2026-12-13T14:57:00Z'), /OneDrive destination changed/u);
   assert.deepEqual(puts, [archive, tracking]);
-  const held = await status(3);
+  const held = await status(4);
   assert.match(held, /تغيّر حساب OneDrive أو مجلد الرفع/u);
 
   drive = originalDrive;
   rejectTracking = false;
-  await tick('2026-12-13T14:57:00Z');
+  await tick('2026-12-13T14:58:00Z');
   assert.deepEqual(puts, [archive, tracking, tracking]);
   assert.deepEqual([...workbooks.keys()], [archive, tracking]);
-  const done = await status(4);
+  const done = await status(5);
   assert.match(done, /آخر رفع مؤكّد للملفّين:/u);
 
   return [
@@ -229,10 +260,15 @@ async function oneDriveRetry({ options, forward, update, command, tick, workbook
     '١. استلمت الوجهة التجريبية الأرشيف ورفضت ملف المتابعة:',
     partial,
     '',
-    '٢. أُعيد الربط بوجهة مختلفة. لم يُرسل أي ملف إلى الوجهة البديلة:',
+    '٢. توقّف الرفع لأن مهلة إعادة المحاولة التجريبية لم تُقرأ:',
+    delayHold,
+    'لم يفحص البوت المجلد ولم يرسل ملفًا، وبقي طلب الرفع وتأكيد الأرشيف كما هما.',
+    'أعدنا حالة المهلة في قاعدة التجربة وحدها لمتابعة المثال؛ لا تحذف سجلّات التشغيل الفعلية لتجاوز التحذير.',
+    '',
+    '٣. أُعيد الربط بوجهة مختلفة. لم يُرسل أي ملف إلى الوجهة البديلة:',
     held,
     '',
-    '٣. بعد الرجوع للوجهة الأصلية، أعيد رفع ملف المتابعة وحده:',
+    '٤. بعد الرجوع للوجهة الأصلية، أعيد رفع ملف المتابعة وحده:',
     done,
     '',
     'ملفّا Excel نموذجان محليّان من هذه التجربة فقط. إذا ظهر التحذير في تشغيل فعلي، راجع الوجهة الأصلية قبل استئناف الرفع.',

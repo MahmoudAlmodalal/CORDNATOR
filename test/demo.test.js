@@ -149,6 +149,9 @@ test('the offline OneDrive demo holds a changed destination and resumes only the
   const transcript = readFileSync(join(output, 'اقرأني.txt'), 'utf8');
   assert.match(transcript, /بيانات تجريبية فقط/u);
   assert.match(transcript, /رُفع الأرشيف؛ ملف المتابعة بانتظار الرفع/u);
+  assert.match(transcript, /تعذّر قراءة مهلة إعادة الرفع المحفوظة في OneDrive؛ أُوقف الرفع التلقائي/u);
+  assert.match(transcript, /لم يفحص البوت المجلد ولم يرسل ملفًا، وبقي طلب الرفع وتأكيد الأرشيف كما هما/u);
+  assert.match(transcript, /لا تحذف سجلّات التشغيل الفعلية لتجاوز التحذير/u);
   assert.match(transcript, /تغيّر حساب OneDrive أو مجلد الرفع/u);
   assert.match(transcript, /لم يُرسل أي ملف إلى الوجهة البديلة/u);
   assert.match(transcript, /أعيد رفع ملف المتابعة وحده/u);
