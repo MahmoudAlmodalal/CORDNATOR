@@ -3190,3 +3190,32 @@ test('a bare numeric hour between a day and a colloquial period does not default
   assert.equal(replacement.dueAt, null);
   assert.equal(replacement.draft?.replacedClockReview, true);
 });
+
+test('an unlabelled hour with a spoken fraction and a period stays tied to its day', () => {
+  const at = '2026-12-31T22:10:00Z';
+  for (const [text, expected] of [
+    ['التسليم بكرا ٥ ونص المسا', '2027-01-02T15:30:00.000Z'],
+    ['التسليم الأحد ٩ إلا ربع الصبح', '2027-01-03T06:45:00.000Z'],
+    ['التسليم 2027-01-02 ٥ وثلث المسا', '2027-01-02T15:20:00.000Z'],
+    ['التسليم بكرا ٥ و٢٠ دقيقة المسا', '2027-01-02T15:20:00.000Z'],
+    ['التسليم بكرا ٥ و٢٠ صفحة المسا', '2027-01-02T21:59:00.000Z'],
+    ['التسليم بكرا ٥ ونص صفحات المسا', '2027-01-02T21:59:00.000Z'],
+    ['التسليم بكرا ٥\nونص المسا', '2027-01-02T21:59:00.000Z'],
+    ['التسليم بكرا ٥ ونص\nالمسا', '2027-01-02T21:59:00.000Z'],
+  ]) assert.equal(parseDue(text, at).dueAt, expected, text);
+  for (const text of [
+    'التسليم بكرا ٥ ونص المسا أو ٦ وربع المسا',
+    'التسليم بكرا ٥ ونص المسا حتى ٦ وربع المسا',
+    'التسليم بكرا ٥ ونص المسا بدل ٦ وربع المسا',
+    'التسليم قبل بكرا ٥ ونص المسا',
+  ]) assert.equal(parseDue(text, at).dueAt, null, text);
+  for (const suffix of ['بتوقيت القاهرة', 'UTC']) {
+    const zone = parseDue('التسليم بكرا ٥ ونص المسا ' + suffix, at);
+    assert.equal(zone.dueAt, null);
+    assert.equal(zone.draft?.zoneReview, true);
+  }
+  const midnight = parseDue('التسليم بكرا ١٢ إلا ربع بالليل', at);
+  assert.equal(midnight.dueAt, null);
+  assert.equal(midnight.draft?.nightBoundary, true);
+  assert.equal(midnight.draft?.minute, 45);
+});

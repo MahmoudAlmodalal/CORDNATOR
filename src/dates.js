@@ -641,13 +641,15 @@ const numberedCalendarDaySpan = dayPhrase(
 const fullDateEndpoint = String.raw`(?:يوم${inlineSpace})?${standaloneDate}`;
 const weekdayEndpointSuffix = String.raw`(?:${inlineSpace}(?:${nextWeekdayWords})[ةه]?)?`;
 const relativeDayEndpoint = String.raw`(?:اليوم|(?:بعد${inlineSpace})?(?:${tomorrowWords})|(?:يوم${inlineSpace})?(?:${weekdayAlternation})${weekdayEndpointSuffix})`;
-// A bare digit is a clock only beside a supported day and a known
-// period on the same line. Keep the match on the digits for clockPeriod.
-const dateAdjacentClock = dayPhrase(String.raw`(?:${fullDateEndpoint}|${relativeDayEndpoint})${inlineSpace}(?<hour>\d{1,2})(?=${inlineSpace}(?:${clockQualifierWords})(?![\p{L}\p{M}\p{N}_]))`, 'gu');
+// A bare number and optional fraction need a day and period on the
+// same line. Reuse the clock grammar rather than treating counts as minutes.
+const inlineClockFraction = clockFraction.replaceAll(String.raw`\s`, String.raw`[^\S\r\n\u2028\u2029]`);
+const inlineClockFractionGap = String.raw`[^\S\r\n\u2028\u2029]*`;
+const dateAdjacentClock = dayPhrase(String.raw`(?:${fullDateEndpoint}|${relativeDayEndpoint})${inlineSpace}(?<clock>(?<hour>\d{1,2})(?:${inlineClockFractionGap}(?<fraction>${inlineClockFraction}))?)(?=${inlineSpace}(?:${clockQualifierWords})(?![\p{L}\p{M}\p{N}_]))`, 'gu');
 function dateAdjacentClocks(text) {
   return [...text.matchAll(dateAdjacentClock)].filter(match => !/[\r\n\u2028\u2029]/u.test(match[0])).map(match => {
-    const { hour } = match.groups;
-    return Object.assign([hour, hour], { index: match.index + match[0].length - hour.length });
+    const { clock, hour, fraction } = match.groups;
+    return Object.assign([clock, hour, fraction], { index: match.index + match[0].length - clock.length });
   });
 }
 
@@ -685,7 +687,7 @@ const colloquialTill = String.raw`\s+(?:لحد|لغاي[ةه]|حتى)\s+`;
 const markedTillClock = String.raw`(?:${colloquialTill}${markedRangeClock}|\s+للساع[ةه]\s*${markedHourValue})`;
 const compactRangeEnd = String.raw`(?=\s*(?:\.(?!\d)|[،,؛;!?؟)]|$))`;
 const colloquialFromClockRange = String.raw`(?:${markedRangeClock}${markedTillClock}${clockPhraseEnd}|${bareRangeHour}${markedTillClock}${compactRangeEnd}|${markedRangeClock}${colloquialTill}${bareRangeHour}${compactRangeEnd})`;
-const periodMarkedHour = String.raw`(?:[01]?\d|2[0-3]|${namedHour})${inlineSpace}(?:${clockQualifierWords})`;
+const periodMarkedHour = String.raw`(?:[01]?\d|2[0-3]|${namedHour})(?:${inlineClockFractionGap}(?:${inlineClockFraction}))?${inlineSpace}(?:${clockQualifierWords})`;
 const writtenRangeEndpoint = String.raw`(?:${markedRangeClock}|${periodMarkedHour})`;
 const replacedBareClock = dayPhrase(String.raw`${periodMarkedHour}${replacementConnector}${writtenRangeEndpoint}`);
 // Two marked clocks can appear in prose. One unmarked hour needs a word
@@ -852,9 +854,10 @@ const fileFormatToken = String.raw`\.?(?:pdf|docx|xlsx|pptx)\.?`;
 const bareFileFormat = new RegExp(String.raw`^${fileFormatToken}$`, 'iu');
 const fileFormatOnly = new RegExp(String.raw`^(?:المرفق|صيغ[ةه]\s+(?:الملف|المرفق))(?:\s*:\s*|\s+)${fileFormatToken}$`, 'iu');
 const trailingFormatNote = /[^\S\r\n]*\(([^()\r\n]+)\)(?=[^\S\r\n]*[.!؟?]*$)/u;
-const compactAlternativeEnding = String.raw`${clockPeriodSuffix}\s*[.،,؛;!?؟)]*\s*$`;
+const compactClockPunctuation = String.raw`\s*[.،,؛;!?؟)]*\s*$`;
+const compactAlternativeEnding = String.raw`${clockPeriodSuffix}${compactClockPunctuation}`;
 const compactClockTail = new RegExp('^' + compactAlternativeEnding, 'u');
-const compactRightHour = new RegExp(String.raw`^\s*(?:[01]?\d|2[0-3]|${namedHour})${compactAlternativeEnding}`, 'u');
+const compactRightHour = new RegExp(String.raw`^\s*(?:${periodMarkedHour}${compactClockPunctuation}|(?:[01]?\d|2[0-3]|${namedHour})${compactAlternativeEnding})`, 'u');
 
 function compactClockAlternatives(clauses, findWritten = findClock) {
   // Allow a bare hour only immediately after an explicit clock followed by

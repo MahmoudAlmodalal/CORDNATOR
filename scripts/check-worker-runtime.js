@@ -2917,18 +2917,18 @@ async function check(bundle, tooling) {
 
     stateDir = mkdtempSync(join(dataDir, 'bare-colloquial-clock-probe-'));
     runtime = boot();
-    const bareClock = { ...datedRequest, message_id: 2080, text: 'أرسل التقرير بكرا ٥ المسا' };
+    const bareClock = { ...datedRequest, message_id: 2080, text: 'أرسل التقرير بكرا ٥ ونص المسا' };
     const beforeBareClock = reminderAttempts.length;
     await webhook(bareClock);
     const bareClockCard = 100 + sends.length;
-    assert.match(sends.at(-1).text, /^الموعد: 2020-01-16 17:00$/mu);
+    assert.match(sends.at(-1).text, /^الموعد: 2020-01-16 17:30$/mu);
     await restart();
     await tick(200);
     await tick(200);
     assert.deepEqual(reminderAttempts.slice(beforeBareClock).map(msg => msg.reply_parameters?.message_id), [bareClockCard]);
     await runtime.dispose();
     runtime = undefined;
-    console.log('Local workerd preserved the bare colloquial deadline across restart and issued one reminder.');
+    console.log('Local workerd preserved the fractional colloquial deadline across restart and issued one reminder.');
 
     stateDir = mkdtempSync(join(dataDir, 'schedule-result-probe-'));
     runtime = boot();
