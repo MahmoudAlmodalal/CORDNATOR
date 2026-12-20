@@ -339,6 +339,64 @@ async function planWeekReview({ options, cards, update, message, press, command 
   ];
 }
 
+async function kpiHoldReview({ options, command }) {
+  const month = '2026-12';
+  const trainers = [{ ...options.trainers[0], google_sheets: { [month]: 'fixture-kpi-workbook' } }];
+  options.trainers = trainers;
+  let providerCalls = 0;
+  const rejectProvider = async () => {
+    providerCalls++;
+    assert.fail('the KPI hold demo must not access a provider');
+  };
+  options.api.sheets = { read: rejectProvider, write: rejectProvider };
+  options.api.upload = rejectProvider;
+  options.api.card = rejectProvider;
+  const db = openDb(options.filename);
+  try {
+    db.exec(`
+      INSERT INTO trainers(id,name) VALUES('demo','مدرّب تجريبي');
+      INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review)
+        VALUES(41,'fixture:kpi-hold-41','تقييم جودة الشرح للأسبوع ٤ شهر ٢٠٢٦-١٢: ٧٦٪','invalid fixture date','demo','note','recorded');
+    `);
+    await assert.rejects(syncTrainerSheets(db, sheetTargets(trainers), options.api.sheets,
+      new Date(options.clock()), options.clock), /Invalid date in recorded KPI note/u);
+  } finally { db.close(); }
+
+  const splitPreview = reply => {
+    const lines = reply.split('\n');
+    const instructions = lines.filter(line => line.startsWith('للتأكيد أرسل: '));
+    assert.equal(instructions.length, 1);
+    return { safeText: lines.filter(line => !instructions.includes(line)).join('\n'),
+      confirm: instructions[0].slice('للتأكيد أرسل: '.length) };
+  };
+  const report = await command(51, '/sync 2026-12 id demo');
+  assert.match(report, /ملاحظة تقييم #41[^\n]+\/kpihold 41 hold/u);
+  const hold = splitPreview(await command(52, '/kpihold 41 hold'));
+  assert.match(await command(53, '/kpiholds 2026-12 id demo'), /لا توجد استثناءات تقييم فعّالة/u);
+  const confirmed = await command(54, hold.confirm);
+  assert.match(confirmed, /استُثني التقييم #41[^\n]+لم تبدأ كتابة الآن/u);
+  const listed = await command(55, '/kpiholds 2026-12 id demo');
+  const undo = listed.match(/(\/kpihold 41 clear)$/mu)?.[1];
+  assert.ok(undo);
+  const clear = splitPreview(await command(56, undo));
+  assert.equal(await command(57, '/kpiholds 2026-12 id demo'), listed);
+  const cleared = await command(58, clear.confirm);
+  assert.match(cleared, /أُلغي استثناء التقييم #41/u);
+  const reopened = await command(59, '/sync 2026-12 id demo');
+  assert.match(reopened, /ملاحظة تقييم #41[^\n]+\/kpihold 41 hold/u);
+  assert.equal(providerCalls, 0);
+  const transcript = [
+    'تجربة استثناء تقييم: بيانات تجريبية فقط. لم يُستخدم Telegram أو Google Sheets أو OneDrive.',
+    '', '١. تاريخ غير قابل للقراءة في الفحص المحلي', report, hold.safeText,
+    'المعاينة لم تحفظ استثناءً. في التشغيل الفعلي، انسخ أمر التأكيد الذي يظهر في ردّ البوت نفسه.',
+    '', '٢. بعد تأكيد الاستثناء', confirmed, listed,
+    '', '٣. معاينة الإلغاء ثم تأكيده', clear.safeText, cleared, reopened,
+    '', 'يحفظ البوت الاستثناء أو إلغاءه محليًا فقط. لا يفيد أيّ منهما بأن الملف تحدّث.',
+  ];
+  assert.doesNotMatch(transcript.join('\n'), /[a-f0-9]{16}|٧٦٪|fixture-kpi-workbook|invalid fixture date/u);
+  return transcript;
+}
+
 function writeExample(output, lines, workbooks) {
   mkdirSync(output); // Require a fresh directory; never overwrite existing sample files.
   writeFileSync(join(output, 'اقرأني.txt'), lines.join('\n') + '\n', { flag: 'wx' });
@@ -388,6 +446,11 @@ async function demo(output, mode) {
         message: { message_id: id, chat } } });
     };
 
+    if (mode === '--kpi-hold') {
+      const transcript = await kpiHoldReview({ options, command });
+      writeExample(output, transcript, workbooks);
+      return;
+    }
     if (mode === '--plan-week') {
       wall = Date.parse('2026-01-15T11:00:00Z');
       const transcript = await planWeekReview({ options, cards, update, message, press, command });
@@ -516,10 +579,10 @@ async function demo(output, mode) {
 }
 
 const args = process.argv.slice(2);
-const mode = ['--legacy-review', '--report-review', '--onedrive-retry', '--plan-week'].includes(args[0]) ? args[0] : undefined;
+const mode = ['--legacy-review', '--report-review', '--onedrive-retry', '--plan-week', '--kpi-hold'].includes(args[0]) ? args[0] : undefined;
 const [target] = mode ? args.slice(1) : args;
 if (!target || target.startsWith('--') || args.length !== (mode ? 2 : 1)) {
-  console.error('الاستخدام: npm run demo:local -- [--legacy-review | --report-review | --onedrive-retry | --plan-week] <مجلد-جديد>');
+  console.error('الاستخدام: npm run demo:local -- [--legacy-review | --report-review | --onedrive-retry | --plan-week | --kpi-hold] <مجلد-جديد>');
   process.exitCode = 1;
 } else {
   const output = resolve(target);

@@ -194,3 +194,23 @@ test('the offline plan-week demo distinguishes saving a choice from confirming a
   assert.equal(run().status, 1, 'an existing output directory must not be overwritten');
   assert.equal(readFileSync(outputFile, 'utf8'), transcript);
 });
+
+test('the local KPI hold demo confirms and cancels an exception without storing demo credentials or exporting', t => {
+  const work = mkdtempSync(join(tmpdir(), 'cordnator-kpi-hold-demo-test-'));
+  t.after(() => rmSync(work, { recursive: true, force: true }));
+  const output = join(work, 'hold');
+  const run = () => spawnSync(process.execPath, [resolve(__dirname, '../scripts/demo-local.js'), '--kpi-hold', output], {
+    cwd: work, env: {}, encoding: 'utf8',
+  });
+  const result = run();
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(readdirSync(output), ['اقرأني.txt']);
+  const filename = join(output, 'اقرأني.txt');
+  const transcript = readFileSync(filename, 'utf8');
+  assert.match(transcript, /بيانات تجريبية فقط/u);
+  assert.match(transcript, /تاريخ غير صالح[^]*المعاينة لم تحفظ استثناءً[^]*استُثني التقييم #41[^]*لم تبدأ كتابة الآن/u);
+  assert.match(transcript, /\/kpihold 41 clear[^]*أُلغي استثناء التقييم #41[^]*تاريخ غير صالح[^]*\/kpihold 41 hold/u);
+  assert.doesNotMatch(transcript, /[a-f0-9]{16}|للتأكيد أرسل|fixture-kpi-workbook|invalid fixture date|٧٦٪/u);
+  assert.equal(run().status, 1);
+  assert.equal(readFileSync(filename, 'utf8'), transcript);
+});
