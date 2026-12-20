@@ -1784,6 +1784,7 @@ for (const outside of [false, true]) test(
   assert.equal(confirmation(), undefined);
   await command(30, '/planweek ١ ٣');
   assert.match(inbox.at(-1), /اختيار الأسبوع 3.*#1.*2026-01/u);
+  assert.doesNotMatch(inbox.at(-1), /سيحلّ الاختيار الجديد/u);
   const confirm = confirmation();
   assert.ok(confirm);
   assert.equal(decision(), undefined);
@@ -1809,6 +1810,15 @@ for (const outside of [false, true]) test(
   assert.equal(confirmation(), undefined);
   assert.deepEqual(JSON.parse(decision()), row);
   assert.deepEqual(saved(), before);
+  await command(143, '/planweek 1 2', { trainers: [changed] });
+  assert.match(inbox.at(-1), /سيحلّ الاختيار الجديد محلّ اختيار محلي لا يطابق الربط الحالي؛ لن يغيّر الملف السابق/u);
+  assert.doesNotMatch(inbox.at(-1), /synthetic-other-workbook|synthetic-jan-workbook/u);
+  const replaceOld = confirmation();
+  assert.ok(replaceOld);
+  assert.deepEqual(JSON.parse(decision()), row);
+  await command(144, replaceOld);
+  assert.match(inbox.at(-1), /لم يُحفظ الاختيار/u);
+  assert.deepEqual(JSON.parse(decision()), row, 'the replacement must not cross workbook bindings');
 
   const draft = JSON.stringify({ type: 'note', trainer_id: 'a', task_id: null, fixture: 'private draft' });
   inspect(db => db.prepare('UPDATE messages SET draft=? WHERE id=1').run(draft));
@@ -1917,6 +1927,10 @@ for (const outside of [false, true]) test(
     assert.equal(confirmation(), undefined);
     assert.equal(decision(), damagedChoice);
     assert.deepEqual(saved(), before);
+    await command(145, '/planweek 1 2');
+    assert.match(inbox.at(-1), /سيحلّ الاختيار الجديد محلّ اختيار محلي غير قابل للقراءة؛ لن يغيّر أي ملف الآن/u);
+    assert.ok(confirmation());
+    assert.equal(decision(), damagedChoice);
     await assert.rejects(sync([trainer]), /Conflicting plan weeks/u, 'a damaged matching choice must not unlock a workbook');
     assert.match(await report(trainer), /اختيار الأسبوع المحفوظ للتكليف #1 غير قابل للقراءة[^\n]+\/planweek/u);
     assert.match(await reportScoped(trainer), /غير قابل للقراءة[^\n]+\/planpreview 1\b/u);

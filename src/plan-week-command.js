@@ -59,7 +59,11 @@ function resolvePlanWeekCommand(db, trainers, { taskId, choice, token }) {
     const action = selected == null ? 'إلغاء اختيار الأسبوع وإعادة تعليق الملف' : `اختيار الأسبوع ${selected}`;
     const pendingDeadline = context.hasDueDraft
       ? '\nتعديل الموعد لم يُحفظ بعد؛ هذا الاختيار يخصّ شهر الخطة المحفوظ حاليًا.' : '';
-    return `راجع: ${action} لخطة التكليف #${taskId} · ${name} · ${context.month}.${pendingDeadline}\nللتأكيد أرسل: /planweek ${taskId} ${choice} ${code}\nلا يتغيّر موعد التسليم أو التذكير.`;
+    const replacement = selected == null ? '' : problem === 'stale'
+      ? '\nبعد التأكيد سيحلّ الاختيار الجديد محلّ اختيار محلي لا يطابق الربط الحالي؛ لن يغيّر الملف السابق من هذا الأمر.'
+      : problem === 'unreadable'
+        ? '\nبعد التأكيد سيحلّ الاختيار الجديد محلّ اختيار محلي غير قابل للقراءة؛ لن يغيّر أي ملف الآن.' : '';
+    return `راجع: ${action} لخطة التكليف #${taskId} · ${name} · ${context.month}.${pendingDeadline}${replacement}\nللتأكيد أرسل: /planweek ${taskId} ${choice} ${code}\nلا يتغيّر موعد التسليم أو التذكير.`;
   }
   if (token !== code) return `لم يُحفظ الاختيار؛ انتهت صلاحية التأكيد أو تغيّر التكليف. لمراجعة وضعه الحالي: /planpreview ${taskId}`;
   // Retain a new revision even when clearing; a previously issued
