@@ -28,16 +28,18 @@ function resolveKpiHold(db, trainers, { noteId, action, token }) {
   const existing = db.prepare('SELECT value FROM settings WHERE key=?').get(key)?.value;
   const saved = parseKpiHold(existing);
   const held = Boolean(saved?.held && saved.binding === context.binding);
+  const unreadable = existing !== undefined && !saved;
+  const stale = Boolean(saved?.held && !held);
   const desired = action === 'hold';
   if (desired && mappedFile === null) {
     return `لم يُحفظ التغيير؛ لا يوجد ملف مرتبط بهذا الشهر.\nحالة الشهر والمدرّب: /sync ${context.month} id ${trainer.id}\nبطاقة التقييم: /kpicard ${noteId}`;
   }
   if (desired && held) return 'هذه الرسالة مستثناة بالفعل من مزامنة التقييم.';
   if (!desired && !held) {
-    if (existing !== undefined && !saved) {
+    if (unreadable) {
       return `لم يُلغَ الاستثناء؛ تعذّرت قراءة سجلّ الاستثناء المحفوظ. لم يتغيّر السجل.\nبطاقة التقييم: /kpicard ${noteId}`;
     }
-    if (saved?.held) {
+    if (stale) {
       return `لم يُلغَ الاستثناء؛ الاستثناء المحفوظ لم يعد يطابق التقييم الحالي. لم يتغيّر السجل.\nبطاقة التقييم: /kpicard ${noteId}`;
     }
     return 'لا يوجد استثناء فعّال لإلغائه لهذه الرسالة.';
@@ -51,7 +53,9 @@ function resolveKpiHold(db, trainers, { noteId, action, token }) {
     const effect = desired ? 'استثناء هذه الرسالة من مزامنة التقييم فقط'
       : mappedFile === null ? 'إلغاء الاستثناء؛ لا يوجد ملف مرتبط حاليًا'
         : 'إلغاء الاستثناء؛ قد يتوقّف تحديث الملف بسبب التاريخ القديم';
-    return `راجع: ${effect} · التقييم #${noteId} · ${name} · ${context.month}.\nللتأكيد أرسل: /kpihold ${noteId} ${action} ${code}\nتبقى الرسالة الأصلية في الأرشيف.`;
+    const replacement = desired && unreadable ? '\nالتأكيد سيستبدل سجلّ الاستثناء الذي تعذّرت قراءته؛ المعاينة لا تغيّره.'
+      : desired && stale ? '\nالتأكيد سيستبدل سجلّ الاستثناء القديم الذي لم يعد يطابق التقييم الحالي؛ المعاينة لا تغيّره.' : '';
+    return `راجع: ${effect} · التقييم #${noteId} · ${name} · ${context.month}.${replacement}\nللتأكيد أرسل: /kpihold ${noteId} ${action} ${code}\nتبقى الرسالة الأصلية في الأرشيف.`;
   }
   if (token !== code) {
     return `لم يُحفظ التغيير؛ تغيّر السجل أو الربط أو تأكيد سابق. راجع البطاقة ثم أرسل أمر المعاينة من جديد.\nبطاقة التقييم: /kpicard ${noteId}`;

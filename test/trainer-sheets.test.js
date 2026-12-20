@@ -5914,6 +5914,7 @@ test('a private coordinator can preview, confirm and undo a hold for one invalid
   const hold = messages.at(-1).match(/\/kpihold 41 hold [a-f0-9]{16}/u)?.[0];
   assert.ok(hold);
   assert.match(messages.at(-1), /التقييم #41 · مدرب تجريبي · 2026-12/u);
+  assert.doesNotMatch(messages.at(-1), /سيستبدل/u);
   assert.equal(receipt(), undefined);
   await command(64, hold.replace(/ (?=[a-f0-9]{16}$)/u, '\n'));
   assert.match(messages.at(-1), /سطر واحد/u);
@@ -6017,10 +6018,21 @@ test('a private coordinator can preview, confirm and undo a hold for one invalid
   assert.match(messages.at(-1), /لم يعد يطابق التقييم الحالي[^]*لم يتغيّر السجل[^]*بطاقة التقييم: \/kpicard 41$/u);
   assert.doesNotMatch(messages.at(-1), /٧٩٪|٨٠٪|fixture-|[a-f0-9]{16}|\/kpihold/u);
   assert.equal(receipt(), saved, 'an old hold is preserved without offering a confirmation');
+  const changedArchive = archive();
+  await command(70, '/kpihold 41 hold');
+  assert.match(messages.at(-1), /التأكيد سيستبدل سجلّ الاستثناء القديم الذي لم يعد يطابق التقييم الحالي؛ المعاينة لا تغيّره/u);
+  assert.doesNotMatch(messages.at(-1), /٧٩٪|٨٠٪|fixture-|[a-f0-9]{64}/u);
+  const stalePreview = messages.at(-1).match(/\/kpihold 41 hold [a-f0-9]{16}/u)?.[0];
+  assert.ok(stalePreview);
+  assert.equal(receipt(), saved);
+  assert.deepEqual(archive(), changedArchive);
   assert.deepEqual(events, []);
   setText.run(original.find(row => row.id === 41).original_text);
   await sync();
   assert.equal(receipt(), saved);
+  await command(71, stalePreview);
+  assert.match(messages.at(-1), /هذه الرسالة مستثناة بالفعل/u);
+  assert.equal(receipt(), saved, 'returning to the original note preserves the active hold');
   await command(23, '/sync 2026-12 id a');
   assert.match(messages.at(-1), /استثناءات تقييم فعّالة[^\n]*\n[^\n]+\/kpicard 41 · \/kpihold 41 clear/u);
   assert.doesNotMatch(messages.at(-1), /٨٠٪|٨٢٪|fixture-kpi-month/u);
@@ -6068,6 +6080,9 @@ test('a private coordinator can preview, confirm and undo a hold for one invalid
 
   await command(67, '/kpihold 41 clear');
   assert.match(messages.at(-1), /لا يوجد استثناء فعّال/u);
+  await command(72, '/kpihold 41 hold');
+  assert.match(messages.at(-1), /للتأكيد أرسل: \/kpihold 41 hold [a-f0-9]{16}/u);
+  assert.doesNotMatch(messages.at(-1), /سيستبدل/u);
   assert.equal(receipt(), cleared);
   const damaged = '{fixture private malformed receipt';
   db.prepare('UPDATE settings SET value=? WHERE key=?').run(damaged, kpiHoldKey(41));
@@ -6082,7 +6097,8 @@ test('a private coordinator can preview, confirm and undo a hold for one invalid
   await command(51, '/kpihold 41 hold');
   const replace = messages.at(-1).match(/\/kpihold 41 hold [a-f0-9]{16}/u)?.[0];
   assert.ok(replace);
-  assert.doesNotMatch(messages.at(-1), /fixture private malformed receipt/u);
+  assert.match(messages.at(-1), /التأكيد سيستبدل سجلّ الاستثناء الذي تعذّرت قراءته؛ المعاينة لا تغيّره/u);
+  assert.doesNotMatch(messages.at(-1), /٨٠٪|fixture|[a-f0-9]{64}/u);
   assert.equal(receipt(), damaged, 'preview leaves the malformed receipt unchanged');
   await command(52, hold); // A token issued against the original empty receipt.
   assert.match(messages.at(-1), /لم يُحفظ التغيير/u);
