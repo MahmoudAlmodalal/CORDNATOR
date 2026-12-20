@@ -1,9 +1,10 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const { mkdirSync, mkdtempSync, rmSync, writeFileSync } = require('node:fs');
+const { spawnSync } = require('node:child_process');
+const { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
 const { tmpdir } = require('node:os');
-const { join, resolve } = require('node:path');
+const { dirname, join, resolve } = require('node:path');
 const { run } = require('../src/runtime');
 const { handleUpdate } = require('../src/bot');
 const { openDb } = require('../src/db');
@@ -340,6 +341,39 @@ async function planWeekReview({ options, cards, update, message, press, command 
   ];
 }
 
+function checkSyntheticKpiHoldBackup(filename) {
+  // All connections to the disposable demo are closed before the copy.
+  const directory = dirname(filename);
+  const copy = join(directory, 'synthetic-hold-backup.sqlite');
+  const original = readFileSync(filename);
+  copyFileSync(filename, copy);
+  const fixture = openDb(copy);
+  try {
+    fixture.exec(`
+      INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review)
+        VALUES(42,'backup-fixture-note','تقييم جودة الشرح للأسبوع ٤ شهر ٢٠٢٦-١٢: ٧٨٪','training-date-unreadable','demo','note','recorded');
+    `);
+    // Add the unreadable value only to the separate fixture copy.
+    fixture.prepare('INSERT INTO settings(key,value) VALUES (?,?)').run(kpiHoldKey(42), '{unreadable-training-value');
+  } finally { fixture.close(); }
+  const beforeCheck = readFileSync(copy);
+  const result = spawnSync(process.execPath, [join(__dirname, 'check-backup.js'), copy], {
+    cwd: directory, env: {}, encoding: 'utf8', timeout: 10_000,
+  });
+  assert.equal(result.status, 0, 'the synthetic backup should pass its structural integrity check');
+  assert.match(result.stdout, /passed its local integrity check/u);
+  assert.match(result.stderr, /^Unreadable saved Google Sheets KPI holds: 1\.$/mu);
+  assert.match(result.stderr, /^Saved active Google Sheets KPI holds with a changed evaluation: 1\.$/mu);
+  assert.deepEqual(readFileSync(copy), beforeCheck);
+  assert.deepEqual(readFileSync(filename), original);
+  return [
+    '٥. فحص نسخة احتياطية تجريبية قبل الاستعادة',
+    'نجح فحص سلامة الملف ووجد تحذيرين: سجلّ استثناء واحد غير قابل للقراءة، واستثناء قديم واحد لم يعد يطابق التقييم.',
+    'ظهر عدد السجلات فقط؛ لم يتغيّر أي بايت من النسخة التجريبية أو سجلّ التدريب الأصلي. لم تُستعد نسخة ولم يبدأ تزامن.',
+    'في حالة حقيقية، افحص نسخة احتياطية منفصلة باستخدام npm run check:backup -- <ملف-النسخة> قبل اتخاذ قرار الاستعادة.',
+  ];
+}
+
 async function kpiHoldReview({ options, command }) {
   const month = '2026-12';
   const trainers = [{ ...options.trainers[0], google_sheets: { [month]: 'fixture-kpi-workbook' } }];
@@ -418,9 +452,10 @@ async function kpiHoldReview({ options, command }) {
     '', '٤. استثناء قديم بعد تغيير التقييم التجريبي',
     'في حالة منفصلة، حُفظ استثناء جديد ثم تغيّر التقييم التجريبي في الأرشيف.',
     staleClear, replacement, absentHold, 'لم نؤكّد البديل في التجربة؛ بقي السجل القديم محفوظًا دون تطبيقه.',
+    '', ...checkSyntheticKpiHoldBackup(options.filename),
     '', 'يحفظ البوت الاستثناء أو إلغاءه محليًا فقط. لا يفيد أيّ منهما بأن الملف تحدّث.',
   ];
-  assert.doesNotMatch(transcript.join('\n'), /[a-f0-9]{16}|٧[٦٧]٪|fixture-kpi-workbook|invalid fixture date/u);
+  assert.doesNotMatch(transcript.join('\n'), /[a-f0-9]{16}|٧[٦٧٨]٪|fixture-kpi-workbook|invalid fixture date|unreadable-training-value/u);
   return transcript;
 }
 
