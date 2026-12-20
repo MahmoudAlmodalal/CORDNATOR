@@ -2959,3 +2959,18 @@ test('a dated delivery label immediately after an apology is a correction, not a
   assert.equal(parseDue('عفوًا، موعد التسليم الأحد الساعة ١٦', at).dueAt, '2027-01-03T14:00:00.000Z');
   assert.equal(parseDue('التسليم بكرا، عفوًا على الإزعاج، الساعة ١٧', at).dueAt, '2027-01-02T15:00:00.000Z');
 });
+
+test('a calendar-day replacement does not schedule the rejected day or borrow its clock', () => {
+  const at = '2026-12-31T22:10:00Z';
+  for (const wording of [
+    'أرسل التقرير الأحد بدل بكرا الساعة ١٧',
+    'التسليم الأحد بدلًا من بكرا الساعة ١٧',
+    'أرسل التقرير ٣ يناير ٢٠٢٧ الساعة ١٦ بدل ٢ يناير ٢٠٢٧',
+  ]) {
+    const { dueAt, draft } = parseDue(wording, at);
+    assert.equal(dueAt, null, wording);
+    assert.deepEqual([draft?.day, draft?.hour], [null, null], wording);
+    assert.equal(enterDueDate(draft, '٣ يناير ٢٠٢٧ ١٦:٣٠').dueAt, '2027-01-03T14:30:00.000Z', wording);
+  }
+  assert.equal(parseDue('أرسل التقرير بدل الملخص بكرا الساعة ١٧', at).dueAt, '2027-01-02T15:00:00.000Z');
+});

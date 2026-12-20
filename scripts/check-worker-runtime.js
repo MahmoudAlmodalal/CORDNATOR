@@ -2865,6 +2865,25 @@ async function check(bundle, tooling) {
     runtime = undefined;
     console.log('Local workerd preserved the contradictory day offset reason across restart and reminded once for the confirmed date.');
 
+    stateDir = mkdtempSync(join(dataDir, 'replacement-day-probe-'));
+    runtime = boot();
+    const replacement = { ...datedRequest, message_id: 2060, text: 'أرسل التقرير الأحد بدل بكرا الساعة ١٧' };
+    const beforeReplacement = reminderAttempts.length;
+    await webhook(replacement);
+    const replacementCard = 100 + sends.length;
+    assert.match(sends.at(-1).text, /^الموعد: غير محدد$/mu);
+    await restart();
+    await tick(200);
+    assert.equal(reminderAttempts.length, beforeReplacement);
+    await webhook({ message_id: 2061, text: '١٩ يناير ٢٠٢٠ ١٦:٣٠', reply_to_message: { message_id: replacementCard } });
+    assert.match(edits.at(-1).text, /^الموعد: 2020-01-19 16:30$/mu);
+    await tick(200);
+    await tick(200);
+    assert.deepEqual(reminderAttempts.slice(beforeReplacement).map(message => message.reply_parameters?.message_id), [replacementCard]);
+    await runtime.dispose();
+    runtime = undefined;
+    console.log('Local workerd withheld the rejected delivery day and reminded once for the confirmed date.');
+
     stateDir = mkdtempSync(join(dataDir, 'schedule-result-probe-'));
     runtime = boot();
     assert.match(await status(1601), /لم يُسجّل فحص مجدول بعد/u);

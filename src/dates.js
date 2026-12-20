@@ -644,6 +644,9 @@ const negatedDeadline = dayPhrase(String.raw`(?:مش|مو|ليس(?:ت)?|لا)${i
 const weekdayStems = weekdayNames.map(name => name.slice(2)).join('|');
 const colloquialDaySpanEnd = String.raw`ل(?:[^\S\r\n\u2028\u2029]*${mixedDateEndpoint}|ل(?:${weekdayStems})${weekdayEndpointSuffix})`;
 const firstDateEndpoint = String.raw`${mixedDateEndpoint}${dayEndpointClock}`;
+// A clock beside either of two replaced days might belong to the rejected
+// option. Only recognize the connector between explicit calendar endpoints.
+const replacedCalendarDay = dayPhrase(String.raw`${firstDateEndpoint}${inlineSpace}بدلا?(?:${inlineSpace}من)?${inlineSpace}${mixedDateEndpoint}`);
 // An explicit connector can join two days without a leading "from".
 // "And" alone needs the opener, so independent clauses stay independent.
 const calendarDaySpan = dayPhrase(
@@ -956,6 +959,7 @@ function parseDue(text, anchorIso) {
       (withinCalendarWeeks.test(deadlineText) && !alternativeDays.test(deadlineText))) {
     return elapsedClarification();
   }
+  if (replacedCalendarDay.test(deadlineText)) return startDue(anchorIso);
   const clauses = splitOutsideNumberedCalendarDays(deadlineText, alternativeDays);
   // A date or time attached to a duration's reference may be the start of
   // the duration, not the deadline (e.g. "two days after a dated meeting").
