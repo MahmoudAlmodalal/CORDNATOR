@@ -851,7 +851,7 @@ test('a morning or evening without a clock asks for the missing hour', () => {
 
 test('an ambiguous time requests the missing day and period, and survives reload', () => {
   const monday = '2025-01-06T10:00:00Z';
-  let result = parseDue('قبل الساعة ٥', monday);
+  let result = parseDue('الساعة ٥', monday);
   assert.equal(result.dueAt, null);
   const dayPrompt = duePrompt(result.draft);
   assert.match(dayPrompt.text, /يوم/);
@@ -3633,4 +3633,28 @@ test('a clock after an explicit lower bound is not a delivery time', () => {
   const foreign = parseDue('أرسل التقرير بكرا بعد الساعة ١٧ (UTC+3)', at);
   assert.equal(foreign.dueAt, null);
   assert.equal(foreign.draft?.zoneReview, true);
+});
+
+test('a strict before-clock cutoff does not become the exact delivery deadline', () => {
+  const at = '2026-12-31T14:00:00Z';
+  for (const phrase of [
+    'التسليم بكرا قبل الساعة ١٧',
+    'التسليم بكرا قبل ١٧:٠٠',
+    'التسليم بكرا قبل الساعة ٥ المسا',
+    'التسليم بكرا قبل ٥ المسا',
+    'التسليم بكرا قبل الخامسة المسا',
+  ]) {
+    const result = parseDue(phrase, at);
+    assert.deepEqual([result.dueAt, result.draft?.day, result.draft?.hour, result.draft?.period],
+      [null, '2027-01-01', null, null], phrase);
+    assert.equal(enterDueTime(result.draft, '١٦:٣٠')?.dueAt, '2027-01-01T14:30:00.000Z');
+  }
+  const noDay = parseDue('التسليم قبل الساعة ١٧', at);
+  assert.deepEqual([noDay.dueAt, noDay.draft?.day, noDay.draft?.hour], [null, null, null]);
+  for (const phrase of [
+    'التسليم بكرا الساعة ١٧ كحد أقصى', 'التسليم بكرا الساعة ١٧ أو قبلها', 'التسليم بكرا الساعة ٥ المسا',
+  ]) assert.equal(parseDue(phrase, at).dueAt, '2027-01-01T15:00:00.000Z', phrase);
+  assert.equal(parseDue('أرسل بكرا قبل ٥ صفحات المسا', at).dueAt, '2027-01-01T21:59:00.000Z');
+  assert.equal(parseDue('التسليم بكرا قبل صلاة الفجر', at).draft?.hour, null);
+  assert.equal(parseDue('التسليم بكرا قبل الساعة ١٧ بتوقيت القاهرة', at).draft?.zoneReview, true);
 });
