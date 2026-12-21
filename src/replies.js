@@ -707,6 +707,21 @@ function reportsFailedUpload(completion, delivery) {
   return rest.length > 0 || confirmedReupload.exec(retry ?? '')?.[1] !== subject;
 }
 
+const failedSendLead = /(?:^|[\s،,؛;.!])(?:ارسلت|بعثت|بعت|تم (?:ال)?ارسال)$/u;
+const sendFailureSplit = /[،,؛;.!]+\s*|\s+(?=و?(?:بس|لكن)\s+(?:الارسال|ارسال|فشل|رجعتلي\s+رسالة)(?![\p{L}\p{M}\p{N}_]))/u;
+const failedSend = /^(?:و?(?:بس|لكن)\s+)?(?:(?:الارسال|ارسال\s+(.+?))\s+فشل|(?:رجعتلي\s+رسالة\s+)?فشل\s+(?:الارسال|ارسال\s+(.+)))$/u;
+const confirmedResend = /^(?:و\s*)?(?:بعدين|بعدها|ثم)\s+(?:اعدت ارسال|تمت اعاده ارسال|ارسلت|بعثت|بعت)\s+(.+)$/u;
+
+function reportsFailedSend(completion, delivery) {
+  if (!failedSendLead.test(completion[0])) return false;
+  const [subject, failure, retry, ...rest] = delivery.replace(/[.!]+$/u, '').split(sendFailureSplit).map(clause => clause.trim());
+  const match = failedSend.exec(failure ?? '');
+  if (!subject || !match) return false;
+  const failedSubject = match[1] ?? match[2];
+  if (failedSubject && failedSubject !== subject) return false;
+  return rest.length > 0 || confirmedResend.exec(retry ?? '')?.[1] !== subject;
+}
+
 // A terminal self-correction can withdraw a delivery claim without a
 // negation: "I uploaded it, I mean I only prepared it." Do not treat every
 // correction as a withdrawal (it may identify a destination or a full resend).
@@ -743,6 +758,7 @@ function replyOutcome(text) {
   const delivery = words.slice(completion.index + completion[0].length).trim();
   const detail = delivery.split(/[.،,؛;!]/u, 1)[0].trim();
   if (withdrawnDelivery.test(delivery) || reportsFailedUpload(completion, delivery) || formalHalfDelivery.test(delivery) || reportsIncompletePages(delivery, completion.groups?.leadingSubject)
+      || reportsFailedSend(completion, delivery)
       || reportsExplicitMissingPart(completion, delivery)
       || reportsExplicitAttachmentException(completion, delivery)
       || reportsMissingAttachment(delivery, completion.groups?.leadingSubject)

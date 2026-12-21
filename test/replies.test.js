@@ -2406,6 +2406,36 @@ test('an upload that stopped halfway is a follow-up until the same file is reupl
   assert.equal(status(), 'done');
 });
 
+test('an explicit send failure keeps the task open until the same report is resent and confirmed', t => {
+  const { db, incoming } = fixture(t);
+  const failed = 'أرسلت التقرير بس الإرسال فشل';
+  for (const text of [
+    failed,
+    'تم إرسال تقرير الحضور لكن فشل إرسال تقرير الحضور',
+    'بعثت التقرير بس رجعتلي رسالة فشل الإرسال',
+    'أرسلت التقرير، الإرسال فشل، وبعدين أعدت إرسال العرض',
+    'أرسلت التقرير، الإرسال فشل، وبعدين رح أعيد إرسال التقرير',
+  ]) assert.equal(replyOutcome(text), 'followup', text);
+  for (const text of [
+    'أرسلت التقرير',
+    'أرسلت تقرير الحضور لكن فشل إرسال تقرير التقييم',
+    'أرسلت التقرير، الإرسال فشل، وبعدين أعدت إرسال التقرير',
+  ]) assert.equal(replyOutcome(text), 'done', text);
+
+  const { dueReminderCount } = require('../src/reminders');
+  const when = new Date('2026-05-10T09:00:00.000Z');
+  db.exec("UPDATE tasks SET due_at='2026-05-10T08:59:00.000Z' WHERE id=1");
+  assert.equal(prepareReply(db, incoming(2, failed)).candidate_id, 1);
+  confirmReply(db, 2, 1);
+  assert.equal(candidates(db, 'a')[0].status, 'following');
+  assert.equal(dueReminderCount(db, when), 1);
+  assert.equal(prepareReply(db, incoming(3, 'أعدت إرسال التقرير')).candidate_id, 1);
+  assert.equal(dueReminderCount(db, when), 1);
+  confirmReply(db, 3, 1);
+  assert.equal(candidates(db, 'a')[0].status, 'done');
+  assert.equal(dueReminderCount(db, when), 0);
+});
+
 test('a self-correction that withdraws delivery is follow-up, not completion', t => {
   const { db, incoming } = fixture(t);
   for (const text of [
