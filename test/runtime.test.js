@@ -409,6 +409,82 @@ test('a written deadline held during a directory failure stays unapplied after r
   assert.match(notices.at(-1).text, /قبل فتح تعديل الموعد الحالي/u);
 });
 
+test('a missing date hint without Telegram confirmation is not retried or allowed to change the deadline', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'trainer-missing-date-notice-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const filename = join(dir, 'tracker.sqlite');
+  const trainer = { id: 'a', name: 'مدرب تجريبي' };
+  const earlierDue = '2026-01-16T13:00:00.000Z';
+  const exactDue = '2026-01-19T14:45:00.000Z';
+  let wall = Date.parse('2026-01-15T12:00:00.000Z');
+  const request = 'أرسل التقرير؛ أنا موجود بكرا الساعة ١٧ وبسلم التقرير؛ موعد التسليم السبت الساعة ١٨:٣٠';
+  const draft = parseDue(request, new Date(wall).toISOString()).draft;
+  assert.equal(draft.deliveryConflictReview, true);
+  const db = openDb(filename);
+  try {
+    db.prepare('INSERT INTO trainers(id,name) VALUES (?,?)').run(trainer.id, trainer.name);
+    db.prepare(`INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,task_id,card_id,revision)
+      VALUES(1,'7:1',?,'2026-01-15T11:00:00Z','a','request','recorded',1,101,3)`).run(request);
+    db.prepare("INSERT INTO tasks(id,trainer_id,title,due_at,due_draft) VALUES(1,'a','تقرير تجريبي',?,?)")
+      .run(earlierDue, JSON.stringify(draft));
+    markDirty(db);
+  } finally { db.close(); }
+  const readSaved = () => {
+    const saved = openDb(filename);
+    try {
+      return {
+        task: { ...saved.prepare('SELECT due_at,due_draft,last_reminder_for FROM tasks WHERE id=1').get() },
+        exportQueue: saved.prepare("SELECT value FROM settings WHERE key='export_pending'").get()?.value,
+      };
+    } finally { saved.close(); }
+  };
+  const before = readSaved(), notices = [], reminders = [], edits = [], uploads = [];
+  const api = telegramApi({ helpers: { async httpRequest({ url, body }) {
+    if (url.endsWith('/sendMessage')) {
+      if (/تاريخ التسليم كامل مع الساعة/u.test(body.text)) {
+        notices.push(body);
+        return { statusCode: 200, body: { ok: true, result: { chat: { id: 7 } } } };
+      }
+      assert.match(body.text, /موعد تكليف|موعد التكليف/u);
+      reminders.push(body);
+      return { statusCode: 200, body: { ok: true, result: { message_id: 201 + reminders.length, chat: { id: 7 } } } };
+    }
+    assert.ok(url.endsWith('/editMessageText'));
+    edits.push(body);
+    return { statusCode: 200, body: { ok: true, result: { message_id: 101, chat: { id: 7 } } } };
+  } } }, { accessToken: 'fixture' }, '7');
+  const options = { filename, trainers: [trainer], config: { chatId: 7, coordinatorId: 7 }, clock: () => wall,
+    api: { ...api, async upload(name) { uploads.push(name); } } };
+  const reply = (message_id, text) => ({ message: {
+    message_id, text, from: { id: 7 }, chat: { id: 7, type: 'private' }, reply_to_message: { message_id: 101 },
+  } });
+  const clockOnly = reply(2, 'الساعة خمسة ونص المسا');
+  await run({ ...options, update: clockOnly });
+  assert.equal(notices.length, 1);
+  assert.equal(notices[0].reply_parameters.message_id, 2);
+  assert.doesNotMatch(notices[0].text, /خمسة|تقرير تجريبي/u);
+  assert.deepEqual(readSaved(), before);
+  await run({ ...options, update: clockOnly });
+  assert.deepEqual(readSaved(), before);
+  assert.deepEqual([notices.length, reminders.length, edits.length, uploads.length], [1, 0, 0, 0]);
+
+  wall = Date.parse(earlierDue);
+  await run(options);
+  assert.equal(readSaved().task.last_reminder_for, earlierDue, 'the already saved reminder remains active');
+  assert.equal(reminders.length, 1);
+  await run({ ...options, update: reply(3, '١٩ يناير ٢٠٢٦ ١٦:٤٥') });
+  assert.equal(readSaved().task.due_at, exactDue);
+  assert.equal(readSaved().task.due_draft, null);
+  assert.equal(edits.length, 1);
+  wall = Date.parse(exactDue);
+  await run(options);
+  await run(options);
+  assert.equal(readSaved().task.last_reminder_for, exactDue);
+  assert.deepEqual(reminders.map(item => item.reply_parameters.message_id), [101, 101]);
+  assert.match(reminders.at(-1).text, /2026-01-19 16:45 بتوقيت القدس/u);
+  assert.equal(notices.length, 1);
+});
+
 test('a button press with two retry delays leaves background cards paused for the longer one', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'trainer-telegram-button-throttle-'));
   t.after(() => rmSync(dir, { recursive: true }));
