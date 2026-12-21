@@ -188,6 +188,16 @@ test('Cloudflare preflight checks the effective inline trainer directory without
   const fallback = check(null);
   assert.equal(fallback.status, 0, fallback.stderr);
   assert.match(fallback.stdout, /Cloudflare uses its bundled example trainer directory/u);
+  for (const inline of ['', ' \t ']) {
+    const blank = check(inline);
+    assert.equal(blank.status, 1);
+    assert.match(blank.stderr, /TRAINERS_JSON must be non-empty JSON text; use \[\] for an empty directory/u);
+    assert.equal(blank.stdout, '');
+  }
+  const emptyDirectory = check('[]');
+  assert.equal(emptyDirectory.status, 0, emptyDirectory.stderr);
+  assert.match(emptyDirectory.stdout, /Cloudflare TRAINERS_JSON valid: 0 trainer\(s\)/u);
+  assert.doesNotMatch(emptyDirectory.stdout, /bundled example/u);
   const brokenJson = check('{"private-inline":');
   assert.equal(brokenJson.status, 1);
   assert.match(brokenJson.stderr, /TRAINERS_JSON is not valid JSON/u);

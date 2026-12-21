@@ -1469,6 +1469,7 @@ for (const [env, configured, missing = []] of [
 }
 
 for (const [kind, directory] of [
+  ['an explicitly blank directory', ''],
   ['unreadable JSON', '{"synthetic-private-trainer":'],
   ['invalid records', JSON.stringify([{ id: 'private-fixture', name: 'synthetic-private-trainer', telegram_id: 0 }])],
 ]) test(`Worker diagnoses ${kind} and keeps stored cards available without replacing the directory`, async t => {
@@ -1574,10 +1575,10 @@ for (const [kind, directory] of [
   assert.equal(db.prepare("SELECT value FROM settings WHERE key='export_pending'").get().value, '1');
 });
 
-test('Worker can retry stored deadline reminders when its trainer directory cannot be read', async t => {
+test('Worker can retry stored deadline reminders when its trainer directory is explicitly blank', async t => {
   let wall = Date.parse('2026-12-13T12:00:00Z');
   t.mock.method(Date, 'now', () => wall);
-  const { db, call } = workerTracker(t, { TRAINERS_JSON: '{synthetic-invalid-directory',
+  const { db, call } = workerTracker(t, { TRAINERS_JSON: '',
     MS_CLIENT_ID: 'fixture', MS_CLIENT_SECRET: 'fixture', MS_REFRESH_TOKEN: 'fixture' });
   const deadline = '2026-12-13T11:30:00Z';
   db.exec(`INSERT INTO trainers(id,name) VALUES ('a','أحمد');

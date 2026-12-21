@@ -4,8 +4,12 @@ const { TrainerDirectoryError } = require('./db');
 const defaultTrainers = require('../config/trainers.example.json');
 
 function cloudflareTrainerDirectory(env) {
-  if (!env.TRAINERS_JSON) return { source: 'example', trainers: defaultTrainers };
-  try { return { source: 'inline', trainers: JSON.parse(env.TRAINERS_JSON) }; }
+  const configured = env.TRAINERS_JSON;
+  if (configured === undefined) return { source: 'example', trainers: defaultTrainers };
+  if (typeof configured !== 'string' || !configured.trim()) {
+    throw new TrainerDirectoryError('TRAINERS_JSON must be non-empty JSON text; use [] for an empty directory');
+  }
+  try { return { source: 'inline', trainers: JSON.parse(configured) }; }
   catch { throw new TrainerDirectoryError('TRAINERS_JSON is not valid JSON'); }
 }
 
