@@ -2,7 +2,7 @@ import { DurableObject } from 'cloudflare:workers';
 import { cloudflareTrainerDirectory } from '../src/cloudflare-trainers.js';
 import { initSchema, loadTrainers, TrainerDirectoryError } from '../src/db.js';
 import { handleUpdate, settleUpdate, deliverCard, cardLookupInput, isGroupedKpiCardAction, passiveCardUpdate, PassiveCardDeliveryFailure, acknowledgeDirectoryHeldUpdate } from '../src/bot.js';
-import { authorized, usableMessageId } from '../src/archive.js';
+import { authorized, usableMessageId, forwardedCopyReply } from '../src/archive.js';
 import { sendSummary, parsePendingRequest, sendOpenTasks } from '../src/summary.js';
 import { sendReminders, remindDuringDirectoryFailure } from '../src/reminders.js';
 import { exportPending, trackingWorkbook, parseExcelDownloadRequest, sendExcelDownloadNotice } from '../src/exports.js';
@@ -112,13 +112,13 @@ function telegramApi(token, chatId) {
   }
 
   return {
-    async card(id, card, beforeReplacement = () => {}) {
+    async card(id, card, beforeReplacement = () => {}, source) {
       if (id != null) {
         const edited = await post('editMessageText', { chat_id: chatId, message_id: id, ...card }, /message is not modified/i);
         if (edited !== deletedCard) return id;
         beforeReplacement();
       }
-      const sent = await post('sendMessage', { chat_id: chatId, ...card });
+      const sent = await post('sendMessage', { chat_id: chatId, ...card, ...forwardedCopyReply(chatId, source) });
       return sent.message_id;
     },
     async answer(queryId, text) {

@@ -702,6 +702,40 @@ test('Worker rejects a first-seen written time sent before the current edit open
   assert.deepEqual(methods, ['sendMessage', 'editMessageText']);
 });
 
+test('Worker intake cards reply to the coordinator forward without copying the attachment', async t => {
+  const { call, db } = workerTracker(t);
+  const requests = [];
+  fixtureFetch = async (address, options) => {
+    const url = new URL(address);
+    assert.equal(url.hostname, 'api.telegram.org');
+    const method = url.pathname.split('/').at(-1);
+    assert.ok(method === 'sendMessage' || method === 'editMessageText', 'no media download or forwarding');
+    const payload = JSON.parse(options.body);
+    requests.push({ method, payload });
+    return Response.json({ ok: true, result: { message_id: payload.message_id ?? 90 + requests.length, chat: { id: 1 } } });
+  };
+  const chat = { id: 1, type: 'private' }, date = 1767258000;
+  const media = { chat, from: { id: 1 }, message_id: 66, date, voice: { file_id: 'synthetic-hidden-voice' },
+    forward_origin: { type: 'channel', date, chat: { id: -10001, title: 'قناة تجريبية' }, message_id: 700 } };
+  const update = message => call('/update', { message });
+  await update(media);
+  await update(media);
+  assert.equal(requests.length, 1);
+  assert.deepEqual(requests[0].payload.reply_parameters, { message_id: 66, allow_sending_without_reply: true });
+  assert.equal(requests[0].payload.chat_id, '1');
+  assert.doesNotMatch(JSON.stringify(requests[0]), /synthetic-hidden-voice|700/u);
+  await update({ chat, from: { id: 1 }, message_id: 67, date, text: '/intake 66' });
+  assert.equal(requests.length, 3);
+  assert.equal(requests[1].method, 'editMessageText');
+  assert.equal(requests[1].payload.message_id, 91);
+  assert.equal(requests[1].payload.reply_parameters, undefined);
+  assert.equal(requests[2].method, 'sendMessage');
+  assert.match(requests[2].payload.text, /^بطاقة الرسالة #66$/u);
+  assert.equal(requests[2].payload.reply_parameters.message_id, 91);
+  assert.equal(db.prepare('SELECT count(*) AS total FROM tasks').get().total, 0);
+  assert.equal(db.prepare('SELECT original_text FROM messages WHERE id=66').get().original_text, '');
+});
+
 test('Worker does not replay a /sync or /help reply without confirmation', async t => {
   const { call } = workerTracker(t);
   const replies = [];

@@ -2,6 +2,12 @@
 
 // Telegram can report message_id=0 before an ephemeral message is usable.
 const usableMessageId = value => Number.isSafeInteger(value) && value > 0;
+function forwardedCopyReply(chatId, source) {
+  if (!usableMessageId(source?.id) || source.key !== `${chatId}:${source.id}`) return {};
+  // Reply to the coordinator's copy, not a sender's original post. A
+  // deleted forward must not prevent the coordinator from receiving a card.
+  return { reply_parameters: { message_id: source.id, allow_sending_without_reply: true } };
+}
 // Legacy forward metadata is sufficient to reject control input, but not
 // enough to infer the sender or archive it as a modern forwarded message.
 const isForwarded = message => message?.forward_origin != null || message?.forward_date != null;
@@ -66,4 +72,4 @@ const brokenRequestCardLink = (alias = 'm') => `${alias}.type='request'
   AND NOT EXISTS (SELECT 1 FROM tasks t WHERE ${alias}.review='recorded' AND t.id=${alias}.id AND t.id=${alias}.task_id
     AND t.trainer_id=${alias}.trainer_id)`;
 
-module.exports = { authorized, archive, usableMessageId, isForwarded, awaitingIntake, brokenRequestCardLink };
+module.exports = { authorized, archive, usableMessageId, forwardedCopyReply, isForwarded, awaitingIntake, brokenRequestCardLink };

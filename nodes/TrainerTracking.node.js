@@ -6,7 +6,7 @@ const { coordinatorConfig } = require('../src/coordinator-config');
 const { ProviderRequestError, TelegramCredentialUnavailableError, TelegramSendUnconfirmedError, MissingSheetsConfirmationError,
   MissingUploadConfirmationError, UnverifiedSpreadsheetError, requireUploadConfirmation, httpErrorStatus, telegramErrorStatus, telegramMessageErrorStatus } = require('../src/provider-errors');
 const { folderMetadataUrl, readFolderMetadata, workbookUploadUrl } = require('../src/onedrive-destination');
-const { usableMessageId } = require('../src/archive');
+const { usableMessageId, forwardedCopyReply } = require('../src/archive');
 const deletedCard = Symbol('deleted Telegram card');
 
 function telegramApi(context, credential, chatId) {
@@ -55,13 +55,13 @@ function telegramApi(context, credential, chatId) {
     throw new ProviderRequestError(`Telegram ${method}`, status, response.body?.parameters?.retry_after, header);
   }
   return {
-    async card(id, card, beforeReplacement = () => {}) {
+    async card(id, card, beforeReplacement = () => {}, source) {
       if (id != null) {
         const edited = await post('editMessageText', { chat_id: chatId, message_id: id, ...card }, /message is not modified/i);
         if (edited !== deletedCard) return id;
         beforeReplacement();
       }
-      const sent = await post('sendMessage', { chat_id: chatId, ...card });
+      const sent = await post('sendMessage', { chat_id: chatId, ...card, ...forwardedCopyReply(chatId, source) });
       return sent.message_id;
     },
     async answer(queryId, text) {

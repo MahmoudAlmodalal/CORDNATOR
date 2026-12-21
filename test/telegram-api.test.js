@@ -22,6 +22,29 @@ test('a deleted card is sent again in the private chat with its current inline b
   assert.deepEqual(requests[1].body, { chat_id: '123', ...card });
 });
 
+test('a new or replacement intake card replies only to a forward in the configured chat', async () => {
+  const ok = { statusCode: 200, body: { ok: true, result: { message_id: 91, chat: { id: 123 } } } };
+  const card = { text: 'بطاقة فرز' };
+  const forward = { id: 32, key: '123:32' };
+  const expected = { message_id: 32, allow_sending_without_reply: true };
+  const fresh = telegram(() => ok);
+  assert.equal(await fresh.api.card(null, card, undefined, forward), 91);
+  assert.deepEqual(fresh.requests[0].body.reply_parameters, expected);
+  const replacement = telegram(n => n === 1
+    ? { statusCode: 400, body: { ok: false, description: 'Bad Request: message to edit not found' } }
+    : ok);
+  let prepared = false;
+  assert.equal(await replacement.api.card(83, card, () => { prepared = true; }, forward), 91);
+  assert.equal(prepared, true);
+  assert.equal(replacement.requests[0].body.reply_parameters, undefined);
+  assert.deepEqual(replacement.requests[1].body.reply_parameters, expected);
+  for (const source of [{ id: 32, key: '321:32' }, { id: 32, key: '123:33' }, { id: 0, key: '123:0' }, undefined]) {
+    const plain = telegram(() => ok);
+    assert.equal(await plain.api.card(null, card, undefined, source), 91);
+    assert.equal(plain.requests[0].body.reply_parameters, undefined);
+  }
+});
+
 test('an unchanged card retains its ID without sending a new message', async () => {
   const { requests, api } = telegram(() => ({
     statusCode: 400, body: { description: 'Bad Request: message is not modified' },

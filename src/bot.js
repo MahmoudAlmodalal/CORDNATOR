@@ -457,7 +457,9 @@ async function deliverCard(db, api, id) {
   };
   let cardId;
   try {
-    cardId = await api.card(m.card_id, card, beforeReplacement);
+    const source = m.original_text === '' && m.type === 'unknown' && m.review === 'pending'
+      && m.task_id == null && m.draft == null ? { id: m.id, key: m.message_key } : undefined;
+    cardId = await api.card(m.card_id, card, beforeReplacement, source);
   } catch (error) {
     if (startedHere && telegramDefinitelyNotDelivered(error)) {
       db.prepare(`UPDATE messages SET card_creation_unconfirmed=0
