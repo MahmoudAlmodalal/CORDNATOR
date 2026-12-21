@@ -2193,6 +2193,8 @@ async function check(bundle, tooling) {
         complete: 'رفعت التقرير بالكامل، بس أول صفحتين ناقصين، وبعدين أرسلت التقرير كامل', remindBeforeConfirmation: true },
       { name: 'interrupted-upload', incomplete: 'رفعت التقرير لكن الرفع وقف بالنص',
         complete: 'رفعت التقرير، الرفع وقف بالنص، وبعدين أعدت رفع التقرير', remindBeforeConfirmation: true },
+      { name: 'explicit-report-send-failure', incomplete: 'أرسلت التقرير بس الإرسال فشل',
+        complete: 'أرسلت التقرير، الإرسال فشل، وبعدين أعدت إرسال التقرير', remindBeforeConfirmation: true },
       { name: 'withdrawn-delivery', incomplete: 'رفعت التقرير، قصدي جهزته بس',
         complete: 'رفعت التقرير', remindBeforeConfirmation: true },
       { name: 'dated-colloquial-promise', incomplete: 'ببعتلك التقرير بكرا',
