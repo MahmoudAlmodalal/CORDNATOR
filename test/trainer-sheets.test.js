@@ -4893,7 +4893,7 @@ test('moving a deadline to an unlinked month reports the missing plan until the 
   assert.deepEqual(batches, afterRemoval);
 });
 
-test('clearing a January deadline lists the original unlinked December plan without reviving a reminder', async t => {
+test('clearing a January deadline waits for the December plan link and never revives the reminder', async t => {
   const db = openDb();
   t.after(() => db.close());
   const trainer = { id: 'trainer', name: 'مدرب تجريبي', telegram_id: 42,
@@ -4901,17 +4901,23 @@ test('clearing a January deadline lists the original unlinked December plan with
   loadTrainers(db, [trainer]);
   const january = fakeWorkbook(trainer.name, 1, 2026).workbook;
   const plan = january.sheets[0].data[0].rowData;
+  const december = fakeWorkbook(trainer.name, 12, 2025).workbook;
+  const decemberPlan = december.sheets[0].data[0].rowData;
+  decemberPlan[23] = row({}, cell('تكليف يدوي لشهر ديسمبر'), {}, {},
+    { note: 'ملاحظة ديسمبر' }, { userEnteredValue: { formulaValue: '=2+2' } });
+  const decemberManual = structuredClone(decemberPlan[23]);
+  const books = new Map([['fake-january', january], ['fake-december', december]]);
   const reads = [], writes = [];
   const api = {
     async read(id) {
-      assert.equal(id, 'fake-january', 'never read a workbook for an unlinked month');
+      assert.ok(Object.values(trainer.google_sheets).includes(id), 'never read a workbook for an unlinked month');
       reads.push(id);
-      return structuredClone(january);
+      return structuredClone(books.get(id));
     },
     async write(id, requests) {
-      assert.equal(id, 'fake-january');
+      assert.ok(Object.values(trainer.google_sheets).includes(id));
       writes.push(id);
-      applyCellChanges(january, requests);
+      applyCellChanges(books.get(id), requests);
     },
   };
   const { parsePlanMissingRequest, sendPlanMissingReport } = require('../src/plan-missing-report');
@@ -4943,7 +4949,8 @@ test('clearing a January deadline lists the original unlinked December plan with
   await sync();
   assert.deepEqual(writes, ['fake-january']);
   const moved = plan[5].values;
-  assert.match(moved[1].userEnteredValue.stringValue, /تقرير الحضور/u);
+  const title = moved[1].userEnteredValue.stringValue;
+  assert.match(title, /تقرير الحضور/u);
   assert.equal(moved[2].userEnteredValue.stringValue, '2026-01-01 00:15');
   moved[5] = { note: 'ملاحظة يدوية تجريبية' };
   moved[6] = { userEnteredValue: { formulaValue: '=1+2' } };
@@ -4979,6 +4986,32 @@ test('clearing a January deadline lists the original unlinked December plan with
   assert.deepEqual(moved[2], {});
   assert.deepEqual(moved.slice(5), manual);
   const reminders = [];
+  await sendReminders(db, new Date(due), async text => reminders.push(text));
+  assert.deepEqual(reminders, []);
+  assert.deepEqual(task(), cleared);
+
+  const beforeLink = reads.length;
+  trainer.google_sheets['2025-12'] = 'fake-december';
+  const linked = await report(6, '/planpreview ١');
+  assert.match(linked, /#1 · 2025-12 · الأسبوع 4/u);
+  assert.match(linked, /ملف الخطة مرتبط في الإعدادات[^\n]+\/sync 2025-12 id trainer/u);
+  assert.match(linked, /لا يفعّل تذكيرًا/u);
+  assert.doesNotMatch(await report(7, '/planmissing ٢٠٢٥-١٢ id trainer'), /\/task 1/u);
+  assert.equal(reads.length, beforeLink, 'configuring a workbook does not cause the reports to fetch it');
+  assert.deepEqual(writes, ['fake-january', 'fake-january']);
+
+  await sync();
+  await sync();
+  assert.deepEqual(writes, ['fake-january', 'fake-january', 'fake-december']);
+  const restored = decemberPlan.flatMap((candidate, index) =>
+    candidate.values?.[1]?.userEnteredValue?.stringValue === title ? [{ index, values: candidate.values }] : []);
+  assert.equal(restored.length, 1);
+  assert.equal(restored[0].index, 24, 'uses the next free row in week four');
+  assert.ok(!restored[0].values[2]?.userEnteredValue, 'a placement date is not a deadline');
+  assert.deepEqual(decemberPlan[23], decemberManual);
+  assert.deepEqual(moved[1], {});
+  assert.deepEqual(moved[2], {});
+  assert.deepEqual(moved.slice(5), manual);
   await sendReminders(db, new Date(due), async text => reminders.push(text));
   assert.deepEqual(reminders, []);
   assert.deepEqual(task(), cleared);
