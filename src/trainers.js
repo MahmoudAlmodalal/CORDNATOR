@@ -74,8 +74,8 @@ function trainerChoices(db, alias, {
   return trainersMatchingAlias(rows, alias);
 }
 
-function oneLineTrainerName(name) {
-  return name.replace(/\p{Bidi_Control}/gu, '').replace(/[\s\p{Cc}]+/gu, ' ').trim();
+function oneLineDisplayText(text) {
+  return text.replace(/\p{Bidi_Control}/gu, '').replace(/[\s\p{Cc}]+/gu, ' ').trim();
 }
 
 function trainerIdentity(db, id) {
@@ -87,4 +87,4 @@ function trainerLabel(db, id) {
 }
 
 module.exports = { identify, trainerChoices, formerTrainerReplySelection, canSelectTrainer, trainerIdentity, trainerLabel,
-  parseTrainerScope, trainersMatchingAlias, oneLineTrainerName };
+  parseTrainerScope, trainersMatchingAlias, oneLineDisplayText, oneLineTrainerName: oneLineDisplayText };

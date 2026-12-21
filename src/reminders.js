@@ -1,6 +1,6 @@
 'use strict';
 const { formatSavedDeadline } = require('./dates');
-const { oneLineTrainerName } = require('./trainers');
+const { oneLineTrainerName, oneLineDisplayText } = require('./trainers');
 const { telegramShouldDefer, telegramDefinitelyNotDelivered } = require('./provider-errors');
 const { dueRemindersSql, currentReminderSql, dueReminderCountSql, unreadableReminderReceiptCountSql,
   markUnconfirmedReminderSql, markReminderSentSql, unconfirmedReminderCountSql } = require('./reminder-query');
@@ -42,7 +42,8 @@ async function sendReminders(db, now, send) {
       const deadline = `\nالموعد: ${formatSavedDeadline(dueAt)} بتوقيت القدس`;
       const header = `${headline} تكليف ${trainer} (#${task.id})${deadline}\n`;
       // Reserve the task number and deadline before truncating free-text fields.
-      const message = header + clip(task.title, 4096 - header.length);
+      const title = oneLineDisplayText(task.title) || 'عنوان غير متاح';
+      const message = header + clip(title, 4096 - header.length);
       // Commit before the provider call. If we stop while waiting for the
       // reply, the next check cannot mistake this for a never-attempted send.
       startedHere = markUnconfirmed.run(canonicalDeadline, task.id, task.due_instant).changes > 0;

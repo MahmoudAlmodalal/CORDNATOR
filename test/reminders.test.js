@@ -58,11 +58,14 @@ test('the due reminder list shows the Telegram wait on every page without sendin
   }
 });
 
-test('a deadline reminder keeps trainer names readable without changing the stored name or card link', async t => {
+test('a deadline reminder keeps trainer names and titles readable without changing the stored values or card link', async t => {
   const { db, add } = fixture(t);
   const name = 'مُدرّب\n\u202Eتجريبي\u0001 👩‍🏫';
   db.prepare("UPDATE trainers SET name=? WHERE id='ahmad'").run(name);
-  const id = Number(add('تقرير الحضور').lastInsertRowid);
+  const title = 'تقرير\u202E\u0001الحضور 👩‍🏫\u2069';
+  const id = Number(add(title).lastInsertRowid);
+  const emptyTitle = '\u202E\u0001';
+  const untitled = Number(add(emptyTitle).lastInsertRowid);
   db.prepare("INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,task_id,card_id) VALUES(?,?,'أرسل التقرير',?,'ahmad','request','recorded',?,91)")
     .run(id, 'synthetic:reminder', due, id);
   const sends = [];
@@ -70,9 +73,13 @@ test('a deadline reminder keeps trainer names readable without changing the stor
   await sendReminders(db, new Date(later), send);
   await sendReminders(db, new Date(later), send);
   assert.deepEqual(sends, [{
-    text: 'فات موعد تكليف مُدرّب تجريبي 👩‍🏫 (#' + id + ')\nالموعد: 2026-12-10 14:00 بتوقيت القدس\nتقرير الحضور',
+    text: 'فات موعد تكليف مُدرّب تجريبي 👩‍🏫 (#' + id + ')\nالموعد: 2026-12-10 14:00 بتوقيت القدس\nتقرير الحضور 👩‍🏫',
     card: 91,
+  }, {
+    text: 'فات موعد تكليف مُدرّب تجريبي 👩‍🏫 (#' + untitled + ')\nالموعد: 2026-12-10 14:00 بتوقيت القدس\nعنوان غير متاح',
+    card: undefined,
   }]);
+  assert.deepEqual(db.prepare('SELECT title FROM tasks ORDER BY id').all().map(row => row.title), [title, emptyTitle]);
   assert.equal(db.prepare("SELECT name FROM trainers WHERE id='ahmad'").get().name, name);
   assert.equal(db.prepare('SELECT due_at,last_reminder_for FROM tasks WHERE id=?').get(id).last_reminder_for, due);
   assert.equal(dueReminderCount(db, new Date(later)), 0);

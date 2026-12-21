@@ -1,7 +1,7 @@
 'use strict';
 const { statuses } = require('./labels');
 const { formatDeadline, formatSavedDeadline, readDueDraft, shiftDay, validCalendarMonth, validCalendarDay, calendarMidnight } = require('./dates');
-const { trainerChoices, parseTrainerScope, oneLineTrainerName } = require('./trainers');
+const { trainerChoices, parseTrainerScope, oneLineTrainerName, oneLineDisplayText } = require('./trainers');
 const { sqlExactInstant, sqlDeadline, instantMillis } = require('./sql-timestamps');
 const { reminderQueue, reminderAttemptMatches, unreadableReminderReceipt, unreadableReminderReceiptCountSql, unreadableReminderReceiptPageSql,
   unconfirmedReminderCountSql, unconfirmedReminderPageSql } = require('./reminder-query');
@@ -231,7 +231,7 @@ function summaryPages(db, now, {
     // Use the task number for this review instead of repeating that text.
     const fallbackTitle = 'تكليف #' + row.id;
     const title = deadlineChoices && (draft?.zoneReview || draft?.clockBoundReview || draft?.deliveryConflictReview)
-      ? fallbackTitle : row.title.replace(/\p{Bidi_Control}/gu, '').replace(/\p{Cc}/gu, ' ').trim();
+      ? fallbackTitle : oneLineDisplayText(row.title);
     const item = prefix + preview(title || fallbackTitle, maxTitle) + suffix;
     let group = trainerId === row.trainer_id ? '' : trainer;
     const broken = offersCard && !row.has_task_card;

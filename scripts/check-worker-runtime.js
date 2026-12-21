@@ -931,6 +931,8 @@ async function check(bundle, tooling) {
     await tick(200);
     assert.equal(reminderAttempts.length, beforeRead[0] + 1);
     assert.equal(reminderAttempts.at(-1).reply_parameters?.message_id, dueCard);
+    assert.match(reminderAttempts.at(-1).text, /#1001[^]*2020-01-15 17:30 بتوقيت القدس\nتقرير قديم تجريبي 👩‍🏫$/u);
+    assert.doesNotMatch(reminderAttempts.at(-1).text, /\p{Bidi_Control}|\u0001/u);
     assert.match(await report(1007, '/pending تذكيرات'), /لا توجد تذكيرات مستحقة غير مؤكّدة/u);
     assert.match(await report(1008, '/pending متأخر'), /تقرير قديم تجريبي[^\n]+بانتظار الرد[^\n]+#1001/u);
     await tick(200);
