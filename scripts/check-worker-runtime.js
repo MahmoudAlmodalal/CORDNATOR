@@ -2540,7 +2540,47 @@ async function check(bundle, tooling) {
     assert.deepEqual(oneDriveProbe.puts, bothFiles);
     assert.equal(oneDriveProbe.lookups, 1);
 
-    await restart({ MS_CLIENT_ID: { type: 'json', value: 'private-partial-fixture' } });
+    await runtime.dispose();
+    runtime = undefined;
+    const queuedOneDrivePath = findDisposableTracker(stateDir, [exportTaskId]);
+    const originalPinKey = 'export_onedrive_destination';
+    const pinRead = db => db.prepare('SELECT value FROM settings WHERE key=?');
+    const savePin = (db, value) => db.prepare('UPDATE settings SET value=? WHERE key=?').run(value, originalPinKey);
+    const badPin = JSON.stringify({ driveId: 'fixture-hidden-pin', folderId: null });
+    const checkpoint = db => ['export_pending', 'export_archive_uploaded', 'export_archive_snapshot']
+      .map(key => pinRead(db).get(key)?.value);
+    const pinSeed = new DatabaseSync(queuedOneDrivePath);
+    let fixturePin, originalCheckpoint;
+    try {
+      fixturePin = pinRead(pinSeed).get(originalPinKey).value;
+      originalCheckpoint = checkpoint(pinSeed);
+      assert.ok(originalCheckpoint.every(Boolean), 'fixture must contain a confirmed archive and pending tracking upload');
+      savePin(pinSeed, badPin);
+    } finally { pinSeed.close(); }
+    runtime = boot(localMicrosoft);
+    const brokenOneDrive = await status(1838);
+    assert.match(brokenOneDrive, /تعذّر قراءة وجهة الرفع المحفوظة في OneDrive/u);
+    assert.match(brokenOneDrive, /تأكيد الأرشيف يخصّ محاولة سابقة؛ ملف المتابعة معلّق/u);
+    assert.match(brokenOneDrive, /\/export[^\n]+لا يغيّر حالة رفع OneDrive/u);
+    assert.doesNotMatch(brokenOneDrive, /fixture-hidden-pin|آخر رفع مؤكّد للملفّين:/u);
+    await tick(500);
+    assert.equal(oneDriveProbe.lookups, 1, 'the corrupt saved pin holds the queue before contacting Graph');
+    assert.deepEqual(oneDriveProbe.puts, bothFiles);
+    await runtime.dispose();
+    runtime = undefined;
+    const pinRestore = new DatabaseSync(queuedOneDrivePath);
+    try {
+      assert.deepEqual(checkpoint(pinRestore), originalCheckpoint);
+      assert.equal(pinRead(pinRestore).get(originalPinKey).value, badPin);
+      assert.equal(pinRead(pinRestore).get('export_onedrive_destination_issue').value, 'unverified');
+      // Restore this test's known-good original pin so the remaining probes
+      // start from the same confirmed partial upload.
+      savePin(pinRestore, fixturePin);
+      pinRestore.prepare('DELETE FROM settings WHERE key=?').run('export_onedrive_destination_issue');
+    } finally { pinRestore.close(); }
+    console.log('Local workerd held a partially uploaded queue with an unreadable saved OneDrive pin after restart without losing the confirmed archive.');
+
+    runtime = boot({ MS_CLIENT_ID: { type: 'json', value: 'private-partial-fixture' } });
     const disabledWithReceipt = await status(1839);
     assert.match(disabledWithReceipt, /إعداد OneDrive غير مكتمل.+MS_CLIENT_SECRET.+MS_REFRESH_TOKEN/u);
     assert.doesNotMatch(disabledWithReceipt, /private-partial-fixture/u);
