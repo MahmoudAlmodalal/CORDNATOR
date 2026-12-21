@@ -1099,7 +1099,21 @@ test('the needs-deadline list is private and separates unassigned dates from cho
   await request('/pending بلا موعد #أحمد', api, 66);
   assert.match(sends[3].text, /بلا موعد باختيار المنسّق/u);
   assert.match(sends[3].text, /موعد بانتظار التحديد/u);
+  await request('/sync', api, 67);
+  await request('/sync ٢٠٢٦-٠١ #أحمد', api, 68);
+  const syncLine = /^تكليفات تحتاج تحديد موعد: (\d+) · \/pending يحتاج موعد$/mu;
+  for (const report of sends.slice(4)) {
+    assert.equal(Number(syncLine.exec(report.text)?.[1]), ids(sends[0].text).length);
+    assert.doesNotMatch(report.text, /تكليف ينتظر موعدًا|متروك بلا موعد|تكليف المدرّب الآخر/u);
+  }
+  assert.match(sends[5].text, /بانتظار قرار المنسّق \(كلّ المدرّبين\)/u);
   assert.deepEqual(snapshots(), before);
+  const done = openDb(filename);
+  try {
+    done.exec("UPDATE tasks SET due_cleared=1 WHERE id=11; UPDATE tasks SET due_at='2026-01-15T14:00:00Z' WHERE id IN (12,19)");
+  } finally { done.close(); }
+  await request('/sync', api, 69);
+  assert.doesNotMatch(sends[6].text, syncLine);
 });
 
 test('open-task reports distinguish a deadline draft from an active or absent deadline', async t => {

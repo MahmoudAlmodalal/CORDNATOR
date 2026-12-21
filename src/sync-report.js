@@ -9,7 +9,7 @@ const { sendCommandReply } = require('./command-reply');
 const { telegramRetryAt, telegramRetryDelayUnreadable } = require('./telegram-delivery');
 const { dueReminderCount, unreadableReminderReceiptCount, unconfirmedReminderCount } = require('./reminders');
 const { summaryDeliveryStatus, deadlineDecisionStatus, pendingCardCounts, blockedCardCommand, blockedCardHeading, unconfirmedCardCommand, groupedKpiCommand,
-  reminderReceiptCommand, unconfirmedReminderCommand, invalidDeadlineCount, invalidDeadlineCommand, damagedDraftCommand,
+  reminderReceiptCommand, unconfirmedReminderCommand, needsDeadlineCount, needsDeadlineCommand, invalidDeadlineCount, invalidDeadlineCommand, damagedDraftCommand,
   brokenRequestLinksCommand, brokenRequestLinkCount, brokenRequestReviewCommand, unassignedIntakeCommand, blockedCorrectionCommand, zoneDecisionCommand, deliveryConflictCommand } = require('./summary');
 const { scheduledCheckTimestamp, scheduledExecutionStart, scheduledResult } = require('./schedule-status');
 const { readDirectory } = require('./db');
@@ -361,15 +361,17 @@ function coordinatorQueueText(db, scoped) {
     count(*) AS correction, count(*) FILTER (WHERE ${brokenRequestCardLink()}) AS blockedCorrection
     FROM messages m WHERE ${awaitingCorrection()}`).get();
   const { actionable, unreadable, recoveryCards, timezone, deliveryConflicts, deliveryConflictsWithoutCard } = deadlineDecisionStatus(db);
+  const noDeadline = needsDeadlineCount(db);
   const invalidDeadlines = invalidDeadlineCount(db);
   const brokenLinks = brokenRequestLinkCount(db);
-  if (!intake && !review && !correction && !actionable && !unreadable && !invalidDeadlines && !brokenLinks) return '';
+  if (!intake && !review && !correction && !noDeadline && !actionable && !unreadable && !invalidDeadlines && !brokenLinks) return '';
   const lines = [scoped ? 'بانتظار قرار المنسّق (كلّ المدرّبين)' : 'بانتظار قرار المنسّق'];
   if (intake) lines.push(`رسائل بانتظار الفرز: ${intake} · /pending فرز`);
   if (unassigned) lines.push(`منها بلا مدرّب: ${unassigned} · ${unassignedIntakeCommand}`);
   if (review) lines.push(`ردود بانتظار تأكيد الربط: ${review} · /pending مراجعة`);
   if (correction) lines.push(`مسودّات تصحيح معلّقة: ${correction} · /pending تصحيح`);
   if (blockedCorrection) lines.push(`منها مسودّات موقوفة بسبب رابط الطلب: ${blockedCorrection} · ${blockedCorrectionCommand}`);
+  if (noDeadline) lines.push(`تكليفات تحتاج تحديد موعد: ${noDeadline} · ${needsDeadlineCommand}`);
   if (actionable) lines.push(`مواعيد بانتظار الاختيار: ${actionable} · /pending توضيح الموعد`);
   if (timezone) lines.push(`منها تحتاج تأكيد التوقيت: ${timezone} · ${zoneDecisionCommand}`);
   if (deliveryConflicts) lines.push(`منها مواعيد تسليم متضاربة: ${deliveryConflicts} · ${deliveryConflictCommand}`);

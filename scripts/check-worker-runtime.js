@@ -820,6 +820,12 @@ async function check(bundle, tooling) {
     };
     assert.match(await report(1004, '/pending متأخر'), /تقرير قديم تجريبي[^\n]+#1001/u);
     assert.match(await report(1005, '/pending تذكيرات'), /تقرير قديم تجريبي[^\n]+\/task 1001/u);
+    await webhook({ message_id: 9910071, text: '/sync' });
+    assert.match(sends.at(-1).text, /تكليفات تحتاج تحديد موعد: 1 · \/pending يحتاج موعد/u);
+    assert.doesNotMatch(sends.at(-1).text, /ملخص تجريبي/u);
+    await webhook({ message_id: 9910072, text: '/pending يحتاج موعد id a' });
+    assert.match(sends.at(-1).text, /ملخص تجريبي[^\n]+\/task 1003/u);
+    assert.doesNotMatch(sends.at(-1).text, /#100[12]|\/task 100[12]/u);
     assert.deepEqual([reminderAttempts.length, downloads.length, edits.length], beforeRead);
     await restart();
     assert.match(await report(1006, '/pending تذكيرات'), /تقرير قديم تجريبي[^\n]+\/task 1001/u);
