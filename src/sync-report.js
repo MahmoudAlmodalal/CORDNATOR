@@ -316,6 +316,7 @@ function scheduleStatusText(db, asOf, runtime) {
   const check = scheduledCheckTimestamp(db, asOf);
   const lines = ['الفحص الدوري (بتوقيت القدس)'];
   if (check.status === 'missing') lines.push('لم يُسجّل فحص مجدول بعد.');
+  else if (check.status === 'orphaned') lines.push('وُجد سجلّ فحص محفوظ دون وقت التفعيل المجدول؛ راجع التقرير بعد الفحص التالي.');
   else if (check.status === 'unreadable') lines.push('تعذّر قراءة وقت الفحص المجدول المحفوظ؛ راجع التقرير بعد الفحص التالي.');
   else if (check.status === 'future') lines.push('وقت الفحص المجدول المحفوظ يقع في المستقبل؛ تحقّق من ساعة النظام وراجع التقرير بعد الفحص التالي.');
   else {

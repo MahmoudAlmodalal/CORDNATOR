@@ -1117,6 +1117,53 @@ test('/sync distinguishes an unfinished check from an unreadable or superseded r
   assert.doesNotMatch(replies.at(-1), /تعذّر التحقّق من نتيجة الفحص المحفوظة/u);
 });
 
+test('/sync distinguishes orphaned scheduled check records from a first run', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'trainer-orphaned-schedule-'));
+  t.after(() => rmSync(dir, { recursive: true }));
+  const filename = join(dir, 'tracker.sqlite');
+  const scheduledAt = new Date('2026-01-15T12:00:00Z');
+  const trigger = scheduledAt.getTime();
+  const wall = trigger + 2 * 60_000;
+  const replies = [];
+  const options = { filename, clock: () => wall, scheduledAt, trainers: [], config: { chatId: 7, coordinatorId: 7 },
+    api: { async send(text) { replies.push(text); }, async upload() { assert.fail('no changes to upload'); } } };
+  const report = message_id => run({ ...options, update: { message: {
+    message_id, chat: { id: 7, type: 'private' }, from: { id: 7 }, text: '/sync',
+  } } });
+  const replace = (key, value) => {
+    const db = openDb(filename);
+    try {
+      db.prepare('DELETE FROM settings WHERE key IN (?,?)').run('scheduled_check_execution_started', 'scheduled_check_result');
+      db.prepare('INSERT INTO settings(key,value) VALUES (?,?)').run(key, value);
+    } finally { db.close(); }
+  };
+  const warning = /وُجد سجلّ فحص محفوظ دون وقت التفعيل المجدول/u;
+  replace('scheduled_check_result', '');
+  await report(1);
+  assert.match(replies.at(-1), /لم يُسجّل فحص مجدول بعد/u);
+  assert.doesNotMatch(replies.at(-1), warning);
+  let id = 2;
+  for (const [key, value] of [
+    ['scheduled_check_execution_started', `${trigger}:${trigger + 1000}`],
+    ['scheduled_check_result', `${trigger}:ok:${trigger + 1000}:${trigger + 2000}`],
+  ]) {
+    replace(key, value);
+    await report(id++);
+    assert.match(replies.at(-1), warning);
+    assert.doesNotMatch(replies.at(-1), /لم يُسجّل فحص مجدول بعد|انتهى الفحص|وقت انتهاء الفحص|آخر فحص مجدول بدأ/u);
+    assert.ok(!replies.at(-1).includes(value));
+    const db = openDb(filename);
+    try {
+      assert.equal(db.prepare('SELECT value FROM settings WHERE key=?').get(key).value, value);
+      assert.equal(db.prepare("SELECT 1 FROM settings WHERE key='scheduled_check_started'").get(), undefined);
+    } finally { db.close(); }
+  }
+  await run(options);
+  await report(id);
+  assert.match(replies.at(-1), /انتهى الفحص دون أخطاء/u);
+  assert.doesNotMatch(replies.at(-1), warning);
+});
+
 test('future schedule timestamps cannot hide subsequent checks or suppress stale detection', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'trainer-future-schedule-'));
   t.after(() => rmSync(dir, { recursive: true }));

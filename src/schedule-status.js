@@ -10,7 +10,11 @@ const validStamp = value => Number.isSafeInteger(value) && value > 0 && value < 
 
 function scheduledCheckTimestamp(db, asOf) {
   const row = db.prepare('SELECT value FROM settings WHERE key=?').get(key);
-  if (!row) return { status: 'missing' };
+  if (!row) {
+    const orphaned = db.prepare("SELECT 1 FROM settings WHERE key IN (?,?) AND value<>'' LIMIT 1")
+      .get(executionKey, resultKey);
+    return { status: orphaned ? 'orphaned' : 'missing' };
+  }
   const stamp = typeof row.value === 'string' && /^[1-9]\d*$/u.test(row.value) ? Number(row.value) : NaN;
   if (!validStamp(stamp)) return { status: 'unreadable' };
   if (stamp > asOf) return { status: 'future' };

@@ -400,6 +400,8 @@ function checkBackup(args) {
       const scheduled = scheduledCheckTimestamp(db, scheduleAsOf);
       if (scheduled.status === 'unreadable') {
         warn('The saved scheduled-check timestamp could not be read. Review /sync after the next scheduled check.');
+      } else if (scheduled.status === 'orphaned') {
+        warn('Saved scheduled check records have no scheduled trigger. Review /sync after the next scheduled check.');
       } else if (scheduled.status === 'future') {
         warn('The saved scheduled-check timestamp is in the future. Check the system clock. Review /sync after the next scheduled check.');
       } else if (scheduled.status === 'valid') {

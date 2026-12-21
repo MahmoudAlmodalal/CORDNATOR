@@ -98,6 +98,14 @@ test('backup validation distinguishes missing, unreadable and future scheduled-c
     } finally { db.close(); }
   };
   assert.doesNotMatch(verify(), /saved scheduled-check timestamp/u);
+  const orphaned = openDb(file);
+  const orphanedResult = '1768478400000:ok';
+  try {
+    orphaned.prepare('INSERT INTO settings(key,value) VALUES (?,?)').run('scheduled_check_result', orphanedResult);
+  } finally { orphaned.close(); }
+  const orphanWarning = verify({ flags: ['--fail-on-warning'], status: 2 });
+  assert.match(orphanWarning, /Saved scheduled check records have no scheduled trigger/u);
+  assert.ok(!orphanWarning.includes(orphanedResult));
   save('fixture private value');
   assert.match(verify(), unreadable);
   save('4072161600000');
