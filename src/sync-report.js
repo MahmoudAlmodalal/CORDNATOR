@@ -17,7 +17,7 @@ const { parseTrainerScope, trainersMatchingAlias, oneLineTrainerName } = require
 const { awaitingIntake, isForwarded, brokenRequestCardLink } = require('./archive');
 const { awaitingReview } = require('./replies');
 const { awaitingCorrection } = require('./corrections');
-const { kpiLabels, unlinkedKpiGroups, unlinkedPlanMonths, unresolvedPlanWeeks, planPlacementPreview, currentPlanDate, currentKpiDate, archivedKpiHoldContext, groupedKpiIds } = require('./trainer-sheet-data');
+const { kpiLabels, unlinkedKpiGroups, unlinkedPlanMonths, unresolvedPlanWeeks, planPlacementPreview, currentPlanDate, currentKpiDate, unplacedKpiReviewSample, archivedKpiHoldContext, groupedKpiIds } = require('./trainer-sheet-data');
 const { planMissingCommand, planConflictsCommand } = require('./plan-missing-report');
 const { kpiHoldRecordStatus, kpiHoldRecordWarning, activeKpiHoldReceipts } = require('./kpi-hold-receipt');
 
@@ -871,6 +871,19 @@ function buildReport(db, trainers, { month, alias, localId, splitLine }, asOf, {
       return text + footer;
     }
     text += line;
+  }
+  if (trainer && text.length <= 3850) {
+    const historical = new Set(states.map(({ state: { issue } }) =>
+      issue?.code === 'record_date' && 'monthUnknown' in issue && issue.monthUnknown === true
+        ? issue.noteId : null).filter(Number.isSafeInteger));
+    if (historical.size) {
+      const reviews = unplacedKpiReviewSample(db, trainer.id, historical);
+      if (reviews.length) {
+        const sample = '\nملاحظات أخرى لهذا المدرّب لم يُحدَّد شهرها (أمثلة للمراجعة): '
+          + reviews.map(({ id, editing }) => (editing ? '/correction ' : '/kpicard ') + id).join('، ');
+        if (text.length + sample.length <= 4096) text += sample;
+      }
+    }
   }
   return text;
 }

@@ -7734,5 +7734,27 @@ test('/sync explains a genuinely unplaced KPI note without suggesting a workbook
   assert.match(drafts[0], /مسودّة التصحيح: \/correction 41/u);
   assert.doesNotMatch(drafts[0], /\/kpicard|\/kpihold|٨٧٪|synthetic-private-kpi/u);
   assert.equal(look().draft, draft);
+  const add = db.prepare(`INSERT INTO messages(id,message_key,trainer_id,original_text,original_at,received_at,type,review,draft)
+    VALUES (?,?,?,?,'bad',?,'note','recorded',?)`);
+  for (const [id, trainerId, monthText, received, draftState] of [
+    [43, 'a', '', 'bad', null], [44, 'a', '', 'bad', draft],
+    [45, 'a', ' شهر ٢٠٢٧-٠١', 'bad', null], [46, 'b', '', 'bad', null],
+    [47, 'a', '', '2027-01-01T10:00:00Z', null],
+    [48, 'a', '', 'bad', null], [49, 'a', '', 'bad', null],
+  ]) add.run(id, 'fixture-sample:' + id, trainerId, `تقييم جودة الشرح للأسبوع ١${monthText}: ٨٧٪`, received, draftState);
+  const snapshot = () => db.prepare('SELECT * FROM messages ORDER BY id').all();
+  const originalRows = snapshot();
+  const scoped = [];
+  await sendSyncReport(db, directory, { message_id: 914, chat: { id: 7 } }, { month: '', localId: 'a' },
+    async text => scoped.push(text), () => now.getTime());
+  assert.equal(scoped[0].match(/ملاحظات أخرى لهذا المدرّب/g)?.length, 1);
+  assert.match(scoped[0], /ملاحظات أخرى لهذا المدرّب[^\n]+\/kpicard 43، \/correction 44، \/kpicard 48/u);
+  assert.doesNotMatch(scoped[0], /\/(?:kpicard|correction) (?:45|46|47|49)\b|٨٧٪|fixture-sample/u);
+  assert.ok(scoped[0].length <= 4096);
+  const broad = [];
+  await sendSyncReport(db, directory, { message_id: 915, chat: { id: 7 } }, { month: '' },
+    async text => broad.push(text), () => now.getTime());
+  assert.doesNotMatch(broad[0], /ملاحظات أخرى لهذا المدرّب|\/kpicard 43/u);
+  assert.deepEqual(snapshot(), originalRows);
   assert.deepEqual(writes, ['fake-other-january']);
 });

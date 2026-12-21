@@ -417,6 +417,22 @@ function currentKpiDate(db, trainerId, month, noteId) {
   return { status: message.editing ? 'editing' : 'invalid', binding: kpiHoldBinding(message, month) };
 }
 
+function unplacedKpiReviewSample(db, trainerId, alreadyShown) {
+  const sample = [];
+  // Bound the scan of ambiguous archived dates as well as the visible list.
+  // This is a sample, not a count of all blockers.
+  for (const note of db.prepare(`SELECT id,original_text,draft IS NOT NULL AS editing
+    FROM messages WHERE trainer_id=? AND type='note' AND review='recorded'
+    AND (${messageInstant()}) IS NULL ORDER BY id LIMIT 128`).iterate(trainerId)) {
+    if (alreadyShown.has(note.id)) continue;
+    const entry = readKpi(note.original_text, true, null, true)?.entry;
+    if (!entry || entry.month || (!note.editing && !kpiEntry(note.original_text))) continue;
+    sample.push({ id: note.id, editing: Boolean(note.editing) });
+    if (sample.length === 3) break;
+  }
+  return sample;
+}
+
 function staleKpiHoldCounts(db) {
   const counts = { changed: 0, ineligible: 0 };
   for (const { id, binding } of activeKpiHoldReceipts(db)) {
@@ -817,4 +833,4 @@ function sheetRecordsByMonth(db, trainerId, months, now, targetsByMonth = new Ma
 }
 
 module.exports = { RecordDateError, RecordLinkError, PlanWeekConflictError, kpiEntry, inspectKpi, explicitKpiMonth, inspectKpiGroup, hasMultipleKpiScores, hasLegacyFenceHiddenKpi, legacyFenceKpiIds, hasNumberedKpiHeading, groupedKpiCandidate, groupedKpiIds, groupedKpiAcknowledged, setGroupedKpiAcknowledged, invalidateGroupedKpiAcknowledgement, invalidGroupedKpiAcknowledgementCount, staleKpiHoldCounts, kpiLabels, kpiRow, explicitKpiArchiveDateStatus, implicitKpiPeriod, sheetRecordsByMonth,
-  sheetText, sheetWeek, unlinkedPlanMonths, unlinkedPlanTasks, unresolvedPlanWeeks, unlinkedKpiGroups, planPlacementPreview, currentPlanDate, currentKpiDate, ineligiblePlanWeekChoiceCount, planWeekConflictContext, kpiHoldContext, kpiHoldCorrectionTrainer, archivedKpiHoldContext };
+  sheetText, sheetWeek, unlinkedPlanMonths, unlinkedPlanTasks, unresolvedPlanWeeks, unlinkedKpiGroups, planPlacementPreview, currentPlanDate, currentKpiDate, unplacedKpiReviewSample, ineligiblePlanWeekChoiceCount, planWeekConflictContext, kpiHoldContext, kpiHoldCorrectionTrainer, archivedKpiHoldContext };
