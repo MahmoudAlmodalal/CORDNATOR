@@ -1154,6 +1154,75 @@ test('future schedule timestamps cannot hide subsequent checks or suppress stale
   assert.doesNotMatch(replies[5], /تعذّر قراءة وقت الفحص/u);
 });
 
+test('Excel shows the saved delivery date without filling a competing deadline from the request', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'trainer-export-deadline-choice-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const files = new Map(), cards = new Map();
+  const chat = { id: 7, type: 'private' }, from = { id: 7 };
+  const instant = Date.parse('2027-01-01T12:00:00Z');
+  const date = instant / 1000;
+  const options = {
+    filename: join(dir, 'tracker.sqlite'), config: { coordinatorId: '7', chatId: '7' },
+    trainers: [{ id: 'a', name: 'أحمد', telegram_id: '22' }], clock: () => instant,
+    api: {
+      async card(id, body) { id ??= 101 + cards.size; cards.set(id, body); return id; },
+      async send() {},
+      async upload(name, bytes) { files.set(name, bytes); },
+    },
+  };
+  const update = message => run({ ...options, update: { message: { chat, from, date, ...message } } });
+  const forward = (message_id, text) => update({ message_id, text,
+    forward_origin: { type: 'user', sender_user: { id: 22 }, date } });
+  const sheet = async name => {
+    const book = new ExcelJS.Workbook();
+    await book.xlsx.load(files.get(name + '.xlsx'));
+    return book.worksheets[0];
+  };
+  const deadlines = async () => {
+    const tracking = await sheet('متابعة التكليفات');
+    assert.equal(tracking.getCell('A1').value, 'معرّف التكليف');
+    assert.equal(tracking.getCell('D1').value, 'الموعد (القدس)');
+    assert.equal(tracking.getCell('E1').value, 'الحالة');
+    const entries = new Map();
+    tracking.eachRow((row, index) => {
+      if (index === 1) return;
+      const id = Number(row.getCell(1).value);
+      assert.ok(!entries.has(id));
+      entries.set(id, row.getCell(4).value);
+      assert.equal(row.getCell(5).value, 'بانتظار الرد');
+    });
+    return entries;
+  };
+  const archived = async () => {
+    const archive = await sheet('أرشيف الرسائل');
+    assert.equal(archive.getCell('H1').value, 'رقم التكليف المرتبط');
+    assert.equal(archive.getCell('I1').value, 'رقم الرسالة في البوت');
+    const entries = new Map();
+    archive.eachRow((row, index) => {
+      if (index === 1) return;
+      const id = Number(row.getCell(9).value);
+      assert.ok(!entries.has(id));
+      entries.set(id, [row.getCell(2).value, Number(row.getCell(8).value)]);
+    });
+    return entries;
+  };
+  const first = 'أرسل تقرير الحضور: موعد التسليم السبت الساعة ١٨:٣٠؛ الاجتماع بكرا الساعة ١٦؛ موعد التسليم السبت الساعة ٦ ونص المسا';
+  const second = 'أرسل تقرير التدريب: موعد التسليم السبت الساعة ١٨:٣٠؛ أنا موجود الأحد الساعة ١٧؛ موعد التسليم الاثنين الساعة ١٦';
+  await forward(51, first);
+  await forward(52, second);
+  assert.match(cards.get(102).text, /ورد أكثر من موعد للتسليم/u);
+  assert.deepEqual(await deadlines(), new Map([[51, '2027-01-02 18:30:00'], [52, null]]));
+  const archiveBefore = await archived();
+  assert.deepEqual(archiveBefore, new Map([[51, [first, 51]], [52, [second, 52]]]));
+
+  await update({ message_id: 53, text: '٥ يناير ٢٠٢٧ ١٩:١٥', reply_to_message: { message_id: 102 } });
+  await forward(52, second);
+  assert.equal(cards.size, 2);
+  assert.match(cards.get(102).text, /^الموعد: 2027-01-05 19:15$/mu);
+  assert.deepEqual(await deadlines(), new Map([[51, '2027-01-02 18:30:00'], [52, '2027-01-05 19:15:00']]));
+  assert.deepEqual(await archived(), archiveBefore);
+});
+
 test('a moved completion reopens the original task across restarts and a failed OneDrive upload', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'trainer-runtime-'));
   t.after(() => rmSync(dir, { recursive: true }));
