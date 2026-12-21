@@ -10,6 +10,11 @@ const { join } = require('node:path');
 function checkInactiveTracker(workflow) {
   assert.ok(workflow?.active === false && workflow.activeVersionId == null, 'the tracker workflow must remain inactive');
   assert.ok(Array.isArray(workflow.nodes), 'the tracker workflow has no node list');
+  const names = workflow.nodes.map(node => node?.name);
+  assert.ok(names.every(name => typeof name === 'string' && name.trim()),
+    'each workflow node must have a non-blank name');
+  // n8n connection endpoints refer to names, not node IDs.
+  assert.ok(new Set(names).size === names.length, 'workflow node names must be unique for unambiguous trigger routes');
   const trackerNodes = workflow.nodes.filter(node => node.type === 'CUSTOM.trainerTracking');
   assert.equal(trackerNodes.length, 2, 'the workflow must contain both tracker nodes');
   assert.deepEqual(trackerNodes.map(node => [node.typeVersion, node.parameters?.operation]).sort(),

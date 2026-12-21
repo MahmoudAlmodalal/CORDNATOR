@@ -64,7 +64,7 @@ test('the n8n import probe rejects activation, changed operations and credential
     settings: { ...template.settings, saveExecutionProgress: true } }), /retention changed/u);
 });
 
-test('local workflow preflight rejects a draft with swapped routes, pinned samples, or a changed timezone', t => {
+test('local workflow preflight rejects ambiguous or swapped routes, pinned samples, and a changed timezone', t => {
   const home = mkdtempSync(join(tmpdir(), 'tracker-workflow-preflight-'));
   t.after(() => rmSync(home, { recursive: true, force: true }));
   const template = require('../workflows/trainer-tracking.json');
@@ -83,6 +83,30 @@ test('local workflow preflight rejects a draft with swapped routes, pinned sampl
   const wrongRoute = run(swapped);
   assert.equal(wrongRoute.status, 1);
   assert.match(wrongRoute.stderr, /incorrect trigger route for update/u);
+  const ambiguous = structuredClone(template);
+  const [update, tick] = ambiguous.nodes.filter(node => node.type === 'CUSTOM.trainerTracking');
+  const updateRoute = ambiguous.connections.Telegram.main[0][0];
+  const tickRoute = ambiguous.connections['Every minute'].main[0][0];
+  assert.equal(update.parameters.operation, 'update');
+  assert.equal(tick.parameters.operation, 'tick');
+  update.name = 'Synthetic private node name';
+  updateRoute.node = update.name;
+  tick.name = update.name;
+  tickRoute.node = update.name;
+  const duplicate = run(ambiguous);
+  assert.equal(duplicate.status, 1);
+  assert.match(duplicate.stderr, /workflow node names must be unique for unambiguous trigger routes/u);
+  assert.doesNotMatch(duplicate.stdout + duplicate.stderr, /Synthetic private node name/u);
+  tick.name = 'Renamed scheduler operation';
+  tickRoute.node = tick.name;
+  assert.equal(run(ambiguous).status, 0, 'distinct names are allowed when the routes match');
+  for (const name of [undefined, null, 42, '', ' \t ']) {
+    const unnamed = structuredClone(template);
+    unnamed.nodes[0].name = name;
+    const invalidName = run(unnamed);
+    assert.equal(invalidName.status, 1);
+    assert.match(invalidName.stderr, /each workflow node must have a non-blank name/u);
+  }
   const sample = run({ ...template, pinData: { Telegram: [{ json: { text: 'synthetic private message' } }] } });
   assert.equal(sample.status, 1);
   assert.match(sample.stderr, /pinned execution data/u);
