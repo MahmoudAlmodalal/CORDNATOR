@@ -7672,9 +7672,9 @@ test('year-end KPI writer keeps the named month and holds only its workbook if t
 test('/sync explains a genuinely unplaced KPI note without suggesting a workbook-specific hold', async t => {
   const db = openDb();
   t.after(() => db.close());
-  const trainer = { id: 'a', name: 'مدرّب تجريبي',
+  const trainer = { id: 'a', name: 'مدرّب تجريبي', alias: 'الفريق',
     google_sheets: { '2026-12': 'fake-december', '2027-01': 'fake-january' } };
-  const other = { id: 'b', name: 'مدرّب آخر', google_sheets: { '2027-01': 'fake-other-january' } };
+  const other = { id: 'b', name: 'مدرّب آخر', alias: 'الفريق', google_sheets: { '2027-01': 'fake-other-january' } };
   const directory = [trainer, other];
   loadTrainers(db, directory);
   db.exec(`INSERT INTO messages(id,message_key,trainer_id,original_text,original_at,received_at,type,review)
@@ -7709,6 +7709,8 @@ test('/sync explains a genuinely unplaced KPI note without suggesting a workbook
     await sendSyncReport(db, directory, { message_id: 910 + index, chat: { id: 7 } }, { month },
       async text => out.push(text), () => now.getTime());
     assert.match(out.join('\n'), /تعذّر تحديد شهر ملاحظة التقييم #41؛ أُوقف تحديث ملفات هذا المدرّب[^\n]+بطاقة المراجعة: \/kpicard 41/u);
+    assert.ok(out[0].includes('لمراجعة تقييمات هذا المدرّب التي لم يُحدَّد شهرها: /sync ' + month + ' id a'));
+    assert.doesNotMatch(out[0], /لم يُحدَّد شهرها: \/sync [^\n]+id b/u);
     assert.doesNotMatch(out.join('\n'), /٨٧٪|synthetic-private-kpi|2026-12-15|2026-12-16|\/kpihold/u);
   }
   assert.deepEqual(look(), before);
@@ -7755,6 +7757,18 @@ test('/sync explains a genuinely unplaced KPI note without suggesting a workbook
   await sendSyncReport(db, directory, { message_id: 915, chat: { id: 7 } }, { month: '' },
     async text => broad.push(text), () => now.getTime());
   assert.doesNotMatch(broad[0], /ملاحظات أخرى لهذا المدرّب|\/kpicard 43/u);
+  assert.deepEqual(broad[0].match(/لم يُحدَّد شهرها: \/sync id [ab]/gmu), ['لم يُحدَّد شهرها: /sync id a']);
+  const follow = { message_id: 916, chat: { id: 7 }, text: '/sync id a' };
+  const followed = [];
+  await sendSyncReport(db, directory, follow, parseSyncRequest(follow), async text => followed.push(text), () => now.getTime());
+  assert.match(followed[0], /ملاحظات أخرى لهذا المدرّب[^\n]+\/kpicard 43، \/correction 44، \/kpicard 48/u);
+  assert.doesNotMatch(followed[0], /لم يُحدَّد شهرها: \/sync id a|\/kpicard 46|مدرّب آخر|٨٧٪/u);
+  db.prepare('UPDATE messages SET received_at=? WHERE id=41').run('2027-01-01T10:00:00Z');
+  const stale = [];
+  await sendSyncReport(db, directory, { message_id: 917, chat: { id: 7 } }, { month: '' },
+    async text => stale.push(text), () => now.getTime());
+  assert.doesNotMatch(stale[0], /لم يُحدَّد شهرها: \/sync id a/u);
+  db.prepare('UPDATE messages SET received_at=? WHERE id=41').run(before.received_at);
   assert.deepEqual(snapshot(), originalRows);
   assert.deepEqual(writes, ['fake-other-january']);
 });

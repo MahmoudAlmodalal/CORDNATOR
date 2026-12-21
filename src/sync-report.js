@@ -456,7 +456,7 @@ function taskDateIssueText(db, target, taskId, linkedPlanMonths) {
   return `${history}؛ ${detail}. ${pending}${next}`;
 }
 
-function kpiDateIssueText(db, target, issue) {
+function kpiDateIssueText(db, target, issue, observeUnplaced) {
   const { noteId } = issue;
   if (!Number.isSafeInteger(noteId) || noteId <= 0) return describeIssue(issue);
   const current = currentKpiDate(db, target.trainer.id, target.month, noteId);
@@ -475,6 +475,7 @@ function kpiDateIssueText(db, target, issue) {
     const review = current.editing ? `؛ مسودّة التصحيح: /correction ${noteId}`
       : current.cardAvailable ? `؛ بطاقة المراجعة: /kpicard ${noteId}` : '';
     if (issue.monthUnknown === true) {
+      if (review) observeUnplaced?.();
       return `تعذّر تحديد شهر ملاحظة التقييم #${noteId}؛ أُوقف تحديث ملفات هذا المدرّب حتى تُراجع الملاحظة بدل تخمين شهرها. راجع عمود «رقم الرسالة في البوت» في الأرشيف${review}`;
     }
     return `${history}؛ لا يمكن تحديد الشهر من تاريخ الملاحظة الحالي. راجع أرشيف المدرب${review}`;
@@ -820,6 +821,7 @@ function buildReport(db, trainers, { month, alias, localId, splitLine }, asOf, {
   if (unboundSuccesses) text += ` · نجاح سابق غير مرتبط بالإعداد الحالي: ${unboundSuccesses}`;
   if (unreadable) text += `\nتعذّر قراءة المهلة العامة المحفوظة لمزامنة Google Sheets؛ وقت الاستئناف غير معروف.`;
   if (retryAt) text += `\nمزامنة Google Sheets مؤجّلة حتى نحو ${formatDeadline(Math.ceil(retryAt / 60_000) * 60_000)}.`;
+  const unplacedTrainers = new Set();
   for (const [index, target] of states.entries()) {
     const { trainer: targetTrainer, month: fileMonth, state, delay, hasProblem } = target;
     const name = trainerName(targetTrainer.name);
@@ -837,11 +839,12 @@ function buildReport(db, trainers, { month, alias, localId, splitLine }, asOf, {
     const showCurrentPlan = state.issue?.code === 'plan_week_conflict' &&
       ((month && trainer) || !planPreview?.hasTaskCard || !('mapped' in planPreview) || !planPreview.mapped ||
         planPreview.trainerId !== targetTrainer.id || planPreview.hasDraft || planPreview.hasDueDraft || planPreview.week != null);
+    let unplaced = false;
     const issue = !state.issue ? '' : showCurrentPlan
       ? `${currentPlanConflictText(db, planPreview, target, state.issue, Boolean(month && trainer), linkedPlanMonths)}. `
       : state.issue.code === 'record_link' ? `${archivedRequestIssueText(db, target, state.issue, linkedPlanMonths)}. `
       : taskDateIssue ? `${taskDateIssueText(db, target, state.issue.taskId, linkedPlanMonths)}. `
-      : state.issue.code === 'record_date' && state.issue.taskId == null ? `${kpiDateIssueText(db, target, state.issue)}. `
+      : state.issue.code === 'record_date' && state.issue.taskId == null ? `${kpiDateIssueText(db, target, state.issue, () => { unplaced = true; })}. `
       : `${describeIssue(state.issue)}. `;
     let pending = '';
     if (state.pendingWrite && state.issue?.code !== 'write_unconfirmed') {
@@ -871,6 +874,15 @@ function buildReport(db, trainers, { month, alias, localId, splitLine }, asOf, {
       return text + footer;
     }
     text += line;
+    if (!trainer && unplaced) unplacedTrainers.add(targetTrainer.id);
+  }
+  if (!trainer && unplacedTrainers.size) {
+    for (const id of unplacedTrainers) {
+      const command = month ? `/sync ${month} id ${id}` : `/sync id ${id}`;
+      const shortcut = `\nلمراجعة تقييمات هذا المدرّب التي لم يُحدَّد شهرها: ${command}`;
+      if (text.length + shortcut.length > 4096) break;
+      text += shortcut;
+    }
   }
   if (trainer && text.length <= 3850) {
     const historical = new Set(states.map(({ state: { issue } }) =>
