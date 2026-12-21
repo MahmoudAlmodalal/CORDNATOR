@@ -44,7 +44,7 @@ const guide = [
   '/pending متأخر #أحمد: عرض المتأخّر لمدرّب واحد. يمكنك استخدام «بلا موعد» بدل «متأخر».',
   '/task ٤٢: فتح بطاقة التكليف بهذا الرقم أو استعادتها إن حُذفت.',
   '',
-  'المزامنة والرفع',
+  'المزامنة والرفع · للدليل المختصر: /help مزامنة',
 ];
 const n8nGuide = [
   ...guide,
@@ -81,6 +81,26 @@ const deadlineGuide = [
   'لبقية الأوامر: /help',
 ].join('\n');
 
+const n8nSyncGuide = [
+  'دليل المزامنة · n8n',
+  '/sync يعرض آخر حالة لـ Google Sheets وOneDrive دون بدء مزامنة.',
+  'لتضييق التقرير: /sync ٢٠٢٦-١٢ #أحمد.',
+  '/planpreview ٤٢ يعاين مكان التكليف في الخطة من السجل المحلي، ولا يؤكّد كتابة الخلايا.',
+  '/planmissing ٢٠٢٦-١٢ #أحمد يعرض التكليفات التي تنتظر ربط ملف خطة الشهر.',
+  'تتم الكتابة إلى الملفات المرتبطة أثناء الفحص المجدول، وليس عند عرض التقرير أو المعاينة.',
+  'تنزيل ملفَّي Excel عبر /export متاح في Cloudflare فقط.',
+  'لبقية الأوامر: /help',
+].join('\n');
+
+const cloudflareSyncGuide = [
+  'دليل المزامنة · Cloudflare',
+  '/sync يعرض حالة الجدولة ورفع OneDrive وما ينتظر الإرسال في Telegram، دون بدء مزامنة.',
+  'لا تزامن نسخة Cloudflare مع Google Sheets.',
+  '/export يطلب إرسال ملفَّي Excel إلى محادثة المنسّق الخاصة. لا يُلغي رفع OneDrive المعلّق.',
+  'إذا لم يتأكّد وصول ملف، راجع المحادثة قبل إرسال طلب تنزيل جديد.',
+  'لبقية الأوامر: /help',
+].join('\n');
+
 function helpTopic(message) {
   if (!Number.isSafeInteger(message?.message_id) || message.message_id <= 0 || isForwarded(message) ||
       typeof message.text !== 'string') return null;
@@ -88,7 +108,9 @@ function helpTopic(message) {
   if (text === '/help') return 'general';
   if (!/^\/help(?=\s)/u.test(text)) return null;
   // A topic typo is still a help request, not permission to retry queued work.
-  return /^\/help[\t\p{Zs}]+(?:مواعيد|deadlines)$/u.test(text) ? 'deadlines' : 'usage';
+  if (/^\/help[\t\p{Zs}]+(?:مواعيد|deadlines)$/u.test(text)) return 'deadlines';
+  if (/^\/help[\t\p{Zs}]+(?:مزامنة|sync)$/u.test(text)) return 'sync';
+  return 'usage';
 }
 
 const isHelpRequest = message => helpTopic(message) !== null;
@@ -98,8 +120,9 @@ function sendHelp(db, message, send, runtime = 'n8n') {
   if (!topic) return;
   const key = `help:${message.chat.id}:${message.message_id}`;
   return sendCommandReply(db, key, send, () => topic === 'usage'
-    ? 'للمساعدة، أرسل /help لكل الأوامر أو /help مواعيد لدليل المواعيد. اكتب الأمر في سطر واحد.'
+    ? 'للمساعدة، أرسل /help لكل الأوامر أو /help مواعيد للمواعيد أو /help مزامنة للمزامنة والرفع. اكتب الأمر في سطر واحد.'
     : topic === 'deadlines' ? deadlineGuide
+    : topic === 'sync' ? (runtime === 'Cloudflare' ? cloudflareSyncGuide : n8nSyncGuide)
     : runtime === 'Cloudflare' ? cloudflareGuide : n8nGuide);
 }
 

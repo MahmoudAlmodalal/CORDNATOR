@@ -5565,6 +5565,37 @@ test('deadline help is brief and ignores forwarded requests', async t => {
   finally { db.close(); }
 });
 
+test('n8n sync help distinguishes local reports from scheduled writes and leaves uploads queued', async t => {
+  const { request, filename } = fixture(t, db => {
+    db.exec("INSERT INTO settings(key,value) VALUES ('export_pending','1')");
+  });
+  const { isHelpRequest } = require('../src/help');
+  assert.equal(isHelpRequest({ message_id: 90, text: '/help مزامنة', forward_date: 1768478300 }), false);
+  const sent = [];
+  const api = { async send(text, replyTo) { sent.push({ text, replyTo }); },
+    async card() { assert.fail('help must not open a card'); },
+    async upload() { assert.fail('help must not upload'); },
+    get sheets() { assert.fail('help must not open a Sheets workbook'); } };
+  await request('/help مزامنة', api, 91, 99);
+  await request('/help مزامنة', api, 91, 7, 'group');
+  assert.deepEqual(sent, []);
+  await request('/help مزامنة', api, 91);
+  await request('/help مزامنة', api, 91);
+  await request('/help\tsync', api, 92);
+  assert.deepEqual(sent.map(item => item.replyTo), [91, 92]);
+  assert.equal(sent[0].text, sent[1].text);
+  const reply = sent[0].text;
+  assert.ok(reply.length < 1000);
+  assert.match(reply, /\/sync يعرض آخر حالة[^\n]+دون بدء مزامنة/u);
+  assert.match(reply, /\/planpreview ٤٢[^\n]+لا يؤكّد كتابة الخلايا/u);
+  assert.match(reply, /\/planmissing ٢٠٢٦-١٢ #أحمد/u);
+  assert.match(reply, /الكتابة[^\n]+أثناء الفحص المجدول/u);
+  assert.match(reply, /\/export متاح في Cloudflare فقط/u);
+  const db = openDb(filename);
+  try { assert.equal(db.prepare("SELECT value FROM settings WHERE key='export_pending'").get().value, '1'); }
+  finally { db.close(); }
+});
+
 test('unknown help topics reply once without retrying queued work', async t => {
   const { request, filename } = fixture(t, db => {
     db.exec("INSERT INTO settings(key,value) VALUES ('export_pending','1')");

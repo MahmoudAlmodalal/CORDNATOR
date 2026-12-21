@@ -725,6 +725,36 @@ test('Worker does not replay a /sync or /help reply without confirmation', async
   assert.deepEqual(replies, [71, 72, 73, 74]);
 });
 
+test('Worker sync help is private and explains Excel downloads without sending files', async t => {
+  const { db, call } = workerTracker(t);
+  db.exec("INSERT INTO settings(key,value) VALUES ('export_pending','1')");
+  const replies = [];
+  fixtureFetch = async (address, options) => {
+    const url = new URL(address);
+    assert.equal(url.hostname, 'api.telegram.org');
+    assert.match(url.pathname, /\/sendMessage$/u);
+    const body = JSON.parse(options.body);
+    replies.push(body);
+    return Response.json({ ok: true, result: { message_id: 100 + replies.length, chat: { id: 1 } } });
+  };
+  const run = (message_id, from = 1, type = 'private') => call('/update', { message: {
+    text: '/help مزامنة', message_id, from: { id: from }, chat: { id: 1, type },
+  } });
+  await run(71, 2);
+  await run(71, 1, 'group');
+  assert.deepEqual(replies, []);
+  await run(71);
+  await run(71);
+  assert.equal(replies.length, 1);
+  assert.equal(replies[0].reply_parameters.message_id, 71);
+  assert.match(replies[0].text, /^دليل المزامنة · Cloudflare/u);
+  assert.match(replies[0].text, /\/sync يعرض[^\n]+دون بدء مزامنة/u);
+  assert.match(replies[0].text, /لا تزامن نسخة Cloudflare مع Google Sheets/u);
+  assert.match(replies[0].text, /\/export يطلب إرسال ملفَّي Excel[^\n]+لا يُلغي رفع OneDrive المعلّق/u);
+  assert.doesNotMatch(replies[0].text, /\/planpreview|\/planmissing/u);
+  assert.equal(db.prepare("SELECT value FROM settings WHERE key='export_pending'").get().value, '1');
+});
+
 test('Worker does not continue a relative task report across Jerusalem midnight', async t => {
   const { db, call } = workerTracker(t);
   let wall = Date.parse('2026-12-31T21:59:59.900Z');
