@@ -2148,6 +2148,8 @@ async function check(bundle, tooling) {
         complete: 'رفعت التقرير بس الملف طلع فاضي وبعدين رفعت الملف من جديد', remindBeforeConfirmation: true },
       { name: 'explicit-attachment-retry-after-no-upload', incomplete: 'رفعت التقرير بس المرفق ما انرفع وبعدين رح أرفعه',
         complete: 'رفعت التقرير بس المرفق ما انرفع وبعدين رفعته', remindBeforeConfirmation: true },
+      { name: 'appendix-explicitly-excluded', incomplete: 'تم الرفع باستثناء الملحق، وبعدين رح أرسله',
+        complete: 'تم الرفع باستثناء الملحق، وبعدها أرسلت الملحق', remindBeforeConfirmation: true },
       { name: 'required-signature', incomplete: 'رفعت التقرير بدون التوقيع المطلوب',
         complete: 'بعثت التقرير الموقّع', remindBeforeConfirmation: true },
       { name: 'required-seal', incomplete: 'رفعت التقرير بدون الختم المطلوب',
