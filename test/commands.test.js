@@ -5749,4 +5749,45 @@ test('long pages of assignments needing a deadline keep trainer scope and intact
   await request(command, api, 300);
   assert.equal(pages.length, sent);
   assert.deepEqual(saved(), before);
+
+  await t.test('a rejected middle page resumes without repeating the confirmed first page', async () => {
+    const attempts = [], accepted = [];
+    const provider = { ...telegramApi({ helpers: { async httpRequest({ url, body }) {
+      assert.equal(url.split('/').at(-1), 'sendMessage');
+      assert.equal(body.chat_id, '7');
+      attempts.push(body);
+      if (attempts.length === 2) return { statusCode: 429, body: { ok: false } };
+      accepted.push(body);
+      return { statusCode: 200, body: { ok: true, result: { message_id: 900 + accepted.length, chat: { id: 7 } } } };
+    } } }, { accessToken: 'synthetic' }, '7'), async upload() { assert.fail('listing must not export'); } };
+    await assert.rejects(request(command, provider, 301), /Telegram sendMessage: HTTP 429/u);
+    assert.deepEqual(attempts.map(page => page.text), pages.slice(0, 2).map(page => page.text));
+    assert.deepEqual(accepted.map(page => page.text), [pages[0].text]);
+
+    // The retry is a continuation of this message's snapshot, not a freshly
+    // narrowed query after the coordinator changes a task in another message.
+    const changedId = Number(/\/task (\d+)$/mu.exec(pages[1].text)?.[1]);
+    assert.ok(expected.includes(changedId));
+    const db = openDb(filename);
+    try { assert.equal(db.prepare('UPDATE tasks SET due_cleared=1 WHERE id=?').run(changedId).changes, 1); }
+    finally { db.close(); }
+    const afterChange = saved();
+    await request(command, provider, 301);
+    assert.deepEqual(attempts.map(page => page.text),
+      [pages[0], pages[1], ...pages.slice(1)].map(page => page.text));
+    assert.deepEqual(accepted.map(page => page.text), pages.map(page => page.text));
+    assert.ok(attempts.every(page => page.reply_parameters.message_id === 301));
+    await request(command, provider, 301);
+    assert.equal(attempts.length, pages.length + 1);
+
+    const beforeFresh = accepted.length;
+    await request(command, provider, 302);
+    const fresh = accepted.slice(beforeFresh);
+    assert.ok(fresh.length > 1);
+    const ids = fresh.flatMap(page => [...page.text.matchAll(/(?:\/task (\d+)|#(\d+) · رابط الطلب غير صالح)$/gmu)]
+      .map(match => Number(match[1] ?? match[2])));
+    assert.deepEqual(ids, expected.filter(id => id !== changedId));
+    assert.ok(fresh.every(page => page.reply_parameters.message_id === 302));
+    assert.deepEqual(saved(), afterChange);
+  });
 });
