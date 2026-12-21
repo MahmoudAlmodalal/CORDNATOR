@@ -1157,7 +1157,7 @@ test('future schedule timestamps cannot hide subsequent checks or suppress stale
 test('Excel shows the saved delivery date without filling a competing deadline from the request', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'trainer-export-deadline-choice-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const files = new Map(), cards = new Map();
+  const files = new Map(), cards = new Map(), uploads = [];
   const chat = { id: 7, type: 'private' }, from = { id: 7 };
   const instant = Date.parse('2027-01-01T12:00:00Z');
   const date = instant / 1000;
@@ -1168,19 +1168,19 @@ test('Excel shows the saved delivery date without filling a competing deadline f
       async answer() {},
       async card(id, body) { id ??= 101 + cards.size; cards.set(id, body); return id; },
       async send() {},
-      async upload(name, bytes) { files.set(name, bytes); },
+      async upload(name, bytes) { uploads.push(name); files.set(name, bytes); },
     },
   };
   const update = message => run({ ...options, update: { message: { chat, from, date, ...message } } });
   const forward = (message_id, text) => update({ message_id, text,
     forward_origin: { type: 'user', sender_user: { id: 22 }, date } });
-  const sheet = async name => {
+  const sheet = async (name, bytes = files.get(name + '.xlsx')) => {
     const book = new ExcelJS.Workbook();
-    await book.xlsx.load(files.get(name + '.xlsx'));
+    await book.xlsx.load(bytes);
     return book.worksheets[0];
   };
-  const deadlines = async () => {
-    const tracking = await sheet('متابعة التكليفات');
+  const deadlines = async bytes => {
+    const tracking = await sheet('متابعة التكليفات', bytes);
     assert.equal(tracking.getCell('A1').value, 'معرّف التكليف');
     assert.equal(tracking.getCell('D1').value, 'الموعد (القدس)');
     assert.equal(tracking.getCell('E1').value, 'الحالة');
@@ -1223,10 +1223,14 @@ test('Excel shows the saved delivery date without filling a competing deadline f
   assert.deepEqual(await deadlines(), new Map([[51, '2027-01-02 18:30:00'], [52, '2027-01-05 19:15:00']]));
   assert.deepEqual(await archived(), archiveBefore);
 
-  const edit = cards.get(102).reply_markup.inline_keyboard.flat().find(button => button.text === 'تعديل الموعد');
-  assert.ok(edit);
-  await run({ ...options, update: { callback_query: { id: 'synthetic-deadline-replacement', from, data: edit.callback_data,
-    message: { message_id: 102, chat } } } });
+  const press = async (label, id) => {
+    const button = cards.get(102).reply_markup.inline_keyboard.flat().find(item => item.text === label);
+    assert.ok(button, label);
+    await run({ ...options, update: { callback_query: { id, from, data: button.callback_data,
+      message: { message_id: 102, chat } } } });
+    return button.callback_data;
+  };
+  await press('تعديل الموعد', 'synthetic-deadline-replacement');
   const readSaved = () => {
     const db = openDb(options.filename);
     try { return { ...db.prepare('SELECT due_at,due_draft FROM tasks WHERE id=52').get() }; }
@@ -1250,6 +1254,35 @@ test('Excel shows the saved delivery date without filling a competing deadline f
   assert.match(cards.get(102).text, /^الموعد: 2027-01-07 15:45$/mu);
   assert.deepEqual(readSaved(), { due_at: '2027-01-07T13:45:00.000Z', due_draft: null });
   assert.deepEqual(await deadlines(), new Map([[51, '2027-01-02 18:30:00'], [52, '2027-01-07 15:45:00'], [54, '2027-01-06 16:00:00']]));
+  assert.deepEqual(await archived(), archiveDuringEdit);
+
+  const { trackingWorkbook } = require('../src/exports');
+  const freshDeadlines = async () => {
+    const db = openDb(options.filename);
+    try { return await deadlines(await trackingWorkbook(db)); }
+    finally { db.close(); }
+  };
+  const saved = await deadlines();
+  const beforeCancel = uploads.length;
+  await press('تعديل الموعد', 'synthetic-deadline-edit-again');
+  await press('إلغاء تعديل الموعد', 'synthetic-cancel-deadline-edit');
+  assert.deepEqual(readSaved(), { due_at: '2027-01-07T13:45:00.000Z', due_draft: null });
+  assert.deepEqual(await freshDeadlines(), saved);
+  assert.equal(uploads.length, beforeCancel);
+
+  await press('إزالة الموعد', 'synthetic-preview-deadline-removal');
+  assert.equal(readSaved().due_at, '2027-01-07T13:45:00.000Z');
+  assert.deepEqual(await freshDeadlines(), saved);
+  assert.equal(uploads.length, beforeCancel);
+  const confirmation = await press('تأكيد إزالة الموعد', 'synthetic-confirm-deadline-removal');
+  assert.deepEqual(readSaved(), { due_at: null, due_draft: null });
+  assert.ok(uploads.slice(beforeCancel).includes('متابعة التكليفات.xlsx'));
+  saved.set(52, null);
+  assert.deepEqual(await deadlines(), saved);
+  const afterRemoval = uploads.length;
+  await run({ ...options, update: { callback_query: { id: 'synthetic-repeat-deadline-removal', from, data: confirmation,
+    message: { message_id: 102, chat } } } });
+  assert.equal(uploads.length, afterRemoval);
   assert.deepEqual(await archived(), archiveDuringEdit);
 });
 
