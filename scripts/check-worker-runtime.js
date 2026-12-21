@@ -1761,12 +1761,15 @@ async function check(bundle, tooling) {
       { ...forward, message_id: 1662, text: undefined, video: { file_id: 'synthetic-private-video', file_name: 'تم التسليم.mp4' } },
       { ...forward, message_id: 1668, text: undefined, voice: { file_id: 'synthetic-private-voice', duration: 19 } },
       { ...forward, message_id: 1669, text: undefined, audio: { file_id: 'synthetic-private-audio', file_name: 'تم التسليم.ogg' } },
+      { ...forward, message_id: 1670, text: undefined, video_note: { file_id: 'synthetic-private-video-note', length: 240, duration: 8 },
+        forward_origin: { type: 'channel', date: forward.forward_origin.date, chat: { id: -100012, title: 'قناة تجريبية' }, message_id: 7000 } },
     ];
     const mediaCards = [];
     const beforeMedia = [reminderAttempts.length, downloads.length];
     for (const message of media) {
       await webhook(message);
       mediaCards.push(100 + sends.length);
+      assert.deepEqual(sends.at(-1).reply_parameters, { message_id: message.message_id, allow_sending_without_reply: true });
       assert.match(sends.at(-1).text, /لا يوجد نصّ أو تعليق محفوظ/u);
       assert.doesNotMatch(sends.at(-1).text, /synthetic-private|تم التسليم|تأكيد الربط/u);
     }
@@ -1789,11 +1792,12 @@ async function check(bundle, tooling) {
     assert.match(sends.at(-1).text, /\/intake 1662/u);
     assert.match(sends.at(-1).text, /رسالة #1662/u);
     assert.match(sends.at(-1).text, /رسالة #1662[^]*رسالة #1661[^\n]+وقت التحويل غير متاح/u);
-    for (const id of [1668, 1669]) assert.match(sends.at(-1).text, new RegExp('رسالة #' + id + ' ·', 'u'));
+    for (const id of [1668, 1669, 1670]) assert.match(sends.at(-1).text, new RegExp('رسالة #' + id + ' ·', 'u'));
     assert.doesNotMatch(sends.at(-1).text, /synthetic-private|تم التسليم/u);
     for (const [i, message] of media.entries()) {
       await webhook({ message_id: 1664 + i, text: `/intake ${message.message_id}` });
       assert.equal(edits.at(-1).message_id, mediaCards[i]);
+      assert.equal(edits.at(-1).reply_parameters, undefined);
       assert.ok(edits.at(-1).text.includes(`رسالة #${message.message_id}`));
       assert.match(edits.at(-1).text, /لا يوجد نصّ أو تعليق محفوظ/u);
       assert.doesNotMatch(edits.at(-1).text, /synthetic-private|تم التسليم|تأكيد الربط/u);
@@ -1814,6 +1818,7 @@ async function check(bundle, tooling) {
     } finally { mediaStore.close(); }
     console.log('Local workerd reopened captionless media after an intake index upgrade, keeping an incomplete forwarding date last without creating a task.');
     console.log('Local workerd reopened captionless forwarded voice and audio on the original intake cards after restart without replaying them.');
+    console.log('Local workerd kept attachment replies anchored to the coordinator forward, including a circular video, without changing the anchor on edit or replay.');
 
     stateDir = mkdtempSync(join(dataDir, 'deadline-draft-probe-'));
     runtime = boot();
