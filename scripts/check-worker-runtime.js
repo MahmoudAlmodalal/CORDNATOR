@@ -907,8 +907,26 @@ async function check(bundle, tooling) {
     assert.match(sends.at(-1).text, /ملخص تجريبي[^\n]+\/task 1003/u);
     assert.doesNotMatch(sends.at(-1).text, /#100[12]|\/task 100[12]/u);
     assert.deepEqual([reminderAttempts.length, downloads.length, edits.length], beforeRead);
-    await restart();
-    assert.match(await report(1006, '/pending تذكيرات'), /تقرير قديم تجريبي[^\n]+\/task 1001/u);
+    await runtime.dispose();
+    runtime = undefined;
+    const titleStore = findDisposableTracker(stateDir, [1001, 1002, 1003]);
+    const rawReportTitle = 'تقرير قديم\u202E\u0001تجريبي 👩‍🏫\u2069';
+    const beforeTitleRead = new DatabaseSync(titleStore);
+    try {
+      beforeTitleRead.prepare('UPDATE tasks SET title=? WHERE id=1001').run(rawReportTitle);
+    } finally { beforeTitleRead.close(); }
+    runtime = boot();
+    const restoredDueReport = await report(1006, '/pending تذكيرات');
+    assert.match(restoredDueReport, /تقرير قديم تجريبي 👩‍🏫[^\n]+2020-01-15 17:30[^\n]+\/task 1001/u);
+    assert.doesNotMatch(restoredDueReport, /\p{Bidi_Control}|\u0001/u);
+    await runtime.dispose();
+    runtime = undefined;
+    const afterTitleRead = new DatabaseSync(titleStore, { readOnly: true });
+    try {
+      assert.equal(afterTitleRead.prepare('SELECT title FROM tasks WHERE id=1001').get().title, rawReportTitle);
+    } finally { afterTitleRead.close(); }
+    runtime = boot();
+    console.log('Local workerd kept a deadline and task shortcut readable after restart without changing the saved task title.');
     assert.deepEqual([reminderAttempts.length, downloads.length, edits.length], beforeRead);
     await tick(200);
     assert.equal(reminderAttempts.length, beforeRead[0] + 1);
