@@ -5689,13 +5689,45 @@ test('real card decisions update the needs-deadline count without closing the ta
   await run({ ...options, api });
   await run({ ...options, api });
   assert.deepEqual(sends.slice(beforeTick).map(row => row.replyTo), [101]);
-  const db = openDb(filename);
-  try {
-    assert.deepEqual(db.prepare('SELECT id,status,due_at,due_cleared FROM tasks ORDER BY id').all().map(row => ({ ...row })), [
-      { id: 81, status: 'waiting', due_at: '2026-01-15T13:00:00.000Z', due_cleared: 0 },
-      { id: 82, status: 'waiting', due_at: null, due_cleared: 1 },
-    ]);
-  } finally { db.close(); }
+  const state = () => {
+    const db = openDb(filename);
+    try { return db.prepare('SELECT id,status,due_at,due_cleared FROM tasks ORDER BY id').all().map(row => ({ ...row })); }
+    finally { db.close(); }
+  };
+  const firstTask = { id: 81, status: 'waiting', due_at: '2026-01-15T13:00:00.000Z', due_cleared: 0 };
+  assert.deepEqual(state(), [firstTask, { id: 82, status: 'waiting', due_at: null, due_cleared: 1 }]);
+
+  const deliberatelyUndated = '/pending بلا موعد باختيار id a';
+  await request(deliberatelyUndated, api, commandId++);
+  assert.match(sends.at(-1).text, /كشف التدريب[^\n]+بلا موعد باختيار المنسّق · \/task 82/u);
+  await press(102, 'تحديد الموعد', 'synthetic-set-a-date-after-opt-out');
+  await request(deliberatelyUndated, api, commandId++);
+  assert.match(sends.at(-1).text, /لا توجد تكليفات تُركت بلا موعد باختيار المنسّق/u);
+  await request('/pending توضيح الموعد', api, commandId++);
+  assert.match(sends.at(-1).text, /كشف التدريب[^\n]+موعد بانتظار التحديد · \/task 82/u);
+
+  wall += 60_000;
+  options.now = new Date(wall);
+  await update({ message: { chat, from, message_id: 84, date: date(), text: '١٦ يناير ٢٠٢٦ ١٤:٠٠',
+    reply_to_message: { message_id: 102 } } });
+  assert.match(cards.get(102).text, /^الموعد: 2026-01-16 14:00$/mu);
+  assert.deepEqual(state(), [firstTask, { id: 82, status: 'waiting', due_at: '2026-01-16T12:00:00.000Z', due_cleared: 0 }]);
+  await request(deliberatelyUndated, api, commandId++);
+  assert.match(sends.at(-1).text, /لا توجد تكليفات تُركت بلا موعد باختيار المنسّق/u);
+  assert.doesNotMatch(sends.at(-1).text, /كشف التدريب|\/task 82/u);
+
+  const beforeNextDue = sends.length;
+  wall = Date.parse('2026-01-16T11:59:00Z');
+  options.now = new Date(wall);
+  await run({ ...options, api });
+  assert.equal(sends.length, beforeNextDue);
+  wall += 60_000;
+  options.now = new Date(wall);
+  await run({ ...options, api });
+  await run({ ...options, api });
+  const nextReminders = sends.slice(beforeNextDue);
+  assert.deepEqual(nextReminders.map(row => row.replyTo), [102]);
+  assert.match(nextReminders[0].text, /الموعد: 2026-01-16 14:00 بتوقيت القدس/u);
 });
 
 test('long pages of assignments needing a deadline keep trainer scope and intact shortcuts', async t => {
