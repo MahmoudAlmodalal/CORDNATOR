@@ -5811,6 +5811,7 @@ test('n8n redirects direct Excel downloads without processing its export queue',
   assert.equal(parseExcelDownloadRequest({ ...command, forward_date: 1768478300 }, true), null);
   assert.equal(parseExcelDownloadRequest({ ...command, forward_origin: { type: 'user' } }, true), null);
   assert.equal(parseExcelDownloadRequest({ ...command, text: '/export_status' }, true), null);
+  assert.equal(parseExcelDownloadRequest({ ...command, text: '/export\u00852026-12' }, true), 'usage');
   assert.equal(parseExcelDownloadRequest({ ...command, text: 'Excel' }), null);
   assert.equal(parseExcelDownloadRequest({ ...command, text: 'Excel' }, true), 'download');
   const { request, filename } = fixture(t, db => {
@@ -5827,7 +5828,9 @@ test('n8n redirects direct Excel downloads without processing its export queue',
   await request('/export', api, 92);
   await request('/export', api, 92);
   await request('/export ٢٠٢٦-١٢', api, 93);
-  assert.deepEqual(sent.map(reply => reply.replyTo), [92, 93]);
+  await request('/export\u0085٢٠٢٦-١٢', api, 94);
+  await request('/export\u0085٢٠٢٦-١٢', api, 94);
+  assert.deepEqual(sent.map(reply => reply.replyTo), [92, 93, 94]);
   for (const { text } of sent) {
     assert.match(text, /متاح في Cloudflare فقط.*\/sync.*n8n/u);
     assert.doesNotMatch(text, /٢٠٢٦/u);

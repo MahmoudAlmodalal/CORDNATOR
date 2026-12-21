@@ -220,13 +220,16 @@ test('a Telegram Excel download does not cancel the queued OneDrive upload', asy
     message_id: 42, text: '/export', from: { id: 1 }, chat: { id: 1, type: 'private' },
   } };
   const invalid = { message: { ...downloadRequest.message, message_id: 41, text: '/export ٢٠٢٦-١٢' } };
+  const copied = { message: { ...downloadRequest.message, message_id: 43, text: '/export\u0085٢٠٢٦-١٢' } };
   await tracker.fetch(internal('/update', invalid));
   await tracker.fetch(internal('/update', invalid));
+  await tracker.fetch(internal('/update', copied));
+  await tracker.fetch(internal('/update', copied));
   assert.equal(tokenRequests, 0);
   assert.deepEqual(downloads, []);
   assert.deepEqual(uploads, []);
-  assert.equal(usage.length, 1);
-  assert.equal(usage[0].reply_parameters?.message_id, 41);
+  assert.deepEqual(usage.map(reply => reply.reply_parameters?.message_id), [41, 43]);
+  assert.equal(usage[0].text, usage[1].text);
   assert.match(usage[0].text, /\/export دون إضافات/u);
   assert.doesNotMatch(usage[0].text, /٢٠٢٦/u);
   assert.equal(setting.get('export_pending')?.value, queued);

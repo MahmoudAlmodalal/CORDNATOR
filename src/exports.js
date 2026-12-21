@@ -234,7 +234,7 @@ function parseExcelDownloadRequest(message, allowAliases = false) {
   if (!usableMessageId(message?.message_id) || isForwarded(message) || typeof message.text !== 'string') return null;
   const text = message.text.trim();
   if (/^\/export$/iu.test(text) || (allowAliases && /^(?:اكسل|إكسل|تصدير|excel)$/iu.test(text))) return 'download';
-  return /^\/export(?=\s)/iu.test(text) ? 'usage' : null;
+  return /^\/export(?=[\s\u0085])/iu.test(text) ? 'usage' : null;
 }
 
 function sendExcelDownloadNotice(db, message, send, runtime) {

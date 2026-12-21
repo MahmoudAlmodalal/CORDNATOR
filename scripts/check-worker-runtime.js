@@ -3444,7 +3444,7 @@ async function check(bundle, tooling) {
     await webhook(helpMessage);
     await webhook(helpTypo);
     assert.equal(sends.length, beforeDeadlineHelp + 3);
-    const invalidExport = { message_id: 2162, text: '/export ٢٠٢٦-١٢' };
+    const invalidExport = { message_id: 2162, text: '/export\u0085٢٠٢٦-١٢' };
     await webhook(invalidExport);
     assert.equal(sends.at(-1).reply_parameters?.message_id, 2162);
     assert.match(sends.at(-1).text, /\/export دون إضافات/u);
