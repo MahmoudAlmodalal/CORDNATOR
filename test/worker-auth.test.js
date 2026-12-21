@@ -1500,6 +1500,7 @@ for (const [env, configured, missing = []] of [
 
 for (const [kind, directory] of [
   ['an explicitly blank directory', ''],
+  ['an invisible-only trainer name', JSON.stringify([{ id: 'private-fixture', name: '\u200f\u200b' }])],
   ['unreadable JSON', '{"synthetic-private-trainer":'],
   ['invalid records', JSON.stringify([{ id: 'private-fixture', name: 'synthetic-private-trainer', telegram_id: 0 }])],
 ]) test(`Worker diagnoses ${kind} and keeps stored cards available without replacing the directory`, async t => {

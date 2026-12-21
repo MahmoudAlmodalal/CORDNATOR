@@ -219,14 +219,20 @@ function transaction(db, work) {
 
 class TrainerDirectoryError extends Error {}
 
+// Only validate that a label has something to display. Do not strip direction
+// marks or joiners from a real name before storing or showing it.
+const visibleNameCharacter = /[^\s\p{Cc}\p{Cs}\p{Default_Ignorable_Code_Point}]/u;
+
 function readDirectory(trainers) {
   if (!Array.isArray(trainers)) throw new TrainerDirectoryError('Expected an array of trainers in trainers.json');
   const directory = new Map();
   const telegramOwners = new Map();
   for (const trainer of trainers) {
-    if (typeof trainer?.id !== 'string' || !/^[\w-]{1,24}$/.test(trainer.id) || directory.has(trainer.id)
-        || typeof trainer.name !== 'string' || !trainer.name.trim()) {
-      throw new TrainerDirectoryError('Each trainer needs a name and a unique 1–24 character ASCII ID');
+    if (typeof trainer?.id !== 'string' || !/^[\w-]{1,24}$/.test(trainer.id) || directory.has(trainer.id)) {
+      throw new TrainerDirectoryError('Each trainer needs a unique 1–24 character ASCII ID');
+    }
+    if (typeof trainer.name !== 'string' || !visibleNameCharacter.test(trainer.name)) {
+      throw new TrainerDirectoryError('Each trainer name must contain a visible character');
     }
     const identity = trainer.telegram_id;
     if (identity != null && (!(typeof identity === 'string' || typeof identity === 'number')

@@ -53,12 +53,24 @@ test('invalid directory replacements leave the previous trainers available', t =
     [trainer, { ...trainer, id: 'other', telegram_id: 80 }],
     [{ ...trainer, id: undefined }],
     [{ ...trainer, name: ' ' }],
+    [trainer, { ...trainer, id: 'hidden', name: '\u2068\u200f\u2069' }],
+    [{ ...trainer, name: '\u200b\u200d\u0000' }],
+    [{ ...trainer, name: '\ud800' }],
     [{ ...trainer, telegram_id: -8 }],
     [{ ...trainer, telegram_id: 'invalid' }],
   ]) {
     assert.throws(() => loadTrainers(db, entries));
     assert.deepEqual(trainerChoices(db).map(row => row.id).sort(), ['a1', 'a2', 'c1']);
   }
+});
+
+test('a trainer name containing visible Arabic or emoji is stored exactly as entered', t => {
+  const db = directory(t);
+  const arabic = '\u200fأَحْمَد\u200f';
+  const emoji = '👩‍🏫';
+  loadTrainers(db, [{ id: 'a1', name: arabic }, { id: 'a2', name: emoji }]);
+  assert.equal(trainerLabel(db, 'a1'), arabic);
+  assert.equal(trainerLabel(db, 'a2'), emoji);
 });
 
 test('opening an older directory keeps trainer history and upgrades card storage', t => {

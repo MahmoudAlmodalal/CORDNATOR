@@ -27,6 +27,11 @@ test('the config check uses runtime validation without credentials or private va
   assert.match(result.stderr, /not valid JSON/u);
   assert.doesNotMatch(result.stderr, /secret-fixture/u);
 
+  result = check(JSON.stringify([{ ...trainer, id: 'private-invisible-label', name: ' \u200f\u200b ' }]));
+  assert.equal(result.status, 1);
+  assert.equal(result.stderr.trim(), 'Each trainer name must contain a visible character');
+  assert.equal(result.stdout, '');
+
   result = check(JSON.stringify([{ ...trainer, google_sheets: { 'private-invalid-key': 'fake-private-sheet' } }]));
   assert.equal(result.status, 1);
   assert.match(result.stderr, /Google Sheets month must use YYYY-MM/u);
