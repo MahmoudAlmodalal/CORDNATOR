@@ -260,7 +260,7 @@ jobs:
             local -a project_env=(COMPOSE_FILE="$backup_dir/compose.json" COMPOSE_PROJECT_NAME="$backup_project"
               COMPOSE_DISABLE_ENV_FILE=1)
             local condition diagnostic allow
-            for condition in empty non-sqlite; do
+            for condition in partial-page empty non-sqlite; do
               [[ "$(docker inspect --format '{{.State.Status}}' "$container" "$holder")" == $'exited\nexited' ]]
               docker run --rm --network none --mount "type=volume,source=$volume,target=/home/node/.n8n,volume-nocopy" \
                 --entrypoint node "$image" --input-type=commonjs -e '
@@ -269,11 +269,20 @@ jobs:
                   const n8n = fs.lstatSync("/home/node/.n8n/database.sqlite");
                   const before = fs.lstatSync(tracker);
                   if (!before.isFile() || !n8n.isFile() || n8n.size === 0) throw Error("Expected disposable fixture files");
-                  if (process.argv[1] === "empty" && before.size > 0) fs.truncateSync(tracker, 0);
+                  if (process.argv[1] === "partial-page" && before.size >= 512) {
+                    const fd = fs.openSync(tracker, "r+");
+                    try {
+                      const magic = Buffer.alloc(16);
+                      if (fs.readSync(fd, magic, 0, magic.length, 0) !== magic.length ||
+                          !magic.equals(Buffer.from("SQLite format 3\0"))) throw Error("Expected a SQLite tracker fixture");
+                      fs.ftruncateSync(fd, before.size - 1);
+                    } finally { fs.closeSync(fd); }
+                  } else if (process.argv[1] === "empty" && before.size > 0) fs.truncateSync(tracker, 0);
                   else if (process.argv[1] === "non-sqlite" && before.size === 0) fs.writeFileSync(tracker, Buffer.alloc(4096, 65));
                   else throw Error("Unexpected disposable fixture state");
                 ' "$condition"
               case "$condition" in
+                partial-page) diagnostic='The tracker database has an incomplete SQLite page; no new backup was saved.' ;;
                 empty) diagnostic='The tracker database is empty; no new backup was saved.' ;;
                 non-sqlite) diagnostic='The tracker database does not have a valid SQLite header; no new backup was saved.' ;;
               esac
