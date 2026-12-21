@@ -438,6 +438,39 @@ test('private reminder review distinguishes the repeated hour without revealing 
   assert.deepEqual(snapshot(), before);
 });
 
+test('private reminder and intake queues keep names readable without changing saved trainer names', async t => {
+  const raw = 'أحمد\u202E\n\u0001 سالم 👩‍🏫\u2069';
+  const { request, filename } = fixture(t, db => {
+    db.prepare("INSERT INTO trainers(id,name) VALUES ('a',?),('b',?)").run(raw, '\u2069');
+    db.exec(`
+      INSERT INTO tasks(id,trainer_id,title,status,due_at,last_reminder_for) VALUES
+        (1,'a','synthetic hidden task','waiting','2026-01-15T10:00:00Z','synthetic invalid receipt');
+      INSERT INTO reminder_unconfirmed(task_id,deadline) VALUES (1,'2026-01-15T10:00:00Z');
+      INSERT INTO messages(id,message_key,original_text,received_at,type,review,trainer_id,task_id,draft) VALUES
+        (1,'7:1','synthetic task text','2026-01-15T09:00:00Z','request','recorded','a',1,NULL),
+        (2,'7:2','synthetic intake text','2026-01-15T09:10:00Z','unknown','pending','a',NULL,NULL),
+        (3,'7:3','synthetic correction text','2026-01-15T09:20:00Z','note','recorded','a',NULL,'{"type":"note","trainer_id":"a","task_id":null}'),
+        (4,'7:4','synthetic other text','2026-01-15T09:30:00Z','unknown','pending','b',NULL,NULL);`);
+  });
+  const reports = [];
+  const api = { async send(text) { reports.push(text); },
+    async card() { assert.fail('review must not deliver a card'); },
+    async upload() { assert.fail('review must not export'); } };
+  for (const [index, command] of ['تأكيد التذكيرات id a','محاولات التذكير id a','فرز id a','تصحيح id a','فرز id b'].entries()) {
+    await request('/pending ' + command, api, 80 + index);
+  }
+  assert.equal(reports.length, 5);
+  for (const report of reports.slice(0, 2)) assert.match(report, /\/task 1 · أحمد سالم 👩‍🏫 · 2026-01-15 12:00/u);
+  for (const report of reports.slice(2, 4)) assert.match(report, /المدرب المحفوظ: أحمد سالم 👩‍🏫/u);
+  assert.match(reports[4], /المدرب المحفوظ: اسم غير متاح/u);
+  assert.ok(reports.every(text => !/\p{Bidi_Control}|\u0001|synthetic/u.test(text)));
+  const db = openDb(filename);
+  try {
+    assert.deepEqual(db.prepare('SELECT name FROM trainers ORDER BY id').all().map(row => row.name), [raw, '\u2069']);
+    assert.equal(db.prepare('SELECT count(*) AS total FROM reminder_unconfirmed').get().total, 1);
+  } finally { db.close(); }
+});
+
 test('/sync privately warns about unreadable active reminder receipts without changing delivery', async t => {
   t.mock.method(Date, 'now', () => Date.parse('2026-01-15T12:00:00Z'));
   const { request, filename } = fixture(t, db => db.exec(

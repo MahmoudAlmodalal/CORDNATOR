@@ -83,6 +83,10 @@ function preview(text, max) {
   return line.length <= max ? line : line.slice(0, max - 1).replace(/[\uD800-\uDBFF]$/u, '') + '…';
 }
 
+function trainerNamePreview(name, max) {
+  return preview(oneLineTrainerName(name) || 'اسم غير متاح', max);
+}
+
 const evaluationLabel = now => `\nوقت إعداد القائمة: ${formatDeadline(now)} بتوقيت القدس`;
 const unreadableTelegramPause = 'الإرسال التلقائي متوقّف لأن مهلة Telegram غير قابلة للقراءة.';
 
@@ -607,7 +611,7 @@ function unresolvedMessageReport(db, after, correction, trainer, unassigned = fa
     : correction ? awaitingCorrection() : awaitingIntake();
   const scope = unassigned ? 'AND m.trainer_id IS NULL' : trainer ? 'AND m.trainer_id=?' : '';
   const params = trainer ? [trainer.id] : [];
-  const savedTrainer = unassigned ? ' · بلا مدرّب' : trainer ? ` · المدرب المحفوظ: ${preview(trainer.name, 100)}` : '';
+  const savedTrainer = unassigned ? ' · بلا مدرّب' : trainer ? ` · المدرب المحفوظ: ${trainerNamePreview(trainer.name, 100)}` : '';
   const { total } = db.prepare(`SELECT count(*) AS total FROM messages m WHERE ${predicate} ${scope}`).get(...params);
   const unassignedHint = !correction && trainer ? `\nلعرض الرسائل غير المسندة، استخدم ${unassignedIntakeCommand}.` : '';
   if (!total) return correction ? `لا توجد مسودّات تصحيح ${blockedOnly ? 'موقوفة' : 'معلّقة'}${savedTrainer}.`
@@ -776,7 +780,7 @@ function reminderReviewReport(db, now, view, after, trainer) {
   const visible = next.slice(0, max);
   for (const row of visible) {
     const link = row.has_task_card ? `/task ${row.id}` : `#${row.id} · رابط الطلب غير صالح`;
-    lines.push(`• ${link} · ${preview(row.name, 80)} · ${formatSavedDeadline(instantMillis(row.due_instant))}`);
+    lines.push(`• ${link} · ${trainerNamePreview(row.name, 80)} · ${formatSavedDeadline(instantMillis(row.due_instant))}`);
   }
   lines.push('راجع المحادثة للتأكد من الإرسال السابق. عرض هذه القائمة لا يعيد إرسال أي تذكير.');
   if (view.showRetry) {
