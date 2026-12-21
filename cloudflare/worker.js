@@ -18,7 +18,7 @@ import { parsePlanMissingRequest, sendPlanMissingReport, parsePlanConflictsReque
 import { parseSyncRequest, sendSyncReport, parseKpiHoldsRequest, sendKpiHoldsReport } from '../src/sync-report.js';
 import { telegramDelivery, telegramRetryAt } from '../src/telegram-delivery.js';
 import { recordScheduledCheck, recordScheduledResult } from '../src/schedule-status.js';
-import { ProviderRequestError, MicrosoftTokenRefreshError, MissingUploadConfirmationError, TelegramSendUnconfirmedError, telegramErrorStatus, requireUploadConfirmation } from '../src/provider-errors.js';
+import { ProviderRequestError, MicrosoftTokenRefreshError, MissingUploadConfirmationError, TelegramSendUnconfirmedError, telegramErrorStatus, telegramMessageErrorStatus, requireUploadConfirmation } from '../src/provider-errors.js';
 import { oneDriveConfigStatus } from '../src/onedrive-config.js';
 import { cloudflareTelegramConfig, webhookSecret } from '../src/cloudflare-telegram-config.js';
 
@@ -88,7 +88,8 @@ function telegramApi(token, chatId) {
       throw unconfirmed('connection failed');
     }
     const data = await res.json().catch(() => null);
-    const status = telegramErrorStatus(res.status, data?.error_code);
+    const status = method === 'sendMessage' ? telegramMessageErrorStatus(res.status, data)
+      : telegramErrorStatus(res.status, data?.error_code);
     if (status == null && res.ok && data?.ok === true) {
       const message = data.result;
       const sameChat = sentToChat(message);

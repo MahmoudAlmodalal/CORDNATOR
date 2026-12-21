@@ -713,6 +713,7 @@ test('Worker does not replay a /sync or /help reply without confirmation', async
     replies.push(message_id);
     if (message_id === 71) return new Response(null, { status: 503 });
     if (message_id === 72) return Response.json({ ok: true, result: { chat: { id: 1 } } });
+    if (message_id === 75) return Response.json({ ok: false, error_code: 408 }, { status: 400 });
     return Response.json({ ok: true, result: { message_id: 100 + replies.length, chat: { id: 1 } } });
   };
   const run = (text, message_id) => call('/update', { message: {
@@ -720,12 +721,14 @@ test('Worker does not replay a /sync or /help reply without confirmation', async
   } });
   await assert.rejects(run('/sync', 71), /HTTP 503/u);
   await assert.rejects(run('/help', 72), /missing or invalid message ID/u);
+  await assert.rejects(run('/sync', 75), /HTTP 408/u);
   await run('/sync', 71);
   await run('/help', 72);
-  assert.deepEqual(replies, [71, 72]);
+  await run('/sync', 75);
+  assert.deepEqual(replies, [71, 72, 75]);
   await run('/sync', 73);
   await run('/help', 74);
-  assert.deepEqual(replies, [71, 72, 73, 74]);
+  assert.deepEqual(replies, [71, 72, 75, 73, 74]);
 });
 
 test('Worker sync help is private and explains Excel downloads without sending files', async t => {
@@ -1736,7 +1739,8 @@ for (const successBody of [false, true]) test(`Worker defers reminders on a rate
   assert.equal(marker(), '2026-12-13T11:00:00Z');
 });
 
-test('Worker /sync distinguishes a lost reminder response from a never-attempted reminder', async t => {
+for (const failure of ['lost response', 'wrapped timeout']) test(
+  'Worker /sync distinguishes a ' + failure + ' from a never-attempted reminder', async t => {
   let wall = Date.parse('2026-12-13T12:00:00Z');
   t.mock.method(Date, 'now', () => wall);
   const trainers = [{ id: 'a', name: 'Synthetic trainer' }];
@@ -1752,7 +1756,10 @@ test('Worker /sync distinguishes a lost reminder response from a never-attempted
     assert.equal(body.chat_id, '1');
     if (body.text.startsWith('فات موعد')) {
       attempts.push(body.text);
-      if (attempts.length === 1) throw Error('synthetic private connection error');
+      if (attempts.length === 1) {
+        if (failure === 'lost response') throw Error('synthetic private connection error');
+        return Response.json({ ok: false, error_code: 408, description: 'synthetic private timeout' }, { status: 400 });
+      }
     } else reports.push(body.text);
     return Response.json({ ok: true, result: { message_id: 101, chat: { id: 1 } } });
   };

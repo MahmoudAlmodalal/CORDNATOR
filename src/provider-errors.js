@@ -17,6 +17,16 @@ function telegramErrorStatus(httpStatus, bodyStatus) {
   return transport === 429 || telegram === 429 ? 429 : transport ?? telegram;
 }
 
+function telegramMessageErrorStatus(httpStatus, body) {
+  const status = telegramErrorStatus(httpStatus, body?.error_code);
+  const reported = body?.ok === false ? httpErrorStatus(body.error_code) : null;
+  // A definitive-looking wrapper must not erase a reported timeout or
+  // service failure for text delivery. Preserve explicit rate limiting.
+  if (status >= 400 && status < 500 && status !== 408 && status !== 429 &&
+      (reported === 408 || reported >= 500)) return reported;
+  return status;
+}
+
 function parseRetryAfter(retryAfter) {
   const supplied = typeof retryAfter === 'string' || typeof retryAfter === 'number' ? String(retryAfter).trim() : '';
   const delay = /^\d{1,10}$/u.test(supplied) ? Number(supplied) : NaN;
@@ -100,5 +110,5 @@ class UnverifiedSpreadsheetError extends Error {
 
 module.exports = { ProviderRequestError, MicrosoftTokenRefreshError, TelegramCredentialUnavailableError, TelegramSendUnconfirmedError,
   MissingUploadConfirmationError, MissingSheetsConfirmationError, UnverifiedSpreadsheetError,
-  requireUploadConfirmation, isRateLimit, telegramShouldDefer, httpErrorStatus, telegramErrorStatus,
+  requireUploadConfirmation, isRateLimit, telegramShouldDefer, httpErrorStatus, telegramErrorStatus, telegramMessageErrorStatus,
   telegramDeliveryUncertain, telegramDefinitelyNotDelivered };

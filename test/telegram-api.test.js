@@ -110,6 +110,23 @@ test('a wrapped Telegram error preserves a safe status and rate-limit delay with
   });
 });
 
+test('a wrapped timeout or service error leaves Telegram text delivery unconfirmed', async () => {
+  const { telegramDefinitelyNotDelivered, telegramDeliveryUncertain } = require('../src/provider-errors');
+  for (const [statusCode, error_code, expected, uncertain] of [
+    [400, 408, 408, true], [403, '503', 503, true], [502, 400, 502, true], [408, 503, 408, true],
+    [400, 429, 429, false], [429, 503, 429, false], [400, 400, 400, false],
+  ]) {
+    const { api } = telegram(() => ({ statusCode, body: { ok: false, error_code, description: 'private fixture' } }));
+    await assert.rejects(api.send('تذكير'), error => {
+      assert.equal(error.status, expected);
+      assert.equal(telegramDeliveryUncertain(error), uncertain);
+      assert.equal(telegramDefinitelyNotDelivered(error), !uncertain);
+      assert.doesNotMatch(error.stack, /private fixture/u);
+      return true;
+    });
+  }
+});
+
 test('the Telegram adapter uses a valid Retry-After header if the body lacks a valid delay', async () => {
   const date = new Date('2026-12-14T12:05:00Z').toUTCString();
   for (const [header, bodyDelay, seconds, at] of [

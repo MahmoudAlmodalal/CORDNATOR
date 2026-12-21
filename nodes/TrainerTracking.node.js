@@ -4,7 +4,7 @@ const { readFileSync } = require('node:fs');
 const { run } = require('../src/runtime');
 const { coordinatorConfig } = require('../src/coordinator-config');
 const { ProviderRequestError, TelegramCredentialUnavailableError, TelegramSendUnconfirmedError, MissingSheetsConfirmationError,
-  MissingUploadConfirmationError, UnverifiedSpreadsheetError, requireUploadConfirmation, httpErrorStatus, telegramErrorStatus } = require('../src/provider-errors');
+  MissingUploadConfirmationError, UnverifiedSpreadsheetError, requireUploadConfirmation, httpErrorStatus, telegramErrorStatus, telegramMessageErrorStatus } = require('../src/provider-errors');
 const { folderMetadataUrl, readFolderMetadata, workbookUploadUrl } = require('../src/onedrive-destination');
 const { usableMessageId } = require('../src/archive');
 const deletedCard = Symbol('deleted Telegram card');
@@ -30,7 +30,8 @@ function telegramApi(context, credential, chatId) {
       throw unconfirmed('connection failed');
     }
     if (!response || typeof response !== 'object') throw unconfirmed('invalid response');
-    const status = telegramErrorStatus(response.statusCode, response.body?.error_code);
+    const status = method === 'sendMessage' ? telegramMessageErrorStatus(response.statusCode, response.body)
+      : telegramErrorStatus(response.statusCode, response.body?.error_code);
     if (status == null && /^2\d\d$/u.test(String(response.statusCode)) && response.body?.ok === true) {
       const sent = response.body.result;
       const recipient = sent?.chat?.id;
