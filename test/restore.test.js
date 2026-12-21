@@ -485,3 +485,78 @@ test('restoring a confirmed deadline removal never reuses the archived date or i
   assert.deepEqual(state(restored), [clearedTask, { ...intactTask, last_reminder_for: saved }]);
   assert.deepEqual(readFileSync(original), originalBytes, 'restore and replay must not edit the source backup');
 });
+
+test('a restored needs-deadline report with an unconfirmed page waits for a new request', async t => {
+  const { telegramApi } = require('../nodes/TrainerTracking.node');
+  const dir = mkdtempSync(join(tmpdir(), 'trainer-restore-uncertain-report-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const original = join(dir, 'private-report-source.sqlite'), restored = join(dir, 'private-report-restored.sqlite');
+  const now = new Date('2026-01-15T10:00:00Z');
+  const seed = openDb(original);
+  try {
+    seed.exec("INSERT INTO trainers(id,name,alias) VALUES ('a','مدرب تجريبي أول','أحمد'),('b','مدرب تجريبي آخر','سارة')");
+    const task = seed.prepare("INSERT INTO tasks(id,trainer_id,title,status) VALUES (?,?,?,'waiting')");
+    const archive = seed.prepare(`INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,task_id)
+      VALUES (?,?,'نص طلب تجريبي خاص','2026-01-15T10:00:00Z',?,'request','recorded',?)`);
+    for (let id = 1; id <= 12; id++) {
+      const trainer = id === 12 ? 'b' : 'a';
+      task.run(id, trainer, 'عنوان تكليف تجريبي خاص ' + 'فقرة '.repeat(330));
+      archive.run(id, 'fixture:uncertain-restore:' + id, trainer, id);
+    }
+  } finally { seed.close(); }
+  const attempts = [];
+  const api = { ...telegramApi({ helpers: { async httpRequest({ url, body }) {
+    assert.match(url, /\/sendMessage$/u);
+    assert.equal(body.chat_id, '7');
+    attempts.push(body);
+    if (attempts.length === 2) return { statusCode: 502, body: null };
+    return { statusCode: 200, body: { ok: true, result: { message_id: 800 + attempts.length, chat: { id: 7 } } } };
+  } } }, { accessToken: 'synthetic' }, '7'), async upload() { assert.fail('report recovery must not upload'); } };
+  const message = message_id => ({
+    message_id, chat: { id: 7, type: 'private' }, from: { id: 7 },
+    date: now.getTime() / 1000, text: '/pending يحتاج موعد id a',
+  });
+  const command = (filename, message_id) => run({
+    filename, config: { chatId: 7, coordinatorId: 7 }, trainers: [], now, api,
+    update: { message: message(message_id) },
+  });
+  const marker = filename => {
+    const db = openDb(filename);
+    try {
+      return JSON.parse(db.prepare("SELECT value FROM settings WHERE key='pending_report:7:40'").get().value);
+    } finally { db.close(); }
+  };
+  await assert.rejects(command(original, 40), /HTTP 502/u);
+  const pending = marker(original);
+  assert.ok(pending.total > 2);
+  assert.deepEqual(pending, { unconfirmed: true, confirmed: 1, total: pending.total });
+  assert.equal(attempts.length, 2);
+  const bytes = readFileSync(original);
+  copyFileSync(original, restored);
+  const strict = spawnSync(process.execPath, [resolve(__dirname, '../scripts/check-backup.js'), '--fail-on-warning', restored],
+    { cwd: dir, env: { NODE_NO_WARNINGS: '1' }, encoding: 'utf8' });
+  assert.equal(strict.status, 2, strict.stderr);
+  assert.match(strict.stdout, /passed its local integrity check/u);
+  assert.match(strict.stderr, /Saved private report records with an unconfirmed page: 1/u);
+  assert.match(strict.stderr, /send a new \/pending command/u);
+  assert.doesNotMatch(strict.stdout + strict.stderr, /private-report|عنوان تكليف|نص طلب|مدرب تجريبي|uncertain-restore|pending_report:/u);
+  assert.deepEqual(readFileSync(restored), bytes, 'the validation must not edit the restored copy');
+
+  await command(restored, 40);
+  await command(restored, 40);
+  assert.equal(attempts.length, 2, 'no uncertain page or later page is sent for the original request');
+  assert.deepEqual(marker(restored), pending);
+
+  const restoredDb = openDb(restored);
+  try { restoredDb.exec('UPDATE tasks SET due_cleared=1 WHERE id=5'); }
+  finally { restoredDb.close(); }
+  await command(restored, 41);
+  await command(restored, 41);
+  const current = attempts.slice(2);
+  assert.ok(current.length > 2);
+  assert.ok(current.every(body => body.reply_parameters.message_id === 41));
+  assert.deepEqual(current.flatMap(body => [...body.text.matchAll(/\/task (\d+)$/gmu)].map(match => Number(match[1]))),
+    [1, 2, 3, 4, 6, 7, 8, 9, 10, 11]);
+  assert.deepEqual(marker(restored), pending);
+  assert.deepEqual(readFileSync(original), bytes);
+});
