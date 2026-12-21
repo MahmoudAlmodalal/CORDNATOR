@@ -281,6 +281,17 @@ test('a restored delivery conflict stays in private review without sending an un
   const before = readDue(original);
   assert.equal(before.due_at, null);
   assert.equal(before.due_draft?.deliveryConflictReview, true);
+  const forwarded = { forward_origin: { type: 'user', sender_user: { id: 22 }, date } };
+  await update(original, 24, request.replace('أرسل التقرير', 'أرسل كشف الحضور'), forwarded);
+  await update(original, 25, 'أرسل ملخص التدريب بكرا الصبح', forwarded);
+  const withDraft = openDb(original);
+  try {
+    const { stageCorrection } = require('../src/corrections');
+    stageCorrection(withDraft, 24, { type: 'note' });
+    assert.ok(withDraft.prepare('SELECT draft FROM messages WHERE id=24').get().draft);
+    assert.equal(JSON.parse(withDraft.prepare('SELECT due_draft FROM tasks WHERE id=24').get().due_draft).deliveryConflictReview, true);
+    assert.ok(withDraft.prepare('SELECT due_draft FROM tasks WHERE id=25').get().due_draft);
+  } finally { withDraft.close(); }
   const originalBytes = readFileSync(original);
   copyFileSync(original, restored);
   // Node 22 emits an experimental SQLite warning before the CLI can print
@@ -293,14 +304,17 @@ test('a restored delivery conflict stays in private review without sending an un
   assert.equal(validation.stderr, '');
   assert.match(validation.stdout, /Open assignments awaiting a delivery deadline decision: 1\./u);
   assert.match(validation.stdout, /\/pending توضيح الموعد تضارب/u);
-  assert.doesNotMatch(validation.stdout, /#21|أنا موجود|التقرير/u);
+  assert.doesNotMatch(validation.stdout, /#(?:21|24|25)|أنا موجود|التقرير|كشف الحضور|ملخص التدريب/u);
   assert.deepEqual(readFileSync(restored), originalBytes, 'validation must not edit the backup');
 
   const beforeUploads = uploads.length;
   await update(restored, 22, '/pending توضيح الموعد تضارب');
   assert.equal(sends.at(-1).replyTo, 22);
   assert.match(sends.at(-1).text, /تكليف #21.*أكثر من موعد للتسليم · \/task 21/u);
-  assert.doesNotMatch(sends.at(-1).text, /أنا موجود/u);
+  const reportedIds = [...sends.at(-1).text.matchAll(/\/task (\d+)/gu)].map(match => Number(match[1]));
+  assert.deepEqual(reportedIds, [21]);
+  assert.equal(Number(/awaiting a delivery deadline decision: (\d+)/u.exec(validation.stdout)[1]), reportedIds.length);
+  assert.doesNotMatch(sends.at(-1).text, /أنا موجود|كشف الحضور|ملخص التدريب/u);
   assert.equal(uploads.length, beforeUploads);
   wall = Date.parse('2020-01-17T12:00:00Z');
   await run({ ...options, filename: restored });
