@@ -2323,9 +2323,23 @@ async function check(bundle, tooling) {
       assert.equal(approval.candidate_id, null);
       namedLinkSeed.prepare('UPDATE messages SET candidate_id=1826 WHERE id=1821').run();
       staleApprovalChoice = ['1821', approval.revision, 'confirm', '1826'].join(':');
+      namedLinkSeed.exec(`INSERT INTO trainers(id,name) VALUES ('cursor-b','مدرب تجريبي آخر');
+        INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,outcome)
+        VALUES (9901828,'synthetic:review-cursor-b','نصّ مدرّب آخر','2020-02-01T10:00:00Z','cursor-b','reply','excluded','done');`);
     } finally { namedLinkSeed.close(); }
     const beforeStaleReminder = reminderAttempts.length;
     runtime = boot();
+    const wrongReviewCursor = { message_id: 9901829, text: '/pending مراجعة تسليم بعد ٩٩٠١٨٢٨ #أحمد' };
+    const reviewEffects = () => [reminderAttempts.length, downloads.length, edits.length, unexpectedPreviewUploads];
+    const rejectReviewCursor = async message => {
+      const before = reviewEffects();
+      await webhook(message);
+      const reply = sends.at(-1);
+      assert.equal(reply.reply_parameters?.message_id, message.message_id);
+      assert.equal(reply.text, 'رقم المتابعة غير متاح. ابدأ من جديد بالأمر /pending مراجعة تسليم id a.');
+      assert.deepEqual(reviewEffects(), before);
+    };
+    await rejectReviewCursor(wrongReviewCursor);
     await webhook({ message_id: 1828, text: '/pending مراجعة تسليم #أحمد' });
     assert.match(sends.at(-1).text, /رسالة #1827[^\n]+لا يوجد تكليف مطابق/u);
     assert.doesNotMatch(sends.at(-1).text, /التكليف المقترح #1826|انحذف/u);
@@ -2358,6 +2372,11 @@ async function check(bundle, tooling) {
     assert.equal(reminderAttempts.length, beforeStaleReminder + 1);
     assert.equal(reminderAttempts.at(-1).reply_parameters?.message_id, unrelatedTaskCard);
     await restart();
+    const beforeCursorReplay = [sends.length, ...reviewEffects()];
+    await webhook(wrongReviewCursor);
+    assert.deepEqual([sends.length, ...reviewEffects()], beforeCursorReplay);
+    await rejectReviewCursor({ ...wrongReviewCursor, message_id: 9901830 });
+    console.log('Local workerd kept a rejected review continuation scoped to its trainer across restart.');
     await update(legacyTap);
     await tick(200);
     assert.equal(reminderAttempts.length, beforeStaleReminder + 1);
