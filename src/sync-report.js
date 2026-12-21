@@ -428,7 +428,7 @@ function archivedRequestIssueText(db, target, issue) {
   return withBrokenRequestReview(db, target.trainer.id, taskId, describeIssue(issue));
 }
 
-function taskDateIssueText(db, target, taskId) {
+function taskDateIssueText(db, target, taskId, linkedPlanMonths) {
   const current = currentPlanDate(db, target.trainer.id, taskId);
   const history = 'آخر فحص وجد تاريخًا غير صالح';
   const pending = 'لم يتأكّد تحديث الملف في فحص جديد';
@@ -443,8 +443,12 @@ function taskDateIssueText(db, target, taskId) {
   const sameMonth = current.month === target.month;
   const detail = sameMonth ? 'التاريخ صالح الآن محليًا'
     : `أصبح التكليف ضمن خطة شهر ${current.month} محليًا`;
-  const preview = sameMonth && current.cardLinked ? `؛ معاينة الخطة: /planpreview ${taskId}` : '';
-  return `${history}؛ ${detail}. ${pending}${preview}`;
+  const trainerId = target.trainer.id;
+  const next = sameMonth ? (current.cardLinked ? `؛ معاينة الخطة: /planpreview ${taskId}` : '')
+    : linkedPlanMonths.has(`${trainerId}:${current.month}`)
+      ? `؛ حالة ملف الشهر الجديد: /sync ${current.month} id ${trainerId}`
+      : `؛ تكليفات تنتظر ربط ملف الشهر: ${planMissingCommand(current.month, trainerId)}`;
+  return `${history}؛ ${detail}. ${pending}${next}`;
 }
 
 function kpiDateIssueText(db, target, issue) {
@@ -750,6 +754,7 @@ function buildReport(db, trainers, { month, alias, localId, splitLine }, asOf, {
     activeKpiHoldsText(db, trainer ? [trainer] : directory.values(), targets, month, trainer?.id),
   ].filter(Boolean).join('\n\n');
   if (!targets.length && !trainer) return `${notices}\n\nلا توجد ملفات Google Sheets مرتبطة.`;
+  const linkedPlanMonths = new Set(targets.map(target => `${target.trainer.id}:${target.month}`));
   if (month) targets = targets.filter(target => target.month === month);
   if (!targets.length) return `${notices}\n\nلا توجد ملفات Google Sheets مرتبطة${month ? ` لشهر ${month}` : ''}${trainer ? ` للمدرّب ${trainerName(trainer.name)}` : ''}.`;
   const reader = sheetDiagnosticsReader(db, asOf);
@@ -797,7 +802,7 @@ function buildReport(db, trainers, { month, alias, localId, splitLine }, asOf, {
     const issue = !state.issue ? '' : showCurrentPlan
       ? `${currentPlanConflictText(db, planPreview, target, state.issue, Boolean(month && trainer))}. `
       : state.issue.code === 'record_link' ? `${archivedRequestIssueText(db, target, state.issue)}. `
-      : taskDateIssue ? `${taskDateIssueText(db, target, state.issue.taskId)}. `
+      : taskDateIssue ? `${taskDateIssueText(db, target, state.issue.taskId, linkedPlanMonths)}. `
       : state.issue.code === 'record_date' && state.issue.taskId == null ? `${kpiDateIssueText(db, target, state.issue)}. `
       : `${describeIssue(state.issue)}. `;
     let pending = '';

@@ -398,6 +398,44 @@ test('impossible archive dates cannot move a task or KPI note into another month
   assert.throws(records, /Invalid date in recorded KPI note/u);
 });
 
+test('/sync routes a corrected December task to the same trainer’s January plan without writing', async t => {
+  const db = openDb();
+  t.after(() => db.close());
+  const december = { id: 'a', name: 'أحمد', google_sheets: { '2026-12': 'fixture-december' } };
+  const other = { id: 'b', name: 'سارة', google_sheets: { '2027-01': 'fixture-other-january' } };
+  loadTrainers(db, [december, other]);
+  db.exec(`INSERT INTO tasks(id,trainer_id,title,due_at,status) VALUES
+      (1,'a','عنوان تجريبي خاص','2026-12-32T13:00:00Z','waiting');
+    INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,task_id) VALUES
+      (1,'7:1','محتوى تجريبي خاص','2026-12-21T10:00:00Z','a','request','recorded',1);`);
+  const now = new Date('2026-12-22T10:00:00Z');
+  const calls = [];
+  const provider = { async read() { calls.push('read'); }, async write() { calls.push('write'); } };
+  await assert.rejects(syncTrainerSheets(db, sheetTargets([december]), provider, now, () => now.getTime()), /Invalid date for task #1/u);
+  const statusKey = 'google_sheets_status:fixture-december';
+  const state = () => db.prepare('SELECT value FROM settings WHERE key=?').get(statusKey).value;
+  const before = state();
+  // Still December in UTC, but January for the plan in Jerusalem.
+  db.exec("UPDATE tasks SET due_at='2026-12-31T22:15:00Z' WHERE id=1");
+  const originalTask = db.prepare('SELECT * FROM tasks WHERE id=1').get();
+  const report = async (trainer, message_id) => {
+    let reply;
+    await sendSyncReport(db, [trainer, other], { chat: { id: 7 }, message_id }, { month: '2026-12', localId: 'a' },
+      async text => { reply = text; }, () => now.getTime());
+    return reply;
+  };
+  const missing = await report(december, 81);
+  assert.match(missing, /شهر 2027-01 محليًا[^\n]+لم يتأكّد تحديث الملف[^\n]+\/planmissing 2027-01 id a/u);
+  assert.doesNotMatch(missing, /\/sync 2027-01|fixture-|22:15|تجريبي خاص/u);
+  const january = { ...december, google_sheets: { ...december.google_sheets, '2027-01': 'fixture-january' } };
+  const linked = await report(january, 82);
+  assert.match(linked, /شهر 2027-01 محليًا[^\n]+لم يتأكّد تحديث الملف[^\n]+\/sync 2027-01 id a/u);
+  assert.doesNotMatch(linked, /\/planmissing 2027-01|id b|fixture-|تجريبي خاص/u);
+  assert.deepEqual(db.prepare('SELECT * FROM tasks WHERE id=1').get(), originalTask);
+  assert.equal(state(), before);
+  assert.deepEqual(calls, []);
+});
+
 test('an unusable deadline holds only its trainer’s Sheets and /sync points to the task', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'trainer-sheets-bad-date-'));
   t.after(() => rmSync(dir, { recursive: true }));
