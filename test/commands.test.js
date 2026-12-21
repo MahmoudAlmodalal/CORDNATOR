@@ -5489,6 +5489,8 @@ test('deadline help is brief and ignores forwarded requests', async t => {
     /\/pending توضيح الموعد تضارب/u, /\/pending توضيح الموعد توقيت/u, /\/pending مواعيد غير صالحة/u, /\/pending تذكيرات/u]) {
     assert.match(reply, pattern);
   }
+  assert.match(output[0].text, /«إلغاء تعديل الموعد» يبقي الموعد المحفوظ وتذكيره/u);
+  assert.match(output[0].text, /«إزالة الموعد» ثم «تأكيد إزالة الموعد»[^\n]+يبقى التكليف مفتوحًا/u);
   assert.doesNotMatch(reply, /عنوان خاص|\/planweek|OneDrive/u);
   const db = openDb(filename);
   try { assert.deepEqual({ ...db.prepare('SELECT title,due_at,due_draft FROM tasks WHERE id=1').get() },
