@@ -365,6 +365,9 @@ function checkBackup(args) {
   try {
     if (filename.endsWith('.tar.gz')) stageArchive(filename, staged);
     else stageSqlite(filename, staged);
+    if (statSync(staged).size === 0) {
+      throw new BackupCheckError('The backup contains an empty tracking database. Choose a different backup.');
+    }
     const journalBytes = statSync(staged + '-wal', { throwIfNoEntry: false })?.size ?? 0;
     // A nonempty SQLite WAL needs a 32-byte header, even if the main DB
     // opens without it (https://www.sqlite.org/fileformat2.html#wal_file_format).

@@ -134,6 +134,42 @@ test('check:backup reads only the tracker database and its journal from a compre
     assert.doesNotMatch(strictClean.stderr, /Review the backup warnings before proceeding/u);
   });
 
+test('check:backup identifies an empty tracker without modifying the backup', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'tracker-check-empty-'));
+  t.after(() => rmSync(dir, { recursive: true }));
+  const staged = join(dir, 'scratch');
+  mkdirSync(staged);
+  const tracker = 'trainer-tracking.sqlite';
+  const base = join(dir, tracker);
+  const wal = base + '-wal';
+  writeFileSync(base, '');
+  writeFileSync(wal, 'synthetic journal data');
+
+  const files = [base];
+  if (gnuTar) {
+    const archive = join(dir, 'private-empty-tracker.tar.gz');
+    const tar = spawnSync('tar', ['-C', dir, '-czf', archive, '--', './' + tracker, './' + tracker + '-wal'],
+      { encoding: 'utf8' });
+    assert.equal(tar.status, 0, tar.stderr);
+    files.push(archive);
+  }
+  const before = files.map(file => readFileSync(file));
+  const contents = readdirSync(dir);
+  for (const file of files) {
+    for (const flags of [[], ['--fail-on-warning']]) {
+      const result = spawnSync(process.execPath, [resolve(__dirname, '../scripts/check-backup.js'), ...flags, file],
+        { cwd: dir, encoding: 'utf8', env: { PATH: process.env.PATH, TMPDIR: staged, NODE_NO_WARNINGS: '1' } });
+      assert.equal(result.status, 1, result.stderr);
+      assert.equal(result.stdout, '');
+      assert.equal(result.stderr.trim(), 'The backup contains an empty tracking database. Choose a different backup.');
+      assert.deepEqual(readdirSync(staged), []);
+      assert.deepEqual(readdirSync(dir), contents);
+      assert.deepEqual(files.map(path => readFileSync(path)), before);
+      assert.equal(readFileSync(wal, 'utf8'), 'synthetic journal data');
+    }
+  }
+});
+
 test('check:backup warns when a readable tracker has a truncated journal header', t => {
   const dir = mkdtempSync(join(tmpdir(), 'tracker-check-short-journal-'));
   t.after(() => rmSync(dir, { recursive: true }));
