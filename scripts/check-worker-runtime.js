@@ -381,12 +381,12 @@ async function check(bundle, tooling) {
     assert.doesNotMatch(sends.at(-1).text, /تقرير الموعد التجريبي/u);
     await webhook({ message_id: 34, text: '/pending توضيح الموعد' });
     assert.match(sends.at(-1).text, /تقرير الموعد التجريبي[^\n]+\/task 32/u);
-    await restart({ TRAINERS_JSON: { type: 'json', value: '{synthetic-invalid-directory' } });
+    // An explicitly blank binding must not behave like a missing binding.
+    await restart({ TRAINERS_JSON: { type: 'json', value: '' } });
     await webhook({ message_id: 17, text: '/sync' });
     assert.match(sends.at(-1).text, /دليل المدربين في Cloudflare غير صالح[^\n]+TRAINERS_JSON/u);
     assert.match(sends.at(-1).text, /رسائل بانتظار الفرز: 1/u, 'an invalid new directory did not replace persisted work');
     assert.match(sends.at(-1).text, /مواعيد بانتظار الاختيار: 1/u, 'the deadline draft survives a Worker restart');
-    assert.doesNotMatch(sends.at(-1).text, /synthetic-invalid-directory/u);
     await webhook({ message_id: 23, text: '/pending تصحيح #أحمد' });
     assert.match(sends.at(-1).text, /مسودّات التصحيح المعلّقة: 1 · المدرب المحفوظ: أحمد[^]*رسالة #10/u);
     await webhook({ message_id: 24, text: '/correction ١٠' });
@@ -412,7 +412,7 @@ async function check(bundle, tooling) {
       [...beforeTapReplay.slice(0, 3), beforeTapReplay[3] + 1]);
     await webhook({ message_id: 35, text: '/pending تصحيح' });
     assert.match(sends.at(-1).text, /مسودّات التصحيح المعلّقة: 1[^]*رسالة #10/u);
-    console.log('Local workerd kept a held button from applying after a lost acknowledgement and directory repair.');
+    console.log('Local workerd rejected a blank trainer directory after restart, preserved drafts, and did not replay a held correction after repair.');
     const heldExport = { message_id: 30, text: '/export' };
     const downloadsBeforeHold = downloads.length;
     trackingFailure = 'rate-limit';
