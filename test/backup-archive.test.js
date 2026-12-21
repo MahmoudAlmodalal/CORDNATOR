@@ -133,3 +133,63 @@ test('check:backup reads only the tracker database and its journal from a compre
     assert.match(strictClean.stdout, /passed its local integrity check/u);
     assert.doesNotMatch(strictClean.stderr, /Review the backup warnings before proceeding/u);
   });
+
+test('check:backup warns when a readable tracker has a truncated journal header', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'tracker-check-short-journal-'));
+  t.after(() => rmSync(dir, { recursive: true }));
+  const script = resolve(__dirname, '../scripts/check-backup.js');
+  const tracker = 'trainer-tracking.sqlite';
+  const sqlite = join(dir, tracker);
+  const journal = sqlite + '-wal';
+  openDb(sqlite).close();
+  const original = readFileSync(sqlite);
+  const db = openDb(sqlite);
+  let truncated;
+  try {
+    db.exec('PRAGMA wal_autocheckpoint=0');
+    db.prepare('INSERT INTO settings(key,value) VALUES (?,?)').run('daily_summary',
+      JSON.stringify({ date: '2026-01-15', unconfirmed: true, confirmed: 0, total: 2 }));
+    const full = readFileSync(journal);
+    assert.ok(full.length > 32);
+    truncated = Buffer.from(full.subarray(0, 31));
+  } finally { db.close(); }
+  // Simulate an interrupted copy: the main file is the prior checkpoint,
+  // and only part of the journal header made it to the backup.
+  writeFileSync(sqlite, original);
+  const verify = (file, ...flags) => spawnSync(process.execPath, [script, ...flags, file], {
+    cwd: dir, encoding: 'utf8', env: { PATH: process.env.PATH, NODE_NO_WARNINGS: '1' },
+  });
+  const headline = /The tracker SQLite journal has an incomplete header/u;
+  const assertDiagnostic = file => {
+    const before = readFileSync(file);
+    const normal = verify(file);
+    const strict = verify(file, '--fail-on-warning');
+    assert.equal(normal.status, 0, normal.stderr);
+    assert.equal(strict.status, 2, strict.stderr);
+    assert.match(strict.stdout, /passed its local integrity check/u);
+    assert.equal(normal.stdout, strict.stdout);
+    assert.match(normal.stderr, headline);
+    assert.match(strict.stderr, headline);
+    assert.match(strict.stderr, /Review the backup warnings before proceeding/u);
+    assert.doesNotMatch(strict.stdout + strict.stderr, /2026-01-15|journal-backup|trainer-tracking\.sqlite/u);
+    assert.deepEqual(readFileSync(file), before);
+  };
+  for (const journalBytes of [null, Buffer.alloc(0), truncated]) {
+    if (journalBytes) writeFileSync(journal, journalBytes);
+    if (journalBytes === truncated) {
+      assertDiagnostic(sqlite);
+    } else {
+      const clean = verify(sqlite, '--fail-on-warning');
+      assert.equal(clean.status, 0, clean.stderr);
+      assert.equal(clean.stderr, '');
+    }
+  }
+  if (gnuTar) {
+    const archive = join(dir, 'journal-backup.tar.gz');
+    const tar = spawnSync('tar', ['-C', dir, '-czf', archive, '--', tracker, tracker + '-wal'], { encoding: 'utf8' });
+    assert.equal(tar.status, 0, tar.stderr);
+    assertDiagnostic(archive);
+  }
+  assert.deepEqual(readFileSync(sqlite), original);
+  assert.deepEqual(readFileSync(journal), truncated);
+});

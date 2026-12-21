@@ -356,6 +356,10 @@ function checkBackup(args) {
   try {
     if (filename.endsWith('.tar.gz')) stageArchive(filename, staged);
     else stageSqlite(filename, staged);
+    const journalBytes = statSync(staged + '-wal', { throwIfNoEntry: false })?.size ?? 0;
+    // A nonempty SQLite WAL needs a 32-byte header, even if the main DB
+    // opens without it (https://www.sqlite.org/fileformat2.html#wal_file_format).
+    const incompleteJournal = journalBytes > 0 && journalBytes < 32;
 
     // Read a disposable copy so SQLite cannot create journal files beside the backup.
     const db = new DatabaseSync(staged, { readOnly: true });
@@ -475,6 +479,9 @@ function checkBackup(args) {
       if (ineligibleWeekChoices) {
         warn(`Saved active Google Sheets plan-week choices without an eligible archived assignment: ${ineligibleWeekChoices}.`);
         warn('These choices are not applied to the current archived records. Workbook bindings were not checked.');
+      }
+      if (incompleteJournal) {
+        warn('The tracker SQLite journal has an incomplete header. Recent changes may be missing. Before restoring, verify a complete backup from stopped n8n.');
       }
       console.log('Tracking database passed its local integrity check.');
       const { deliveryConflicts } = deadlineDecisionStatus(db);
