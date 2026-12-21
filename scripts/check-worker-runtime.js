@@ -1759,6 +1759,8 @@ async function check(bundle, tooling) {
     const media = [
       { ...forward, message_id: 1661, text: undefined, photo: [{ file_id: 'synthetic-private-photo' }] },
       { ...forward, message_id: 1662, text: undefined, video: { file_id: 'synthetic-private-video', file_name: 'تم التسليم.mp4' } },
+      { ...forward, message_id: 1668, text: undefined, voice: { file_id: 'synthetic-private-voice', duration: 19 } },
+      { ...forward, message_id: 1669, text: undefined, audio: { file_id: 'synthetic-private-audio', file_name: 'تم التسليم.ogg' } },
     ];
     const mediaCards = [];
     const beforeMedia = [reminderAttempts.length, downloads.length];
@@ -1787,11 +1789,14 @@ async function check(bundle, tooling) {
     assert.match(sends.at(-1).text, /\/intake 1662/u);
     assert.match(sends.at(-1).text, /رسالة #1662/u);
     assert.match(sends.at(-1).text, /رسالة #1662[^]*رسالة #1661[^\n]+وقت التحويل غير متاح/u);
+    for (const id of [1668, 1669]) assert.match(sends.at(-1).text, new RegExp('رسالة #' + id + ' ·', 'u'));
+    assert.doesNotMatch(sends.at(-1).text, /synthetic-private|تم التسليم/u);
     for (const [i, message] of media.entries()) {
       await webhook({ message_id: 1664 + i, text: `/intake ${message.message_id}` });
       assert.equal(edits.at(-1).message_id, mediaCards[i]);
       assert.ok(edits.at(-1).text.includes(`رسالة #${message.message_id}`));
       assert.match(edits.at(-1).text, /لا يوجد نصّ أو تعليق محفوظ/u);
+      assert.doesNotMatch(edits.at(-1).text, /synthetic-private|تم التسليم|تأكيد الربط/u);
     }
     assert.deepEqual([reminderAttempts.length, downloads.length], beforeMedia);
     await runtime.dispose();
@@ -1808,6 +1813,7 @@ async function check(bundle, tooling) {
       assert.ok(indexes.has('intake_by_received_v2') && !indexes.has('intake_by_received'));
     } finally { mediaStore.close(); }
     console.log('Local workerd reopened captionless media after an intake index upgrade, keeping an incomplete forwarding date last without creating a task.');
+    console.log('Local workerd reopened captionless forwarded voice and audio on the original intake cards after restart without replaying them.');
 
     stateDir = mkdtempSync(join(dataDir, 'deadline-draft-probe-'));
     runtime = boot();
