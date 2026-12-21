@@ -2011,9 +2011,15 @@ for (const outside of [false, true]) test(
     for (const movedReport of [await reportScoped(changed), await report(changed), await report(changed, {})]) {
       const oldFile = movedReport.match(/آخر فحص[^\n]+التكليف لم يعد ضمن نطاق الملف[^\n]+لم يتأكّد تحديث الملف[^\n]*/u)?.[0];
       assert.ok(oldFile);
-      assert.doesNotMatch(oldFile, /\/(?:planpreview|planweek|task)\b|2026-02/u);
+      assert.match(oldFile, /شهر الخطة المحفوظ الآن: 2026-02[^\n]+\/planmissing 2026-02 id a/u);
+      assert.doesNotMatch(oldFile, /\/(?:planpreview|planweek|task)\b/u);
       assert.doesNotMatch(movedReport, draftIssue);
     }
+    const februaryLinked = { ...changed, google_sheets: { ...changed.google_sheets, '2026-02': 'synthetic-plan-february' } };
+    const linkedMovedReport = await reportScoped(februaryLinked);
+    assert.match(linkedMovedReport, /شهر الخطة المحفوظ الآن: 2026-02[^\n]+\/sync 2026-02 id a/u);
+    assert.doesNotMatch(linkedMovedReport, /\/(?:planpreview|planweek|task|planmissing)\b|synthetic-plan-february/u);
+    assert.deepEqual(JSON.parse(decision()), row);
     moveForPreview.run('2026-02-30T15:00:00Z');
     for (const invalidNewDate of [await reportScoped(changed), await report(changed, {})]) {
       assert.match(invalidNewDate, /آخر فحص[^\n]+تاريخ التكليف الحالي غير صالح/u);

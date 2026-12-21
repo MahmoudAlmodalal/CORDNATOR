@@ -360,12 +360,14 @@ async function planWeekReview({ options, cards, update, message, press, command 
     assert.equal(task.due_draft, null);
   } finally { localDb.close(); }
   const moved = await command(67, '/planpreview 42');
-  const missing = await command(68, '/planmissing 2026-02 id demo');
   const oldFile = await command(69, '/sync 2026-01 id demo');
+  const destination = oldFile.match(/تكليفات تنتظر ربط ملف الشهر: (\/planmissing 2026-02 id demo)/u)?.[1];
+  assert.ok(destination);
+  const missing = await command(68, destination);
   assert.match(moved, /معاينة خطة التكليف #42 · 2026-02[^]*لا يوجد ملف خطة مرتبط[^\n]+\/planmissing 2026-02 id demo/u);
   assert.match(missing, /تكليفات محفوظة بلا ملف خطة[^]*\/task 42[^\n]+الموعد المحفوظ: 2026-02-01/u);
   assert.match(oldFile, /لم يعد ضمن نطاق الملف[^\n]+لم يتأكّد تحديث الملف/u);
-  assert.doesNotMatch(oldFile, /\/planweek\b|\/planpreview 42|2026-02/u);
+  assert.doesNotMatch(oldFile, /\/planweek\b|\/planpreview 42/u);
   assert.equal(providerCalls, 0);
   return [
     'تجربة أسبوع الخطة: بيانات تجريبية فقط. لم يُستخدم Telegram أو Google Sheets أو OneDrive.',
@@ -376,7 +378,8 @@ async function planWeekReview({ options, cards, update, message, press, command 
     'نُسخ أمر حالة الملف من ردّ التأكيد. هذا ردّ من السجلّ المحلي، دون بدء المزامنة:', status,
     '', '٤. معاينة الإلغاء، ثم العودة إلى التعارض بعد تأكيد الإلغاء', after, cleared, reopened,
     '', '٥. بعد حفظ موعد في شباط: التكليف ينتظر ملف خطة الشهر الجديد',
-    'حُفظ الموعد من ردّ المنسّق، ونعرض التشخيص المحلي قبل أي مزامنة.', moved, missing, oldFile,
+    'حُفظ الموعد من ردّ المنسّق، ونعرض التشخيص المحلي قبل أي مزامنة.', moved, oldFile,
+    'نُسخ أمر مراجعة الشهر الجديد من تقرير الشهر القديم:', destination, missing,
     '', 'حفظ الاختيار أو إلغاؤه لا يؤكّد تحديث الملف. تُنشئ الأوامر رموزًا للتجربة فقط ولا يضمّنها هذا النص.',
   ];
 }

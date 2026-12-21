@@ -484,15 +484,22 @@ function kpiDateIssueText(db, target, issue) {
   return `${describeIssue(issue)}؛ البطاقة: /kpicard ${noteId}؛ ${warning ? warning + '؛ ' : ''}${hold}`;
 }
 
-function currentPlanConflictText(db, current, target, issue, scoped) {
+function currentPlanConflictText(db, current, target, issue, scoped, linkedPlanMonths) {
   const history = 'آخر فحص أوقف تحديث الملف بسبب تعارض في أسبوع الخطة';
   const pending = 'لم يتأكّد تحديث الملف في فحص جديد';
   if (!current) return `${history}؛ لا يوجد الآن رابط طلب مطابق للتكليف. ${pending}`;
-  if (current.trainerId !== target.trainer.id || ('mapped' in current && !current.mapped)) {
+  if (current.trainerId !== target.trainer.id) {
     return `${history}؛ التكليف لم يعد ضمن نطاق الملف. ${pending}`;
   }
   if (!('mapped' in current)) {
     return `${history}؛ تاريخ التكليف الحالي غير صالح لتحديد شهر الخطة. ${pending}`;
+  }
+  if (!current.mapped) {
+    // The preview was scoped to the old workbook. A valid different month
+    // gets a read-only handoff, never the old workbook's week action.
+    const destination = current.month !== target.month
+      ? `؛ شهر الخطة المحفوظ الآن: ${current.month}${planDestinationHint(linkedPlanMonths, current.month, target.trainer.id)}` : '';
+    return `${history}؛ التكليف لم يعد ضمن نطاق الملف. ${pending}${destination}`;
   }
   if (current.week !== null) {
     const currentWeek = current.source === 'saved' ? `اختيار الأسبوع ${current.week} محفوظ محليًا`
@@ -805,7 +812,7 @@ function buildReport(db, trainers, { month, alias, localId, splitLine }, asOf, {
       ((month && trainer) || !planPreview?.hasTaskCard || !('mapped' in planPreview) || !planPreview.mapped ||
         planPreview.trainerId !== targetTrainer.id || planPreview.hasDraft || planPreview.hasDueDraft || planPreview.week != null);
     const issue = !state.issue ? '' : showCurrentPlan
-      ? `${currentPlanConflictText(db, planPreview, target, state.issue, Boolean(month && trainer))}. `
+      ? `${currentPlanConflictText(db, planPreview, target, state.issue, Boolean(month && trainer), linkedPlanMonths)}. `
       : state.issue.code === 'record_link' ? `${archivedRequestIssueText(db, target, state.issue, linkedPlanMonths)}. `
       : taskDateIssue ? `${taskDateIssueText(db, target, state.issue.taskId, linkedPlanMonths)}. `
       : state.issue.code === 'record_date' && state.issue.taskId == null ? `${kpiDateIssueText(db, target, state.issue)}. `

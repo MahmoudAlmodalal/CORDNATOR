@@ -244,7 +244,8 @@ test('the offline plan-week demo distinguishes saving a choice from confirming a
   assert.doesNotMatch(beforeMove, /2026-02-01/u);
   assert.match(afterMove, /معاينة خطة التكليف #42 · 2026-02[^]*\/planmissing 2026-02 id demo[^]*تكليفات محفوظة بلا ملف خطة/u);
   const oldFile = afterMove.match(/2026-01: آخر فحص[^\n]+/u)?.[0];
-  assert.match(oldFile, /لم يعد ضمن نطاق الملف[^]*لم يتأكّد تحديث الملف/u);
+  assert.match(oldFile, /لم يعد ضمن نطاق الملف[^]*لم يتأكّد تحديث الملف[^]*\/planmissing 2026-02 id demo/u);
+  assert.match(afterMove, /نُسخ أمر مراجعة الشهر الجديد من تقرير الشهر القديم:\n\/planmissing 2026-02 id demo\nتكليفات محفوظة بلا ملف خطة/u);
   assert.doesNotMatch(oldFile, /\/planweek|\/planpreview/u);
   assert.match(transcript, /لمعاينة إلغاء اختيار الأسبوع: \/planweek 42 clear[^]*أُلغي اختيار أسبوع الخطة[^]*أسابيع متعارضة في الطلب/u);
   assert.doesNotMatch(transcript, /[a-f0-9]{16}|fixture-plan-file|للتأكيد أرسل/u);
