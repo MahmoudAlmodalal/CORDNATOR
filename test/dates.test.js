@@ -3753,6 +3753,29 @@ test('punctuation between a neutral request and availability cannot create a dea
   assert.deepEqual([competing.dueAt, competing.draft?.deliveryConflictReview], [null, true]);
 });
 
+test('tonight offered as an alternative never silently becomes tomorrow at New Year', () => {
+  const at = '2026-12-31T10:00:00Z';
+  for (const text of [
+    'ابعث التقرير الليلة أو بكرا الساعة ٢٠:٠٠',
+    'ابعث التقرير بكرا أو الليلة الساعة ٨ مساءً',
+    'التسليم الليلة أو غداً الساعة ٢٠:٠٠',
+    'أرسل التقرير هالليلة الساعة ٢٠:٠٠ أو بكرا الساعة ١٧',
+  ]) {
+    const result = parseDue(text, at);
+    assert.equal(result.dueAt, null, text);
+    assert.deepEqual(result.draft, { page: '2026-12-31', day: null, hour: null, minute: 0,
+      period: null, deliveryConflictReview: true }, text);
+  }
+  const dawn = parseDue('ابعث التقرير الليلة الساعة ٢ صباحاً', at);
+  assert.equal(dawn.dueAt, null);
+  assert.equal(dawn.draft.day, null, 'the night may cross midnight');
+  for (const text of ['أرسل التقرير بكرا الساعة ٢٠:٠٠',
+    'أرسل تقرير الليلة أو التقرير الشهري بكرا الساعة ٢٠:٠٠',
+    'أرسل التقرير الليلي أو التقرير الشهري بكرا الساعة ٢٠:٠٠']) {
+    assert.equal(parseDue(text, at).dueAt, '2027-01-01T18:00:00.000Z', text);
+  }
+});
+
 test('separate competing delivery clauses require a fresh date and time', () => {
   const at = '2026-12-31T14:00:00Z';
   for (const phrase of [

@@ -859,6 +859,8 @@ const shortDateTail = String.raw`(?=${inlineSpace}(?:(?:عند${inlineSpace})?ا
 const weekdayWithShortDate = dayPhrase(String.raw`(?:${weekdayAlternation})(?:${weekdayDateSeparator}${shortNumericDate}${shortDateTail}|${wrappedDatePattern(shortNumericDate)})`);
 const clockSlash = String.raw`(?<=(?<![\d:])${exactClock})[^\S\r\n]*/[^\S\r\n]*(?=(?:الساع[ةه][^\S\r\n]*)?${exactClock}(?![\p{L}\p{M}\p{N}_:]))`;
 const alternativeDays = /(?<![\p{L}\p{M}\p{N}_])او(?![\p{L}\p{M}\p{N}_])/u;
+const tonightOption = dayPhrase(String.raw`(?:الليل[ةه]|هالليل[ةه])(?=$|${inlineSpace}(?:الساع[ةه](?![\p{L}\p{M}\p{N}_])|\d{1,2}:))`);
+const dateOptionAtStart = new RegExp(String.raw`^${inlineSpace}[وف]?(?:${mixedDateEndpoint})(?![\p{L}\p{M}\p{N}_])`, 'u');
 function splitOutsideNumberedCalendarDays(text, splitOn, keepSeparator) {
   const compact = [...text.matchAll(compactNumberedCalendarDays), ...text.matchAll(compactNamedCalendarDays)]
     .sort((a, b) => a.index - b.index);
@@ -1397,6 +1399,19 @@ function parseDueWording(normalized, anchorIso, anchor, delivery) {
   // Neither endpoint nor a clock that may belong to one is a single deadline.
   if (numberedCalendarDaySpan.test(deadlineText) || calendarDaySpan.test(deadlineText)) {
     return finish({ page: anchor, day: null, hour: null, minute: 0, period: null, rangeReview: true });
+  }
+  // "Tonight" can span midnight. A recognizable date in another explicitly
+  // offered delivery option must not win just because it has a civil date.
+  if (clauses.some((clause, i) => {
+    const option = clause.trim();
+    const night = tonightOption.exec(option);
+    if (!night || candidates[i].some(Boolean)) return false;
+    const bareOption = night.index === 0;
+    return (bareOption && candidates[i - 1]?.some(Boolean)) ||
+      ((bareOption || deliveryInstruction.test(option) || deliveryLabel.test(option)) &&
+        candidates[i + 1]?.some(Boolean) && dateOptionAtStart.test(clauses[i + 1]));
+  })) {
+    return finish({ page: anchor, day: null, hour: null, minute: 0, period: null, deliveryConflictReview: true });
   }
   if (hasWeekdayDateConflict(deadlineText, anchor)) {
     return finish({ page: anchor, day: null, hour: null, minute: 0, period: null, weekdayReview: true });
