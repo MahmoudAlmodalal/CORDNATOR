@@ -116,6 +116,25 @@ test('local workflow preflight rejects ambiguous or swapped routes, pinned sampl
   assert.match(zone.stderr, /Jerusalem time/u);
 });
 
+test('local workflow preflight reports unreadable and invalid JSON without echoing the file path or content', t => {
+  const home = mkdtempSync(join(tmpdir(), 'tracker-workflow-read-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const script = resolve(__dirname, '../scripts/check-tracker-import.js');
+  const filename = join(home, 'SYNTHETIC_PRIVATE_FILENAME.json');
+  const run = () => spawnSync(process.execPath, [script, '--check-only', filename],
+    { cwd: home, env: { HOME: home }, encoding: 'utf8' });
+  const unreadable = run();
+  assert.equal(unreadable.status, 1);
+  assert.equal(unreadable.stderr.trim(), 'Cannot read the workflow JSON file.');
+  assert.equal(unreadable.stdout, '');
+  // Starts with non-JSON text so the native error would quote this marker.
+  writeFileSync(filename, 'SYNTHETIC_PRIVATE_CONTENT is not JSON');
+  const invalid = run();
+  assert.equal(invalid.status, 1);
+  assert.equal(invalid.stderr.trim(), 'The workflow file is not valid JSON.');
+  assert.equal(invalid.stdout, '');
+});
+
 test('workflow preflight preserves the one-minute timer and Telegram button callbacks', () => {
   const { checkInactiveTracker } = require('../scripts/check-tracker-import');
   const template = require('../workflows/trainer-tracking.json');

@@ -7,6 +7,17 @@ const { mkdtempSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 
+function readWorkflowJson(file) {
+  let contents;
+  try { contents = readFileSync(file, 'utf8'); }
+  catch { throw new Error('Cannot read the workflow JSON file.'); }
+  try { return JSON.parse(contents); }
+  catch {
+    // Native parse errors can quote the input; read errors can expose its path.
+    throw new Error('The workflow file is not valid JSON.');
+  }
+}
+
 function checkInactiveTracker(workflow) {
   assert.ok(workflow?.active === false && workflow.activeVersionId == null, 'the tracker workflow must remain inactive');
   assert.ok(Array.isArray(workflow.nodes), 'the tracker workflow has no node list');
@@ -175,7 +186,7 @@ async function checkRestoredState(state) {
   try {
     const output = join(dir, 'restored.json');
     cli('export:workflow', '--all', `--output=${output}`);
-    const workflows = JSON.parse(readFileSync(output, 'utf8'));
+    const workflows = readWorkflowJson(output);
     assert.ok(Array.isArray(workflows) && workflows.length === 2, 'both synthetic workflows must survive restore');
     const probe = workflows.find(workflow => workflow.id === restoreProbeId);
     checkInactiveTracker(workflows.find(workflow => workflow.id !== restoreProbeId));
@@ -198,7 +209,7 @@ async function checkRestoredState(state) {
 }
 
 async function smoke(input, publicOrigin) {
-  checkInactiveTracker(JSON.parse(readFileSync(input, 'utf8')));
+  checkInactiveTracker(readWorkflowJson(input));
   // The workflow import command needs an owner/project. Create a throwaway
   // local owner only in the disposable, network-disabled CI container.
   const owner = await fetch('http://127.0.0.1:5678/rest/owner/setup', {
@@ -221,7 +232,7 @@ async function smoke(input, publicOrigin) {
     const exported = join(dir, 'exported.json');
     assert.match(cli('import:workflow', `--input=${input}`, '--activeState=false'), /Successfully imported 1 workflow\./u);
     cli('export:workflow', '--all', `--output=${exported}`);
-    const workflows = JSON.parse(readFileSync(exported, 'utf8'));
+    const workflows = readWorkflowJson(exported);
     assert.ok(Array.isArray(workflows) && workflows.length === 1, 'expected one imported workflow in the disposable instance');
     checkInactiveTracker(workflows[0]);
     console.log('n8n imported and exported the inactive tracker workflow with both operations and no credentials.');
@@ -235,7 +246,7 @@ async function smoke(input, publicOrigin) {
 async function main() {
   const [mode, file, publicOrigin] = process.argv.slice(2);
   if (mode === '--check-only') {
-    checkInactiveTracker(JSON.parse(readFileSync(file, 'utf8')));
+    checkInactiveTracker(readWorkflowJson(file));
     console.log('Inactive tracker workflow passed the local preflight.');
     return;
   }
