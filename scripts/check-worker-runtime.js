@@ -3132,6 +3132,54 @@ async function check(bundle, tooling) {
     runtime = undefined;
     console.log('Local workerd preserved the contradictory day offset reason across restart and reminded once for the confirmed date.');
 
+    stateDir = mkdtempSync(join(dataDir, 'mixed-availability-promise-probe-'));
+    runtime = boot();
+    const promiseBaseline = reminderAttempts.length;
+    const mixedPromise = { ...datedRequest, message_id: 62001,
+      text: 'أرسل التقرير؛ أنا موجود بكرا الساعة ١٧ وبسلم التقرير؛ موعد التسليم ١٨ يناير ٢٠٢٠ الساعة ١٨:٣٠' };
+    await webhook(mixedPromise);
+    const mixedCard = 100 + sends.length;
+    const assertConflictCard = text => {
+      assert.match(text, /^الموعد: غير محدد$/mu);
+      assert.match(text, /ورد أكثر من موعد للتسليم/u);
+    };
+    assertConflictCard(sends.at(-1).text);
+    await tick(200);
+    assert.equal(reminderAttempts.length, promiseBaseline);
+    await restart();
+    await webhook({ message_id: 62002, text: '/task 62001' });
+    assert.equal(edits.at(-1).message_id, mixedCard);
+    assertConflictCard(edits.at(-1).text);
+    await webhook({ message_id: 62003, text: '/pending توضيح الموعد تضارب id a' });
+    assert.match(sends.at(-1).text, /تكليف #62001.*أكثر من موعد للتسليم · \/task 62001/u);
+    assert.doesNotMatch(sends.at(-1).text, /أنا موجود/u);
+    const timeOnly = { message_id: 62004, text: '١٨:٣٠', reply_to_message: { message_id: mixedCard } };
+    const editsBeforeTime = edits.length;
+    await webhook(timeOnly);
+    assert.equal(edits.length, editsBeforeTime);
+    await tick(200);
+    assert.equal(reminderAttempts.length, promiseBaseline);
+    await webhook({ message_id: 62005, text: '/task 62001' });
+    assertConflictCard(edits.at(-1).text);
+
+    const fixedPromise = { message_id: 62006, text: '٢٠ يناير ٢٠٢٠ ١٦:٤٥', reply_to_message: { message_id: mixedCard } };
+    await webhook(fixedPromise);
+    assert.equal(edits.at(-1).message_id, mixedCard);
+    assert.match(edits.at(-1).text, /^الموعد: 2020-01-20 16:45$/mu);
+    assert.doesNotMatch(edits.at(-1).text, /ورد أكثر من موعد للتسليم/u);
+    await webhook({ message_id: 62007, text: '/pending توضيح الموعد تضارب id a' });
+    assert.match(sends.at(-1).text, /لا توجد مواعيد تسليم متضاربة/u);
+    await tick(200);
+    await webhook(mixedPromise);
+    await webhook(timeOnly);
+    await webhook(fixedPromise);
+    await tick(200);
+    assert.deepEqual(reminderAttempts.slice(promiseBaseline).map(message => message.reply_parameters?.message_id), [mixedCard]);
+    assert.match(reminderAttempts.at(-1).text, /الموعد: 2020-01-20 16:45 بتوقيت القدس/u);
+    await runtime.dispose();
+    runtime = undefined;
+    console.log('Local workerd kept a mixed delivery promise in review after a time-only reply and reminded once after an exact deadline.');
+
     stateDir = mkdtempSync(join(dataDir, 'separate-delivery-conflict-probe-'));
     runtime = boot();
     const beforeDeliveryConflict = reminderAttempts.length;
