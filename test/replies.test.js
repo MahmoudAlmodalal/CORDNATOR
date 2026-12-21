@@ -35,6 +35,19 @@ test('a delivered report missing a page or attendance table is still a follow-up
   }
 });
 
+test('an explicit appendix or attachment exception does not count as full delivery', () => {
+  for (const text of ['تم الرفع باستثناء الملحق', 'رفعته إلا المرفق',
+    'تم إرسال التقرير باستثناء الملحق', 'أرسلت تقرير الحضور كامل إلا الملحق',
+    'رفعته إلا المرفق، وبعدين رح أرسل المرفق', 'تم الرفع باستثناء الملحق، وبعدها رفعت العرض كامل']) {
+    assert.equal(classify(text), 'reply', text);
+    assert.equal(replyOutcome(text), 'followup', text);
+  }
+  for (const text of ['تم الرفع بالكامل', 'رفعته إلا المرفق، وبعدها أرسلت المرفق',
+    'تم الرفع باستثناء الملحق، وبعدها أرسلت الملحق',
+    'رفعت تقرير الحضور باستثناء الملحق، وبعدها رفعت تقرير الحضور كامل',
+    'رفعت التقرير، والملف الثاني دون الملحق']) assert.equal(replyOutcome(text), 'done', text);
+});
+
 test('a conventional opening greeting does not hide intent or turn a question into delivery', () => {
   for (const text of [
     'مساء الخير، رفعت التقرير',

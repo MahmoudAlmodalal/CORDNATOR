@@ -497,6 +497,27 @@ function reportsExplicitMissingPart(completion, delivery) {
     (!named || replacement == null || completedDocumentWithAttachment.exec(replacement)?.[1] !== subject);
 }
 
+const attachmentExceptionTail = new RegExp(String.raw`^(?:[،,؛;]\s*)?${completenessPrefix}(?:الا|باستثناء)\s+(المرفق|الملحق)${deliveryCourtesy}\s*[.،,؛;!]*$`, 'u');
+const passiveCompletedTransfer = /^تم\s+(?:ال)?(?:رفع|ارسال|تسليم)$/u;
+
+function reportsExplicitAttachmentException(completion, delivery) {
+  const separator = attachmentFollowupSeparator.exec(delivery);
+  const first = separator ? delivery.slice(0, separator.index).trim() : delivery;
+  const lead = scopedPageDocument.exec(first);
+  const subject = lead?.[1] ?? completion.groups?.leadingSubject;
+  if (!subject && !(completion.index === 0 &&
+      (deliveredObjectPronoun.test(completion[0]) || passiveCompletedTransfer.test(completion[0])))) return false;
+  const missing = attachmentExceptionTail.exec(first.slice(lead?.[0].length ?? 0).trim())?.[1];
+  if (!missing) return false;
+  if (!separator) return true;
+  // Only an explicit resend of the omitted item or the complete report
+  // overrides an exception. A later promise or different file does not.
+  const later = delivery.slice(separator.index + separator[0].length).replace(/[.!]+$/u, '').trim();
+  const sent = completedAttachmentResend.exec(later)?.[1];
+  return sent !== missing && !completedSameDocument.test(later) &&
+    !(subject && sent && completedDocumentWithAttachment.exec(sent)?.[1] === subject);
+}
+
 // In «تقرير الحضور رفعته ...», ـه refers to the named report. Only
 // admit this order for an exact shortage, not for an arbitrary tail.
 const frontedActiveReportLead = new RegExp(String.raw`^(?<leadingSubject>${namedReportTitle})\s+(?:رفعته|ارسلته|بعثته|سلمته)(?=$|[^\p{L}\p{M}\p{N}_])`, 'u');
@@ -723,6 +744,7 @@ function replyOutcome(text) {
   const detail = delivery.split(/[.،,؛;!]/u, 1)[0].trim();
   if (withdrawnDelivery.test(delivery) || reportsFailedUpload(completion, delivery) || formalHalfDelivery.test(delivery) || reportsIncompletePages(delivery, completion.groups?.leadingSubject)
       || reportsExplicitMissingPart(completion, delivery)
+      || reportsExplicitAttachmentException(completion, delivery)
       || reportsMissingAttachment(delivery, completion.groups?.leadingSubject)
       || reportsPendingAttachment(delivery, completion.groups?.leadingSubject)
       || reportsEmptyDocument(delivery, completion.groups?.leadingSubject)
