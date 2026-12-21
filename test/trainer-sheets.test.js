@@ -2516,6 +2516,22 @@ test('an unreadable KPI timestamp blocks only its explicitly named workbook', as
       assert.doesNotMatch(replies.at(-1), /#41|2026-11 · مدرّب|رقم الرسالة في البوت/u);
     }
   }
+  const restoreReceipt = db.prepare('UPDATE messages SET received_at=? WHERE id=41');
+  restoreOriginal.run('تقييم جودة الشرح للأسبوع ٤: ٨٠٪');
+  restoreReceipt.run('2026-12-31T22:15:00Z'); // January in Jerusalem, December in UTC.
+  const correctedRow = db.prepare('SELECT * FROM messages WHERE id=41').get();
+  await report(882);
+  const moved = replies.at(-1);
+  assert.match(moved, /شهر التقييم المحفوظ الآن: 2027-01[^\n]+لم يتأكّد تحديث الملف[^\n]+\/sync 2027-01 id a/u);
+  assert.doesNotMatch(moved, /\/kpicard|\/kpihold|٨٠٪|22:15|fake-january|synthetic-source/u);
+  assert.deepEqual(db.prepare('SELECT * FROM messages WHERE id=41').get(), correctedRow);
+  assert.equal(db.prepare('SELECT value FROM settings WHERE key=?').get(key).value, originalStatus);
+  db.exec(`UPDATE messages SET draft='{"type":"note","trainer_id":"a","task_id":null}' WHERE id=41;`);
+  await report(883);
+  assert.match(replies.at(-1), /التقييم لم يعد ضمن نطاق الملف/u);
+  assert.doesNotMatch(replies.at(-1), /\/sync 2027-01 id a|\/kpicard|\/kpihold/u);
+  db.exec('UPDATE messages SET draft=NULL WHERE id=41');
+  restoreReceipt.run(original.received_at);
   restoreOriginal.run(original.original_text);
   const { parsePendingRequest, sendOpenTasks } = require('../src/summary');
   const updateDraft = db.prepare('UPDATE messages SET draft=? WHERE id=41');

@@ -463,6 +463,9 @@ function kpiDateIssueText(db, target, issue) {
   const history = 'آخر فحص وجد تاريخًا غير صالح في ملاحظة تقييم';
   const pending = 'لم يتأكّد تحديث الملف في فحص جديد';
   if (current.status === 'out_of_scope') return `${history}؛ التقييم لم يعد ضمن نطاق الملف. ${pending}`;
+  if (current.status === 'moved') {
+    return `${history}؛ شهر التقييم المحفوظ الآن: ${current.month}. ${pending}؛ لمراجعة الشهر: /sync ${current.month} id ${target.trainer.id}`;
+  }
   if (current.status === 'valid') {
     const next = current.editing ? `؛ مسودّة تصحيح قيد المراجعة: /pending تصحيح id ${target.trainer.id}`
       : current.cardAvailable ? `؛ البطاقة: /kpicard ${noteId}` : '';
