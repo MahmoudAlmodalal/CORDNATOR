@@ -2816,6 +2816,8 @@ async function check(bundle, tooling) {
     await update(confirmRemoval);
     assert.deepEqual([sends.length, edits.length], afterRemoval);
     await tick(200);
+    await webhook({ message_id: 9910069, text: '/pending بلا موعد' });
+    assert.match(sends.at(-1).text, /المحاضرة التجريبية[^\n]+بلا موعد باختيار المنسّق · #2001/u);
     await webhook({ message_id: 2006, text: '/pending تذكيرات' });
     assert.match(sends.at(-1).text, /لا توجد تذكيرات مستحقة غير مؤكّدة/u);
     assert.deepEqual([reminderAttempts.length, downloads.length], beforeRemoval);

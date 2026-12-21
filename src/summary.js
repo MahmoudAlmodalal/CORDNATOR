@@ -99,7 +99,7 @@ function summaryPages(db, now, {
   // Fall back to matching local dates below if a midnight has no instant.
   const bounded = first !== null && afterLast !== null && first < afterLast;
   const query = db.prepare(`
-    SELECT tasks.id, tasks.trainer_id, trainers.name, tasks.title, tasks.status, tasks.due_at, tasks.due_draft,
+    SELECT tasks.id, tasks.trainer_id, trainers.name, tasks.title, tasks.status, tasks.due_at, tasks.due_draft, tasks.due_cleared,
       ${dueInstant} AS due_instant,
       ${dueReminders ? `EXISTS (SELECT 1 FROM reminder_unconfirmed attempt
         WHERE ${reminderAttemptMatches('tasks', 'attempt', dueInstant)}) AS reminder_unconfirmed,
@@ -154,6 +154,9 @@ function summaryPages(db, now, {
     if (deliveryConflicts && !draft?.deliveryConflictReview) continue;
     let when = dated ? localDeadline + (due < asOf ? ' (متأخر)' : '')
       : row.due_at ? 'موعد غير صالح' : 'بلا موعد';
+    if (undated && !row.due_at && row.due_draft == null && row.due_cleared === 1) {
+      when = 'بلا موعد باختيار المنسّق';
+    }
     // Keep the saved date (and its overdue status) authoritative during edits.
     if (row.due_draft != null) {
       if (!draft) when += ' · مسودّة الموعد بحاجة إلى مراجعة';

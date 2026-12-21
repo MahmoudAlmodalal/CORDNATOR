@@ -1065,6 +1065,10 @@ test('open-task reports distinguish a deadline draft from an active or absent de
     insert.run(2, 'اختيار منتصف الليل', null, draft);
     insert.run(3, 'تعديل موعد قائم', '2026-01-15T14:30:00Z', draft);
     insert.run(4, 'مسودّة تالفة', null, '{synthetic-private-draft');
+    insert.run(5, 'تكليف متروك بلا وقت', null, null);
+    insert.run(6, 'تحديد موعد جديد', null, draft);
+    insert.run(7, 'موعد مخزّن غير صالح', '2026-02-30T10:00:00Z', null);
+    db.exec('UPDATE tasks SET due_cleared=1 WHERE id IN (5,6)');
   });
   const inbox = [];
   const api = { async send(text, replyTo) { inbox.push({ text, replyTo }); },
@@ -1073,6 +1077,9 @@ test('open-task reports distinguish a deadline draft from an active or absent de
   assert.match(inbox[0].text, /تكليف بلا وقت[^\n]+بلا موعد · #1/u);
   assert.match(inbox[0].text, /اختيار منتصف الليل[^\n]+موعد بانتظار التحديد · #2/u);
   assert.match(inbox[0].text, /مسودّة تالفة[^\n]+مسودّة الموعد بحاجة إلى مراجعة · #4/u);
+  assert.match(inbox[0].text, /تكليف متروك بلا وقت[^\n]+بلا موعد باختيار المنسّق · #5/u);
+  assert.match(inbox[0].text, /تحديد موعد جديد[^\n]+موعد بانتظار التحديد · #6/u);
+  assert.match(inbox[0].text, /موعد مخزّن غير صالح[^\n]+موعد غير صالح · #7/u);
   assert.doesNotMatch(inbox[0].text, /#3|synthetic-private-draft/u);
 
   await request('/pending', api, 52);
