@@ -1066,11 +1066,15 @@ function isSeparateEvent(clause, anchor) {
 const availabilityStart = new RegExp(String.raw`^[وف]?(?:انا${inlineSpace}(?:متاح[ةه]?|متواجد[ةه]?|موجود[ةه]?|متفرغ[ةه]?|فاضي[ةه]?)|بتلاقيني)${inlineSpace}`, 'u');
 const embeddedDelivery = new RegExp(String.raw`(?<![\p{L}\p{M}\p{N}_])(?:${deliveryLabelBody}|${deliveryInstruction.source.slice(1)})`, 'u');
 const embeddedDeliveryPromise = /(?<![\p{L}\p{M}\p{N}_])[وف]?(?:ب(?:سلم|ارفع|رفع|ارسل|رسل|بعت|ابعث)|(?:سوف|رح)\s+(?:اسلم|ارفع|ارسل|ابعت|ابعث))(?=\s|$)/u;
+function isNeutralRequestTitle(title, anchor) {
+  return deliveryInstruction.test(title) && !findClock(title) && !calendarCandidates(title, anchor).some(Boolean);
+}
+
 function isSeparateAvailability(clause, anchor) {
   // A neutral request title before a colon is not delivery timing.
   const colon = clause.indexOf(':');
   const title = colon < 0 ? '' : clause.slice(0, colon);
-  const eligibleTitle = deliveryInstruction.test(title) && !findClock(title) && !calendarCandidates(title, anchor).some(Boolean);
+  const eligibleTitle = isNeutralRequestTitle(title, anchor);
   const availability = eligibleTitle ? clause.slice(colon + 1).trim() : clause;
   const opening = availabilityStart.exec(availability);
   if (!opening) return false;
@@ -1078,6 +1082,23 @@ function isSeparateAvailability(clause, anchor) {
   // Don't discard an additional request or correction in the same clause.
   return !embeddedDelivery.test(details) && !embeddedDeliveryPromise.test(details) && !inlineDayCorrection.test(details) &&
     (Boolean(findClock(details)) || calendarCandidates(details, anchor).some(Boolean));
+}
+
+function normalizeAvailabilitySeparator(text, anchor) {
+  const boundary = clauseBreak.exec(text);
+  if (!boundary) return text;
+  const title = text.slice(0, boundary.index).trim();
+  if (!isNeutralRequestTitle(title, anchor) || /[:()«»"“”]/u.test(title) ||
+      beforeEvent.test(title) || hasOtherEventMention(title) || inlineDayCorrection.test(title)) return text;
+  const tail = text.slice(boundary.index + boundary[0].length).trim();
+  const nextBoundary = clauseBreak.exec(tail);
+  const availability = nextBoundary ? tail.slice(0, nextBoundary.index).trim() : tail;
+  const rest = nextBoundary ? tail.slice(nextBoundary.index + nextBoundary[0].length).trim() : '';
+  // Rewrite only an independent availability clause. Leave grouped text or
+  // a following correction to the ordinary ambiguity rules.
+  if (/[:()«»"“”]/u.test(availability.replace(/\d:\d/gu, '')) ||
+      !isSeparateAvailability(availability, anchor) || (rest && !deliveryLabel.test(rest))) return text;
+  return title + ': ' + tail;
 }
 
 function separateDeliveryClause(normalized, anchor) {
@@ -1184,7 +1205,7 @@ function parseDue(text, anchorIso) {
   const anchorTime = Date.parse(anchorIso);
   if (!Number.isFinite(anchorTime)) return { dueAt: null, draft: null };
   const anchor = jerusalem.format(anchorTime).slice(0, 10);
-  const normalized = normalize(text).replace(apologyWithTiming, 'قصدي ');
+  const normalized = normalizeAvailabilitySeparator(normalize(text).replace(apologyWithTiming, 'قصدي '), anchor);
   const deliveryClauses = splitDeliveryClaims(normalized)
     .map(clause => clause.trim()).filter(Boolean);
   if (deliveryClauses.length === 1 && isSeparateAvailability(deliveryClauses[0], anchor)) {

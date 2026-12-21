@@ -3736,6 +3736,23 @@ test('colloquial availability alone never sets a delivery reminder', () => {
   assert.equal(parseDue('أرسل التقرير بكرا الساعة ١٧', at).dueAt, '2027-01-01T15:00:00.000Z');
 });
 
+test('punctuation between a neutral request and availability cannot create a deadline', () => {
+  const at = '2026-12-31T14:00:00Z';
+  const availability = 'أنا موجود بكرا الساعة ١٧:٣٠ بتوقيت القاهرة';
+  const deadline = 'موعد التسليم السبت الساعة ١٨:٣٠';
+  for (const separator of ['، ', ', ', '؛ ', '; ', '\n']) {
+    const request = 'أرسل التقرير' + separator + availability;
+    assert.deepEqual(parseDue(request, at), startDue(at), request);
+    assert.equal(parseDue(request + separator + deadline, at).dueAt, '2027-01-02T16:30:00.000Z', request);
+    const foreign = parseDue(request + separator + deadline + ' بتوقيت القاهرة', at);
+    assert.deepEqual([foreign.dueAt, foreign.draft?.zoneReview], [null, true], request);
+  }
+  assert.equal(parseDue('أرسل التقرير بكرا الساعة ١٧؛ أنا موجود السبت الساعة ١٨:٣٠', at).dueAt,
+    '2027-01-01T15:00:00.000Z');
+  const competing = parseDue('أرسل التقرير بكرا الساعة ١٧؛ أنا موجود السبت؛ موعد التسليم السبت الساعة ١٨:٣٠', at);
+  assert.deepEqual([competing.dueAt, competing.draft?.deliveryConflictReview], [null, true]);
+});
+
 test('separate competing delivery clauses require a fresh date and time', () => {
   const at = '2026-12-31T14:00:00Z';
   for (const phrase of [
