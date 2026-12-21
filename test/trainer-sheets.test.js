@@ -2855,9 +2855,12 @@ test('Sheets does not plan or write changes using a different workbook response'
   assert.deepEqual(sheetSyncStatus(db, spreadsheetId, instant), { lastSuccess: new Date(instant).toISOString() });
 });
 
-for (const previousSuccess of [false, true]) {
-  test('Sheets re-reads after an incomplete receipt and does not repeat applied changes (' +
-    (previousSuccess ? 'after confirmed sync' : 'first write') + ')', async t => {
+for (const { previousSuccess, applied, label } of [
+  { previousSuccess: false, applied: true, label: 'first write' },
+  { previousSuccess: true, applied: true, label: 'after confirmed sync' },
+  { previousSuccess: true, applied: false, label: 'new values were not applied' },
+]) {
+  test(`Sheets re-reads after an incomplete receipt and only writes missing changes (${label})`, async t => {
     const { db, workbook, weeks } = fixture(t);
     const spreadsheetId = 'fake-sheet-01';
     const start = Date.parse('2025-12-03T10:00:00Z');
@@ -2865,11 +2868,15 @@ for (const previousSuccess of [false, true]) {
     const trainers = [{ id: 'trainer', name: 'مدرب تجريبي', google_sheets: { '2025-12': spreadsheetId } }];
     const calls = [];
     let incomplete = !previousSuccess;
+    let committedBatches = 0;
     const api = googleSheetsApi({ helpers: { async httpRequestWithAuthentication(_credential, options) {
       calls.push(options.method);
       if (options.method === 'GET') return { ...structuredClone(workbook), spreadsheetId };
       assert.equal(options.method, 'POST');
-      applyCellChanges(workbook, options.body.requests);
+      if (!incomplete || applied) {
+        applyCellChanges(workbook, options.body.requests);
+        committedBatches++;
+      }
       return incomplete ? { spreadsheetId, replies: [], untrusted: 'synthetic-private-receipt' }
         : { spreadsheetId, replies: options.body.requests.map(() => ({})) };
     } } });
@@ -2889,7 +2896,7 @@ for (const previousSuccess of [false, true]) {
       assert.doesNotMatch(error.message, /synthetic-private-receipt/u);
       return true;
     });
-    assert.equal(score(), previousSuccess ? 0.6 : 0.8);
+    assert.equal(score(), previousSuccess && applied ? 0.6 : 0.8);
     assert.deepEqual(status(), {
       ...(previousSuccess ? { lastSuccess: new Date(start).toISOString() } : {}),
       pendingWrite: true, issue: { code: 'write_unconfirmed' },
@@ -2910,9 +2917,10 @@ for (const previousSuccess of [false, true]) {
       assert.match(pending, /لم يصل تأكيد الكتابة[^\n]+لا يوجد نجاح مؤكّد بعد/u);
       assert.doesNotMatch(pending, qualifier);
     }
-    const applied = previousSuccess ? ['GET', 'POST', 'GET', 'POST'] : ['GET', 'POST'];
-    assert.deepEqual(calls, applied, '/sync does not request the workbook');
+    const beforeVerify = previousSuccess ? ['GET', 'POST', 'GET', 'POST'] : ['GET', 'POST'];
+    assert.deepEqual(calls, beforeVerify, '/sync does not request the workbook');
 
+    incomplete = false;
     instant = start + 120_000;
     await sync();
     await sync();
@@ -2920,7 +2928,9 @@ for (const previousSuccess of [false, true]) {
     const recovered = await report(32);
     assert.match(recovered, /آخر نجاح مؤكّد: 2025-12-03 12:02/u);
     assert.doesNotMatch(recovered, /لم يصل تأكيد الكتابة|لا يشمل الكتابة غير المؤكّدة/u);
-    assert.deepEqual(calls, [...applied, 'GET'], 'verification must not repeat an applied POST');
+    assert.deepEqual(calls, [...beforeVerify, 'GET', ...(applied ? [] : ['POST'])],
+      'verification reads first, then sends only writes that did not reach the workbook');
+    assert.equal(committedBatches, previousSuccess ? 2 : 1);
     assert.equal(score(), previousSuccess ? 0.6 : 0.8);
   });
 }
