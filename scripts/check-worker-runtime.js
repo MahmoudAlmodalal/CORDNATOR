@@ -2195,6 +2195,8 @@ async function check(bundle, tooling) {
         complete: 'رفعت التقرير، الرفع وقف بالنص، وبعدين أعدت رفع التقرير', remindBeforeConfirmation: true },
       { name: 'explicit-report-send-failure', incomplete: 'أرسلت التقرير بس الإرسال فشل',
         complete: 'أرسلت التقرير، الإرسال فشل، وبعدين أعدت إرسال التقرير', remindBeforeConfirmation: true },
+      { name: 'unnamed-report-send-failure', incomplete: 'أرسلته بس الإرسال فشل',
+        complete: 'أرسلته، الإرسال فشل، وبعدين أرسلته من جديد', remindBeforeConfirmation: true },
       { name: 'withdrawn-delivery', incomplete: 'رفعت التقرير، قصدي جهزته بس',
         complete: 'رفعت التقرير', remindBeforeConfirmation: true },
       { name: 'dated-colloquial-promise', incomplete: 'ببعتلك التقرير بكرا',
