@@ -4893,6 +4893,97 @@ test('moving a deadline to an unlinked month reports the missing plan until the 
   assert.deepEqual(batches, afterRemoval);
 });
 
+test('clearing a January deadline lists the original unlinked December plan without reviving a reminder', async t => {
+  const db = openDb();
+  t.after(() => db.close());
+  const trainer = { id: 'trainer', name: 'مدرب تجريبي', telegram_id: 42,
+    google_sheets: { '2026-01': 'fake-january' } };
+  loadTrainers(db, [trainer]);
+  const january = fakeWorkbook(trainer.name, 1, 2026).workbook;
+  const plan = january.sheets[0].data[0].rowData;
+  const reads = [], writes = [];
+  const api = {
+    async read(id) {
+      assert.equal(id, 'fake-january', 'never read a workbook for an unlinked month');
+      reads.push(id);
+      return structuredClone(january);
+    },
+    async write(id, requests) {
+      assert.equal(id, 'fake-january');
+      writes.push(id);
+      applyCellChanges(january, requests);
+    },
+  };
+  const { parsePlanMissingRequest, sendPlanMissingReport } = require('../src/plan-missing-report');
+  const { parsePlanPreviewRequest, sendPlanPreviewReply } = require('../src/plan-preview-command');
+  const now = new Date('2025-12-28T10:00:00Z');
+  const sync = () => syncTrainerSheets(db, sheetTargets([trainer]), api, now);
+  const chat = { type: 'private', id: 11 }, from = { id: 11 };
+  let card;
+  const bot = { async card(_id, next) { card = next; return 300; }, async answer() {} };
+  const update = data => handleUpdate(db, data, { chatId: '11', coordinatorId: '11' }, bot, now);
+  const press = text => {
+    const button = card.reply_markup.inline_keyboard.flat().find(candidate => candidate.text === text);
+    assert.ok(button);
+    return update({ callback_query: { id: 'test', from, data: button.callback_data, message: { chat, message_id: 300 } } });
+  };
+  const report = async (message_id, text) => {
+    const message = { message_id, chat, from, text };
+    let reply;
+    const send = async result => { reply = result; };
+    const missing = parsePlanMissingRequest(message);
+    if (missing) await sendPlanMissingReport(db, [trainer], message, missing, send);
+    else await sendPlanPreviewReply(db, [trainer], message, parsePlanPreviewRequest(message), send);
+    return reply;
+  };
+  const date = now.getTime() / 1000;
+  await update({ message: { chat, from, message_id: 1, date,
+    text: 'يرجى إرسال تقرير الحضور بتاريخ 2026-01-01 الساعة ٠٠:١٥',
+    forward_origin: { type: 'user', sender_user: { id: 42 }, date } } });
+  await sync();
+  assert.deepEqual(writes, ['fake-january']);
+  const moved = plan[5].values;
+  assert.match(moved[1].userEnteredValue.stringValue, /تقرير الحضور/u);
+  assert.equal(moved[2].userEnteredValue.stringValue, '2026-01-01 00:15');
+  moved[5] = { note: 'ملاحظة يدوية تجريبية' };
+  moved[6] = { userEnteredValue: { formulaValue: '=1+2' } };
+  const manual = structuredClone(moved.slice(5));
+  const before = reads.length;
+  const task = () => ({ ...db.prepare('SELECT status,due_at,due_cleared,last_reminder_for FROM tasks WHERE id=1').get() });
+
+  await press('إزالة الموعد');
+  const due = '2025-12-31T22:15:00.000Z';
+  assert.equal(task().due_at, due);
+  assert.match(await report(2, '/planpreview ١'), /#1 · 2026-01 · الأسبوع 1/u);
+  assert.doesNotMatch(await report(3, '/planmissing ٢٠٢٥-١٢ id trainer'), /\/task 1/u);
+  assert.equal(moved[2].userEnteredValue.stringValue, '2026-01-01 00:15');
+
+  await press('تأكيد إزالة الموعد');
+  const cleared = { status: 'waiting', due_at: null, due_cleared: 1, last_reminder_for: null };
+  assert.deepEqual(task(), cleared);
+  const preview = await report(4, '/planpreview ١');
+  assert.match(preview, /#1 · 2025-12 · الأسبوع 4/u);
+  assert.match(preview, /بحسب تاريخ الطلب: 2025-12-28/u);
+  assert.match(preview, /لا يوجد ملف خطة مرتبط لهذا المدرّب والشهر/u);
+  assert.match(preview, /لا يفعّل تذكيرًا/u);
+  const missing = await report(5, '/planmissing ٢٠٢٥-١٢ id trainer');
+  assert.match(missing, /\/task 1 · تاريخ الطلب: 2025-12-28 · \/planpreview 1/u);
+  assert.doesNotMatch(preview + missing, /fake-|تقرير الحضور|ملاحظة يدوية/u);
+  assert.equal(reads.length, before, 'both reports are local and read-only');
+  assert.deepEqual(writes, ['fake-january']);
+
+  await sync();
+  await sync();
+  assert.deepEqual(writes, ['fake-january', 'fake-january']);
+  assert.deepEqual(moved[1], {});
+  assert.deepEqual(moved[2], {});
+  assert.deepEqual(moved.slice(5), manual);
+  const reminders = [];
+  await sendReminders(db, new Date(due), async text => reminders.push(text));
+  assert.deepEqual(reminders, []);
+  assert.deepEqual(task(), cleared);
+});
+
 test('/sync only counts valid plan destinations for trainers using Sheets and honors scope', async t => {
   const db = openDb();
   t.after(() => db.close());
