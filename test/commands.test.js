@@ -5761,6 +5761,67 @@ test('real card decisions update the needs-deadline count without closing the ta
   assert.match(nextReminders[0].text, /الموعد: 2026-01-16 14:00 بتوقيت القدس/u);
 });
 
+test('a tonight-or-tomorrow conflict only reminds once for the deadline confirmed on its card', async t => {
+  const { request, options, filename } = fixture(t);
+  const chat = { id: 7, type: 'private' }, from = { id: 7 };
+  const cardId = 301, taskId = 81;
+  let wall = Date.parse('2026-12-31T10:00:00Z');
+  options.clock = () => wall;
+  options.trainers = [{ id: 'a', name: 'أحمد', telegram_id: '22' }];
+  const at = iso => { wall = Date.parse(iso); options.now = new Date(wall); };
+  at('2026-12-31T10:00:00Z');
+  const sent = [];
+  let card;
+  const api = {
+    async card(id, body) { assert.ok(id == null || id === cardId); card = body; return cardId; },
+    async send(text, replyTo) { sent.push({ text, replyTo }); },
+    async upload() {},
+  };
+  const update = message => run({ ...options, api, update: { message: { chat, from, date: wall / 1000, ...message } } });
+  const tick = async () => run({ ...options, api });
+  const task = () => {
+    const db = openDb(filename);
+    try { return { ...db.prepare('SELECT status,due_at,due_draft,last_reminder_for FROM tasks WHERE id=?').get(taskId) }; }
+    finally { db.close(); }
+  };
+  const conflictQueue = '/pending توضيح الموعد تضارب id a';
+  const reminders = () => sent.filter(reply => reply.replyTo === cardId && /(?:حان|فات) موعد تكليف/u.test(reply.text));
+  await update({ message_id: taskId, text: 'يرجى إرسال تقرير الحضور الليلة أو بكرا الساعة ٢٠:٠٠',
+    forward_origin: { type: 'user', sender_user: { id: 22 }, date: wall / 1000 } });
+  assert.match(card.text, /^الموعد: غير محدد$/mu);
+  assert.match(card.text, /ورد أكثر من موعد للتسليم/u);
+  assert.equal(task().due_at, null);
+  assert.equal(JSON.parse(task().due_draft).deliveryConflictReview, true);
+  await request(conflictQueue, api, 91);
+  assert.match(sent.at(-1).text, /\/task 81/u);
+  for (const iso of ['2026-12-31T18:00:00Z', '2027-01-01T18:00:00Z']) {
+    at(iso);
+    await tick();
+    assert.deepEqual(reminders(), []);
+    assert.equal(task().last_reminder_for, null);
+  }
+
+  const answer = { message_id: 92, text: '١ يناير ٢٠٢٧ ٢١:٣٠', reply_to_message: { message_id: cardId } };
+  await update(answer);
+  await update(answer);
+  const due = '2027-01-01T19:30:00.000Z';
+  assert.deepEqual(task(), { status: 'waiting', due_at: due, due_draft: null, last_reminder_for: null });
+  assert.match(card.text, /^الموعد: 2027-01-01 21:30$/mu);
+  await request(conflictQueue, api, 93);
+  assert.match(sent.at(-1).text, /لا توجد مواعيد تسليم متضاربة/u);
+  assert.doesNotMatch(sent.at(-1).text, /\/task 81/u);
+
+  at('2027-01-01T19:29:59Z');
+  await tick();
+  assert.deepEqual(reminders(), []);
+  at(due);
+  await tick();
+  await tick();
+  assert.equal(reminders().length, 1);
+  assert.match(reminders()[0].text, /الموعد: 2027-01-01 21:30 بتوقيت القدس/u);
+  assert.equal(task().last_reminder_for, due);
+});
+
 test('long pages of assignments needing a deadline keep trainer scope and intact shortcuts', async t => {
   const expected = [];
   const brokenId = 13, longId = 25;
