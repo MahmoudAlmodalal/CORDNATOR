@@ -41,6 +41,15 @@ function reportCommand(prefix, month, trainerId, after) {
   return `${prefix} ${month} id ${trainerId}${after > 0 ? ' بعد ' + after : ''}`;
 }
 
+function foreignCursorNotice(db, prefix, month, trainerId, after) {
+  // Allow free numeric cutoffs and old positions on the same trainer's list.
+  // A known task from another trainer must not hide this trainer's earlier rows.
+  if (after > 0 && db.prepare('SELECT 1 FROM tasks WHERE id=? AND trainer_id<>?').get(after, trainerId)) {
+    return 'رقم المتابعة لا يخصّ المدرّب المحدّد. لعرض القائمة من البداية:\n' + reportCommand(prefix, month, trainerId, 0);
+  }
+  return null;
+}
+
 function displayTrainerName(trainer) {
   const name = oneLineTrainerName(trainer.name);
   return name.length > 100 ? name.slice(0, 99).replace(/[\uD800-\uDBFF]$/u, '') + '…' : name;
@@ -74,6 +83,8 @@ function buildReport(db, trainers, { month, alias, localId, after, splitLine }, 
   const linkedMonths = new Set(targets.filter(target => target.trainer.id === trainer.id).map(target => target.month));
   if (!linkedMonths.size) return 'ليس لهذا المدرّب أي ملف خطة مرتبط. اربط ملف الشهر في دليل المدرّبين إذا كان يستخدم Google Sheets.';
   if (linkedMonths.has(month)) return `لهذا الشهر ملف خطة مرتبط بالفعل. لمعرفة حالته: ${planSyncCommand(month, trainer.id)}`;
+  const notice = foreignCursorNotice(db, command, month, trainer.id, after);
+  if (notice) return notice;
   const rows = unlinkedPlanTasks(db, trainer.id, linkedMonths, month, after, 11);
   if (!rows.length) return 'لا توجد تكليفات أخرى تنتظر ربط ملف الخطة لهذا المدرّب والشهر.';
   const name = displayTrainerName(trainer);
@@ -100,6 +111,8 @@ function buildConflicts(db, targets, trainer, month, after) {
     lines.push(`آخر حالة مسجّلة: ${sync}`);
     return lines.join('\n');
   }
+  const notice = foreignCursorNotice(db, conflictsCommand, month, trainer.id, after);
+  if (notice) return notice;
   const rows = unresolvedPlanWeeks(db, target, after, 11);
   const name = displayTrainerName(trainer);
   const labels = { conflict: 'أسابيع متعارضة في الطلب', unsupported: 'الأسبوع خارج نطاق القالب',

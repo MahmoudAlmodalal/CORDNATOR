@@ -4636,6 +4636,16 @@ test('ambiguous plan report choices preserve the month but restart each trainer 
       assert.doesNotMatch(sent.at(-1), /عنوان خاص|private-sheet|fixture:/u);
       await ask(choice + ' بعد ٥٠');
       assert.deepEqual(previewIds(sent.at(-1)), [pairs[index][1]]);
+      await ask(choice + ' بعد ' + pairs[index][0]);
+      assert.deepEqual(previewIds(sent.at(-1)), [pairs[index][1]]);
+      await ask(choice + ' بعد ' + pairs[1 - index][1]);
+      const notice = sent.at(-1);
+      assert.match(notice, /رقم المتابعة لا يخصّ المدرّب المحدّد/u);
+      assert.equal(notice.split('\n').at(-1), choice);
+      assert.deepEqual(previewIds(notice), []);
+      assert.doesNotMatch(notice, /أحمد|عنوان خاص|private-sheet|fixture:/u);
+      await ask(notice.split('\n').at(-1));
+      assert.deepEqual(previewIds(sent.at(-1)), pairs[index]);
     }
     await ask(`${command} ${month} #أحمد_سالم بعد ٥٠`);
     assert.deepEqual(previewIds(sent.at(-1)), [pairs[0][1]]);
