@@ -11,6 +11,58 @@ const { run } = require('../src/runtime');
 const { recordScheduledCheck, recordScheduledResult } = require('../src/schedule-status');
 const { telegramApi } = require('../nodes/TrainerTracking.node');
 
+test('an unreadable Telegram wait holds scheduled reminders without blocking OneDrive or /sync', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'trainer-unreadable-telegram-wait-'));
+  t.after(() => rmSync(dir, { recursive: true }));
+  const filename = join(dir, 'tracker.sqlite');
+  let wall = Date.parse('2026-01-15T12:00:00Z');
+  const trainer = { id: 'a', name: 'مدرّب تجريبي' };
+  const bad = 'synthetic unreadable wait';
+  const key = 'scheduled_telegram_throttle';
+  const readState = () => {
+    const db = openDb(filename);
+    try {
+      return [db.prepare('SELECT value FROM settings WHERE key=?').get(key)?.value,
+        db.prepare('SELECT last_reminder_for FROM tasks WHERE id=1').get().last_reminder_for];
+    } finally { db.close(); }
+  };
+  const db = openDb(filename);
+  try {
+    db.prepare('INSERT INTO trainers(id,name) VALUES (?,?)').run(trainer.id, trainer.name);
+    db.exec("INSERT INTO tasks(id,trainer_id,title,due_at) VALUES (1,'a','تقرير تجريبي','2026-01-15T11:00:00Z')");
+    db.prepare('INSERT INTO settings(key,value) VALUES (?,?)').run(key, bad);
+    markDirty(db);
+  } finally { db.close(); }
+  const sent = [], uploads = [];
+  const options = { filename, clock: () => wall, trainers: [trainer], config: { chatId: 7, coordinatorId: 7 },
+    api: { async send(text) { sent.push(text); }, async upload(name) { uploads.push(name); } } };
+  const tick = () => run({ ...options, scheduledAt: new Date(wall) });
+  await tick();
+  assert.deepEqual(sent, [], 'a damaged wait must not be treated as an expired wait');
+  assert.deepEqual(uploads, ['أرشيف الرسائل.xlsx', 'متابعة التكليفات.xlsx']);
+  assert.deepEqual(readState(), [bad, null]);
+  await run({ ...options, update: { message: { message_id: 81, text: '/sync',
+    from: { id: 7 }, chat: { id: 7, type: 'private' } } } });
+  assert.match(sent[0], /تعذّر قراءة مهلة إعادة الإرسال المحفوظة في Telegram؛ أُوقف الإرسال التلقائي/u);
+  assert.doesNotMatch(sent[0], /synthetic unreadable wait/u);
+  assert.deepEqual(readState(), [bad, null], 'the report does not repair the stored wait');
+
+  const repair = openDb(filename);
+  try {
+    repair.prepare('UPDATE settings SET value=? WHERE key=?')
+      .run(JSON.stringify({ until: wall + 60_000, attempts: 1 }), key);
+  } finally { repair.close(); }
+  await tick();
+  assert.equal(sent.length, 1);
+  wall += 60_000;
+  await tick();
+  await tick();
+  assert.equal(sent.length, 2);
+  assert.match(sent[1], /فات موعد تكليف[^\n]+#1/u);
+  assert.equal(uploads.length, 2);
+  assert.deepEqual(readState(), [undefined, '2026-01-15T11:00:00Z']);
+});
+
 test('an unusable Telegram message ID leaves archives and queued exports alone', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'trainer-invalid-message-'));
   t.after(() => rmSync(dir, { recursive: true }));

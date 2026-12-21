@@ -19,7 +19,11 @@ function telegramRetryAt(db, asOf) {
 }
 
 function telegramDelivery(db, api, clock) {
-  const previous = telegramThrottle(db);
+  const saved = savedTelegramThrottle(db);
+  const previous = readThrottle(saved);
+  // An unreadable delay is not proof that the provider's wait has expired.
+  // Manual commands can still return diagnostics while background work waits.
+  const unreadable = saved != null && previous == null;
   let deferred = null;
   async function call(action) {
     try { return await action(); } catch (error) {
@@ -40,7 +44,7 @@ function telegramDelivery(db, api, clock) {
     answer: (id, text) => call(() => api.answer(id, text)),
     ...(typeof api.sendDocument === 'function'
       ? { sendDocument: (filename, buffer) => call(() => api.sendDocument(filename, buffer)) } : {}),
-    ready: () => !deferred && !(previous?.until > clock()),
+    ready: () => !unreadable && !deferred && !(previous?.until > clock()),
     finish() {
       if (!deferred && previous && previous.until <= clock()) {
         db.prepare('DELETE FROM settings WHERE key=?').run(key);

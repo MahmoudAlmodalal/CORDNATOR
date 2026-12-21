@@ -243,7 +243,7 @@ function telegramStatusText(db, asOf) {
     ? 'لعرض قائمة التذكيرات المستحقة: /pending تذكيرات'
     : 'لعرض التذكيرات المستحقة غير المرسلة: /pending تذكيرات');
   if (retryAt) lines.push(`الإرسال التلقائي مؤجّل حتى نحو ${formatDeadline(Math.ceil(retryAt / 60_000) * 60_000)}.`);
-  if (unreadableRetry) lines.push('تعذّر قراءة مهلة إعادة الإرسال المحفوظة في Telegram؛ لا يمكن تأكيد وقت الاستئناف. راجع سجلّ التشغيل إذا استمر تعذّر الإرسال.');
+  if (unreadableRetry) lines.push('تعذّر قراءة مهلة إعادة الإرسال المحفوظة في Telegram؛ أُوقف الإرسال التلقائي. راجع سجلّ التشغيل أو نسخة موثوقة قبل الاستئناف.');
   if (summary?.kind === 'unreadable') lines.push('تعذّر تأكيد إرسال ملخّص اليوم؛ استخدم /pending لعرض التكليفات المفتوحة.');
   else if (summary?.kind === 'future') lines.push(
     `تاريخ الملخّص المحفوظ (${summary.date}) لاحق لليوم؛ راجع ساعة التشغيل أو النسخة المستعادة. استخدم /pending لعرض التكليفات المفتوحة.`);
