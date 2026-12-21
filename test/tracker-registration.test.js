@@ -135,6 +135,39 @@ test('local workflow preflight reports unreadable and invalid JSON without echoi
   assert.equal(invalid.stdout, '');
 });
 
+test('npm workflow preflight checks the requested file instead of silently checking the default', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'tracker-workflow-alternate-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const template = require('../workflows/trainer-tracking.json');
+  const alternate = join(dir, 'synthetic alternate draft.json');
+  const cwd = resolve(__dirname, '..');
+  const args = ['--silent', 'run', 'check:workflow'];
+  const run = (...files) => {
+    const npm = process.env.npm_execpath;
+    const tail = files.length ? [...args, '--', ...files] : args;
+    return npm ? spawnSync(process.execPath, [npm, ...tail], { cwd, encoding: 'utf8' })
+      : spawnSync('npm', tail, { cwd, encoding: 'utf8' });
+  };
+  const defaultTemplate = run();
+  assert.equal(defaultTemplate.status, 0, defaultTemplate.stderr);
+  assert.match(defaultTemplate.stdout, /passed the local preflight/u);
+  writeFileSync(alternate, JSON.stringify({ ...template, active: true }));
+  const active = run(alternate);
+  assert.equal(active.status, 1);
+  assert.match(active.stderr, /tracker workflow must remain inactive/u);
+  assert.equal(active.stdout, '');
+  writeFileSync(alternate, JSON.stringify(template));
+  const valid = run(alternate);
+  assert.equal(valid.status, 0, valid.stderr);
+  assert.match(valid.stdout, /passed the local preflight/u);
+  for (const files of [[alternate, 'synthetic-ignored-path.json'], ['']]) {
+    const unexpected = run(...files);
+    assert.equal(unexpected.status, 1);
+    assert.equal(unexpected.stderr.trim(), 'Usage: npm run check:workflow -- [workflow.json]');
+    assert.equal(unexpected.stdout, '');
+  }
+});
+
 test('workflow preflight preserves the one-minute timer and Telegram button callbacks', () => {
   const { checkInactiveTracker } = require('../scripts/check-tracker-import');
   const template = require('../workflows/trainer-tracking.json');

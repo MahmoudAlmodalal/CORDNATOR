@@ -246,7 +246,10 @@ async function smoke(input, publicOrigin) {
 async function main() {
   const [mode, file, publicOrigin] = process.argv.slice(2);
   if (mode === '--check-only') {
-    checkInactiveTracker(readWorkflowJson(file));
+    assert.ok(publicOrigin === undefined && (file === undefined || file.trim()),
+      'Usage: npm run check:workflow -- [workflow.json]');
+    const input = file ?? join(__dirname, '..', 'workflows', 'trainer-tracking.json');
+    checkInactiveTracker(readWorkflowJson(input));
     console.log('Inactive tracker workflow passed the local preflight.');
     return;
   }
