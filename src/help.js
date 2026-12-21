@@ -118,7 +118,7 @@ function helpTopic(message) {
       typeof message.text !== 'string') return null;
   const text = message.text.trim();
   if (text === '/help') return 'general';
-  if (!/^\/help(?=\s)/u.test(text)) return null;
+  if (!/^\/help(?=[\s\u0085])/u.test(text)) return null;
   // A topic typo is still a help request, not permission to retry queued work.
   if (/^\/help[\t\p{Zs}]+(?:مواعيد|deadlines)$/u.test(text)) return 'deadlines';
   if (/^\/help[\t\p{Zs}]+(?:مزامنة|sync)$/u.test(text)) return 'sync';

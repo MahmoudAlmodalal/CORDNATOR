@@ -140,6 +140,44 @@ test('n8n help explains how to preview and separately confirm a plan week choice
   } finally { db.close(); }
 });
 
+test('copied confirmation and help commands never run queued work or apply a choice across lines', async t => {
+  const { request, filename } = fixture(t, db => db.exec("INSERT INTO settings(key,value) VALUES ('export_pending','1')"));
+  const { parsePlanWeekCommand } = require('../src/plan-week-input');
+  const { parseKpiHoldCommand } = require('../src/kpi-hold-input');
+  const { isHelpRequest } = require('../src/help');
+  const token = '0123456789abcdef';
+  const plain = (command, args) => ({ message_id: 1, text: command + ' ' + args });
+  assert.deepEqual(parsePlanWeekCommand(plain('/planweek', '٤٢ ٢ ' + token)), { taskId: 42, choice: '2', token });
+  assert.deepEqual(parseKpiHoldCommand(plain('/kpihold', '٤٢ hold ' + token)), { noteId: 42, action: 'hold', token });
+  assert.equal(parsePlanWeekCommand(plain('/planweek_extra', '٤٢ ٢')), null);
+  assert.equal(parseKpiHoldCommand(plain('/kpihold_extra', '٤٢ hold')), null);
+  assert.equal(isHelpRequest(plain('/helpful', 'review')), false);
+  const sent = [];
+  const api = {
+    async send(text, replyTo) { sent.push({ text, replyTo }); },
+    async card() { assert.fail('split command must not open cards'); },
+    async upload() { assert.fail('split command must not upload'); },
+    get sheets() { assert.fail('split command must not open a workbook'); },
+  };
+  const commands = [['/planweek', '٤٢ ٢ ' + token], ['/kpihold', '٤٢ hold ' + token], ['/help', 'مراجعة']];
+  for (const [index, [command, args]] of commands.entries()) {
+    const id = 91 + index;
+    const text = command + '\u0085' + args;
+    await request(text, api, id);
+    await request(text, api, id);
+    assert.equal(sent.at(-1).replyTo, id);
+    assert.match(sent.at(-1).text, /اكتب الأمر في سطر واحد/u);
+    assert.ok(sent.at(-1).text.includes(command));
+    assert.doesNotMatch(sent.at(-1).text, /0123456789abcdef|^دليل فرز الرسائل ومراجعة الردود/u);
+  }
+  assert.equal(sent.length, 3);
+  const db = openDb(filename);
+  try {
+    assert.equal(db.prepare("SELECT value FROM settings WHERE key='export_pending'").get().value, '1');
+    assert.deepEqual(db.prepare("SELECT key FROM settings WHERE key GLOB 'sheets_plan_week:*' OR key GLOB 'sheets_kpi_hold:*'").all(), []);
+  } finally { db.close(); }
+});
+
 test('plan week previews require direct messages with usable message IDs', async t => {
   const { parsePlanWeekCommand } = require('../src/plan-week-input');
   const text = '/planweek ٤٢ ٢';
