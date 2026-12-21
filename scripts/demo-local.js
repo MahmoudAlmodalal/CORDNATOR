@@ -772,11 +772,27 @@ async function demo(output, mode) {
   }
 }
 
+const examples = new Map([
+  ['--legacy-review', 'مراجعة ردّ قديم وتصحيح ربطه دون تغيير الموعد.'],
+  ['--report-review', 'مراجعة تقرير مختوم ناقص صفحات إلى جانب تكليف آخر.'],
+  ['--onedrive-retry', 'عرض حالة رفع OneDrive المؤجّل وكيفية استئنافه.'],
+  ['--plan-week', 'معاينة تعارض أسبوع خطة Google Sheets واختيار الأسبوع.'],
+  ['--kpi-hold', 'استثناء ملاحظة تقييم من المزامنة ثم إلغاء الاستثناء.'],
+  ['--deadline-conflict', 'حسم موعدَي تسليم متضاربين من بطاقة التكليف.'],
+]);
+const usage = 'الاستخدام: npm run demo:local -- [خيار التجربة] <مجلد-جديد>';
 const args = process.argv.slice(2);
-const mode = ['--legacy-review', '--report-review', '--onedrive-retry', '--plan-week', '--kpi-hold', '--deadline-conflict'].includes(args[0]) ? args[0] : undefined;
+const mode = examples.has(args[0]) ? args[0] : undefined;
 const [target] = mode ? args.slice(1) : args;
-if (!target || target.startsWith('--') || args.length !== (mode ? 2 : 1)) {
-  console.error('الاستخدام: npm run demo:local -- [--legacy-review | --report-review | --onedrive-retry | --plan-week | --kpi-hold | --deadline-conflict] <مجلد-جديد>');
+if (args.length === 1 && target === '--help') {
+  console.log([
+    usage,
+    'اختر مجلدًا جديدًا. التجارب تعمل دون الاتصال بالخدمات وتستخدم بيانات تجريبية فقط.',
+    'بلا خيار: متابعة تكليف من اختيار الموعد إلى تأكيد التسليم.',
+    ...Array.from(examples, ([flag, description]) => `${flag}: ${description}`),
+  ].join('\n'));
+} else if (!target || target.startsWith('--') || args.length !== (mode ? 2 : 1)) {
+  console.error(usage + '\nلعرض التجارب المتاحة: npm run demo:local -- --help');
   process.exitCode = 1;
 } else {
   const output = resolve(target);

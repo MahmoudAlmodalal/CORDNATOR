@@ -8,6 +8,28 @@ const { tmpdir } = require('node:os');
 const { join, resolve } = require('node:path');
 const ExcelJS = require('exceljs');
 
+test('offline demo help lists its scenarios without generating any files', t => {
+  const cwd = mkdtempSync(join(tmpdir(), 'cordnator-demo-help-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const script = resolve(__dirname, '../scripts/demo-local.js');
+  const run = (...args) => spawnSync(process.execPath, [script, ...args], {
+    cwd, env: { NODE_NO_WARNINGS: '1' }, encoding: 'utf8',
+  });
+  const help = run('--help');
+  assert.equal(help.status, 0, help.stderr);
+  assert.equal(help.stderr, '');
+  assert.match(help.stdout, /مجلد-جديد[^]*دون الاتصال بالخدمات[^]*بيانات تجريبية فقط/u);
+  assert.deepEqual([...help.stdout.matchAll(/^([-\w]+): .+$/gmu)].map(match => match[1]),
+    ['--legacy-review', '--report-review', '--onedrive-retry', '--plan-week', '--kpi-hold', '--deadline-conflict']);
+  for (const args of [['--unknown', 'demo'], ['--help', 'demo'], []]) {
+    const invalid = run(...args);
+    assert.equal(invalid.status, 1);
+    assert.equal(invalid.stdout, '');
+    assert.match(invalid.stderr, /لعرض التجارب المتاحة: npm run demo:local -- --help/u);
+  }
+  assert.deepEqual(readdirSync(cwd), []);
+});
+
 test('the offline demo produces a before-and-after transcript and real synthetic exports', async t => {
   const work = mkdtempSync(join(tmpdir(), 'cordnator-demo-test-'));
   t.after(() => rmSync(work, { recursive: true, force: true }));
