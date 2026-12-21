@@ -5832,3 +5832,46 @@ test('long pages of assignments needing a deadline keep trainer scope and intact
     assert.deepEqual(saved(), beforeUnknown);
   });
 });
+
+test('the needs-deadline list preserves trainer choice when active and former trainers share a tag', async t => {
+  const { request, filename } = fixture(t, db => {
+    db.exec(`INSERT INTO trainers(id,name,alias,active) VALUES
+      ('current','المدرّب الحالي','أحمد',1),('former','المدرّب السابق','أحمد',0),('retired','المدرّب المنتهي','أحمد',0);
+      INSERT INTO tasks(id,trainer_id,title,status,due_at,due_cleared) VALUES
+        (81,'current','عنوان نشط تجريبي','waiting',NULL,0),
+        (82,'former','عنوان سابق تجريبي','following',NULL,0),
+        (83,'former','عنوان بلا موعد عن قصد','waiting',NULL,1),
+        (84,'former','عنوان موعد محفوظ','waiting','2026-01-16T12:00:00Z',0),
+        (85,'retired','عنوان مغلق تجريبي','done',NULL,0);
+      INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,task_id)
+        SELECT id,'fixture:shared-deadline:'||id,'أصل طلب تجريبي','2026-01-15T10:00:00Z',trainer_id,'request','recorded',id FROM tasks;`);
+  });
+  const saved = () => {
+    const db = openDb(filename);
+    try { return db.prepare('SELECT * FROM tasks ORDER BY id').all(); }
+    finally { db.close(); }
+  };
+  const before = saved(), sends = [];
+  const api = { async send(text, replyTo) { sends.push({ text, replyTo }); },
+    async card() { assert.fail('trainer selection must not edit the card'); },
+    async upload() { assert.fail('trainer selection must not sync'); } };
+  const command = '/pending يحتاج موعد #أحمد';
+  await request(command, api, 305, 99);
+  await request(command, api, 306, 7, 'group');
+  assert.deepEqual(sends, []);
+  await request(command, api, 307);
+  await request(command, api, 307);
+  assert.equal(sends.length, 1);
+  assert.equal(sends[0].replyTo, 307);
+  assert.match(sends[0].text, /المدرّب الحالي: \/pending يحتاج موعد id current/u);
+  assert.match(sends[0].text, /المدرّب السابق \(غير نشط\): \/pending يحتاج موعد id former/u);
+  assert.doesNotMatch(sends[0].text, /المدرّب المنتهي|id retired|عنوان|\/task|أصل طلب/u);
+  const ids = text => [...text.matchAll(/\/task (\d+)/gu)].map(match => Number(match[1]));
+  for (const [index, [id, taskId]] of [['current', 81], ['former', 82]].entries()) {
+    const shortcut = sends[0].text.split('\n').find(line => line.endsWith('id ' + id)).split(': ').at(-1);
+    await request(shortcut, api, 308 + index);
+    assert.deepEqual(ids(sends.at(-1).text), [taskId]);
+    assert.doesNotMatch(sends.at(-1).text, /عنوان بلا موعد عن قصد|عنوان موعد محفوظ|عنوان مغلق تجريبي|أصل طلب/u);
+  }
+  assert.deepEqual(saved(), before);
+});
