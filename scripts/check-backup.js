@@ -14,7 +14,7 @@ const { telegramRetryDelayUnreadable } = require('../src/telegram-delivery');
 const { unconfirmedReminderCountSql } = require('../src/reminder-query');
 const { inconsistentCardCount } = require('../src/card-delivery-status');
 const { dailySummaryProgress, pendingCardCounts, unconfirmedCardCommand, unconfirmedReminderCommand,
-  invalidDeadlineCount, invalidDeadlineCommand, damagedDraftCommand, pendingReportBackupWarnings } = require('../src/summary');
+  invalidDeadlineCount, invalidDeadlineCommand, damagedDraftCommand, pendingReportBackupWarnings, deadlineDecisionStatus, deliveryConflictCommand } = require('../src/summary');
 const { validExportGeneration, readArchiveSnapshotReceipt, readExportAttemptResult, pendingExportRetryDelay, readTelegramExcelReceipt } = require('../src/export-receipts');
 const { readDestinationBinding } = require('../src/onedrive-destination');
 const { scheduledCheckTimestamp, scheduledExecutionStart, scheduledResult } = require('../src/schedule-status');
@@ -477,6 +477,11 @@ function checkBackup(args) {
         warn('These choices are not applied to the current archived records. Workbook bindings were not checked.');
       }
       console.log('Tracking database passed its local integrity check.');
+      const { deliveryConflicts } = deadlineDecisionStatus(db);
+      if (deliveryConflicts) {
+        console.log(`Open assignments awaiting a delivery deadline decision: ${deliveryConflicts}.`);
+        console.log(`After restoring, review them with ${deliveryConflictCommand} in the private coordinator chat.`);
+      }
       if (strict && warned) {
         console.error('Review the backup warnings before proceeding.');
         return 2;

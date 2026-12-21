@@ -287,6 +287,10 @@ test('a restored delivery conflict stays in private review without sending an un
     { cwd: dir, env: {}, encoding: 'utf8' });
   assert.equal(validation.status, 0, validation.stderr);
   assert.match(validation.stdout, /passed its local integrity check/u);
+  assert.equal(validation.stderr, '');
+  assert.match(validation.stdout, /Open assignments awaiting a delivery deadline decision: 1\./u);
+  assert.match(validation.stdout, /\/pending توضيح الموعد تضارب/u);
+  assert.doesNotMatch(validation.stdout, /#21|أنا موجود|التقرير/u);
   assert.deepEqual(readFileSync(restored), originalBytes, 'validation must not edit the backup');
 
   const beforeUploads = uploads.length;
@@ -311,5 +315,9 @@ test('a restored delivery conflict stays in private review without sending an un
   assert.equal(sends.at(-1).replyTo, 101);
   assert.match(sends.at(-1).text, /الموعد: 2020-01-19 14:00 بتوقيت القدس/u);
   assert.equal(readDue(restored).last_reminder_for, due);
+  const resolved = spawnSync(process.execPath, [resolve(__dirname, '../scripts/check-backup.js'), '--fail-on-warning', restored],
+    { cwd: dir, env: {}, encoding: 'utf8' });
+  assert.equal(resolved.status, 0, resolved.stderr);
+  assert.doesNotMatch(resolved.stdout, /awaiting a delivery deadline decision/u);
   assert.deepEqual(readFileSync(original), originalBytes, 'exercise only the restored copy');
 });
