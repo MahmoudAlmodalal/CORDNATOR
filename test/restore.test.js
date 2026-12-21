@@ -3,7 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { spawnSync } = require('node:child_process');
-const { copyFileSync, mkdtempSync, readFileSync, rmSync } = require('node:fs');
+const { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join, resolve } = require('node:path');
 const { openDb } = require('../src/db');
@@ -297,8 +297,9 @@ test('a restored delivery conflict stays in private review without sending an un
   copyFileSync(original, restored);
   // Node 22 emits an experimental SQLite warning before the CLI can print
   // its own diagnostics. Keep the assertion strict for application stderr.
-  const check = () => spawnSync(process.execPath, [resolve(__dirname, '../scripts/check-backup.js'), '--fail-on-warning', restored],
-    { cwd: dir, env: { NODE_NO_WARNINGS: '1' }, encoding: 'utf8' });
+  const check = (filename = restored) => spawnSync(process.execPath,
+    [resolve(__dirname, '../scripts/check-backup.js'), '--fail-on-warning', filename],
+    { cwd: dir, env: { NODE_NO_WARNINGS: '1', PATH: process.env.PATH }, encoding: 'utf8' });
   const validation = check();
   assert.equal(validation.status, 0, validation.stderr);
   assert.match(validation.stdout, /passed its local integrity check/u);
@@ -307,6 +308,25 @@ test('a restored delivery conflict stays in private review without sending an un
   assert.match(validation.stdout, /\/pending توضيح الموعد تضارب/u);
   assert.doesNotMatch(validation.stdout, /#(?:21|24|25)|أنا موجود|التقرير|كشف الحضور|ملخص التدريب/u);
   assert.deepEqual(readFileSync(restored), originalBytes, 'validation must not edit the backup');
+
+  const gnuTar = spawnSync('tar', ['--version'], { encoding: 'utf8' }).stdout?.includes('GNU tar');
+  await t.test('the same actionable conflict is reported from a compressed n8n backup',
+    { skip: !gnuTar && 'n8n archive inspection requires GNU tar' }, () => {
+      const tracker = 'trainer-tracking.sqlite';
+      const n8n = 'database.sqlite';
+      const archive = join(dir, 'private-conflict-backup.tar.gz');
+      copyFileSync(original, join(dir, tracker));
+      writeFileSync(join(dir, n8n), 'synthetic private n8n contents');
+      const build = spawnSync('tar', ['-czf', archive, '-C', dir, '--', tracker, n8n], { encoding: 'utf8' });
+      assert.equal(build.status, 0, build.stderr);
+      const archiveBytes = readFileSync(archive);
+      const compressed = check(archive);
+      assert.equal(compressed.status, 0, compressed.stderr);
+      assert.equal(compressed.stderr, '');
+      assert.equal(compressed.stdout, validation.stdout);
+      assert.deepEqual(readFileSync(archive), archiveBytes, 'validation must not edit the archive');
+      assert.deepEqual(readFileSync(original), originalBytes);
+    });
 
   const beforeUploads = uploads.length;
   await update(restored, 22, '/pending توضيح الموعد تضارب');
