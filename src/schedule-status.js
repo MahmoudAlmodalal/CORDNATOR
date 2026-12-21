@@ -65,6 +65,8 @@ function scheduledResult(db, stamp, began, asOf) {
   // Legacy results are meaningful only without an attempt start to bind.
   const recordedStart = match?.[3] == null ? undefined : Number(match[3]);
   if (!match || Number(match[1]) !== stamp || recordedStart !== began) return { status: 'unreadable' };
+  // The writer emits provider failure flags only for failed attempts.
+  if (match[2] === 'ok' && match[5] != null) return { status: 'unreadable' };
   const endedAt = match[4] == null ? null : Number(match[4]);
   // A modern result must finish within the observed lifetime of the attempt.
   // Keep accepting the legacy status-only record when no attempt was saved.

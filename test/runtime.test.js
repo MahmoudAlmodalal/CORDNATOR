@@ -1087,18 +1087,29 @@ test('/sync distinguishes an unfinished check from an unreadable or superseded r
   assert.doesNotMatch(replies.at(-1), /تعذّر التحقّق من نتيجة الفحص المحفوظة/u);
 
   let id = 2;
+  const saveResult = value => {
+    const snapshot = openDb(filename);
+    try { snapshot.prepare("UPDATE settings SET value=? WHERE key='scheduled_check_result'").run(value); }
+    finally { snapshot.close(); }
+  };
   for (const value of ['fixture private result', `${trigger - 1000}:ok`, `${trigger}:ok`,
     `${trigger}:failed:${wall - 1000}:${wall}:3`, `${trigger}:ok:${wall}:${wall - 1000}`,
-    `${trigger}:ok:${wall}:0`]) {
-    const snapshot = openDb(filename);
-    try {
-      snapshot.prepare("UPDATE settings SET value=? WHERE key='scheduled_check_result'").run(value);
-    } finally { snapshot.close(); }
+    `${trigger}:ok:${wall}:0`, `${trigger}:ok:${wall}:${wall}:2`]) {
+    saveResult(value);
     await report(id++);
     assert.match(replies.at(-1), /آخر فحص مجدول بدأ: 2026-01-15 14:02/u);
     assert.match(replies.at(-1), /تعذّر التحقّق من نتيجة الفحص المحفوظة/u);
     assert.doesNotMatch(replies.at(-1), /fixture private result|لم تُسجّل نتيجة|انتهى الفحص|الخدمات التي تعثّرت/u);
+    assert.ok(!replies.at(-1).includes(value));
+    const snapshot = openDb(filename);
+    try { assert.equal(snapshot.prepare("SELECT value FROM settings WHERE key='scheduled_check_result'").get().value, value); }
+    finally { snapshot.close(); }
   }
+
+  saveResult(`${trigger}:failed:${wall}:${wall}:2`);
+  await report(id++);
+  assert.match(replies.at(-1), /الخدمات التي تعثّرت في هذا الفحص: OneDrive/u);
+  assert.doesNotMatch(replies.at(-1), /تعذّر التحقّق من نتيجة الفحص المحفوظة/u);
 
   await run(options);
   await report(id);

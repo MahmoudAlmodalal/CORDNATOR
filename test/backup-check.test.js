@@ -77,11 +77,11 @@ test('backup validation distinguishes missing, unreadable and future scheduled-c
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const file = join(dir, 'private-schedule.sqlite');
   openDb(file).close();
-  const verify = () => {
+  const verify = ({ flags = [], status = 0 } = {}) => {
     const original = readFileSync(file), files = readdirSync(dir);
-    const result = spawnSync(process.execPath, [resolve(__dirname, '../scripts/check-backup.js'), file],
-      { cwd: dir, env: {}, encoding: 'utf8' });
-    assert.equal(result.status, 0, result.stderr);
+    const result = spawnSync(process.execPath, [resolve(__dirname, '../scripts/check-backup.js'), ...flags, file],
+      { cwd: dir, env: { NODE_NO_WARNINGS: '1' }, encoding: 'utf8' });
+    assert.equal(result.status, status, result.stderr);
     assert.match(result.stdout, /passed its local integrity check/u);
     assert.doesNotMatch(result.stdout + result.stderr, /private-schedule|fixture private value|4072161600000/u);
     assert.deepEqual(readFileSync(file), original);
@@ -131,6 +131,15 @@ test('backup validation distinguishes missing, unreadable and future scheduled-c
       `${scheduledAt.getTime()}:ok:${asOf}:${Date.parse('2099-01-01T00:00:00Z')}`);
   } finally { futureResult.close(); }
   assert.match(verify(), invalidResult);
+  const contradictory = openDb(file);
+  const badValue = `${scheduledAt.getTime()}:ok:${asOf}:${asOf}:2`;
+  try {
+    contradictory.prepare("UPDATE settings SET value=? WHERE key='scheduled_check_result'").run(badValue);
+  } finally { contradictory.close(); }
+  const strict = verify({ flags: ['--fail-on-warning'], status: 2 });
+  assert.match(strict, invalidResult);
+  assert.match(strict, /Review the backup warnings before proceeding/u);
+  assert.ok(!strict.includes(badValue));
   const repaired = openDb(file);
   try {
     const attempt = recordScheduledCheck(repaired, scheduledAt, asOf + 1000);
