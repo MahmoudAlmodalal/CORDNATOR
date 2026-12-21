@@ -44,10 +44,24 @@ function checkArchive(staged, allowNoTracker) {
     throw new BackupError('The backup archive is missing the tracker database; no new backup was saved.');
   }
   const members = [...n8n, ...tracker, ...journal];
-  const details = run('tar', [...base, '--list', '--verbose', '--no-recursion', '--no-wildcards', '--anchored',
+  const details = run('tar', [...base, '--list', '--verbose', '--numeric-owner', '--no-recursion', '--no-wildcards', '--anchored',
     '--', ...members], unavailable, { env }).split('\n');
   if (details.length !== members.length || details.some(line => !line.startsWith('-'))) {
     throw new BackupError('The backup database entries must be regular files; no new backup was saved.');
+  }
+  // GNU tar lists entries in archive order, not the order of the requested names.
+  // A zero-length WAL can be valid, but an empty database is not a saved database.
+  const sizes = new Map();
+  for (const line of details) {
+    const entry = /^-\S+\s+\d+\/\d+\s+(\d+)\s+\S+\s+\S+\s+(\S+)$/u.exec(line);
+    if (!entry || !members.includes(entry[2]) || sizes.has(entry[2])) throw new BackupError(unavailable);
+    sizes.set(entry[2], entry[1]);
+  }
+  if (/^0+$/u.test(sizes.get(n8n[0]))) {
+    throw new BackupError('The n8n database is empty; no new backup was saved.');
+  }
+  if (tracker.length && /^0+$/u.test(sizes.get(tracker[0]))) {
+    throw new BackupError('The tracker database is empty; no new backup was saved.');
   }
   return tracker.length === 1;
 }

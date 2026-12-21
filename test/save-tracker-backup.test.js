@@ -122,6 +122,39 @@ test('n8n backup never clobbers a prior archive or exposes a partial one',
     assert.match(disallowed.stderr, /duplicate database entries/u);
     assert.deepEqual(readFileSync(saved), bytes);
 
+    await t.test('empty database files are rejected but an empty tracker journal is allowed', () => {
+      const snapshot = join(dir, 'empty-member-payload');
+      mkdirSync(snapshot);
+      const makeArchive = (label, n8nSize, trackerSize) => {
+        writeFileSync(join(snapshot, 'database.sqlite'), Buffer.alloc(n8nSize));
+        writeFileSync(join(snapshot, 'trainer-tracking.sqlite'), Buffer.alloc(trackerSize));
+        writeFileSync(join(snapshot, 'trainer-tracking.sqlite-wal'), '');
+        const source = join(dir, label + '.fixture');
+        const tar = spawnSync('tar', ['-C', snapshot, '-czf', source, './trainer-tracking.sqlite-wal',
+          'trainer-tracking.sqlite', './database.sqlite'], { encoding: 'utf8' });
+        assert.equal(tar.status, 0, tar.stderr);
+        return source;
+      };
+      const emptyN8n = makeArchive('empty-n8n', 0, 128);
+      const emptyTracker = makeArchive('empty-tracker', 128, 0);
+      const output = join(dir, 'empty-member.tar.gz');
+      for (const [source, flags, error] of [
+        [emptyN8n, [], /n8n database is empty/u],
+        [emptyTracker, [], /tracker database is empty/u],
+        [emptyTracker, ['--allow-no-tracker'], /tracker database is empty/u],
+      ]) {
+        const result = check('okay', output, flags, source);
+        assert.equal(result.status, 1, result.stderr);
+        assert.match(result.stderr, error);
+        assert.ok(!readdirSync(dir).includes('empty-member.tar.gz'));
+        assert.deepEqual(readFileSync(saved), bytes);
+      }
+      const emptyJournal = makeArchive('empty-journal', 128, 128);
+      const created = check('okay', output, [], emptyJournal);
+      assert.equal(created.status, 0, created.stderr);
+      assert.deepEqual(readFileSync(output), readFileSync(emptyJournal));
+    });
+
     await t.test('a saved archive preserves committed tracker journal changes for strict inspection', () => {
       const snapshot = join(dir, 'journal-payload');
       mkdirSync(snapshot);
