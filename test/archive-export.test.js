@@ -301,7 +301,7 @@ test('a forwarded circular video gets one intake card without storing media deta
     forward_origin: { type: 'user', sender_user: { id: 42 }, date },
     video_note: { file_id: 'private-round-video-fixture', length: 240, duration: 8 } };
   const cards = [];
-  const api = { async card(id, card) { cards.push(card.text); return id ?? 901; } };
+  const api = { async card(id, card) { cards.push(card.text); return id ?? 900 + cards.length; } };
   const accept = message => handleUpdate(db, { message }, { chatId: 7, coordinatorId: 7 }, api);
   await accept({ ...video, message_id: 22, from: { id: 8 } });
   await accept({ ...video, message_id: 23, video_note: { file_id: ' ' } });
@@ -315,10 +315,21 @@ test('a forwarded circular video gets one intake card without storing media deta
   assert.deepEqual(db.prepare('SELECT id,original_text,type,review,task_id FROM messages').all().map(row => ({ ...row })), [
     { id: 21, original_text: '', type: 'unknown', review: 'pending', task_id: null },
   ]);
-  const reports = [];
-  const request = { message_id: 25, chat, text: '/pending فرز' };
-  await sendOpenTasks(db, new Date(date * 1000), request, parsePendingRequest(request), async text => { reports.push(text); });
-  assert.match(reports.join('\n'), /\/intake 21/u);
+  await accept({ ...video, message_id: 26, video_note: undefined, text: 'وصف داخلي للتجربة لا يظهر في القائمة' });
+  const snapshot = () => db.prepare('SELECT * FROM messages ORDER BY id').all();
+  const before = snapshot();
+  for (const [i, text] of ['/pending فرز', '/pending فرز بلا مدرب'].entries()) {
+    const reports = [];
+    const request = { message_id: 27 + i, chat, text };
+    await sendOpenTasks(db, new Date(date * 1000), request, parsePendingRequest(request), async message => { reports.push(message); });
+    const report = reports.join('\n');
+    assert.match(report, /\/intake 21/u);
+    assert.match(report, /رسالة #21[^\n]*بلا نصّ أو تعليق محفوظ/u);
+    assert.match(report, /رسالة #26/u);
+    assert.doesNotMatch(report, /رسالة #26[^\n]*بلا نصّ أو تعليق محفوظ|وصف داخلي للتجربة|private-round-video/u);
+  }
+  assert.deepEqual(snapshot(), before);
+  assert.equal(cards.length, 2);
   assert.equal(db.prepare('SELECT count(*) AS total FROM tasks').get().total, 0);
   const book = new ExcelJS.Workbook();
   await book.xlsx.load(await archiveWorkbook(db));

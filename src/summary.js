@@ -614,8 +614,8 @@ function unresolvedMessageReport(db, after, correction, trainer, unassigned = fa
     : `لا توجد رسائل بانتظار الفرز${savedTrainer}.${unassignedHint}`;
   const max = 20;
   // Inspect only the page of drafts or intake rows, not their message bodies.
-  const detail = correction ? `, m.draft, CASE WHEN (${brokenRequestCardLink()}) THEN ${blockedCardReasonSql} END AS blocked_reason` : unassigned ? '' :
-    ', (SELECT active FROM trainers WHERE id=m.trainer_id) AS trainer_active';
+  const detail = correction ? `, m.draft, CASE WHEN (${brokenRequestCardLink()}) THEN ${blockedCardReasonSql} END AS blocked_reason`
+    : `, m.original_text='' AS no_saved_text${unassigned ? '' : ', (SELECT active FROM trainers WHERE id=m.trainer_id) AS trainer_active'}`;
   const nextRows = db.prepare(`SELECT m.id, m.type, m.trainer_id, m.card_id, m.card_creation_unconfirmed, ${received} AS received${detail}
     FROM messages m WHERE ${predicate} ${scope} ${cursor.sql}
     ORDER BY received IS NULL, received, m.id LIMIT ?`).all(...params, ...cursor.params, max + 1);
@@ -632,7 +632,8 @@ function unresolvedMessageReport(db, after, correction, trainer, unassigned = fa
       : row.type === 'unknown' ? row.trainer_id == null ? 'تحديد النوع والمدرب' : 'تحديد النوع' : 'تحديد المدرب';
     const inactive = row.trainer_active === 0 ? ' · المدرّب المحفوظ غير نشط' : '';
     const missing = row.blocked_reason ? '' : missingCardHint(row);
-    lines.push(`• رسالة #${row.id} · ${time} · ${needs}${inactive}${missing}`);
+    const noSavedText = row.no_saved_text === 1 ? ' · بلا نصّ أو تعليق محفوظ' : '';
+    lines.push(`• رسالة #${row.id} · ${time} · ${needs}${inactive}${noSavedText}${missing}`);
   }
   const available = correction ? rows.filter(row => !row.blocked_reason) : rows;
   lines.push('أوقات التحويل بتوقيت القدس.');
