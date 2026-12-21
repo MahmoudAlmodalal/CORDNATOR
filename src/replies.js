@@ -711,10 +711,24 @@ const failedSendLead = /(?:^|[\s،,؛;.!])(?:ارسلت|بعثت|بعت|تم (?:
 const sendFailureSplit = /[،,؛;.!]+\s*|\s+(?=و?(?:بس|لكن)\s+(?:الارسال|ارسال|فشل|رجعتلي\s+رسالة)(?![\p{L}\p{M}\p{N}_]))/u;
 const failedSend = /^(?:و?(?:بس|لكن)\s+)?(?:(?:الارسال|ارسال\s+(.+?))\s+فشل|(?:رجعتلي\s+رسالة\s+)?فشل\s+(?:الارسال|ارسال\s+(.+)))$/u;
 const confirmedResend = /^(?:و\s*)?(?:بعدين|بعدها|ثم)\s+(?:اعدت ارسال|تمت اعاده ارسال|ارسلت|بعثت|بعت)\s+(.+)$/u;
+const unnamedSendLead = /(?:^|[\s،,؛;.!])(?:(?:ارسلت|بعثت)(ه|ها)|تم الارسال)$/u;
+const unnamedResend = /^(?:و\s*)?(?:بعدين|بعدها|ثم)\s+(?:ارسلت|بعثت)(ه|ها)\s+من جديد$/u;
 
 function reportsFailedSend(completion, delivery) {
-  if (!failedSendLead.test(completion[0])) return false;
-  const [subject, failure, retry, ...rest] = delivery.replace(/[.!]+$/u, '').split(sendFailureSplit).map(clause => clause.trim());
+  const unnamed = unnamedSendLead.exec(completion[0]);
+  if (!unnamed && !failedSendLead.test(completion[0])) return false;
+  const parts = delivery.replace(/[.!]+$/u, '').split(sendFailureSplit).map(clause => clause.trim());
+  if (unnamed) {
+    // A generic failure can withdraw "I sent it"; a failure naming another
+    // item cannot. Only an explicit resend with the same suffix can undo it.
+    const [failure, retry, ...rest] = parts[0] ? parts : parts.slice(1);
+    const match = failedSend.exec(failure ?? '');
+    if (match && !match[1] && !match[2]) {
+      return !unnamed[1] || rest.length > 0 || unnamedResend.exec(retry ?? '')?.[1] !== unnamed[1];
+    }
+    if (unnamed[1]) return false;
+  }
+  const [subject, failure, retry, ...rest] = parts;
   const match = failedSend.exec(failure ?? '');
   if (!subject || !match) return false;
   const failedSubject = match[1] ?? match[2];
