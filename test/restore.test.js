@@ -310,21 +310,43 @@ test('a restored delivery conflict stays in private review without sending an un
   assert.deepEqual(readFileSync(restored), originalBytes, 'validation must not edit the backup');
 
   const gnuTar = spawnSync('tar', ['--version'], { encoding: 'utf8' }).stdout?.includes('GNU tar');
-  await t.test('the same actionable conflict is reported from a compressed n8n backup',
+  await t.test('compressed n8n backups report actionable conflicts, including committed journal changes',
     { skip: !gnuTar && 'n8n archive inspection requires GNU tar' }, () => {
       const tracker = 'trainer-tracking.sqlite';
+      const trackerPath = join(dir, tracker);
+      const wal = tracker + '-wal';
       const n8n = 'database.sqlite';
-      const archive = join(dir, 'private-conflict-backup.tar.gz');
-      copyFileSync(original, join(dir, tracker));
+      copyFileSync(original, trackerPath);
       writeFileSync(join(dir, n8n), 'synthetic private n8n contents');
-      const build = spawnSync('tar', ['-czf', archive, '-C', dir, '--', tracker, n8n], { encoding: 'utf8' });
-      assert.equal(build.status, 0, build.stderr);
-      const archiveBytes = readFileSync(archive);
-      const compressed = check(archive);
-      assert.equal(compressed.status, 0, compressed.stderr);
-      assert.equal(compressed.stderr, '');
-      assert.equal(compressed.stdout, validation.stdout);
-      assert.deepEqual(readFileSync(archive), archiveBytes, 'validation must not edit the archive');
+      const build = (name, ...members) => {
+        const archive = join(dir, name + '.tar.gz');
+        const result = spawnSync('tar', ['-czf', archive, '-C', dir, '--', tracker, n8n, ...members],
+          { encoding: 'utf8' });
+        assert.equal(result.status, 0, result.stderr);
+        return archive;
+      };
+      const assertArchiveOutput = (archive, expected) => {
+        const bytes = readFileSync(archive);
+        const result = check(archive);
+        assert.equal(result.status, 0, result.stderr);
+        assert.equal(result.stderr, '');
+        assert.equal(result.stdout, expected);
+        assert.deepEqual(readFileSync(archive), bytes, 'validation must not edit the archive');
+      };
+      assertArchiveOutput(build('private-conflict-backup'), validation.stdout);
+
+      // Isolate the on-disk effect of cancelling #24's correction (the actual
+      // callback is exercised below). Leave the committed write in the journal.
+      const journaled = openDb(trackerPath);
+      try {
+        journaled.exec('PRAGMA wal_autocheckpoint=0');
+        assert.equal(journaled.prepare('UPDATE messages SET draft=NULL WHERE id=24 AND draft IS NOT NULL').run().changes, 1);
+        assert.ok(readFileSync(join(dir, wal)).length > 32);
+        assert.deepEqual(readFileSync(trackerPath), originalBytes, 'the latest change exists only in the journal');
+        assertArchiveOutput(build('private-conflict-without-journal'), validation.stdout);
+        assertArchiveOutput(build('private-conflict-with-journal', wal),
+          validation.stdout.replace('deadline decision: 1.', 'deadline decision: 2.'));
+      } finally { journaled.close(); }
       assert.deepEqual(readFileSync(original), originalBytes);
     });
 
