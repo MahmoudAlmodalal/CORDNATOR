@@ -5875,3 +5875,49 @@ test('the needs-deadline list preserves trainer choice when active and former tr
   }
   assert.deepEqual(saved(), before);
 });
+
+test('the deliberate undated filter includes only coordinator choices without an active draft', async t => {
+  const { request, filename } = fixture(t, db => {
+    db.exec("INSERT INTO trainers(id,name,alias) VALUES ('a','مدرب أول','أحمد'),('b','مدرب ثان','سارة')");
+    const draft = JSON.stringify(parseDue('التسليم بكرا الصبح', '2026-01-15T12:00:00Z').draft);
+    const task = db.prepare('INSERT INTO tasks(id,trainer_id,title,status,due_at,due_draft,due_cleared) VALUES (?,?,?,?,?,?,?)');
+    for (const row of [
+      [31,'a','بلا موعد بقرار','waiting',null,null,1],
+      [32,'a','تاريخ فارغ قديم','following','',null,1],
+      [33,'a','لم يحدد موعد','waiting',null,null,0],
+      [34,'a','تحديد جديد مفتوح','waiting',null,draft,1],
+      [35,'a','سجل موعد متناقض','waiting','2026-01-17T10:00:00Z',null,1],
+      [36,'a','موعد محفوظ تالف','waiting','2026-02-30T10:00:00Z',null,1],
+      [37,'a','تكليف مغلق','done',null,null,1],
+      [38,'b','قرار مدرب آخر','waiting',null,null,1],
+    ]) task.run(...row);
+    db.exec(`INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,task_id)
+      SELECT id,'fixture:chosen-undated:'||id,'أصل تجريبي','2026-01-15T11:00:00Z',trainer_id,'request','recorded',id FROM tasks`);
+  });
+  const state = () => {
+    const db = openDb(filename);
+    try { return db.prepare('SELECT * FROM tasks ORDER BY id').all(); }
+    finally { db.close(); }
+  };
+  const before = state(), sends = [];
+  const api = { async send(text, replyTo) { sends.push({ text, replyTo }); },
+    async card() { assert.fail('the list must not open cards'); },
+    async upload() { assert.fail('the list must not export'); } };
+  const command = '/pending بلا موعد باختيار';
+  await request(command, api, 70, 99);
+  await request(command, api, 71, 7, 'group');
+  assert.deepEqual(sends, []);
+  const ids = text => [...text.matchAll(/\/task (\d+)/gu)].map(match => Number(match[1]));
+  await request(command, api, 72);
+  assert.deepEqual(ids(sends.at(-1).text), [31, 32, 38]);
+  await request(command + ' المنسّق #أحمد', api, 73);
+  assert.deepEqual(ids(sends.at(-1).text), [31, 32]);
+  assert.match(sends.at(-1).text, /بلا موعد باختيار المنسّق · \/task 31/u);
+  assert.doesNotMatch(sends.at(-1).text, /قرار مدرب آخر|موعد متناقض|أصل تجريبي/u);
+  await request('/pending يحتاج موعد id a', api, 74);
+  assert.deepEqual(ids(sends.at(-1).text), [33]);
+  await request('/pending بلا موعد id a', api, 75);
+  assert.match(sends.at(-1).text, /تحديد جديد مفتوح[^\n]+بانتظار التحديد/u);
+  assert.match(sends.at(-1).text, /موعد محفوظ تالف[^\n]+موعد غير صالح/u);
+  assert.deepEqual(state(), before);
+});

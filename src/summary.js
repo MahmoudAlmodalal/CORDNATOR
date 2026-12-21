@@ -24,7 +24,11 @@ const taskCardAvailable = "(request.id IS NOT NULL AND request.review IS 'record
 const openTask = "tasks.status IN ('waiting', 'following')";
 const needsDeadlineLabel = 'يحتاج موعد';
 const needsDeadlineCommand = `/pending ${needsDeadlineLabel}`;
-const needsDeadlineTask = "(tasks.due_at IS NULL OR tasks.due_at='') AND tasks.due_cleared=0 AND tasks.due_draft IS NULL";
+const undatedByChoiceLabel = 'بلا موعد باختيار';
+const undatedByChoiceCommand = `/pending ${undatedByChoiceLabel}`;
+const unsetDeadlineTask = "(tasks.due_at IS NULL OR tasks.due_at='') AND tasks.due_draft IS NULL";
+const needsDeadlineTask = `${unsetDeadlineTask} AND tasks.due_cleared=0`;
+const undatedByChoiceTask = `${unsetDeadlineTask} AND tasks.due_cleared=1`;
 function needsDeadlineCount(db) {
   return db.prepare(`SELECT count(*) AS total FROM tasks
     JOIN trainers ON trainers.id=tasks.trainer_id WHERE ${openTask} AND ${needsDeadlineTask}`).get().total;
@@ -94,7 +98,8 @@ function summaryPages(db, now, {
   const proposedReplies = filter === 'proposed_reply';
   const dueReminders = filter === 'due_reminders';
   const needsDeadline = filter === 'needs_deadline';
-  const offersCard = deadlineChoices || damagedDrafts || invalidDeadlines || dueReminders || needsDeadline;
+  const undatedByChoice = filter === 'undated_by_choice';
+  const offersCard = deadlineChoices || damagedDrafts || invalidDeadlines || dueReminders || needsDeadline || undatedByChoice;
   const linkHint = offersCard ? `\n\nلمراجعة روابط الطلبات: ${brokenRequestLinksCommand(undefined, onlyTrainer ?? undefined)}` : '';
   const overdue = filter === 'overdue';
   const undated = filter === 'undated';
@@ -124,6 +129,7 @@ function summaryPages(db, now, {
       ${overdue ? `AND ${dueInstant} < ?` : ''}
       ${undated ? `AND ${dueInstant} IS NULL` : ''}
       ${needsDeadline ? `AND ${needsDeadlineTask}` : ''}
+      ${undatedByChoice ? `AND ${undatedByChoiceTask}` : ''}
       ${bounded ? `AND ${dueInstant} >= ? AND ${dueInstant} < ?` : ''}
     ORDER BY trainers.name, tasks.trainer_id, due_instant IS NULL, due_instant, tasks.id
   `);
@@ -163,7 +169,7 @@ function summaryPages(db, now, {
     if (deliveryConflicts && !draft?.deliveryConflictReview) continue;
     let when = dated ? localDeadline + (due < asOf ? ' (متأخر)' : '')
       : row.due_at ? 'موعد غير صالح' : 'بلا موعد';
-    if (undated && !row.due_at && row.due_draft == null && row.due_cleared === 1) {
+    if ((undated || undatedByChoice) && !row.due_at && row.due_draft == null && row.due_cleared === 1) {
       when = 'بلا موعد باختيار المنسّق';
     }
     // Keep the saved date (and its overdue status) authoritative during edits.
@@ -337,6 +343,7 @@ function parseTaskFilter(argument) {
   if (label === 'overdue' || label === 'متاخر') return 'overdue';
   if (label === 'undated' || label === 'بلا موعد') return 'undated';
   if (label === 'needs deadline' || label === needsDeadlineLabel) return 'needs_deadline';
+  if (label === undatedByChoiceLabel || label === undatedByChoiceLabel + ' المنسق') return 'undated_by_choice';
   if (label === invalidDeadlineLabel) return 'invalid_deadline';
   if (label === damagedDraftLabel) return 'damaged_deadline_draft';
   if (label === 'today' || label === 'اليوم') return 'today';
@@ -417,6 +424,8 @@ const pendingViews = {
   overdue: { heading: 'التكليفات المتأخّرة', empty: 'لا توجد تكليفات متأخّرة', prefix: 'متأخر ' },
   undated: { heading: 'التكليفات بلا موعد', empty: 'لا توجد تكليفات بلا موعد', prefix: 'بلا موعد ' },
   needs_deadline: { heading: 'تكليفات تحتاج تحديد موعد', empty: 'لا توجد تكليفات تحتاج تحديد موعد', prefix: `${needsDeadlineLabel} ` },
+  undated_by_choice: { heading: 'تكليفات تُركت بلا موعد باختيار المنسّق',
+    empty: 'لا توجد تكليفات تُركت بلا موعد باختيار المنسّق', prefix: `${undatedByChoiceLabel} ` },
   invalid_deadline: { heading: 'التكليفات المفتوحة بمواعيد غير صالحة', empty: 'لا توجد تكليفات مفتوحة بمواعيد غير صالحة', prefix: `${invalidDeadlineLabel} ` },
   today: { heading: 'تكليفات اليوم (بتوقيت القدس)', empty: 'لا توجد تكليفات تستحق اليوم', prefix: 'اليوم ' },
   tomorrow: { heading: 'تكليفات بكرا (بتوقيت القدس)', empty: 'لا توجد تكليفات تستحق بكرا', prefix: 'بكرا ' },
@@ -891,7 +900,7 @@ function pendingPages(db, now, { filter, alias, localId, after, day, month, revi
   }
   if (filter === 'invalid_month') return ['الشهر غير صالح. اكتب السنة بأربعة أرقام والشهر برقمين مثل /pending 2027-01.'];
   if (filter === 'invalid_date') return ['التاريخ غير صالح. اكتب تاريخًا موجودًا بصيغة السنة-الشهر-اليوم. مثال: /pending 2026-01-15.'];
-  if (filter === 'invalid') return [`استخدم /pending لعرض الكل، أو /pending اليوم، أو /pending بكرا، أو /pending ٧ أيام، أو /pending 2026-01-15، أو /pending 2027-01، أو /pending متأخر، أو /pending بلا موعد، أو ${needsDeadlineCommand}، أو ${invalidDeadlineCommand} للمواعيد التي تحتاج إلى تصحيح، أو /pending توضيح الموعد لاختيارات المواعيد، أو ${damagedDraftCommand} لمسودّات المواعيد غير المقروءة، أو /pending رد مقترح للتكليفات التي لها ردّ ينتظر التأكيد، أو /pending مراجعة لقائمة الردود، أو /pending تذكيرات للتذكيرات المستحقة غير المرسلة، أو /pending تأكيد التذكيرات لمراجعة سجلات التذكير غير المقروءة، أو /pending محاولات التذكير للمحاولات التي لم يصل تأكيدها. مثال لتصفية التكليفات: /pending اليوم #أحمد.`];
+  if (filter === 'invalid') return [`استخدم /pending لعرض الكل، أو /pending اليوم، أو /pending بكرا، أو /pending ٧ أيام، أو /pending 2026-01-15، أو /pending 2027-01، أو /pending متأخر، أو /pending بلا موعد، أو ${needsDeadlineCommand}، أو ${undatedByChoiceCommand}، أو ${invalidDeadlineCommand} للمواعيد التي تحتاج إلى تصحيح، أو /pending توضيح الموعد لاختيارات المواعيد، أو ${damagedDraftCommand} لمسودّات المواعيد غير المقروءة، أو /pending رد مقترح للتكليفات التي لها ردّ ينتظر التأكيد، أو /pending مراجعة لقائمة الردود، أو /pending تذكيرات للتذكيرات المستحقة غير المرسلة، أو /pending تأكيد التذكيرات لمراجعة سجلات التذكير غير المقروءة، أو /pending محاولات التذكير للمحاولات التي لم يصل تأكيدها. مثال لتصفية التكليفات: /pending اليوم #أحمد.`];
   const view = pendingViews[filter];
   let trainer;
   if (alias || localId) {
