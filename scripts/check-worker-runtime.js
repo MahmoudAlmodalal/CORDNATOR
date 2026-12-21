@@ -3057,7 +3057,7 @@ async function check(bundle, tooling) {
     assert.equal(reminderAttempts.length, availabilityBaseline);
 
     const explicitDelivery = { ...datedRequest, message_id: 2037,
-      text: 'أرسل تقرير المتابعة: أنا فاضية بكرا الساعة ٥ المسا؛ موعد التسليم ١٨ يناير ٢٠٢٠ الساعة ١٨:٣٠' };
+      text: 'أرسل تقرير المتابعة: موعد التسليم ١٨ يناير ٢٠٢٠ الساعة ١٨:٣٠؛ أنا فاضية بكرا الساعة ٥ المسا' };
     await webhook(explicitDelivery);
     const explicitCard = 100 + sends.length;
     assert.match(sends.at(-1).text, /^الموعد: 2020-01-18 18:30$/mu);
@@ -3079,6 +3079,34 @@ async function check(bundle, tooling) {
     await runtime.dispose();
     runtime = undefined;
     console.log('Local workerd kept colloquial availability unscheduled across restart and reminded once for each confirmed delivery deadline.');
+
+    stateDir = mkdtempSync(join(dataDir, 'delivery-clock-before-availability-'));
+    runtime = boot();
+    const clockBeforeAvailability = { ...datedRequest, message_id: 62101,
+      text: 'أرسل التقرير\nموعد التسليم الساعة ١٨:٣٠؛ أنا موجود بكرا الساعة ١٧' };
+    const beforeClockOnly = reminderAttempts.length;
+    await webhook(clockBeforeAvailability);
+    const clockOnlyCard = 100 + sends.length;
+    assert.match(sends.at(-1).text, /^الموعد: غير محدد$/mu);
+    await tick(200);
+    await restart();
+    await webhook({ message_id: 62102, text: '/task 62101' });
+    assert.equal(edits.at(-1).message_id, clockOnlyCard);
+    assert.match(edits.at(-1).text, /^الموعد: غير محدد$/mu);
+    await tick(200);
+    assert.equal(reminderAttempts.length, beforeClockOnly);
+    const chooseDay = buttonTap(clockOnlyCard, deadlineButton(edits.at(-1), '2020-01-20'));
+    await update(chooseDay);
+    assert.match(edits.at(-1).text, /^الموعد: 2020-01-20 18:30$/mu);
+    await tick(200);
+    await webhook(clockBeforeAvailability);
+    await update(chooseDay);
+    await tick(200);
+    assert.deepEqual(reminderAttempts.slice(beforeClockOnly).map(message => message.reply_parameters?.message_id), [clockOnlyCard]);
+    assert.match(reminderAttempts.at(-1).text, /الموعد: 2020-01-20 18:30 بتوقيت القدس/u);
+    await runtime.dispose();
+    runtime = undefined;
+    console.log('Local workerd held a delivery clock without borrowing the later availability day, then reminded once for the selected day.');
 
     stateDir = mkdtempSync(join(dataDir, 'elapsed-deadline-probe-'));
     runtime = boot();
