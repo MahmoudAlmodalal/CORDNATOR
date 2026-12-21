@@ -292,6 +292,42 @@ test('captionless forwarded photos, videos and audio are kept in intake without 
   assert.equal(db.prepare('SELECT count(*) AS total FROM tasks').get().total, 0);
 });
 
+test('a forwarded circular video gets one intake card without storing media details', async t => {
+  const { sendOpenTasks, parsePendingRequest } = require('../src/summary');
+  const db = openDb();
+  t.after(() => db.close());
+  const chat = { id: 7, type: 'private' }, date = Date.parse('2026-01-15T12:00:00Z') / 1000;
+  const video = { chat, from: { id: 7 }, message_id: 21, date,
+    forward_origin: { type: 'user', sender_user: { id: 42 }, date },
+    video_note: { file_id: 'private-round-video-fixture', length: 240, duration: 8 } };
+  const cards = [];
+  const api = { async card(id, card) { cards.push(card.text); return id ?? 901; } };
+  const accept = message => handleUpdate(db, { message }, { chatId: 7, coordinatorId: 7 }, api);
+  await accept({ ...video, message_id: 22, from: { id: 8 } });
+  await accept({ ...video, message_id: 23, video_note: { file_id: ' ' } });
+  await accept({ ...video, message_id: 24, forward_origin: undefined });
+  assert.deepEqual(cards, []);
+  await accept(video);
+  await accept(video);
+  assert.equal(cards.length, 1);
+  assert.match(cards[0], /رسالة #21[^]*لا يوجد نصّ أو تعليق محفوظ/u);
+  assert.doesNotMatch(cards[0], /private-round-video|تأكيد الربط/u);
+  assert.deepEqual(db.prepare('SELECT id,original_text,type,review,task_id FROM messages').all().map(row => ({ ...row })), [
+    { id: 21, original_text: '', type: 'unknown', review: 'pending', task_id: null },
+  ]);
+  const reports = [];
+  const request = { message_id: 25, chat, text: '/pending فرز' };
+  await sendOpenTasks(db, new Date(date * 1000), request, parsePendingRequest(request), async text => { reports.push(text); });
+  assert.match(reports.join('\n'), /\/intake 21/u);
+  assert.equal(db.prepare('SELECT count(*) AS total FROM tasks').get().total, 0);
+  const book = new ExcelJS.Workbook();
+  await book.xlsx.load(await archiveWorkbook(db));
+  const sheet = book.getWorksheet('أرشيف الرسائل');
+  assert.equal(sheet.getCell(2, 9).value, 21);
+  assert.ok([null, ''].includes(sheet.getCell(2, 2).value));
+  assert.doesNotMatch(JSON.stringify(sheet.getSheetValues()), /private-round-video/u);
+});
+
 test('a mixed forwarded album keeps separate cards and never borrows a sibling caption', async t => {
   const db = openDb();
   t.after(() => db.close());
