@@ -757,6 +757,14 @@ function reminderReviewCommand(view, after, trainerId) {
 }
 
 function reminderReviewReport(db, now, view, after, trainer) {
+  if (trainer && after !== undefined) {
+    // Keep numeric cutoffs for deleted tasks, but do not silently use a
+    // known task from a different trainer's list to skip current entries.
+    const anchor = db.prepare('SELECT trainer_id FROM tasks WHERE id=?').get(after);
+    if (anchor && anchor.trainer_id !== trainer.id) {
+      return `رقم المتابعة غير متاح. ابدأ من جديد بالأمر ${reminderReviewCommand(view, undefined, trainer.id)}.`;
+    }
+  }
   const scoped = trainer != null;
   const params = trainer ? [trainer.id] : [];
   const { total } = db.prepare(view.count(scoped)).get(...params);

@@ -353,6 +353,9 @@ test('/pending محاولات التذكير matches the private sync count and 
   assert.match(reports[3], /تعذّر قراءة تأكيد تذكير محفوظ: 2/u);
   await request('/pending تأكيد التذكيرات', api, 104);
   assert.deepEqual(ids(reports[4]), [1, 24]);
+  await request(command + ' بعد ٢٣ #أحمد', api, 109);
+  assert.match(reports.at(-1), /رقم المتابعة غير متاح[^\n]+الأمر \/pending محاولات التذكير id a/u);
+  assert.deepEqual(ids(reports.at(-1)), []);
   assert.ok(reports.every(text => !text.includes('hidden')));
   const db = openDb(filename);
   try {
@@ -370,7 +373,7 @@ test('/pending محاولات التذكير matches the private sync count and 
     await sendAt(until - 1, command + ' id a', 105);
     assert.match(reports.at(-1), /وقت إعداد القائمة، كانت مهلة Telegram حتى نحو 2026-01-15 14:02 بتوقيت القدس/u);
     assert.doesNotMatch(reports.at(-1), /سمير|hidden/u);
-    await sendAt(until - 1, command + ' بعد 23 id a', 106);
+    await sendAt(until - 1, command + ' بعد 24 id a', 106);
     assert.match(reports.at(-1), /لا توجد تكليفات أخرى/u);
     assert.doesNotMatch(reports.at(-1), /مهلة Telegram/u);
     await sendAt(until, command + ' id a', 107);
@@ -521,6 +524,12 @@ test('/pending تأكيد التذكيرات shows a private paged list without 
   assert.doesNotMatch(replies[3].text, /سمير|hidden|#23/u);
   await request(command + ' بعد 22 id a', api, 95);
   assert.doesNotMatch(replies[4].text, /روابط الطلبات/u, 'no shortcut on an empty page');
+  await request(command + ' بعد ٢٣ id a', api, 96);
+  assert.match(replies.at(-1).text, /رقم المتابعة غير متاح[^\n]+الأمر \/pending تأكيد التذكيرات id a/u);
+  assert.doesNotMatch(replies.at(-1).text, /سمير|#23|\/task/u);
+  await request(command + ' بعد ٩٩ id a', api, 97);
+  assert.match(replies.at(-1).text, /لا توجد تكليفات أخرى بعد هذا الرقم/u);
+  assert.doesNotMatch(replies.at(-1).text, /رقم المتابعة غير متاح/u);
   const db = openDb(filename);
   try { assert.equal(db.prepare('SELECT last_reminder_for FROM tasks WHERE id=1').get().last_reminder_for, 'hidden receipt'); }
   finally { db.close(); }
