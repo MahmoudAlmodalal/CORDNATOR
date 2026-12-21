@@ -229,3 +229,55 @@ test('check:backup warns when a readable tracker has a truncated journal header'
   assert.deepEqual(readFileSync(sqlite), original);
   assert.deepEqual(readFileSync(journal), truncated);
 });
+
+test('check:backup warns about an incomplete final journal frame while keeping earlier committed records', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'tracker-check-short-frame-'));
+  t.after(() => rmSync(dir, { recursive: true }));
+  const script = resolve(__dirname, '../scripts/check-backup.js');
+  const tracker = 'trainer-tracking.sqlite';
+  const sqlite = join(dir, tracker), journal = sqlite + '-wal';
+  openDb(sqlite).close();
+  const original = readFileSync(sqlite);
+  const db = openDb(sqlite);
+  let full, truncated;
+  try {
+    db.exec('PRAGMA wal_autocheckpoint=0');
+    const put = db.prepare('INSERT INTO settings(key,value) VALUES (?,?)');
+    put.run('daily_summary', JSON.stringify({ date: '2026-01-15', unconfirmed: true, confirmed: 0, total: 2 }));
+    const priorSize = readFileSync(journal).length;
+    put.run('google_sheets:synthetic-last-workbook', 'pending');
+    full = readFileSync(journal);
+    assert.ok(full.length > priorSize);
+    truncated = Buffer.from(full.subarray(0, -1));
+  } finally { db.close(); }
+  writeFileSync(sqlite, original);
+  const verify = (file, ...flags) => spawnSync(process.execPath, [script, ...flags, file], {
+    cwd: dir, encoding: 'utf8', env: { PATH: process.env.PATH, NODE_NO_WARNINGS: '1' },
+  });
+  writeFileSync(journal, full);
+  const complete = verify(sqlite);
+  assert.equal(complete.status, 0, complete.stderr);
+  assert.match(complete.stderr, /Google Sheets workbooks with unconfirmed writes: 1/u);
+  assert.doesNotMatch(complete.stderr, /incomplete frame/u);
+  writeFileSync(journal, truncated);
+  const sources = [sqlite];
+  if (gnuTar) {
+    const archive = join(dir, 'partial-frame.tar.gz');
+    const tar = spawnSync('tar', ['-C', dir, '-czf', archive, '--', tracker, tracker + '-wal'], { encoding: 'utf8' });
+    assert.equal(tar.status, 0, tar.stderr);
+    sources.push(archive);
+  }
+  for (const source of sources) {
+    const before = readFileSync(source);
+    for (const flags of [[], ['--fail-on-warning']]) {
+      const result = verify(source, ...flags);
+      assert.equal(result.status, flags.length ? 2 : 0, result.stderr);
+      assert.match(result.stdout, /passed its local integrity check/u);
+      assert.match(result.stderr, /journal ends with an incomplete frame/u);
+      assert.match(result.stderr, /Unconfirmed daily summary delivery: 0 of 2 pages confirmed/u);
+      assert.doesNotMatch(result.stderr, /incomplete header|Google Sheets workbooks with unconfirmed writes|synthetic-last-workbook|2026-01-15/u);
+    }
+    assert.deepEqual(readFileSync(source), before);
+  }
+  assert.deepEqual(readFileSync(journal), truncated);
+});

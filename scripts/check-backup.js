@@ -1,7 +1,7 @@
 'use strict';
 
 const { spawnSync } = require('node:child_process');
-const { closeSync, copyFileSync, mkdtempSync, openSync, rmSync, statSync } = require('node:fs');
+const { closeSync, copyFileSync, mkdtempSync, openSync, readSync, rmSync, statSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join, resolve } = require('node:path');
 const { DatabaseSync } = require('node:sqlite');
@@ -348,6 +348,24 @@ function stageArchive(filename, staged) {
   }
 }
 
+function trackerJournalWarning(filename) {
+  const size = statSync(filename, { throwIfNoEntry: false })?.size ?? 0;
+  if (!size) return null;
+  // SQLite's WAL header is 32 bytes and each frame is 24 bytes plus a page.
+  // https://www.sqlite.org/fileformat.html#wal_file_format
+  if (size < 32) return 'header';
+  const fd = openSync(filename, 'r');
+  try {
+    const layout = Buffer.alloc(12);
+    if (readSync(fd, layout, 0, layout.length, 0) !== layout.length) return null;
+    const magic = layout.readUInt32BE(0);
+    const page = layout.readUInt32BE(8);
+    if ((magic !== 0x377f0682 && magic !== 0x377f0683) || layout.readUInt32BE(4) !== 3007000 ||
+        page < 512 || page > 65536 || (page & (page - 1))) return null;
+    return (size - 32) % (24 + page) ? 'frame' : null;
+  } finally { closeSync(fd); }
+}
+
 function checkBackup(args) {
   const strict = args[0] === '--fail-on-warning';
   const files = strict ? args.slice(1) : args;
@@ -368,10 +386,7 @@ function checkBackup(args) {
     if (statSync(staged).size === 0) {
       throw new BackupCheckError('The backup contains an empty tracking database. Choose a different backup.');
     }
-    const journalBytes = statSync(staged + '-wal', { throwIfNoEntry: false })?.size ?? 0;
-    // A nonempty SQLite WAL needs a 32-byte header, even if the main DB
-    // opens without it (https://www.sqlite.org/fileformat2.html#wal_file_format).
-    const incompleteJournal = journalBytes > 0 && journalBytes < 32;
+    const journalWarning = trackerJournalWarning(staged + '-wal');
 
     // Read a disposable copy so SQLite cannot create journal files beside the backup.
     const db = new DatabaseSync(staged, { readOnly: true });
@@ -495,8 +510,10 @@ function checkBackup(args) {
         warn(`Saved active Google Sheets plan-week choices without an eligible archived assignment: ${ineligibleWeekChoices}.`);
         warn('These choices are not applied to the current archived records. Workbook bindings were not checked.');
       }
-      if (incompleteJournal) {
+      if (journalWarning === 'header') {
         warn('The tracker SQLite journal has an incomplete header. Recent changes may be missing. Before restoring, verify a complete backup from stopped n8n.');
+      } else if (journalWarning === 'frame') {
+        warn('The tracker SQLite journal ends with an incomplete frame. Recent changes may be missing. Before restoring, verify a complete backup from stopped n8n.');
       }
       console.log('Tracking database passed its local integrity check.');
       const { deliveryConflicts } = deadlineDecisionStatus(db);
