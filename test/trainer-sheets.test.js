@@ -4188,7 +4188,8 @@ function stackedSyncFixture(t) {
 
 test('a collision between long trainer names leaves /sync within the Telegram limit', async t => {
   const { db, directory, now } = stackedSyncFixture(t);
-  directory[0].name = 'مدرب 0\n\u202Eمميّز\u0001 ' + directory[0].name;
+  const savedName = 'مدرب 0\n\u202Eمميّز\u0001 👩‍🏫 ' + directory[0].name;
+  directory[0].name = savedName;
   directory[0].google_sheets = { '2026-01': 'synthetic-january-zero', '2026-02': 'synthetic-february-zero' };
   directory[1].google_sheets = { '2026-01': 'synthetic-january-one' };
   const message = { message_id: 93, text: '/sync ٢٠٢٦-٠١ #مشترك', chat: { id: 7, type: 'private' } };
@@ -4205,7 +4206,7 @@ test('a collision between long trainer names leaves /sync within the Telegram li
   assert.match(text, /محاولات تذكير بلا تأكيد وصول/u);
   assert.match(text, /مسودّات موعد غير قابلة للقراءة: 4/u);
   assert.match(text, /تأخّر الفحص المجدول/u);
-  assert.match(text, /^• مدرب 0 مميّز مدرب 0 /mu);
+  assert.match(text, /^• مدرب 0 مميّز 👩‍🏫 مدرب 0 /mu);
   assert.match(text, /^\/sync 2026-01 id trainer-fixture-00000$/mu);
   const shown = [...text.matchAll(/^(\/sync 2026-01 id trainer-fixture-\d+)$/gmu)].map(([, command]) => command);
   assert.ok(shown.length > 0 && shown.length <= 12);
@@ -4214,11 +4215,21 @@ test('a collision between long trainer names leaves /sync within the Telegram li
   const copied = { ...message, message_id: 94, text: shown[0] };
   let scoped;
   await sendSyncReport(db, directory, copied, parseSyncRequest(copied), async value => { scoped = value; }, () => now);
-  assert.match(scoped, /آخر حالة مسجّلة لمزامنة Google Sheets[^\n]+2026-01[^\n]+مدرب 0/u);
+  assert.match(scoped, /آخر حالة مسجّلة لمزامنة Google Sheets[^\n]+2026-01[^\n]+مدرب 0 مميّز 👩‍🏫/u);
+  assert.match(scoped, /^• مدرب 0 مميّز 👩‍🏫[^\n]+ · 2026-01:/mu);
   assert.match(scoped, /الملفات: 1/u);
   assert.doesNotMatch(scoped, /وجدت أكثر من مدرّب|2026-02|synthetic-january-one/u);
+  const allFiles = { ...message, message_id: 95, text: '/sync 2026-01' };
+  let unscoped;
+  await sendSyncReport(db, directory, allFiles, parseSyncRequest(allFiles), async value => { unscoped = value; }, () => now);
+  assert.match(unscoped, /الملفات: 2/u);
+  assert.match(unscoped, /^• مدرب 0 مميّز 👩‍🏫[^\n]+ · 2026-01:/mu);
+  for (const reply of [text, scoped, unscoped]) {
+    assert.ok(reply.length <= 4096 && reply.isWellFormed());
+    assert.doesNotMatch(reply, /\p{Bidi_Control}|\u0001|private draft|private receipt|نص خاص تجريبي/u);
+  }
+  assert.equal(directory[0].name, savedName);
   assert.match(text, /الاسم الكامل لتضييق البحث/u);
-  assert.doesNotMatch(text, /private draft|private receipt|نص خاص تجريبي|[\uD800-\uDFFF]/u);
 });
 
 test('monthly workbook gaps and service warnings share one bounded sync report', async t => {

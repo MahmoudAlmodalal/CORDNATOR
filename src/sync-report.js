@@ -401,7 +401,8 @@ function coordinatorQueueText(db, scoped) {
   return lines.join('\n');
 }
 
-const trainerName = name => name.replace(/\s+/gu, ' ').trim().slice(0, 160).replace(/[\uD800-\uDBFF]$/u, '');
+const trainerName = (name, limit = 160) =>
+  oneLineTrainerName(name).slice(0, limit).replace(/[\uD800-\uDBFF]$/u, '') || 'اسم غير متاح';
 const monthIndex = month => Number(month.slice(0, 4)) * 12 + Number(month.slice(5, 7));
 
 function withBrokenRequestReview(db, trainerId, taskId, detail) {
@@ -555,7 +556,7 @@ function activeKpiHoldsPage(db, trainers, targets, month, before, limit) {
 }
 
 function formatKpiHoldRow({ id, trainer, month, detached, editing }) {
-  const name = trainerName(trainer.name).slice(0, 70).replace(/[\uD800-\uDBFF]$/u, '');
+  const name = trainerName(trainer.name, 70);
   const action = editing ? `التقييم قيد التصحيح · /pending تصحيح id ${trainer.id}` : `/kpicard ${id} · /kpihold ${id} clear`;
   return `• ${name} · ${month}${detached ? ' · الملف غير مرتبط' : ''} · ${action}`;
 }
@@ -587,7 +588,7 @@ function buildKpiHoldsReport(db, trainers, { month, alias, localId, before, spli
     const choices = matches.slice(0, 8);
     const lines = [heading];
     for (const trainer of choices) {
-      const name = trainerName(trainer.name.replace(/\p{Bidi_Control}/gu, '')).slice(0, 70).replace(/[\uD800-\uDBFF]$/u, '');
+      const name = trainerName(trainer.name, 70);
       lines.push(`• ${name} · id ${trainer.id}`, kpiHoldsCommand(month, trainer.id));
     }
     if (matches.length > choices.length) {
@@ -726,7 +727,7 @@ function buildReport(db, trainers, { month, alias, localId, splitLine }, asOf, {
       }
       let shown = 0;
       for (const match of matches.slice(0, 12)) {
-        const name = trainerName(oneLineTrainerName(match.name)) || 'اسم غير متاح';
+        const name = trainerName(match.name);
         const option = `\n• ${name}\n/sync${month ? ` ${month}` : ''} id ${match.id}`;
         // Keep the service status and complete commands within one message.
         const reserved = shown + 1 < matches.length ? hint(shown + 1).length : 0;
