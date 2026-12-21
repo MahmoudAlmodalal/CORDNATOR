@@ -357,3 +357,53 @@ test('check:backup refuses a raw SQLite pair that changes while being copied', t
     assert.deepEqual(readdirSync(scratch), []);
   }
 });
+
+test('check:backup refuses a compressed archive replaced between reads',
+  { skip: !gnuTar && 'n8n archive inspection requires GNU tar' }, t => {
+    const dir = mkdtempSync(join(tmpdir(), 'tracker-check-changing-archive-'));
+    t.after(() => rmSync(dir, { recursive: true }));
+    const tracker = 'trainer-tracking.sqlite', scratch = join(dir, 'scratch');
+    mkdirSync(scratch);
+    openDb(join(dir, tracker)).close();
+    const originalArchive = join(dir, 'synthetic-source.tar.gz');
+    const tar = spawnSync('tar', ['-C', dir, '-czf', originalArchive, '--', tracker], { encoding: 'utf8' });
+    assert.equal(tar.status, 0, tar.stderr);
+    const preload = join(dir, 'inject-archive-change.cjs');
+    writeFileSync(preload, [
+      "const fs = require('node:fs');",
+      "const cp = require('node:child_process');",
+      "const spawn = cp.spawnSync;",
+      "let changed = false;",
+      "cp.spawnSync = (cmd, args, opts) => {",
+      "  const result = spawn(cmd, args, opts);",
+      "  if (changed || cmd !== 'tar' || !args.includes('--list')) return result;",
+      "  const archive = process.env.FIXTURE_SOURCE;",
+      "  if (!args.includes(archive)) return result;",
+      "  changed = true;",
+      "  if (process.env.MODE === 'replace') fs.renameSync(archive + '.next', archive);",
+      "  if (process.env.MODE === 'truncate') fs.truncateSync(archive, 12);",
+      "  return result;",
+      "};",
+    ].join('\n'));
+    const original = readFileSync(originalArchive);
+    for (const mode of ['stable', 'replace', 'truncate']) {
+      copyFileSync(originalArchive, originalArchive + '.next');
+      writeFileSync(originalArchive, original);
+      const checked = spawnSync(process.execPath, ['--require', preload, resolve(__dirname, '../scripts/check-backup.js'),
+        '--fail-on-warning', originalArchive], {
+        cwd: dir, encoding: 'utf8',
+        env: { PATH: process.env.PATH, NODE_NO_WARNINGS: '1', TMPDIR: scratch, MODE: mode, FIXTURE_SOURCE: originalArchive },
+      });
+      assert.equal(checked.status, mode === 'stable' ? 0 : 1, checked.stderr);
+      if (mode === 'stable') {
+        assert.match(checked.stdout, /passed its local integrity check/u);
+        assert.equal(checked.stderr, '');
+      } else {
+        assert.equal(checked.stdout, '');
+        assert.match(checked.stderr, /compressed backup archive changed while reading it/u);
+        assert.doesNotMatch(checked.stderr, /synthetic|Cannot read|unexpected end of file/u);
+      }
+      assert.deepEqual(readFileSync(originalArchive), mode === 'truncate' ? original.subarray(0, 12) : original);
+      assert.deepEqual(readdirSync(scratch), []);
+    }
+  });

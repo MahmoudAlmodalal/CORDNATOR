@@ -293,10 +293,13 @@ function checkExcludedReview(db) {
   if (invalid) throw new BackupCheckError('An excluded review record has an invalid type, link, draft, or outcome.');
 }
 
+const sourceStat = filename => statSync(filename, { bigint: true, throwIfNoEntry: false });
+const sourceChanged = (before, after) => ['dev', 'ino', 'size', 'mtimeNs', 'ctimeNs']
+  .some(field => before?.[field] !== after?.[field]);
+
 function stageSqlite(filename, staged) {
   const paths = [filename, filename + '-wal'];
-  const readStats = () => paths.map(path => statSync(path, { bigint: true, throwIfNoEntry: false }));
-  const fields = ['dev', 'ino', 'size', 'mtimeNs', 'ctimeNs'];
+  const readStats = () => paths.map(sourceStat);
   try {
     const before = readStats();
     if (!before[0]?.isFile() || (before[1] && !before[1].isFile())) throw Error();
@@ -305,7 +308,7 @@ function stageSqlite(filename, staged) {
       if (before[1]) copyFileSync(filename + '-wal', staged + '-wal');
     } finally {
       const after = readStats();
-      if (before.some((old, index) => fields.some(field => old?.[field] !== after[index]?.[field]))) {
+      if (before.some((old, index) => sourceChanged(old, after[index]))) {
         throw new BackupCheckError('The source database or its SQLite journal changed while copying. Check a completed backup from stopped n8n.');
       }
     }
@@ -317,8 +320,19 @@ function stageSqlite(filename, staged) {
 
 function stageArchive(filename, staged) {
   const archive = resolve(filename);
+  const before = sourceStat(archive);
+  if (!before?.isFile()) throw new BackupCheckError('Cannot read the compressed backup archive.');
+  try {
+    readArchiveMembers(archive, staged);
+  } finally {
+    if (sourceChanged(before, sourceStat(archive))) {
+      throw new BackupCheckError('The compressed backup archive changed while reading it. Check a completed backup.');
+    }
+  }
+}
+
+function readArchiveMembers(archive, staged) {
   const unreadable = 'Cannot read the compressed backup archive.';
-  if (!statSync(archive, { throwIfNoEntry: false })?.isFile()) throw new BackupCheckError(unreadable);
   // Discard any inherited tar/gzip options, and never emit paths, member
   // names, or diagnostics from the archive tools.
   const env = { PATH: process.env.PATH, LC_ALL: 'C' };
