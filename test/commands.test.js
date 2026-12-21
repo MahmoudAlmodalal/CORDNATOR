@@ -5697,3 +5697,56 @@ test('real card decisions update the needs-deadline count without closing the ta
     ]);
   } finally { db.close(); }
 });
+
+test('long pages of assignments needing a deadline keep trainer scope and intact shortcuts', async t => {
+  const expected = [];
+  const brokenId = 13, longId = 25;
+  const { request, filename } = fixture(t, db => {
+    db.exec("INSERT INTO trainers(id,name,alias) VALUES ('a','مدرّب الصفحات المحدد','أحمد'),('b','مدرّب غير مطلُوب','سارة')");
+    const addTask = db.prepare('INSERT INTO tasks(id,trainer_id,title,status,due_at,due_draft,due_cleared) VALUES (?,?,?,?,?,?,?)');
+    const addRequest = db.prepare(`INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,task_id)
+      VALUES (?,?,'أصل أرشيف تجريبي خصوصي','2026-01-15T10:00:00Z',?,'request','recorded',?)`);
+    const draft = JSON.stringify(parseDue('التسليم بكرا الصبح', '2026-01-15T12:00:00Z').draft);
+    for (let id = 1; id <= 60; id++) {
+      const trainer = id % 3 === 0 ? 'b' : 'a';
+      const optedOut = id % 7 === 0, pending = id % 11 === 0, invalid = id % 17 === 0;
+      const title = (trainer === 'a' ? 'عنوان تجريبي طويل ' : 'عنوان لمدرّب غير مطلوب ') + 'فقرة '.repeat(id === longId ? 1000 : 120);
+      addTask.run(id, trainer, title, 'waiting', invalid ? '2026-02-30T10:00:00Z' : null, pending ? draft : null, optedOut ? 1 : 0);
+      if (id !== brokenId) addRequest.run(id, 'fixture:long-needs-deadline:' + id, trainer, id);
+      if (trainer === 'a' && !optedOut && !pending && !invalid) expected.push(id);
+    }
+  });
+  const saved = () => {
+    const db = openDb(filename);
+    try { return db.prepare('SELECT id,due_at,due_cleared,due_draft,status FROM tasks ORDER BY id').all(); }
+    finally { db.close(); }
+  };
+  const before = saved(), pages = [];
+  const api = { async send(text, replyTo) { pages.push({ text, replyTo }); },
+    async upload() { assert.fail('listing must not export'); }, async card() { assert.fail('listing must not open a card'); } };
+  const command = '/pending يحتاج موعد #أحمد';
+  await request(command, api, 300);
+  assert.ok(pages.length > 2);
+  const found = [];
+  for (const [index, { text, replyTo }] of pages.entries()) {
+    assert.equal(replyTo, 300);
+    assert.ok(text.length <= 4096);
+    assert.match(text, /^تكليفات تحتاج تحديد موعد/u);
+    assert.match(text, /^مدرّب الصفحات المحدد$/mu);
+    assert.doesNotMatch(text, /غير مطلوب|غير مطلُوب|أصل أرشيف تجريبي|2026-02-30/u);
+    if (index > 0) assert.match(text, /متابعة/u);
+    const rows = [...text.matchAll(/(?:\/task (\d+)|#(\d+) · رابط الطلب غير صالح)$/gmu)];
+    assert.ok(rows.length > 0);
+    found.push(...rows.map(match => Number(match[1] ?? match[2])));
+    if (rows.some(match => Number(match[2]) === brokenId)) {
+      assert.match(text, /\/pending روابط الطلبات id a/u);
+      assert.doesNotMatch(text, /\/task 13\b/u);
+    } else assert.doesNotMatch(text, /\/pending روابط الطلبات/u);
+  }
+  assert.ok(found.includes(longId) && found.includes(brokenId));
+  assert.deepEqual(found, expected);
+  const sent = pages.length;
+  await request(command, api, 300);
+  assert.equal(pages.length, sent);
+  assert.deepEqual(saved(), before);
+});
