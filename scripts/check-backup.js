@@ -294,16 +294,23 @@ function checkExcludedReview(db) {
 }
 
 function stageSqlite(filename, staged) {
+  const paths = [filename, filename + '-wal'];
+  const readStats = () => paths.map(path => statSync(path, { bigint: true, throwIfNoEntry: false }));
+  const fields = ['dev', 'ino', 'size', 'mtimeNs', 'ctimeNs'];
   try {
-    if (!statSync(filename).isFile()) throw Error();
-    copyFileSync(filename, staged);
+    const before = readStats();
+    if (!before[0]?.isFile() || (before[1] && !before[1].isFile())) throw Error();
     try {
-      if (!statSync(`${filename}-wal`).isFile()) throw Error();
-      copyFileSync(`${filename}-wal`, `${staged}-wal`);
-    } catch (error) {
-      if (error.code !== 'ENOENT') throw error;
+      copyFileSync(filename, staged);
+      if (before[1]) copyFileSync(filename + '-wal', staged + '-wal');
+    } finally {
+      const after = readStats();
+      if (before.some((old, index) => fields.some(field => old?.[field] !== after[index]?.[field]))) {
+        throw new BackupCheckError('The source database or its SQLite journal changed while copying. Check a completed backup from stopped n8n.');
+      }
     }
-  } catch {
+  } catch (error) {
+    if (error instanceof BackupCheckError) throw error;
     throw new BackupCheckError('Cannot copy the backup file or its SQLite journal.');
   }
 }

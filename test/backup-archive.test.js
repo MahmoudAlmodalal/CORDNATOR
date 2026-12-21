@@ -312,3 +312,48 @@ test('check:backup warns about an unrecognized tracker journal without exposing 
   }
   assert.deepEqual(readFileSync(wal), unrecognized);
 });
+
+test('check:backup refuses a raw SQLite pair that changes while being copied', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'tracker-check-changing-source-'));
+  t.after(() => rmSync(dir, { recursive: true }));
+  const sqlite = join(dir, 'synthetic-raw-tracker.sqlite'), wal = sqlite + '-wal';
+  const preload = join(dir, 'inject-snapshot-change.cjs'), scratch = join(dir, 'scratch');
+  mkdirSync(scratch);
+  const script = resolve(__dirname, '../scripts/check-backup.js');
+  openDb(sqlite).close();
+  const original = readFileSync(sqlite);
+  writeFileSync(preload, [
+    "const fs = require('node:fs');",
+    "const copy = fs.copyFileSync;",
+    "fs.copyFileSync = (source, target, ...args) => {",
+    "  copy(source, target, ...args);",
+    "  if (source !== process.env.FIXTURE_SOURCE) return;",
+    "  const wal = source + '-wal';",
+    "  if (process.env.MODE === 'changed-main') fs.appendFileSync(source, 'changed synthetic data');",
+    "  if (process.env.MODE === 'appeared') fs.writeFileSync(wal, 'created synthetic journal');",
+    "  if (process.env.MODE === 'removed') fs.unlinkSync(wal);",
+    "  if (process.env.MODE === 'replaced') { fs.writeFileSync(wal + '.new', ''); fs.renameSync(wal + '.new', wal); }",
+    "};",
+  ].join('\n'));
+  const verify = mode => spawnSync(process.execPath, ['--require', preload, script, '--fail-on-warning', sqlite], {
+    cwd: dir, encoding: 'utf8',
+    env: { PATH: process.env.PATH, NODE_NO_WARNINGS: '1', TMPDIR: scratch, MODE: mode, FIXTURE_SOURCE: sqlite },
+  });
+  for (const mode of ['stable', 'changed-main', 'appeared', 'removed', 'replaced']) {
+    writeFileSync(sqlite, original);
+    rmSync(wal, { force: true });
+    if (['removed', 'replaced'].includes(mode)) writeFileSync(wal, '');
+    const checked = verify(mode);
+    assert.equal(checked.status, mode === 'stable' ? 0 : 1, checked.stderr);
+    if (mode === 'stable') {
+      assert.match(checked.stdout, /passed its local integrity check/u);
+      assert.equal(checked.stderr, '');
+      assert.deepEqual(readFileSync(sqlite), original);
+    } else {
+      assert.equal(checked.stdout, '');
+      assert.match(checked.stderr, /source database or its SQLite journal changed while copying/u);
+      assert.doesNotMatch(checked.stderr, /synthetic|ENOENT|passed/u);
+    }
+    assert.deepEqual(readdirSync(scratch), []);
+  }
+});
