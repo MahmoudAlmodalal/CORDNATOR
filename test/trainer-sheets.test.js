@@ -4848,6 +4848,7 @@ test('moving a deadline to an unlinked month reports the missing plan until the 
   await press('إزالة الموعد');
   const removalPreview = await report(99, '/planpreview ١');
   assert.match(removalPreview, /معاينة خطة التكليف #1 · 2026-01 · الأسبوع 1/u);
+  assert.doesNotMatch(removalPreview, /لا يوجد موعد تسليم محفوظ|لا يفعّل تذكيرًا/u);
   assert.equal(provisional().due_at, nextDue);
   assert.deepEqual(reads, readsAfterLink);
   assert.equal(batches.length, 3);
@@ -4859,6 +4860,7 @@ test('moving a deadline to an unlinked month reports the missing plan until the 
   const clearedPreview = await report(100, '/planpreview ١');
   assert.match(clearedPreview, /معاينة خطة التكليف #1 · 2025-12 · الأسبوع 4/u);
   assert.match(clearedPreview, /بحسب تاريخ الطلب: 2025-12-28/u);
+  assert.match(clearedPreview, /لا يوجد موعد تسليم محفوظ\. هذا التاريخ لتحديد مكان التكليف في الخطة فقط ولا يفعّل تذكيرًا/u);
   assert.doesNotMatch(clearedPreview, /fake-|تقرير الحضور/u);
   assert.deepEqual(reads, readsAfterLink);
   assert.equal(batches.length, 3);
@@ -4878,6 +4880,17 @@ test('moving a deadline to an unlinked month reports the missing plan until the 
   assert.deepEqual(batches, afterRemoval);
   await tick(nextDue);
   assert.equal(reminders.length, 1, 'clearing and syncing the date does not replay its reminder');
+
+  // Without an original send timestamp, the forwarding date is a plan
+  // fallback too; it likewise must not be presented as a deadline.
+  db.exec("UPDATE messages SET original_at=NULL, received_at='2025-12-29T09:00:00Z' WHERE id=1");
+  const readsBeforeReceiptPreview = [...reads];
+  const receiptPreview = await report(101, '/planpreview ١');
+  assert.match(receiptPreview, /بحسب وقت التحويل: 2025-12-29/u);
+  assert.match(receiptPreview, /لا يوجد موعد تسليم محفوظ[^\n]+لا يفعّل تذكيرًا/u);
+  assert.doesNotMatch(receiptPreview, /fake-|تقرير الحضور/u);
+  assert.deepEqual(reads, readsBeforeReceiptPreview);
+  assert.deepEqual(batches, afterRemoval);
 });
 
 test('/sync only counts valid plan destinations for trainers using Sheets and honors scope', async t => {

@@ -37,6 +37,9 @@ function buildPreview(db, trainers, taskId) {
   const basis = `بحسب ${dates[info.dateSource]}: ${info.day} (بتوقيت القدس).`;
   const lines = [info.week == null ? `معاينة خطة التكليف #${taskId} · ${info.month}`
     : `معاينة خطة التكليف #${taskId} · ${info.month} · الأسبوع ${info.week}`, basis];
+  if (info.dateSource !== 'deadline') {
+    lines.push('لا يوجد موعد تسليم محفوظ. هذا التاريخ لتحديد مكان التكليف في الخطة فقط ولا يفعّل تذكيرًا.');
+  }
   if (info.week == null) {
     lines.push(`لم يُحدَّد الأسبوع: ${problems[info.problem]}.`);
     if (info.mapped && !info.hasDraft) lines.push(`لاختيار أسبوع، أضف رقمه بعد /planweek ${taskId}.`);
