@@ -3,7 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { spawnSync } = require('node:child_process');
-const { mkdtempSync, readFileSync, readdirSync, rmSync } = require('node:fs');
+const { lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join, resolve } = require('node:path');
 const ExcelJS = require('exceljs');
@@ -28,6 +28,34 @@ test('offline demo help lists its scenarios without generating any files', t => 
     assert.match(invalid.stderr, /لعرض التجارب المتاحة: npm run demo:local -- --help/u);
   }
   assert.deepEqual(readdirSync(cwd), []);
+});
+
+test('the offline demo rejects files, directories and dangling links before preparing temporary output', t => {
+  const cwd = mkdtempSync(join(tmpdir(), 'cordnator-demo-occupied-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const script = resolve(__dirname, '../scripts/demo-local.js');
+  const directory = join(cwd, 'synthetic-existing-directory');
+  const file = join(cwd, 'synthetic-existing-file');
+  const link = join(cwd, 'synthetic-dangling-link');
+  const missing = join(cwd, 'synthetic-missing-target');
+  mkdirSync(directory);
+  writeFileSync(join(directory, 'keep.txt'), 'keep this directory content');
+  writeFileSync(file, 'keep this file content');
+  symlinkSync(missing, link, 'dir');
+  for (const target of [directory, file, link]) {
+    const result = spawnSync(process.execPath, [script, '--deadline-conflict', target], {
+      cwd, env: { TMPDIR: missing, NODE_NO_WARNINGS: '1' }, encoding: 'utf8',
+    });
+    assert.equal(result.status, 1);
+    assert.equal(result.stdout, '');
+    assert.match(result.stderr, /^مسار الإخراج موجود بالفعل\. اختر اسمًا جديدًا/u);
+    assert.doesNotMatch(result.stderr, /synthetic-|EEXIST|ENOENT/u);
+  }
+  assert.equal(readFileSync(file, 'utf8'), 'keep this file content');
+  assert.equal(readFileSync(join(directory, 'keep.txt'), 'utf8'), 'keep this directory content');
+  assert.deepEqual(readdirSync(directory), ['keep.txt']);
+  assert.equal(lstatSync(link).isSymbolicLink(), true);
+  assert.deepEqual(readdirSync(cwd).sort(), ['synthetic-dangling-link', 'synthetic-existing-directory', 'synthetic-existing-file']);
 });
 
 test('the offline demo produces a before-and-after transcript and real synthetic exports', async t => {

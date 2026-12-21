@@ -2,7 +2,7 @@
 
 const assert = require('node:assert/strict');
 const { spawnSync } = require('node:child_process');
-const { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
+const { copyFileSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { dirname, join, resolve } = require('node:path');
 const { run } = require('../src/runtime');
@@ -585,13 +585,22 @@ async function deadlineConflictReview({ cards, messages, forward, update, messag
   ];
 }
 
+const occupiedOutput = 'مسار الإخراج موجود بالفعل. اختر اسمًا جديدًا؛ لم يُستبدل أي ملف.';
+
 function writeExample(output, lines, workbooks) {
-  mkdirSync(output); // Require a fresh directory; never overwrite existing sample files.
+  // Recheck atomically in case another process created the path during generation.
+  try { mkdirSync(output); }
+  catch (error) {
+    if (error.code === 'EEXIST') throw new Error(occupiedOutput);
+    throw error;
+  }
   writeFileSync(join(output, 'اقرأني.txt'), lines.join('\n') + '\n', { flag: 'wx' });
   for (const [name, bytes] of workbooks) writeFileSync(join(output, name), bytes, { flag: 'wx' });
 }
 
 async function demo(output, mode) {
+  // lstat counts dangling links as existing without following them.
+  if (lstatSync(output, { throwIfNoEntry: false })) throw new Error(occupiedOutput);
   const work = mkdtempSync(join(tmpdir(), 'cordnator-local-demo-'));
   try {
     const chat = { id: 11, type: 'private' };
