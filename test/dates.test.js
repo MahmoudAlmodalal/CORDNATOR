@@ -3776,6 +3776,27 @@ test('tonight offered as an alternative never silently becomes tomorrow at New Y
   }
 });
 
+test('date introducers after tonight do not silently settle a competing deadline', () => {
+  const at = '2026-12-31T10:00:00Z';
+  for (const option of [
+    'مساء غداً الساعة ٨ مساءً',
+    'صباح بكرا الساعة ٨',
+    'يوم بكرا الساعة ٢٠:٠٠',
+    'في ٢٠٢٧-٠١-٠١ الساعة ٢٠:٠٠',
+    'بتاريخ ٢٠٢٧-٠١-٠١ الساعة ٢٠:٠٠',
+  ]) {
+    const { dueAt, draft } = parseDue('أرسل التقرير الليلة أو ' + option, at);
+    assert.equal(dueAt, null, option);
+    assert.deepEqual(draft, { page: '2026-12-31', day: null, hour: null, minute: 0,
+      period: null, deliveryConflictReview: true }, option);
+  }
+  for (const text of [
+    'أرسل التقرير مساء غداً الساعة ٨ مساءً',
+    'أرسل تقرير الليلة أو تقرير يوم التدريب بكرا الساعة ٢٠:٠٠',
+    'أرسل التقرير مساء غداً الساعة ٨ مساءً؛ المدرب موجود الليلة',
+  ]) assert.equal(parseDue(text, at).dueAt, '2027-01-01T18:00:00.000Z', text);
+});
+
 test('separate competing delivery clauses require a fresh date and time', () => {
   const at = '2026-12-31T14:00:00Z';
   for (const phrase of [

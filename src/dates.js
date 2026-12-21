@@ -860,7 +860,9 @@ const weekdayWithShortDate = dayPhrase(String.raw`(?:${weekdayAlternation})(?:${
 const clockSlash = String.raw`(?<=(?<![\d:])${exactClock})[^\S\r\n]*/[^\S\r\n]*(?=(?:الساع[ةه][^\S\r\n]*)?${exactClock}(?![\p{L}\p{M}\p{N}_:]))`;
 const alternativeDays = /(?<![\p{L}\p{M}\p{N}_])او(?![\p{L}\p{M}\p{N}_])/u;
 const tonightOption = dayPhrase(String.raw`(?:الليل[ةه]|هالليل[ةه])(?=$|${inlineSpace}(?:الساع[ةه](?![\p{L}\p{M}\p{N}_])|\d{1,2}:))`);
-const dateOptionAtStart = new RegExp(String.raw`^${inlineSpace}[وف]?(?:${mixedDateEndpoint})(?![\p{L}\p{M}\p{N}_])`, 'u');
+// Skip only a written date/period introducer, not arbitrary prose from a title
+// or an availability clause that happens to mention a date later on.
+const dateOptionAtStart = new RegExp(String.raw`^[وف]?(?:(?:صباحا?|مساء|يوم|في|بتاريخ)${inlineSpace})?(?:${mixedDateEndpoint})(?![\p{L}\p{M}\p{N}_])`, 'u');
 function splitOutsideNumberedCalendarDays(text, splitOn, keepSeparator) {
   const compact = [...text.matchAll(compactNumberedCalendarDays), ...text.matchAll(compactNamedCalendarDays)]
     .sort((a, b) => a.index - b.index);
@@ -1409,7 +1411,7 @@ function parseDueWording(normalized, anchorIso, anchor, delivery) {
     const bareOption = night.index === 0;
     return (bareOption && candidates[i - 1]?.some(Boolean)) ||
       ((bareOption || deliveryInstruction.test(option) || deliveryLabel.test(option)) &&
-        candidates[i + 1]?.some(Boolean) && dateOptionAtStart.test(clauses[i + 1]));
+        candidates[i + 1]?.some(Boolean) && dateOptionAtStart.test(clauses[i + 1].trim()));
   })) {
     return finish({ page: anchor, day: null, hour: null, minute: 0, period: null, deliveryConflictReview: true });
   }
