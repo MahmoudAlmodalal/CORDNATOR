@@ -260,6 +260,7 @@ test('a restored delivery conflict stays in private review without sending an un
     api: {
       async card(id, body) { id ??= 101 + cards.size; cards.set(id, body); return id; },
       async send(text, replyTo) { sends.push({ text, replyTo }); },
+      async answer() {},
       async upload(name) { uploads.push(name); },
     },
   };
@@ -336,5 +337,34 @@ test('a restored delivery conflict stays in private review without sending an un
   assert.equal(resolved.status, 0, resolved.stderr);
   assert.equal(resolved.stderr, '');
   assert.doesNotMatch(resolved.stdout, /awaiting a delivery deadline decision/u);
+  const readBlocked = () => {
+    const db = openDb(restored);
+    try {
+      return { ...db.prepare(`SELECT t.due_at, t.due_draft, t.last_reminder_for, m.draft
+        FROM tasks t JOIN messages m ON m.id=t.id WHERE t.id=24`).get() };
+    } finally { db.close(); }
+  };
+  const blocked = readBlocked();
+  assert.ok(blocked.draft);
+  assert.equal(blocked.due_at, null);
+  await update(restored, 26, '/correction 24');
+  const button = cards.get(102).reply_markup.inline_keyboard.flat().find(item => item.text === 'إلغاء');
+  assert.ok(button, 'the restored correction card permits cancellation');
+  const cancel = { callback_query: { id: 'synthetic-cancel-24', from, data: button.callback_data,
+    message: { message_id: 102, chat } } };
+  await run({ ...options, filename: restored, update: cancel });
+  await run({ ...options, filename: restored, update: cancel });
+  assert.deepEqual(readBlocked(), { ...blocked, draft: null });
+  await update(restored, 27, '/pending توضيح الموعد تضارب');
+  assert.equal(sends.at(-1).replyTo, 27);
+  assert.deepEqual([...sends.at(-1).text.matchAll(/\/task (\d+)/gu)].map(match => Number(match[1])), [24]);
+  const reopened = check();
+  assert.equal(reopened.status, 0, reopened.stderr);
+  assert.equal(reopened.stderr, '');
+  assert.match(reopened.stdout, /Open assignments awaiting a delivery deadline decision: 1\./u);
+  assert.doesNotMatch(reopened.stdout, /#24|كشف الحضور/u);
+  await run({ ...options, filename: restored });
+  assert.equal(sends.filter(message => /الموعد:.*بتوقيت القدس/u.test(message.text)).length, 1);
+  assert.deepEqual(readBlocked(), { ...blocked, draft: null });
   assert.deepEqual(readFileSync(original), originalBytes, 'exercise only the restored copy');
 });
