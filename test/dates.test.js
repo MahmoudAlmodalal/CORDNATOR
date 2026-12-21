@@ -3890,3 +3890,22 @@ test('a later meeting or lecture cannot determine a separately labeled delivery 
   const competing = parseDue('أرسل التقرير؛ موعد التسليم السبت الساعة ١٨:٣٠؛ موعد التسليم الأحد الساعة ١٧؛ الاجتماع بكرا الساعة ١٧', at);
   assert.deepEqual([competing.dueAt, competing.draft?.deliveryConflictReview], [null, true]);
 });
+
+test('all trailing context clauses must be independent before isolating a delivery deadline', () => {
+  const at = '2026-12-31T14:00:00Z';
+  const availability = 'أنا موجودة بكرا الساعة ١٧ بتوقيت القاهرة';
+  const meeting = 'الاجتماع الأحد الساعة ١٦';
+  const lecture = 'عندي محاضرة الاثنين الساعة ١٠';
+  for (const context of [[availability, meeting], [meeting, availability, lecture]]) {
+    const parse = timing => parseDue('أرسل التقرير: موعد التسليم ' + timing + '؛ ' + context.join('؛ '), at);
+    assert.equal(parse('السبت الساعة ١٨:٣٠').dueAt, '2027-01-02T16:30:00.000Z');
+    const day = parse('السبت');
+    assert.deepEqual([day.dueAt, day.draft?.day, day.draft?.hour], [null, '2027-01-02', null]);
+    const clock = parse('الساعة ١٨:٣٠');
+    assert.deepEqual([clock.dueAt, clock.draft?.day, clock.draft?.hour], [null, null, 18]);
+    const foreign = parse('السبت الساعة ١٨:٣٠ بتوقيت القاهرة');
+    assert.deepEqual([foreign.dueAt, foreign.draft?.zoneReview], [null, true]);
+  }
+  const competing = parseDue('أرسل التقرير؛ موعد التسليم السبت الساعة ١٨:٣٠؛ الاجتماع الأحد الساعة ١٦؛ موعد التسليم الاثنين الساعة ١٧', at);
+  assert.deepEqual([competing.dueAt, competing.draft?.deliveryConflictReview], [null, true]);
+});

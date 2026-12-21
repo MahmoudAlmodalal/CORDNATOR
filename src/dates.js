@@ -1097,22 +1097,25 @@ function isSeparateAvailability(clause, anchor) {
 }
 
 function labeledDeliveryBeforeContext(text, anchor) {
-  // Only isolate a labeled deadline when the title and trailing context
-  // are independent, and no extra claim or correction could change it.
-  const parts = /^([^:،,؛;\r\n()«»"“”]+)(?::|[،,؛;\r\n]+)\s*([^،,؛;\r\n()«»"“”]+)[،,؛;\r\n]+\s*([^،,؛;\r\n()«»"“”]+)$/u.exec(text.trim());
-  if (!parts) return null;
-  const [, rawTitle, rawDelivery, context] = parts;
-  const title = rawTitle.trim(), delivery = rawDelivery.trim();
-  if (!deliveryLabel.test(delivery) || hasOtherEventMention(delivery) ||
+  // Only isolate a labeled deadline if every trailing clause is recognized
+  // context. Preserve grouped text, competing claims and corrections.
+  const trimmed = text.trim();
+  if (/[()«»"“”]/u.test(trimmed)) return null;
+  const head = /^([^:،,؛;\r\n]+)(?::|[،,؛;\r\n]+)\s*/u.exec(trimmed);
+  if (!head) return null;
+  const title = head[1].trim();
+  const [delivery, ...contexts] = trimmed.slice(head[0].length).split(clauseBreak).map(clause => clause.trim());
+  if (!contexts.length || !deliveryLabel.test(delivery) || hasOtherEventMention(delivery) ||
       !isNeutralRequestTitle(title, anchor) || beforeEvent.test(title) || hasOtherEventMention(title) ||
       inlineDayCorrection.test(title) || embeddedDeliveryPromise.test(title)) return null;
-  const availability = availabilityStart.test(context) && isSeparateAvailability(context, anchor);
-  const session = separateSession.exec(context);
-  const details = session?.index === 0 ? context.slice(session[0].length) : '';
-  const independentSession = details && !embeddedDelivery.test(details) && !embeddedDeliveryPromise.test(details) &&
-    !inlineDayCorrection.test(details) && isSeparateEvent(context, anchor);
-  if (!availability && !independentSession) return null;
-  return { text: delivery };
+  const independentContext = context => {
+    if (availabilityStart.test(context) && isSeparateAvailability(context, anchor)) return true;
+    const session = separateSession.exec(context);
+    const details = session?.index === 0 ? context.slice(session[0].length) : '';
+    return Boolean(details && !embeddedDelivery.test(details) && !embeddedDeliveryPromise.test(details) &&
+      !inlineDayCorrection.test(details) && isSeparateEvent(context, anchor));
+  };
+  return contexts.every(independentContext) ? { text: delivery } : null;
 }
 
 function normalizeAvailabilitySeparator(text, anchor) {
