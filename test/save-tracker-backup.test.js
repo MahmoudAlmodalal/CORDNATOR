@@ -8,6 +8,7 @@ const { tmpdir } = require('node:os');
 const { delimiter, dirname, join, resolve } = require('node:path');
 
 const { openDb } = require('../src/db');
+const { DatabaseSync } = require('node:sqlite');
 
 const gnuTar = spawnSync('tar', ['--version'], { encoding: 'utf8' }).stdout?.includes('GNU tar');
 
@@ -139,6 +140,14 @@ test('n8n backup never clobbers a prior archive or exposes a partial one',
         assert.equal(tar.status, 0, tar.stderr);
         return source;
       };
+      const badPageSize = Buffer.from(validDb);
+      badPageSize.writeUInt16BE(513, 16);
+      const largePageFile = join(dir, 'large-page.sqlite');
+      const largePageDb = new DatabaseSync(largePageFile);
+      try { largePageDb.exec('PRAGMA page_size=65536; CREATE TABLE demo(value TEXT);'); }
+      finally { largePageDb.close(); }
+      const largePage = readFileSync(largePageFile);
+      assert.equal(largePage.readUInt16BE(16), 1);
       const emptyN8n = makeArchive('empty-n8n', Buffer.alloc(0), validDb);
       const emptyTracker = makeArchive('empty-tracker', validDb, Buffer.alloc(0));
       const output = join(dir, 'empty-member.tar.gz');
@@ -149,6 +158,9 @@ test('n8n backup never clobbers a prior archive or exposes a partial one',
         [makeArchive('wrong-n8n', Buffer.alloc(4096, 65), validDb), [], /n8n database does not have a valid SQLite header/u],
         [makeArchive('wrong-tracker', validDb, Buffer.alloc(4096, 65)), ['--allow-no-tracker'], /tracker database does not have a valid SQLite header/u],
         [makeArchive('truncated-tracker', validDb, validDb.subarray(0, 16)), [], /tracker database does not have a valid SQLite header/u],
+        [makeArchive('invalid-page-size', validDb, badPageSize), [], /tracker database does not have a valid SQLite header/u],
+        [makeArchive('partial-n8n-page', validDb.subarray(0, -1), validDb), [], /n8n database has an incomplete SQLite page/u],
+        [makeArchive('partial-tracker-page', validDb, largePage.subarray(0, -1)), ['--allow-no-tracker'], /tracker database has an incomplete SQLite page/u],
       ]) {
         const result = check('okay', output, flags, source);
         assert.equal(result.status, 1, result.stderr);
@@ -156,7 +168,7 @@ test('n8n backup never clobbers a prior archive or exposes a partial one',
         assert.ok(!readdirSync(dir).includes('empty-member.tar.gz'));
         assert.deepEqual(readFileSync(saved), bytes);
       }
-      const emptyJournal = makeArchive('empty-journal', validDb, validDb);
+      const emptyJournal = makeArchive('empty-journal', validDb, largePage);
       const created = check('okay', output, [], emptyJournal);
       assert.equal(created.status, 0, created.stderr);
       assert.deepEqual(readFileSync(output), readFileSync(emptyJournal));
