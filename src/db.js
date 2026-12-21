@@ -218,6 +218,7 @@ function transaction(db, work) {
 }
 
 class TrainerDirectoryError extends Error {}
+class TrainerDisplayNameError extends TrainerDirectoryError {}
 
 // Only validate that a label has something to display. Do not strip direction
 // marks or joiners from a real name before storing or showing it.
@@ -232,7 +233,7 @@ function readDirectory(trainers) {
       throw new TrainerDirectoryError('Each trainer needs a unique 1–24 character ASCII ID');
     }
     if (typeof trainer.name !== 'string' || !visibleNameCharacter.test(trainer.name)) {
-      throw new TrainerDirectoryError('Each trainer name must contain a visible character');
+      throw new TrainerDisplayNameError('Each trainer name must contain a visible character');
     }
     const identity = trainer.telegram_id;
     if (identity != null && (!(typeof identity === 'string' || typeof identity === 'number')
@@ -273,4 +274,4 @@ function loadTrainers(db, trainers) {
 }
 
 module.exports = { openDb, initSchema, transaction, readDirectory, loadTrainers, markDirty, additiveColumns,
-  lastReplyMigrationKey, pendingOutcomeMigrationKey, TrainerDirectoryError };
+  lastReplyMigrationKey, pendingOutcomeMigrationKey, TrainerDirectoryError, TrainerDisplayNameError };

@@ -12,7 +12,7 @@ const { summaryDeliveryStatus, deadlineDecisionStatus, pendingCardCounts, blocke
   reminderReceiptCommand, unconfirmedReminderCommand, needsDeadlineCount, needsDeadlineCommand, invalidDeadlineCount, invalidDeadlineCommand, damagedDraftCommand,
   brokenRequestLinksCommand, brokenRequestLinkCount, brokenRequestReviewCommand, unassignedIntakeCommand, blockedCorrectionCommand, zoneDecisionCommand, deliveryConflictCommand } = require('./summary');
 const { scheduledCheckTimestamp, scheduledExecutionStart, scheduledResult } = require('./schedule-status');
-const { readDirectory } = require('./db');
+const { readDirectory, TrainerDisplayNameError } = require('./db');
 const { parseTrainerScope, trainersMatchingAlias, oneLineTrainerName } = require('./trainers');
 const { awaitingIntake, isForwarded, brokenRequestCardLink } = require('./archive');
 const { awaitingReview } = require('./replies');
@@ -650,6 +650,12 @@ function groupedKpiStatusText(db, trainerId) {
   return '';
 }
 
+function trainerDirectoryHint(error) {
+  return error instanceof TrainerDisplayNameError
+    ? '\nأحد أسماء المدرّبين لا يحتوي على حرف أو رمز ظاهر. صحّح حقل name في الدليل، ثم أعد الفحص.'
+    : '';
+}
+
 function buildReport(db, trainers, { month, alias, localId, splitLine }, asOf, { runtime = 'n8n', oneDriveConfigured = true, oneDriveMissing = [], chatId }) {
   if (splitLine) return 'اكتب أمر /sync واختياراته في سطر واحد، مثل /sync 2026-01 id a.';
   if (month === null) return runtime === 'Cloudflare'
@@ -657,8 +663,9 @@ function buildReport(db, trainers, { month, alias, localId, splitLine }, asOf, {
     : 'اكتب الشهر بصيغة السنة-الشهر مثل /sync 2026-01، أو اختر مدرّبًا مثل /sync #أحمد. استخدم /sync لعرض الكل.';
   let directoryIssue = '';
   if (runtime === 'Cloudflare') {
-    try { readDirectory(trainers); } catch {
-      directoryIssue = '\n\nدليل المدربين في Cloudflare غير صالح أو تعذّر قراءته. افحص إعداد TRAINERS_JSON قبل استئناف المعالجة أو التصدير.\nيمكنك عرض القوائم وفتح البطاقات المحفوظة، وتظلّ تذكيرات المواعيد متاحة في المحادثة الخاصة.';
+    try { readDirectory(trainers); } catch (error) {
+      directoryIssue = '\n\nدليل المدربين في Cloudflare غير صالح أو تعذّر قراءته. افحص إعداد TRAINERS_JSON قبل استئناف المعالجة أو التصدير.' +
+        trainerDirectoryHint(error) + '\nيمكنك عرض القوائم وفتح البطاقات المحفوظة، وتظلّ تذكيرات المواعيد متاحة في المحادثة الخاصة.';
     }
   }
   const status = [oneDriveStatusText(db, asOf, oneDriveConfigured, runtime === 'Cloudflare' && !directoryIssue, oneDriveMissing), telegramStatusText(db, asOf),
@@ -672,10 +679,10 @@ function buildReport(db, trainers, { month, alias, localId, splitLine }, asOf, {
     return `${scopeNotice}${status}${directoryIssue}\n\nمزامنة Google Sheets غير متاحة في نسخة Cloudflare.`;
   }
   let directory;
-  try { directory = readDirectory(trainers); } catch {
+  try { directory = readDirectory(trainers); } catch (error) {
     const scopeNotice = month || alias || localId
       ? 'هذه حالة عامة؛ تعذّر تطبيق فلتر الشهر أو المدرّب على Google Sheets.\n\n' : '';
-    return `${scopeNotice}${status}\n\nتعذّر قراءة دليل المدربين أو أن بياناته غير صالحة. افحص ملف trainers.json قبل استئناف المعالجة.\nاستخدم /pending لعرض التكليفات المحفوظة. تستمرّ تذكيرات المواعيد المحفوظة في المحادثة الخاصة، بينما تتوقّف معالجة الرسائل الجديدة والرفع والمزامنة حتى تصحيح الدليل.`;
+    return `${scopeNotice}${status}\n\nتعذّر قراءة دليل المدربين أو أن بياناته غير صالحة. افحص ملف trainers.json قبل استئناف المعالجة.${trainerDirectoryHint(error)}\nاستخدم /pending لعرض التكليفات المحفوظة. تستمرّ تذكيرات المواعيد المحفوظة في المحادثة الخاصة، بينما تتوقّف معالجة الرسائل الجديدة والرفع والمزامنة حتى تصحيح الدليل.`;
   }
   let targets;
   try { targets = sheetTargets(trainers); } catch (error) {

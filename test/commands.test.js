@@ -5633,6 +5633,35 @@ test('n8n sync help distinguishes local reports from scheduled writes and leaves
   finally { db.close(); }
 });
 
+test('n8n sync explains a non-visible trainer name without exposing directory values', async t => {
+  const { request, options, filename } = fixture(t, db => db.exec(`
+    INSERT INTO trainers(id,name,alias,active) VALUES ('saved','مدرّب قديم','قديم',1);
+    INSERT INTO tasks(id,trainer_id,title) VALUES (1,'saved','تكليف وهمي محفوظ');
+    INSERT INTO settings(key,value) VALUES ('export_pending','1');`));
+  options.trainers = [{ id: 'synthetic-hidden-record', name: '\u200f\u200b', telegram_id: '775555555' }];
+  const sent = [];
+  const api = { async send(text) { sent.push(text); },
+    async upload() { assert.fail('sync report must not upload'); },
+    get sheets() { assert.fail('sync report must not open a workbook'); } };
+  await request('/sync', api, 91, 99);
+  await request('/sync', api, 91, 7, 'group');
+  assert.deepEqual(sent, []);
+  await request('/sync', api, 91);
+  assert.match(sent[0], /trainers\.json/u);
+  assert.match(sent[0], /أحد أسماء المدرّبين لا يحتوي على حرف أو رمز ظاهر\. صحّح حقل name/u);
+  assert.match(sent[0], /تستمرّ تذكيرات المواعيد المحفوظة/u);
+  assert.doesNotMatch(sent[0], /synthetic-hidden-record|775555555|تكليف وهمي محفوظ|[\u200f\u200b]/u);
+  options.trainers = null;
+  await request('/sync', api, 92);
+  assert.match(sent[1], /trainers\.json/u);
+  assert.doesNotMatch(sent[1], /حرف أو رمز ظاهر/u);
+  const db = openDb(filename);
+  try {
+    assert.deepEqual(db.prepare('SELECT id FROM trainers').all().map(row => row.id), ['saved']);
+    assert.equal(db.prepare("SELECT value FROM settings WHERE key='export_pending'").get().value, '1');
+  } finally { db.close(); }
+});
+
 test('unknown help topics reply once without retrying queued work', async t => {
   const { request, filename } = fixture(t, db => {
     db.exec("INSERT INTO settings(key,value) VALUES ('export_pending','1')");

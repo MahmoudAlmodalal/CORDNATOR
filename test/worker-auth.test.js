@@ -1545,6 +1545,9 @@ for (const [kind, directory] of [
   assert.equal(sent.length, 1);
   assert.equal(sent[0].reply_parameters.message_id, 3);
   assert.match(sent[0].text, /دليل المدربين في Cloudflare غير صالح[^\n]+TRAINERS_JSON/u);
+  if (kind === 'an invisible-only trainer name') {
+    assert.match(sent[0].text, /أحد أسماء المدرّبين لا يحتوي على حرف أو رمز ظاهر\. صحّح حقل name/u);
+  } else assert.doesNotMatch(sent[0].text, /حرف أو رمز ظاهر/u);
   assert.match(sent[0].text, /انتهى الفحص مع مشكلة/u);
   assert.match(sent[0].text, /مزامنة Google Sheets غير متاحة في نسخة Cloudflare/u);
   assert.doesNotMatch(sent[0].text, /synthetic-private-trainer|private-fixture|اسم محفوظ خاص/u);
