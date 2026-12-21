@@ -226,6 +226,7 @@ async function check(bundle, tooling) {
             const outcome = recoveryNoticeOutcome;
             recoveryNoticeOutcome = null;
             if (outcome === 'missing-receipt') return Response.json({ ok: true, result: { chat: { id: 7 } } });
+            if (outcome === 'wrapped-timeout') return Response.json({ ok: false, error_code: 408 }, { status: 400 });
             if (outcome === 'rejected') return Response.json({ ok: false, error_code: 429 }, { status: 429 });
           }
           if (/^(?:فات موعد|حان موعد) تكليف /u.test(message.text)) {
@@ -234,6 +235,7 @@ async function check(bundle, tooling) {
             reminderOutcome = null;
             if (outcome === 'rejected') return Response.json({ ok: false, error_code: 403 }, { status: 403 });
             if (outcome === 'missing-receipt') return Response.json({ ok: true, result: { chat: { id: 7 } } });
+            if (outcome === 'wrapped-timeout') return Response.json({ ok: false, error_code: 408 }, { status: 400 });
           }
           return Response.json({ ok: true, result: { message_id: 100 + sends.length, chat: { id: 7 } } });
         } } },
@@ -514,7 +516,7 @@ async function check(bundle, tooling) {
     const rejectedList = await dueReminders(107);
     assert.match(rejectedList, /2020-01-15 17:30[^\n]+\/task 101/u);
     assert.doesNotMatch(rejectedList, possibleDelivery);
-    reminderOutcome = 'missing-receipt';
+    reminderOutcome = 'wrapped-timeout';
     await tick(500);
     assert.match(await status(103), /محاولات تذكير بلا تأكيد وصول: 1/u);
     const uncertainList = await dueReminders(108);
@@ -528,15 +530,19 @@ async function check(bundle, tooling) {
     assert.match(sends.at(-1).text, /\/task 101 · أحمد · 2020-01-15 17:30/u);
     assert.doesNotMatch(sends.at(-1).text, /تقرير التذكير التجريبي/u);
     assert.equal(reminderAttempts.length, 2, 'viewing the restored report is not a delivery attempt');
+    reminderOutcome = 'missing-receipt';
+    await tick(500);
+    assert.match(await status(111), /محاولات تذكير بلا تأكيد وصول: 1/u);
     await tick(200);
     assert.doesNotMatch(await status(106), /محاولات تذكير بلا تأكيد وصول/u);
     const confirmedList = await dueReminders(110);
     assert.match(confirmedList, /لا توجد تذكيرات مستحقة غير مؤكّدة/u);
     assert.doesNotMatch(confirmedList, /قد يكون التذكير وصل بلا تأكيد|\/task 101/u);
     await tick(200);
-    assert.equal(reminderAttempts.length, 3, 'a confirmed retry is not repeated');
+    assert.equal(reminderAttempts.length, 4, 'a confirmed retry is not repeated');
     assert.ok(reminderAttempts.every(reminder => reminder.reply_parameters?.message_id === reminderCard));
     console.log('Local workerd kept the uncertain reminder through restart and cleared it only after a confirmed retry.');
+    console.log('Local workerd kept a wrapped Telegram timeout unconfirmed across restart without sending during read-only reporting.');
     console.log('The private due-reminder list marked possible delivery across restart and did not send a reminder.');
 
     stateDir = mkdtempSync(join(dataDir, 'deadline-upgrade-probe-'));
@@ -982,7 +988,7 @@ async function check(bundle, tooling) {
     const beforeNotices = sends.length;
     const uncertainCommand = { message_id: 1102, text: '/pending' };
     const rejectedCommand = { message_id: 1103, text: '/pending' };
-    recoveryNoticeOutcome = 'missing-receipt';
+    recoveryNoticeOutcome = 'wrapped-timeout';
     await webhook(uncertainCommand, null);
     assert.equal(sends.length, beforeNotices + 1);
     assert.match(sends.at(-1).text, /أرسل الأمر نفسه كرسالة جديدة/u);
@@ -1013,7 +1019,7 @@ async function check(bundle, tooling) {
       assert.deepEqual(JSON.parse(get.get('pending_report:7:1102').value), { recoveryNotice: 'unconfirmed' });
       assert.equal(get.get('pending_report:7:1103').value, '{}');
     } finally { recovered.close(); }
-    console.log('Local workerd did not replay an uncertain report recovery notice after restart and retried a definite rejection.');
+    console.log('Local workerd did not replay a report recovery notice after a wrapped Telegram timeout and restart, but retried a definite rejection.');
 
     const legacyPages = ['Synthetic accepted legacy page', 'Synthetic rejected legacy page', 'Synthetic last legacy page'];
     const legacyKey = 'pending_report:7:1105';
