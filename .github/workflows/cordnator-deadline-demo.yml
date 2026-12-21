@@ -1,0 +1,50 @@
+name: CORDNATOR synthetic deadline demo
+
+on:
+  push:
+    branches: [dot/improve-cordnator]
+    paths:
+      - .github/workflows/cordnator-deadline-demo.yml
+      - scripts/demo-local.js
+      - test/demo.test.js
+
+permissions:
+  contents: read
+
+jobs:
+  deadline-demo:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - name: Install locked dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Check the blank and confirmed cells in the synthetic workbooks
+        run: node --test --test-name-pattern='offline deadline conflict demo' test/demo.test.js
+      - name: Prepare only the synthetic download files
+        id: sample
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$(mktemp -d "$RUNNER_TEMP/cordnator-demo-XXXXXX")"
+          env -i PATH="$PATH" HOME="$HOME" CI=1 node scripts/demo-local.js --deadline-conflict "$work/example"
+          mkdir "$work/download"
+          for file in 'اقرأني.txt' 'متابعة التكليفات قبل تأكيد الموعد.xlsx' 'متابعة التكليفات.xlsx'; do
+            test -f "$work/example/$file" && test ! -L "$work/example/$file" && test -s "$work/example/$file" || exit 1
+            cp -- "$work/example/$file" "$work/download/$file"
+          done
+          printf 'بيانات تجريبية فقط، دون اتصال بالخدمات.\nSource revision: %s\n' "$GITHUB_SHA" > "$work/download/revision.txt"
+          printf 'directory=%s\n' "$work/download" >> "$GITHUB_OUTPUT"
+      - name: Upload deadline comparison
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cordnator-deadline-example-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ steps.sample.outputs.directory }}
+          if-no-files-found: error
+          retention-days: 14

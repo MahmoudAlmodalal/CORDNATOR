@@ -43,6 +43,8 @@ npm run demo:local -- --deadline-conflict ./cordnator-deadline-conflict
 
 افتح `اقرأني.txt` في المجلد الناتج لترى بطاقة التكليف، وقائمة التضارب، والردّ على ساعةٍ بلا تاريخ، ثم التذكير الوحيد بعد تأكيد الموعد الكامل. قارن ملفّ المتابعة قبل التأكيد بملفّ المتابعة النهائي: تبقى خانة الموعد فارغة إلى أن يحفظ المنسّق التاريخ والساعة. المثال يعمل محليًا دون إعداد Telegram أو الاتصال به.
 
+يمكنك تنزيل المثال دون تشغيل Node.js من قسم **Artifacts** في [نتائج تجربة المواعيد على GitHub](https://github.com/MahmoudAlmodalal/CORDNATOR/actions/workflows/cordnator-deadline-demo.yml). يُنشأ التنزيل على فرع التطوير عند تعديل التجربة أو اختبارها أو ملف الفحص، ويحتوي على الملفَّين والسجلّ العربي ورقم النسخة. يتطلّب [تسجيل الدخول وصلاحية قراءة المستودع](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/download-workflow-artifacts)، ويبقى متاحًا 14 يومًا.
+
 لتشغيل الاختبارات محليًا، استخدم Node.js 22.16 أو أحدث.
 
 ```sh
