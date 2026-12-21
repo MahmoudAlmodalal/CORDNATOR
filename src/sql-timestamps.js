@@ -23,7 +23,8 @@ const instantMillis = seconds => seconds == null ? NaN : Math.round(seconds * 10
 
 function confirmedAtMillis(value, asOf) {
   const match = typeof value === 'string' && /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d{1,3}))?Z$/u.exec(value);
-  if (!match) return null;
+  // Use civil calendar years as the archive and deadline readers do.
+  if (!match || match[1].startsWith('0000-')) return null;
   const canonical = `${match[1]}.${(match[2] ?? '').padEnd(3, '0')}Z`;
   const time = Date.parse(canonical);
   // Date.parse may normalize impossible dates. Never show that result, or a

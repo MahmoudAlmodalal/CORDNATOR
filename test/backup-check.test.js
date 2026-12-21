@@ -276,7 +276,7 @@ test('backup validation warns about a bad last OneDrive success time without rej
       { cwd: dir, env: {}, encoding: 'utf8' });
     assert.equal(result.status, 0, result.stderr);
     assert.match(result.stdout, /passed its local integrity check/u);
-    assert.doesNotMatch(result.stdout + result.stderr, /private-export-success|fixture timestamp|2099-01-01|2026-02-30|export_last_success|[a-f0-9]{64}/u);
+    assert.doesNotMatch(result.stdout + result.stderr, /private-export-success|fixture timestamp|2099-01-01|2026-02-30|0000-01-01|export_last_success|[a-f0-9]{64}/u);
     assert.deepEqual(readFileSync(filename), original);
     assert.deepEqual(readdirSync(dir), files);
     return result.stderr;
@@ -285,7 +285,7 @@ test('backup validation warns about a bad last OneDrive success time without rej
   assert.doesNotMatch(check(), warning);
   save('2020-12-14T08:00:00Z');
   assert.doesNotMatch(check(), warning);
-  for (const value of ['fixture timestamp', '2026-02-30T08:00:00Z', '2099-01-01T00:00:00Z']) {
+  for (const value of ['fixture timestamp', '2026-02-30T08:00:00Z', '2099-01-01T00:00:00Z', '0000-01-01T00:00:00Z']) {
     save(value);
     const output = check();
     assert.match(output, warning);

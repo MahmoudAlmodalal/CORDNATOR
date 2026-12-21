@@ -1497,17 +1497,18 @@ test('/sync does not report impossible or future saved timestamps as confirmed p
       put.run('google_sheets_status:fake-sheet-march', JSON.stringify({ lastSuccess: sheets }));
     } finally { db.close(); }
   };
-  for (const [index, bad] of ['2026-02-30T08:00:00.000Z', '2026-03-04T08:00:00.000Z'].entries()) {
+  const invalid = ['2026-02-30T08:00:00.000Z', '2026-03-04T08:00:00.000Z', '0000-01-01T00:00:00Z'];
+  for (const [index, bad] of invalid.entries()) {
     save(bad, bad);
     await report(index + 1);
     assert.match(messages[index], /وقت آخر رفع محفوظ غير صالح/u);
     assert.match(messages[index], /حالة المزامنة المحفوظة غير قابلة للقراءة/u);
-    assert.doesNotMatch(messages[index], /آخر (?:رفع|نجاح) مؤكّد:|2026-03-0[24]|fake-sheet-march/u);
+    assert.doesNotMatch(messages[index], /آخر (?:رفع|نجاح) مؤكّد|2026-03-0[24]|1-01-01|0000|fake-sheet-march/u);
   }
   save('2026-03-03T10:00:00Z', '2026-03-03T10:00:00.000Z');
-  await report(3);
-  assert.match(messages[2], /آخر رفع مؤكّد للملفّين: 2026-03-03 12:00/u);
-  assert.match(messages[2], /آخر نجاح سابق: 2026-03-03 12:00؛ لم يُتحقّق من مطابقته للربط الحالي/u);
+  await report(invalid.length + 1);
+  assert.match(messages.at(-1), /آخر رفع مؤكّد للملفّين: 2026-03-03 12:00/u);
+  assert.match(messages.at(-1), /آخر نجاح سابق: 2026-03-03 12:00؛ لم يُتحقّق من مطابقته للربط الحالي/u);
 });
 
 test('previewing or cancelling a trainer correction does not upload unchanged workbooks', async t => {
