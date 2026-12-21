@@ -526,7 +526,9 @@ async function kpiHoldReview({ options, command }) {
   return transcript;
 }
 
-async function deadlineConflictReview({ cards, messages, forward, update, message, command, tick }) {
+async function deadlineConflictReview({ cards, messages, forward, update, message, command, tick, workbooks }) {
+  const tracker = 'متابعة التكليفات.xlsx';
+  const beforeName = 'متابعة التكليفات قبل تأكيد الموعد.xlsx';
   const original = Date.parse('2026-01-15T10:59:00Z') / 1000;
   const request = 'أرسل تقرير الحضور بكرا الساعة ١٤، موعد التسليم السبت الساعة ١٥';
   await update(forward(1, request, original));
@@ -547,6 +549,9 @@ async function deadlineConflictReview({ cards, messages, forward, update, messag
   const reminders = () => messages.filter(text => /الموعد:.*بتوقيت القدس/u.test(text));
   await tick('2026-01-15T11:30:00Z');
   assert.deepEqual(reminders(), []);
+  const unconfirmedExport = workbooks.get(tracker);
+  assert.ok(unconfirmedExport, 'the unresolved task should already appear in the tracking workbook');
+  const beforeWorkbook = Buffer.from(unconfirmedExport);
 
   const selected = '١٦ يناير ٢٠٢٦ ١٤:٠٠';
   await update({ message: { ...message(4, selected), reply_to_message: { message_id: card } } });
@@ -561,6 +566,9 @@ async function deadlineConflictReview({ cards, messages, forward, update, messag
   const delivered = reminders();
   assert.equal(delivered.length, 1);
   assert.match(delivered[0], /الموعد: 2026-01-16 14:00 بتوقيت القدس/u);
+  const afterWorkbook = workbooks.get(tracker);
+  assert.ok(afterWorkbook && !Buffer.from(afterWorkbook).equals(beforeWorkbook));
+  workbooks.set(beforeName, beforeWorkbook);
 
   return [
     'تجربة الموعد المتعارض: بيانات تجريبية فقط. لم يُستخدم Telegram أو Google Sheets أو OneDrive.',
@@ -570,6 +578,10 @@ async function deadlineConflictReview({ cards, messages, forward, update, messag
     'لم يُرسل تذكير قبل تحديد التاريخ والساعة.',
     '', '٤. بعد اختيار التاريخ والساعة', 'ردّ المنسّق: ' + selected, confirmed, afterReview,
     '', '٥. عند حلول الموعد', delivered[0], 'تكرار الفحص لم يرسل تذكيرًا ثانيًا.',
+    '', '٦. مقارنة ملفَّي المتابعة في Excel',
+    beforeName + ': خانة «الموعد (القدس)» فارغة قبل الحفظ.',
+    tracker + ': يظهر فيها الموعد المؤكّد 2026-01-16 14:00:00 بتوقيت القدس.',
+    'بقي رقم التكليف وحالته كما هما؛ تأكيد الموعد لا يعني تسليم التقرير.',
   ];
 }
 
@@ -624,7 +636,7 @@ async function demo(output, mode) {
 
     if (mode === '--deadline-conflict') {
       wall = Date.parse('2026-01-15T11:00:00Z');
-      const transcript = await deadlineConflictReview({ cards, messages, forward, update, message, command, tick });
+      const transcript = await deadlineConflictReview({ cards, messages, forward, update, message, command, tick, workbooks });
       writeExample(output, transcript, workbooks);
       return;
     }

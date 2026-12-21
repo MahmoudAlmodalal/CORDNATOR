@@ -239,10 +239,12 @@ test('the offline deadline conflict demo shows clarification, a saved date and o
   });
   const result = run();
   assert.equal(result.status, 0, result.stderr);
-  assert.deepEqual(readdirSync(output).sort(), ['أرشيف الرسائل.xlsx', 'اقرأني.txt', 'متابعة التكليفات.xlsx'].sort());
+  const beforeName = 'متابعة التكليفات قبل تأكيد الموعد.xlsx';
+  const afterName = 'متابعة التكليفات.xlsx';
+  assert.deepEqual(readdirSync(output).sort(), ['أرشيف الرسائل.xlsx', 'اقرأني.txt', beforeName, afterName].sort());
   const filename = join(output, 'اقرأني.txt');
   const transcript = readFileSync(filename, 'utf8');
-  const [before, review, clockOnly, selected, reminder] = transcript.split(/^[٢٣٤٥]\. /mu);
+  const [before, review, clockOnly, selected, reminder, comparison] = transcript.split(/^[٢٣٤٥٦]\. /mu);
   assert.match(before, /بيانات تجريبية فقط/u);
   assert.match(before, /الموعد: غير محدد[\s\S]+ورد أكثر من موعد للتسليم/u);
   assert.match(review, /مواعيد تسليم متضاربة[\s\S]+تكليف #1[^\n]+\/task 1/u);
@@ -253,12 +255,24 @@ test('the offline deadline conflict demo shows clarification, a saved date and o
   assert.match(reminder, /الموعد: 2026-01-16 14:00 بتوقيت القدس/u);
   assert.equal((transcript.match(/حان موعد تكليف/gu) ?? []).length, 1);
 
-  const book = new ExcelJS.Workbook();
-  await book.xlsx.readFile(join(output, 'متابعة التكليفات.xlsx'));
-  const row = book.getWorksheet('متابعة التكليفات');
-  assert.equal(row.rowCount, 2);
-  assert.equal(row.getCell('D2').value, '2026-01-16 14:00:00');
-  assert.equal(row.getCell('E2').value, 'بانتظار الرد');
+  assert.ok(comparison.includes(beforeName) && comparison.includes(afterName));
+  assert.match(comparison, /خانة «الموعد \(القدس\)» فارغة/u);
+  async function loadSheet(name) {
+    const book = new ExcelJS.Workbook();
+    await book.xlsx.readFile(join(output, name));
+    const sheet = book.getWorksheet('متابعة التكليفات');
+    assert.equal(sheet.rowCount, 2);
+    return sheet;
+  }
+  const oldSheet = await loadSheet(beforeName);
+  const newSheet = await loadSheet(afterName);
+  assert.equal(oldSheet.getCell('D2').value, null);
+  assert.equal(newSheet.getCell('D2').value, '2026-01-16 14:00:00');
+  assert.equal(newSheet.getCell('E2').value, 'بانتظار الرد');
+  for (const cell of ['A2', 'B2', 'C2', 'E2', 'F2']) assert.equal(oldSheet.getCell(cell).value, newSheet.getCell(cell).value);
+  const beforeBytes = readFileSync(join(output, beforeName)), afterBytes = readFileSync(join(output, afterName));
   assert.equal(run().status, 1, 'existing examples are not overwritten');
   assert.equal(readFileSync(filename, 'utf8'), transcript);
+  assert.deepEqual(readFileSync(join(output, beforeName)), beforeBytes);
+  assert.deepEqual(readFileSync(join(output, afterName)), afterBytes);
 });
