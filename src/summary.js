@@ -908,9 +908,6 @@ function pendingPages(db, now, { filter, alias, localId, after, day, month, revi
     : correction || intake ? (cursor, id) => unresolvedCommand(correction, cursor, id, false, blockedCorrection)
     : replyView ? (cursor, id) => reviewCommand(replyView, cursor, id, reviewKind)
     : reminderView ? (cursor, id) => reminderReviewCommand(reminderView, cursor, id) : null;
-  if (queueCommand && !intake && after !== undefined && (!Number.isSafeInteger(after) || after <= 0)) {
-    return [`رقم المتابعة غير صالح. ابدأ من جديد بالأمر ${queueCommand(undefined, localId)}.`];
-  }
   if (filter === 'invalid_month') return ['الشهر غير صالح. اكتب السنة بأربعة أرقام والشهر برقمين مثل /pending 2027-01.'];
   if (filter === 'invalid_date') return ['التاريخ غير صالح. اكتب تاريخًا موجودًا بصيغة السنة-الشهر-اليوم. مثال: /pending 2026-01-15.'];
   if (filter === 'invalid') return [`استخدم /pending لعرض الكل، أو /pending اليوم، أو /pending بكرا، أو /pending ٧ أيام، أو /pending 2026-01-15، أو /pending 2027-01، أو /pending متأخر، أو /pending بلا موعد، أو ${needsDeadlineCommand}، أو ${undatedByChoiceCommand}، أو ${invalidDeadlineCommand} للمواعيد التي تحتاج إلى تصحيح، أو /pending توضيح الموعد لاختيارات المواعيد، أو ${damagedDraftCommand} لمسودّات المواعيد غير المقروءة، أو /pending رد مقترح للتكليفات التي لها ردّ ينتظر التأكيد، أو /pending مراجعة لقائمة الردود، أو /pending تذكيرات للتذكيرات المستحقة غير المرسلة، أو /pending تأكيد التذكيرات لمراجعة سجلات التذكير غير المقروءة، أو /pending محاولات التذكير للمحاولات التي لم يصل تأكيدها. مثال لتصفية التكليفات: /pending اليوم #أحمد.`];
@@ -944,6 +941,11 @@ function pendingPages(db, now, { filter, alias, localId, after, day, month, revi
       return [`${heading}\n${choices.join('\n')}`];
     }
     trainer = matches[0];
+  }
+  // Resolve the trainer first so restarting a malformed continuation cannot
+  // silently widen an alias-scoped queue to all trainers.
+  if (queueCommand && !intake && after !== undefined && (!Number.isSafeInteger(after) || after <= 0)) {
+    return [`رقم المتابعة غير صالح. ابدأ من جديد بالأمر ${queueCommand(undefined, trainer?.id)}.`];
   }
   if (filter === 'reply_classification_audit') return [replyClassificationAudit(db, after, trainer)];
   if (filter === 'broken_request_links') return [brokenRequestLinksReport(db, after, trainer)];

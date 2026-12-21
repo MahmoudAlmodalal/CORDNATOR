@@ -2634,6 +2634,36 @@ test('/review opens one pending reply card without confirming it or publishing o
   } finally { db.close(); }
 });
 
+test('an invalid continuation offers the same trainer scope and reply filter when restarting', async t => {
+  const { request, filename } = fixture(t, db => db.exec(`
+    INSERT INTO trainers(id,name,alias) VALUES ('a','أحمد الأول','مشترك'),('b','أحمد الثاني','مشترك');
+    INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,outcome) VALUES
+      (41,'fixture:41','رد تجريبي أ','2026-01-15T10:00:00Z','a','reply','pending','done'),
+      (42,'fixture:42','رد تجريبي ب','2026-01-15T10:00:00Z','b','reply','pending','done');
+    INSERT INTO settings(key,value) VALUES ('export_pending','1');`));
+  const sent = [];
+  const api = { async send(text, replyTo) { sent.push({ text, replyTo }); },
+    async card() { assert.fail('a continuation must not open a card'); },
+    async upload() { assert.fail('a continuation must not upload'); } };
+  await request('/pending مراجعة تسليم بعد ٠ #أحمد الأول', api, 91);
+  assert.match(sent.at(-1).text, /رقم المتابعة غير صالح[^\n]+\/pending مراجعة تسليم id a\.$/u);
+  await request('/pending مراجعة تسليم بعد ٠ id a', api, 92);
+  assert.equal(sent.at(-1).text, sent[0].text);
+  await request('/pending مراجعة تسليم بعد ٠', api, 93);
+  assert.match(sent.at(-1).text, /رقم المتابعة غير صالح[^\n]+\/pending مراجعة تسليم\.$/u);
+  await request('/pending مراجعة تسليم بعد خطأ #مشترك', api, 94);
+  assert.match(sent.at(-1).text, /أكثر من مدرب[^]*\/pending مراجعة تسليم id a[^]*\/pending مراجعة تسليم id b/u);
+  await request('/pending تأكيد التذكيرات بعد ٠ #أحمد الأول', api, 95);
+  assert.match(sent.at(-1).text, /\/pending تأكيد التذكيرات id a\.$/u);
+  assert.doesNotMatch(sent.map(reply => reply.text).join('\n'), /رد تجريبي|#41|#42/u);
+  await request('/pending مراجعة تسليم id a', api, 96);
+  assert.match(sent.at(-1).text, /#41/u);
+  assert.doesNotMatch(sent.at(-1).text, /#42|رد تجريبي/u);
+  const db = openDb(filename);
+  try { assert.equal(db.prepare("SELECT value FROM settings WHERE key='export_pending'").get().value, '1'); }
+  finally { db.close(); }
+});
+
 test('/pending اختلاف التصنيف privately pages bounded valid confirmed replies without changing them', async t => {
   const { request, filename } = fixture(t, db => db.exec(`
     INSERT INTO trainers(id,name) VALUES ('a','أحمد'),('b','سارة');
