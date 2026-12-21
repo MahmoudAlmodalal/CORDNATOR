@@ -1718,6 +1718,15 @@ async function check(bundle, tooling) {
     await showIntake(1521, routes[0][0], scopedWaiters);
     await showIntake(1522, routes[1][0], [otherWaiter]);
     await showIntake(1523, '/pending فرز بعد 1504 id a', scopedWaiters.slice(1), scopedWaiters.length);
+    const foreignIntakeCursor = { message_id: 1524, text: `/pending فرز بعد ${otherWaiter.message_id} id a` };
+    await webhook(foreignIntakeCursor);
+    assert.match(sends.at(-1).text, /رقم المتابعة غير متاح[^\n]+الأمر \/pending فرز id a/u);
+    assert.doesNotMatch(sends.at(-1).text, /رسالة #|سامي/u);
+    assert.equal(sends.at(-1).reply_parameters?.message_id, 1524);
+    const beforeForeignReplay = sends.length;
+    await webhook(foreignIntakeCursor);
+    assert.equal(sends.length, beforeForeignReplay);
+    await showIntake(1525, '/pending فرز id a', scopedWaiters);
     const afterChoice = sends.length;
     await webhook(sharedIntake);
     assert.equal(sends.length, afterChoice);

@@ -3176,6 +3176,14 @@ test('private intake can filter by saved trainer without hiding unassigned messa
   await request('/pending فرز بعد ٢٠', api, 187);
   assert.deepEqual(ids(pages.at(-1)), [21, 22, 23]);
   assert.doesNotMatch(pages.at(-1), /غير نشط/u);
+  await request('/pending فرز بعد ٢٢ id a', api, 188);
+  assert.match(pages.at(-1), /رقم المتابعة غير متاح[^\n]+الأمر \/pending فرز id a/u);
+  assert.deepEqual(ids(pages.at(-1)), []);
+  const classified = openDb(filename);
+  try { classified.exec("UPDATE messages SET type='note', review='recorded' WHERE id=20"); }
+  finally { classified.close(); }
+  await request(follow, api, 189);
+  assert.deepEqual(ids(pages.at(-1)), [21], 'the same trainer’s classified row still anchors the next page');
   assert.ok(pages.every(text => !text.includes('fixture private content')));
 });
 
@@ -3310,6 +3318,9 @@ test('the correction queue filters by saved trainer and keeps that scope during 
   assert.deepEqual(ids(reports[2]), [21]);
   await request('/pending تصحيح id b', api, 63);
   assert.deepEqual(ids(reports[3]), [22]);
+  await request('/pending تصحيح بعد ٢٢ id a', api, 64);
+  assert.match(reports.at(-1), /رقم المتابعة غير متاح[^\n]+الأمر \/pending تصحيح id a/u);
+  assert.deepEqual(ids(reports.at(-1)), []);
   assert.ok(reports.every(report => !/نص خاص|trainer_id/u.test(report)));
 });
 
@@ -4956,6 +4967,9 @@ test('choosing among matching trainers restarts correction review without losing
   assert.match(reports.at(-1), /^\/correction 201$/mu);
   assert.doesNotMatch(reports.at(-1), /استبدل الرقم/u);
   await request(command + ' بعد ٣٠٢ #أحمد_مروان', api, 324);
+  assert.match(reports.at(-1), /رقم المتابعة غير متاح[^\n]+الأمر \/pending تصحيح id b/u);
+  assert.deepEqual(rows(reports.at(-1)), []);
+  await request(command + ' بعد ٤٠٢ #أحمد_مروان', api, 325);
   assert.deepEqual(rows(reports.at(-1)), [202]);
   for (const report of reports) assert.doesNotMatch(report, /محتوى خاص|fixture:|trainer_id/u);
   assert.deepEqual(snapshot(), before);

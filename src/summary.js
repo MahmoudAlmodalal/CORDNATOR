@@ -474,7 +474,7 @@ function reviewCommand(view, after, trainerId, kind) {
 function receivedCursor(db, received, after, trainerId) {
   if (after === undefined) return { sql: '', params: [] };
   // A classified or confirmed message can still anchor its chronological page.
-  // In a trainer-scoped reply queue, a different trainer's anchor could skip replies.
+  // In a trainer-scoped queue, a different trainer's anchor could skip entries.
   const scoped = trainerId !== undefined;
   const anchor = db.prepare(`SELECT ${received} AS received FROM messages m WHERE m.id=?${scoped ? ' AND m.trainer_id=?' : ''}`)
     .get(...(scoped ? [after, trainerId] : [after]));
@@ -601,7 +601,7 @@ function unresolvedMessageReport(db, after, correction, trainer, unassigned = fa
     return `رقم المتابعة غير صالح. ابدأ من جديد بالأمر ${restart}.`;
   }
   const received = sqlExactInstant('m.received_at');
-  const cursor = receivedCursor(db, received, after);
+  const cursor = receivedCursor(db, received, after, trainer?.id);
   if (!cursor) return `رقم المتابعة غير متاح. ابدأ من جديد بالأمر ${restart}.`;
   const predicate = blockedOnly ? `${awaitingCorrection()} AND (${brokenRequestCardLink()})`
     : correction ? awaitingCorrection() : awaitingIntake();
