@@ -5625,3 +5625,75 @@ test('n8n redirects direct Excel downloads without processing its export queue',
   try { assert.equal(db.prepare("SELECT value FROM settings WHERE key='export_pending'").get().value, '1'); }
   finally { db.close(); }
 });
+
+test('real card decisions update the needs-deadline count without closing the tasks', async t => {
+  const { request, options, filename } = fixture(t);
+  const cards = new Map(), sends = [];
+  const chat = { id: 7, type: 'private' }, from = { id: 7 };
+  let wall = Date.parse('2026-01-15T10:00:00Z');
+  const date = () => wall / 1000;
+  options.clock = () => wall;
+  options.now = new Date(wall);
+  options.trainers = [{ id: 'a', name: 'أحمد', telegram_id: '22' }];
+  const api = {
+    async card(id, body) { id ??= 101 + cards.size; cards.set(id, body); return id; },
+    async answer() {},
+    async send(text, replyTo) { sends.push({ text, replyTo }); },
+    async upload() {},
+  };
+  const update = event => run({ ...options, api, update: event });
+  const forward = (message_id, text) => update({ message: {
+    chat, from, message_id, text, date: date(),
+    forward_origin: { type: 'user', sender_user: { id: 22 }, date: date() },
+  } });
+  const press = async (card, label, id) => {
+    const button = cards.get(card).reply_markup.inline_keyboard.flat().find(entry => entry.text === label);
+    assert.ok(button, label);
+    await update({ callback_query: { id, from, data: button.callback_data, message: { message_id: card, chat } } });
+  };
+  await forward(81, 'أرسل تقرير الحضور');
+  await forward(82, 'أرسل كشف التدريب');
+  let commandId = 90;
+  const list = async expected => {
+    await request('/sync', api, commandId++);
+    const sync = sends.at(-1).text;
+    const count = /^تكليفات تحتاج تحديد موعد: (\d+) · \/pending يحتاج موعد$/mu.exec(sync);
+    assert.equal(count ? Number(count[1]) : 0, expected.length);
+    assert.doesNotMatch(sync, /تقرير الحضور|كشف التدريب/u);
+    await request('/pending يحتاج موعد id a', api, commandId++);
+    const result = sends.at(-1).text;
+    assert.deepEqual([...result.matchAll(/\/task (\d+)/gu)].map(match => Number(match[1])), expected);
+    return result;
+  };
+  await list([81, 82]);
+  await press(101, 'تحديد الموعد', 'synthetic-choose-date');
+  wall += 60_000;
+  options.now = new Date(wall);
+  await update({ message: { chat, from, message_id: 83, date: date(), text: '١٥ يناير ٢٠٢٦ ١٥:٠٠',
+    reply_to_message: { message_id: 101 } } });
+  assert.match(cards.get(101).text, /^الموعد: 2026-01-15 15:00$/mu);
+  await list([82]);
+
+  await press(102, 'تحديد الموعد', 'synthetic-open-date-choice');
+  await request('/pending توضيح الموعد', api, commandId++);
+  assert.match(sends.at(-1).text, /\/task 82/u);
+  await press(102, 'ترك التكليف بلا موعد', 'synthetic-keep-undated');
+  assert.match(await list([]), /لا توجد تكليفات تحتاج تحديد موعد/u);
+  await request('/pending بلا موعد', api, commandId++);
+  assert.match(sends.at(-1).text, /كشف التدريب[^\n]+بلا موعد باختيار المنسّق · #82/u);
+  assert.doesNotMatch(sends.at(-1).text, /#81|تقرير الحضور/u);
+
+  const beforeTick = sends.length;
+  wall = Date.parse('2026-01-15T13:00:00Z');
+  options.now = new Date(wall);
+  await run({ ...options, api });
+  await run({ ...options, api });
+  assert.deepEqual(sends.slice(beforeTick).map(row => row.replyTo), [101]);
+  const db = openDb(filename);
+  try {
+    assert.deepEqual(db.prepare('SELECT id,status,due_at,due_cleared FROM tasks ORDER BY id').all().map(row => ({ ...row })), [
+      { id: 81, status: 'waiting', due_at: '2026-01-15T13:00:00.000Z', due_cleared: 0 },
+      { id: 82, status: 'waiting', due_at: null, due_cleared: 1 },
+    ]);
+  } finally { db.close(); }
+});
