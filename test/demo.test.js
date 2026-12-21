@@ -229,3 +229,36 @@ test('the local KPI hold demo confirms and cancels an exception without storing 
   assert.equal(run().status, 1);
   assert.equal(readFileSync(filename, 'utf8'), transcript);
 });
+
+test('the offline deadline conflict demo shows clarification, a saved date and one reminder', async t => {
+  const work = mkdtempSync(join(tmpdir(), 'cordnator-demo-deadline-test-'));
+  t.after(() => rmSync(work, { recursive: true, force: true }));
+  const output = join(work, 'example');
+  const run = () => spawnSync(process.execPath, [resolve(__dirname, '../scripts/demo-local.js'), '--deadline-conflict', output], {
+    cwd: work, env: {}, encoding: 'utf8',
+  });
+  const result = run();
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(readdirSync(output).sort(), ['أرشيف الرسائل.xlsx', 'اقرأني.txt', 'متابعة التكليفات.xlsx'].sort());
+  const filename = join(output, 'اقرأني.txt');
+  const transcript = readFileSync(filename, 'utf8');
+  const [before, review, clockOnly, selected, reminder] = transcript.split(/^[٢٣٤٥]\. /mu);
+  assert.match(before, /بيانات تجريبية فقط/u);
+  assert.match(before, /الموعد: غير محدد[\s\S]+ورد أكثر من موعد للتسليم/u);
+  assert.match(review, /مواعيد تسليم متضاربة[\s\S]+تكليف #1[^\n]+\/task 1/u);
+  assert.doesNotMatch(review, /أرسل تقرير الحضور/u);
+  assert.match(clockOnly, /ما انحفظ الموعد.*تاريخ التسليم كامل مع الساعة بتوقيت القدس/u);
+  assert.doesNotMatch(clockOnly, /حان موعد تكليف/u);
+  assert.match(selected, /الموعد: 2026-01-16 14:00[\s\S]+لا توجد مواعيد تسليم متضاربة/u);
+  assert.match(reminder, /الموعد: 2026-01-16 14:00 بتوقيت القدس/u);
+  assert.equal((transcript.match(/حان موعد تكليف/gu) ?? []).length, 1);
+
+  const book = new ExcelJS.Workbook();
+  await book.xlsx.readFile(join(output, 'متابعة التكليفات.xlsx'));
+  const row = book.getWorksheet('متابعة التكليفات');
+  assert.equal(row.rowCount, 2);
+  assert.equal(row.getCell('D2').value, '2026-01-16 14:00:00');
+  assert.equal(row.getCell('E2').value, 'بانتظار الرد');
+  assert.equal(run().status, 1, 'existing examples are not overwritten');
+  assert.equal(readFileSync(filename, 'utf8'), transcript);
+});

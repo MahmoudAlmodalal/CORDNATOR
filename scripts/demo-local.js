@@ -526,6 +526,53 @@ async function kpiHoldReview({ options, command }) {
   return transcript;
 }
 
+async function deadlineConflictReview({ cards, messages, forward, update, message, command, tick }) {
+  const original = Date.parse('2026-01-15T10:59:00Z') / 1000;
+  const request = 'أرسل تقرير الحضور بكرا الساعة ١٤، موعد التسليم السبت الساعة ١٥';
+  await update(forward(1, request, original));
+  const [card] = cards.keys();
+  const undecided = cards.get(card).text;
+  assert.match(undecided, /^الموعد: غير محدد$/mu);
+  assert.match(undecided, /ورد أكثر من موعد للتسليم/u);
+  const review = await command(2, '/pending توضيح الموعد تضارب');
+  assert.match(review, /تكليف #1[^\n]+\/task 1/u);
+  assert.doesNotMatch(review, /أرسل تقرير الحضور/u);
+
+  const beforeClock = messages.length;
+  await update({ message: { ...message(3, 'الساعة ١٤'), reply_to_message: { message_id: card } } });
+  assert.equal(messages.length, beforeClock + 1);
+  const clockReply = messages.at(-1);
+  assert.match(clockReply, /ما انحفظ الموعد.*تاريخ التسليم كامل مع الساعة بتوقيت القدس/u);
+  assert.equal(cards.get(card).text, undecided);
+  const reminders = () => messages.filter(text => /الموعد:.*بتوقيت القدس/u.test(text));
+  await tick('2026-01-15T11:30:00Z');
+  assert.deepEqual(reminders(), []);
+
+  const selected = '١٦ يناير ٢٠٢٦ ١٤:٠٠';
+  await update({ message: { ...message(4, selected), reply_to_message: { message_id: card } } });
+  const confirmed = cards.get(card).text;
+  assert.match(confirmed, /^الموعد: 2026-01-16 14:00$/mu);
+  const afterReview = await command(5, '/pending توضيح الموعد تضارب');
+  assert.match(afterReview, /لا توجد مواعيد تسليم متضاربة/u);
+  await tick('2026-01-16T11:59:00Z');
+  assert.deepEqual(reminders(), []);
+  await tick('2026-01-16T12:00:00Z');
+  await tick('2026-01-16T12:00:00Z');
+  const delivered = reminders();
+  assert.equal(delivered.length, 1);
+  assert.match(delivered[0], /الموعد: 2026-01-16 14:00 بتوقيت القدس/u);
+
+  return [
+    'تجربة الموعد المتعارض: بيانات تجريبية فقط. لم يُستخدم Telegram أو Google Sheets أو OneDrive.',
+    '', '١. قبل تحديد الموعد', 'الطلب المحوّل: ' + request, undecided,
+    '', '٢. مراجعة المواعيد المتعارضة', '/pending توضيح الموعد تضارب', review,
+    '', '٣. الساعة وحدها لا تكفي', 'ردّ المنسّق: الساعة ١٤', clockReply,
+    'لم يُرسل تذكير قبل تحديد التاريخ والساعة.',
+    '', '٤. بعد اختيار التاريخ والساعة', 'ردّ المنسّق: ' + selected, confirmed, afterReview,
+    '', '٥. عند حلول الموعد', delivered[0], 'تكرار الفحص لم يرسل تذكيرًا ثانيًا.',
+  ];
+}
+
 function writeExample(output, lines, workbooks) {
   mkdirSync(output); // Require a fresh directory; never overwrite existing sample files.
   writeFileSync(join(output, 'اقرأني.txt'), lines.join('\n') + '\n', { flag: 'wx' });
@@ -575,6 +622,12 @@ async function demo(output, mode) {
         message: { message_id: id, chat } } });
     };
 
+    if (mode === '--deadline-conflict') {
+      wall = Date.parse('2026-01-15T11:00:00Z');
+      const transcript = await deadlineConflictReview({ cards, messages, forward, update, message, command, tick });
+      writeExample(output, transcript, workbooks);
+      return;
+    }
     if (mode === '--kpi-hold') {
       const transcript = await kpiHoldReview({ options, command });
       writeExample(output, transcript, workbooks);
@@ -708,10 +761,10 @@ async function demo(output, mode) {
 }
 
 const args = process.argv.slice(2);
-const mode = ['--legacy-review', '--report-review', '--onedrive-retry', '--plan-week', '--kpi-hold'].includes(args[0]) ? args[0] : undefined;
+const mode = ['--legacy-review', '--report-review', '--onedrive-retry', '--plan-week', '--kpi-hold', '--deadline-conflict'].includes(args[0]) ? args[0] : undefined;
 const [target] = mode ? args.slice(1) : args;
 if (!target || target.startsWith('--') || args.length !== (mode ? 2 : 1)) {
-  console.error('الاستخدام: npm run demo:local -- [--legacy-review | --report-review | --onedrive-retry | --plan-week | --kpi-hold] <مجلد-جديد>');
+  console.error('الاستخدام: npm run demo:local -- [--legacy-review | --report-review | --onedrive-retry | --plan-week | --kpi-hold | --deadline-conflict] <مجلد-جديد>');
   process.exitCode = 1;
 } else {
   const output = resolve(target);
