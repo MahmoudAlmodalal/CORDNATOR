@@ -1165,6 +1165,7 @@ test('Excel shows the saved delivery date without filling a competing deadline f
     filename: join(dir, 'tracker.sqlite'), config: { coordinatorId: '7', chatId: '7' },
     trainers: [{ id: 'a', name: 'أحمد', telegram_id: '22' }], clock: () => instant,
     api: {
+      async answer() {},
       async card(id, body) { id ??= 101 + cards.size; cards.set(id, body); return id; },
       async send() {},
       async upload(name, bytes) { files.set(name, bytes); },
@@ -1221,6 +1222,35 @@ test('Excel shows the saved delivery date without filling a competing deadline f
   assert.match(cards.get(102).text, /^الموعد: 2027-01-05 19:15$/mu);
   assert.deepEqual(await deadlines(), new Map([[51, '2027-01-02 18:30:00'], [52, '2027-01-05 19:15:00']]));
   assert.deepEqual(await archived(), archiveBefore);
+
+  const edit = cards.get(102).reply_markup.inline_keyboard.flat().find(button => button.text === 'تعديل الموعد');
+  assert.ok(edit);
+  await run({ ...options, update: { callback_query: { id: 'synthetic-deadline-replacement', from, data: edit.callback_data,
+    message: { message_id: 102, chat } } } });
+  const readSaved = () => {
+    const db = openDb(options.filename);
+    try { return { ...db.prepare('SELECT due_at,due_draft FROM tasks WHERE id=52').get() }; }
+    finally { db.close(); }
+  };
+  const pending = readSaved();
+  assert.ok(pending.due_draft, 'the coordinator started a real deadline edit');
+  assert.equal(pending.due_at, '2027-01-05T17:15:00.000Z');
+  assert.match(cards.get(102).text, /^الموعد: 2027-01-05 19:15$/mu);
+
+  // Force a fresh export while the edit is open; do not read the cached file
+  // from before the coordinator pressed the button.
+  const third = 'أرسل كشف المتابعة: موعد التسليم الأربعاء الساعة ١٦';
+  await forward(54, third);
+  assert.deepEqual(await deadlines(), new Map([[51, '2027-01-02 18:30:00'], [52, '2027-01-05 19:15:00'], [54, '2027-01-06 16:00:00']]));
+  const archiveDuringEdit = new Map([...archiveBefore, [54, [third, 54]]]);
+  assert.deepEqual(await archived(), archiveDuringEdit);
+  assert.deepEqual(readSaved(), pending);
+
+  await update({ message_id: 55, text: '٧ يناير ٢٠٢٧ ١٥:٤٥', reply_to_message: { message_id: 102 } });
+  assert.match(cards.get(102).text, /^الموعد: 2027-01-07 15:45$/mu);
+  assert.deepEqual(readSaved(), { due_at: '2027-01-07T13:45:00.000Z', due_draft: null });
+  assert.deepEqual(await deadlines(), new Map([[51, '2027-01-02 18:30:00'], [52, '2027-01-07 15:45:00'], [54, '2027-01-06 16:00:00']]));
+  assert.deepEqual(await archived(), archiveDuringEdit);
 });
 
 test('a moved completion reopens the original task across restarts and a failed OneDrive upload', async t => {
