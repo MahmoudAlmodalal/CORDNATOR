@@ -3039,6 +3039,47 @@ async function check(bundle, tooling) {
     runtime = undefined;
     console.log('Local workerd kept a negated deadline unscheduled after restart and reminded only for the explicit replacement.');
 
+    stateDir = mkdtempSync(join(dataDir, 'availability-only-probe-'));
+    runtime = boot();
+    const availabilityOnly = { ...datedRequest, message_id: 2035, text: 'أرسل التقرير: أنا موجود بكرا الساعة ١٧' };
+    const availabilityBaseline = reminderAttempts.length;
+    await webhook(availabilityOnly);
+    const availabilityCard = 100 + sends.length;
+    assert.match(sends.at(-1).text, /^الموعد: غير محدد$/mu);
+    assert.match(sends.at(-1).text, /في أي يوم يحين الموعد/u);
+    await tick(200);
+    assert.equal(reminderAttempts.length, availabilityBaseline);
+    await restart();
+    await webhook({ message_id: 2036, text: '/task 2035' });
+    assert.equal(edits.at(-1).message_id, availabilityCard);
+    assert.match(edits.at(-1).text, /^الموعد: غير محدد$/mu);
+    await tick(200);
+    assert.equal(reminderAttempts.length, availabilityBaseline);
+
+    const explicitDelivery = { ...datedRequest, message_id: 2037,
+      text: 'أرسل تقرير المتابعة: أنا فاضية بكرا الساعة ٥ المسا؛ موعد التسليم ١٨ يناير ٢٠٢٠ الساعة ١٨:٣٠' };
+    await webhook(explicitDelivery);
+    const explicitCard = 100 + sends.length;
+    assert.match(sends.at(-1).text, /^الموعد: 2020-01-18 18:30$/mu);
+    await tick(200);
+    assert.deepEqual(reminderAttempts.slice(availabilityBaseline).map(message => message.reply_parameters?.message_id), [explicitCard]);
+    const exactDelivery = { message_id: 2038, text: '١٩ يناير ٢٠٢٠ ١٦:٤٥', reply_to_message: { message_id: availabilityCard } };
+    await webhook(exactDelivery);
+    assert.equal(edits.at(-1).message_id, availabilityCard);
+    assert.match(edits.at(-1).text, /^الموعد: 2020-01-19 16:45$/mu);
+    await tick(200);
+    await webhook(availabilityOnly);
+    await webhook(explicitDelivery);
+    await webhook(exactDelivery);
+    await tick(200);
+    const availabilityReminders = reminderAttempts.slice(availabilityBaseline);
+    assert.deepEqual(availabilityReminders.map(message => message.reply_parameters?.message_id), [explicitCard, availabilityCard]);
+    assert.match(availabilityReminders[0].text, /الموعد: 2020-01-18 18:30 بتوقيت القدس/u);
+    assert.match(availabilityReminders[1].text, /الموعد: 2020-01-19 16:45 بتوقيت القدس/u);
+    await runtime.dispose();
+    runtime = undefined;
+    console.log('Local workerd kept colloquial availability unscheduled across restart and reminded once for each confirmed delivery deadline.');
+
     stateDir = mkdtempSync(join(dataDir, 'elapsed-deadline-probe-'));
     runtime = boot();
     const elapsed = { ...datedRequest, message_id: 2040, text: 'أرسل التقرير خلال ثلاثة أسابيع من الاجتماع بكرا الساعة ١٧' };
