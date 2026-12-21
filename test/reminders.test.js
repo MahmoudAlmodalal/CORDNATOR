@@ -21,6 +21,26 @@ function fixture(t) {
   return { db, add };
 }
 
+test('a deadline reminder keeps trainer names readable without changing the stored name or card link', async t => {
+  const { db, add } = fixture(t);
+  const name = 'مُدرّب\n\u202Eتجريبي\u0001 👩‍🏫';
+  db.prepare("UPDATE trainers SET name=? WHERE id='ahmad'").run(name);
+  const id = Number(add('تقرير الحضور').lastInsertRowid);
+  db.prepare("INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,task_id,card_id) VALUES(?,?,'أرسل التقرير',?,'ahmad','request','recorded',?,91)")
+    .run(id, 'synthetic:reminder', due, id);
+  const sends = [];
+  const send = async (text, card) => { sends.push({ text, card }); };
+  await sendReminders(db, new Date(later), send);
+  await sendReminders(db, new Date(later), send);
+  assert.deepEqual(sends, [{
+    text: 'فات موعد تكليف مُدرّب تجريبي 👩‍🏫 (#' + id + ')\nالموعد: 2026-12-10 14:00 بتوقيت القدس\nتقرير الحضور',
+    card: 91,
+  }]);
+  assert.equal(db.prepare("SELECT name FROM trainers WHERE id='ahmad'").get().name, name);
+  assert.equal(db.prepare('SELECT due_at,last_reminder_for FROM tasks WHERE id=?').get(id).last_reminder_for, due);
+  assert.equal(dueReminderCount(db, new Date(later)), 0);
+});
+
 test('an unconfirmed reminder survives restart without treating the attempt as delivered', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'tracker-reminder-uncertain-'));
   const file = join(dir, 'tracker.sqlite');
