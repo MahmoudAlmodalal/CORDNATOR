@@ -7,10 +7,12 @@ const { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, wri
 const { tmpdir } = require('node:os');
 const { delimiter, dirname, join, resolve } = require('node:path');
 
+const { openDb } = require('../src/db');
+
 const gnuTar = spawnSync('tar', ['--version'], { encoding: 'utf8' }).stdout?.includes('GNU tar');
 
 test('n8n backup never clobbers a prior archive or exposes a partial one',
-  { skip: !gnuTar && 'Docker Compose server backup requires GNU tar' }, t => {
+  { skip: !gnuTar && 'Docker Compose server backup requires GNU tar' }, async t => {
     const dir = mkdtempSync(join(tmpdir(), 'trainer-save-n8n-test-'));
     t.after(() => rmSync(dir, { recursive: true }));
     const payload = join(dir, 'payload');
@@ -62,12 +64,12 @@ test('n8n backup never clobbers a prior archive or exposes a partial one',
     ].join('\n'), { mode: 0o700 });
 
     const script = resolve(__dirname, '../scripts/save-tracker-backup.js');
-    const check = (mode, output, flags = []) => {
+    const check = (mode, output, flags = [], source = good) => {
       writeFileSync(log, '');
       const result = spawnSync(process.execPath, [script, ...flags, output], {
         cwd: dir, encoding: 'utf8', timeout: 15_000,
         env: { PATH: dir + delimiter + dirname(process.execPath) + delimiter + '/usr/bin',
-          HOME: dir, MODE: mode, OUT: output, GOOD: good, MISSING: missingDb, CALLS: log, ONLY: n8nOnly,
+          HOME: dir, MODE: mode, OUT: output, GOOD: source, MISSING: missingDb, CALLS: log, ONLY: n8nOnly,
           DUPLICATE: duplicate, TAR_OPTIONS: '--invalid-option-deliberate-fixture' },
       });
       assert.ok(!result.error);
@@ -111,4 +113,43 @@ test('n8n backup never clobbers a prior archive or exposes a partial one',
     assert.equal(disallowed.status, 1);
     assert.match(disallowed.stderr, /duplicate database entries/u);
     assert.deepEqual(readFileSync(saved), bytes);
+
+    await t.test('a saved archive preserves committed tracker journal changes for strict inspection', () => {
+      const snapshot = join(dir, 'journal-payload');
+      mkdirSync(snapshot);
+      writeFileSync(join(snapshot, 'database.sqlite'), 'synthetic private n8n fixture');
+      const tracker = join(snapshot, 'trainer-tracking.sqlite');
+      openDb(tracker).close();
+      const base = readFileSync(tracker);
+      const source = join(dir, 'journal.fixture');
+      const db = openDb(tracker);
+      try {
+        db.exec('PRAGMA wal_autocheckpoint=0');
+        db.prepare('INSERT INTO settings(key,value) VALUES (?,?)').run('daily_summary',
+          JSON.stringify({ date: '2026-01-15', unconfirmed: true, confirmed: 0, total: 2 }));
+        assert.deepEqual(readFileSync(tracker), base, 'the summary receipt is only in the journal');
+        assert.ok(readFileSync(tracker + '-wal').length > 32);
+        const tar = spawnSync('tar', ['-C', snapshot, '-czf', source, '.'], { encoding: 'utf8' });
+        assert.equal(tar.status, 0, tar.stderr);
+      } finally { db.close(); }
+
+      const output = join(dir, 'journal-backup.tar.gz');
+      const created = check('okay', output, [], source);
+      assert.equal(created.status, 0, created.stderr);
+      assert.equal(statSync(output).mode & 0o777, 0o600);
+      const bytes = readFileSync(output);
+      assert.deepEqual(bytes, readFileSync(source));
+
+      const inspect = spawnSync(process.execPath,
+        [resolve(__dirname, '../scripts/check-backup.js'), '--fail-on-warning', output],
+        { cwd: dir, encoding: 'utf8', timeout: 15_000,
+          env: { PATH: process.env.PATH, NODE_NO_WARNINGS: '1' } });
+      assert.ok(!inspect.error);
+      assert.equal(inspect.status, 2, inspect.stderr);
+      assert.match(inspect.stdout, /Tracking database passed its local integrity check/u);
+      assert.match(inspect.stderr, /Unconfirmed daily summary delivery: 0 of 2 pages confirmed/u);
+      assert.match(inspect.stderr, /Review the backup warnings before proceeding/u);
+      assert.doesNotMatch(inspect.stdout + inspect.stderr, /2026-01-15|synthetic|journal-backup|database\.sqlite/u);
+      assert.deepEqual(readFileSync(output), bytes, 'inspection leaves the saved archive unchanged');
+    });
   });
