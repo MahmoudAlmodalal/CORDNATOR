@@ -3223,6 +3223,41 @@ async function check(bundle, tooling) {
     runtime = undefined;
     console.log('Local workerd kept a mixed delivery promise in review after a time-only reply and reminded once after an exact deadline.');
 
+    stateDir = mkdtempSync(join(dataDir, 'later-promise-conflict-probe-'));
+    runtime = boot();
+    const laterPromise = { ...datedRequest, message_id: 62201,
+      text: 'أرسل التقرير: موعد التسليم ١٨ يناير ٢٠٢٠ الساعة ١٨:٣٠؛ أنا موجود بكرا الساعة ١٦ وبسلم التقرير' };
+    const laterPromiseBaseline = reminderAttempts.length;
+    await webhook(laterPromise);
+    const laterPromiseCard = 100 + sends.length;
+    assertConflictCard(sends.at(-1).text);
+    await tick(200);
+    await restart();
+    await webhook({ message_id: 62202, text: '/task 62201' });
+    assert.equal(edits.at(-1).message_id, laterPromiseCard);
+    assertConflictCard(edits.at(-1).text);
+    const laterClock = { message_id: 62203, text: '١٩:١٥', reply_to_message: { message_id: laterPromiseCard } };
+    await webhook(laterClock);
+    assert.equal(sends.at(-1).reply_parameters?.message_id, laterClock.message_id);
+    assert.match(sends.at(-1).text, /تاريخ التسليم كامل مع الساعة بتوقيت القدس/u);
+    await tick(200);
+    assert.equal(reminderAttempts.length, laterPromiseBaseline);
+    const resolvedLaterPromise = { message_id: 62204, text: '٢١ يناير ٢٠٢٠ ١٩:١٥',
+      reply_to_message: { message_id: laterPromiseCard } };
+    await webhook(resolvedLaterPromise);
+    assert.match(edits.at(-1).text, /^الموعد: 2020-01-21 19:15$/mu);
+    await tick(200);
+    await webhook(laterPromise);
+    await webhook(laterClock);
+    await webhook(resolvedLaterPromise);
+    await tick(200);
+    assert.deepEqual(reminderAttempts.slice(laterPromiseBaseline).map(message => message.reply_parameters?.message_id),
+      [laterPromiseCard]);
+    assert.match(reminderAttempts.at(-1).text, /الموعد: 2020-01-21 19:15 بتوقيت القدس/u);
+    await runtime.dispose();
+    runtime = undefined;
+    console.log('Local workerd held a later conflicting promise across restart and reminded once for the coordinator’s deadline.');
+
     stateDir = mkdtempSync(join(dataDir, 'separate-delivery-conflict-probe-'));
     runtime = boot();
     const beforeDeliveryConflict = reminderAttempts.length;
