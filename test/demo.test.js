@@ -320,6 +320,30 @@ test('the offline deadline conflict demo shows clarification, a saved date and o
   assert.equal(newSheet.getCell('D2').value, '2026-01-16 14:00:00');
   assert.equal(newSheet.getCell('E2').value, 'بانتظار الرد');
   for (const cell of ['A2', 'B2', 'C2', 'E2', 'F2']) assert.equal(oldSheet.getCell(cell).value, newSheet.getCell(cell).value);
+  const staged = join(work, 'download');
+  mkdirSync(staged);
+  for (const name of ['اقرأني.txt', beforeName, afterName]) {
+    writeFileSync(join(staged, name), readFileSync(join(output, name)));
+  }
+  const revision = '1'.repeat(40);
+  writeFileSync(join(staged, 'revision.txt'), 'Source revision: ' + revision + '\n');
+  const check = (expected = revision) => spawnSync(process.execPath,
+    [resolve(__dirname, '../scripts/check-deadline-download.js'), staged, expected],
+    { cwd: work, env: { NODE_NO_WARNINGS: '1' }, encoding: 'utf8' });
+  const checked = check();
+  assert.equal(checked.status, 0, checked.stderr);
+  assert.match(checked.stdout, /Verified the exact staged synthetic download files/u);
+  const wrongRevision = check('0'.repeat(40));
+  assert.equal(wrongRevision.status, 1);
+  assert.match(wrongRevision.stderr, /source revision does not match/u);
+  writeFileSync(join(staged, afterName), readFileSync(join(output, beforeName)));
+  const wrongWorkbook = check();
+  assert.equal(wrongWorkbook.status, 1);
+  assert.match(wrongWorkbook.stderr, /Unexpected deadline/u);
+  writeFileSync(join(staged, 'synthetic-extra.txt'), 'not part of the download');
+  const extra = check();
+  assert.equal(extra.status, 1);
+  assert.match(extra.stderr, /Unexpected files/u);
   const beforeBytes = readFileSync(join(output, beforeName)), afterBytes = readFileSync(join(output, afterName));
   assert.equal(run().status, 1, 'existing examples are not overwritten');
   assert.equal(readFileSync(filename, 'utf8'), transcript);

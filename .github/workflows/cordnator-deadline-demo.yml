@@ -6,6 +6,7 @@ on:
     paths:
       - .github/workflows/cordnator-deadline-demo.yml
       - scripts/demo-local.js
+      - scripts/check-deadline-download.js
       - test/demo.test.js
 
 permissions:
@@ -25,8 +26,6 @@ jobs:
           package-manager-cache: false
       - name: Install locked dependencies
         run: npm ci --ignore-scripts --no-audit --no-fund
-      - name: Check the blank and confirmed cells in the synthetic workbooks
-        run: node --test --test-name-pattern='offline deadline conflict demo' test/demo.test.js
       - name: Prepare only the synthetic download files
         id: sample
         shell: bash
@@ -40,6 +39,7 @@ jobs:
             cp -- "$work/example/$file" "$work/download/$file"
           done
           printf 'بيانات تجريبية فقط، دون اتصال بالخدمات.\nSource revision: %s\n' "$GITHUB_SHA" > "$work/download/revision.txt"
+          node scripts/check-deadline-download.js "$work/download" "$GITHUB_SHA"
           printf 'directory=%s\n' "$work/download" >> "$GITHUB_OUTPUT"
       - name: Upload deadline comparison
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
