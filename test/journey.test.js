@@ -5558,18 +5558,20 @@ test('a colloquial third-hour reply schedules one reminder at the corrected minu
   assert.equal(db.prepare('SELECT last_reminder_for FROM tasks WHERE id=1').get().last_reminder_for, due);
 });
 
-test('forwarded documents without captions stay in intake and never infer delivery from the filename', async t => {
+for (const kind of ['document', 'voice', 'audio']) test(
+  'forwarded ' + kind + ' without a caption stays in intake and never infers delivery from the filename', async t => {
   const { db, cards, forward, press, update, chat, api } = fixture(t);
   await forward(1, 'أرسل تقرير الحضور بتاريخ 2025-01-10 الساعة ١٦', 42);
   const base = { chat, from: { id: 11 }, date: 1736334000,
-    document: { file_id: 'synthetic-file-id', file_name: 'تم إرسال التقرير.pdf' },
+    [kind]: { file_id: 'synthetic-file-id',
+      ...(kind === 'voice' ? { duration: 17 } : { file_name: 'تم إرسال التقرير.' + (kind === 'audio' ? 'ogg' : 'pdf') }) },
     forward_origin: { type: 'user', sender_user: { id: 42 }, date: 1736157600 } };
   const message = { ...base, message_id: 2 };
   await update({ message });
   await update({ message });
   assert.equal(cards.size, 2);
   assert.match(cards.get(1001).text, /لا يوجد نصّ أو تعليق محفوظ/u);
-  assert.doesNotMatch(cards.get(1001).text, /synthetic-file-id|تم إرسال التقرير\.pdf|تأكيد الربط/u);
+  assert.doesNotMatch(cards.get(1001).text, /synthetic-file-id|تم إرسال التقرير\.(?:pdf|ogg)|تأكيد الربط/u);
   const stored = db.prepare('SELECT original_text,type,review,task_id,candidate_id FROM messages WHERE id=2').get();
   assert.deepEqual({ ...stored }, { original_text: '', type: 'unknown', review: 'pending', task_id: null, candidate_id: null });
 

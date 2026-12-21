@@ -26,10 +26,11 @@ function timestamp(seconds) {
 
 function archive(db, message) {
   const origin = message?.forward_origin;
-  // Keep captionless files, photos, and videos discoverable for manual
+  // Keep captionless files, photos, videos, and audio discoverable for manual
   // intake without treating any filenames or file IDs as message content.
   const hasFile = file => typeof file?.file_id === 'string' && file.file_id.trim().length > 0;
   const hasMedia = hasFile(message?.document) || hasFile(message?.video)
+    || hasFile(message?.voice) || hasFile(message?.audio)
     || (Array.isArray(message?.photo) && message.photo.some(hasFile));
   const text = message?.text ?? message?.caption ?? (hasMedia ? '' : undefined);
   const receivedAt = timestamp(message?.date);

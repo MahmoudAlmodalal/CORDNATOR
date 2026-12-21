@@ -252,7 +252,7 @@ test('a captionless forwarded document keeps its archive row and intake number a
     { type: 'unknown', review: 'pending', task_id: null, original_text: '' });
 });
 
-test('captionless forwarded photos and videos are kept in intake without media details', async t => {
+test('captionless forwarded photos, videos and audio are kept in intake without media details', async t => {
   const db = openDb();
   t.after(() => db.close());
   const chat = { id: 7, type: 'private' };
@@ -269,19 +269,26 @@ test('captionless forwarded photos and videos are kept in intake without media d
   await visit({ ...base, message_id: 4, video: {} });
   await visit({ ...base, message_id: 5, photo, forward_origin: undefined });
   await visit({ ...base, message_id: 6, photo, caption: '  وصف الصورة كما ورد  ' });
+  await visit({ ...base, message_id: 7, voice: { file_id: 'synthetic-voice-id', duration: 23 } });
+  await visit({ ...base, message_id: 8, audio: { file_id: 'synthetic-audio-id', file_name: 'تم التسليم.ogg', title: 'اسم التسجيل التجريبي' }, caption: '' });
+  await visit({ ...base, message_id: 9, voice: { file_id: ' ' } });
+  await visit({ ...base, message_id: 10, audio: { file_id: 'synthetic-unforwarded-audio' }, forward_origin: undefined });
   const rows = db.prepare('SELECT id,original_text,type,review,task_id FROM messages ORDER BY id').all();
   assert.deepEqual(rows.map(row => ({ ...row })), [
     { id: 1, original_text: '', type: 'unknown', review: 'pending', task_id: null },
     { id: 2, original_text: '', type: 'unknown', review: 'pending', task_id: null },
     { id: 6, original_text: '  وصف الصورة كما ورد  ', type: 'unknown', review: 'pending', task_id: null },
+    { id: 7, original_text: '', type: 'unknown', review: 'pending', task_id: null },
+    { id: 8, original_text: '', type: 'unknown', review: 'pending', task_id: null },
   ]);
-  assert.equal(cards.length, 3);
-  assert.ok(cards.slice(0, 2).every(text => /لا يوجد نصّ أو تعليق محفوظ/u.test(text)));
+  assert.equal(cards.length, 5);
+  assert.ok([cards[0], cards[1], cards[3], cards[4]].every(text => /لا يوجد نصّ أو تعليق محفوظ/u.test(text)));
   const book = new ExcelJS.Workbook();
   await book.xlsx.load(await archiveWorkbook(db));
   const sheet = book.getWorksheet('أرشيف الرسائل');
-  assert.deepEqual([2, 3, 4].map(row => sheet.getCell(row, 9).value), [1, 2, 6]);
-  assert.doesNotMatch(JSON.stringify(sheet.getSheetValues()), /synthetic-|تم التسليم\.mp4/u);
+  assert.deepEqual([2, 3, 4, 5, 6].map(row => sheet.getCell(row, 9).value), [1, 2, 6, 7, 8]);
+  assert.ok([5, 6].every(row => [null, ''].includes(sheet.getCell(row, 2).value)));
+  assert.doesNotMatch(JSON.stringify(sheet.getSheetValues()), /synthetic-|تم التسليم\.(?:mp4|ogg)|اسم التسجيل التجريبي/u);
   assert.equal(db.prepare('SELECT count(*) AS total FROM tasks').get().total, 0);
 });
 
