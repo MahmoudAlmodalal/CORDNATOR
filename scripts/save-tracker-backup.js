@@ -63,6 +63,17 @@ function checkArchive(staged, allowNoTracker) {
   if (tracker.length && /^0+$/u.test(sizes.get(tracker[0]))) {
     throw new BackupError('The tracker database is empty; no new backup was saved.');
   }
+  // Inspect only the fixed SQLite signature of each selected member. Drain
+  // the remaining bytes without buffering or extracting the private database.
+  const verifySignature = 'signature=$(head -c 16 | od -An -v -tx1 | tr -d " \\n") && ' +
+    'cat >/dev/null && test "$signature" = 53514c69746520666f726d6174203300';
+  for (const [member, label] of [[n8n[0], 'n8n'], [tracker[0], 'tracker']]) {
+    if (!member) continue;
+    const invalid = `The ${label} database does not have a valid SQLite header; no new backup was saved.`;
+    if (Number(sizes.get(member)) < 100) throw new BackupError(invalid);
+    run('tar', [...base, '--extract', '--no-recursion', '--no-wildcards', '--anchored',
+      '--to-command', verifySignature, '--', member], invalid, { env });
+  }
   return tracker.length === 1;
 }
 

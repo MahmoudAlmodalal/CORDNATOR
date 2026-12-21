@@ -17,8 +17,11 @@ test('n8n backup never clobbers a prior archive or exposes a partial one',
     t.after(() => rmSync(dir, { recursive: true }));
     const payload = join(dir, 'payload');
     mkdirSync(payload);
-    writeFileSync(join(payload, 'database.sqlite'), 'synthetic private test database');
-    writeFileSync(join(payload, 'trainer-tracking.sqlite'), 'synthetic private tracker database');
+    const largeDb = openDb(join(payload, 'database.sqlite'));
+    try { largeDb.exec('CREATE TABLE synthetic_pages(body BLOB); INSERT INTO synthetic_pages VALUES (zeroblob(5242880))'); }
+    finally { largeDb.close(); }
+    assert.ok(statSync(join(payload, 'database.sqlite')).size > 4 * 1024 * 1024);
+    openDb(join(payload, 'trainer-tracking.sqlite')).close();
     writeFileSync(join(payload, 'other'), 'synthetic only');
     const good = join(dir, 'good.fixture');
     const missingDb = join(dir, 'missing.fixture');
@@ -122,12 +125,13 @@ test('n8n backup never clobbers a prior archive or exposes a partial one',
     assert.match(disallowed.stderr, /duplicate database entries/u);
     assert.deepEqual(readFileSync(saved), bytes);
 
-    await t.test('empty database files are rejected but an empty tracker journal is allowed', () => {
+    await t.test('empty or non-SQLite database files are rejected but an empty tracker journal is allowed', () => {
       const snapshot = join(dir, 'empty-member-payload');
       mkdirSync(snapshot);
-      const makeArchive = (label, n8nSize, trackerSize) => {
-        writeFileSync(join(snapshot, 'database.sqlite'), Buffer.alloc(n8nSize));
-        writeFileSync(join(snapshot, 'trainer-tracking.sqlite'), Buffer.alloc(trackerSize));
+      const validDb = readFileSync(join(payload, 'database.sqlite'));
+      const makeArchive = (label, n8nBytes, trackerBytes) => {
+        writeFileSync(join(snapshot, 'database.sqlite'), n8nBytes);
+        writeFileSync(join(snapshot, 'trainer-tracking.sqlite'), trackerBytes);
         writeFileSync(join(snapshot, 'trainer-tracking.sqlite-wal'), '');
         const source = join(dir, label + '.fixture');
         const tar = spawnSync('tar', ['-C', snapshot, '-czf', source, './trainer-tracking.sqlite-wal',
@@ -135,13 +139,16 @@ test('n8n backup never clobbers a prior archive or exposes a partial one',
         assert.equal(tar.status, 0, tar.stderr);
         return source;
       };
-      const emptyN8n = makeArchive('empty-n8n', 0, 128);
-      const emptyTracker = makeArchive('empty-tracker', 128, 0);
+      const emptyN8n = makeArchive('empty-n8n', Buffer.alloc(0), validDb);
+      const emptyTracker = makeArchive('empty-tracker', validDb, Buffer.alloc(0));
       const output = join(dir, 'empty-member.tar.gz');
       for (const [source, flags, error] of [
         [emptyN8n, [], /n8n database is empty/u],
         [emptyTracker, [], /tracker database is empty/u],
         [emptyTracker, ['--allow-no-tracker'], /tracker database is empty/u],
+        [makeArchive('wrong-n8n', Buffer.alloc(4096, 65), validDb), [], /n8n database does not have a valid SQLite header/u],
+        [makeArchive('wrong-tracker', validDb, Buffer.alloc(4096, 65)), ['--allow-no-tracker'], /tracker database does not have a valid SQLite header/u],
+        [makeArchive('truncated-tracker', validDb, validDb.subarray(0, 16)), [], /tracker database does not have a valid SQLite header/u],
       ]) {
         const result = check('okay', output, flags, source);
         assert.equal(result.status, 1, result.stderr);
@@ -149,7 +156,7 @@ test('n8n backup never clobbers a prior archive or exposes a partial one',
         assert.ok(!readdirSync(dir).includes('empty-member.tar.gz'));
         assert.deepEqual(readFileSync(saved), bytes);
       }
-      const emptyJournal = makeArchive('empty-journal', 128, 128);
+      const emptyJournal = makeArchive('empty-journal', validDb, validDb);
       const created = check('okay', output, [], emptyJournal);
       assert.equal(created.status, 0, created.stderr);
       assert.deepEqual(readFileSync(output), readFileSync(emptyJournal));
@@ -158,7 +165,7 @@ test('n8n backup never clobbers a prior archive or exposes a partial one',
     await t.test('a saved archive preserves committed tracker journal changes for strict inspection', () => {
       const snapshot = join(dir, 'journal-payload');
       mkdirSync(snapshot);
-      writeFileSync(join(snapshot, 'database.sqlite'), 'synthetic private n8n fixture');
+      openDb(join(snapshot, 'database.sqlite')).close();
       const tracker = join(snapshot, 'trainer-tracking.sqlite');
       openDb(tracker).close();
       const base = readFileSync(tracker);
