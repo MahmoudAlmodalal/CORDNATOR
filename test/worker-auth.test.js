@@ -755,7 +755,7 @@ test('Worker sync help is private and explains Excel downloads without sending f
   assert.equal(db.prepare("SELECT value FROM settings WHERE key='export_pending'").get().value, '1');
 });
 
-test('Worker general help keeps its shortcuts in a single reply with room to grow', async t => {
+test('Worker keeps general and review help in single replies with no card actions', async t => {
   const { call } = workerTracker(t);
   const replies = [];
   fixtureFetch = async (address, options) => {
@@ -765,18 +765,31 @@ test('Worker general help keeps its shortcuts in a single reply with room to gro
     replies.push(JSON.parse(options.body));
     return Response.json({ ok: true, result: { message_id: 101, chat: { id: 1 } } });
   };
-  const run = () => call('/update', { message: {
-    message_id: 71, text: '/help', from: { id: 1 }, chat: { id: 1, type: 'private' },
+  const run = (message_id, text, from = 1, type = 'private') => call('/update', { message: {
+    message_id, text, from: { id: from }, chat: { id: 1, type },
   } });
-  await run();
-  await run();
+  await run(71, '/help');
+  await run(71, '/help');
   assert.equal(replies.length, 1);
   const { text } = replies[0];
   assert.ok(text.length <= 3000);
-  for (const command of ['/pending ٧ أيام:', '/pending بطاقات بلا تأكيد:', '/help مزامنة', '/help مواعيد', '/export:']) {
+  for (const command of ['/pending ٧ أيام:', '/pending بطاقات بلا تأكيد:', '/help مزامنة', '/help مواعيد', '/help مراجعة', '/export:']) {
     assert.ok(text.includes(command), 'missing shortcut ' + command);
   }
   assert.doesNotMatch(text, /^\/(?:planpreview|planmissing|planweek|kpicard|kpihold)/mu);
+  await run(72, '/help مراجعة', 99);
+  await run(72, '/help مراجعة', 1, 'group');
+  assert.equal(replies.length, 1);
+  await run(72, '/help مراجعة');
+  await run(72, '/help مراجعة');
+  assert.equal(replies.length, 2);
+  const guide = replies[1].text;
+  assert.equal(replies[1].reply_parameters.message_id, 72);
+  assert.match(guide, /^دليل فرز الرسائل ومراجعة الردود/u);
+  assert.match(guide, /\/review ٤٢: افتح الردّ المنتظر/u);
+  assert.match(guide, /\/reply ٤٢: افتح ردًّا مؤكّدًا/u);
+  assert.match(guide, /\/correction ٤٢/u);
+  assert.doesNotMatch(guide, /\/export|Google Sheets/u);
 });
 
 test('Worker does not continue a relative task report across Jerusalem midnight', async t => {

@@ -124,6 +124,7 @@ test('n8n help explains how to preview and separately confirm a plan week choice
   assert.ok(replies[0].length <= 3500, 'leave room below the Telegram message limit');
   assert.match(replies[0], /\/help مواعيد/u);
   assert.match(replies[0], /\/help مزامنة/u);
+  assert.match(replies[0], /\/help مراجعة/u);
   assert.match(replies[0], /المواعيد بتوقيت القدس/u);
   for (const command of ['/pending ٧ أيام:', '/pending تأكيد التذكيرات:', '/pending فرز بلا مدرب:',
     '/pending بطاقات بلا تأكيد:', '/card ٤٢:', '/task ٤٢:']) {
@@ -5667,6 +5668,34 @@ test('n8n sync explains a non-visible trainer name without exposing directory va
     assert.deepEqual(db.prepare('SELECT id FROM trainers').all().map(row => row.id), ['saved']);
     assert.equal(db.prepare("SELECT value FROM settings WHERE key='export_pending'").get().value, '1');
   } finally { db.close(); }
+});
+
+test('n8n review help separates looking up a reply from confirming it without processing the queue', async t => {
+  const { request, filename } = fixture(t, db => db.exec("INSERT INTO settings(key,value) VALUES ('export_pending','1')"));
+  const sent = [];
+  const api = { async send(text, replyTo) { sent.push({ text, replyTo }); },
+    async card() { assert.fail('help must not open cards'); },
+    async upload() { assert.fail('help must not upload'); },
+    get sheets() { assert.fail('help must not access Sheets'); } };
+  await request('/help مراجعة', api, 91, 99);
+  await request('/help مراجعة', api, 91, 7, 'group');
+  assert.deepEqual(sent, []);
+  await request('/help مراجعة', api, 91);
+  await request('/help مراجعة', api, 91);
+  await request('/help\treview', api, 92);
+  assert.deepEqual(sent.map(item => item.replyTo), [91, 92]);
+  const guide = sent[0].text;
+  assert.equal(guide, sent[1].text);
+  assert.ok(guide.length < 1000);
+  assert.match(guide, /\/pending فرز[^\n]+\/intake ٤٢/u);
+  assert.match(guide, /\/pending مراجعة تسليم #أحمد/u);
+  assert.match(guide, /\/review ٤٢: افتح الردّ المنتظر[^\n]+قبل تأكيد الربط/u);
+  assert.match(guide, /\/reply ٤٢: افتح ردًّا مؤكّدًا/u);
+  assert.match(guide, /\/correction ٤٢[^\n]+أكّدها أو ألغها/u);
+  assert.match(guide, /لا يؤكّد ربطًا ولا يغيّر تذكيرًا/u);
+  const db = openDb(filename);
+  try { assert.equal(db.prepare("SELECT value FROM settings WHERE key='export_pending'").get().value, '1'); }
+  finally { db.close(); }
 });
 
 test('unknown help topics reply once without retrying queued work', async t => {

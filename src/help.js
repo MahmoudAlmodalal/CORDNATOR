@@ -6,7 +6,7 @@ const { sendCommandReply } = require('./command-reply');
 const guide = [
   'أوامر المنسّق في المحادثة الخاصة',
   '',
-  'متابعة التكليفات · للمواعيد فقط: /help مواعيد',
+  'متابعة التكليفات · /help مواعيد للمواعيد · /help مراجعة للردود',
   'المواعيد بتوقيت القدس. لتصفية التكليفات بمدرّب، أضف #أحمد.',
   '/pending: التكليفات المفتوحة.',
   '/pending اليوم: المستحقّة اليوم.',
@@ -102,6 +102,17 @@ const cloudflareSyncGuide = [
   'لبقية الأوامر: /help',
 ].join('\n');
 
+const reviewGuide = [
+  'دليل فرز الرسائل ومراجعة الردود',
+  '/pending فرز: رسائل تنتظر تحديد نوعها أو مدرّبها. افتح إحداها بـ /intake ٤٢.',
+  '/pending مراجعة: ردود تنتظر تأكيد الربط. للتصفية: /pending مراجعة تسليم #أحمد أو «متابعة» بدل «تسليم».',
+  '/review ٤٢: افتح الردّ المنتظر برقم رسالته في البوت. راجع التصنيف والتكليف قبل تأكيد الربط من البطاقة.',
+  '/reply ٤٢: افتح ردًّا مؤكّدًا لمراجعته. للتصحيح ابدأ من البطاقة، ولن يتغيّر الربط دون تأكيد التعديل.',
+  '/pending تصحيح: مسودّات التصحيح. افتح مسودّة قائمة بـ /correction ٤٢، ثم أكّدها أو ألغها من البطاقة.',
+  'فتح القوائم والبطاقات لا يؤكّد ربطًا ولا يغيّر تذكيرًا. استخدم الرقم الظاهر في القائمة بدل ٤٢.',
+  'لبقية الأوامر: /help',
+].join('\n');
+
 function helpTopic(message) {
   if (!Number.isSafeInteger(message?.message_id) || message.message_id <= 0 || isForwarded(message) ||
       typeof message.text !== 'string') return null;
@@ -111,6 +122,7 @@ function helpTopic(message) {
   // A topic typo is still a help request, not permission to retry queued work.
   if (/^\/help[\t\p{Zs}]+(?:مواعيد|deadlines)$/u.test(text)) return 'deadlines';
   if (/^\/help[\t\p{Zs}]+(?:مزامنة|sync)$/u.test(text)) return 'sync';
+  if (/^\/help[\t\p{Zs}]+(?:مراجعة|review)$/u.test(text)) return 'review';
   return 'usage';
 }
 
@@ -121,9 +133,10 @@ function sendHelp(db, message, send, runtime = 'n8n') {
   if (!topic) return;
   const key = `help:${message.chat.id}:${message.message_id}`;
   return sendCommandReply(db, key, send, () => topic === 'usage'
-    ? 'للمساعدة، أرسل /help لكل الأوامر أو /help مواعيد للمواعيد أو /help مزامنة للمزامنة والرفع. اكتب الأمر في سطر واحد.'
+    ? 'للمساعدة، أرسل /help لكل الأوامر أو /help مواعيد للمواعيد أو /help مزامنة للمزامنة والرفع أو /help مراجعة للردود. اكتب الأمر في سطر واحد.'
     : topic === 'deadlines' ? deadlineGuide
     : topic === 'sync' ? (runtime === 'Cloudflare' ? cloudflareSyncGuide : n8nSyncGuide)
+    : topic === 'review' ? reviewGuide
     : runtime === 'Cloudflare' ? cloudflareGuide : n8nGuide);
 }
 
