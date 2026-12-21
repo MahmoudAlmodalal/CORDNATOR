@@ -3385,6 +3385,41 @@ async function check(bundle, tooling) {
     assert.match(sends.at(-1).text, /منها مواعيد تسليم متضاربة: 1 · \/pending توضيح الموعد تضارب/u);
     assert.doesNotMatch(sends.at(-1).text, /أرسل التقرير|\/task 2150/u);
     assert.deepEqual([edits.length, downloads.length, reminderAttempts.length], beforeConflictReview);
+    await runtime.dispose();
+    runtime = undefined;
+    const conflictStore = findDisposableTracker(stateDir, [2150, 2154]);
+    const changeConflictLink = (from, to) => {
+      const db = new DatabaseSync(conflictStore);
+      try {
+        assert.equal(db.prepare("UPDATE messages SET task_id=? WHERE id=2150 AND type='request' AND task_id IS ?")
+          .run(to, from).changes, 1);
+      } finally { db.close(); }
+    };
+    changeConflictLink(2150, null);
+    runtime = boot();
+    await webhook({ message_id: 9910031, text: '/sync' });
+    const missingLink = sends.at(-1);
+    assert.equal(missingLink.reply_parameters?.message_id, 9910031);
+    assert.match(missingLink.text, /منها مواعيد تسليم متضاربة: 1 · \/pending توضيح الموعد تضارب/u);
+    assert.match(missingLink.text, /مواعيد تسليم متضاربة تحتاج إصلاح رابط الطلب أولًا: 1 · \/pending روابط الطلبات/u);
+    assert.doesNotMatch(missingLink.text, /أرسل التقرير|\/task 2150/u);
+    await webhook({ message_id: 9910032, text: '/pending توضيح الموعد تضارب id a' });
+    assert.match(sends.at(-1).text, /#2150 · رابط الطلب غير صالح/u);
+    assert.match(sends.at(-1).text, /\/pending روابط الطلبات id a/u);
+    assert.doesNotMatch(sends.at(-1).text, /أرسل التقرير|\/task 2150/u);
+
+    await runtime.dispose();
+    runtime = undefined;
+    changeConflictLink(null, 2150);
+    runtime = boot();
+    await webhook({ message_id: 9910033, text: '/sync' });
+    assert.match(sends.at(-1).text, /منها مواعيد تسليم متضاربة: 1/u);
+    assert.doesNotMatch(sends.at(-1).text, /مواعيد تسليم متضاربة تحتاج إصلاح رابط الطلب/u);
+    await webhook({ message_id: 9910034, text: '/pending توضيح الموعد تضارب id a' });
+    assert.match(sends.at(-1).text, /تكليف #2150.*أكثر من موعد للتسليم · \/task 2150/u);
+    assert.deepEqual([edits.length, downloads.length, reminderAttempts.length], beforeConflictReview);
+    console.log('Local workerd kept the conflict in review across restarts and restored its task shortcut only after repairing the saved request link.');
+
     await tick(200);
     assert.equal(reminderAttempts.length, beforeDeliveryConflict);
     await webhook({ message_id: 2151, text: '١٨ يناير ٢٠٢٠ ١٨:٣٠',
