@@ -1094,11 +1094,17 @@ function normalizeAvailabilitySeparator(text, anchor) {
   const nextBoundary = clauseBreak.exec(tail);
   const availability = nextBoundary ? tail.slice(0, nextBoundary.index).trim() : tail;
   const rest = nextBoundary ? tail.slice(nextBoundary.index + nextBoundary[0].length).trim() : '';
-  // Rewrite only an independent availability clause. Leave grouped text or
-  // a following correction to the ordinary ambiguity rules.
+  // Leave grouped text or a following correction to the ordinary parser.
   if (/[:()«»"“”]/u.test(availability.replace(/\d:\d/gu, '')) ||
-      !isSeparateAvailability(availability, anchor) || (rest && !deliveryLabel.test(rest))) return text;
-  return title + ': ' + tail;
+      (rest && !deliveryLabel.test(rest))) return text;
+  const opening = availabilityStart.exec(availability);
+  if (!opening) return text;
+  const details = availability.slice(opening[0].length);
+  const hasTiming = Boolean(findClock(details)) || calendarCandidates(details, anchor).some(Boolean);
+  // Keep a compact delivery promise in the first claim when another delivery
+  // is explicitly labeled. Neither claim may silently replace the other.
+  const competingPromise = rest && hasTiming && embeddedDeliveryPromise.test(details) && !inlineDayCorrection.test(details);
+  return competingPromise || isSeparateAvailability(availability, anchor) ? title + ': ' + tail : text;
 }
 
 function separateDeliveryClause(normalized, anchor) {

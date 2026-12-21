@@ -3777,6 +3777,28 @@ test('separate competing delivery clauses require a fresh date and time', () => 
   assert.deepEqual([foreign.dueAt, foreign.draft?.day, foreign.draft?.zoneReview], [null, null, true]);
 });
 
+test('a promise embedded in availability competes with an independently labeled delivery deadline', () => {
+  const at = '2026-12-31T14:00:00Z';
+  const label = 'موعد التسليم السبت الساعة ١٨:٣٠';
+  for (const separator of ['، ', '؛ ', '\n']) {
+    for (const promise of ['وبسلم التقرير', 'ورح ارفع التقرير']) {
+      const request = `أرسل التقرير${separator}أنا موجود بكرا الساعة ١٧ ${promise}${separator}${label}`;
+      const result = parseDue(request, at);
+      assert.deepEqual([result.dueAt, result.draft?.day, result.draft?.hour, result.draft?.deliveryConflictReview],
+        [null, null, null, true], request);
+      const restored = readDueDraft(JSON.stringify(result.draft));
+      assert.match(duePrompt(restored).text, /ورد أكثر من موعد للتسليم/u);
+      assert.equal(enterDueTime(restored, '١٨:٣٠')?.dueAt ?? null, null);
+      assert.equal(enterDueDate(restored, '2027-01-02 18:30')?.dueAt, '2027-01-02T16:30:00.000Z');
+    }
+  }
+  assert.equal(parseDue('أرسل التقرير؛ أنا موجود بكرا الساعة ١٧ وبسلم التقرير؛ موعد التسليم الجمعة الساعة ١٧', at).dueAt,
+    '2027-01-01T15:00:00.000Z');
+  assert.equal(parseDue(`أرسل التقرير؛ أنا موجود بكرا الساعة ١٧؛ ${label}`, at).dueAt, '2027-01-02T16:30:00.000Z');
+  const foreign = parseDue(`أرسل التقرير؛ أنا موجود بكرا الساعة ١٧ وبسلم التقرير؛ ${label} بتوقيت القاهرة`, at);
+  assert.deepEqual([foreign.dueAt, foreign.draft?.zoneReview], [null, true]);
+});
+
 test('the delivery deadline conflict reason survives reload until a new day is chosen', () => {
   const at = '2026-12-31T14:00:00Z';
   const result = parseDue('أرسل التقرير بكرا الساعة ١٧؛ موعد التسليم السبت الساعة ١٨:٣٠', at);
