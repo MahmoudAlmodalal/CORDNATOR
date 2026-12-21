@@ -3258,6 +3258,37 @@ async function check(bundle, tooling) {
     runtime = undefined;
     console.log('Local workerd held a later conflicting promise across restart and reminded once for the coordinator’s deadline.');
 
+    stateDir = mkdtempSync(join(dataDir, 'repeated-delivery-deadline-probe-'));
+    runtime = boot();
+    const repeatBaseline = reminderAttempts.length;
+    const repeatPrefix = 'أرسل التقرير: موعد التسليم ١٨ يناير ٢٠٢٠ الساعة ١٨:٣٠؛ الاجتماع بكرا الساعة ١٦؛ موعد التسليم ';
+    const agreedDelivery = { ...datedRequest, message_id: 62301,
+      text: repeatPrefix + '١٨ يناير ٢٠٢٠ الساعة ٦ ونص المسا' };
+    const disagreedDelivery = { ...datedRequest, message_id: 62302,
+      text: repeatPrefix + '١٩ يناير ٢٠٢٠ الساعة ٦ ونص المسا' };
+    await webhook(agreedDelivery);
+    const agreedCard = 100 + sends.length;
+    assert.match(sends.at(-1).text, /^الموعد: 2020-01-18 18:30$/mu);
+    await webhook(disagreedDelivery);
+    const disagreedCard = 100 + sends.length;
+    assertConflictCard(sends.at(-1).text);
+    await restart();
+    await webhook({ message_id: 62303, text: '/task 62301' });
+    assert.equal(edits.at(-1).message_id, agreedCard);
+    assert.match(edits.at(-1).text, /^الموعد: 2020-01-18 18:30$/mu);
+    await webhook({ message_id: 62304, text: '/task 62302' });
+    assert.equal(edits.at(-1).message_id, disagreedCard);
+    assertConflictCard(edits.at(-1).text);
+    await tick(200);
+    await webhook(agreedDelivery);
+    await webhook(disagreedDelivery);
+    await tick(200);
+    assert.deepEqual(reminderAttempts.slice(repeatBaseline).map(message => message.reply_parameters?.message_id), [agreedCard]);
+    assert.match(reminderAttempts.at(-1).text, /الموعد: 2020-01-18 18:30 بتوقيت القدس/u);
+    await runtime.dispose();
+    runtime = undefined;
+    console.log('Local workerd reminded once for equivalent repeated deadlines after restart, and left conflicting dates unscheduled.');
+
     stateDir = mkdtempSync(join(dataDir, 'separate-delivery-conflict-probe-'));
     runtime = boot();
     const beforeDeliveryConflict = reminderAttempts.length;
