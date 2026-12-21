@@ -283,8 +283,11 @@ test('a restored delivery conflict stays in private review without sending an un
   assert.equal(before.due_draft?.deliveryConflictReview, true);
   const originalBytes = readFileSync(original);
   copyFileSync(original, restored);
-  const validation = spawnSync(process.execPath, [resolve(__dirname, '../scripts/check-backup.js'), '--fail-on-warning', restored],
-    { cwd: dir, env: {}, encoding: 'utf8' });
+  // Node 22 emits an experimental SQLite warning before the CLI can print
+  // its own diagnostics. Keep the assertion strict for application stderr.
+  const check = () => spawnSync(process.execPath, [resolve(__dirname, '../scripts/check-backup.js'), '--fail-on-warning', restored],
+    { cwd: dir, env: { NODE_NO_WARNINGS: '1' }, encoding: 'utf8' });
+  const validation = check();
   assert.equal(validation.status, 0, validation.stderr);
   assert.match(validation.stdout, /passed its local integrity check/u);
   assert.equal(validation.stderr, '');
@@ -315,9 +318,9 @@ test('a restored delivery conflict stays in private review without sending an un
   assert.equal(sends.at(-1).replyTo, 101);
   assert.match(sends.at(-1).text, /الموعد: 2020-01-19 14:00 بتوقيت القدس/u);
   assert.equal(readDue(restored).last_reminder_for, due);
-  const resolved = spawnSync(process.execPath, [resolve(__dirname, '../scripts/check-backup.js'), '--fail-on-warning', restored],
-    { cwd: dir, env: {}, encoding: 'utf8' });
+  const resolved = check();
   assert.equal(resolved.status, 0, resolved.stderr);
+  assert.equal(resolved.stderr, '');
   assert.doesNotMatch(resolved.stdout, /awaiting a delivery deadline decision/u);
   assert.deepEqual(readFileSync(original), originalBytes, 'exercise only the restored copy');
 });
