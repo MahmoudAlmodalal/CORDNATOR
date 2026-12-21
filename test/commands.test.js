@@ -5357,6 +5357,58 @@ test('/pending توضيح الموعد تضارب lists only actionable conflict
   assert.deepEqual(snapshot(), before);
 });
 
+test('every page of scoped delivery conflicts includes only the selected trainer', async t => {
+  const at = '2026-01-15T12:00:00Z';
+  const source = 'أرسل تقريرًا خاصًا بكرا الساعة ١٧، موعد التسليم السبت الساعة ١٨:٣٠';
+  const conflict = JSON.stringify(parseDue(source, at).draft);
+  const ordinary = JSON.stringify(parseDue('التسليم بكرا الصبح', at).draft);
+  const expected = [];
+  const { request, filename } = fixture(t, db => {
+    db.exec("INSERT INTO trainers(id,name,alias) VALUES ('a','المدرب المحدد','أحمد'),('b','مدرب خارج النطاق','سارة')");
+    const task = db.prepare('INSERT INTO tasks(id,trainer_id,title,due_at,due_draft,last_reminder_for) VALUES (?,?,?,?,?,?)');
+    const link = db.prepare("INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,task_id,draft) VALUES (?,?,?,?,?,'request','recorded',?,?)");
+    const due = '2026-01-14T14:30:00.000Z';
+    for (let id = 1; id <= 220; id++) {
+      const trainer = id % 4 === 0 ? 'b' : 'a';
+      const draft = id % 7 === 0 ? ordinary : conflict;
+      const correction = id % 23 === 0 ? '{"type":"note","trainer_id":"a","task_id":null}' : null;
+      task.run(id, trainer, source, due, draft, due);
+      link.run(id, 'fixture:scoped-conflict:' + id, source, at, trainer, id, correction);
+      if (trainer === 'a' && draft === conflict && !correction) expected.push(id);
+    }
+  });
+  const snapshot = () => {
+    const db = openDb(filename);
+    try {
+      return [
+        db.prepare('SELECT * FROM tasks ORDER BY id').all(),
+        db.prepare('SELECT id,draft,original_text FROM messages ORDER BY id').all(),
+      ];
+    } finally { db.close(); }
+  };
+  const pages = [], before = snapshot();
+  const api = { async send(text, replyTo) { pages.push({ text, replyTo }); },
+    async card() { assert.fail('private review must not edit a card'); },
+    async upload() { assert.fail('private review must not upload'); } };
+  const command = '/pending توضيح الموعد تضارب #أحمد';
+  await request(command, api, 96);
+  assert.ok(pages.length > 1);
+  const count = pages.length;
+  for (const [index, { text, replyTo }] of pages.entries()) {
+    assert.equal(replyTo, 96);
+    assert.ok(text.length <= 4096);
+    assert.match(text, /^مواعيد تسليم متضاربة/u);
+    assert.match(text, /^المدرب المحدد$/mu);
+    if (index > 0) assert.match(text, /متابعة/u);
+    assert.doesNotMatch(text, /مدرب خارج النطاق|تقريرًا خاصًا|الساعة ١٧/u);
+    assert.ok(/\/task \d+/u.test(text));
+  }
+  assert.deepEqual(pages.flatMap(({ text }) => [...text.matchAll(/\/task (\d+)/gu)].map(match => Number(match[1]))), expected);
+  await request(command, api, 96);
+  assert.equal(pages.length, count, 'replaying the Telegram update must not resend any page');
+  assert.deepEqual(snapshot(), before);
+});
+
 test('/sync links the actionable competing-deadline subset without publishing titles', async t => {
   const at = '2026-01-15T12:00:00Z';
   const conflict = JSON.stringify(parseDue('أرسل التقرير بكرا الساعة ١٧، موعد التسليم السبت الساعة ١٨:٣٠', at).draft);
