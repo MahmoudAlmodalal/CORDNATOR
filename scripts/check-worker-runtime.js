@@ -881,8 +881,67 @@ async function check(bundle, tooling) {
     runtime = boot();
     console.log('Local workerd delivered one overdue reminder without replying to a card with an invalid request link.');
 
-    stateDir = mkdtempSync(join(dataDir, 'report-recovery-probe-'));
+    stateDir = mkdtempSync(join(dataDir, 'undated-report-receipt-probe-'));
     await restart();
+    await webhook({ ...datedRequest, message_id: 9911200, text: 'أرسل تقرير متابعة تجريبي بلا موعد' });
+    await runtime.dispose();
+    runtime = undefined;
+    const undatedReportStore = findDisposableTracker(stateDir, [9911200]);
+    const seedUndated = new DatabaseSync(undatedReportStore);
+    const undatedIds = [9911200];
+    try {
+      const task = seedUndated.prepare("INSERT INTO tasks(id,trainer_id,title,status) VALUES (?,'a',?,'waiting')");
+      const request = seedUndated.prepare(`INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,task_id)
+        VALUES (?,?,'نص أرشيف تجريبي','2020-01-15T10:00:00Z','a','request','recorded',?)`);
+      for (let id = 9911201; id <= 9911208; id++) {
+        task.run(id, 'عنوان التكليف التجريبي ' + 'فقرة '.repeat(330));
+        request.run(id, 'fixture:needs-deadline:' + id, id);
+        undatedIds.push(id);
+      }
+    } finally { seedUndated.close(); }
+    const receiptKey = 'pending_report:7:9911211';
+    const readUndatedReceipt = () => {
+      const disk = new DatabaseSync(undatedReportStore, { readOnly: true });
+      try {
+        return JSON.parse(disk.prepare('SELECT value FROM settings WHERE key=?').get(receiptKey).value);
+      } finally { disk.close(); }
+    };
+    runtime = boot();
+    const undatedCommand = '/pending يحتاج موعد id a';
+    const beforeUndated = sends.length;
+    const undatedEffects = [edits.length, reminderAttempts.length, downloads.length];
+    await webhook({ message_id: 9911210, text: undatedCommand });
+    const originalUndatedPages = sends.slice(beforeUndated).map(message => message.text);
+    assert.ok(originalUndatedPages.length > 2);
+    assert.deepEqual(originalUndatedPages.flatMap(text =>
+      [...text.matchAll(/\/task (\d+)$/gmu)].map(match => Number(match[1]))), undatedIds);
+    const uncertainUndated = { message_id: 9911211, text: undatedCommand };
+    const beforeUncertain = sends.length;
+    reportPageOutcomes.set(originalUndatedPages[1], 'missing-receipt');
+    await webhook(uncertainUndated, null);
+    assert.deepEqual(sends.slice(beforeUncertain).map(message => message.text), originalUndatedPages.slice(0, 2));
+    await runtime.dispose();
+    runtime = undefined;
+    const uncertainReceipt = { unconfirmed: true, confirmed: 1, total: originalUndatedPages.length };
+    assert.deepEqual(readUndatedReceipt(), uncertainReceipt);
+
+    runtime = boot();
+    const beforeUncertainReplay = sends.length;
+    await webhook(uncertainUndated);
+    await webhook(uncertainUndated);
+    assert.equal(sends.length, beforeUncertainReplay);
+    await webhook({ message_id: 9911212, text: undatedCommand });
+    const currentUndated = sends.slice(beforeUncertainReplay);
+    assert.deepEqual(currentUndated.map(message => message.text), originalUndatedPages);
+    assert.ok(currentUndated.every(message => message.reply_parameters?.message_id === 9911212));
+    assert.deepEqual([edits.length, reminderAttempts.length, downloads.length], undatedEffects);
+    await runtime.dispose();
+    runtime = undefined;
+    assert.deepEqual(readUndatedReceipt(), uncertainReceipt);
+    console.log('Local workerd retained a count-only undated report marker after restart and did not replay an uncertain page.');
+
+    stateDir = mkdtempSync(join(dataDir, 'report-recovery-probe-'));
+    runtime = boot();
     await webhook({ ...datedRequest, message_id: 1101, text: 'يرجى إرسال تقرير الاستعادة التجريبي' });
     await runtime.dispose();
     runtime = undefined;
