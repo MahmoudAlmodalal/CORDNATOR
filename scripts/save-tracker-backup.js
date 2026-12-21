@@ -13,6 +13,12 @@ function run(command, args, failure, { trim = true, ...options } = {}) {
   return trim ? result.stdout?.trim() : result.stdout;
 }
 
+function composeContainer() {
+  const container = run('docker', ['compose', 'ps', '--all', '--quiet', 'n8n'], 'Cannot find the n8n Compose service.');
+  if (!/^[a-f0-9]{12,64}$/u.test(container ?? '')) throw new BackupError('Expected one n8n Compose container.');
+  return container;
+}
+
 function stoppedState(container) {
   const state = run('docker', ['inspect', '--format', '{{.State.Status}} {{.State.StartedAt}} {{.State.FinishedAt}}', container],
     'Cannot inspect the n8n container state.');
@@ -55,8 +61,7 @@ function saveBackup(args) {
   const output = resolve(filenames[0]);
   if (lstatSync(output, { throwIfNoEntry: false })) throw new BackupError('Choose a new backup filename; it already exists.');
 
-  const container = run('docker', ['compose', 'ps', '--all', '--quiet', 'n8n'], 'Cannot find the n8n Compose service.');
-  if (!/^[a-f0-9]{12,64}$/u.test(container ?? '')) throw new BackupError('Expected one n8n Compose container.');
+  const container = composeContainer();
   const state = stoppedState(container);
   const inspect = '{{.Image}} {{range .Mounts}}{{if and (eq .Type "volume") (eq .Destination "/home/node/.n8n")}}{{.Name}}{{end}}{{end}}';
   const mounted = run('docker', ['inspect', '--format', inspect, container], 'Cannot inspect the n8n data volume.');
@@ -82,6 +87,14 @@ function saveBackup(args) {
       throw new BackupError('n8n changed state during the backup; no new backup was saved.');
     }
     const hasTracker = checkArchive(staged, allowNoTracker);
+    // A Compose replacement can leave the original container stopped. Check
+    // the selected identity again after archive validation, before publication.
+    if (composeContainer() !== container) {
+      throw new BackupError('Compose replaced the n8n container during the backup; no new backup was saved.');
+    }
+    if (stoppedState(container) !== state) {
+      throw new BackupError('n8n changed state during the backup; no new backup was saved.');
+    }
     try { linkSync(staged, output); } catch (error) {
       if (error.code === 'EEXIST') throw new BackupError('Choose a new backup filename; it already exists.');
       throw error;

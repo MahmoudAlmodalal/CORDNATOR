@@ -41,12 +41,14 @@ test('n8n backup never clobbers a prior archive or exposes a partial one',
       "const previous = fs.readFileSync(process.env.CALLS, 'utf8');",
       "fs.appendFileSync(process.env.CALLS, JSON.stringify(args) + '\\n');",
       "if (args[0] === 'compose') {",
-      "  assert.deepEqual(args.slice(1), ['ps','--all','--quiet','n8n']); console.log(id);",
+      "  assert.deepEqual(args.slice(1), ['ps','--all','--quiet','n8n']);",
+      "  console.log(mode === 'replaced' && previous.includes('\"run\"') ? 'c'.repeat(64) : id);",
       "} else if (args[0] === 'inspect') {",
       "  assert.equal(args.at(-1), id);",
       "  if (args[2].includes('State.Status')) {",
       "    const status = mode === 'running' ? 'running' : 'exited';",
-      "    const finish = mode === 'restarted' && previous.includes('State.Status') ? 'finish-later' : 'finish';",
+      "    const lateRestart = mode === 'restarted-late' && (previous.match(/State.Status/g) ?? []).length === 2;",
+      "    const finish = lateRestart || (mode === 'restarted' && previous.includes('State.Status')) ? 'finish-later' : 'finish';",
       "    console.log(status, 'start', finish);",
       "  } else { console.log(image, 'restore_n8n_data'); }",
       "} else if (args[0] === 'run') {",
@@ -89,7 +91,8 @@ test('n8n backup never clobbers a prior archive or exposes a partial one',
 
     const archive = join(dir, 'new.tar.gz');
     for (const [mode, message] of [
-      ['running', /Stop n8n/u], ['restarted', /changed state/u], ['partial', /Could not archive/u],
+      ['running', /Stop n8n/u], ['restarted', /changed state/u], ['restarted-late', /changed state/u],
+      ['replaced', /Compose replaced the n8n container/u], ['partial', /Could not archive/u],
       ['corrupt', /compressed backup is unreadable/u], ['missing-db', /missing the n8n database/u],
       ['n8n-only', /missing the tracker database/u], ['duplicate', /duplicate database entries/u],
     ]) {
@@ -99,6 +102,11 @@ test('n8n backup never clobbers a prior archive or exposes a partial one',
       assert.ok(!readdirSync(dir).includes('new.tar.gz'));
       assert.deepEqual(readFileSync(saved), bytes);
       if (mode === 'running') assert.doesNotMatch(readFileSync(log, 'utf8'), /"run"/u);
+      if (mode === 'replaced' || mode === 'restarted-late') {
+        const commands = readFileSync(log, 'utf8').trimEnd().split('\n').map(line => JSON.parse(line));
+        assert.equal(commands.filter(args => args[0] === 'compose').length, 2);
+        assert.equal(commands.filter(args => args[0] === 'run').length, 1);
+      }
     }
     assert.equal(check('race', archive).status, 1);
     assert.equal(readFileSync(archive, 'utf8'), 'second writer');
