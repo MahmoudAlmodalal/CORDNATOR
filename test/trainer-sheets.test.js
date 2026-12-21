@@ -7135,8 +7135,11 @@ test('local plan reports accept copied horizontal spacing without merging lines 
     assert.deepEqual(request('\t٢٠٢٧-٠١\u00a0#أحمد\u202fعلي'), { month: '2027-01', alias: '#أحمد علي', after: 0 });
     assert.deepEqual(request(' ۲۰۲۷-۰۱\u2009id\ttrainer_7\u00a0بعد\u202f١٢'), { month: '2027-01', localId: 'trainer_7', after: 12 });
     assert.deepEqual(request(' 2027-01 #أحمد بعد 0'), { month: '2027-01', alias: '#أحمد', after: 0 });
+    for (const args of ['\n2027-01 #أحمد', ' 2027-01\n#أحمد', ' 2027-01 #أحمد\u2028بعد 1', '\u00852027-01 id a']) {
+      assert.deepEqual(request(args), { splitLine: true }, args);
+    }
     for (const args of [
-      '\n2027-01 #أحمد', ' 2027-01\n#أحمد', ' 2027-01 #أحمد\u2028بعد 1', ' 2027-13\t#أحمد',
+      ' 2027-13\t#أحمد',
       ' 2027-01\tid trainer extra', ' 2027-01 #أحمد\u00a0بعد -1', ' 2027-01 #أحمد بعد 9007199254740992',
       ' 2027-01 #أحمد بعد 1 بعد 2', ' 2027-01',
     ]) assert.deepEqual(request(args), {}, args);

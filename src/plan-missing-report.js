@@ -1,6 +1,7 @@
 'use strict';
 
 const { validCalendarMonth } = require('./dates');
+const { isForwarded, usableMessageId } = require('./archive');
 const { readDirectory } = require('./db');
 const { sendCommandReply } = require('./command-reply');
 const { sheetTargets } = require('./trainer-sheets');
@@ -15,12 +16,12 @@ const parsePlanMissingRequest = message => parsePlanMonthRequest(message, comman
 const parsePlanConflictsRequest = message => parsePlanMonthRequest(message, conflictsCommand);
 
 function parsePlanMonthRequest(message, prefix) {
-  if (!Number.isSafeInteger(message?.message_id) || message.forward_origin || message.forward_date ||
+  if (!usableMessageId(message?.message_id) || isForwarded(message) ||
       typeof message.text !== 'string') return null;
   const text = message.text.trim();
-  if (text !== prefix && (!text.startsWith(prefix) || !/\s/u.test(text[prefix.length]))) return null;
+  if (!text.startsWith(prefix) || (text.length > prefix.length && !/[\s\u0085]/u.test(text[prefix.length]))) return null;
   // Normalize copied horizontal separators without treating separate lines as one command.
-  if (/[\r\n\v\f\u0085\u2028\u2029]/u.test(text)) return {};
+  if (/[\r\n\v\f\u0085\u2028\u2029]/u.test(text)) return { splitLine: true };
   const argumentsText = text.slice(prefix.length).trim().replace(/[\t\p{Zs}]+/gu, ' ');
   const parts = argumentsText.match(/^(\S+) +(.+?)(?: +بعد +([0-9٠-٩۰-۹]+))?$/u);
   if (!parts) return {};
@@ -45,9 +46,10 @@ function displayTrainerName(trainer) {
   return name.length > 100 ? name.slice(0, 99).replace(/[\uD800-\uDBFF]$/u, '') + '…' : name;
 }
 
-function buildReport(db, trainers, { month, alias, localId, after }, conflicts = false) {
+function buildReport(db, trainers, { month, alias, localId, after, splitLine }, conflicts = false) {
   const prefix = conflicts ? conflictsCommand : command;
   const pageCommand = conflicts ? planConflictsCommand : planMissingCommand;
+  if (splitLine) return `اكتب الأمر في سطر واحد، مثل ${prefix} 2026-01 id a.`;
   if (!month) return `استخدم ${prefix} 2026-01 id a أو ${prefix} 2026-01 #أحمد لعرض تكليفات شهر ومدرّب محدّدَين.`;
   let directory, targets;
   try { directory = readDirectory(trainers); targets = sheetTargets(trainers); }

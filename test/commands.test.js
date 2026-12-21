@@ -4406,6 +4406,46 @@ test('local plan views do not offer cards for archived requests that were not re
   assert.deepEqual(rows(), before);
 });
 
+test('copied plan reports with a line break return one-line usage without processing queued work', async t => {
+  const { request, filename } = fixture(t, db => {
+    db.exec("INSERT INTO settings(key,value) VALUES ('export_pending','1')");
+  });
+  const { parsePlanMissingRequest, parsePlanConflictsRequest } = require('../src/plan-missing-report');
+  const { parsePlanPreviewRequest } = require('../src/plan-preview-command');
+  const sent = [];
+  const api = {
+    async send(text, replyTo) { sent.push({ text, replyTo }); },
+    async card() { assert.fail('a malformed report must not open a card'); },
+    async upload() { assert.fail('a malformed report must not start an upload'); },
+    get sheets() { assert.fail('a malformed report must not open a workbook'); },
+  };
+  const commands = [['/planmissing', parsePlanMissingRequest, '٢٠٢٦-٠١ id a'],
+    ['/planconflicts', parsePlanConflictsRequest, '٢٠٢٦-٠١ id a'], ['/planpreview', parsePlanPreviewRequest, '٤٢']];
+  let id = 91;
+  for (const [command, parse, args] of commands) {
+    const message = text => ({ message_id: id, text });
+    assert.equal(parse(message(command + '_extra ' + args)), null);
+    assert.equal(parse({ ...message(command + ' ' + args), forward_date: 0 }), null);
+    assert.equal(parse({ ...message(command + ' ' + args), message_id: 0 }), null);
+    const valid = parse(message(command + '\t' + args));
+    if (command === '/planpreview') assert.deepEqual(valid, { taskId: 42 });
+    else assert.deepEqual(valid, { month: '2026-01', localId: 'a', after: 0 });
+    for (const separator of ['\u0085', '\n', '\u2028']) {
+      await request(command + separator + args, api, id);
+      assert.equal(sent.at(-1).replyTo, id);
+      assert.match(sent.at(-1).text, /اكتب الأمر في سطر واحد/u);
+      assert.ok(sent.at(-1).text.includes(command));
+      id++;
+    }
+  }
+  assert.equal(sent.length, 9);
+  const db = openDb(filename);
+  try {
+    assert.equal(db.prepare("SELECT value FROM settings WHERE key='export_pending'").get().value, '1');
+    assert.equal(db.prepare('SELECT count(*) FROM messages').get()['count(*)'], 0);
+  } finally { db.close(); }
+});
+
 test('/planconflicts privately pages current unresolved weeks for a linked trainer and month', async t => {
   const { planWeekConflictContext } = require('../src/trainer-sheet-data');
   const { sheetTargets } = require('../src/trainer-sheets');

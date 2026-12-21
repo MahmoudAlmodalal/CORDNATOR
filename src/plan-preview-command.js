@@ -1,13 +1,14 @@
 'use strict';
 
 const { readDirectory } = require('./db');
+const { isForwarded, usableMessageId } = require('./archive');
 const { sendCommandReply } = require('./command-reply');
 const { sheetTargets } = require('./trainer-sheets');
 const { planPlacementPreview } = require('./trainer-sheet-data');
 const { planMissingCommand } = require('./plan-missing-report');
 
 function parsePlanPreviewRequest(message) {
-  if (!Number.isSafeInteger(message?.message_id) || message.forward_origin || message.forward_date ||
+  if (!usableMessageId(message?.message_id) || isForwarded(message) ||
       typeof message.text !== 'string') return null;
   const text = message.text.trim();
   if (!/^\/planpreview(?=[\s\u0085]|$)/u.test(text)) return null;
