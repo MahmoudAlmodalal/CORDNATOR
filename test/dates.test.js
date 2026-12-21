@@ -3872,3 +3872,21 @@ test('availability after a labeled delivery cannot supply its day or clock', () 
   const competing = parseDue('أرسل التقرير بكرا الساعة ١٧؛ موعد التسليم السبت الساعة ١٨:٣٠؛ أنا موجود اليوم الساعة ١٦', at);
   assert.deepEqual([competing.dueAt, competing.draft?.deliveryConflictReview], [null, true]);
 });
+
+test('a later meeting or lecture cannot determine a separately labeled delivery deadline', () => {
+  const at = '2026-12-31T14:00:00Z';
+  for (const event of ['الاجتماع بكرا الساعة ١٧ بتوقيت القاهرة', 'عندي محاضرة بكرا الساعة ١٧']) {
+    for (const start of ['أرسل التقرير: ', 'أرسل التقرير، ', 'أرسل التقرير؛ ', 'أرسل التقرير\n']) {
+      const parse = timing => parseDue(start + 'موعد التسليم ' + timing + '؛ ' + event, at);
+      assert.equal(parse('السبت الساعة ١٨:٣٠').dueAt, '2027-01-02T16:30:00.000Z');
+      const day = parse('السبت');
+      assert.deepEqual([day.dueAt, day.draft?.day, day.draft?.hour], [null, '2027-01-02', null]);
+      const clock = parse('الساعة ١٨:٣٠');
+      assert.deepEqual([clock.dueAt, clock.draft?.day, clock.draft?.hour], [null, null, 18]);
+      const foreign = parse('السبت الساعة ١٨:٣٠ بتوقيت القاهرة');
+      assert.deepEqual([foreign.dueAt, foreign.draft?.zoneReview], [null, true]);
+    }
+  }
+  const competing = parseDue('أرسل التقرير؛ موعد التسليم السبت الساعة ١٨:٣٠؛ موعد التسليم الأحد الساعة ١٧؛ الاجتماع بكرا الساعة ١٧', at);
+  assert.deepEqual([competing.dueAt, competing.draft?.deliveryConflictReview], [null, true]);
+});
