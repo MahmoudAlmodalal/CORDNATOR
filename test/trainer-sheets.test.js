@@ -4839,6 +4839,45 @@ test('moving a deadline to an unlinked month reports the missing plan until the 
   assert.equal(batches.length, 3);
   assert.deepEqual(db.prepare('SELECT id,status,due_at FROM tasks').all().map(task => ({ ...task })),
     [{ id: 1, status: 'waiting', due_at: '2025-12-31T22:15:00.000Z' }]);
+
+  // Confirming removal changes the date basis, not the request itself.
+  // A preview cannot move either workbook row or clear the local reminder.
+  moved[5] = { note: 'ملاحظة على تكليف يناير' };
+  moved[6] = { userEnteredValue: { formulaValue: '=1+2' } };
+  const movedManual = structuredClone(moved.slice(5));
+  await press('إزالة الموعد');
+  const removalPreview = await report(99, '/planpreview ١');
+  assert.match(removalPreview, /معاينة خطة التكليف #1 · 2026-01 · الأسبوع 1/u);
+  assert.equal(provisional().due_at, nextDue);
+  assert.deepEqual(reads, readsAfterLink);
+  assert.equal(batches.length, 3);
+  assert.equal(moved[2].userEnteredValue.stringValue, '2026-01-01 00:15');
+
+  await press('تأكيد إزالة الموعد');
+  assert.deepEqual({ ...db.prepare('SELECT status,due_at,due_cleared,last_reminder_for FROM tasks WHERE id=1').get() },
+    { status: 'waiting', due_at: null, due_cleared: 1, last_reminder_for: null });
+  const clearedPreview = await report(100, '/planpreview ١');
+  assert.match(clearedPreview, /معاينة خطة التكليف #1 · 2025-12 · الأسبوع 4/u);
+  assert.match(clearedPreview, /بحسب تاريخ الطلب: 2025-12-28/u);
+  assert.doesNotMatch(clearedPreview, /fake-|تقرير الحضور/u);
+  assert.deepEqual(reads, readsAfterLink);
+  assert.equal(batches.length, 3);
+  await sync();
+
+  const decPlan = december.sheets[0].data[0].rowData;
+  const restoredRows = decPlan.filter(candidate => candidate.values?.[1]?.userEnteredValue?.stringValue === originalTitle);
+  assert.equal(restoredRows.length, 1);
+  assert.ok(!restoredRows[0].values[2]?.userEnteredValue, 'the original date selects the week but does not become a deadline');
+  assert.deepEqual(moved[2], {}, 'the January deadline cell no longer belongs to this assignment');
+  assert.deepEqual(moved.slice(5), movedManual);
+  assert.deepEqual(old[1], cell('عنوان حرّره المنسّق يدويًا'));
+  assert.deepEqual(old.slice(5), decemberManual);
+  assert.deepEqual(januaryPlan[5], januaryManual);
+  const afterRemoval = [...batches];
+  await sync();
+  assert.deepEqual(batches, afterRemoval);
+  await tick(nextDue);
+  assert.equal(reminders.length, 1, 'clearing and syncing the date does not replay its reminder');
 });
 
 test('/sync only counts valid plan destinations for trainers using Sheets and honors scope', async t => {
