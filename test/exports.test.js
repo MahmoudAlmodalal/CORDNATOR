@@ -1413,6 +1413,14 @@ test('OneDrive status distinguishes an unreadable saved destination from a new u
   assert.deepEqual(db.prepare('SELECT key,value FROM settings ORDER BY key').all(), before);
   save.run('export_pending', 'malformed queue');
   assert.equal(exportStatus(db).destinationBindingUnreadable, false, 'an unreadable queue has its own diagnostic');
+  assert.equal(exportStatus(db).destinationBindingOrphaned, false);
+  db.exec("DELETE FROM settings WHERE key='export_pending'");
+  const idle = exportStatus(db);
+  assert.equal(idle.pending, false);
+  assert.equal(idle.destinationBindingOrphaned, true, 'the pin exists but cannot be associated with a pending upload');
+  assert.equal(idle.destinationBindingUnreadable, false);
+  db.exec("DELETE FROM settings WHERE key='export_onedrive_destination'");
+  assert.equal(exportStatus(db).destinationBindingOrphaned, false);
 });
 
 test('an unbound partial OneDrive export cannot claim the current folder as its original destination', async t => {

@@ -1920,6 +1920,35 @@ test('Worker /sync diagnoses an unreadable OneDrive destination before any uploa
   assert.deepEqual(snapshot(), before);
 });
 
+test('Worker /sync distinguishes a saved OneDrive pin with no pending upload from an idle queue', async t => {
+  t.mock.method(Date, 'now', () => Date.parse('2026-12-13T12:00:00Z'));
+  const { db, call } = workerTracker(t, { MS_CLIENT_ID: 'fixture', MS_CLIENT_SECRET: 'fixture', MS_REFRESH_TOKEN: 'fixture' });
+  const pin = '{"driveId":"private-old-drive","folderId":"private-old-folder"}';
+  db.prepare("INSERT INTO settings(key,value) VALUES ('export_onedrive_destination',?),('export_last_success',?)")
+    .run(pin, '2026-12-12T10:00:00Z');
+  const snapshot = () => db.prepare("SELECT key,value FROM settings WHERE key GLOB 'export_*' ORDER BY key").all();
+  const before = snapshot();
+  const reports = [];
+  fixtureFetch = async (address, options) => {
+    const url = new URL(address);
+    assert.equal(url.hostname, 'api.telegram.org', 'the local diagnosis must not contact Microsoft');
+    assert.match(url.pathname, /\/sendMessage$/u);
+    reports.push(JSON.parse(options.body).text);
+    return Response.json({ ok: true, result: { message_id: 100 + reports.length, chat: { id: 1 } } });
+  };
+  const sync = message_id => call('/update', { message: { message_id, text: '/sync',
+    from: { id: 1 }, chat: { id: 1, type: 'private' } } });
+  const warning = /يوجد سجلّ وجهة OneDrive محفوظ دون رفع معلّق/u;
+  await sync(611);
+  assert.match(reports.at(-1), warning);
+  assert.match(reports.at(-1), /آخر رفع مؤكّد للملفّين: 2026-12-12 12:00/u);
+  assert.doesNotMatch(reports.at(-1), /private-old|ملفّا الأرشيف والمتابعة بانتظار الرفع|\/export/u);
+  assert.deepEqual(snapshot(), before);
+  db.exec("DELETE FROM settings WHERE key='export_onedrive_destination'");
+  await sync(612);
+  assert.doesNotMatch(reports.at(-1), warning);
+});
+
 test('Worker /sync lists Telegram and OneDrive failures from the same scheduled check', async t => {
   let wall = Date.parse('2026-12-13T12:00:00Z');
   t.mock.method(Date, 'now', () => wall);

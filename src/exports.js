@@ -86,8 +86,7 @@ function exportStatus(db, asOf = Date.now()) {
     ? { file: savedIssue.file, status: savedIssue.status, unconfirmed: savedIssue.unconfirmed,
       ...(savedIssue.stage === 'auth' ? { stage: savedIssue.stage } : {}) } : null;
   const destination = readDestinationIssue(pending == null || pendingUnreadable ? null : select.get(destinationIssueKey)?.value);
-  const destinationBindingUnreadable = pending != null && !pendingUnreadable &&
-    readDestinationBinding(select).issue === 'unverified';
+  const destinationBindingIssue = pendingUnreadable ? null : readDestinationBinding(select).issue;
   return {
     pending: pending != null,
     pendingUnreadable,
@@ -100,7 +99,8 @@ function exportStatus(db, asOf = Date.now()) {
     issue: matchingIssue,
     destinationIssue: destination.reason,
     destinationLookupStatus: destination.lookupStatus,
-    destinationBindingUnreadable,
+    destinationBindingUnreadable: destinationBindingIssue === 'unverified',
+    destinationBindingOrphaned: destinationBindingIssue === 'orphan',
     issueUnreadable: rawIssue !== undefined && !savedIssue,
     retryAt: until > asOf ? until : null,
     retryDelayUnreadable,
