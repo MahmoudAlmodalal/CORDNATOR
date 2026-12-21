@@ -245,3 +245,71 @@ test('verified restored requests reopen by task number; wrong-trainer and legacy
   }
   assert.deepEqual(readFileSync(original), source);
 });
+
+test('a restored delivery conflict stays in private review without sending an unscheduled reminder', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'trainer-restore-conflicted-deadline-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const original = join(dir, 'original.sqlite'), restored = join(dir, 'restored.sqlite');
+  const cards = new Map(), sends = [], uploads = [];
+  const chat = { id: 7, type: 'private' }, from = { id: 7 };
+  let wall = Date.parse('2020-01-15T10:00:00Z');
+  const date = wall / 1000;
+  const options = {
+    config: { chatId: 7, coordinatorId: 7 }, trainers: [{ id: 'demo', name: 'مدرب تجريبي', telegram_id: '22' }],
+    clock: () => wall,
+    api: {
+      async card(id, body) { id ??= 101 + cards.size; cards.set(id, body); return id; },
+      async send(text, replyTo) { sends.push({ text, replyTo }); },
+      async upload(name) { uploads.push(name); },
+    },
+  };
+  const update = (filename, message_id, text, extra = {}) => run({
+    ...options, filename, update: { message: { chat, from, message_id, text, date, ...extra } },
+  });
+  const readDue = filename => {
+    const db = openDb(filename);
+    try {
+      const { due_at, due_draft, last_reminder_for } =
+        db.prepare('SELECT due_at,due_draft,last_reminder_for FROM tasks WHERE id=21').get();
+      return { due_at, due_draft: due_draft ? JSON.parse(due_draft) : null, last_reminder_for };
+    } finally { db.close(); }
+  };
+  const request = 'أرسل التقرير: موعد التسليم السبت الساعة ١٨:٣٠؛ أنا موجود بكرا الساعة ١٦ وبسلم التقرير';
+  await update(original, 21, request,
+    { forward_origin: { type: 'user', sender_user: { id: 22 }, date } });
+  assert.match(cards.get(101).text, /ورد أكثر من موعد للتسليم/u);
+  const before = readDue(original);
+  assert.equal(before.due_at, null);
+  assert.equal(before.due_draft?.deliveryConflictReview, true);
+  const originalBytes = readFileSync(original);
+  copyFileSync(original, restored);
+  const validation = spawnSync(process.execPath, [resolve(__dirname, '../scripts/check-backup.js'), '--fail-on-warning', restored],
+    { cwd: dir, env: {}, encoding: 'utf8' });
+  assert.equal(validation.status, 0, validation.stderr);
+  assert.match(validation.stdout, /passed its local integrity check/u);
+  assert.deepEqual(readFileSync(restored), originalBytes, 'validation must not edit the backup');
+
+  const beforeUploads = uploads.length;
+  await update(restored, 22, '/pending توضيح الموعد تضارب');
+  assert.equal(sends.at(-1).replyTo, 22);
+  assert.match(sends.at(-1).text, /تكليف #21.*أكثر من موعد للتسليم · \/task 21/u);
+  assert.doesNotMatch(sends.at(-1).text, /أنا موجود/u);
+  assert.equal(uploads.length, beforeUploads);
+  wall = Date.parse('2020-01-17T12:00:00Z');
+  await run({ ...options, filename: restored });
+  assert.equal(sends.length, 1);
+  assert.deepEqual(readDue(restored), before);
+
+  const due = '2020-01-19T12:00:00.000Z';
+  await update(restored, 23, '١٩ يناير ٢٠٢٠ ١٤:٠٠', { reply_to_message: { message_id: 101 } });
+  assert.match(cards.get(101).text, /^الموعد: 2020-01-19 14:00$/mu);
+  assert.deepEqual(readDue(restored), { due_at: due, due_draft: null, last_reminder_for: null });
+  wall = Date.parse(due);
+  await run({ ...options, filename: restored });
+  await run({ ...options, filename: restored });
+  assert.equal(sends.length, 2);
+  assert.equal(sends.at(-1).replyTo, 101);
+  assert.match(sends.at(-1).text, /الموعد: 2020-01-19 14:00 بتوقيت القدس/u);
+  assert.equal(readDue(restored).last_reminder_for, due);
+  assert.deepEqual(readFileSync(original), originalBytes, 'exercise only the restored copy');
+});
