@@ -121,8 +121,15 @@ test('n8n help explains how to preview and separately confirm a plan week choice
     get sheets() { assert.fail('help must not open a workbook'); },
   });
   assert.equal(replies.length, 1);
-  assert.ok(replies[0].length <= 4096);
+  assert.ok(replies[0].length <= 3500, 'leave room below the Telegram message limit');
   assert.match(replies[0], /\/help مواعيد/u);
+  assert.match(replies[0], /\/help مزامنة/u);
+  assert.match(replies[0], /المواعيد بتوقيت القدس/u);
+  for (const command of ['/pending ٧ أيام:', '/pending تأكيد التذكيرات:', '/pending فرز بلا مدرب:',
+    '/pending بطاقات بلا تأكيد:', '/card ٤٢:', '/task ٤٢:']) {
+    assert.ok(replies[0].includes(command), 'missing shortcut ' + command);
+  }
+  assert.doesNotMatch(replies[0], /^\/export:/mu);
   assert.match(replies[0], /^\/planconflicts ٢٠٢٦-٠١ #أحمد: [^\n]+على صفحات/mu);
   assert.match(replies[0], /^\/planweek ٤٢ ٢: معاينة[^\n]+بتأكيد منفصل/mu);
   const db = openDb(filename);

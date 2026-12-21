@@ -755,6 +755,30 @@ test('Worker sync help is private and explains Excel downloads without sending f
   assert.equal(db.prepare("SELECT value FROM settings WHERE key='export_pending'").get().value, '1');
 });
 
+test('Worker general help keeps its shortcuts in a single reply with room to grow', async t => {
+  const { call } = workerTracker(t);
+  const replies = [];
+  fixtureFetch = async (address, options) => {
+    const url = new URL(address);
+    assert.equal(url.hostname, 'api.telegram.org');
+    assert.match(url.pathname, /\/sendMessage$/u);
+    replies.push(JSON.parse(options.body));
+    return Response.json({ ok: true, result: { message_id: 101, chat: { id: 1 } } });
+  };
+  const run = () => call('/update', { message: {
+    message_id: 71, text: '/help', from: { id: 1 }, chat: { id: 1, type: 'private' },
+  } });
+  await run();
+  await run();
+  assert.equal(replies.length, 1);
+  const { text } = replies[0];
+  assert.ok(text.length <= 3000);
+  for (const command of ['/pending ٧ أيام:', '/pending بطاقات بلا تأكيد:', '/help مزامنة', '/help مواعيد', '/export:']) {
+    assert.ok(text.includes(command), 'missing shortcut ' + command);
+  }
+  assert.doesNotMatch(text, /^\/(?:planpreview|planmissing|planweek|kpicard|kpihold)/mu);
+});
+
 test('Worker does not continue a relative task report across Jerusalem midnight', async t => {
   const { db, call } = workerTracker(t);
   let wall = Date.parse('2026-12-31T21:59:59.900Z');
