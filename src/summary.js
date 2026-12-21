@@ -101,9 +101,11 @@ function summaryPages(db, now, {
   const undatedByChoice = filter === 'undated_by_choice';
   const numberPages = needsDeadline || undatedByChoice;
   const pageLabel = (page, total) => `\nالصفحة ${page} من ${total}`;
-  // Reserve the label before laying out rows; each saved page includes its
-  // number so retrying only an unsent suffix cannot change that sequence.
-  const pageLimit = numberPages ? limit - pageLabel(Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER).length : limit;
+  const countLabel = count => `\nعدد التكليفات المطابقة: ${count}`;
+  // Reserve labels before laying out rows so numbering and the scoped count
+  // fit without truncating task shortcuts and stay stable on a retry.
+  const maxCount = Number.MAX_SAFE_INTEGER;
+  const pageLimit = numberPages ? limit - pageLabel(maxCount, maxCount).length - countLabel(maxCount).length : limit;
   const offersCard = deadlineChoices || damagedDrafts || invalidDeadlines || dueReminders || needsDeadline || undatedByChoice;
   const linkHint = offersCard ? `\n\nلمراجعة روابط الطلبات: ${brokenRequestLinksCommand(undefined, onlyTrainer ?? undefined)}` : '';
   const overdue = filter === 'overdue';
@@ -161,7 +163,7 @@ function summaryPages(db, now, {
 
   const pages = [];
   let body = firstHeading;
-  let trainerId, pageHasBroken = false;
+  let trainerId, pageHasBroken = false, matched = 0;
   const finishPage = () => pages.push(body + (pageHasBroken ? linkHint : ''));
   for (const row of rows) {
     const dated = row.due_instant != null;
@@ -228,14 +230,18 @@ function summaryPages(db, now, {
       pageHasBroken = false;
     }
     body += group + item;
+    matched++;
     pageHasBroken ||= broken;
     trainerId = row.trainer_id;
   }
   if (trainerId === undefined) pages.push(`${firstHeading}\n${empty}`);
   else finishPage();
-  return numberPages && pages.length > 1
-    ? pages.map((page, index) => page.replace('\n', pageLabel(index + 1, pages.length) + '\n'))
-    : pages;
+  if (!numberPages || matched === 0) return pages;
+  return pages.map((page, index) => {
+    const pageNumber = pages.length > 1 ? pageLabel(index + 1, pages.length) : '';
+    const scopedCount = index === 0 ? countLabel(matched) : '';
+    return page.replace('\n', pageNumber + scopedCount + '\n');
+  });
 }
 
 async function deliverPages(progress, send, save, canSend = () => true, confirmedPrefix = 0) {

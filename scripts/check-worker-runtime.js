@@ -913,6 +913,7 @@ async function check(bundle, tooling) {
     await webhook({ message_id: 9911210, text: undatedCommand });
     const originalUndatedPages = sends.slice(beforeUndated).map(message => message.text);
     assert.ok(originalUndatedPages.length > 2);
+    assert.equal(originalUndatedPages[0].split('\n')[2], 'عدد التكليفات المطابقة: ' + undatedIds.length);
     assert.deepEqual(originalUndatedPages.map(page => page.split('\n')[1]),
       originalUndatedPages.map((_, index) => 'الصفحة ' + (index + 1) + ' من ' + originalUndatedPages.length));
     assert.deepEqual(originalUndatedPages.flatMap(text =>

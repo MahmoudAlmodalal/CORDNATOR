@@ -5763,6 +5763,8 @@ test('long pages of assignments needing a deadline keep trainer scope and intact
   for (const [index, { text, replyTo }] of pages.entries()) {
     assert.equal(replyTo, 300);
     assert.equal(text.split('\n')[1], 'الصفحة ' + (index + 1) + ' من ' + pages.length);
+    if (index === 0) assert.equal(text.split('\n')[2], 'عدد التكليفات المطابقة: ' + expected.length);
+    else assert.doesNotMatch(text, /عدد التكليفات المطابقة/u);
     assert.ok(text.length <= 4096);
     assert.match(text, /^تكليفات تحتاج تحديد موعد/u);
     assert.match(text, /^مدرّب الصفحات المحدد$/mu);
@@ -5820,6 +5822,8 @@ test('long pages of assignments needing a deadline keep trainer scope and intact
     const ids = fresh.flatMap(page => [...page.text.matchAll(/(?:\/task (\d+)|#(\d+) · رابط الطلب غير صالح)$/gmu)]
       .map(match => Number(match[1] ?? match[2])));
     assert.deepEqual(ids, expected.filter(id => id !== changedId));
+    assert.equal(fresh[0].text.split('\n')[2], 'عدد التكليفات المطابقة: ' + ids.length);
+    assert.doesNotMatch(fresh[1].text, /عدد التكليفات المطابقة/u);
     assert.ok(fresh.every(page => page.reply_parameters.message_id === 302));
     assert.deepEqual(fresh.map(page => page.text.split('\n')[1]),
       fresh.map((_, index) => 'الصفحة ' + (index + 1) + ' من ' + fresh.length));
@@ -5874,6 +5878,9 @@ test('long pages of assignments needing a deadline keep trainer scope and intact
     await request('/pending بلا موعد باختيار #أحمد', api, 305);
     const chosen = pages.slice(beforeChosen);
     assert.ok(chosen.length > 2);
+    const chosenCount = saved().filter(row => row.due_cleared === 1 && (row.due_at == null || row.due_at === '')
+      && row.due_draft == null && row.id % 3 !== 0).length;
+    assert.equal(chosen[0].text.split('\n')[2], 'عدد التكليفات المطابقة: ' + chosenCount);
     for (const [index, page] of chosen.entries()) {
       assert.equal(page.text.split('\n')[1], 'الصفحة ' + (index + 1) + ' من ' + chosen.length);
       assert.ok(page.text.length <= 4096);
@@ -5962,6 +5969,8 @@ test('the deliberate undated filter includes only coordinator choices without an
   assert.deepEqual(ids(sends.at(-1).text), [31, 32, 38]);
   await request(command + ' المنسّق #أحمد', api, 73);
   assert.deepEqual(ids(sends.at(-1).text), [31, 32]);
+  assert.match(sends.at(-1).text, /^عدد التكليفات المطابقة: 2$/mu);
+  assert.doesNotMatch(sends.at(-1).text, /^الصفحة /mu);
   assert.match(sends.at(-1).text, /بلا موعد باختيار المنسّق · \/task 31/u);
   assert.doesNotMatch(sends.at(-1).text, /قرار مدرب آخر|موعد متناقض|أصل تجريبي/u);
   await request('/pending يحتاج موعد id a', api, 74);
