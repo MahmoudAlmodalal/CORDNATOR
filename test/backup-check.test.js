@@ -777,6 +777,55 @@ test('backup validation warns about open invalid deadlines without exposing reco
   assert.doesNotMatch(check(), /invalid saved deadlines|\/pending مواعيد غير صالحة/u);
 });
 
+test('backup validation rejects a saved deadline that contradicts its removal record', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'trainer-backup-cleared-deadline-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const filename = join(dir, 'private-cleared.sqlite');
+  const script = resolve(__dirname, '../scripts/check-backup.js');
+  const edit = action => {
+    const db = openDb(filename);
+    try { action(db); } finally { db.close(); }
+  };
+  edit(db => {
+    db.exec(`INSERT INTO trainers(id,name) VALUES ('a','مدرّب خاص');
+      INSERT INTO tasks(id,trainer_id,title,status,due_at,due_cleared) VALUES
+        (101,'a','عنوان خاص','waiting',NULL,1),
+        (102,'a','عنوان خاص','waiting','',1),
+        (103,'a','عنوان خاص','waiting','2026-03-01T12:00:00Z',0);
+      INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,task_id)
+        SELECT id,'fixture:'||id,'طلب خاص','2026-01-15T10:00:00Z',trainer_id,'request','recorded',id FROM tasks;`);
+    const { parseDue } = require('../src/dates');
+    db.prepare('UPDATE tasks SET due_draft=? WHERE id=101')
+      .run(JSON.stringify(parseDue('التسليم بكرا الصبح', '2026-01-15T10:00:00Z').draft));
+  });
+  const check = (...flags) => {
+    const bytes = readFileSync(filename), contents = readdirSync(dir);
+    const result = spawnSync(process.execPath, [script, ...flags, filename], {
+      cwd: dir, env: { NODE_NO_WARNINGS: '1' }, encoding: 'utf8',
+    });
+    assert.deepEqual(readFileSync(filename), bytes);
+    assert.deepEqual(readdirSync(dir), contents);
+    assert.doesNotMatch(result.stdout + result.stderr, /private-cleared|2026-03-01|عنوان خاص|طلب خاص|مدرّب خاص|fixture:/u);
+    return result;
+  };
+  const valid = check('--fail-on-warning');
+  assert.equal(valid.status, 0, valid.stderr);
+  assert.equal(valid.stderr, '');
+  assert.match(valid.stdout, /passed its local integrity check/u);
+
+  edit(db => db.exec("UPDATE tasks SET due_at='2026-03-01T12:00:00Z' WHERE id=101"));
+  for (const flags of [[], ['--fail-on-warning']]) {
+    const contradictory = check(...flags);
+    assert.equal(contradictory.status, 1, contradictory.stderr);
+    assert.equal(contradictory.stdout, '');
+    assert.match(contradictory.stderr, /saved assignment deadline contradicts its removal record/u);
+  }
+  edit(db => db.exec('ALTER TABLE tasks DROP COLUMN due_cleared'));
+  const legacy = check('--fail-on-warning');
+  assert.equal(legacy.status, 0, legacy.stderr);
+  assert.equal(legacy.stderr, '');
+});
+
 test('backup validation detects unreadable reminder receipts but accepts rescheduled tasks', t => {
   const dir = mkdtempSync(join(tmpdir(), 'trainer-backup-reminder-test-'));
   t.after(() => rmSync(dir, { recursive: true }));

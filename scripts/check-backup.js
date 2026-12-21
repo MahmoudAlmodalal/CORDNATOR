@@ -178,6 +178,15 @@ function checkTaskLastReply(db) {
   if (invalid) throw new BackupCheckError('A saved task does not reference its latest confirmed reply.');
 }
 
+function checkClearedDeadlineState(db) {
+  // Older backups have no removal marker. An empty legacy date remains
+  // equivalent to no date, and a still-unconfirmed new draft is allowed.
+  const hasMarker = db.prepare("PRAGMA table_info('tasks')").all().some(column => column.name === 'due_cleared');
+  if (hasMarker && db.prepare("SELECT 1 FROM tasks WHERE due_cleared=1 AND due_at IS NOT NULL AND due_at<>'' LIMIT 1").get()) {
+    throw new BackupCheckError('A saved assignment deadline contradicts its removal record. Verify another backup before restoring.');
+  }
+}
+
 function checkReminderReceipts(db) {
   // Use the same date rules as the sender. A valid receipt may belong to an
   // earlier deadline after rescheduling and need not equal the current one.
@@ -380,6 +389,7 @@ function checkBackup(args) {
       checkConfirmedReplyOutcomes(db);
       checkTaskStatus(db);
       checkTaskLastReply(db);
+      checkClearedDeadlineState(db);
       checkReminderReceipts(db);
       checkExportProgress(db, warn);
       checkTelegramExcelReceipts(db, warn);
