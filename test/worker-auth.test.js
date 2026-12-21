@@ -914,7 +914,7 @@ test('a fresh private Worker Excel download reflects only confirmed delivery dat
   const { db, call } = workerTracker(t, {
     TRAINERS_JSON: JSON.stringify([{ id: 'a', name: 'أحمد', telegram_id: '22' }]),
   });
-  const files = [], cards = [];
+  const files = [], cards = [], edits = new Map();
   fixtureFetch = async (address, options) => {
     const url = new URL(address);
     assert.equal(url.hostname, 'api.telegram.org', 'manual Excel must not touch Microsoft');
@@ -925,8 +925,13 @@ test('a fresh private Worker Excel download reflects only confirmed delivery dat
       return documentReceipt(file, 300 + files.length);
     }
     const body = JSON.parse(options.body);
+    if (url.pathname.endsWith('/answerCallbackQuery')) {
+      assert.equal(body.callback_query_id, 'synthetic-replace-deadline');
+      return Response.json({ ok: true, result: true });
+    }
     assert.equal(String(body.chat_id), '1');
     if (url.pathname.endsWith('/editMessageText')) {
+      edits.set(body.message_id, body);
       return Response.json({ ok: true, result: { message_id: body.message_id, chat: { id: 1 } } });
     }
     assert.ok(url.pathname.endsWith('/sendMessage'));
@@ -974,6 +979,32 @@ test('a fresh private Worker Excel download reflects only confirmed delivery dat
   assert.deepEqual(files.map(file => file.name), [archive, tracking, archive, tracking]);
   assert.deepEqual(await deadlines(3), new Map([[51, '2027-01-02 18:30:00'], [52, '2027-01-05 19:15:00']]));
   assert.equal(pending(), after);
+
+  const edit = edits.get(102).reply_markup.inline_keyboard.flat().find(button => button.text === 'تعديل الموعد');
+  assert.ok(edit);
+  await call('/update', { callback_query: { id: 'synthetic-replace-deadline', data: edit.callback_data,
+    from: { id: 1 }, message: { message_id: 102, chat: { id: 1, type: 'private' } } } });
+  const savedDate = () => ({ ...db.prepare('SELECT due_at,due_draft FROM tasks WHERE id=52').get() });
+  const draft = savedDate();
+  assert.ok(draft.due_draft);
+  assert.equal(draft.due_at, '2027-01-05T17:15:00.000Z');
+  assert.match(edits.get(102).text, /^الموعد: 2027-01-05 19:15$/mu);
+  const beforeManual = pending();
+  await update(56, '/export');
+  await update(56, '/export');
+  assert.deepEqual(files.slice(4).map(file => file.name), [archive, tracking]);
+  assert.deepEqual(await deadlines(5), new Map([[51, '2027-01-02 18:30:00'], [52, '2027-01-05 19:15:00']]));
+  assert.deepEqual(savedDate(), draft);
+  assert.equal(pending(), beforeManual);
+
+  await update(57, '٧ يناير ٢٠٢٧ ١٥:٤٥', { reply_to_message: { message_id: 102 } });
+  const afterReplacement = pending();
+  assert.deepEqual(savedDate(), { due_at: '2027-01-07T13:45:00.000Z', due_draft: null });
+  await update(58, '/export');
+  await update(58, '/export');
+  assert.deepEqual(files.slice(6).map(file => file.name), [archive, tracking]);
+  assert.deepEqual(await deadlines(7), new Map([[51, '2027-01-02 18:30:00'], [52, '2027-01-07 15:45:00']]));
+  assert.equal(pending(), afterReplacement);
 });
 
 for (const archiveChanged of [false, true]) {
