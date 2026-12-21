@@ -474,6 +474,29 @@ function reportsIncompletePages(delivery, leadingSubject) {
     (replacement == null || completedDocumentWithAttachment.exec(replacement)?.[1] !== subject);
 }
 
+// An object pronoun can still be followed by an explicit shortage of this
+// delivery. A named missing table is likewise more than a comment on style.
+const missingAttendancePart = String.raw`(?:ال)?جدول\s+(?:الغياب|الحضور)`;
+const explicitPartShortage = String.raw`(?:و?(?:بس|لكن)\s+)?ناقص\s+(?:${missingPages}|${missingAttendancePart})${deliveryCourtesy}\s*[.،,؛;!]*$`;
+const pronounPartShortage = new RegExp(String.raw`^(?:[،,؛;]\s*)?${explicitPartShortage}`, 'u');
+const namedPartShortage = new RegExp(String.raw`^(?:كل\s+)?(${pagedDocument})${immediatePageClause}${completenessPrefix}${explicitPartShortage}`, 'u');
+const deliveredObjectPronoun = /(?:رفعته|رفعتها|ارسلته|ارسلتها|بعثته|بعثتها|سلمته|سلمتها)$/u;
+
+function reportsExplicitMissingPart(completion, delivery) {
+  const separator = attachmentFollowupSeparator.exec(delivery);
+  const first = separator ? delivery.slice(0, separator.index).trim() : delivery;
+  const declaredSubject = namedPartShortage.exec(first)?.[1];
+  const subject = declaredSubject ?? completion.groups?.leadingSubject;
+  const named = subject && frontedDocument.test(subject);
+  if (!(declaredSubject ||
+        ((named || deliveredObjectPronoun.test(completion[0])) && pronounPartShortage.test(first)))) return false;
+  if (!separator) return true;
+  const later = delivery.slice(separator.index + separator[0].length).replace(/[.!]+$/u, '').trim();
+  const replacement = completedAttachmentResend.exec(later)?.[1];
+  return !completedSameDocument.test(later) &&
+    (!named || replacement == null || completedDocumentWithAttachment.exec(replacement)?.[1] !== subject);
+}
+
 // In «تقرير الحضور رفعته ...», ـه refers to the named report. Only
 // admit this order for an exact shortage, not for an arbitrary tail.
 const frontedActiveReportLead = new RegExp(String.raw`^(?<leadingSubject>${namedReportTitle})\s+(?:رفعته|ارسلته|بعثته|سلمته)(?=$|[^\p{L}\p{M}\p{N}_])`, 'u');
@@ -699,6 +722,7 @@ function replyOutcome(text) {
   const delivery = words.slice(completion.index + completion[0].length).trim();
   const detail = delivery.split(/[.،,؛;!]/u, 1)[0].trim();
   if (withdrawnDelivery.test(delivery) || reportsFailedUpload(completion, delivery) || formalHalfDelivery.test(delivery) || reportsIncompletePages(delivery, completion.groups?.leadingSubject)
+      || reportsExplicitMissingPart(completion, delivery)
       || reportsMissingAttachment(delivery, completion.groups?.leadingSubject)
       || reportsPendingAttachment(delivery, completion.groups?.leadingSubject)
       || reportsEmptyDocument(delivery, completion.groups?.leadingSubject)

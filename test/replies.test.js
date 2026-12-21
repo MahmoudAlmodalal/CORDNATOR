@@ -20,6 +20,21 @@ function fixture(t) {
   return { db, incoming };
 }
 
+test('a delivered report missing a page or attendance table is still a follow-up', () => {
+  for (const text of ['رفعته بس ناقص صفحة', 'رفعتها لكن ناقص صفحتين',
+    'رفعت تقرير الحضور، بس ناقص جدول الغياب', 'رفعت التقرير بس ناقص جدول الحضور',
+    'رفعته بس ناقص صفحة، وبعدين رح أرفعها',
+    'رفعت التقرير بس ناقص جدول الغياب، وبعدها رفعت العرض كامل']) {
+    assert.equal(classify(text), 'reply', text);
+    assert.equal(replyOutcome(text), 'followup', text);
+  }
+  for (const text of ['رفعته كامل', 'رفعته بس ناقص صفحة، وبعدها رفعته كامل',
+    'رفعت تقرير الحضور، بس ناقص جدول الغياب، وبعدها رفعت تقرير الحضور كامل',
+    'أرسلت التقرير كامل، بس ناقصني صفحة من العرض', 'رفعت التقرير، والملف الثاني ناقص صفحة']) {
+    assert.equal(replyOutcome(text), 'done', text);
+  }
+});
+
 test('a conventional opening greeting does not hide intent or turn a question into delivery', () => {
   for (const text of [
     'مساء الخير، رفعت التقرير',
