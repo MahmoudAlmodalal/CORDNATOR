@@ -41,7 +41,7 @@ function invalidDeadlineCount(db) {
 }
 
 function deadlineDecisionStatus(db) {
-  let actionable = 0, unreadable = 0, timezone = 0, deliveryConflicts = 0;
+  let actionable = 0, unreadable = 0, timezone = 0, deliveryConflicts = 0, deliveryConflictsWithoutCard = 0;
   const recoveryCards = [];
   const query = db.prepare(`SELECT tasks.id, tasks.due_draft, ${taskCardAvailable} AS has_task_card FROM ${taskSources}
     WHERE ${openTask} AND ${unlockedDeadlineDraft} ORDER BY tasks.id`);
@@ -50,13 +50,16 @@ function deadlineDecisionStatus(db) {
     if (draft) {
       actionable++;
       if (draft.zoneReview) timezone++;
-      if (draft.deliveryConflictReview) deliveryConflicts++;
+      if (draft.deliveryConflictReview) {
+        deliveryConflicts++;
+        if (!has_task_card) deliveryConflictsWithoutCard++;
+      }
     } else {
       unreadable++;
       if (has_task_card && recoveryCards.length < 3) recoveryCards.push(id);
     }
   }
-  return { actionable, unreadable, recoveryCards, timezone, deliveryConflicts };
+  return { actionable, unreadable, recoveryCards, timezone, deliveryConflicts, deliveryConflictsWithoutCard };
 }
 
 function summarySchedule(now) {

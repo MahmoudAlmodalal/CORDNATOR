@@ -5421,9 +5421,10 @@ test('/sync links the actionable competing-deadline subset without publishing ti
       [41, 'a', conflict, 'waiting', null], [42, 'b', conflict, 'following', null], [43, 'a', generic, 'waiting', null],
       [44, 'b', conflict, 'done', null], [45, 'a', conflict, 'waiting', '{}'],
       [46, 'b', '{"deliveryConflictReview":true,invalid', 'waiting', null],
+      [47, 'a', conflict, 'waiting', null], [48, 'a', generic, 'waiting', null],
     ]) {
       task.run(id, trainer, 'عنوان تجريبي محجوب', id === 41 ? '2026-01-14T14:30:00Z' : null, draft, status);
-      link.run(id, 'fixture:sync-conflicts:' + id, 'نص تجريبي محجوب', at, trainer, id, correction);
+      if (id < 47) link.run(id, 'fixture:sync-conflicts:' + id, 'نص تجريبي محجوب', at, trainer, id, correction);
     }
   });
   const snapshot = () => {
@@ -5437,16 +5438,33 @@ test('/sync links the actionable competing-deadline subset without publishing ti
     async upload() { assert.fail('diagnostics must not export'); } };
   for (const command of ['/sync', '/sync ٢٠٢٦-٠١ #أحمد']) await request(command, api, 92 + sent.length);
   for (const report of sent) {
-    assert.match(report, /مواعيد بانتظار الاختيار: 3 · \/pending توضيح الموعد\nمنها مواعيد تسليم متضاربة: 2 · \/pending توضيح الموعد تضارب/u);
-    assert.doesNotMatch(report, /تجريبي محجوب|\/task 4[1-5]/u);
+    assert.match(report, /مواعيد بانتظار الاختيار: 5 · \/pending توضيح الموعد\nمنها مواعيد تسليم متضاربة: 3 · \/pending توضيح الموعد تضارب/u);
+    assert.match(report, /مواعيد تسليم متضاربة تحتاج إصلاح رابط الطلب أولًا: 1 · \/pending روابط الطلبات/u);
+    assert.doesNotMatch(report, /تجريبي محجوب|\/task 4[1-57]/u);
   }
   assert.match(sent[1], /بانتظار قرار المنسّق \(كلّ المدرّبين\)/u);
   assert.deepEqual(snapshot(), before);
+  await request('/pending توضيح الموعد تضارب #أحمد', api, 94);
+  assert.match(sent[2], /\/task 41/u);
+  assert.match(sent[2], /#47 · رابط الطلب غير صالح/u);
+  assert.match(sent[2], /\/pending روابط الطلبات id a/u);
+  assert.doesNotMatch(sent[2], /تجريبي محجوب|\/task (?:42|47|48)/u);
+  assert.deepEqual(snapshot(), before);
+
   const db = openDb(filename);
-  try { db.exec('UPDATE tasks SET due_draft=NULL WHERE id IN (41,42)'); } finally { db.close(); }
-  await request('/sync', api, 94);
-  assert.match(sent[2], /مواعيد بانتظار الاختيار: 1/u);
-  assert.doesNotMatch(sent[2], /مواعيد تسليم متضاربة|\/pending توضيح الموعد تضارب/u);
+  try {
+    db.prepare(`INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,task_id)
+      VALUES (47,'fixture:restored-link','نص تجريبي محجوب',?,'a','request','recorded',47)`).run(at);
+  } finally { db.close(); }
+  await request('/sync', api, 95);
+  assert.match(sent[3], /منها مواعيد تسليم متضاربة: 3/u);
+  assert.match(sent[3], /تكليفات مفتوحة بروابط طلبات غير صالحة: 1/u);
+  assert.doesNotMatch(sent[3], /مواعيد تسليم متضاربة تحتاج إصلاح رابط الطلب/u);
+  const afterRepair = openDb(filename);
+  try { afterRepair.exec('UPDATE tasks SET due_draft=NULL WHERE id IN (41,42,47)'); } finally { afterRepair.close(); }
+  await request('/sync', api, 96);
+  assert.match(sent[4], /مواعيد بانتظار الاختيار: 2/u);
+  assert.doesNotMatch(sent[4], /مواعيد تسليم متضاربة|\/pending توضيح الموعد تضارب/u);
 });
 
 test('deadline help is brief and ignores forwarded requests', async t => {

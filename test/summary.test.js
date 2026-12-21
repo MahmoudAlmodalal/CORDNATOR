@@ -351,7 +351,7 @@ test('deadline diagnostics stream drafts while keeping counts and recovery links
       } } : {}),
     };
   } });
-  const expected = { actionable: 1000, unreadable: 1000, recoveryCards: [3,5,7], timezone: 500, deliveryConflicts: 250 };
+  const expected = { actionable: 1000, unreadable: 1000, recoveryCards: [3,5,7], timezone: 500, deliveryConflicts: 250, deliveryConflictsWithoutCard: 250 };
   assert.deepEqual(deadlineDecisionStatus(adapter(false)), expected);
   assert.deepEqual(deadlineDecisionStatus(adapter(true)), expected);
   assert.deepEqual(counts, { streamed: 2000, bulk: 0 });

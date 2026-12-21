@@ -360,7 +360,7 @@ function coordinatorQueueText(db, scoped) {
     (SELECT count(*) FROM messages m WHERE ${awaitingReview()}) AS review,
     count(*) AS correction, count(*) FILTER (WHERE ${brokenRequestCardLink()}) AS blockedCorrection
     FROM messages m WHERE ${awaitingCorrection()}`).get();
-  const { actionable, unreadable, recoveryCards, timezone, deliveryConflicts } = deadlineDecisionStatus(db);
+  const { actionable, unreadable, recoveryCards, timezone, deliveryConflicts, deliveryConflictsWithoutCard } = deadlineDecisionStatus(db);
   const invalidDeadlines = invalidDeadlineCount(db);
   const brokenLinks = brokenRequestLinkCount(db);
   if (!intake && !review && !correction && !actionable && !unreadable && !invalidDeadlines && !brokenLinks) return '';
@@ -373,6 +373,9 @@ function coordinatorQueueText(db, scoped) {
   if (actionable) lines.push(`مواعيد بانتظار الاختيار: ${actionable} · /pending توضيح الموعد`);
   if (timezone) lines.push(`منها تحتاج تأكيد التوقيت: ${timezone} · ${zoneDecisionCommand}`);
   if (deliveryConflicts) lines.push(`منها مواعيد تسليم متضاربة: ${deliveryConflicts} · ${deliveryConflictCommand}`);
+  if (deliveryConflictsWithoutCard) {
+    lines.push(`مواعيد تسليم متضاربة تحتاج إصلاح رابط الطلب أولًا: ${deliveryConflictsWithoutCard} · ${brokenRequestLinksCommand()}`);
+  }
   if (invalidDeadlines) {
     lines.push(`مواعيد محفوظة غير صالحة لكلّ المدرّبين: ${invalidDeadlines} · ${invalidDeadlineCommand}`);
     lines.push('لا تُرسل تذكيرات لهذه المواعيد. افتح بطاقة التكليف من القائمة وحدّد موعدًا كاملًا بتوقيت القدس.');
