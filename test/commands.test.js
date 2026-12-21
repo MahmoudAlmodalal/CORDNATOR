@@ -5790,4 +5790,45 @@ test('long pages of assignments needing a deadline keep trainer scope and intact
     assert.ok(fresh.every(page => page.reply_parameters.message_id === 302));
     assert.deepEqual(saved(), afterChange);
   });
+
+  await t.test('a page with unknown delivery is not replayed or skipped on the same request', async () => {
+    const beforeUnknown = saved();
+    const attempts = [];
+    const countOnly = () => {
+      const db = openDb(filename);
+      try { return JSON.parse(db.prepare("SELECT value FROM settings WHERE key='pending_report:7:303'").get().value); }
+      finally { db.close(); }
+    };
+    let onWire;
+    const provider = { ...telegramApi({ helpers: { async httpRequest({ url, body }) {
+      assert.match(url, /\/sendMessage$/u);
+      assert.equal(body.chat_id, '7');
+      attempts.push(body);
+      if (attempts.length === 2) {
+        onWire = countOnly();
+        return { statusCode: 502, body: null };
+      }
+      return { statusCode: 200, body: { ok: true, result: { message_id: 950 + attempts.length, chat: { id: 7 } } } };
+    } } }, { accessToken: 'synthetic' }, '7'), async upload() { assert.fail('listing must not export'); } };
+    await assert.rejects(request(command, provider, 303), /Telegram sendMessage: HTTP 502/u);
+    assert.equal(onWire.confirmed, 1);
+    assert.ok(onWire.total > 2);
+    assert.deepEqual(onWire, { unconfirmed: true, confirmed: 1, total: onWire.total });
+    await request(command, provider, 303);
+    await request(command, provider, 303);
+    assert.deepEqual(attempts.map(page => page.reply_parameters.message_id), [303, 303]);
+    assert.deepEqual(countOnly(), onWire);
+
+    // A newly sent command intentionally requests a fresh complete list.
+    await request(command, provider, 304);
+    await request(command, provider, 304);
+    const fresh = attempts.slice(2);
+    assert.equal(fresh.length, onWire.total);
+    assert.ok(fresh.every(page => page.reply_parameters.message_id === 304));
+    assert.deepEqual(fresh.slice(0, 2).map(page => page.text), attempts.slice(0, 2).map(page => page.text));
+    const ids = fresh.flatMap(page => [...page.text.matchAll(/(?:\/task (\d+)|#(\d+) · رابط الطلب غير صالح)$/gmu)]
+      .map(match => Number(match[1] ?? match[2])));
+    assert.deepEqual(ids, expected.filter(id => !beforeUnknown.find(row => row.id === id).due_cleared));
+    assert.deepEqual(saved(), beforeUnknown);
+  });
 });
