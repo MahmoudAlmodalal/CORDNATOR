@@ -1773,6 +1773,11 @@ async function check(bundle, tooling) {
       assert.match(sends.at(-1).text, /لا يوجد نصّ أو تعليق محفوظ/u);
       assert.doesNotMatch(sends.at(-1).text, /synthetic-private|تم التسليم|تأكيد الربط/u);
     }
+    const caption = 'وصف داخلي للصورة التجريبية';
+    const captionedPhoto = { ...forward, message_id: 1671, text: undefined, caption,
+      photo: [{ file_id: 'synthetic-private-captioned-photo' }] };
+    await webhook(captionedPhoto);
+    assert.ok(sends.at(-1).text.includes(caption));
     await runtime.dispose();
     runtime = undefined;
     const mediaFile = findDisposableTracker(stateDir, []);
@@ -1786,14 +1791,20 @@ async function check(bundle, tooling) {
     } finally { legacyMedia.close(); }
     runtime = boot();
     const beforeReplay = sends.length;
-    for (const message of media) await webhook(message);
+    for (const message of [...media, captionedPhoto]) await webhook(message);
     assert.equal(sends.length, beforeReplay, 'replaying media does not create duplicate cards');
     await webhook({ message_id: 1663, text: '/pending فرز' });
     assert.match(sends.at(-1).text, /\/intake 1662/u);
     assert.match(sends.at(-1).text, /رسالة #1662/u);
     assert.match(sends.at(-1).text, /رسالة #1662[^]*رسالة #1661[^\n]+وقت التحويل غير متاح/u);
-    for (const id of [1668, 1669, 1670]) assert.match(sends.at(-1).text, new RegExp('رسالة #' + id + ' ·', 'u'));
-    assert.doesNotMatch(sends.at(-1).text, /synthetic-private|تم التسليم/u);
+    const mixedIntakeRows = sends.at(-1).text.split('\n');
+    for (const { message_id } of media) {
+      assert.match(mixedIntakeRows.find(line => line.startsWith(`• رسالة #${message_id} ·`)) ?? '', /بلا نصّ أو تعليق محفوظ/u);
+    }
+    const captionedRow = mixedIntakeRows.find(line => line.startsWith('• رسالة #1671 ·'));
+    assert.ok(captionedRow, 'a captioned message remains in the same intake list');
+    assert.doesNotMatch(captionedRow, /بلا نصّ أو تعليق محفوظ/u);
+    assert.doesNotMatch(sends.at(-1).text, /synthetic-private|تم التسليم|وصف داخلي للصورة التجريبية/u);
     for (const [i, message] of media.entries()) {
       await webhook({ message_id: 1664 + i, text: `/intake ${message.message_id}` });
       assert.equal(edits.at(-1).message_id, mediaCards[i]);
@@ -1808,8 +1819,8 @@ async function check(bundle, tooling) {
     const mediaStore = new DatabaseSync(mediaFile, { readOnly: true });
     try {
       const archived = mediaStore.prepare('SELECT id,original_text,type,review,task_id FROM messages ORDER BY id').all();
-      assert.deepEqual(archived.map(row => ({ ...row })), media.map(message => ({
-        id: message.message_id, original_text: '', type: 'unknown', review: 'pending', task_id: null,
+      assert.deepEqual(archived.map(row => ({ ...row })), [...media, captionedPhoto].map(message => ({
+        id: message.message_id, original_text: message.caption ?? '', type: 'unknown', review: 'pending', task_id: null,
       })));
       assert.equal(mediaStore.prepare('SELECT count(*) AS total FROM tasks').get().total, 0);
       assert.equal(mediaStore.prepare('SELECT received_at FROM messages WHERE id=1661').get().received_at, '2026-01-01');
@@ -1819,6 +1830,7 @@ async function check(bundle, tooling) {
     console.log('Local workerd reopened captionless media after an intake index upgrade, keeping an incomplete forwarding date last without creating a task.');
     console.log('Local workerd reopened captionless forwarded voice and audio on the original intake cards after restart without replaying them.');
     console.log('Local workerd kept attachment replies anchored to the coordinator forward, including a circular video, without changing the anchor on edit or replay.');
+    console.log('Local workerd marked only the captionless rows in the mixed intake list after restart, without exposing the saved caption.');
 
     stateDir = mkdtempSync(join(dataDir, 'deadline-draft-probe-'));
     runtime = boot();
