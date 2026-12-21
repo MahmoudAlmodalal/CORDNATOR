@@ -705,6 +705,10 @@ const clockWithZoneName = /(?:(?<![\d:])\d{1,2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?|(
 // Only treat a slash as a separator between explicit clocks, never inside
 // a numeric date or alongside ordinary fractions in an assignment.
 const exactClock = String.raw`(?:[01]?\d|2[0-3]):[0-5]\d`;
+const exactClockOnly = new RegExp(`^${exactClock}$`, 'u');
+function deadlineReplyExactClockOnly(text) {
+  return typeof text === 'string' && exactClockOnly.test(normalize(text.trim()).replace(localReplyZone, ''));
+}
 // A delivery window isn't a choice of either endpoint. Bare numbers only
 // count as times here when at least one endpoint has an explicit clock label.
 const clockPeriodSuffix = String.raw`(?:(?:\s+(?:${periodWords})|${inlineSpace}(?:${localClockQualifiers}))(?![\p{L}\p{M}\p{N}_]))?`;
@@ -1522,5 +1526,5 @@ function changeDueDay(draft) {
   return { dueAt: null, draft: { ...fields, page: day, day: null } };
 }
 
-module.exports = { parseDue, duePrompt, clarifyDue, startDue, enterDueDate, enterDueTime, deadlineReplyHasForeignZone, deadlineReplyRange, changeDueDay, formatDeadline, formatSavedDeadline, readDueDraft, shiftDay,
+module.exports = { parseDue, duePrompt, clarifyDue, startDue, enterDueDate, enterDueTime, deadlineReplyHasForeignZone, deadlineReplyRange, deadlineReplyExactClockOnly, changeDueDay, formatDeadline, formatSavedDeadline, readDueDraft, shiftDay,
   validCalendarMonth, validCalendarDay, calendarMidnight };

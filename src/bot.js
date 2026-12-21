@@ -3,7 +3,7 @@ const { archive, authorized, awaitingIntake, usableMessageId, isForwarded, broke
 const { trainerChoices, identify, formerTrainerReplySelection, canSelectTrainer } = require('./trainers');
 const { classify, ensureTask, noteReview } = require('./assignments');
 const { kpiEntry, groupedKpiCandidate, hasMultipleKpiScores, setGroupedKpiAcknowledged, invalidateGroupedKpiAcknowledgement } = require('./trainer-sheet-data');
-const { parseDue, clarifyDue, startDue, enterDueDate, enterDueTime, deadlineReplyHasForeignZone, deadlineReplyRange, changeDueDay, readDueDraft } = require('./dates');
+const { parseDue, clarifyDue, startDue, enterDueDate, enterDueTime, deadlineReplyHasForeignZone, deadlineReplyRange, deadlineReplyExactClockOnly, changeDueDay, readDueDraft } = require('./dates');
 const { renderCard } = require('./cards');
 const { confirmReply, prepareReply, replyOutcome, deliveryProposalConflict, awaitingReview, excludedFromReview, confirmedLink } = require('./replies');
 const { stageCorrection, commitCorrection, readCorrectionDraft, awaitingCorrection } = require('./corrections');
@@ -26,6 +26,8 @@ const foreignDeadlineZoneReceipt = 'foreign-deadline-zone';
 const foreignDeadlineZoneNotice = 'ما انحفظ الموعد لأنه مكتوب بتوقيت مختلف. ابعت التاريخ والساعة بتوقيت القدس.';
 const notifyDeadlineRange = Symbol('notifyDeadlineRange');
 const deadlineRangeReceipt = 'deadline-range';
+const notifyDeadlineDateNeeded = Symbol('notifyDeadlineDateNeeded');
+const deadlineDateNeededReceipt = 'deadline-date-needed';
 const notifyBrokenRequest = Symbol('notifyBrokenRequest');
 const brokenRequestReceipt = 'broken-request';
 const staleDeadlineNotice = 'ردّك انبعت قبل فتح تعديل الموعد الحالي. ما انحفظ الموعد؛ ابعته من جديد على البطاقة.';
@@ -367,7 +369,7 @@ function route(db, update, config, now) {
     const key = `${prefix}${message.chat.id}:${message.message_id}`;
     const prior = db.prepare('SELECT value FROM settings WHERE key=?').get(key)?.value;
     if (prior === brokenRequestReceipt || (!hashtag && (prior === staleDeadlineReceipt ||
-        prior === foreignDeadlineZoneReceipt || prior === deadlineRangeReceipt))) return passiveCardUpdate;
+        prior === foreignDeadlineZoneReceipt || prior === deadlineRangeReceipt || prior === deadlineDateNeededReceipt))) return passiveCardUpdate;
     const m = db.prepare('SELECT * FROM messages WHERE card_id=?').get(message.reply_to_message.message_id);
     if (!m) return;
     if (m.type === 'request' && requestCardLinkIsBroken(db, m.id)) {
@@ -390,7 +392,9 @@ function route(db, update, config, now) {
       const due = enterDueDate(dueDraft, message.text) ?? enterDueTime(dueDraft, message.text);
       const foreignZone = !due && deadlineReplyHasForeignZone(dueDraft, message.text);
       const range = !due && !foreignZone && deadlineReplyRange(message.text);
-      if (!due && !foreignZone && !range) return;
+      const missingDate = !due && !foreignZone && !range && dueDraft.deliveryConflictReview && !dueDraft.day &&
+        deadlineReplyExactClockOnly(message.text);
+      if (!due && !foreignZone && !range && !missingDate) return;
       const opened = dueDraft.openedAtSecond, sent = message.date;
       // Telegram timestamps only have second precision. A matching second,
       // legacy draft, or missing sent time is not proof that the reply is old.
@@ -409,6 +413,10 @@ function route(db, update, config, now) {
         const type = range === 'date' ? 'تواريخ' : 'ساعات';
         const next = range === 'clock' && dueDraft.day ? 'ساعة واحدة' : 'تاريخًا واحدًا وساعة محدّدة';
         return { kind: notifyDeadlineRange, text: `ما انحفظ الموعد لأنه نطاق ${type}. ابعت ${next} بتوقيت القدس.` };
+      }
+      if (missingDate) {
+        db.prepare('UPDATE settings SET value=? WHERE key=?').run(deadlineDateNeededReceipt, key);
+        return { kind: notifyDeadlineDateNeeded, text: 'ما انحفظ الموعد. ابعت تاريخ التسليم كامل مع الساعة بتوقيت القدس.' };
       }
       saveDueEdit(db, m.id, task.due_instant, due);
       return queueCard(db, m.id);
@@ -522,7 +530,7 @@ async function settleUpdate(db, update, config, api, now = new Date()) {
   const { id, notice, passive } = transaction(db, () => query
     ? routeCallback(db, query, now) : { id: route(db, update, config, now) });
   if (id === passiveCardUpdate) return passiveCardUpdate;
-  const storedNotice = id?.kind === notifyBrokenRequest || id?.kind === notifyDeadlineRange;
+  const storedNotice = id?.kind === notifyBrokenRequest || id?.kind === notifyDeadlineRange || id?.kind === notifyDeadlineDateNeeded;
   if (id === notifyStaleDeadline || storedNotice || id === notifyForeignDeadlineZone) {
     if (api.ready?.() !== false) {
       const text = storedNotice ? id.text

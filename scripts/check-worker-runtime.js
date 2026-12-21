@@ -3155,7 +3155,16 @@ async function check(bundle, tooling) {
     assert.doesNotMatch(sends.at(-1).text, /أنا موجود/u);
     const timeOnly = { message_id: 62004, text: '١٨:٣٠', reply_to_message: { message_id: mixedCard } };
     const editsBeforeTime = edits.length;
+    const sendsBeforeTime = sends.length;
+    await webhook({ message_id: 62008, text: 'تمام، الساعة ١٨:٣٠', reply_to_message: { message_id: mixedCard } });
+    assert.equal(sends.length, sendsBeforeTime);
     await webhook(timeOnly);
+    assert.equal(sends.length, sendsBeforeTime + 1);
+    assert.equal(sends.at(-1).reply_parameters?.message_id, timeOnly.message_id);
+    assert.match(sends.at(-1).text, /ما انحفظ الموعد[^]*تاريخ التسليم كامل مع الساعة بتوقيت القدس/u);
+    await restart();
+    await webhook(timeOnly);
+    assert.equal(sends.length, sendsBeforeTime + 1);
     assert.equal(edits.length, editsBeforeTime);
     await tick(200);
     assert.equal(reminderAttempts.length, promiseBaseline);
