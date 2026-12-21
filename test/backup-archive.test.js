@@ -281,3 +281,34 @@ test('check:backup warns about an incomplete final journal frame while keeping e
   }
   assert.deepEqual(readFileSync(journal), truncated);
 });
+
+test('check:backup warns about an unrecognized tracker journal without exposing or changing it', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'tracker-check-unknown-journal-'));
+  t.after(() => rmSync(dir, { recursive: true }));
+  const tracker = 'trainer-tracking.sqlite', sqlite = join(dir, tracker), wal = sqlite + '-wal';
+  const script = resolve(__dirname, '../scripts/check-backup.js');
+  openDb(sqlite).close();
+  const unrecognized = Buffer.from('synthetic unreadable journal record with nonempty bytes');
+  writeFileSync(wal, unrecognized);
+  const sources = [sqlite];
+  if (gnuTar) {
+    const archive = join(dir, 'unknown-journal.tar.gz');
+    const tar = spawnSync('tar', ['-C', dir, '-czf', archive, '--', tracker, tracker + '-wal'], { encoding: 'utf8' });
+    assert.equal(tar.status, 0, tar.stderr);
+    sources.push(archive);
+  }
+  for (const file of sources) {
+    const original = readFileSync(file);
+    for (const flags of [[], ['--fail-on-warning']]) {
+      const checked = spawnSync(process.execPath, [script, ...flags, file], {
+        cwd: dir, encoding: 'utf8', env: { PATH: process.env.PATH, NODE_NO_WARNINGS: '1' },
+      });
+      assert.equal(checked.status, flags.length ? 2 : 0, checked.stderr);
+      assert.match(checked.stdout, /passed its local integrity check/u);
+      assert.match(checked.stderr, /tracker SQLite journal header is not recognized/u);
+      assert.doesNotMatch(checked.stdout + checked.stderr, /synthetic|unreadable journal record|incomplete frame|incomplete header|unknown-journal.tar.gz/u);
+    }
+    assert.deepEqual(readFileSync(file), original);
+  }
+  assert.deepEqual(readFileSync(wal), unrecognized);
+});

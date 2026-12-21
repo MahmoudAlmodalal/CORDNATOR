@@ -357,11 +357,11 @@ function trackerJournalWarning(filename) {
   const fd = openSync(filename, 'r');
   try {
     const layout = Buffer.alloc(12);
-    if (readSync(fd, layout, 0, layout.length, 0) !== layout.length) return null;
+    if (readSync(fd, layout, 0, layout.length, 0) !== layout.length) return 'unrecognized';
     const magic = layout.readUInt32BE(0);
     const page = layout.readUInt32BE(8);
     if ((magic !== 0x377f0682 && magic !== 0x377f0683) || layout.readUInt32BE(4) !== 3007000 ||
-        page < 512 || page > 65536 || (page & (page - 1))) return null;
+        page < 512 || page > 65536 || (page & (page - 1))) return 'unrecognized';
     return (size - 32) % (24 + page) ? 'frame' : null;
   } finally { closeSync(fd); }
 }
@@ -512,6 +512,8 @@ function checkBackup(args) {
       }
       if (journalWarning === 'header') {
         warn('The tracker SQLite journal has an incomplete header. Recent changes may be missing. Before restoring, verify a complete backup from stopped n8n.');
+      } else if (journalWarning === 'unrecognized') {
+        warn('The tracker SQLite journal header is not recognized. Before restoring, verify a complete backup from stopped n8n.');
       } else if (journalWarning === 'frame') {
         warn('The tracker SQLite journal ends with an incomplete frame. Recent changes may be missing. Before restoring, verify a complete backup from stopped n8n.');
       }
