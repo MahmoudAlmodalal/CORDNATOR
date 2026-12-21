@@ -3,7 +3,7 @@ const { archive, authorized, awaitingIntake, usableMessageId, isForwarded, broke
 const { trainerChoices, identify, formerTrainerReplySelection, canSelectTrainer } = require('./trainers');
 const { classify, ensureTask, noteReview } = require('./assignments');
 const { kpiEntry, groupedKpiCandidate, hasMultipleKpiScores, setGroupedKpiAcknowledged, invalidateGroupedKpiAcknowledgement } = require('./trainer-sheet-data');
-const { parseDue, clarifyDue, startDue, enterDueDate, enterDueTime, deadlineReplyHasForeignZone, deadlineReplyRange, deadlineReplyExactClockOnly, changeDueDay, readDueDraft } = require('./dates');
+const { parseDue, clarifyDue, startDue, enterDueDate, enterDueTime, deadlineReplyHasForeignZone, deadlineReplyRange, deadlineReplyClockOnly, changeDueDay, readDueDraft } = require('./dates');
 const { renderCard } = require('./cards');
 const { confirmReply, prepareReply, replyOutcome, deliveryProposalConflict, awaitingReview, excludedFromReview, confirmedLink } = require('./replies');
 const { stageCorrection, commitCorrection, readCorrectionDraft, awaitingCorrection } = require('./corrections');
@@ -393,7 +393,7 @@ function route(db, update, config, now) {
       const foreignZone = !due && deadlineReplyHasForeignZone(dueDraft, message.text);
       const range = !due && !foreignZone && deadlineReplyRange(message.text);
       const missingDate = !due && !foreignZone && !range && dueDraft.deliveryConflictReview && !dueDraft.day &&
-        deadlineReplyExactClockOnly(message.text);
+        deadlineReplyClockOnly(message.text);
       if (!due && !foreignZone && !range && !missingDate) return;
       const opened = dueDraft.openedAtSecond, sent = message.date;
       // Telegram timestamps only have second precision. A matching second,

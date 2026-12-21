@@ -706,8 +706,16 @@ const clockWithZoneName = /(?:(?<![\d:])\d{1,2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?|(
 // a numeric date or alongside ordinary fractions in an assignment.
 const exactClock = String.raw`(?:[01]?\d|2[0-3]):[0-5]\d`;
 const exactClockOnly = new RegExp(`^${exactClock}$`, 'u');
-function deadlineReplyExactClockOnly(text) {
-  return typeof text === 'string' && exactClockOnly.test(normalize(text.trim()).replace(localReplyZone, ''));
+function deadlineReplyClockOnly(text) {
+  if (typeof text !== 'string' || /[\r\n\u2028\u2029]/u.test(text.trim())) return false;
+  const local = normalize(text.trim()).replace(localReplyZone, '');
+  if (exactClockOnly.test(local)) return true;
+  const prefix = standaloneClockPrefix.exec(local);
+  const spoken = standaloneClock.exec(prefix ? local.slice(prefix[0].length) : local);
+  if (!spoken || (!prefix && !spoken[1] && !spoken[4])) return false;
+  // Recognize a clock only. With a null day the parser cannot create an instant.
+  const parsed = enterNormalizedDueTime({ page: '2000-01-01', day: null, hour: null, minute: 0, period: null }, local);
+  return parsed?.draft?.hour != null;
 }
 // A delivery window isn't a choice of either endpoint. Bare numbers only
 // count as times here when at least one endpoint has an explicit clock label.
@@ -1526,5 +1534,5 @@ function changeDueDay(draft) {
   return { dueAt: null, draft: { ...fields, page: day, day: null } };
 }
 
-module.exports = { parseDue, duePrompt, clarifyDue, startDue, enterDueDate, enterDueTime, deadlineReplyHasForeignZone, deadlineReplyRange, deadlineReplyExactClockOnly, changeDueDay, formatDeadline, formatSavedDeadline, readDueDraft, shiftDay,
+module.exports = { parseDue, duePrompt, clarifyDue, startDue, enterDueDate, enterDueTime, deadlineReplyHasForeignZone, deadlineReplyRange, deadlineReplyClockOnly, changeDueDay, formatDeadline, formatSavedDeadline, readDueDraft, shiftDay,
   validCalendarMonth, validCalendarDay, calendarMidnight };

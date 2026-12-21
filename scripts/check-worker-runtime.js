@@ -3162,9 +3162,15 @@ async function check(bundle, tooling) {
     assert.equal(sends.length, sendsBeforeTime + 1);
     assert.equal(sends.at(-1).reply_parameters?.message_id, timeOnly.message_id);
     assert.match(sends.at(-1).text, /ما انحفظ الموعد[^]*تاريخ التسليم كامل مع الساعة بتوقيت القدس/u);
+    const spokenTimeOnly = { message_id: 62009, text: 'الساعة خمسة ونص المسا', reply_to_message: { message_id: mixedCard } };
+    await webhook(spokenTimeOnly);
+    assert.equal(sends.length, sendsBeforeTime + 2);
+    assert.equal(sends.at(-1).reply_parameters?.message_id, spokenTimeOnly.message_id);
+    assert.match(sends.at(-1).text, /تاريخ التسليم كامل مع الساعة بتوقيت القدس/u);
     await restart();
     await webhook(timeOnly);
-    assert.equal(sends.length, sendsBeforeTime + 1);
+    await webhook(spokenTimeOnly);
+    assert.equal(sends.length, sendsBeforeTime + 2);
     assert.equal(edits.length, editsBeforeTime);
     await tick(200);
     assert.equal(reminderAttempts.length, promiseBaseline);

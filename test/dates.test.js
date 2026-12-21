@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { parseDue, duePrompt, clarifyDue, startDue, enterDueDate, enterDueTime, changeDueDay, readDueDraft,
-  formatDeadline, formatSavedDeadline, validCalendarDay, deadlineReplyRange, deadlineReplyHasForeignZone, deadlineReplyExactClockOnly } = require('../src/dates');
+  formatDeadline, formatSavedDeadline, validCalendarDay, deadlineReplyRange, deadlineReplyHasForeignZone, deadlineReplyClockOnly } = require('../src/dates');
 
 test('calendar days reject year zero while retaining valid calendar boundaries', () => {
   assert.equal(validCalendarDay('0000-02-29'), false);
@@ -3842,12 +3842,15 @@ test('a comma before an independent delivery label also holds conflicting deadli
   ]) assert.equal(parseDue(phrase, at).draft?.deliveryConflictReview, undefined, phrase);
 });
 
-test('missing-date hints recognize only a valid standalone local numeric clock', () => {
-  for (const reply of ['١٨:٣٠', '8:03', '١٨:٣٠ بتوقيت القدس', '٠٠:٠٠']) {
-    assert.equal(deadlineReplyExactClockOnly(reply), true, reply);
+test('missing-date hints recognize valid standalone numeric and spoken local clocks', () => {
+  for (const reply of ['١٨:٣٠', '8:03', '١٨:٣٠ بتوقيت القدس', '٠٠:٠٠',
+    'الساعة خمسة ونص المسا', 'الصبح الساعة ٨', 'الساعة ٥', 'خمسة ونص المسا بتوقيت القدس']) {
+    assert.equal(deadlineReplyClockOnly(reply), true, reply);
   }
   for (const reply of ['٢٤:٠٠', '١٨:٩٩', '١٨:٣٠ بتوقيت القاهرة', '18:30 GMT+2',
-    'تمام، الساعة ١٨:٣٠', '2027-01-02 18:30', '١٨:٣٠ أو ١٩:٠٠', '١٨:٣٠\nبكرا', '18\n:30', '17']) {
-    assert.equal(deadlineReplyExactClockOnly(reply), false, reply);
+    'تمام، الساعة ١٨:٣٠', '2027-01-02 18:30', '١٨:٣٠ أو ١٩:٠٠', '١٨:٣٠\nبكرا', '18\n:30', '17', 'خمسة ونص', 'الساعة ٢٤',
+    'الساعة ٥ ونص بتوقيت القاهرة', 'الصبح الساعة ٥ المسا', 'الساعة ٥ أو ٦', 'بكرا الساعة ٥ ونص',
+    'تمام، الساعة خمسة ونص المسا', 'الساعة خمسة ونص\nالمسا', 'خمسة ونص صفحة']) {
+    assert.equal(deadlineReplyClockOnly(reply), false, reply);
   }
 });
