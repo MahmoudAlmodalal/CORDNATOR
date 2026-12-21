@@ -522,7 +522,7 @@ function currentPlanConflictText(db, current, target, issue, scoped, linkedPlanM
   return `${history}؛ ${why} للتكليف #${issue.taskId}؛ معاينة الخطة: /planpreview ${issue.taskId}${action}${deadlineDraft}؛ للتعارضات الأخرى: ${planConflictsCommand(target.month, target.trainer.id)}`;
 }
 
-function missingMonthsText(groups, currentMonth, heading, action, scopedTrainer = false, rowAction) {
+function missingMonthsText(groups, currentMonth, heading, action, scopedTrainer = false, rowAction, budget = Infinity) {
   const top = [];
   let omitted = 0;
   const current = monthIndex(currentMonth);
@@ -539,12 +539,20 @@ function missingMonthsText(groups, currentMonth, heading, action, scopedTrainer 
   // repeating a long name across several months of the same trainer.
   const showTrainer = !scopedTrainer || top.length === 1;
   const lines = top.map(({ trainer, month, count, badDates, dateCardIds, hasDateCorrection }) =>
-    `• ${showTrainer ? trainerName(trainer.name) + ' · ' : ''}${month}: ${count}${rowAction ? ' · ' + rowAction(month, trainer.id) : ''}`
+    `• ${showTrainer ? trainerName(trainer.name) + ' · ' : ''}${month}: ${count}`
     + (badDates ? ` · تواريخ محفوظة تحتاج مراجعة: ${badDates}` : '')
     + (dateCardIds?.length ? ' · بطاقات للمراجعة: ' + dateCardIds.map(id => '/kpicard ' + id).join('، ') : '')
     + (hasDateCorrection ? ` · في بعضها مسودّات تصحيح؛ لمراجعة مسودّات هذا المدرّب: /pending تصحيح id ${trainer.id}` : ''));
   if (top.some(group => group.badDates)) lines.push('ربط الملف وحده لا يكفي لهذه التقييمات؛ راجع التاريخ في أرشيف المدرّب.');
   if (omitted) lines.push(`و${omitted} فترات أخرى؛ ضيّق العرض بذكر الشهر أو المدرّب.`);
+  let room = budget - [heading, ...lines, action].join('\n').length;
+  for (const [index, { month, trainer }] of top.entries()) {
+    if (!rowAction) break;
+    const shortcut = ' · ' + rowAction(month, trainer.id);
+    if (shortcut.length > room) break;
+    lines[index] += shortcut;
+    room -= shortcut.length;
+  }
   return [heading, ...lines, action].join('\n');
 }
 
@@ -757,14 +765,18 @@ function buildReport(db, trainers, { month, alias, localId, splitLine }, asOf, {
     targets = targets.filter(target => target.trainer.id === trainer.id);
   }
   const currentMonth = formatDeadline(asOf).slice(0, 7);
-  const notices = [status,
-    !month && trainer ? groupedKpiStatusText(db, trainer.id) : '',
-    missingMonthsText(unlinkedPlanGroups(db, targets, month), currentMonth, 'تكليفات محفوظة بلا ملف خطة للشهر',
-      'التكليفات محفوظة محليًا. اربط ملف الشهر لتظهر في الخطة عند المزامنة التالية.', Boolean(trainer), month && trainer ? planMissingCommand : null),
+  const beforeGaps = [status, !month && trainer ? groupedKpiStatusText(db, trainer.id) : ''];
+  const afterPlans = [
     missingMonthsText(unlinkedKpiGroups(db, trainer ? [trainer] : directory.values(), targets, month, Boolean(month && trainer)), currentMonth,
       'مدخلات تقييم بلا ملف شهر مرتبط', 'اربط ملف الشهر في دليل المدرّبين قبل المزامنة.', Boolean(trainer)),
     activeKpiHoldsText(db, trainer ? [trainer] : directory.values(), targets, month, trainer?.id),
-  ].filter(Boolean).join('\n\n');
+  ];
+  // Under a crowded status, prefer the existing counts and diagnostics to
+  // adding every shortcut. Leave space for the workbook heading and footer.
+  const planBudget = month && trainer ? Infinity : 3870 - [...beforeGaps, ...afterPlans].filter(Boolean).join('\n\n').length;
+  const plans = missingMonthsText(unlinkedPlanGroups(db, targets, month), currentMonth, 'تكليفات محفوظة بلا ملف خطة للشهر',
+    'التكليفات محفوظة محليًا. اربط ملف الشهر لتظهر في الخطة عند المزامنة التالية.', Boolean(trainer), planMissingCommand, planBudget);
+  const notices = [...beforeGaps, plans, ...afterPlans].filter(Boolean).join('\n\n');
   if (!targets.length && !trainer) return `${notices}\n\nلا توجد ملفات Google Sheets مرتبطة.`;
   const linkedPlanMonths = new Set(targets.map(target => `${target.trainer.id}:${target.month}`));
   if (month) targets = targets.filter(target => target.month === month);

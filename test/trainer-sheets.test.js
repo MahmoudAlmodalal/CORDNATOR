@@ -4307,7 +4307,7 @@ test('monthly workbook gaps and service warnings share one bounded sync report',
       assert.match(text, /و4 فترات أخرى/u);
       assert.match(text, /الملفات: \d+/u);
       if (index === 1) {
-        assert.equal((text.match(/^• 2026-02: 1$/gmu) ?? []).length, 2, 'both gap sections keep the earliest month');
+        assert.equal((text.match(/^• 2026-02: 1(?: · \/planmissing 2026-02 id [\w-]+)?$/gmu) ?? []).length, 2, 'both gap sections keep the earliest month');
         assert.match(text, /آخر حالة مسجّلة لمزامنة Google Sheets \(بتوقيت القدس\) · مدرب 0/u);
       }
     } else assert.match(text, /لا توجد ملفات Google Sheets مرتبطة لشهر 2026-02/u);
@@ -5292,8 +5292,8 @@ test('/sync lists the closest missing plan and KPI months before older backlog a
   const db = openDb();
   t.after(() => db.close());
   const directory = [
-    { id: 'a', name: 'أحمد', google_sheets: { '2026-08': 'fixture-august' } },
-    { id: 'b', name: 'سارة', google_sheets: { '2026-07': 'fixture-july' } },
+    { id: 'a', name: 'أحمد', alias: 'الفريق', google_sheets: { '2026-08': 'fixture-august' } },
+    { id: 'b', name: 'سارة', alias: 'الفريق', google_sheets: { '2026-07': 'fixture-july' } },
   ];
   loadTrainers(db, directory);
   const task = db.prepare("INSERT INTO tasks(id,trainer_id,title,due_at) VALUES (?,?,'عنوان خاص تجريبي',?)");
@@ -5320,15 +5320,28 @@ test('/sync lists the closest missing plan and KPI months before older backlog a
   const whole = await report(1, '/sync');
   const sections = notices(whole);
   assert.equal(sections.length, 2);
-  for (const section of sections) {
-    assert.deepEqual(section.split('\n').filter(line => line.startsWith('• ')), [
-      '• سارة · 2027-01: 1', '• سارة · 2027-02: 2', '• أحمد · 2027-02: 1', '• أحمد · 2026-12: 1',
-    ]);
-    assert.match(section, /و4 فترات أخرى/u);
-  }
+  const visibleRows = section => section.split('\n').filter(line => line.startsWith('• '));
+  const visible = [
+    ['• سارة · 2027-01: 1', '2027-01 id b'], ['• سارة · 2027-02: 2', '2027-02 id b'],
+    ['• أحمد · 2027-02: 1', '2027-02 id a'], ['• أحمد · 2026-12: 1', '2026-12 id a'],
+  ];
+  assert.deepEqual(visibleRows(sections[0]), visible.map(([row, filter]) => row + ' · /planmissing ' + filter));
+  assert.deepEqual(visibleRows(sections[1]), visible.map(([row]) => row));
+  assert.ok(whole.length <= 4096);
+  assert.ok(sections.every(section => /و4 فترات أخرى/u.test(section)));
+  const { parsePlanMissingRequest, sendPlanMissingReport } = require('../src/plan-missing-report');
+  const shortcut = visibleRows(sections[0])[0].match(/\/planmissing [^\n]+$/u)?.[0];
+  assert.ok(shortcut);
+  const shortcutMessage = { message_id: 4, chat: { id: 7, type: 'private' }, text: shortcut };
+  const request = parsePlanMissingRequest(shortcutMessage);
+  assert.deepEqual(request, { month: '2027-01', localId: 'b', after: 0 });
+  let missingPage;
+  await sendPlanMissingReport(db, directory, shortcutMessage, request, async text => { missingPage = text; });
+  assert.match(missingPage, /سارة · 2027-01[^]*\/task 7/u);
+  assert.doesNotMatch(missingPage, /أحمد|اسم خاص|fixture-/u);
   assert.deepEqual(notices(await report(2, '/sync', [...directory].reverse())), sections);
   const scoped = await report(3, '/sync ٢٠٢٦-١١ id a');
-  assert.match(scoped, /أحمد · 2026-11: 1/u);
+  assert.match(scoped, /أحمد · 2026-11: 1 · \/planmissing 2026-11 id a/u);
   assert.doesNotMatch(scoped, /سارة|2031-01|فترات أخرى|خاص تجريبي|٧٦٪/u);
   assert.doesNotMatch(whole, /خاص تجريبي|٧٦٪|2031-01|fixture-august/u);
 });
