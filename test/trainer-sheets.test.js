@@ -4094,7 +4094,8 @@ test('/sync filters the Sheets status by trainer without hiding OneDrive or chan
     { id: 'b', name: 'أحمد علي', alias: 'احمد', google_sheets: { '2026-01': 'fixture-b-january' } },
     { id: 'c', name: 'هند' },
   ];
-  for (let i = 0; i < 30; i++) trainers.push({ id: `other${i}`, name: `مدرب آخر ${i} ${'تجريبي '.repeat(16)}`,
+  const otherId = index => 'other-trainer-fixture-' + String(index).padStart(2, '0');
+  for (let i = 0; i < 30; i++) trainers.push({ id: otherId(i), alias: 'مشترك', name: `مدرب آخر ${i} ${'تجريبي '.repeat(16)}`,
     google_sheets: { '2026-01': `fixture-other-${i}` } });
   const filename = join(dir, 'tracker.sqlite');
   const options = { filename, trainers, config: { chatId: '7', coordinatorId: '7' }, api: {
@@ -4124,14 +4125,20 @@ test('/sync filters the Sheets status by trainer without hiding OneDrive or chan
   const shown = monthReport.split('\n').filter(line => line.startsWith('• ')).length;
   const hidden = shown - 2; // The first two rows are the named January trainers.
   assert.ok(hidden > 0 && hidden < 30);
-  const shortcut = monthReport.match(/^\/sync 2026-01 id other\d+$/mu)?.[0];
-  assert.equal(shortcut, `/sync 2026-01 id other${hidden}`);
+  const shortcut = monthReport.match(/^\/sync 2026-01 id other-trainer-fixture-\d{2}$/mu)?.[0];
+  assert.equal(otherId(hidden).length, 24);
+  assert.equal(shortcut, `/sync 2026-01 id ${otherId(hidden)}`);
   await request(25, shortcut);
   const [focused] = messages[5];
   const [focusedRow] = focused.split('\n').filter(line => line.startsWith('• '));
   assert.ok(focusedRow.startsWith(`• مدرب آخر ${hidden} `));
   assert.match(focused, /الملفات: 1 · بها مشكلة: 0/u);
-  assert.doesNotMatch(focused, /fixture-|أحمد حسن|أحمد علي|2026-02/u);
+  assert.doesNotMatch(focused, /fixture-|أحمد حسن|أحمد علي|2026-02|يطابق أكثر من مدرّب/u);
+  assert.equal(focused.split('\n').filter(line => line.startsWith('• ')).length, 1);
+  assert.doesNotMatch(focused, /لعرض حالة أول ملف لم يظهر/u);
+  await request(26, '/sync 2026-01 #مشترك');
+  assert.match(messages[6][0], /وجدت أكثر من مدرّب/u);
+  assert.doesNotMatch(messages[6][0], /آخر حالة مسجّلة لمزامنة Google Sheets/u);
   assert.ok(messages.every(([text]) => text.length <= 4096));
   const db = openDb(filename);
   try { assert.equal(db.prepare('SELECT COUNT(*) AS n FROM trainers').get().n, 0); }
