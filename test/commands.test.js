@@ -5762,6 +5762,7 @@ test('long pages of assignments needing a deadline keep trainer scope and intact
   const found = [];
   for (const [index, { text, replyTo }] of pages.entries()) {
     assert.equal(replyTo, 300);
+    assert.equal(text.split('\n')[1], 'الصفحة ' + (index + 1) + ' من ' + pages.length);
     assert.ok(text.length <= 4096);
     assert.match(text, /^تكليفات تحتاج تحديد موعد/u);
     assert.match(text, /^مدرّب الصفحات المحدد$/mu);
@@ -5820,6 +5821,8 @@ test('long pages of assignments needing a deadline keep trainer scope and intact
       .map(match => Number(match[1] ?? match[2])));
     assert.deepEqual(ids, expected.filter(id => id !== changedId));
     assert.ok(fresh.every(page => page.reply_parameters.message_id === 302));
+    assert.deepEqual(fresh.map(page => page.text.split('\n')[1]),
+      fresh.map((_, index) => 'الصفحة ' + (index + 1) + ' من ' + fresh.length));
     assert.deepEqual(saved(), afterChange);
   });
 
@@ -5862,6 +5865,21 @@ test('long pages of assignments needing a deadline keep trainer scope and intact
       .map(match => Number(match[1] ?? match[2])));
     assert.deepEqual(ids, expected.filter(id => !beforeUnknown.find(row => row.id === id).due_cleared));
     assert.deepEqual(saved(), beforeUnknown);
+  });
+  await t.test('long deliberately undated lists use the same numbering without broadening scope', async () => {
+    const db = openDb(filename);
+    try { db.exec("UPDATE tasks SET due_cleared=1 WHERE trainer_id='a' AND due_at IS NULL AND due_draft IS NULL"); }
+    finally { db.close(); }
+    const beforeChosen = pages.length;
+    await request('/pending بلا موعد باختيار #أحمد', api, 305);
+    const chosen = pages.slice(beforeChosen);
+    assert.ok(chosen.length > 2);
+    for (const [index, page] of chosen.entries()) {
+      assert.equal(page.text.split('\n')[1], 'الصفحة ' + (index + 1) + ' من ' + chosen.length);
+      assert.ok(page.text.length <= 4096);
+      assert.match(page.text, /^مدرّب الصفحات المحدد$/mu);
+      assert.doesNotMatch(page.text, /غير مطلوب|غير مطلُوب/u);
+    }
   });
 });
 
@@ -5952,4 +5970,5 @@ test('the deliberate undated filter includes only coordinator choices without an
   assert.match(sends.at(-1).text, /تحديد جديد مفتوح[^\n]+بانتظار التحديد/u);
   assert.match(sends.at(-1).text, /موعد محفوظ تالف[^\n]+موعد غير صالح/u);
   assert.deepEqual(state(), before);
+
 });

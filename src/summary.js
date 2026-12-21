@@ -99,6 +99,11 @@ function summaryPages(db, now, {
   const dueReminders = filter === 'due_reminders';
   const needsDeadline = filter === 'needs_deadline';
   const undatedByChoice = filter === 'undated_by_choice';
+  const numberPages = needsDeadline || undatedByChoice;
+  const pageLabel = (page, total) => `\nالصفحة ${page} من ${total}`;
+  // Reserve the label before laying out rows; each saved page includes its
+  // number so retrying only an unsent suffix cannot change that sequence.
+  const pageLimit = numberPages ? limit - pageLabel(Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER).length : limit;
   const offersCard = deadlineChoices || damagedDrafts || invalidDeadlines || dueReminders || needsDeadline || undatedByChoice;
   const linkHint = offersCard ? `\n\nلمراجعة روابط الطلبات: ${brokenRequestLinksCommand(undefined, onlyTrainer ?? undefined)}` : '';
   const overdue = filter === 'overdue';
@@ -208,7 +213,7 @@ function summaryPages(db, now, {
       + (offersCard && !row.has_task_card ? ' · رابط الطلب غير صالح' : '');
     const suffix = ` — ${statuses[row.status]} · ${when}${reminderState}${review} · ${reference}`;
     // Reserve room for the trainer and deadline even when one title fills a page.
-    const maxTitle = limit - continuation.length - trainer.length - prefix.length - suffix.length - linkHint.length;
+    const maxTitle = pageLimit - continuation.length - trainer.length - prefix.length - suffix.length - linkHint.length;
     // Task titles are copied from the request and can include the timing being reviewed.
     // Use the task number for this review instead of repeating that text.
     const title = deadlineChoices && (draft?.zoneReview || draft?.clockBoundReview || draft?.deliveryConflictReview)
@@ -216,7 +221,7 @@ function summaryPages(db, now, {
     const item = prefix + preview(title, maxTitle) + suffix;
     let group = trainerId === row.trainer_id ? '' : trainer;
     const broken = offersCard && !row.has_task_card;
-    if (body.length + group.length + item.length + (pageHasBroken || broken ? linkHint.length : 0) > limit) {
+    if (body.length + group.length + item.length + (pageHasBroken || broken ? linkHint.length : 0) > pageLimit) {
       finishPage();
       body = continuation;
       group = trainer;
@@ -228,7 +233,9 @@ function summaryPages(db, now, {
   }
   if (trainerId === undefined) pages.push(`${firstHeading}\n${empty}`);
   else finishPage();
-  return pages;
+  return numberPages && pages.length > 1
+    ? pages.map((page, index) => page.replace('\n', pageLabel(index + 1, pages.length) + '\n'))
+    : pages;
 }
 
 async function deliverPages(progress, send, save, canSend = () => true, confirmedPrefix = 0) {
