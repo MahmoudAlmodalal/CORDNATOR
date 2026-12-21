@@ -3905,10 +3905,31 @@ async function check(bundle, tooling) {
       assert.equal(readSetting(beforeTick, 'scheduled_check_result'), staleResult, 'the report must not repair saved state');
     } finally { beforeTick.close(); }
 
+    // A plausible completion time does not make a success with failure flags valid.
+    const contradictory = `${oldTrigger}:ok:${abandonedAttempt}:${abandonedAttempt + 1000}:2`;
+    const contradictionSeed = new DatabaseSync(scheduleFile);
+    try {
+      contradictionSeed.prepare('UPDATE settings SET value=? WHERE key=?')
+        .run(contradictory, 'scheduled_check_result');
+    } finally { contradictionSeed.close(); }
+    runtime = boot();
+    const beforeContradictoryReport = sends.length;
+    const contradictoryReport = await status(1603);
+    assert.match(contradictoryReport, expectedWarning);
+    assert.doesNotMatch(contradictoryReport, /لم تُسجّل نتيجة لهذا الفحص|انتهى الفحص|وقت انتهاء الفحص|الخدمات التي تعثّرت/u);
+    assert.ok(!contradictoryReport.includes(contradictory));
+    assert.equal(sends.length, beforeContradictoryReport + 1);
+    await runtime.dispose();
+    runtime = undefined;
+    const inspected = new DatabaseSync(scheduleFile, { readOnly: true });
+    try {
+      assert.equal(readSetting(inspected, 'scheduled_check_result'), contradictory);
+    } finally { inspected.close(); }
+
     runtime = boot();
     await tick(200);
     await restart();
-    const repairedReport = await status(1603);
+    const repairedReport = await status(1604);
     assert.match(repairedReport, /انتهى الفحص دون أخطاء مسجّلة/u);
     assert.match(repairedReport, /وقت انتهاء الفحص:/u);
     assert.doesNotMatch(repairedReport, expectedWarning);
@@ -3927,6 +3948,7 @@ async function check(bundle, tooling) {
       assert.ok(Number(ended) >= began && Number(ended) <= Date.now());
     } finally { afterTick.close(); }
     console.log('Local workerd rejected a future completion from the matching attempt after restart and verified the next scheduled result.');
+    console.log('Local workerd left a contradictory success receipt untouched across restart and replaced it only on the next verified check.');
   } finally {
     try { await runtime?.dispose(); } finally { rmSync(dataDir, { recursive: true, force: true }); }
   }
