@@ -545,8 +545,60 @@ async function check(bundle, tooling) {
     console.log('Local workerd kept a wrapped Telegram timeout unconfirmed across restart without sending during read-only reporting.');
     console.log('The private due-reminder list marked possible delivery across restart and did not send a reminder.');
 
-    stateDir = mkdtempSync(join(dataDir, 'deadline-upgrade-probe-'));
+    stateDir = mkdtempSync(join(dataDir, 'unreadable-telegram-wait-probe-'));
     await restart();
+    const heldReminderId = 116;
+    await webhook({ ...datedRequest, message_id: heldReminderId });
+    const heldReminderCard = 100 + sends.length;
+    await runtime.dispose();
+    runtime = undefined;
+    const heldReminderFile = findDisposableTracker(stateDir, [heldReminderId]);
+    const delayKey = 'scheduled_telegram_throttle';
+    const rawDelay = 'synthetic invalid Telegram wait';
+    const waitSeed = new DatabaseSync(heldReminderFile);
+    const originalReminderDue = waitSeed.prepare('SELECT due_at FROM tasks WHERE id=?').get(heldReminderId).due_at;
+    try { waitSeed.prepare('INSERT INTO settings(key,value) VALUES (?,?)').run(delayKey, rawDelay); }
+    finally { waitSeed.close(); }
+    runtime = boot();
+    const beforeHeldWait = reminderAttempts.length;
+    const unreadableDelayMessage = /تعذّر قراءة مهلة إعادة الإرسال المحفوظة في Telegram؛ أُوقف الإرسال التلقائي/u;
+    const waitReport = await status(117);
+    assert.match(waitReport, unreadableDelayMessage);
+    assert.ok(!waitReport.includes(rawDelay));
+    await tick(200);
+    await restart();
+    await tick(200);
+    assert.equal(reminderAttempts.length, beforeHeldWait);
+    assert.match(await status(118), unreadableDelayMessage);
+    await runtime.dispose();
+    runtime = undefined;
+    const restoreWait = new DatabaseSync(heldReminderFile);
+    try {
+      assert.equal(restoreWait.prepare('SELECT value FROM settings WHERE key=?').get(delayKey).value, rawDelay);
+      assert.equal(restoreWait.prepare('SELECT last_reminder_for FROM tasks WHERE id=?').get(heldReminderId).last_reminder_for, null);
+      assert.equal(restoreWait.prepare('SELECT 1 FROM reminder_unconfirmed WHERE task_id=?').get(heldReminderId), undefined);
+      restoreWait.prepare('UPDATE settings SET value=? WHERE key=?')
+        .run(JSON.stringify({ until: Date.now() - 1000, attempts: 1 }), delayKey);
+    } finally { restoreWait.close(); }
+    runtime = boot();
+    await tick(200);
+    await tick(200);
+    assert.equal(reminderAttempts.length, beforeHeldWait + 1);
+    assert.equal(reminderAttempts.at(-1).reply_parameters?.message_id, heldReminderCard);
+    assert.doesNotMatch(await status(119), unreadableDelayMessage);
+    await runtime.dispose();
+    runtime = undefined;
+    const resumedWait = new DatabaseSync(heldReminderFile, { readOnly: true });
+    try {
+      const task = resumedWait.prepare('SELECT due_at,last_reminder_for FROM tasks WHERE id=?').get(heldReminderId);
+      assert.equal(task.due_at, originalReminderDue);
+      assert.equal(task.last_reminder_for, originalReminderDue);
+      assert.equal(resumedWait.prepare('SELECT 1 FROM settings WHERE key=?').get(delayKey), undefined);
+    } finally { resumedWait.close(); }
+    console.log('Local workerd preserved a reminder through an unreadable Telegram wait and restart, then delivered it once after the wait was repaired.');
+
+    stateDir = mkdtempSync(join(dataDir, 'deadline-upgrade-probe-'));
+    runtime = boot();
     await webhook({ ...datedRequest, message_id: 501, text: 'يرجى إرسال تقرير الموعد القديم بتاريخ 2020-01-15 الساعة ١٧:٣٠' });
     await webhook({ ...datedRequest, message_id: 502, text: 'يرجى إرسال تقرير الموعد السليم بتاريخ 2020-01-15 الساعة ١٧:٣٠' });
     await webhook({ ...datedRequest, message_id: 508, text: 'يرجى إرسال تقرير الموعد القابل للتصحيح بتاريخ 2020-01-15 الساعة ١٧:٣٠' });
