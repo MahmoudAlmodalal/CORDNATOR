@@ -84,6 +84,13 @@ function preview(text, max) {
 }
 
 const evaluationLabel = now => `\nوقت إعداد القائمة: ${formatDeadline(now)} بتوقيت القدس`;
+const unreadableTelegramPause = 'الإرسال التلقائي متوقّف لأن مهلة Telegram غير قابلة للقراءة.';
+
+function dueReminderWaitLabel(db, now) {
+  const retryAt = telegramRetryAt(db, now.getTime());
+  if (retryAt) return `\nالإرسال التلقائي مؤجّل حتى نحو ${formatDeadline(Math.ceil(retryAt / 60_000) * 60_000)} بتوقيت القدس.`;
+  return telegramRetryDelayUnreadable(db) ? '\n' + unreadableTelegramPause : '';
+}
 
 function summaryPages(db, now, {
   heading = 'ملخص التكليفات المفتوحة', empty = 'لا توجد تكليفات مفتوحة.', filter = 'all', onlyTrainer = null, dayRange = null, asOfLabel = '',
@@ -718,10 +725,11 @@ function pendingCardReport(db, now, after, filter) {
   else {
     if (blocked) lines.push(`البطاقات الموقوفة لا تُرسل قبل تصحيح رابط الطلب. للمراجعة: ${blockedCardCommand}`);
     if (retryable) {
-      lines.push('هذه القائمة لا تعيد الإرسال؛ تحاول الجدولة تسليم البطاقات القابلة للإرسال.');
+      const unreadable = telegramRetryDelayUnreadable(db);
+      lines.push(unreadable ? 'هذه القائمة لا تعيد الإرسال.' : 'هذه القائمة لا تعيد الإرسال؛ تحاول الجدولة تسليم البطاقات القابلة للإرسال.');
       const retryAt = telegramRetryAt(db, now.getTime());
       if (retryAt) lines.push(`إعادة محاولة البطاقات${blocked ? ' القابلة للإرسال' : ''} مؤجّلة حتى نحو ${formatDeadline(Math.ceil(retryAt / 60_000) * 60_000)} بتوقيت القدس.`);
-      else if (telegramRetryDelayUnreadable(db)) lines.push('تعذّر قراءة مهلة Telegram؛ لا يمكن تحديد وقت المحاولة التالية للبطاقات القابلة للإرسال.');
+      else if (unreadable) lines.push('تعذّر قراءة مهلة Telegram؛ أُوقف الإرسال التلقائي للبطاقات القابلة للإرسال.');
     }
   }
   if (rows.length > max) lines.push(`لبقية البطاقات: ${command} بعد ${rows[max - 1].id}`);
@@ -765,7 +773,7 @@ function reminderReviewReport(db, now, view, after, trainer) {
   if (view.showRetry) {
     const retryAt = telegramRetryAt(db, now.getTime());
     if (retryAt) lines.push(`وقت إعداد القائمة، كانت مهلة Telegram حتى نحو ${formatDeadline(Math.ceil(retryAt / 60_000) * 60_000)} بتوقيت القدس.`);
-    else if (telegramRetryDelayUnreadable(db)) lines.push('تعذّر قراءة مهلة Telegram؛ لا يمكن تحديد وقت المحاولة التالية من السجلّ المحفوظ.');
+    else if (telegramRetryDelayUnreadable(db)) lines.push(unreadableTelegramPause);
   }
   if (visible.some(row => !row.has_task_card)) {
     lines.push(`لمراجعة روابط الطلبات: ${brokenRequestLinksCommand(undefined, trainer?.id)}`);
@@ -963,7 +971,8 @@ function pendingPages(db, now, { filter, alias, localId, after, day, month, revi
   const heading = span ? `${view.heading} · ${span}` : view.heading;
   return summaryPages(db, now, {
     filter, heading, dayRange, onlyTrainer: trainer?.id, empty: `${view.empty}${scopeText}.`,
-    asOfLabel: filter === 'overdue' || filter === 'due_reminders' ? evaluationLabel(now) : '',
+    asOfLabel: filter === 'due_reminders' ? evaluationLabel(now) + dueReminderWaitLabel(db, now)
+      : filter === 'overdue' ? evaluationLabel(now) : '',
   });
 }
 

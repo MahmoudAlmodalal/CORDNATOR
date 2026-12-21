@@ -377,7 +377,7 @@ test('/pending محاولات التذكير matches the private sync count and 
     assert.doesNotMatch(reports.at(-1), /مهلة Telegram/u);
     pause.run('hidden malformed pause');
     await sendAt(until, command + ' id b', 108);
-    assert.match(reports.at(-1), /تعذّر قراءة مهلة Telegram[^\n]+لا يمكن تحديد وقت المحاولة التالية/u);
+    assert.match(reports.at(-1), /الإرسال التلقائي متوقّف لأن مهلة Telegram غير قابلة للقراءة/u);
     assert.doesNotMatch(reports.at(-1), /أُوقف|أحمد|hidden/u);
     assert.deepEqual(rows(), baseline);
     assert.equal(db.prepare("SELECT value FROM settings WHERE key='scheduled_telegram_throttle'").get().value, 'hidden malformed pause');
@@ -913,8 +913,8 @@ test('/sync separates blocked request-card links from the delivery queue without
   const setPause = value => write(db => db.prepare("UPDATE settings SET value=? WHERE key='scheduled_telegram_throttle'").run(value));
   setPause('fixture unreadable pause');
   await request('/pending بطاقات', api, 58);
-  assert.match(reports.at(-1), /تعذّر قراءة مهلة Telegram[^\n]+للبطاقات القابلة للإرسال/u);
-  assert.doesNotMatch(reports.at(-1), /fixture unreadable pause|أُوقف الإرسال/u);
+  assert.match(reports.at(-1), /تعذّر قراءة مهلة Telegram[^\n]+أُوقف الإرسال التلقائي للبطاقات القابلة للإرسال/u);
+  assert.doesNotMatch(reports.at(-1), /fixture unreadable pause/u);
   assert.deepEqual(read(), before);
   setPause(pause);
   write(db => db.prepare('UPDATE messages SET pending_view=NULL WHERE id=2').run());

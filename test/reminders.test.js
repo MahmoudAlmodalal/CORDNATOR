@@ -21,6 +21,43 @@ function fixture(t) {
   return { db, add };
 }
 
+test('the due reminder list shows the Telegram wait on every page without sending a reminder', async t => {
+  const { db, add } = fixture(t);
+  const { sendOpenTasks, parsePendingRequest } = require('../src/summary');
+  assert.equal(Number(add('م'.repeat(4500)).lastInsertRowid), 1);
+  assert.equal(Number(add('ت'.repeat(4500)).lastInsertRowid), 2);
+  const when = new Date(later);
+  const key = 'scheduled_telegram_throttle';
+  const save = db.prepare('INSERT OR REPLACE INTO settings(key,value) VALUES (?,?)');
+  const tasks = () => db.prepare('SELECT id,due_at,last_reminder_for FROM tasks ORDER BY id').all();
+  const before = tasks();
+  let id = 90;
+  const cases = [
+    [JSON.stringify({ until: when.getTime() + 60_000, attempts: 1 }), /الإرسال التلقائي مؤجّل حتى نحو 2026-12-10 14:02 بتوقيت القدس/u],
+    ['synthetic hidden malformed Telegram wait', /الإرسال التلقائي متوقّف لأن مهلة Telegram غير قابلة للقراءة/u],
+    [JSON.stringify({ until: when.getTime() - 1, attempts: 1 }), null],
+    [null, null],
+  ];
+  for (const [value, note] of cases) {
+    if (value == null) db.prepare('DELETE FROM settings WHERE key=?').run(key);
+    else save.run(key, value);
+    const message = { text: '/pending تذكيرات', message_id: id++, chat: { id: 11 } };
+    const pages = [];
+    await sendOpenTasks(db, when, message, parsePendingRequest(message), async page => { pages.push(page); });
+    assert.equal(pages.length, 2);
+    for (const [index, page] of pages.entries()) {
+      assert.ok(page.length <= 4096);
+      assert.match(page, /وقت إعداد القائمة: 2026-12-10 14:01 بتوقيت القدس/u);
+      assert.ok(page.includes('#' + (index + 1) + ' · رابط الطلب غير صالح'));
+      if (note) assert.match(page, note);
+      else assert.doesNotMatch(page, /الإرسال التلقائي (?:مؤجّل|متوقّف)/u);
+      assert.doesNotMatch(page, /synthetic hidden|scheduled_telegram_throttle|فات موعد تكليف/u);
+    }
+    assert.deepEqual(tasks(), before);
+    assert.equal(db.prepare('SELECT value FROM settings WHERE key=?').get(key)?.value, value ?? undefined);
+  }
+});
+
 test('a deadline reminder keeps trainer names readable without changing the stored name or card link', async t => {
   const { db, add } = fixture(t);
   const name = 'مُدرّب\n\u202Eتجريبي\u0001 👩‍🏫';
