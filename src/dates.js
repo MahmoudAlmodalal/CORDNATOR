@@ -1096,6 +1096,20 @@ function isSeparateAvailability(clause, anchor) {
     (Boolean(findClock(details)) || calendarCandidates(details, anchor).some(Boolean));
 }
 
+function labeledDeliveryBeforeAvailability(text, anchor) {
+  // Only isolate a labeled deadline when the request title and availability
+  // are independent, and no extra claim or correction could change it.
+  const parts = /^([^:،,؛;\r\n()«»"“”]+)(?::|[،,؛;\r\n]+)\s*([^،,؛;\r\n()«»"“”]+)[،,؛;\r\n]+\s*([^،,؛;\r\n()«»"“”]+)$/u.exec(text.trim());
+  if (!parts) return null;
+  const [, rawTitle, rawDelivery, availability] = parts;
+  const title = rawTitle.trim(), delivery = rawDelivery.trim();
+  if (!deliveryLabel.test(delivery) || hasOtherEventMention(delivery) || !availabilityStart.test(availability) ||
+      !isNeutralRequestTitle(title, anchor) || beforeEvent.test(title) || hasOtherEventMention(title) ||
+      inlineDayCorrection.test(title) || embeddedDeliveryPromise.test(title) ||
+      !isSeparateAvailability(availability, anchor)) return null;
+  return { text: delivery };
+}
+
 function normalizeAvailabilitySeparator(text, anchor) {
   const boundary = clauseBreak.exec(text);
   if (!boundary) return text;
@@ -1224,6 +1238,8 @@ function parseDue(text, anchorIso) {
   if (!Number.isFinite(anchorTime)) return { dueAt: null, draft: null };
   const anchor = jerusalem.format(anchorTime).slice(0, 10);
   const normalized = normalizeAvailabilitySeparator(normalize(text).replace(apologyWithTiming, 'قصدي '), anchor);
+  const leadingDelivery = labeledDeliveryBeforeAvailability(normalized, anchor);
+  if (leadingDelivery) return parseDueWording(normalized, anchorIso, anchor, leadingDelivery);
   const deliveryClauses = splitDeliveryClaims(normalized)
     .map(clause => clause.trim()).filter(Boolean);
   if (deliveryClauses.length === 1 && isSeparateAvailability(deliveryClauses[0], anchor)) {

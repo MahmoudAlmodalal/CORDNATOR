@@ -3854,3 +3854,21 @@ test('missing-date hints recognize valid standalone numeric and spoken local clo
     assert.equal(deadlineReplyClockOnly(reply), false, reply);
   }
 });
+
+test('availability after a labeled delivery cannot supply its day or clock', () => {
+  const at = '2026-12-31T14:00:00Z';
+  for (const separator of [': ', '، ', '؛ ', '\n']) {
+    const parse = timing => parseDue('أرسل التقرير' + separator + 'موعد التسليم ' + timing +
+      '؛ أنا موجود بكرا الساعة ١٧ بتوقيت القاهرة', at);
+    assert.equal(parse('السبت الساعة ١٨:٣٠').dueAt, '2027-01-02T16:30:00.000Z', separator);
+    const clockOnly = parse('الساعة ١٨:٣٠');
+    assert.deepEqual([clockOnly.dueAt, clockOnly.draft?.day, clockOnly.draft?.hour, clockOnly.draft?.minute],
+      [null, null, 18, 30], separator);
+    const dayOnly = parse('السبت');
+    assert.deepEqual([dayOnly.dueAt, dayOnly.draft?.day, dayOnly.draft?.hour], [null, '2027-01-02', null], separator);
+    const foreign = parse('السبت الساعة ١٨:٣٠ بتوقيت القاهرة');
+    assert.deepEqual([foreign.dueAt, foreign.draft?.zoneReview], [null, true], separator);
+  }
+  const competing = parseDue('أرسل التقرير بكرا الساعة ١٧؛ موعد التسليم السبت الساعة ١٨:٣٠؛ أنا موجود اليوم الساعة ١٦', at);
+  assert.deepEqual([competing.dueAt, competing.draft?.deliveryConflictReview], [null, true]);
+});
