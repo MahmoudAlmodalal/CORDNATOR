@@ -412,7 +412,8 @@ function currentKpiDate(db, trainerId, month, noteId) {
   }
   if (usableDate) return { status: 'valid', editing: Boolean(message.editing),
     cardAvailable: !message.editing && Boolean(kpiEntry(message.original_text)) };
-  if (!destination) return { status: 'no_period' };
+  if (!destination) return { status: 'no_period', editing: Boolean(message.editing),
+    cardAvailable: !message.editing && Boolean(kpiEntry(message.original_text)) };
   return { status: message.editing ? 'editing' : 'invalid', binding: kpiHoldBinding(message, month) };
 }
 

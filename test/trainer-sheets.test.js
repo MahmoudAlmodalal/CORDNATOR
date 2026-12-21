@@ -2510,8 +2510,11 @@ test('an unreadable KPI timestamp blocks only its explicitly named workbook', as
   ].entries()) {
     restoreOriginal.run(wrongScope);
     await report(15 + index);
-    assert.doesNotMatch(replies.at(-1), /\/kpicard|\/kpihold/u, 'do not suggest actions outside the reported workbook');
-    if (index === 1) {
+    assert.doesNotMatch(replies.at(-1), /\/kpihold/u, 'do not suggest a workbook-specific action outside its scope');
+    if (index === 0) {
+      assert.match(replies.at(-1), /لا يمكن تحديد الشهر[^\n]+بطاقة المراجعة: \/kpicard 41/u);
+    } else {
+      assert.doesNotMatch(replies.at(-1), /\/kpicard/u);
       assert.match(replies.at(-1), /التقييم لم يعد ضمن نطاق الملف[^\n]+لم يتأكّد تحديث الملف/u);
       assert.doesNotMatch(replies.at(-1), /#41|2026-11 · مدرّب|رقم الرسالة في البوت/u);
     }
@@ -7705,8 +7708,31 @@ test('/sync explains a genuinely unplaced KPI note without suggesting a workbook
     const out = [];
     await sendSyncReport(db, directory, { message_id: 910 + index, chat: { id: 7 } }, { month },
       async text => out.push(text), () => now.getTime());
-    assert.match(out.join('\n'), /تعذّر تحديد شهر ملاحظة التقييم #41؛ أُوقف تحديث ملفات هذا المدرّب/u);
+    assert.match(out.join('\n'), /تعذّر تحديد شهر ملاحظة التقييم #41؛ أُوقف تحديث ملفات هذا المدرّب[^\n]+بطاقة المراجعة: \/kpicard 41/u);
     assert.doesNotMatch(out.join('\n'), /٨٧٪|synthetic-private-kpi|2026-12-15|2026-12-16|\/kpihold/u);
   }
   assert.deepEqual(look(), before);
+  const cards = [];
+  const message = { message_id: 912, text: '/kpicard 41', chat: { id: 7, type: 'private' }, from: { id: 7 } };
+  await handleUpdate(db, { message }, { chatId: 7, coordinatorId: 7 }, {
+    async card(_id, payload) { cards.push(payload.text); return 501; },
+    async send() {},
+    async upload() { assert.fail('opening a KPI card must not export'); },
+  }, now);
+  assert.equal(cards.length, 1);
+  assert.match(cards[0], /تعذّر تحديد فترة التقييم من التاريخ المحفوظ[^\n]+إعادة التحويل لا تصلح تاريخ الرسالة الأصلية/u);
+  assert.doesNotMatch(cards[0], /حوّل التقييم من جديد|\/kpihold|تمت مزامنة/u);
+  const { card_id: afterCard, card_view: _view, card_rev: _rev, ...after } = look();
+  const { card_id: _oldCard, card_view: _oldView, card_rev: _oldRev, ...beforeCard } = before;
+  assert.equal(afterCard, 501);
+  assert.deepEqual(after, beforeCard);
+  const draft = '{"type":"note","trainer_id":"a","task_id":null}';
+  db.prepare('UPDATE messages SET draft=? WHERE id=41').run(draft);
+  const drafts = [];
+  await sendSyncReport(db, directory, { message_id: 913, chat: { id: 7 } }, { month: '2027-01', localId: 'a' },
+    async text => drafts.push(text), () => now.getTime());
+  assert.match(drafts[0], /مسودّة التصحيح: \/correction 41/u);
+  assert.doesNotMatch(drafts[0], /\/kpicard|\/kpihold|٨٧٪|synthetic-private-kpi/u);
+  assert.equal(look().draft, draft);
+  assert.deepEqual(writes, ['fake-other-january']);
 });

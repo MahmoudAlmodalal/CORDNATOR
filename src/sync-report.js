@@ -472,10 +472,12 @@ function kpiDateIssueText(db, target, issue) {
     return `${history}؛ تاريخ التقييم صالح الآن محليًا. ${pending}${next}`;
   }
   if (current.status === 'no_period') {
+    const review = current.editing ? `؛ مسودّة التصحيح: /correction ${noteId}`
+      : current.cardAvailable ? `؛ بطاقة المراجعة: /kpicard ${noteId}` : '';
     if (issue.monthUnknown === true) {
-      return `تعذّر تحديد شهر ملاحظة التقييم #${noteId}؛ أُوقف تحديث ملفات هذا المدرّب حتى تُراجع الملاحظة بدل تخمين شهرها. راجع عمود «رقم الرسالة في البوت» في الأرشيف`;
+      return `تعذّر تحديد شهر ملاحظة التقييم #${noteId}؛ أُوقف تحديث ملفات هذا المدرّب حتى تُراجع الملاحظة بدل تخمين شهرها. راجع عمود «رقم الرسالة في البوت» في الأرشيف${review}`;
     }
-    return `${history}؛ لا يمكن تحديد الشهر من تاريخ الملاحظة الحالي. راجع أرشيف المدرب`;
+    return `${history}؛ لا يمكن تحديد الشهر من تاريخ الملاحظة الحالي. راجع أرشيف المدرب${review}`;
   }
   const holdStatus = kpiHoldRecordStatus(db, noteId, current.binding);
   if (current.status === 'editing') {

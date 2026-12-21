@@ -207,7 +207,9 @@ function renderCard(db, m, view = {}) {
       const source = suggested.viaReceipt ? 'وقت التحويل' : 'تاريخ الرسالة';
       lines.push(`فترة التقييم بحسب ${source}: ${suggested.month} · الأسبوع ${suggested.week} (بتوقيت القدس)`);
     } else {
-      lines.push('تعذّر تحديد فترة التقييم من التاريخ المحفوظ. حوّل التقييم من جديد مع أسبوع وشهر واضحين.');
+      lines.push(alreadyRecordedNote
+        ? 'تعذّر تحديد فترة التقييم من التاريخ المحفوظ. راجع الرسالة الأصلية في الأرشيف قبل تحديد الشهر؛ إعادة التحويل لا تصلح تاريخ الرسالة الأصلية.'
+        : 'تعذّر تحديد فترة التقييم من التاريخ المحفوظ. حوّل التقييم من جديد مع أسبوع وشهر واضحين.');
     }
   }
   if (!draft && !damagedDraft && m.type === 'unknown' && m.review === 'pending') {
