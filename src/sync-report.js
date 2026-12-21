@@ -410,7 +410,13 @@ function withBrokenRequestReview(db, trainerId, taskId, detail) {
   return review ? `${detail}؛ قائمة المراجعة: ${review}` : detail;
 }
 
-function archivedRequestIssueText(db, target, issue) {
+function planDestinationHint(linkedPlanMonths, month, trainerId) {
+  return linkedPlanMonths.has(`${trainerId}:${month}`)
+    ? `؛ حالة ملف الشهر الجديد: /sync ${month} id ${trainerId}`
+    : `؛ تكليفات تنتظر ربط ملف الشهر: ${planMissingCommand(month, trainerId)}`;
+}
+
+function archivedRequestIssueText(db, target, issue, linkedPlanMonths) {
   const taskId = issue.taskId;
   if (!Number.isSafeInteger(taskId) || taskId <= 0) return describeIssue(issue);
   const current = currentPlanDate(db, target.trainer.id, taskId);
@@ -418,7 +424,9 @@ function archivedRequestIssueText(db, target, issue) {
   const pending = 'لم يتأكّد تحديث الملف';
   if (current.problem === 'out_of_scope') return `${prior}؛ لم يعد التكليف ضمن نطاق الملف، و${pending}`;
   if (current.month != null && current.month !== target.month) {
-    return `${prior}؛ لم يعد التكليف ضمن نطاق الملف، وأصبح التكليف ضمن خطة شهر ${current.month} محليًا. ${pending}`;
+    if (!current.linked) return withBrokenRequestReview(db, target.trainer.id, taskId,
+      `${prior}؛ لم يعد التكليف ضمن نطاق الملف؛ تاريخ الخطة المحلي في شهر ${current.month}، لكن رابط الطلب لا يزال غير صالح. ${pending}`);
+    return `${prior}؛ لم يعد التكليف ضمن نطاق الملف، وأصبح التكليف ضمن خطة شهر ${current.month} محليًا. ${pending}${planDestinationHint(linkedPlanMonths, current.month, target.trainer.id)}`;
   }
   if (current.linked) {
     const date = current.month == null ? ' لكن تاريخ الخطة الحالي غير صالح، و' : ' لكن ';
@@ -443,11 +451,8 @@ function taskDateIssueText(db, target, taskId, linkedPlanMonths) {
   const sameMonth = current.month === target.month;
   const detail = sameMonth ? 'التاريخ صالح الآن محليًا'
     : `أصبح التكليف ضمن خطة شهر ${current.month} محليًا`;
-  const trainerId = target.trainer.id;
   const next = sameMonth ? (current.cardLinked ? `؛ معاينة الخطة: /planpreview ${taskId}` : '')
-    : linkedPlanMonths.has(`${trainerId}:${current.month}`)
-      ? `؛ حالة ملف الشهر الجديد: /sync ${current.month} id ${trainerId}`
-      : `؛ تكليفات تنتظر ربط ملف الشهر: ${planMissingCommand(current.month, trainerId)}`;
+    : planDestinationHint(linkedPlanMonths, current.month, target.trainer.id);
   return `${history}؛ ${detail}. ${pending}${next}`;
 }
 
@@ -801,7 +806,7 @@ function buildReport(db, trainers, { month, alias, localId, splitLine }, asOf, {
         planPreview.trainerId !== targetTrainer.id || planPreview.hasDraft || planPreview.hasDueDraft || planPreview.week != null);
     const issue = !state.issue ? '' : showCurrentPlan
       ? `${currentPlanConflictText(db, planPreview, target, state.issue, Boolean(month && trainer))}. `
-      : state.issue.code === 'record_link' ? `${archivedRequestIssueText(db, target, state.issue)}. `
+      : state.issue.code === 'record_link' ? `${archivedRequestIssueText(db, target, state.issue, linkedPlanMonths)}. `
       : taskDateIssue ? `${taskDateIssueText(db, target, state.issue.taskId, linkedPlanMonths)}. `
       : state.issue.code === 'record_date' && state.issue.taskId == null ? `${kpiDateIssueText(db, target, state.issue)}. `
       : `${describeIssue(state.issue)}. `;

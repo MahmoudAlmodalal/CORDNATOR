@@ -1635,7 +1635,9 @@ test('an invalid archived request link holds only the known affected Sheets mont
   const moved = await report(8);
   assert.match(moved, /آخر فحص[^\n]+لم يعد التكليف ضمن نطاق الملف/u);
   assert.match(moved, /تكليفات مفتوحة بروابط طلبات غير صالحة: 1 · \/pending روابط الطلبات\n/u);
-  assert.doesNotMatch(moved, /قائمة المراجعة:|\/(?:task|planpreview) 31|2026-02-10/u);
+  assert.match(moved, /تاريخ الخطة المحلي في شهر 2026-02[^\n]+رابط الطلب لا يزال غير صالح/u);
+  assert.match(moved, /قائمة المراجعة: \/pending روابط الطلبات بعد 30 id a/u);
+  assert.doesNotMatch(moved, /أصبح التكليف ضمن خطة|\/(?:task|planpreview) 31|\/(?:sync|planmissing) 2026-02|2026-02-10/u);
   deadline.run('2026-01-15T15:00:00Z');
 
   db.exec(`INSERT INTO messages(id,message_key,trainer_id,type,review,task_id,original_text,received_at) VALUES
@@ -1671,7 +1673,7 @@ test('an invalid archived request link holds only the known affected Sheets mont
   assert.match(dated, /رابط الطلب مطابق الآن في الأرشيف/u, 'a valid original date takes precedence over later forwarding');
   timestamps.run('2026-01-32T09:00:00Z', '2026-01-31T22:30:00Z');
   const byReceipt = await report(11);
-  assert.match(byReceipt, /آخر فحص[^\n]+أصبح التكليف ضمن خطة شهر 2026-02 محليًا[^\n]+لم يتأكّد تحديث الملف/u);
+  assert.match(byReceipt, /آخر فحص[^\n]+أصبح التكليف ضمن خطة شهر 2026-02 محليًا[^\n]+لم يتأكّد تحديث الملف[^\n]+\/sync 2026-02 id a/u);
   assert.doesNotMatch(byReceipt, /رابط الطلب مطابق الآن|قائمة المراجعة:|\/(?:task|planpreview) 31|22:30|00:30|أرسل التقرير/u);
   deadline.run('2026-02-30T13:00:00Z');
   assert.match(await report(12), /رابط الطلب مطابق الآن[^\n]+تاريخ الخطة الحالي غير صالح/u);
