@@ -410,3 +410,78 @@ test('a restored delivery conflict stays in private review without sending an un
   assert.deepEqual(readBlocked(), { ...blocked, draft: null });
   assert.deepEqual(readFileSync(original), originalBytes, 'exercise only the restored copy');
 });
+
+test('restoring a confirmed deadline removal never reuses the archived date or its reminder', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'trainer-restore-cleared-deadline-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const original = join(dir, 'original.sqlite'), restored = join(dir, 'restored.sqlite');
+  const chat = { id: 7, type: 'private' }, from = { id: 7 };
+  const cards = new Map(), sends = [];
+  let wall = Date.parse('2026-01-15T10:00:00Z');
+  const date = wall / 1000;
+  const options = {
+    config: { chatId: 7, coordinatorId: 7 }, trainers: [{ id: 'demo', name: 'مدرب تجريبي', telegram_id: '22' }],
+    clock: () => wall,
+    api: {
+      async card(id, body) { id ??= 101 + cards.size; cards.set(id, body); return id; },
+      async answer() {},
+      async send(text, replyTo) { sends.push({ text, replyTo }); },
+      async upload() {},
+    },
+  };
+  const forward = (message_id, text) => ({ message: {
+    chat, from, message_id, date, text, forward_origin: { type: 'user', sender_user: { id: 22 }, date },
+  } });
+  const cleared = forward(21, 'أرسل كشف الحضور، موعد التسليم اليوم الساعة ١٤:٠٠');
+  const control = forward(22, 'أرسل تقرير التدريب، موعد التسليم اليوم الساعة ١٤:٠٠');
+  const saved = '2026-01-15T12:00:00.000Z';
+  await run({ ...options, filename: original, update: cleared });
+  await run({ ...options, filename: original, update: control });
+  assert.match(cards.get(101).text, /^الموعد: 2026-01-15 14:00$/mu);
+  assert.match(cards.get(102).text, /^الموعد: 2026-01-15 14:00$/mu);
+  const press = (label, id) => {
+    const button = cards.get(101).reply_markup.inline_keyboard.flat().find(entry => entry.text === label);
+    assert.ok(button, label);
+    return run({ ...options, filename: original, update: { callback_query: {
+      id, data: button.callback_data, from, message: { message_id: 101, chat },
+    } } });
+  };
+  const state = filename => {
+    const db = openDb(filename);
+    try {
+      return db.prepare('SELECT id,status,due_at,due_cleared,last_reminder_for FROM tasks ORDER BY id')
+        .all().map(row => ({ ...row }));
+    } finally { db.close(); }
+  };
+  await press('إزالة الموعد', 'synthetic-preview-removal');
+  assert.equal(state(original)[0].due_at, saved);
+  await press('تأكيد إزالة الموعد', 'synthetic-confirm-removal');
+  const clearedTask = { id: 21, status: 'waiting', due_at: null, due_cleared: 1, last_reminder_for: null };
+  const intactTask = { id: 22, status: 'waiting', due_at: saved, due_cleared: 0, last_reminder_for: null };
+  assert.deepEqual(state(original), [clearedTask, intactTask]);
+  const originalBytes = readFileSync(original);
+  copyFileSync(original, restored);
+  const strict = spawnSync(process.execPath,
+    [resolve(__dirname, '../scripts/check-backup.js'), '--fail-on-warning', restored],
+    { cwd: dir, env: { NODE_NO_WARNINGS: '1' }, encoding: 'utf8' });
+  assert.equal(strict.status, 0, strict.stderr);
+  assert.equal(strict.stderr, '');
+  assert.match(strict.stdout, /passed its local integrity check/u);
+  assert.deepEqual(readFileSync(restored), originalBytes);
+
+  await run({ ...options, filename: restored, update: cleared });
+  await run({ ...options, filename: restored, update: { message: { chat, from, message_id: 23, date, text: '/task 21' } } });
+  assert.match(cards.get(101).text, /^الموعد: غير محدد$/mu);
+  assert.deepEqual(state(restored), [clearedTask, intactTask]);
+
+  const beforeChecks = sends.length;
+  wall = Date.parse(saved);
+  await run({ ...options, filename: restored });
+  await run({ ...options, filename: restored });
+  const reminders = sends.slice(beforeChecks);
+  assert.equal(reminders.length, 1);
+  assert.equal(reminders[0].replyTo, 102);
+  assert.match(reminders[0].text, /الموعد: 2026-01-15 14:00 بتوقيت القدس/u);
+  assert.deepEqual(state(restored), [clearedTask, { ...intactTask, last_reminder_for: saved }]);
+  assert.deepEqual(readFileSync(original), originalBytes, 'restore and replay must not edit the source backup');
+});
