@@ -86,7 +86,8 @@ function summaryPages(db, now, {
   const invalidDeadlines = filter === 'invalid_deadline';
   const proposedReplies = filter === 'proposed_reply';
   const dueReminders = filter === 'due_reminders';
-  const offersCard = deadlineChoices || damagedDrafts || invalidDeadlines || dueReminders;
+  const needsDeadline = filter === 'needs_deadline';
+  const offersCard = deadlineChoices || damagedDrafts || invalidDeadlines || dueReminders || needsDeadline;
   const linkHint = offersCard ? `\n\nلمراجعة روابط الطلبات: ${brokenRequestLinksCommand(undefined, onlyTrainer ?? undefined)}` : '';
   const overdue = filter === 'overdue';
   const undated = filter === 'undated';
@@ -115,6 +116,7 @@ function summaryPages(db, now, {
       ${dueReminders ? `AND ${reminderUnsent} AND ${dueInstant} <= ?` : ''}
       ${overdue ? `AND ${dueInstant} < ?` : ''}
       ${undated ? `AND ${dueInstant} IS NULL` : ''}
+      ${needsDeadline ? "AND (tasks.due_at IS NULL OR tasks.due_at='') AND tasks.due_cleared=0 AND tasks.due_draft IS NULL" : ''}
       ${bounded ? `AND ${dueInstant} >= ? AND ${dueInstant} < ?` : ''}
     ORDER BY trainers.name, tasks.trainer_id, due_instant IS NULL, due_instant, tasks.id
   `);
@@ -327,6 +329,7 @@ function parseTaskFilter(argument) {
   const label = westernDigits(filterLabel(argument));
   if (label === 'overdue' || label === 'متاخر') return 'overdue';
   if (label === 'undated' || label === 'بلا موعد') return 'undated';
+  if (label === 'needs deadline' || label === 'يحتاج موعد') return 'needs_deadline';
   if (label === invalidDeadlineLabel) return 'invalid_deadline';
   if (label === damagedDraftLabel) return 'damaged_deadline_draft';
   if (label === 'today' || label === 'اليوم') return 'today';
@@ -406,6 +409,7 @@ const pendingViews = {
   all: { heading: 'التكليفات المفتوحة الآن', empty: 'لا توجد تكليفات مفتوحة', prefix: '' },
   overdue: { heading: 'التكليفات المتأخّرة', empty: 'لا توجد تكليفات متأخّرة', prefix: 'متأخر ' },
   undated: { heading: 'التكليفات بلا موعد', empty: 'لا توجد تكليفات بلا موعد', prefix: 'بلا موعد ' },
+  needs_deadline: { heading: 'تكليفات تحتاج تحديد موعد', empty: 'لا توجد تكليفات تحتاج تحديد موعد', prefix: 'يحتاج موعد ' },
   invalid_deadline: { heading: 'التكليفات المفتوحة بمواعيد غير صالحة', empty: 'لا توجد تكليفات مفتوحة بمواعيد غير صالحة', prefix: `${invalidDeadlineLabel} ` },
   today: { heading: 'تكليفات اليوم (بتوقيت القدس)', empty: 'لا توجد تكليفات تستحق اليوم', prefix: 'اليوم ' },
   tomorrow: { heading: 'تكليفات بكرا (بتوقيت القدس)', empty: 'لا توجد تكليفات تستحق بكرا', prefix: 'بكرا ' },
@@ -880,7 +884,7 @@ function pendingPages(db, now, { filter, alias, localId, after, day, month, revi
   }
   if (filter === 'invalid_month') return ['الشهر غير صالح. اكتب السنة بأربعة أرقام والشهر برقمين مثل /pending 2027-01.'];
   if (filter === 'invalid_date') return ['التاريخ غير صالح. اكتب تاريخًا موجودًا بصيغة السنة-الشهر-اليوم. مثال: /pending 2026-01-15.'];
-  if (filter === 'invalid') return [`استخدم /pending لعرض الكل، أو /pending اليوم، أو /pending بكرا، أو /pending ٧ أيام، أو /pending 2026-01-15، أو /pending 2027-01، أو /pending متأخر، أو /pending بلا موعد، أو ${invalidDeadlineCommand} للمواعيد التي تحتاج إلى تصحيح، أو /pending توضيح الموعد لاختيارات المواعيد، أو ${damagedDraftCommand} لمسودّات المواعيد غير المقروءة، أو /pending رد مقترح للتكليفات التي لها ردّ ينتظر التأكيد، أو /pending مراجعة لقائمة الردود، أو /pending تذكيرات للتذكيرات المستحقة غير المرسلة، أو /pending تأكيد التذكيرات لمراجعة سجلات التذكير غير المقروءة، أو /pending محاولات التذكير للمحاولات التي لم يصل تأكيدها. مثال لتصفية التكليفات: /pending اليوم #أحمد.`];
+  if (filter === 'invalid') return [`استخدم /pending لعرض الكل، أو /pending اليوم، أو /pending بكرا، أو /pending ٧ أيام، أو /pending 2026-01-15، أو /pending 2027-01، أو /pending متأخر، أو /pending بلا موعد، أو /pending يحتاج موعد، أو ${invalidDeadlineCommand} للمواعيد التي تحتاج إلى تصحيح، أو /pending توضيح الموعد لاختيارات المواعيد، أو ${damagedDraftCommand} لمسودّات المواعيد غير المقروءة، أو /pending رد مقترح للتكليفات التي لها ردّ ينتظر التأكيد، أو /pending مراجعة لقائمة الردود، أو /pending تذكيرات للتذكيرات المستحقة غير المرسلة، أو /pending تأكيد التذكيرات لمراجعة سجلات التذكير غير المقروءة، أو /pending محاولات التذكير للمحاولات التي لم يصل تأكيدها. مثال لتصفية التكليفات: /pending اليوم #أحمد.`];
   const view = pendingViews[filter];
   let trainer;
   if (alias || localId) {

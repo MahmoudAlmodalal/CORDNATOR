@@ -1056,6 +1056,52 @@ test('/pending finds retired trainers with open tasks without offering them for 
   assert.match(inbox[2], /تكليف مفتوح سابق[^\n]+#1/u);
 });
 
+test('the needs-deadline list is private and separates unassigned dates from choices and invalid records', async t => {
+  const { request, filename } = fixture(t, db => {
+    db.exec("INSERT INTO trainers(id,name,alias) VALUES ('a','مدرب أول','أحمد'),('b','مدرب ثان','سارة'),('c','مدرب ثالث','نور')");
+    const draft = JSON.stringify(parseDue('التسليم بكرا الصبح', '2026-01-15T12:00:00Z').draft);
+    const task = db.prepare('INSERT INTO tasks(id,trainer_id,title,status,due_at,due_draft,due_cleared) VALUES (?,?,?,?,?,?,?)');
+    for (const row of [
+      [11,'a','تكليف ينتظر موعدًا','waiting',null,null,0],
+      [12,'a','خانة قديمة فارغة','following','',null,0],
+      [13,'a','متروك بلا موعد','waiting',null,null,1],
+      [14,'a','اختيار موعد مفتوح','waiting',null,draft,0],
+      [15,'a','مسودّة غير مقروءة','waiting',null,'{synthetic',0],
+      [16,'a','موعد تالف','waiting','2026-02-30T10:00:00Z',null,0],
+      [17,'a','موعد صالح','waiting','2026-01-15T14:00:00Z',null,0],
+      [18,'a','تكليف مغلق','done',null,null,0],
+      [19,'b','تكليف المدرّب الآخر','waiting',null,null,0],
+    ]) task.run(...row);
+    db.exec(`INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,task_id)
+      SELECT id,'fixture:'||id,'طلب تجريبي','2026-01-15T10:00:00Z',trainer_id,'request','recorded',id FROM tasks`);
+  });
+  const snapshots = () => {
+    const db = openDb(filename);
+    try { return db.prepare('SELECT * FROM tasks ORDER BY id').all(); }
+    finally { db.close(); }
+  };
+  const before = snapshots(), sends = [];
+  const api = { async send(text, replyTo) { sends.push({ text, replyTo }); },
+    async upload() { assert.fail('the list must not export'); }, async card() { assert.fail('the list must not open a card'); } };
+  const ids = text => [...text.matchAll(/\/task (\d+)/gu)].map(match => Number(match[1]));
+  await request('/pending يحتاج موعد', api, 61, 99);
+  await request('/pending يحتاج موعد', api, 62, 7, 'group');
+  assert.deepEqual(sends, []);
+  await request('/pending يحتاج موعد', api, 63);
+  assert.match(sends[0].text, /^تكليفات تحتاج تحديد موعد/u);
+  assert.deepEqual(ids(sends[0].text), [11, 12, 19]);
+  await request('/pending يحتاج موعد #أحمد', api, 64);
+  assert.equal(sends[1].replyTo, 64);
+  assert.deepEqual(ids(sends[1].text), [11, 12]);
+  assert.doesNotMatch(sends[1].text, /تكليف المدرّب الآخر|متروك بلا موعد|2026-02-30|synthetic/u);
+  await request('/pending needs deadline id c', api, 65);
+  assert.match(sends[2].text, /لا توجد تكليفات تحتاج تحديد موعد لهذا المدرب: مدرب ثالث/u);
+  await request('/pending بلا موعد #أحمد', api, 66);
+  assert.match(sends[3].text, /بلا موعد باختيار المنسّق/u);
+  assert.match(sends[3].text, /موعد بانتظار التحديد/u);
+  assert.deepEqual(snapshots(), before);
+});
+
 test('open-task reports distinguish a deadline draft from an active or absent deadline', async t => {
   const { request, options } = fixture(t, db => {
     db.exec("INSERT INTO trainers(id,name) VALUES ('a','مدرّب تجريبي')");
