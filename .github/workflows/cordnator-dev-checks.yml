@@ -243,7 +243,7 @@ jobs:
             printf '%s\n' 'The tracker integrity check rejected a missing request without changing the good archive.'
           }
 
-          check_empty_tracker_backup_refusal() {
+          check_invalid_tracker_backup_refusal() {
             local volume holder saved before target error status
             local mount_format='{{range .Mounts}}{{if and (eq .Type "volume") (eq .Destination "/home/node/.n8n")}}{{.Name}}{{end}}{{end}}'
             # Mutate only this job's discarded original fixture volume, never
@@ -257,33 +257,41 @@ jobs:
 
             saved="$backup_dir/n8n-backup.tar.gz"
             before="$(sha256sum "$saved")"
-            docker run --rm --network none --mount "type=volume,source=$volume,target=/home/node/.n8n,volume-nocopy" \
-              --entrypoint node "$image" --input-type=commonjs -e '
-                const fs = require("node:fs");
-                const tracker = "/home/node/.n8n/trainer-tracking.sqlite";
-                for (const file of [tracker, "/home/node/.n8n/database.sqlite"]) {
-                  const stat = fs.lstatSync(file);
-                  if (!stat.isFile() || stat.size === 0) throw Error("Expected a nonempty synthetic database");
-                }
-                fs.truncateSync(tracker, 0);
-              '
             local -a project_env=(COMPOSE_FILE="$backup_dir/compose.json" COMPOSE_PROJECT_NAME="$backup_project"
               COMPOSE_DISABLE_ENV_FILE=1)
-            target="$backup_dir/empty-tracker.tar.gz"
-            local allow
-            for allow in '' --allow-no-tracker; do
-              local -a options=()
-              if [[ -n "$allow" ]]; then options+=("$allow"); fi
-              status=0
-              error="$(env "${project_env[@]}" node scripts/save-tracker-backup.js "${options[@]}" "$target" 2>&1)" || status=$?
-              [[ "$status" == 1 && "$error" == 'The tracker database is empty; no new backup was saved.' ]]
-              [[ ! -e "$target" && "$(sha256sum "$saved")" == "$before" ]]
-              if compgen -G "$backup_dir/.cordnator-backup-*" >/dev/null; then
-                echo 'The backup command left a staged archive.' >&2
-                return 1
-              fi
+            local condition diagnostic allow
+            for condition in empty non-sqlite; do
+              [[ "$(docker inspect --format '{{.State.Status}}' "$container" "$holder")" == $'exited\nexited' ]]
+              docker run --rm --network none --mount "type=volume,source=$volume,target=/home/node/.n8n,volume-nocopy" \
+                --entrypoint node "$image" --input-type=commonjs -e '
+                  const fs = require("node:fs");
+                  const tracker = "/home/node/.n8n/trainer-tracking.sqlite";
+                  const n8n = fs.lstatSync("/home/node/.n8n/database.sqlite");
+                  const before = fs.lstatSync(tracker);
+                  if (!before.isFile() || !n8n.isFile() || n8n.size === 0) throw Error("Expected disposable fixture files");
+                  if (process.argv[1] === "empty" && before.size > 0) fs.truncateSync(tracker, 0);
+                  else if (process.argv[1] === "non-sqlite" && before.size === 0) fs.writeFileSync(tracker, Buffer.alloc(4096, 65));
+                  else throw Error("Unexpected disposable fixture state");
+                ' "$condition"
+              case "$condition" in
+                empty) diagnostic='The tracker database is empty; no new backup was saved.' ;;
+                non-sqlite) diagnostic='The tracker database does not have a valid SQLite header; no new backup was saved.' ;;
+              esac
+              target="$backup_dir/$condition-tracker.tar.gz"
+              for allow in '' --allow-no-tracker; do
+                local -a options=()
+                if [[ -n "$allow" ]]; then options+=("$allow"); fi
+                status=0
+                error="$(env "${project_env[@]}" node scripts/save-tracker-backup.js "${options[@]}" "$target" 2>&1)" || status=$?
+                [[ "$status" == 1 && "$error" == "$diagnostic" ]]
+                [[ ! -e "$target" && "$(sha256sum "$saved")" == "$before" ]]
+                if compgen -G "$backup_dir/.cordnator-backup-*" >/dev/null; then
+                  echo 'The backup command left a staged archive.' >&2
+                  return 1
+                fi
+              done
+              printf 'The backup command rejected the %s tracker in the stopped, isolated Docker volume without changing the saved archive.\n' "$condition"
             done
-            printf '%s\n' 'The backup command rejected a zero-length tracker in the stopped, isolated Docker volume without changing the saved archive.'
           }
 
           check_offline_restore() {
@@ -318,7 +326,7 @@ jobs:
               --input-type=commonjs - --check-disposable-restore inactive < scripts/check-tracker-import.js)"
             [[ "$output" == $'The restored n8n workflows are inactive after offline unpublish.\nThe restored tracker kept the synthetic assignment and original request.\nThe restored tracker skipped the confirmed reminder and delivered only pending and rescheduled reminders to the local stub.\nThe archive preserved the unconfirmed reminder, and its confirmed retry cleared the attempt.' ]]
             printf '%s\n' "$output"
-            check_empty_tracker_backup_refusal
+            check_invalid_tracker_backup_refusal
           }
 
           boot_and_check() {
