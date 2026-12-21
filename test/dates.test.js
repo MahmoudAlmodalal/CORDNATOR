@@ -3930,3 +3930,20 @@ test('a promise after the labeled deadline cannot lend its availability date or 
   assert.equal(parseDue('أرسل التقرير: موعد التسليم السبت الساعة ١٨:٣٠؛ أنا موجود بكرا الساعة ١٦', at).dueAt,
     '2027-01-02T16:30:00.000Z');
 });
+
+test('repeated labeled delivery deadlines agree across intervening independent context', () => {
+  const at = '2026-12-31T14:00:00Z';
+  const intro = 'أرسل التقرير: موعد التسليم السبت الساعة ١٨:٣٠؛ الاجتماع بكرا الساعة ١٦ بتوقيت القاهرة؛ ';
+  assert.equal(parseDue(intro + 'موعد التسليم السبت الساعة ١٨:٣٠', at).dueAt, '2027-01-02T16:30:00.000Z');
+  assert.equal(parseDue(intro + 'أنا موجود بكرا الساعة ١٧؛ موعد التسليم السبت الساعة ٦ ونص المسا', at).dueAt,
+    '2027-01-02T16:30:00.000Z');
+  for (const alternate of ['موعد التسليم الأحد الساعة ١٨:٣٠', 'موعد التسليم السبت الساعة ١٧', 'موعد التسليم السبت']) {
+    const result = parseDue(intro + alternate, at);
+    assert.deepEqual([result.dueAt, result.draft?.day, result.draft?.hour, result.draft?.deliveryConflictReview],
+      [null, null, null, true], alternate);
+  }
+  const foreign = parseDue(intro + 'موعد التسليم السبت الساعة ١٨:٣٠ بتوقيت القاهرة', at);
+  assert.deepEqual([foreign.dueAt, foreign.draft?.zoneReview], [null, true]);
+  const correction = parseDue(intro + 'موعد التسليم السبت الساعة ١٨:٣٠؛ قصدي الأحد الساعة ١٧', at);
+  assert.notEqual(correction.dueAt, '2027-01-02T16:30:00.000Z');
+});

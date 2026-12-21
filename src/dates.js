@@ -1116,6 +1116,12 @@ function labeledDeliveryBeforeContext(text, anchor) {
       !inlineDayCorrection.test(details) && isSeparateEvent(context, anchor));
   };
   if (contexts.every(independentContext)) return { text: delivery };
+  const isDeliveryClaim = clause => deliveryLabel.test(clause) && !hasOtherEventMention(clause) &&
+    !inlineDayCorrection.test(clause) && !embeddedDeliveryPromise.test(clause);
+  const repeated = contexts.filter(isDeliveryClaim);
+  if (repeated.length && contexts.some(independentContext) && contexts.every(clause => isDeliveryClaim(clause) || independentContext(clause))) {
+    return { text: delivery, repeatedClaims: [delivery, ...repeated] };
+  }
   const mixedPromise = context => {
     const opening = availabilityStart.exec(context);
     if (!opening) return false;
@@ -1254,6 +1260,19 @@ function hasWeekdayDateConflict(text, anchor) {
   return false;
 }
 
+function compareDeliveryClaims(normalized, anchorIso, anchor, claims) {
+  let dueAt;
+  let agree = true;
+  for (const claim of claims) {
+    const timing = parseDueWording(normalized, anchorIso, anchor, { text: claim });
+    if (timing.draft?.zoneReview) return timing;
+    if (!timing.dueAt || (dueAt && timing.dueAt !== dueAt)) agree = false;
+    dueAt ||= timing.dueAt;
+  }
+  return agree ? { dueAt, draft: null }
+    : finish({ page: anchor, day: null, hour: null, minute: 0, period: null, deliveryConflictReview: true });
+}
+
 function parseDue(text, anchorIso) {
   const anchorTime = Date.parse(anchorIso);
   if (!Number.isFinite(anchorTime)) return { dueAt: null, draft: null };
@@ -1261,6 +1280,9 @@ function parseDue(text, anchorIso) {
   const normalized = normalizeAvailabilitySeparator(normalize(text).replace(apologyWithTiming, 'قصدي '), anchor);
   const leadingDelivery = labeledDeliveryBeforeContext(normalized, anchor);
   if (leadingDelivery) {
+    if (leadingDelivery.repeatedClaims) {
+      return compareDeliveryClaims(normalized, anchorIso, anchor, leadingDelivery.repeatedClaims);
+    }
     const parsed = parseDueWording(normalized, anchorIso, anchor, leadingDelivery);
     if (!leadingDelivery.mixedPromise || parsed.draft?.zoneReview) return parsed;
     return finish({ page: anchor, day: null, hour: null, minute: 0, period: null, deliveryConflictReview: true });
@@ -1278,19 +1300,9 @@ function parseDue(text, anchorIso) {
   if (claims.length > 1 && claims.some(clause => deliveryLabel.test(clause))) {
     // Interpret each claim independently: date extraction over the whole
     // message can silently prefer the first date and borrow its clock.
-    let dueAt;
-    let agree = true;
-    for (const claim of claims) {
-      const timing = parseDueWording(normalized, anchorIso, anchor, { text: claim });
-      if (timing.draft?.zoneReview) return timing;
-      if (!timing.dueAt || (dueAt && timing.dueAt !== dueAt)) agree = false;
-      dueAt ||= timing.dueAt;
-    }
-    if (!agree) return finish({ page: anchor, day: null, hour: null, minute: 0, period: null, deliveryConflictReview: true });
+    const compared = compareDeliveryClaims(normalized, anchorIso, anchor, claims);
     // Still read the full message if another clause could correct either claim.
-    if (claims.length === deliveryClauses.length) {
-      return { dueAt, draft: null };
-    }
+    if (!compared.dueAt || claims.length === deliveryClauses.length) return compared;
   }
   const reportDate = afterAnnualReportTitle(normalized.trim());
   const delivery = reportDate && markedReportDate.test(reportDate.replace(localReplyZone, ''))
