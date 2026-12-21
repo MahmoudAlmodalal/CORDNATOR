@@ -3705,6 +3705,37 @@ test('an independent first-person availability clause cannot supply the delivery
   ]) assert.equal(parseDue(phrase, at).dueAt, null, phrase);
 });
 
+test('colloquial availability alone never sets a delivery reminder', () => {
+  const at = '2026-12-31T14:00:00Z';
+  const exact = 'موعد التسليم السبت الساعة ١٨:٣٠';
+  for (const availability of [
+    'أنا متاح بكرا الساعة ١٧',
+    'أنا موجود بكرا الساعة ١٧',
+    'أنا موجودة بكرا الساعة ١٧ بتوقيت القاهرة',
+    'أنا متفرغ بكرا بعد الساعة ١٧',
+    'أنا فاضية بكرا الساعة ٥ المسا',
+  ]) {
+    for (const phrase of [availability, `أرسل التقرير: ${availability}`]) {
+      const result = parseDue(phrase, at);
+      assert.deepEqual(result, startDue(at), phrase);
+      assert.equal(enterDueTime(result.draft, '١٧:٠٠')?.dueAt ?? null, null);
+      assert.equal(enterDueDate(result.draft, '2027-01-02 18:30')?.dueAt, '2027-01-02T16:30:00.000Z');
+    }
+    assert.equal(parseDue(`أرسل التقرير: ${availability}؛ ${exact}`, at).dueAt, '2027-01-02T16:30:00.000Z');
+  }
+  const foreign = parseDue(`أنا موجود بكرا الساعة ١٧؛ ${exact} بتوقيت القاهرة`, at);
+  assert.deepEqual([foreign.dueAt, foreign.draft?.zoneReview], [null, true]);
+  for (const phrase of [
+    `أرسل التقرير بكرا الساعة ١٧: أنا موجود؛ ${exact}`,
+    `أرسل التقرير: أنا موجود بكرا الساعة ١٧ وبسلم التقرير؛ ${exact}`,
+    `أنا موجود بكرا الساعة ١٧؛ موعد التسليم بكرا الساعة ١٩؛ ${exact}`,
+  ]) {
+    const result = parseDue(phrase, at);
+    assert.deepEqual([result.dueAt, result.draft?.deliveryConflictReview], [null, true], phrase);
+  }
+  assert.equal(parseDue('أرسل التقرير بكرا الساعة ١٧', at).dueAt, '2027-01-01T15:00:00.000Z');
+});
+
 test('separate competing delivery clauses require a fresh date and time', () => {
   const at = '2026-12-31T14:00:00Z';
   for (const phrase of [

@@ -1063,8 +1063,9 @@ function isSeparateEvent(clause, anchor) {
     || calendarCandidates(details, anchor).some(Boolean);
 }
 
-const availabilityStart = new RegExp(String.raw`^[وف]?(?:انا${inlineSpace}(?:متاح[ةه]?|متواجد[ةه]?)|بتلاقيني)${inlineSpace}`, 'u');
+const availabilityStart = new RegExp(String.raw`^[وف]?(?:انا${inlineSpace}(?:متاح[ةه]?|متواجد[ةه]?|موجود[ةه]?|متفرغ[ةه]?|فاضي[ةه]?)|بتلاقيني)${inlineSpace}`, 'u');
 const embeddedDelivery = new RegExp(String.raw`(?<![\p{L}\p{M}\p{N}_])(?:${deliveryLabelBody}|${deliveryInstruction.source.slice(1)})`, 'u');
+const embeddedDeliveryPromise = /(?<![\p{L}\p{M}\p{N}_])[وف]?(?:ب(?:سلم|ارفع|رفع|ارسل|رسل|بعت|ابعث)|(?:سوف|رح)\s+(?:اسلم|ارفع|ارسل|ابعت|ابعث))(?=\s|$)/u;
 function isSeparateAvailability(clause, anchor) {
   // A neutral request title before a colon is not delivery timing.
   const colon = clause.indexOf(':');
@@ -1075,7 +1076,7 @@ function isSeparateAvailability(clause, anchor) {
   if (!opening) return false;
   const details = availability.slice(opening[0].length);
   // Don't discard an additional request or correction in the same clause.
-  return !embeddedDelivery.test(details) && !inlineDayCorrection.test(details) &&
+  return !embeddedDelivery.test(details) && !embeddedDeliveryPromise.test(details) && !inlineDayCorrection.test(details) &&
     (Boolean(findClock(details)) || calendarCandidates(details, anchor).some(Boolean));
 }
 
@@ -1186,6 +1187,9 @@ function parseDue(text, anchorIso) {
   const normalized = normalize(text).replace(apologyWithTiming, 'قصدي ');
   const deliveryClauses = splitDeliveryClaims(normalized)
     .map(clause => clause.trim()).filter(Boolean);
+  if (deliveryClauses.length === 1 && isSeparateAvailability(deliveryClauses[0], anchor)) {
+    return startDue(anchorIso);
+  }
   const claims = deliveryClauses.length > 1 && deliveryClauses.some(clause => deliveryLabel.test(clause))
     ? deliveryClauses.filter(clause => (deliveryLabel.test(clause) || deliveryInstruction.test(clause)) &&
       !isSeparateAvailability(clause, anchor) && !isSeparateEvent(clause, anchor) &&
