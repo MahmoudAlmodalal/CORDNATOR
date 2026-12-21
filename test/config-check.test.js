@@ -14,7 +14,8 @@ test('the config check uses runtime validation without credentials or private va
   const script = resolve(__dirname, '../scripts/check-config.js');
   const check = input => {
     writeFileSync(file, input, { mode: 0o600 });
-    return spawnSync(process.execPath, [script, file], { cwd: dir, env: {}, encoding: 'utf8' });
+    // Node 22 warns about SQLite on stderr; the fixture checks the CLI diagnostic.
+    return spawnSync(process.execPath, [script, file], { cwd: dir, env: { NODE_NO_WARNINGS: '1' }, encoding: 'utf8' });
   };
   const trainer = { id: 'trainer', name: 'اسم تجريبي', telegram_id: '775555555', google_sheets: { '2026-01': 'fake-private-sheet' } };
   let result = check(JSON.stringify([trainer]));
