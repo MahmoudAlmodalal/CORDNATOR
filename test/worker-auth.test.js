@@ -1896,6 +1896,30 @@ test('a rejected Worker reminder releases the queued completion without retrying
   assert.equal(reminders[0].reply_parameters.message_id, 101);
 });
 
+test('Worker /sync diagnoses an unreadable OneDrive destination before any upload is attempted', async t => {
+  const { db, call } = workerTracker(t, { MS_CLIENT_ID: 'fixture', MS_CLIENT_SECRET: 'fixture', MS_REFRESH_TOKEN: 'fixture' });
+  markDirty(db);
+  const pin = '{"driveId":"hidden-private-drive","folderId":null}';
+  db.prepare("INSERT INTO settings(key,value) VALUES ('export_onedrive_destination',?)").run(pin);
+  const snapshot = () => db.prepare("SELECT key,value FROM settings WHERE key GLOB 'export_*' ORDER BY key").all();
+  const before = snapshot();
+  const reports = [];
+  fixtureFetch = async (address, options) => {
+    const url = new URL(address);
+    assert.equal(url.hostname, 'api.telegram.org', '/sync must not contact OneDrive or Microsoft sign-in');
+    assert.match(url.pathname, /\/sendMessage$/u);
+    reports.push(JSON.parse(options.body).text);
+    return Response.json({ ok: true, result: { message_id: 101, chat: { id: 1 } } });
+  };
+  await call('/update', { message: { message_id: 610, text: '/sync',
+    from: { id: 1 }, chat: { id: 1, type: 'private' } } });
+  assert.equal(reports.length, 1);
+  assert.match(reports[0], /تعذّر قراءة وجهة الرفع المحفوظة في OneDrive/u);
+  assert.match(reports[0], /\/export[^\n]+لا يغيّر حالة رفع OneDrive/u);
+  assert.doesNotMatch(reports[0], /hidden-private-drive|لم يُرفع أي ملف في هذه المحاولة/u);
+  assert.deepEqual(snapshot(), before);
+});
+
 test('Worker /sync lists Telegram and OneDrive failures from the same scheduled check', async t => {
   let wall = Date.parse('2026-12-13T12:00:00Z');
   t.mock.method(Date, 'now', () => wall);

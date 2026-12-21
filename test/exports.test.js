@@ -1399,6 +1399,22 @@ test('a partial OneDrive export stays in its original drive and folder across re
   assert.notEqual(exportStatus(db).lastSuccess, null);
 });
 
+test('OneDrive status distinguishes an unreadable saved destination from a new unbound queue', t => {
+  const db = openDb();
+  t.after(() => db.close());
+  markDirty(db);
+  const save = db.prepare('INSERT OR REPLACE INTO settings(key,value) VALUES (?,?)');
+  assert.equal(exportStatus(db).destinationBindingUnreadable, false);
+  save.run('export_onedrive_destination', '{"driveId":"fixture-drive","folderId":"fixture-folder"}');
+  assert.equal(exportStatus(db).destinationBindingUnreadable, false);
+  save.run('export_onedrive_destination', 'synthetic unreadable pin');
+  const before = db.prepare('SELECT key,value FROM settings ORDER BY key').all();
+  assert.equal(exportStatus(db).destinationBindingUnreadable, true);
+  assert.deepEqual(db.prepare('SELECT key,value FROM settings ORDER BY key').all(), before);
+  save.run('export_pending', 'malformed queue');
+  assert.equal(exportStatus(db).destinationBindingUnreadable, false, 'an unreadable queue has its own diagnostic');
+});
+
 test('an unbound partial OneDrive export cannot claim the current folder as its original destination', async t => {
   const db = openDb();
   t.after(() => db.close());
