@@ -3356,10 +3356,17 @@ test('private review filters preserve the proposed outcome and trainer across pa
   await request('/pending خارج المراجعة id a', api, 97);
   assert.deepEqual(ids(sent[6]), [45]);
   assert.doesNotMatch(sent[6], /اقتراح:/u);
+  await request('/pending مراجعة تسليم بعد ٤٤ id a', api, 98);
+  assert.equal(sent[7], 'رقم المتابعة غير متاح. ابدأ من جديد بالأمر /pending مراجعة تسليم id a.');
+  await request('/pending مراجعة تسليم بعد ٤١', api, 99);
+  assert.deepEqual(ids(sent[8]), [44], 'the queue without a trainer can keep reading across trainers');
   assert.ok(sent.every(text => !/private/u.test(text)));
   const db = openDb(filename);
   try {
     assert.equal(db.prepare("SELECT count(*) AS n FROM messages WHERE review='pending' AND task_id IS NULL").get().n, 44);
+    db.prepare("UPDATE messages SET review='excluded' WHERE id=39").run();
+    await request('/pending مراجعة تسليم بعد ٣٩ id a', api, 100);
+    assert.deepEqual(ids(sent[9]), [41], 'a same-trainer anchor still works after leaving the review queue');
   } finally { db.close(); }
 });
 

@@ -464,10 +464,13 @@ function reviewCommand(view, after, trainerId, kind) {
   return `/pending ${view.name}${kind ? ` ${kind}` : ''}${after === undefined ? '' : ` بعد ${after}`}${trainerId == null ? '' : ` id ${trainerId}`}`;
 }
 
-function receivedCursor(db, received, after) {
+function receivedCursor(db, received, after, trainerId) {
   if (after === undefined) return { sql: '', params: [] };
   // A classified or confirmed message can still anchor its chronological page.
-  const anchor = db.prepare(`SELECT ${received} AS received FROM messages m WHERE m.id=?`).get(after);
+  // In a trainer-scoped reply queue, a different trainer's anchor could skip replies.
+  const scoped = trainerId !== undefined;
+  const anchor = db.prepare(`SELECT ${received} AS received FROM messages m WHERE m.id=?${scoped ? ' AND m.trainer_id=?' : ''}`)
+    .get(...(scoped ? [after, trainerId] : [after]));
   if (!anchor) return null;
   return anchor.received == null ? { sql: `AND ${received} IS NULL AND m.id > ?`, params: [after] }
     : { sql: `AND (${received} IS NULL OR (${received}, m.id) > (?, ?))`, params: [anchor.received, after] };
@@ -492,7 +495,7 @@ function openCardLines(command, id, multiple) {
 function reviewReport(db, view, after, trainer, kind) {
   const received = sqlExactInstant('m.received_at');
   const restart = reviewCommand(view, undefined, trainer?.id, kind);
-  const cursor = receivedCursor(db, received, after);
+  const cursor = receivedCursor(db, received, after, trainer?.id);
   if (!cursor) return `رقم المتابعة غير متاح. ابدأ من جديد بالأمر ${restart}.`;
   const outcomeFilter = kind === 'تسليم' ? 'done' : kind === 'متابعة' ? 'followup' : null;
   const scope = [trainer ? 'AND m.trainer_id=?' : '', outcomeFilter ? 'AND m.outcome=?' : ''].join(' ');
