@@ -4307,7 +4307,7 @@ test('monthly workbook gaps and service warnings share one bounded sync report',
       assert.match(text, /و4 فترات أخرى/u);
       assert.match(text, /الملفات: \d+/u);
       if (index === 1) {
-        assert.equal((text.match(/^• 2026-02: 1(?: · \/planmissing 2026-02 id [\w-]+)?$/gmu) ?? []).length, 2, 'both gap sections keep the earliest month');
+        assert.equal((text.match(/^• 2026-02: 1(?: · \/(?:planmissing|sync) 2026-02 id [\w-]+)?$/gmu) ?? []).length, 2, 'both gap sections keep the earliest month');
         assert.match(text, /آخر حالة مسجّلة لمزامنة Google Sheets \(بتوقيت القدس\) · مدرب 0/u);
       }
     } else assert.match(text, /لا توجد ملفات Google Sheets مرتبطة لشهر 2026-02/u);
@@ -5326,7 +5326,7 @@ test('/sync lists the closest missing plan and KPI months before older backlog a
     ['• أحمد · 2027-02: 1', '2027-02 id a'], ['• أحمد · 2026-12: 1', '2026-12 id a'],
   ];
   assert.deepEqual(visibleRows(sections[0]), visible.map(([row, filter]) => row + ' · /planmissing ' + filter));
-  assert.deepEqual(visibleRows(sections[1]), visible.map(([row]) => row));
+  assert.deepEqual(visibleRows(sections[1]), visible.map(([row, filter]) => row + ' · /sync ' + filter));
   assert.ok(whole.length <= 4096);
   assert.ok(sections.every(section => /و4 فترات أخرى/u.test(section)));
   const { parsePlanMissingRequest, sendPlanMissingReport } = require('../src/plan-missing-report');
@@ -5339,6 +5339,11 @@ test('/sync lists the closest missing plan and KPI months before older backlog a
   await sendPlanMissingReport(db, directory, shortcutMessage, request, async text => { missingPage = text; });
   assert.match(missingPage, /سارة · 2027-01[^]*\/task 7/u);
   assert.doesNotMatch(missingPage, /أحمد|اسم خاص|fixture-/u);
+  const kpiShortcut = visibleRows(sections[1])[0].match(/\/sync [^\n]+$/u)?.[0];
+  assert.equal(kpiShortcut, '/sync 2027-01 id b');
+  const kpiScoped = notices(await report(5, kpiShortcut))[1];
+  assert.match(kpiScoped, /سارة · 2027-01: 1/u);
+  assert.doesNotMatch(kpiScoped, /\/sync 2027-01 id b|أحمد|٧٦٪|fixture-/u);
   assert.deepEqual(notices(await report(2, '/sync', [...directory].reverse())), sections);
   const scoped = await report(3, '/sync ٢٠٢٦-١١ id a');
   assert.match(scoped, /أحمد · 2026-11: 1 · \/planmissing 2026-11 id a/u);
