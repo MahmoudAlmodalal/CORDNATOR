@@ -440,8 +440,30 @@ async function check(bundle, tooling) {
     };
     const beforeRestart = await checkDeferred(heldExport);
     const originalHeldReport = await reportHeldExport(36);
+    const syncHelpRequest = { message_id: 38, text: '/help مزامنة' };
+    const beforeSyncHelpEffects = [downloads.length, unexpectedPreviewUploads, reminderAttempts.length, edits.length];
+    const syncHelpReply = async message => {
+      const count = sends.length;
+      await webhook(message);
+      assert.equal(sends.length, count + 1);
+      const reply = sends.at(-1);
+      assert.equal(reply.reply_parameters?.message_id, message.message_id);
+      assert.match(reply.text, /^دليل المزامنة · Cloudflare/u);
+      assert.match(reply.text, /\/sync يعرض[^\n]+دون بدء مزامنة/u);
+      assert.match(reply.text, /\/export يطلب إرسال ملفَّي Excel/u);
+      assert.doesNotMatch(reply.text, /\/planpreview|\/planmissing/u);
+      return reply.text;
+    };
+    const originalSyncHelp = await syncHelpReply(syncHelpRequest);
     await restart();
+    const afterHelpRestart = sends.length;
+    await webhook(syncHelpRequest);
+    assert.equal(sends.length, afterHelpRestart, 'a confirmed guide response must not replay after restart');
+    assert.equal(await syncHelpReply({ message_id: 39, text: '/help sync' }), originalSyncHelp);
+    assert.deepEqual([downloads.length, unexpectedPreviewUploads, reminderAttempts.length, edits.length], beforeSyncHelpEffects,
+      'reading or replaying the guide must not send workbooks, retry OneDrive, send reminders, or edit cards');
     assert.equal(await reportHeldExport(37), originalHeldReport, 'the saved Excel retry time must survive a restart');
+    console.log('Local workerd did not replay the sync guide after restart or start the deferred export.');
     assert.ok(await checkDeferred(heldExport) <= beforeRestart, 'a restart must not extend the saved delay');
     await checkDeferred({ message_id: 31, text: 'إكسل' });
     await webhook(exportRequest, { ok: true, exported: true });
