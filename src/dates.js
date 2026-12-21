@@ -1115,7 +1115,20 @@ function labeledDeliveryBeforeContext(text, anchor) {
     return Boolean(details && !embeddedDelivery.test(details) && !embeddedDeliveryPromise.test(details) &&
       !inlineDayCorrection.test(details) && isSeparateEvent(context, anchor));
   };
-  return contexts.every(independentContext) ? { text: delivery } : null;
+  if (contexts.every(independentContext)) return { text: delivery };
+  const mixedPromise = context => {
+    const opening = availabilityStart.exec(context);
+    if (!opening) return false;
+    const details = context.slice(opening[0].length);
+    return embeddedDeliveryPromise.test(details) && !inlineDayCorrection.test(details) &&
+      (Boolean(findClock(details)) || calendarCandidates(details, anchor).some(Boolean));
+  };
+  // A clock before a promise may describe availability rather than delivery.
+  // Ask for the actual deadline instead of borrowing any part of that clock.
+  if (contexts.some(mixedPromise) && contexts.every(context => independentContext(context) || mixedPromise(context))) {
+    return { text: delivery, mixedPromise: true };
+  }
+  return null;
 }
 
 function normalizeAvailabilitySeparator(text, anchor) {
@@ -1247,7 +1260,11 @@ function parseDue(text, anchorIso) {
   const anchor = jerusalem.format(anchorTime).slice(0, 10);
   const normalized = normalizeAvailabilitySeparator(normalize(text).replace(apologyWithTiming, 'قصدي '), anchor);
   const leadingDelivery = labeledDeliveryBeforeContext(normalized, anchor);
-  if (leadingDelivery) return parseDueWording(normalized, anchorIso, anchor, leadingDelivery);
+  if (leadingDelivery) {
+    const parsed = parseDueWording(normalized, anchorIso, anchor, leadingDelivery);
+    if (!leadingDelivery.mixedPromise || parsed.draft?.zoneReview) return parsed;
+    return finish({ page: anchor, day: null, hour: null, minute: 0, period: null, deliveryConflictReview: true });
+  }
   const deliveryClauses = splitDeliveryClaims(normalized)
     .map(clause => clause.trim()).filter(Boolean);
   if (deliveryClauses.length === 1 && isSeparateAvailability(deliveryClauses[0], anchor)) {

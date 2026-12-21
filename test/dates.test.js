@@ -3909,3 +3909,24 @@ test('all trailing context clauses must be independent before isolating a delive
   const competing = parseDue('أرسل التقرير؛ موعد التسليم السبت الساعة ١٨:٣٠؛ الاجتماع الأحد الساعة ١٦؛ موعد التسليم الاثنين الساعة ١٧', at);
   assert.deepEqual([competing.dueAt, competing.draft?.deliveryConflictReview], [null, true]);
 });
+
+test('a promise after the labeled deadline cannot lend its availability date or clock', () => {
+  const at = '2026-12-31T14:00:00Z';
+  for (const separator of [': ', '، ', '؛ ', '\n']) {
+    for (const context of ['أنا موجود بكرا الساعة ١٦ وبسلم التقرير',
+      'الاجتماع الأحد الساعة ١٠؛ أنا فاضية بكرا الساعة ٥ المسا ورح أرفع التقرير']) {
+      const parse = timing => parseDue('أرسل التقرير' + separator + 'موعد التسليم ' + timing + '؛ ' + context, at);
+      for (const timing of ['السبت الساعة ١٨:٣٠', 'السبت', 'الساعة ١٨:٣٠']) {
+        const result = parse(timing);
+        assert.deepEqual([result.dueAt, result.draft?.day, result.draft?.hour, result.draft?.deliveryConflictReview],
+          [null, null, null, true], separator + context + timing);
+        assert.equal(enterDueTime(result.draft, '١٨:٣٠')?.dueAt ?? null, null);
+        assert.equal(enterDueDate(result.draft, '2027-01-02 18:30')?.dueAt, '2027-01-02T16:30:00.000Z');
+      }
+      const foreign = parse('السبت الساعة ١٨:٣٠ بتوقيت القاهرة');
+      assert.deepEqual([foreign.dueAt, foreign.draft?.zoneReview], [null, true]);
+    }
+  }
+  assert.equal(parseDue('أرسل التقرير: موعد التسليم السبت الساعة ١٨:٣٠؛ أنا موجود بكرا الساعة ١٦', at).dueAt,
+    '2027-01-02T16:30:00.000Z');
+});
