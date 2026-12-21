@@ -173,6 +173,35 @@ test('the daily summary shows Jerusalem deadlines in order and flags only overdu
   assert.deepEqual(entries.map(line => line.match(/#\d+$/u)?.[0]), ['#3', '#4', '#2', '#1']);
 });
 
+test('new daily and pending pages keep saved task titles readable without changing them', async t => {
+  const db = openDb();
+  t.after(() => db.close());
+  const rawName = 'أحمد\u202E\n سالم', rawTitle = 'تقرير\u2066\u0001الحضور 👩‍🏫\u2069', emptyTitle = '\u202E\u0001';
+  db.prepare("INSERT INTO trainers(id,name) VALUES ('a',?)").run(rawName);
+  const task = db.prepare("INSERT INTO tasks(id,trainer_id,title,due_at,status) VALUES (?,'a',?,'2026-01-15T14:00:00Z','waiting')");
+  task.run(1, rawTitle);
+  task.run(2, emptyTitle);
+  db.exec(`INSERT INTO messages(id,message_key,original_text,received_at,type,review,trainer_id,task_id)
+    VALUES (1,'7:1','synthetic archive','2026-01-15T10:00:00Z','request','recorded','a',1),
+      (2,'7:2','synthetic archive','2026-01-15T10:00:00Z','request','recorded','a',2);`);
+  const now = new Date('2026-01-15T15:00:00Z'), daily = [], pending = [];
+  await sendSummary(db, now, async text => daily.push(text));
+  const request = { chat: { id: 7 }, message_id: 3, text: '/pending تذكيرات id a' };
+  await sendOpenTasks(db, now, request, parsePendingRequest(request), async text => pending.push(text));
+  assert.equal(daily.length, 1);
+  assert.equal(pending.length, 1);
+  for (const report of [daily[0], pending[0]]) {
+    assert.match(report, /أحمد سالم/u);
+    assert.match(report, /تقرير الحضور 👩‍🏫[^\n]*2026-01-15 16:00/u);
+    assert.match(report, /تكليف #2[^\n]*2026-01-15 16:00/u);
+    assert.doesNotMatch(report, /\p{Bidi_Control}|\u0001|synthetic archive/u);
+  }
+  assert.match(daily[0], /2026-01-15 16:00[^\n]*#1$/mu);
+  assert.match(pending[0], /2026-01-15 16:00[^\n]*\/task 1$/mu);
+  assert.equal(db.prepare("SELECT name FROM trainers WHERE id='a'").get().name, rawName);
+  assert.deepEqual(db.prepare('SELECT title FROM tasks ORDER BY id').all().map(row => row.title), [rawTitle, emptyTitle]);
+});
+
 test('an interrupted sender leaves durable evidence instead of repeating a daily summary page', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'trainer-summary-interrupt-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));

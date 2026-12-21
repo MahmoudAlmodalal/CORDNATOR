@@ -215,7 +215,7 @@ function summaryPages(db, now, {
         ? ' · ساعة مكرّرة؛ اختر المرة المقصودة' : ' · ساعة غير موجودة بسبب تغيير التوقيت';
       if (row.correction_pending) when += ' · راجع تصحيح البطاقة أولًا';
     }
-    const trainer = `\n\n${preview(row.name, 250)}`;
+    const trainer = `\n\n${trainerNamePreview(row.name, 250)}`;
     const prefix = '\n• ';
     const actionableProposal = hasActionableProposal(row);
     if (proposedReplies && !actionableProposal) continue;
@@ -229,9 +229,10 @@ function summaryPages(db, now, {
     const maxTitle = pageLimit - continuation.length - trainer.length - prefix.length - suffix.length - linkHint.length;
     // Task titles are copied from the request and can include the timing being reviewed.
     // Use the task number for this review instead of repeating that text.
+    const fallbackTitle = 'تكليف #' + row.id;
     const title = deadlineChoices && (draft?.zoneReview || draft?.clockBoundReview || draft?.deliveryConflictReview)
-      ? 'تكليف #' + row.id : row.title;
-    const item = prefix + preview(title, maxTitle) + suffix;
+      ? fallbackTitle : row.title.replace(/\p{Bidi_Control}/gu, '').replace(/\p{Cc}/gu, ' ').trim();
+    const item = prefix + preview(title || fallbackTitle, maxTitle) + suffix;
     let group = trainerId === row.trainer_id ? '' : trainer;
     const broken = offersCard && !row.has_task_card;
     if (body.length + group.length + item.length + (pageHasBroken || broken ? linkHint.length : 0) > pageLimit) {
@@ -978,7 +979,7 @@ function pendingPages(db, now, { filter, alias, localId, after, day, month, revi
   if (correction || intake) return [unresolvedMessageReport(db, after, correction, trainer, false, blockedCorrection)];
   if (replyView) return [reviewReport(db, replyView, after, trainer, reviewKind)];
   if (reminderView) return [reminderReviewReport(db, now, reminderView, after, trainer)];
-  const scopeText = trainer ? ` لهذا المدرب: ${preview(trainer.name, 100)}` : '';
+  const scopeText = trainer ? ` لهذا المدرب: ${trainerNamePreview(trainer.name, 100)}` : '';
   const dayRange = reportDayRange(now, { filter, day, month });
   const span = dayRange && (dayRange.first === dayRange.last ? dayRange.first : `${dayRange.first} إلى ${dayRange.last}`);
   const heading = span ? `${view.heading} · ${span}` : view.heading;
