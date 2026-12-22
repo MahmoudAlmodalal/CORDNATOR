@@ -4982,7 +4982,7 @@ test('a crowded plan report menu keeps display names on one line and explains th
   assert.match(lines.at(-1), /عُرض أول 10[^\n]+الاسم الكامل/u);
 });
 
-test('/pending تقييمات قديمة privately pages recorded fence-hidden scores without changing them', async t => {
+test('/pending تقييمات قديمة privately pages recorded legacy scores without changing them', async t => {
   const first = 'تقييم جودة الشرح للأسبوع ٤ شهر ٢٠٢٦-١٢: ٨٠٪';
   const second = 'تقييم جودة التلاخيص للأسبوع ١ شهر ٢٠٢٧-٠١: ٩٠٪';
   const fence = String.fromCharCode(96).repeat(3);
@@ -5007,6 +5007,8 @@ test('/pending تقييمات قديمة privately pages recorded fence-hidden s
     add(34, [first, '«', phrase, '»'].join('\n'));
     add(35, [first, phrase, second].join('\n')); // Already recognizable before the new syntax.
     add(36, [first, phrase].join('\n'), 'pending');
+    add(37, [first, phrase.replace('بنسبة', 'بِنِسْبَة')].join('\n'));
+    add(38, [first.replace('٪', '％'), second.replace(': ٩٠٪', ' بِنِسْبَة ٩٠﹪')].join('\n'));
   });
   const archive = () => {
     const db = openDb(filename);
@@ -5031,7 +5033,7 @@ test('/pending تقييمات قديمة privately pages recorded fence-hidden s
   const next = sent[1].match(/\/pending تقييمات قديمة بعد 30 id a/u)?.[0];
   assert.ok(next);
   await request(next, api, 173);
-  assert.deepEqual(ids(sent[2]), [31,32,33]);
+  assert.deepEqual(ids(sent[2]), [31,32,33,37,38]);
   assert.match(sent[2], /\/kpicard 33 · صيغة نسبة تعرّف عليها البوت لاحقًا/u);
   await request(command + ' id b', api, 174);
   assert.deepEqual(ids(sent[3]), [3]);

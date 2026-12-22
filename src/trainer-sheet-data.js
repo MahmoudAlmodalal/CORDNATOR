@@ -286,7 +286,7 @@ function hasLegacyFenceHiddenKpi(text) {
 function legacyRecordedKpiReason(text) {
   if (!kpiEntry(text)) return null;
   if (hasLegacyFenceHiddenKpi(text)) return 'fence';
-  if (!text.includes('بنسبة') || !hasMultipleKpiScores(text)) return null;
+  if (!sheetText(text).includes('بنسبة') || !hasMultipleKpiScores(text)) return null;
   const [first] = stripOpeningGreeting(text).trim().split(/\r?\n/u, 1);
   const recognizedBefore = line => recognizedScoreDeclaration(line, scoreBeforePercentagePhrase);
   // Limit review to notes whose first rating could have been synced already.
@@ -299,10 +299,11 @@ function legacyRecordedKpiReason(text) {
 
 function* legacyRecordedKpiRows(db, trainerId, after) {
   if (!trainerId) return;
+  // Every recognized score needs a percent sign. Keep its NFKC variants in
+  // the prefilter; decide the reason only after the shared text normalization.
   const rows = db.prepare(`SELECT id,original_text FROM messages
     WHERE trainer_id=? AND id>? AND type='note' AND review='recorded' AND draft IS NULL AND instr(original_text,char(10))>0
-    AND (instr(original_text, char(96,96,96))>0 OR instr(original_text, '~~~')>0
-      OR instr(original_text, 'بنسبة')>0) ORDER BY id`).iterate(trainerId, after);
+    AND original_text GLOB '*[%٪﹪％]*' ORDER BY id`).iterate(trainerId, after);
   for (const row of rows) {
     const reason = legacyRecordedKpiReason(row.original_text);
     if (reason) yield { id: row.id, reason };
