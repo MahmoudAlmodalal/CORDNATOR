@@ -36,7 +36,7 @@ function archive(db, message) {
   // intake without treating any filenames or file IDs as message content.
   const hasFile = file => typeof file?.file_id === 'string' && file.file_id.trim().length > 0;
   const hasMedia = hasFile(message?.document) || hasFile(message?.video) || hasFile(message?.video_note)
-    || hasFile(message?.voice) || hasFile(message?.audio)
+    || hasFile(message?.voice) || hasFile(message?.audio) || hasFile(message?.animation)
     || (Array.isArray(message?.photo) && message.photo.some(hasFile));
   const text = message?.text ?? message?.caption ?? (hasMedia ? '' : undefined);
   const receivedAt = timestamp(message?.date);
