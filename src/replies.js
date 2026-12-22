@@ -727,19 +727,33 @@ function failedUploadNotice(completion, delivery) {
   if (failedSubject && failedSubject !== subject) return null;
   // Only a separate, explicit successful retry of the same named upload
   // overrides the failure, not a promise or an upload of a different file.
-  return { subject, hasCause: clause !== failure,
+  return { subject, routeNamed: clause !== failure,
     unresolved: rest.length > 0 || confirmedReupload.exec(retry ?? '')?.[1] !== subject };
 }
 
 const failedSendLead = /(?:^|[\s،,؛;.!])(?:ارسلت|بعثت|بعت|تم (?:ال)?ارسال)$/u;
 const emailArtifact = String.raw`(?:الايميل|البريد(?:\s+الالكتروني)?)`;
-const sendFailureSplit = new RegExp(String.raw`[،,؛;.!]+\s*|\s+(?=و?(?:بس|لكن)\s+(?:الارسال|ارسال|فشل|رجعتلي\s+رسالة|${emailArtifact}|(?:رجع|ارتد)\s+${emailArtifact})(?![\p{L}\p{M}\p{N}_]))|\s+(?=و\s*${emailArtifact}\s+(?:رجع(?:لي)?|ارتد)(?![\p{L}\p{M}\p{N}_]))`, 'u');
+const outboxFolder = String.raw`(?:في\s+|ب)(?:ال)?(?:صندوق|علب[ةه])\s+الصادر`;
+const outboxStatus = (subject = pagedDocument) => String.raw`(?:الرسال[ةه]|${emailArtifact}|رسال[ةه]\s+${subject})\s+(?:(?:عالق[ةه]?|علقت?|ضل[ت]?|بقيت?|لسه|لسا)\s+)?${outboxFolder}`;
+const heldInOutbox = new RegExp(String.raw`^${clauseConnector}?${outboxStatus(`(${pagedDocument})`)}$`, 'u');
+const sendFailureSplit = new RegExp(String.raw`[،,؛;.!]+\s*|\s+(?=و?(?:بس|لكن)\s+(?:الارسال|ارسال|فشل|رجعتلي\s+رسالة|${emailArtifact}|(?:رجع|ارتد)\s+${emailArtifact}|${outboxStatus()})(?![\p{L}\p{M}\p{N}_]))|\s+(?=و\s*${emailArtifact}\s+(?:رجع(?:لي)?|ارتد)(?![\p{L}\p{M}\p{N}_]))`, 'u');
 const failedSend = /^(?:و?(?:بس|لكن)\s+)?(?:(?:الارسال|ارسال\s+(.+?))\s+فشل|(?:رجعتلي\s+رسالة\s+)?فشل\s+(?:الارسال|ارسال\s+(.+)))$/u;
 // A returned email is not a message from the recipient in reply.
 const bouncedEmail = new RegExp(String.raw`^(?:(?:و?(?:بس|لكن)|و)\s*)?(?:${emailArtifact}\s+(?:رجع(?:لي)?|ارتد)|(?:رجع|ارتد)\s+${emailArtifact})(?:\s+(?:من السيرفر|من الخادم))?$`, 'u');
 const confirmedResend = /^(?:و\s*)?(?:بعدين|بعدها|ثم)\s+(?:اعدت ارسال|تمت اعاده ارسال|ارسلت|بعثت|بعت)\s+(.+)$/u;
 const unnamedSendLead = /(?:^|[\s،,؛;.!])(?:(?:ارسلت|بعثت)(ه|ها)|تم الارسال)$/u;
 const unnamedResend = /^(?:و\s*)?(?:بعدين|بعدها|ثم)\s+(?:ارسلت|بعثت)(ه|ها)\s+من جديد$/u;
+
+function matchFailedSend(raw) {
+  const clause = (raw ?? '').replace(fileSizeFailureReason, '');
+  const bounceClause = clause.replace(mailboxBounceReason, '');
+  const bounced = bouncedEmail.exec(bounceClause);
+  const outbox = heldInOutbox.exec(clause);
+  const match = failedSend.exec(clause) ?? bounced ?? outbox;
+  if (!match) return null;
+  return { failedSubject: match[1] ?? match[2], bounced: !!bounced,
+    routeNamed: !!outbox || (bounced ? bounceClause : clause) !== raw };
+}
 
 function failedSendNotice(completion, delivery) {
   const unnamed = unnamedSendLead.exec(completion[0]);
@@ -749,26 +763,19 @@ function failedSendNotice(completion, delivery) {
     // A generic failure can withdraw "I sent it"; a failure naming another
     // item cannot. Only an explicit resend with the same suffix can undo it.
     const [failure, retry, ...rest] = parts[0] ? parts : parts.slice(1);
-    const clause = (failure ?? '').replace(fileSizeFailureReason, '');
-    const match = failedSend.exec(clause) ?? bouncedEmail.exec(clause.replace(mailboxBounceReason, ''));
-    if (match && !match[1] && !match[2]) {
-      return { subject: null, hasCause: false,
+    const match = matchFailedSend(failure);
+    if (match && !match.failedSubject) {
+      return { subject: null, routeNamed: false,
         unresolved: !unnamed[1] || rest.length > 0 || unnamedResend.exec(retry ?? '')?.[1] !== unnamed[1] };
     }
     if (unnamed[1]) return null;
   }
   const [subject, failure, retry, ...rest] = parts;
-  const clause = (failure ?? '').replace(fileSizeFailureReason, '');
-  const bounceClause = clause.replace(mailboxBounceReason, '');
-  const bounced = bouncedEmail.exec(bounceClause);
-  const match = failedSend.exec(clause) ?? bounced;
-  if (!subject || !match) return null;
-  const failedSubject = match[1] ?? match[2];
-  if (failedSubject && failedSubject !== subject) return null;
+  const match = matchFailedSend(failure);
+  if (!subject || !match || (match.failedSubject && match.failedSubject !== subject)) return null;
   const resend = confirmedResend.exec(retry ?? '')?.[1];
-  const completedSubject = bounced ? resend?.replace(/\s+من جديد$/u, '') : resend;
-  return { subject, hasCause: (bounced ? bounceClause : clause) !== failure,
-    unresolved: rest.length > 0 || completedSubject !== subject };
+  const completedSubject = match.bounced ? resend?.replace(/\s+من جديد$/u, '') : resend;
+  return { subject, routeNamed: match.routeNamed, unresolved: rest.length > 0 || completedSubject !== subject };
 }
 
 // An explicit wrong email destination withdraws the send claim for this
@@ -985,7 +992,7 @@ function deliverySubjectForReply(reply) {
     return { names: [wrongEmailSubject], standalone: true, requireMatch: true };
   }
   const failedTransfer = failedUploadNotice(completion, delivery) ?? failedSendNotice(completion, delivery);
-  if (failedTransfer?.hasCause && failedTransfer.subject && specificReportTitle.test(failedTransfer.subject)) {
+  if (failedTransfer?.routeNamed && failedTransfer.subject && specificReportTitle.test(failedTransfer.subject)) {
     return { names: [failedTransfer.subject], standalone: true, requireMatch: true };
   }
   // A bounded shortage already names the report. Keep that exact target

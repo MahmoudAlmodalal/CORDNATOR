@@ -1394,6 +1394,46 @@ test('a bounced email stays in follow-up until a completed resend is confirmed',
   assert.equal(dueReminderCount(db, now), 0);
 });
 
+test('mail held in the outbox stays in follow-up until an explicit resend of the same report', t => {
+  const { db, incoming } = fixture(t);
+  const { dueReminderCount } = require('../src/reminders');
+  db.exec(`
+    UPDATE tasks SET due_at='2026-05-10T07:00:00Z' WHERE id=1;
+    INSERT INTO tasks(id,trainer_id,title) VALUES (50,'a','تقرير المتابعة');
+    INSERT INTO messages(id,message_key,trainer_id,type,review,original_text,original_at,received_at,task_id) VALUES
+      (1,'test:request:1','a','request','recorded','أرسل تقرير الحضور','2026-05-10T06:00:00Z','2026-05-10T06:01:00Z',1),
+      (50,'test:request:50','a','request','recorded','أرسل تقرير المتابعة','2026-05-10T06:05:00Z','2026-05-10T06:06:00Z',50);
+  `);
+  const now = new Date('2026-05-10T10:00:00Z'), original = '2026-05-10T07:30:00Z';
+  const stuck = 'بعثت تقرير الحضور بس الإيميل علق بالصندوق الصادر';
+  for (const [i, text] of [stuck, 'أرسلت تقرير الحضور لكن الرسالة في صندوق الصادر',
+    'أرسلت تقرير الحضور لكن رسالة تقرير الحضور عالقة في صندوق الصادر',
+    stuck + '، وبعدها رح أبعثه من جديد', stuck + '، وبعدها أرسلت تقرير المتابعة'].entries()) {
+    assert.equal(classify(text), 'reply', text);
+    assert.equal(replyOutcome(text), 'followup', text);
+    const id = i + 2;
+    prepareReply(db, incoming(id, text, 'a', original));
+    assert.deepEqual({ ...db.prepare('SELECT outcome,candidate_id FROM messages WHERE id=?').get(id) },
+      { outcome: 'followup', candidate_id: 1 });
+    assert.ok(confirmReply(db, id, 1));
+    assert.equal(dueReminderCount(db, now), 1);
+  }
+  assert.equal(replyOutcome('بعثته بس الإيميل علق بالصندوق الصادر'), 'followup');
+  const resent = stuck + '، وبعدها أعدت إرسال تقرير الحضور';
+  for (const text of [resent, 'بعثته بس الإيميل علق بالصندوق الصادر، وبعدين بعثته من جديد',
+    'أرسلت تقرير الحضور من صندوق الصادر', 'أرسلت تقرير الحضور والرسالة في صندوق الوارد',
+    'أرسلت تقرير الحضور، لكن رسالة تقرير المتابعة عالقة في صندوق الصادر']) {
+    assert.equal(replyOutcome(text), 'done', text);
+  }
+  prepareReply(db, incoming(8, resent, 'a', original));
+  assert.deepEqual({ ...db.prepare('SELECT outcome,candidate_id FROM messages WHERE id=8').get() },
+    { outcome: 'done', candidate_id: 1 });
+  assert.equal(dueReminderCount(db, now), 1);
+  assert.ok(confirmReply(db, 8, 1));
+  assert.equal(dueReminderCount(db, now), 0);
+  assert.deepEqual(db.prepare('SELECT status FROM tasks ORDER BY id').all().map(row => row.status), ['done', 'waiting']);
+});
+
 test('an explicit wrong email destination is follow-up until the same report is resent and confirmed', t => {
   const { db, incoming } = fixture(t);
   const { dueReminderCount } = require('../src/reminders');
