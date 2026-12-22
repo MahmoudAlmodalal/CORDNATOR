@@ -17,8 +17,11 @@ function aliasKey(value) {
     .replace(/[أإآٱ]/gu, 'ا').replace(/[_\s]+/gu, ' ').trim().toLowerCase();
 }
 
+// The copied direction marks may precede the visible hash as well.
+const trainerTagStart = String.raw`[\u061c\u200e\u200f]*#\S`;
+const trainerTag = new RegExp('^' + trainerTagStart, 'u');
 function parseTrainerScope(argument) {
-  if (/^#\S/u.test(argument)) return { alias: argument };
+  if (trainerTag.test(argument)) return { alias: argument };
   const localId = argument.match(/^id\s+([\w-]{1,24})$/iu)?.[1];
   return localId ? { localId } : null;
 }
@@ -89,4 +92,4 @@ function trainerLabel(db, id) {
 }
 
 module.exports = { identify, trainerChoices, formerTrainerReplySelection, canSelectTrainer, trainerIdentity, trainerLabel,
-  parseTrainerScope, trainersMatchingAlias, oneLineDisplayText, oneLineTrainerName: oneLineDisplayText };
+  parseTrainerScope, trainerTagStart, trainersMatchingAlias, oneLineDisplayText, oneLineTrainerName: oneLineDisplayText };

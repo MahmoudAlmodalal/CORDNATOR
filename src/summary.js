@@ -1,7 +1,7 @@
 'use strict';
 const { statuses } = require('./labels');
 const { formatDeadline, formatSavedDeadline, readDueDraft, shiftDay, validCalendarMonth, validCalendarDay, calendarMidnight } = require('./dates');
-const { trainerChoices, parseTrainerScope, oneLineTrainerName, oneLineDisplayText } = require('./trainers');
+const { trainerChoices, parseTrainerScope, trainerTagStart, oneLineTrainerName, oneLineDisplayText } = require('./trainers');
 const { sqlExactInstant, sqlDeadline, instantMillis } = require('./sql-timestamps');
 const { reminderQueue, reminderAttemptMatches, unreadableReminderReceipt, unreadableReminderReceiptCountSql, unreadableReminderReceiptPageSql,
   unconfirmedReminderCountSql, unconfirmedReminderPageSql } = require('./reminder-query');
@@ -410,7 +410,7 @@ function parsePendingRequest(message) {
   const scope = parseTrainerScope(argument);
   if (scope) return { filter: 'all', ...scope };
   // Put the filter before the selector so a trainer's multiword name is unambiguous.
-  const split = argument.search(/\s(?=#\S|id\s)/iu);
+  const split = argument.search(new RegExp(String.raw`\s(?=${trainerTagStart}|id\s)`, 'iu'));
   const filterText = split === -1 ? argument : argument.slice(0, split);
   const scoped = split === -1 ? null : parseTrainerScope(argument.slice(split + 1));
   if (split !== -1 && !scoped) return { filter: 'invalid' };

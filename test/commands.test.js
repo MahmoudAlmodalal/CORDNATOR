@@ -1152,6 +1152,39 @@ test('/pending matches copied Arabic direction marks without broadening trainer 
   assert.doesNotMatch(inbox.at(-1), /تكليف الأول|تكليف الثاني/u);
 });
 
+test('a copied direction mark before a trainer tag keeps command scope explicit', async t => {
+  const { parsePendingRequest } = require('../src/summary');
+  const { parseSyncRequest } = require('../src/sync-report');
+  const { parsePlanMissingRequest } = require('../src/plan-missing-report');
+  const selector = '\u200f\u061c#أحمد_علي\u200e';
+  const msg = text => ({ message_id: 9, text });
+  assert.deepEqual(parsePendingRequest(msg('/pending ' + selector)), { filter: 'all', alias: selector });
+  assert.deepEqual(parseSyncRequest(msg('/sync ٢٠٢٧-٠١ ' + selector)), { month: '2027-01', alias: selector });
+  assert.deepEqual(parsePlanMissingRequest(msg('/planmissing ٢٠٢٧-٠١ ' + selector)),
+    { month: '2027-01', after: 0, alias: selector });
+  assert.deepEqual(parsePendingRequest(msg('/pending متأخر\n' + selector)), { filter: 'split_line' });
+  assert.deepEqual(parseSyncRequest(msg('/sync ٢٠٢٧-٠١ \u200fid a')), { month: null });
+  assert.equal(parsePendingRequest({ ...msg('/pending ' + selector), forward_origin: { type: 'user' } }), null);
+
+  const { request } = fixture(t, db => db.exec(`INSERT INTO trainers(id,name,alias) VALUES
+    ('a','أحمد علي','أحمد'),('b','أحمد حسن','أحمد');
+    INSERT INTO tasks(id,trainer_id,title,due_at) VALUES
+    (11,'a','موعد أول','2026-01-15T11:00:00Z'),(12,'b','موعد ثاني','2026-01-15T11:00:00Z');`));
+  const inbox = [];
+  const api = { async send(text) { inbox.push(text); }, async upload() { assert.fail('list must not export'); },
+    get sheets() { assert.fail('list must not sync'); } };
+  await request('/pending متأخر ' + selector, api, 1);
+  assert.match(inbox.at(-1), /موعد أول[^\n]+#11/u);
+  assert.doesNotMatch(inbox.at(-1), /موعد ثاني|#12/u);
+  await request('/pending متأخر \u200f#أحمد', api, 2);
+  assert.match(inbox.at(-1), /\/pending متأخر id a/u);
+  assert.match(inbox.at(-1), /\/pending متأخر id b/u);
+  assert.doesNotMatch(inbox.at(-1), /موعد أول|موعد ثاني/u);
+  await request('/pending متأخر \u200f#\u061c', api, 3);
+  assert.match(inbox.at(-1), /لم أجد مدربًا مطابقًا/u);
+  assert.doesNotMatch(inbox.at(-1), /موعد أول|موعد ثاني/u);
+});
+
 test('/pending finds retired trainers with open tasks without offering them for new assignments', async t => {
   const { request } = fixture(t, db => {
     db.exec(`INSERT INTO trainers(id,name,alias,active) VALUES
