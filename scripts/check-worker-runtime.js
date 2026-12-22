@@ -873,27 +873,36 @@ async function check(bundle, tooling) {
     await press(100 + sends.length, confirmationButton(sends.at(-1)));
     await forwardReply(903, 'رفعت التقرير كامل إلا صفحتين وبدون الختم المطلوب', 120);
     await forwardReply(904, 'رفعت التقرير، بس رابط الفيديو الثاني ما عند المستلمين صلاحية', 180);
+    await forwardReply(910, 'بعثت التقرير PDF بس المطلوب Word', 240);
+    await forwardReply(911, 'بعثت التقرير بصيغة DOCX', 300);
     await runtime.dispose();
     runtime = undefined;
     const replyStore = findDisposableTracker(stateDir, [901]);
     const savedTask = db => db.prepare('SELECT status,due_at,last_reply_id,last_reminder_for FROM tasks WHERE id=901').get();
-    const savedReplies = db => db.prepare(`SELECT id,review,outcome,task_id,candidate_id,card_id,revision FROM messages
-      WHERE id BETWEEN 902 AND 904 ORDER BY id`).all();
+    const savedReplies = db => db.prepare(`SELECT id,original_text,review,outcome,task_id,candidate_id,card_id,revision
+      FROM messages WHERE id IN (902,903,904,910,911) ORDER BY id`).all();
     const seed = new DatabaseSync(replyStore);
+    const confirmedBeforeUpgrade = db => db.prepare('SELECT * FROM messages WHERE id=902').get();
+    const priorOutcomeMarker = 'pending_reply_outcome_v29';
     const orderingMarker = 'last_reply_same_trainer_v5';
     const oldOrderingMarker = 'last_reply_same_trainer_v4';
     const readGeneration = db => db.prepare("SELECT value FROM settings WHERE key='export_pending'").get()?.value;
     const readLegacyReply = db => db.prepare('SELECT original_at,received_at,task_id,review FROM messages WHERE id=909').get();
-    let originalTask, originalReplies, legacyReply, initialGeneration;
+    let originalTask, originalReplies, legacyReply, initialGeneration, legacyConfirmed;
     try {
+      // Reproduce a historically confirmed delivery without confirming a wrong format under today's classifier.
+      seed.prepare('UPDATE messages SET original_text=(SELECT original_text FROM messages WHERE id=910) WHERE id=902').run();
+      legacyConfirmed = confirmedBeforeUpgrade(seed);
+      assert.equal(legacyConfirmed.review, 'confirmed');
+      assert.equal(legacyConfirmed.outcome, 'done');
       originalTask = savedTask(seed);
       originalReplies = savedReplies(seed);
       assert.equal(originalTask.status, 'done');
-      assert.deepEqual(originalReplies.map(row => row.outcome), ['done', 'followup', 'done']);
+      assert.deepEqual(originalReplies.map(row => row.outcome), ['done', 'followup', 'done', 'followup', 'done']);
       seed.exec(`BEGIN;
         DELETE FROM settings WHERE key='${pendingOutcomeMigrationKey}';
-        INSERT OR IGNORE INTO settings(key,value) VALUES('pending_reply_outcome_v28','1');
-        UPDATE messages SET outcome='done' WHERE id=903 AND review='pending';
+        INSERT OR IGNORE INTO settings(key,value) VALUES('${priorOutcomeMarker}','1');
+        UPDATE messages SET outcome='done' WHERE id IN (903,910) AND review='pending';
         INSERT INTO messages(id,message_key,original_text,received_at,original_at,trainer_id,type,review,outcome,task_id)
           SELECT 909,'synthetic:909','سؤال سابق عن التقرير','2020-01-15T10:00:00Z','2020-01-16T20:00:00',
             trainer_id,'reply','confirmed','followup',901 FROM messages WHERE id=902;
@@ -907,18 +916,17 @@ async function check(bundle, tooling) {
 
     runtime = boot();
     const beforeUpgradeReview = [edits.length, reminderAttempts.length, downloads.length];
-    const filter = async (message_id, type, included, excluded) => {
+    const filter = async (message_id, type, expectedIds) => {
       await webhook({ message_id, text: '/pending مراجعة ' + type });
       const result = sends.at(-1);
       assert.equal(result.reply_parameters?.message_id, message_id);
-      assert.deepEqual([...result.text.matchAll(/رسالة #(\d+)/gu)].map(match => Number(match[1])), [included]);
-      assert.ok(!result.text.includes('رسالة #' + excluded));
-      assert.doesNotMatch(result.text, /الختم المطلوب|ما عند المستلمين صلاحية/u);
+      assert.deepEqual([...result.text.matchAll(/رسالة #(\d+)/gu)].map(match => Number(match[1])).sort((a, b) => a - b), expectedIds);
+      assert.doesNotMatch(result.text, /الختم المطلوب|ما عند المستلمين صلاحية|المطلوب Word|بصيغة DOCX/u);
     };
-    await filter(905, 'متابعة', 903, 904);
-    await filter(906, 'تسليم', 904, 903);
+    await filter(905, 'متابعة', [903, 910]);
+    await filter(906, 'تسليم', [904, 911]);
     await restart();
-    await filter(907, 'تسليم', 904, 903);
+    await filter(907, 'تسليم', [904, 911]);
     await webhook({ message_id: 908, text: '/pending' });
     assert.match(sends.at(-1).text, /لا توجد تكليفات مفتوحة/u);
     await tick(200);
@@ -932,15 +940,16 @@ async function check(bundle, tooling) {
     try {
       const marker = upgraded.prepare('SELECT value FROM settings WHERE key=?');
       assert.equal(marker.get(pendingOutcomeMigrationKey).value, '1');
-      assert.equal(marker.get('pending_reply_outcome_v28').value, '1');
+      assert.equal(marker.get(priorOutcomeMarker).value, '1');
       assert.deepEqual(savedReplies(upgraded), originalReplies);
+      assert.deepEqual(confirmedBeforeUpgrade(upgraded), legacyConfirmed);
       assert.deepEqual(savedTask(upgraded), originalTask);
       assert.equal(marker.get(orderingMarker).value, '1');
       assert.equal(marker.get(oldOrderingMarker).value, '1');
       assert.deepEqual(readLegacyReply(upgraded), legacyReply);
       assert.equal(readGeneration(upgraded), String(initialGeneration + 1));
     } finally { upgraded.close(); }
-    console.log('Local workerd migrated pending outcomes and corrected the legacy last-reply pointer once, without changing saved cards, links or reminders.');
+    console.log('Local workerd reclassified a pending Word-format mismatch without rewriting a confirmed delivery, and repaired the legacy last-reply pointer once.');
 
     stateDir = mkdtempSync(join(dataDir, 'overdue-report-probe-'));
     runtime = boot();
