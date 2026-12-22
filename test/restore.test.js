@@ -277,6 +277,99 @@ for (const delivered of [false, true]) test(
   assert.deepEqual(readFileSync(source), bytes);
 });
 
+for (const receiptConfirmed of [false, true]) test(
+  `correcting a restored delivery reopens the assignment without losing its reminder history (receipt: ${receiptConfirmed})`, async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'trainer-restore-reopen-delivery-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const source = join(dir, 'source.sqlite'), restored = join(dir, 'restored.sqlite');
+  const { TelegramSendUnconfirmedError } = require('../src/provider-errors');
+  const chat = { id: 7, type: 'private' }, from = { id: 7 };
+  const trainers = [{ id: 'demo', name: 'مدرّب تجريبي', telegram_id: 22 }];
+  const cards = new Map(), attempts = [], uploads = [];
+  const deadline = '2025-01-12T09:05:00.000Z';
+  let wall = Date.parse('2025-01-12T08:00:00Z'), nextCard = 101, loseReceipt = !receiptConfirmed;
+  const execute = (filename, update) => run({
+    filename, update, now: new Date(wall), clock: () => wall, config: { chatId: 7, coordinatorId: 7 }, trainers,
+    api: {
+      async card(id, payload) { id ??= nextCard++; cards.set(id, payload); return id; },
+      async answer() {},
+      async send(text, replyTo) {
+        if (!/^(?:فات|حان) موعد تكليف/u.test(text)) return;
+        attempts.push({ text, replyTo });
+        if (loseReceipt) throw new TelegramSendUnconfirmedError('synthetic missing receipt');
+      },
+      async upload(name) { uploads.push(name); },
+    },
+  });
+  const forward = (message_id, text) => execute(source, { message: { message_id, text, chat, from,
+    date: wall / 1000, forward_origin: { type: 'user', sender_user: { id: 22 }, date: wall / 1000 },
+  } });
+  const button = predicate => {
+    const match = cards.get(102).reply_markup.inline_keyboard.flat().find(predicate);
+    assert.ok(match);
+    return match.callback_data;
+  };
+  const press = (filename, id, data) => execute(filename, { callback_query: { id, data, from,
+    message: { chat, message_id: 102 } } });
+  const read = filename => {
+    const db = openDb(filename);
+    try {
+      return {
+        ...db.prepare('SELECT status,due_at,last_reminder_for FROM tasks WHERE id=1').get(),
+        pending: db.prepare('SELECT count(*) AS n FROM reminder_unconfirmed').get().n,
+        reply: { ...db.prepare('SELECT type,review,task_id,draft FROM messages WHERE id=2').get() },
+      };
+    } finally { db.close(); }
+  };
+  const check = filename => spawnSync(process.execPath, [resolve(__dirname, '../scripts/check-backup.js'), filename],
+    { cwd: dir, env: {}, encoding: 'utf8' });
+
+  await forward(1, 'أرسل التقرير بتاريخ ٢٠٢٥-٠١-١٢ الساعة ١١:٠٥ صباحًا');
+  wall = Date.parse(deadline);
+  if (receiptConfirmed) await execute(source);
+  else await assert.rejects(execute(source), /تعذّر إرسال بعض التذكيرات/u);
+  assert.deepEqual(attempts.map(item => item.replyTo), [101]);
+  await forward(2, 'أرسلت التقرير');
+  await press(source, 'confirm-delivery', button(item => item.text === 'تأكيد الربط'));
+  const closed = read(source);
+  assert.equal(closed.status, 'done');
+  assert.equal(closed.last_reminder_for, receiptConfirmed ? deadline : null);
+  assert.equal(closed.pending, 0);
+  const bytes = readFileSync(source);
+  const verified = check(source);
+  assert.equal(verified.status, 0, verified.stderr);
+  assert.doesNotMatch(verified.stderr, /Telegram reminders with unconfirmed delivery/u);
+  copyFileSync(source, restored);
+  assert.deepEqual(read(restored), closed);
+
+  loseReceipt = false;
+  wall += 60_000;
+  cards.delete(102);
+  await execute(restored, { message: { chat, from, message_id: 3, text: '/reply 2' } });
+  await press(restored, 'open-type-menu', button(item => item.text === 'تعديل النوع'));
+  await press(restored, 'stage-note', button(item => item.callback_data.endsWith(':type:note')));
+  const draft = read(restored);
+  assert.ok(draft.reply.draft);
+  assert.deepEqual({ ...draft, reply: { ...draft.reply, draft: null } }, closed);
+  await execute(restored);
+  assert.deepEqual(attempts.map(item => item.replyTo), [101]);
+
+  await press(restored, 'apply-note', button(item => item.text === 'تأكيد التعديل'));
+  const open = read(restored);
+  assert.deepEqual(open, { ...closed, status: 'waiting', reply: { type: 'note', review: 'recorded', task_id: null, draft: null } });
+  assert.deepEqual(attempts.map(item => item.replyTo), [101]);
+  const afterCorrectionUploads = uploads.length;
+  await execute(restored);
+  await execute(restored);
+  assert.deepEqual(attempts.map(item => item.replyTo), receiptConfirmed ? [101] : [101, 101]);
+  assert.match(attempts.at(-1).text, /الموعد: 2025-01-12 11:05 بتوقيت القدس/u);
+  assert.deepEqual(read(restored), { ...open, last_reminder_for: deadline });
+  assert.equal(uploads.length, afterCorrectionUploads);
+  const after = check(restored);
+  assert.equal(after.status, 0, after.stderr);
+  assert.deepEqual(readFileSync(source), bytes);
+});
+
 function clockRestoreFixture(t, start) {
   const dir = mkdtempSync(join(tmpdir(), 'trainer-restore-clock-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
