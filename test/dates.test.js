@@ -28,6 +28,25 @@ test('an approximate delivery clock keeps the day but waits for an exact time', 
   assert.equal(parseDue('الاجتماع بكرا حوالي ١٧:٠٠؛ التسليم الخميس الساعة ١٦', anchor).dueAt, '2026-12-24T14:00:00.000Z');
 });
 
+test('approximation after the hour label is not an end-of-day deadline or a page estimate', () => {
+  const anchor = '2026-12-22T10:00:00Z';
+  for (const wording of ['الساعة حوالي ١٧', 'الساعة تقريباً ١٧', 'الساعة حوالي ٥ المسا',
+    'الساعة قرابة الخامسة مساء', 'الساعة حوالي 17:00']) {
+    const result = parseDue('أرسل التقرير بكرا ' + wording, anchor);
+    assert.equal(result.dueAt, null, wording);
+    assert.equal(result.draft?.day, '2026-12-23', wording);
+    assert.equal(result.draft?.hour, null, wording);
+    assert.equal(enterDueTime(result.draft, wording), null, wording);
+    assert.equal(enterDueTime(result.draft, '١٦:٣٠')?.dueAt, '2026-12-23T14:30:00.000Z', wording);
+  }
+  for (const wording of ['بكرا الساعة ١٧ حوالي ٥ صفحات',
+    'بكرا الساعة ١٧ قرابة ٥ أوراق', 'بكرا الساعة ٥ المسا تقريبًا ٥ صفحات']) {
+    assert.equal(parseDue('أرسل التقرير ' + wording, anchor).dueAt, '2026-12-23T15:00:00.000Z', wording);
+  }
+  assert.equal(parseDue('الاجتماع بكرا الساعة حوالي ١٧؛ التسليم الخميس الساعة ١٦', anchor).dueAt,
+    '2026-12-24T14:00:00.000Z');
+});
+
 test('tomorrow is based on the original message’s Jerusalem calendar day', () => {
   // Sunday evening UTC, already Monday in Jerusalem.
   const monday = '2025-07-06T22:20:00Z';

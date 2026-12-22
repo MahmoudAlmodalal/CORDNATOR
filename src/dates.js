@@ -819,11 +819,15 @@ const approximateClockWord = String.raw`(?:حوالي|حوالى|قراب[ةه]|
 const approximateClockPrefix = new RegExp(String.raw`(?<![\p{L}\p{M}\p{N}_])${approximateClockWord}${inlineSpace}$`, 'u');
 const approximateClockSuffix = new RegExp(String.raw`^(?:${adjacentClockPeriod})?${inlineSpace}${approximateClockWord}(?![\p{L}\p{M}\p{N}_])`, 'u');
 const approximateBareClock = dayPhrase(String.raw`(?:${fullDateEndpoint}|${relativeDayEndpoint})${inlineSpace}${approximateClockWord}${inlineSpace}${bareClockAtom}(?=${adjacentClockPeriod})`);
+const approximateLabeledClock = new RegExp(String.raw`(?<![\p{L}\p{M}\p{N}_])الساع[ةه]${inlineSpace}${approximateClockWord}${inlineSpace}(?:${exactClock}|${bareClockAtom})(?![\p{L}\p{M}\p{N}_:])`, 'u');
+const approximatePageCountSuffix = new RegExp(String.raw`^(?:${adjacentClockPeriod})?${inlineSpace}${approximateClockWord}${inlineSpace}\d+${inlineSpace}(?:صفح[ةه]|صفحات|ورق[ةه]|اوراق)(?![\p{L}\p{M}\p{N}_])`, 'u');
 function isApproximateDeliveryClock(text, clock, day) {
-  if (!clock) return day != null && !hasOtherEventMention(text) && approximateBareClock.test(text);
+  if (!clock) return !hasOtherEventMention(text) &&
+    (approximateLabeledClock.test(text) || (day != null && approximateBareClock.test(text)));
+  const tail = text.slice(clock.index + clock[0].length);
   return !/[\r\n\u2028\u2029]/u.test(clock[0]) && (
     approximateClockPrefix.test(text.slice(0, clock.index)) ||
-    approximateClockSuffix.test(text.slice(clock.index + clock[0].length))
+    (approximateClockSuffix.test(tail) && !approximatePageCountSuffix.test(tail))
   );
 }
 
