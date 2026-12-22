@@ -605,12 +605,12 @@ function confirmsSameAttachment(correction, subject) {
 const emptyDocumentArtifact = String.raw`(?:الملف|ملفه|${attachmentName}|(?:مرفق|ملف)\s+(${pagedDocument})|(${pagedDocument})(?:\s+نفسه)?)`;
 const emptyDocumentTail = new RegExp(String.raw`^(?:[،,؛;]\s*)?${pageShortageLead}(${emptyDocumentArtifact})\s+(?:(?:طلع|كان)\s+)?(?:فاضي|فارغ)(?:ا)?${deliveryCourtesy}\s*[.،,؛;!]*$`, 'u');
 
-function reportsEmptyDocument(delivery, leadingSubject) {
+function reportsEmptyDocument(delivery, leadingSubject, implicit = false) {
   const separator = attachmentFollowupSeparator.exec(delivery);
   const first = separator ? delivery.slice(0, separator.index).trim() : delivery;
   const initial = leadingSubject == null ? scopedPageDocument.exec(first) : null;
   const subject = leadingSubject ?? initial?.[1];
-  if (!subject || !frontedDocument.test(subject)) return false;
+  if (subject ? !frontedDocument.test(subject) : !implicit) return false;
   const failure = emptyDocumentTail.exec(first.slice(initial?.[0].length ?? 0).trim());
   if (!failure) return false;
   const [, artifact, qualified, repeated] = failure;
@@ -626,8 +626,8 @@ function reportsEmptyDocument(delivery, leadingSubject) {
     (artifact.startsWith('مرفق ') && replacement === 'المرفق') ||
     (artifact === 'ملفه' && replacement === 'الملف');
   const attachment = artifact.startsWith('مرفق') || artifact === 'المرفق';
-  const fullDocument = replacement != null && completedDocumentWithAttachment.exec(replacement)?.[1] === subject;
-  return !(sameAttachmentPronoun.test(correction) || samePart || (!attachment && replacement === subject) || fullDocument);
+  const fullDocument = subject != null && replacement != null && completedDocumentWithAttachment.exec(replacement)?.[1] === subject;
+  return !(sameAttachmentPronoun.test(correction) || samePart || (!attachment && subject != null && replacement === subject) || fullDocument);
 }
 
 function reportAttachmentReplacement({ artifact, subject, correction }) {
@@ -777,7 +777,8 @@ function replyOutcome(text) {
       || reportsExplicitAttachmentException(completion, delivery)
       || reportsMissingAttachment(delivery, completion.groups?.leadingSubject)
       || reportsPendingAttachment(delivery, completion.groups?.leadingSubject)
-      || reportsEmptyDocument(delivery, completion.groups?.leadingSubject)
+      || reportsEmptyDocument(delivery, completion.groups?.leadingSubject,
+        completion.index === 0 && (deliveredObjectPronoun.test(completion[0]) || passiveCompletedTransfer.test(completion[0])))
       || reportsMissingRequiredFeature(delivery, completion.groups?.leadingSubject)
       || /^(?:فقط\s+)?جزءا?\s+(?:من|منها?)(?:\s|$)/u.test(detail)
       || /(?:^|[^\p{L}])جزئيا(?=$|[^\p{L}])/u.test(detail)
