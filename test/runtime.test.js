@@ -323,7 +323,8 @@ test('Telegram throttling defers scheduled reminders and cards without delaying 
   assert.match(calls[4].text, /بطاقة معلّقة/u);
 });
 
-test('restoring separate Telegram and OneDrive waits lets each queue resume on its own deadline', async t => {
+for (const telegramFirst of [true, false]) test(
+  `restored Telegram and OneDrive waits resume independently (${telegramFirst ? 'Telegram' : 'OneDrive'} first)`, async t => {
   const { spawnSync } = require('node:child_process');
   const { copyFileSync, readFileSync } = require('node:fs');
   const { resolve } = require('node:path');
@@ -334,6 +335,8 @@ test('restoring separate Telegram and OneDrive waits lets each queue resume on i
   const trainer = { id: 'a', name: 'مدرّب تجريبي' };
   const archive = 'أرشيف الرسائل.xlsx', tracking = 'متابعة التكليفات.xlsx';
   const initial = Date.parse('2026-01-15T11:00:00.000Z'), due = '2026-01-15T10:59:00.000Z';
+  const telegramDelay = telegramFirst ? 90 : 150, driveDelay = telegramFirst ? 150 : 90;
+  const telegramAt = initial + telegramDelay * 1000, driveAt = initial + driveDelay * 1000;
   let wall = initial, telegramLimited = true, driveLimited = true;
   const reminders = [], reports = [], uploads = [];
   const execute = (filename, update) => run({
@@ -342,11 +345,11 @@ test('restoring separate Telegram and OneDrive waits lets each queue resume on i
       async send(text, replyTo) {
         if (!/^(?:فات|حان) موعد تكليف/u.test(text)) return void reports.push(text);
         reminders.push({ wall, replyTo, text });
-        if (telegramLimited) throw new ProviderRequestError('Synthetic Telegram rate limit', 429, 90);
+        if (telegramLimited) throw new ProviderRequestError('Synthetic Telegram rate limit', 429, telegramDelay);
       },
       async upload(name) {
         uploads.push({ name, wall });
-        if (driveLimited && name === tracking) throw new ProviderRequestError('Synthetic OneDrive rate limit', 429, 150);
+        if (driveLimited && name === tracking) throw new ProviderRequestError('Synthetic OneDrive rate limit', 429, driveDelay);
       },
     },
   });
@@ -382,8 +385,8 @@ test('restoring separate Telegram and OneDrive waits lets each queue resume on i
   assert.deepEqual(reminders.map(item => [item.wall, item.replyTo]), [[initial, 101]]);
   assert.deepEqual(uploads, [{ name: archive, wall: initial }, { name: tracking, wall: initial }]);
   const paused = state(source);
-  assert.equal(paused.telegram, initial + 90_000);
-  assert.equal(paused.drive, initial + 150_000);
+  assert.equal(paused.telegram, telegramAt);
+  assert.equal(paused.drive, driveAt);
   assert.ok(paused.archive);
   assert.equal(paused.exported, undefined);
   assert.equal(paused.reminder, null);
@@ -398,39 +401,49 @@ test('restoring separate Telegram and OneDrive waits lets each queue resume on i
 
   telegramLimited = false;
   driveLimited = false;
+  const telegramWait = telegramFirst ? '13:02' : '13:03', driveWait = telegramFirst ? '13:03' : '13:02';
+  const matches = (text, index) => {
+    const didRemind = index >= telegramAt, didUpload = index >= driveAt;
+    if (didRemind) assert.doesNotMatch(text, /الإرسال التلقائي مؤجّل/u);
+    else assert.ok(text.includes(`الإرسال التلقائي مؤجّل حتى نحو 2026-01-15 ${telegramWait}`));
+    if (didUpload) {
+      assert.match(text, /آخر رفع مؤكّد للملفّين/u);
+      assert.doesNotMatch(text, /الرفع مؤجّل|ملف المتابعة بانتظار الرفع/u);
+    } else {
+      assert.ok(text.includes(`الرفع مؤجّل حتى نحو 2026-01-15 ${driveWait}`));
+      assert.match(text, /رُفع الأرشيف؛ ملف المتابعة بانتظار الرفع/u);
+    }
+  };
+  const expectQueues = () => {
+    const didRemind = wall >= telegramAt, didUpload = wall >= driveAt;
+    assert.deepEqual(reminders.map(item => [item.wall, item.replyTo]),
+      didRemind ? [[initial, 101], [telegramAt, 101]] : [[initial, 101]]);
+    const pending = [{ name: archive, wall: initial }, { name: tracking, wall: initial }];
+    assert.deepEqual(uploads, didUpload ? [...pending, { name: tracking, wall: driveAt }] : pending);
+    const current = state(restored);
+    assert.equal(current.telegram, didRemind ? undefined : telegramAt);
+    assert.equal(current.reminder, didRemind ? due : null);
+    assert.equal(current.drive, didUpload ? undefined : driveAt);
+    assert.equal(current.exported, didUpload ? new Date(driveAt).toISOString() : undefined);
+  };
+
   wall = initial + 89_999;
   const waiting = await report(90);
-  assert.match(waiting, /الإرسال التلقائي مؤجّل حتى نحو 2026-01-15 13:02/u);
-  assert.match(waiting, /الرفع مؤجّل حتى نحو 2026-01-15 13:03/u);
+  matches(waiting, wall);
   assert.match(waiting, /الخدمات التي تعثّرت في هذا الفحص: Telegram، OneDrive/u);
-  assert.match(waiting, /رُفع الأرشيف؛ ملف المتابعة بانتظار الرفع/u);
+  expectQueues();
+  for (const offset of [89_999, 90_000, 149_999, 150_000]) {
+    wall = initial + offset;
+    await execute(restored);
+    expectQueues();
+    if (offset === 90_000) {
+      matches(await report(91), wall);
+      expectQueues();
+    }
+  }
   await execute(restored);
-  assert.equal(reminders.length, 1);
-  assert.equal(uploads.length, 2);
-  wall++;
-  await execute(restored);
-  assert.deepEqual(reminders.map(item => [item.wall, item.replyTo]), [[initial, 101], [initial + 90_000, 101]]);
-  assert.equal(uploads.length, 2);
-  assert.equal(state(restored).drive, initial + 150_000);
-  assert.equal(state(restored).telegram, undefined);
-  assert.equal(state(restored).reminder, due);
-  const partial = await report(91);
-  assert.doesNotMatch(partial, /الإرسال التلقائي مؤجّل/u);
-  assert.match(partial, /الرفع مؤجّل حتى نحو 2026-01-15 13:03/u);
-  assert.equal(uploads.length, 2, 'reading status must not resume a paused upload');
-
-  wall = initial + 149_999;
-  await execute(restored);
-  assert.equal(uploads.length, 2);
-  wall++;
-  await execute(restored);
-  await execute(restored);
-  assert.deepEqual(uploads, [{ name: archive, wall: initial }, { name: tracking, wall: initial },
-    { name: tracking, wall: initial + 150_000 }]);
-  assert.equal(reminders.length, 2);
-  assert.equal(state(restored).drive, undefined);
-  assert.equal(state(restored).exported, new Date(wall).toISOString());
-  assert.match(await report(92), /آخر رفع مؤكّد للملفّين/u);
+  matches(await report(92), wall);
+  expectQueues();
   assert.deepEqual(readFileSync(source), bytes);
 });
 
