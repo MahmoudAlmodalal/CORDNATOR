@@ -98,7 +98,7 @@ async function check(bundle, tooling) {
   }).map(([key, value]) => [key, { type: 'json', value }]));
   let runtime;
   try {
-    const boot = (override = {}) => new Miniflare({
+    const boot = (override = {}, fixedClock) => new Miniflare({
       host: '127.0.0.1', port: 0, cf: false, enableDevRegistry: false,
       telemetry: { enabled: false }, resourcePersistencePath: stateDir,
       workers: [{
@@ -106,7 +106,9 @@ async function check(bundle, tooling) {
           name,
           compatibilityDate: config.compatibility_date,
           compatibilityFlags: config.compatibility_flags,
-          manifest: { mainModule: 'worker.js', modules: { 'worker.js': { type: 'esm', contents } } },
+          manifest: { mainModule: 'worker.js', modules: { 'worker.js': { type: 'esm', contents:
+            // Pin the wall clock only in a disposable isolate for boundary checks.
+            fixedClock === undefined ? contents : `Date.now = () => ${Number(fixedClock)};\n${contents}` } } },
           exports: { TrainerTrackerDO: { type: 'durable-object', storage: 'sqlite', state: 'created' } },
           env: { ...bindings, ...override, TRACKER: { type: 'durable-object', worker: name, exportName: 'TrainerTrackerDO' } },
         },
@@ -4650,6 +4652,40 @@ async function check(bundle, tooling) {
     await runtime.dispose();
     runtime = undefined;
     console.log('Local workerd preserved the written colloquial hour with a fraction across restart and issued one reminder.');
+
+    stateDir = mkdtempSync(join(dataDir, 'written-minute-subtraction-probe-'));
+    const subtractionDue = Date.parse('2020-01-16T14:50:00.000Z');
+    const subtractionText = 'أرسل التقرير بكرا ١٧ إلا عشر دقائق';
+    const subtraction = { ...datedRequest, message_id: 2081, text: subtractionText };
+    const beforeSubtraction = reminderAttempts.length;
+    runtime = boot({}, subtractionDue - 1);
+    await webhook(subtraction);
+    assert.match(sends.at(-1).text, /^الموعد: 2020-01-16 16:50$/mu);
+    const subtractionCard = 100 + sends.length;
+    await tick(200);
+    assert.equal(reminderAttempts.length, beforeSubtraction, 'must not remind even a millisecond early');
+    await runtime.dispose();
+    runtime = undefined;
+
+    const subtractionStore = new DatabaseSync(findDisposableTracker(stateDir, [2081]), { readOnly: true });
+    try {
+      assert.equal(subtractionStore.prepare('SELECT original_text FROM messages WHERE id=2081').get().original_text,
+        subtractionText);
+      assert.equal(subtractionStore.prepare('SELECT due_at FROM tasks WHERE id=2081').get().due_at,
+        new Date(subtractionDue).toISOString());
+    } finally { subtractionStore.close(); }
+
+    runtime = boot({}, subtractionDue);
+    await tick(200);
+    assert.deepEqual(reminderAttempts.slice(beforeSubtraction).map(msg => msg.reply_parameters?.message_id), [subtractionCard]);
+    await tick(200);
+    await runtime.dispose();
+    runtime = boot({}, subtractionDue + 60_000);
+    await tick(200);
+    assert.equal(reminderAttempts.length, beforeSubtraction + 1);
+    await runtime.dispose();
+    runtime = undefined;
+    console.log('Local workerd sent one written-subtraction reminder at 16:50 Jerusalem time after restart, never before it.');
 
     stateDir = mkdtempSync(join(dataDir, 'prefix-colloquial-clock-probe-'));
     runtime = boot();
