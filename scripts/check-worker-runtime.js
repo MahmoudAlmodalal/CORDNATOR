@@ -2757,6 +2757,8 @@ async function check(bundle, tooling) {
         complete: 'رفعت التقرير بالكامل، بس أول صفحتين ناقصين، وبعدين أرسلت التقرير كامل', remindBeforeConfirmation: true },
       { name: 'interrupted-upload', incomplete: 'رفعت التقرير لكن الرفع وقف بالنص',
         complete: 'رفعت التقرير، الرفع وقف بالنص، وبعدين أعدت رفع التقرير', remindBeforeConfirmation: true },
+      { name: 'stalled-upload', incomplete: 'رفعت التقرير بس التحميل علق',
+        complete: 'رفعت التقرير، التحميل علق، وبعدين أعدت رفع التقرير', remindBeforeConfirmation: true },
       { name: 'explicit-report-send-failure', incomplete: 'أرسلت التقرير بس الإرسال فشل',
         complete: 'أرسلت التقرير، الإرسال فشل، وبعدين أعدت إرسال التقرير', remindBeforeConfirmation: true },
       { name: 'unnamed-report-send-failure', incomplete: 'أرسلته بس الإرسال فشل',
