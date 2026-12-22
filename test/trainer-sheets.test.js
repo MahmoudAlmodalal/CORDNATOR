@@ -7731,6 +7731,93 @@ test('copied plan report continuations stay on the same trainer and month withou
   assert.deepEqual(snapshot(), before, 'the confirmed week is separate from the task, deadline and reminder records');
 });
 
+test('a restored plan-week choice cannot write to a replacement workbook without fresh confirmation', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'trainer-sheets-week-rebind-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const source = join(dir, 'source.sqlite');
+  const month = '2026-01', oldId = 'fixture-old-plan-book', newId = 'fixture-new-plan-book';
+  const oldTrainer = { id: 'a', name: 'مدرّب تجريبي', google_sheets: { [month]: oldId } };
+  const newTrainer = { ...oldTrainer, google_sheets: { [month]: newId } };
+  const db = openDb(source);
+  t.after(() => db.close());
+  loadTrainers(db, [oldTrainer]);
+  db.exec(`INSERT INTO tasks(id,trainer_id,title,due_at) VALUES
+      (21,'a','عنوان تكليف تجريبي','2026-01-22T16:00:00Z');
+    INSERT INTO messages(id,message_key,trainer_id,type,review,task_id,original_text,received_at) VALUES
+      (21,'fixture:week-rebind','a','request','recorded',21,'أرسل تقرير الحضور من الأسبوع ٢ إلى الأسبوع ٣','2026-01-01T11:00:00Z')`);
+  const task = db.prepare('SELECT * FROM tasks WHERE id=21').get();
+  const [oldBook, newBook] = [fakeWorkbook(oldTrainer.name, 1, 2026).workbook, fakeWorkbook(newTrainer.name, 1, 2026).workbook];
+  const plan = newBook.sheets[0].data[0].rowData;
+  plan[11].values[5] = { note: 'ملاحظة يدوية تجريبية', userEnteredValue: { formulaValue: '=1+1' } };
+  const manual = structuredClone(plan[11].values[5]);
+  const books = new Map([[oldId, oldBook], [newId, newBook]]);
+  const reads = [], writes = [], replies = [];
+  const api = {
+    async send(text) { replies.push(text); },
+    async card() { assert.fail('a week command must not open a card'); },
+    async upload() { assert.fail('this fixture has no pending export'); },
+    sheets: {
+      async read(id) { reads.push(id); return structuredClone(books.get(id)); },
+      async write(id, changes) { writes.push(id); applyCellChanges(books.get(id), changes); },
+    },
+  };
+  const now = new Date('2026-01-15T12:00:00Z');
+  const runFor = (filename, trainer, message_id, text) => run({
+    filename, trainers: [trainer], api, now, clock: () => now.getTime(), config: { chatId: 7, coordinatorId: 7 },
+    update: message_id == null ? undefined : { message: { message_id, text, from: { id: 7 }, chat: { id: 7, type: 'private' } } },
+  });
+  let nextMessage = 50;
+  const cmd = async (filename, trainer, text) => {
+    await runFor(filename, trainer, nextMessage++, text);
+    const reply = replies.at(-1);
+    assert.doesNotMatch(reply, /fixture-(?:old|new)-plan-book|عنوان تكليف تجريبي|ملاحظة يدوية تجريبية/u);
+    return reply;
+  };
+  const confirm = reply => {
+    const action = reply.match(/للتأكيد أرسل: (\/planweek [^\n]+)/u)?.[1];
+    assert.ok(action);
+    return action;
+  };
+  const first = confirm(await cmd(source, oldTrainer, '/planweek 21 2'));
+  assert.match(await cmd(source, oldTrainer, first), /حُفظ الأسبوع 2/u);
+  const tokenForOldBinding = confirm(await cmd(source, oldTrainer, '/planweek 21 3'));
+  assert.deepEqual([reads, writes], [[], []]);
+  await runFor(source, oldTrainer);
+  assert.deepEqual(writes, [oldId]);
+  assert.equal(oldBook.sheets[0].data[0].rowData[11].values[1].userEnteredValue.stringValue, 'عنوان تكليف تجريبي');
+  const savedOld = structuredClone(oldBook), untouchedNew = structuredClone(newBook);
+  const { backup, restored, backupBytes, validation } = restoreVerifiedSheetsCopy(t, db);
+  assert.doesNotMatch(validation.stderr, /Unreadable saved Google Sheets plan-week decisions|without an eligible archived assignment/u);
+
+  assert.match(await cmd(restored, newTrainer, '/planpreview 21'), /اختيار الأسبوع المحفوظ لا يطابق الربط الحالي/u);
+  assert.match(await cmd(restored, newTrainer, '/planconflicts 2026-01 id a'),
+    /اختيار الأسبوع المحفوظ لا يطابق الربط الحالي[^\n]+\/planpreview 21/u);
+  assert.match(await cmd(restored, newTrainer, tokenForOldBinding), /لم يُحفظ الاختيار/u);
+  assert.deepEqual([reads, writes], [[oldId], [oldId]], 'review and stale confirmation never access a workbook');
+  await assert.rejects(runFor(restored, newTrainer), /Conflicting plan weeks/u);
+  assert.deepEqual(writes, [oldId]);
+  assert.deepEqual(newBook, untouchedNew);
+
+  const newPreview = await cmd(restored, newTrainer, '/planweek 21 3');
+  assert.match(newPreview, /لا يطابق الربط الحالي/u);
+  const action = confirm(newPreview);
+  assert.notEqual(action, tokenForOldBinding);
+  assert.match(await cmd(restored, newTrainer, action), /حُفظ الأسبوع 3/u);
+  assert.deepEqual(writes, [oldId], 'fresh confirmation changes local choice only');
+  await runFor(restored, newTrainer);
+  await runFor(restored, newTrainer);
+  assert.deepEqual(writes, [oldId, newId]);
+  assert.equal(reads.filter(id => id === oldId).length, 1);
+  assert.deepEqual(oldBook, savedOld);
+  assert.equal(plan[17].values[1].userEnteredValue.stringValue, 'عنوان تكليف تجريبي');
+  assert.equal(plan[11].values[1]?.userEnteredValue, undefined);
+  assert.deepEqual(plan[11].values[5], manual);
+  const restoredDb = openDb(restored);
+  try { assert.deepEqual(restoredDb.prepare('SELECT * FROM tasks WHERE id=21').get(), task); }
+  finally { restoredDb.close(); }
+  assert.deepEqual(readFileSync(backup), backupBytes);
+});
+
 test('a stale plan-week confirmation points to the exact current issue without applying changes', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'cordnator-stale-week-help-'));
   const filename = join(dir, 'tracker.sqlite'), db = openDb(filename);
