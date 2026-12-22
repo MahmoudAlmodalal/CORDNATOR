@@ -1051,11 +1051,15 @@ async function check(bundle, tooling) {
       const task = seedUndated.prepare("INSERT INTO tasks(id,trainer_id,title,status) VALUES (?,'a',?,'waiting')");
       const request = seedUndated.prepare(`INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,task_id)
         VALUES (?,?,'نص أرشيف تجريبي','2020-01-15T10:00:00Z','a','request','recorded',?)`);
+      const proposal = seedUndated.prepare(`INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,outcome,candidate_id)
+        VALUES (?,?,'نص خاص للردّ التجريبي','2020-01-15T10:00:00Z','a','reply','pending','followup',?)`);
       for (let id = 9911201; id <= 9911208; id++) {
         task.run(id, 'عنوان التكليف التجريبي ' + 'فقرة '.repeat(330));
         request.run(id, 'fixture:needs-deadline:' + id, id);
         undatedIds.push(id);
+        proposal.run(id + 100, 'fixture:proposal:' + id, id);
       }
+      proposal.run(9911399, 'fixture:proposal:duplicate', 9911201);
     } finally { seedUndated.close(); }
     const receiptKey = 'pending_report:7:9911211';
     const readUndatedReceipt = () => {
@@ -1100,6 +1104,38 @@ async function check(bundle, tooling) {
     runtime = undefined;
     assert.deepEqual(readUndatedReceipt(), uncertainReceipt);
     console.log('Local workerd retained a count-only undated report marker after restart and did not replay an uncertain page.');
+
+    runtime = boot();
+    const proposalCommand = '/pending رد مقترح id a';
+    const allProposalsStart = sends.length;
+    await webhook({ message_id: 9911213, text: proposalCommand });
+    const proposalPages = sends.slice(allProposalsStart).map(message => message.text);
+    assert.ok(proposalPages.length > 2);
+    assert.match(proposalPages[0], /^عدد التكليفات المطابقة: 8$/mu);
+    assert.ok(proposalPages.slice(1).every(page => !page.includes('عدد التكليفات المطابقة')));
+    assert.deepEqual(proposalPages.map(page => page.split('\n')[1]),
+      proposalPages.map((_, i) => 'الصفحة ' + (i + 1) + ' من ' + proposalPages.length));
+    assert.ok(proposalPages.every(page => page.length <= 4096 && !page.includes('نص خاص للردّ التجريبي')));
+    assert.deepEqual(proposalPages.flatMap(page => [...page.matchAll(/\/review (\d+) · #(\d+)$/gmu)]
+      .map(match => match.slice(1).map(Number))), undatedIds.slice(1).map(id => [id + 100, id]));
+
+    const proposalReplay = { message_id: 9911214, text: proposalCommand };
+    reportPageOutcomes.set(proposalPages[1], 'rejected');
+    const beforeRejectedProposal = sends.length;
+    await webhook(proposalReplay, null);
+    assert.deepEqual(sends.slice(beforeRejectedProposal).map(message => message.text), proposalPages.slice(0, 2));
+    await restart();
+    const beforeProposalReplay = sends.length;
+    await webhook(proposalReplay);
+    await webhook(proposalReplay);
+    const remainingProposals = sends.slice(beforeProposalReplay);
+    assert.deepEqual(remainingProposals.map(message => message.text), proposalPages.slice(1));
+    assert.ok(remainingProposals.every(message => message.reply_parameters?.message_id === 9911214));
+    assert.deepEqual([edits.length, reminderAttempts.length, downloads.length], undatedEffects);
+    await runtime.dispose();
+    runtime = undefined;
+    assert.deepEqual(readUndatedReceipt(), uncertainReceipt, 'resuming the proposal list leaves other report receipts untouched');
+    console.log('Local workerd resumed numbered proposed-reply pages after restart without repeating the first page or confirming a reply.');
 
     stateDir = mkdtempSync(join(dataDir, 'report-recovery-probe-'));
     runtime = boot();
