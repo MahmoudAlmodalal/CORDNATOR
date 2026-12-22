@@ -707,21 +707,28 @@ function deliveredDespiteOtherAttachment(words) {
     ? failure.subject : null;
 }
 
+// Strip only an adjacent, bounded cause before checking the failure clause.
+// The affected report and any subsequent resend are still matched separately.
+const fileSizeFailureReason = /\s+بسبب\s+(?:الحجم|(?:كبر\s+)?حجم\s+(?:الملف|المرفق|التقرير))(?:\s+الكبير)?$/u;
+const mailboxBounceReason = /\s+لان\s+(?:صندوق\s+الوارد\s+(?:مليان|ممتلئ)|العنوان\s+غير\s+موجود)$/u;
+
 const failedUploadLead = /(?:^|[\s،,؛;.!])(?:رفعت(?:ه|ها)?|تم (?:ال)?رفع)$/u;
 const uploadFailureSplit = /[،,؛;.!]+\s*|\s+(?=و?(?:بس|لكن)\s+(?:رفع|الرفع|التحميل|فشل)(?![\p{L}\p{M}\p{N}_]))/u;
 const failedUpload = /^(?:و?(?:بس|لكن)\s+)?(?:(?:الرفع|رفع\s+(.+?))\s+فشل|فشل\s+(?:الرفع|رفع\s+(.+))|(?:الرفع|التحميل|رفع\s+(.+?))\s+(?:توقف|وقف|انقطع)\s+(?:بالنص|بنصه|في\s+(?:النصف|المنتصف)|قبل\s+ما\s+يكتمل))$/u;
 const confirmedReupload = /^(?:و\s*)?(?:بعدين|بعدها|ثم)\s+(?:اعدت رفع|تمت اعاده رفع|رفعت)\s+(.+)$/u;
 
-function reportsFailedUpload(completion, delivery) {
-  if (!failedUploadLead.test(completion[0])) return false;
+function failedUploadNotice(completion, delivery) {
+  if (!failedUploadLead.test(completion[0])) return null;
   const [subject, failure, retry, ...rest] = delivery.replace(/[.!]+$/u, '').split(uploadFailureSplit).map(clause => clause.trim());
-  const match = failedUpload.exec(failure ?? '');
-  if (!subject || !match) return false;
+  const clause = (failure ?? '').replace(fileSizeFailureReason, '');
+  const match = failedUpload.exec(clause);
+  if (!subject || !match) return null;
   const failedSubject = match[1] ?? match[2] ?? match[3];
-  if (failedSubject && failedSubject !== subject) return false;
+  if (failedSubject && failedSubject !== subject) return null;
   // Only a separate, explicit successful retry of the same named upload
   // overrides the failure, not a promise or an upload of a different file.
-  return rest.length > 0 || confirmedReupload.exec(retry ?? '')?.[1] !== subject;
+  return { subject, hasCause: clause !== failure,
+    unresolved: rest.length > 0 || confirmedReupload.exec(retry ?? '')?.[1] !== subject };
 }
 
 const failedSendLead = /(?:^|[\s،,؛;.!])(?:ارسلت|بعثت|بعت|تم (?:ال)?ارسال)$/u;
@@ -734,28 +741,34 @@ const confirmedResend = /^(?:و\s*)?(?:بعدين|بعدها|ثم)\s+(?:اعدت
 const unnamedSendLead = /(?:^|[\s،,؛;.!])(?:(?:ارسلت|بعثت)(ه|ها)|تم الارسال)$/u;
 const unnamedResend = /^(?:و\s*)?(?:بعدين|بعدها|ثم)\s+(?:ارسلت|بعثت)(ه|ها)\s+من جديد$/u;
 
-function reportsFailedSend(completion, delivery) {
+function failedSendNotice(completion, delivery) {
   const unnamed = unnamedSendLead.exec(completion[0]);
-  if (!unnamed && !failedSendLead.test(completion[0])) return false;
+  if (!unnamed && !failedSendLead.test(completion[0])) return null;
   const parts = delivery.replace(/[.!]+$/u, '').split(sendFailureSplit).map(clause => clause.trim());
   if (unnamed) {
     // A generic failure can withdraw "I sent it"; a failure naming another
     // item cannot. Only an explicit resend with the same suffix can undo it.
     const [failure, retry, ...rest] = parts[0] ? parts : parts.slice(1);
-    const match = failedSend.exec(failure ?? '') ?? bouncedEmail.exec(failure ?? '');
+    const clause = (failure ?? '').replace(fileSizeFailureReason, '');
+    const match = failedSend.exec(clause) ?? bouncedEmail.exec(clause.replace(mailboxBounceReason, ''));
     if (match && !match[1] && !match[2]) {
-      return !unnamed[1] || rest.length > 0 || unnamedResend.exec(retry ?? '')?.[1] !== unnamed[1];
+      return { subject: null, hasCause: false,
+        unresolved: !unnamed[1] || rest.length > 0 || unnamedResend.exec(retry ?? '')?.[1] !== unnamed[1] };
     }
-    if (unnamed[1]) return false;
+    if (unnamed[1]) return null;
   }
   const [subject, failure, retry, ...rest] = parts;
-  const match = failedSend.exec(failure ?? '') ?? bouncedEmail.exec(failure ?? '');
-  if (!subject || !match) return false;
+  const clause = (failure ?? '').replace(fileSizeFailureReason, '');
+  const bounceClause = clause.replace(mailboxBounceReason, '');
+  const bounced = bouncedEmail.exec(bounceClause);
+  const match = failedSend.exec(clause) ?? bounced;
+  if (!subject || !match) return null;
   const failedSubject = match[1] ?? match[2];
-  if (failedSubject && failedSubject !== subject) return false;
+  if (failedSubject && failedSubject !== subject) return null;
   const resend = confirmedResend.exec(retry ?? '')?.[1];
-  const completedSubject = bouncedEmail.test(failure) ? resend?.replace(/\s+من جديد$/u, '') : resend;
-  return rest.length > 0 || completedSubject !== subject;
+  const completedSubject = bounced ? resend?.replace(/\s+من جديد$/u, '') : resend;
+  return { subject, hasCause: (bounced ? bounceClause : clause) !== failure,
+    unresolved: rest.length > 0 || completedSubject !== subject };
 }
 
 // An explicit wrong email destination withdraws the send claim for this
@@ -817,8 +830,8 @@ function replyOutcome(text) {
   // Check the delivery clause, not a later comment about another file.
   const delivery = words.slice(completion.index + completion[0].length).trim();
   const detail = delivery.split(/[.،,؛;!]/u, 1)[0].trim();
-  if (withdrawnDelivery.test(delivery) || reportsFailedUpload(completion, delivery) || formalHalfDelivery.test(delivery) || reportsIncompletePages(delivery, completion.groups?.leadingSubject)
-      || reportsFailedSend(completion, delivery) || wrongEmailDelivery(completion, delivery)?.resent === false
+  if (withdrawnDelivery.test(delivery) || failedUploadNotice(completion, delivery)?.unresolved || formalHalfDelivery.test(delivery) || reportsIncompletePages(delivery, completion.groups?.leadingSubject)
+      || failedSendNotice(completion, delivery)?.unresolved || wrongEmailDelivery(completion, delivery)?.resent === false
       || reportsExplicitMissingPart(completion, delivery)
       || reportsExplicitAttachmentException(completion, delivery)
       || reportsMissingAttachment(delivery, completion.groups?.leadingSubject)
@@ -970,6 +983,10 @@ function deliverySubjectForReply(reply) {
   const wrongEmailSubject = wrongEmailDelivery(completion, delivery)?.subject;
   if (wrongEmailSubject && specificReportTitle.test(wrongEmailSubject)) {
     return { names: [wrongEmailSubject], standalone: true, requireMatch: true };
+  }
+  const failedTransfer = failedUploadNotice(completion, delivery) ?? failedSendNotice(completion, delivery);
+  if (failedTransfer?.hasCause && failedTransfer.subject && specificReportTitle.test(failedTransfer.subject)) {
+    return { names: [failedTransfer.subject], standalone: true, requireMatch: true };
   }
   // A bounded shortage already names the report. Keep that exact target
   // for a status update or a genuine resend without changing the outcome.

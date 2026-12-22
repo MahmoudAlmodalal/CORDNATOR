@@ -2368,6 +2368,10 @@ async function check(bundle, tooling) {
         complete: 'رفعته بس النسخة غلط، وبعدين رفعت النسخة الصح', remindBeforeConfirmation: true },
       { name: 'bounced-email-delivery', incomplete: 'بعثته بس الإيميل رجع، وبعدين رح أبعثه من جديد',
         complete: 'بعثته بس الإيميل رجع، وبعدين بعثته من جديد', remindBeforeConfirmation: true },
+      { name: 'file-size-send-failure', requestTitle: 'تقرير الحضور', competingTitle: 'تقرير المتابعة',
+        incomplete: 'أرسلت تقرير الحضور لكن الإرسال فشل بسبب حجم الملف، وبعدها أرسلت تقرير المتابعة',
+        complete: 'أرسلت تقرير الحضور لكن الإرسال فشل بسبب حجم الملف، وبعدها أعدت إرسال تقرير الحضور',
+        remindBeforeConfirmation: true },
       { name: 'wrong-email-destination', requestTitle: 'تقرير الحضور', competingTitle: 'تقرير المتابعة',
         incomplete: 'بعثت تقرير الحضور بس على إيميل غلط، وبعدين بعثت تقرير المتابعة للإيميل الصحيح',
         complete: 'بعثت تقرير الحضور بس على إيميل غلط، وبعدين أعدت إرسال تقرير الحضور إلى البريد الإلكتروني الصحيح',
@@ -2404,7 +2408,7 @@ async function check(bundle, tooling) {
       if (scenario.competingTitle) {
         await webhook({ message_id: 1807, text: '/pending مراجعة تسليم #أحمد' });
         assert.match(sends.at(-1).text, /رسالة #1803[^\n]+التكليف المقترح #1801/u);
-        assert.doesNotMatch(sends.at(-1).text, /التكليف المقترح #1810|الإيميل|البريد الإلكتروني/u);
+        assert.doesNotMatch(sends.at(-1).text, /التكليف المقترح #1810|الإيميل|البريد الإلكتروني|حجم الملف/u);
       }
 
       await restart();

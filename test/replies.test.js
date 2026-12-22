@@ -1295,6 +1295,50 @@ test('an empty file described after an unnamed upload does not complete the task
   assert.equal(dueReminderCount(db, now), 0);
 });
 
+test('a specific transfer failure cause keeps the named report open, not a nearby task', t => {
+  const { db, incoming } = fixture(t);
+  const { dueReminderCount } = require('../src/reminders');
+  db.exec(`
+    UPDATE tasks SET due_at='2026-05-10T07:00:00Z' WHERE id=1;
+    INSERT INTO tasks(id,trainer_id,title) VALUES (50,'a','تقرير المتابعة');
+    INSERT INTO messages(id,message_key,trainer_id,type,review,original_text,original_at,received_at,task_id) VALUES
+      (1,'test:request:1','a','request','recorded','أرسل تقرير الحضور','2026-05-10T06:00:00Z','2026-05-10T06:01:00Z',1),
+      (50,'test:request:50','a','request','recorded','أرسل تقرير المتابعة','2026-05-10T06:05:00Z','2026-05-10T06:06:00Z',50);
+  `);
+  const now = new Date('2026-05-10T10:00:00Z'), original = '2026-05-10T07:30:00Z';
+  const failed = 'أرسلت تقرير الحضور لكن الإرسال فشل بسبب حجم الملف';
+  const bounced = 'أرسلت تقرير الحضور، البريد ارتد لأن العنوان غير موجود';
+  const uploaded = 'رفعت تقرير الحضور بس الرفع فشل بسبب حجم الملف';
+  for (const [i, text] of [failed, bounced, uploaded, failed + '، وبعدها رح أرسله',
+    failed + '، وبعدها أرسلت تقرير المتابعة'].entries()) {
+    assert.equal(classify(text), 'reply', text);
+    assert.equal(replyOutcome(text), 'followup', text);
+    const id = i + 2;
+    prepareReply(db, incoming(id, text, 'a', original));
+    assert.deepEqual({ ...db.prepare('SELECT outcome,candidate_id FROM messages WHERE id=?').get(id) },
+      { outcome: 'followup', candidate_id: 1 });
+    assert.ok(confirmReply(db, id, 1));
+    assert.equal(dueReminderCount(db, now), 1);
+  }
+  for (const text of ['بعثته بس الإرسال فشل بسبب حجم المرفق', 'بعثته بس البريد ارتد لأن صندوق الوارد مليان']) {
+    assert.equal(replyOutcome(text), 'followup', text);
+  }
+  const complete = failed + '، وبعدها أعدت إرسال تقرير الحضور';
+  for (const text of [complete, uploaded + '، وبعدها أعدت رفع تقرير الحضور',
+    bounced + '، وبعدين أرسلت تقرير الحضور من جديد',
+    'بعثت تقرير الحضور، لكن إرسال تقرير المتابعة فشل بسبب الحجم',
+    'رفعت تقرير الحضور لكن رفع تقرير المتابعة فشل بسبب حجم الملف', 'بعثته بس الإيميل رجعلي رد عليه']) {
+    assert.equal(replyOutcome(text), 'done', text);
+  }
+  prepareReply(db, incoming(8, complete, 'a', original));
+  assert.deepEqual({ ...db.prepare('SELECT outcome,candidate_id FROM messages WHERE id=8').get() },
+    { outcome: 'done', candidate_id: 1 });
+  assert.equal(dueReminderCount(db, now), 1);
+  assert.ok(confirmReply(db, 8, 1));
+  assert.equal(dueReminderCount(db, now), 0);
+  assert.deepEqual(db.prepare('SELECT status FROM tasks ORDER BY id').all().map(row => row.status), ['done', 'waiting']);
+});
+
 test('an explicitly wrong uploaded version stays open until the correct version is confirmed', t => {
   const { db, incoming } = fixture(t);
   const { dueReminderCount } = require('../src/reminders');
