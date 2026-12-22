@@ -1125,6 +1125,33 @@ test('/pending combines trainer and deadline filters without losing the filter o
   assert.match(inbox[5], /\/pending اليوم id b/u);
 });
 
+test('/pending matches copied Arabic direction marks without broadening trainer scope', async t => {
+  const { request } = fixture(t, db => db.exec(`INSERT INTO trainers(id,name,alias,active) VALUES
+    ('a','أحمد حسن','أحمد',1),('b','أحمد علي','\u200fاحمد',1),('c','أحمد سابق','أحمد',0);
+    INSERT INTO tasks(id,trainer_id,title,status,due_at) VALUES
+    (1,'a','تكليف الأول','waiting','2026-01-15T11:00:00Z'),
+    (2,'b','تكليف الثاني','waiting','2026-01-15T11:00:00Z'),
+    (3,'c','تكليف سابق','done','2026-01-15T11:00:00Z');`));
+  const inbox = [];
+  const api = { async send(text) { inbox.push(text); }, async upload() { assert.fail('must not upload'); } };
+  const scoped = '/pending متأخر ';
+  await request(scoped + '#\u061cأحمد\u200f_حسن\u200e', api, 1, 8);
+  assert.deepEqual(inbox, []);
+  await request(scoped + '#\u061cأحمد\u200f_حسن\u200e', api, 1);
+  assert.match(inbox.at(-1), /تكليف الأول[^\n]+#1/u);
+  assert.doesNotMatch(inbox.at(-1), /تكليف الثاني|تكليف سابق/u);
+  await request(scoped + '#أحمد\u200e', api, 2);
+  assert.match(inbox.at(-1), /\/pending متأخر id a/u);
+  assert.match(inbox.at(-1), /\/pending متأخر id b/u);
+  assert.doesNotMatch(inbox.at(-1), /id c|تكليف الأول|تكليف الثاني|[\u061c\u200e\u200f]/u);
+  await request(scoped + 'id b', api, 3);
+  assert.match(inbox.at(-1), /تكليف الثاني[^\n]+#2/u);
+  assert.doesNotMatch(inbox.at(-1), /تكليف الأول|تكليف سابق/u);
+  await request(scoped + '#\u061c\u200f', api, 4);
+  assert.match(inbox.at(-1), /لم أجد مدربًا مطابقًا/u);
+  assert.doesNotMatch(inbox.at(-1), /تكليف الأول|تكليف الثاني/u);
+});
+
 test('/pending finds retired trainers with open tasks without offering them for new assignments', async t => {
   const { request } = fixture(t, db => {
     db.exec(`INSERT INTO trainers(id,name,alias,active) VALUES

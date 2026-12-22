@@ -10,7 +10,9 @@ function identify(db, message, config) {
 }
 
 function aliasKey(value) {
-  return String(value ?? '').normalize('NFKC').trim().replace(/^#/, '')
+  // Disregard direction marks that accompany copied Arabic tags, not
+  // the visible tag or the exact local ID used to resolve collisions.
+  return String(value ?? '').normalize('NFKC').replace(/[\u061c\u200e\u200f]/gu, '').trim().replace(/^#/, '')
     .replace(/[\u0610-\u061a\u0640\u064b-\u065f\u0670]/gu, '')
     .replace(/[أإآٱ]/gu, 'ا').replace(/[_\s]+/gu, ' ').trim().toLowerCase();
 }
