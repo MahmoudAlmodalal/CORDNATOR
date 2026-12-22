@@ -759,6 +759,30 @@ test('a written clock subtracts explicit numbered minutes without dropping the s
   }
 });
 
+test('explicit 24-hour subtraction next to a date works without the clock label', () => {
+  const anchor = '2026-12-31T13:00:00Z';
+  for (const text of [
+    'التسليم بكرا ١٧ إلا ١٠ دقائق',
+    'التسليم بكرا ١٧ إلا ١٠ دقائق مساءً',
+    'التسليم ٢٠٢٧-٠١-٠١ ١٧ إلا ١٠ دقايق',
+  ]) assert.equal(parseDue(text, anchor).dueAt, '2027-01-01T14:50:00.000Z', text);
+  assert.equal(parseDue('التسليم بكرا ٠٠ إلا ١٠ دقائق', anchor).dueAt, '2026-12-31T21:50:00.000Z');
+  assert.equal(parseDue('التسليم بكرا ١٧ إلا ١٠ صفحات', anchor).dueAt, '2027-01-01T21:59:00.000Z');
+  const invalid = parseDue('التسليم بكرا ١٧ إلا ٦٠ دقيقة', anchor);
+  assert.equal(invalid.dueAt, null);
+  assert.equal(invalid.draft.day, '2027-01-01');
+  assert.equal(invalid.draft.hour, null);
+  const foreign = parseDue('التسليم بكرا ١٧ إلا ١٠ دقائق بتوقيت دبي', anchor);
+  assert.equal(foreign.dueAt, null);
+  assert.equal(foreign.draft.zoneReview, true);
+  for (const ending of ['أو بكرا ١٨ إلا ١٠ دقائق', 'أو ١٨ إلا ١٠ دقائق', 'بدل ١٨ إلا ٥ دقائق', 'أو ١٨:٠٠']) {
+    const alternatives = parseDue('التسليم بكرا ١٧ إلا ١٠ دقائق ' + ending, anchor);
+    assert.equal(alternatives.dueAt, null, ending);
+    assert.equal(alternatives.draft.day, '2027-01-01', ending);
+    assert.equal(alternatives.draft.hour, null, ending);
+  }
+});
+
 test('a malformed planned time is clarified instead of defaulting to the end of the day', () => {
   const anchor = '2025-01-06T10:00:00Z';
   for (const text of ['بكرا الساعة ٥:٣', 'بكرا ١٧:', 'بكرا الساعة ٢٥:٠٠', 'بكرا ١٧:٧٠', 'بكرا ٥::٣٠']) {

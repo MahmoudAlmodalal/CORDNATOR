@@ -763,12 +763,26 @@ const inlineNamedHour = namedHour.replaceAll(String.raw`\s`, String.raw`[^\S\r\n
 const bareClockAtom = String.raw`(?<clock>(?<hour>\d{1,2}|${inlineNamedHour})(?:${inlineClockFractionGap}(?<fraction>${inlineClockFraction}))?)`;
 const adjacentClockPeriod = String.raw`${inlineSpace}(?:${clockQualifierWords})(?![\p{L}\p{M}\p{N}_])`;
 const dateAdjacentClock = dayPhrase(String.raw`(?:${fullDateEndpoint}|${relativeDayEndpoint})${inlineSpace}${bareClockAtom}(?=${adjacentClockPeriod})`, 'gu');
+// An explicit minute unit makes a 24-hour subtraction unambiguous even
+// without «الساعة» or a period. Don't treat day-adjacent counts as clocks.
+const unmarked24Hour = String.raw`(?:0{1,2}|1[3-9]|2[0-3])`;
+const alternateSubtraction = new RegExp(String.raw`^${inlineClockFractionGap}[،,]?${inlineClockFractionGap}(?:او|بدل(?:ا${inlineSpace}من)?|/)\s*${unmarked24Hour}${inlineSpace}${subtractMinutes}`, 'u');
+const dateAdjacentSubtraction = dayPhrase(String.raw`(?:${fullDateEndpoint}|${relativeDayEndpoint})${inlineSpace}(?<clock>(?<hour>${unmarked24Hour})${inlineSpace}(?<fraction>${subtractMinutes}))`, 'gu');
 function bareClockMatch(match) {
   const { clock, hour, fraction } = match.groups;
   return Object.assign([clock, hour, fraction], { index: match.index + match[0].length - clock.length });
 }
 function dateAdjacentClocks(text) {
-  return [...text.matchAll(dateAdjacentClock)].filter(match => !/[\r\n\u2028\u2029]/u.test(match[0])).map(bareClockMatch);
+  const clocks = new Map();
+  for (const pattern of [dateAdjacentSubtraction, dateAdjacentClock]) {
+    for (const match of text.matchAll(pattern)) {
+      if (/[\r\n\u2028\u2029]/u.test(match[0])) continue;
+      const clock = bareClockMatch(match);
+      // A clock with a qualifier can match both patterns.
+      clocks.set(clock.index, clock);
+    }
+  }
+  return [...clocks.values()].sort((a, b) => a.index - b.index);
 }
 
 // Inspect only the text immediately after a recognized clock. The period
@@ -1485,7 +1499,11 @@ function parseDueWording(normalized, anchorIso, anchor, delivery) {
   const ambiguousClock = new Set([...clauseClocks, ...compactClocks, ...colloquialCorrections.clocks].map(clockKey)).size > 1;
   const sameClauseDates = candidates.some(days => new Set(days).size > 1);
   const sharedClock = sameClauseDates && clauses.length === 1 && hasSharedNumberedDayClock(deadlineText, dates);
-  if (missingAnchor.includes(true) || adjacentClocks.length > 1 || ambiguousClock || (ambiguousDay && (!clockMatch || clauseClocks.length > 1
+  // A second clock can share the first clock's date. Do not overwrite
+  // the explicit subtraction by silently selecting a marked alternative.
+  const competingSubtractions = bareClocks.some(clock => /^الا\s+\d/u.test(clock[2] ?? '') &&
+    (markedClock || alternateSubtraction.test(deadlineText.slice(clock.index + clock[0].length))));
+  if (missingAnchor.includes(true) || adjacentClocks.length > 1 || competingSubtractions || ambiguousClock || (ambiguousDay && (!clockMatch || clauseClocks.length > 1
       || (sameClauseDates && !sharedClock)))) {
     // Keep a known day without taking one of its competing clocks. For
     // competing dates, don't borrow a clock from the unchosen date either.
