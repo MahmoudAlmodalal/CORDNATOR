@@ -4757,9 +4757,13 @@ test('cancelling a deadline draft keeps the written plan week but saving a new m
   assert.deepEqual(janOwned.values.slice(5), janSide);
 });
 
-test('a deferred cleanup in the previous month does not rewrite the destination on retry', async t => {
-  const db = openDb();
-  t.after(() => db.close());
+for (const coldRestore of [false, true]) test(coldRestore
+  ? 'a restored December cleanup retries without rewriting the confirmed January plan'
+  : 'a deferred cleanup in the previous month does not rewrite the destination on retry', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'trainer-sheets-prior-month-cleanup-'));
+  const source = join(dir, 'source.sqlite');
+  let db = openDb(source);
+  t.after(() => { db.close(); rmSync(dir, { recursive: true, force: true }); });
   const dec = 'fixture-prior-month', jan = 'fixture-next-month';
   const trainer = { id: 'a', name: 'مدرّب تجريبي', google_sheets: { '2025-12': dec, '2026-01': jan } };
   loadTrainers(db, [trainer]);
@@ -4811,11 +4815,22 @@ test('a deferred cleanup in the previous month does not rewrite the destination 
   assert.equal(owned(decRows).length, 1, 'the failed operation did not remove the old row');
   assert.equal(owned(janRows)[0].values[2].userEnteredValue.stringValue, '2026-01-01 00:15');
   const writtenJanuary = structuredClone(january);
+  let cold;
+  if (coldRestore) {
+    cold = restoreVerifiedSheetsCopy(t, db);
+    assert.match(cold.validation.stderr, /Google Sheets workbooks with unconfirmed writes: 1\./u);
+    assert.doesNotMatch(cold.validation.stdout + cold.validation.stderr,
+      /fixture-(?:prior|next)-month|ملاحظة ديسمبر اليدوية|صف يناير اليدوي/u);
+    db.close();
+    cold.sourceBytes = readFileSync(source);
+    db = openDb(cold.restored);
+  }
   const failed = await report('/sync id a');
   assert.match(failed, /الملفات: 2 · بها مشكلة: 1/u);
   assert.match(failed, /2025-12[^\n]+الملف غير متاح مؤقّتًا[^\n]+مؤجّل حتى نحو 2025-12-28 12:03/u);
   assert.match(failed, /2026-01[^\n]+آخر نجاح مؤكّد: 2025-12-28 12:01/u);
-  assert.doesNotMatch(await report('/sync 2026-01 id a'), /غير متاح مؤقّتًا|2025-12 ·/u);
+  assert.match(await report('/sync 2025-12 id a'), /آخر كتابة بلا تأكيد محفوظ/u);
+  assert.doesNotMatch(await report('/sync 2026-01 id a'), /غير متاح مؤقّتًا|2025-12 ·|بلا تأكيد محفوظ/u);
 
   rejectCleanup = false;
   const attemptsBeforeRetry = [...attempts], readsBeforeRetry = [...reads];
@@ -4834,7 +4849,11 @@ test('a deferred cleanup in the previous month does not rewrite the destination 
   assert.deepEqual(janRows[5], manualJanuary);
   const recovered = await report('/sync id a');
   assert.match(recovered, /الملفات: 2 · بها مشكلة: 0/u);
-  assert.doesNotMatch(recovered, /غير متاح مؤقّتًا|مؤجّل حتى نحو/u);
+  assert.doesNotMatch(recovered, /غير متاح مؤقّتًا|مؤجّل حتى نحو|بلا تأكيد محفوظ/u);
+  if (cold) {
+    assert.deepEqual(readFileSync(source), cold.sourceBytes);
+    assert.deepEqual(readFileSync(cold.backup), cold.backupBytes);
+  }
 });
 
 for (const coldRestore of [false, true]) test(coldRestore
