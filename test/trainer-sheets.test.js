@@ -70,6 +70,27 @@ test('an explicitly separated Arabic percent sign may precede one valid KPI scor
   }
 });
 
+test('an exact Arabic percentage phrase preserves KPI boundaries and grouped review', () => {
+  const base = 'تقييم جودة الشرح للأسبوع الرابع';
+  const december = base + '، شهر ٢٠٢٦-١٢';
+  const note = 'تفصيل تجريبي:  كما ورد';
+  assert.deepEqual(kpiEntry(base + ' بنسبة ٨٠٪'), { criterion: 2, week: 4, score: 0.8 });
+  assert.deepEqual(kpiEntry(december + ' بنسبة ٨٠٫٥%\r\n' + note),
+    { criterion: 2, week: 4, month: '2026-12', score: 0.805, notes: note });
+  assert.equal(classify(december + ' بنسبة ٨٠٪'), 'note');
+  assert.equal(explicitKpiMonth(december + ' بنسبة ٨٠٪'), '2026-12');
+  const bundle = base + ' بنسبة ٨٠٪\nتقييم جودة التلاخيص للأسبوع الرابع: ٦٠٪';
+  assert.equal(hasMultipleKpiScores(bundle), true);
+
+  for (const text of [
+    base + ' بنسبة ٨٠', base + 'بنسبة ٨٠٪', base + ' بنسبة٨٠٪', base + ' بنسبة بنسبة ٨٠٪',
+    base + ' بنسبة تقريبًا ٨٠٪', base + ' بنسبة ٨٠٪ أو ٩٠٪', base + ' بنسبة ١٠١٪', base + ' بنسبة -١٪',
+    'تقييم جودة الشرح العام للأسبوع الرابع بنسبة ٨٠٪',
+    base + ' شهر ٢٠٢٦-١٣ بنسبة ٨٠٪', december + ' شهر ٢٠٢٧-٠١ بنسبة ٨٠٪',
+    december + ' للأسبوع الأول بنسبة ٨٠٪',
+  ]) assert.equal(kpiEntry(text), null, text);
+});
+
 test('a copied dash in a named KPI month preserves canonical routing', () => {
   const header = 'جودة الشرح للأسبوع ٤، شهر ';
   for (const separator of ['-', '‐', '‑', '–']) {
@@ -1104,7 +1125,7 @@ test('a KPI report written in January can name December without touching the Jan
   const insert = db.prepare(`INSERT INTO messages(message_key,original_text,original_at,received_at,trainer_id,type,review)
     VALUES(?,?,?,?,'a','note','recorded')`);
   const archive = (text, authored = received) => insert.run(`kpi:${++counter}`, text, authored, received);
-  const text = 'تقييم جودة الشرح للأسبوع ٤، شهر: ٢٠٢٦–١٢: ٨٠٫٥٪.';
+  const text = 'تقييم جودة الشرح للأسبوع ٤، شهر: ٢٠٢٦–١٢ بنسبة ٨٠٫٥٪.';
   assert.equal(classify(text), 'note');
   assert.equal(explicitKpiMonth(text), '2026-12');
   archive(text);

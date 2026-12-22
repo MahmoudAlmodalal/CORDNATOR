@@ -120,7 +120,10 @@ const trailingPercentScore = new RegExp(String.raw`^(?:تقييم|KPI)\s+(.+?)\s
 // Some RTL editors put the Arabic percent sign first. Require an explicit score delimiter.
 const leadingPercentScore = new RegExp(String.raw`^(?:تقييم|KPI)\s+(.+?[^\s:=])\s*[:=]${kpiScoreSpacing}٪${kpiScoreSpacing}${kpiAmount}${kpiScoreEnd}`, 'iu');
 
-const kpiScoreMatch = title => trailingPercentScore.exec(title) ?? leadingPercentScore.exec(title);
+// A complete score may use the spoken delimiter “بنسبة” instead of a colon.
+const phrasedPercentScore = new RegExp(String.raw`^(?:تقييم|KPI)\s+(.+?[^\s:=])\s+بنسبة\s+${kpiScoreSpacing}${kpiAmount}${kpiScoreSpacing}[%٪]${kpiScoreEnd}`, 'iu');
+
+const kpiScoreMatch = title => phrasedPercentScore.exec(title) ?? trailingPercentScore.exec(title) ?? leadingPercentScore.exec(title);
 
 const commentLabel = /^(خطة|ملاحظة)\s+(.+)$/u;
 const unfinishedCommentLabel = new RegExp(String.raw`(?:^|[\s،,])(?:شهر|${weekLabelWord})$`, 'u');
