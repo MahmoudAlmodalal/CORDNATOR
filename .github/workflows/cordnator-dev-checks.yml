@@ -26,14 +26,18 @@ jobs:
       - name: Install locked dependencies
         run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Run offline tests
+        id: offline_tests
         run: npm test
       - name: Check types
+        id: typecheck
         run: npm run typecheck
       - name: Test the package with only runtime dependencies
+        id: runtime_package
         run: |
           npm ci --omit=dev --ignore-scripts --no-audit --no-fund
           npm run test:package
       - name: Build and smoke-test the Cloudflare Worker without deploying
+        id: worker_smoke
         run: |
           set -eu
           tmp="$(mktemp -d)"
@@ -53,6 +57,35 @@ jobs:
             echo "::error::Worker runtime smoke timed out or was killed; see the last completed probe above."
           fi
           exit "$smoke_status"
+
+      - name: Summarize development checks
+        if: ${{ always() }}
+        shell: bash
+        env:
+          OFFLINE_OUTCOME: ${{ steps.offline_tests.outcome }}
+          TYPE_OUTCOME: ${{ steps.typecheck.outcome }}
+          PACKAGE_OUTCOME: ${{ steps.runtime_package.outcome }}
+          WORKER_OUTCOME: ${{ steps.worker_smoke.outcome }}
+        run: |
+          set -euo pipefail
+          status_label() {
+            case "$1" in
+              success) echo 'Passed' ;;
+              failure) echo 'Failed' ;;
+              cancelled) echo 'Cancelled' ;;
+              skipped|'') echo 'Not run' ;;
+              *) echo 'Unknown' ;;
+            esac
+          }
+          {
+            printf '## Development checks: %s\n\n' "$GITHUB_SHA"
+            printf '| Check | Result |\n| --- | --- |\n'
+            printf '| Offline tests | %s |\n' "$(status_label "$OFFLINE_OUTCOME")"
+            printf '| Type check | %s |\n' "$(status_label "$TYPE_OUTCOME")"
+            printf '| Package with runtime dependencies only | %s |\n' "$(status_label "$PACKAGE_OUTCOME")"
+            printf '| Worker dry run and local restart | %s |\n' "$(status_label "$WORKER_OUTCOME")"
+            printf '\nSynthetic checks only. No production deployment or live provider verification.\n'
+          } >> "$GITHUB_STEP_SUMMARY"
 
   n8n-registration:
     runs-on: ubuntu-24.04
@@ -86,6 +119,7 @@ jobs:
           node-version: '22'
           package-manager-cache: false
       - name: Build and verify n8n registration without provider access
+        id: n8n_smoke
         if: steps.n8n_changes.outputs.run == 'true'
         shell: bash
         run: |
@@ -393,3 +427,30 @@ jobs:
           # App readiness alone must also pass with the custom extension disabled.
           boot_and_check absent --tmpfs /tmp/cordnator-empty-extensions:ro,mode=0755 \
             -e N8N_CUSTOM_EXTENSIONS=/tmp/cordnator-empty-extensions
+
+      - name: Summarize n8n verification
+        if: ${{ always() }}
+        shell: bash
+        env:
+          N8N_OUTCOME: ${{ steps.n8n_smoke.outcome }}
+          N8N_GATE_OUTCOME: ${{ steps.n8n_changes.outcome }}
+          N8N_REQUIRED: ${{ steps.n8n_changes.outputs.run }}
+        run: |
+          set -euo pipefail
+          case "$N8N_OUTCOME" in
+            success) result='Passed' ;;
+            failure) result='Failed' ;;
+            cancelled) result='Cancelled' ;;
+            skipped|'')
+              if [[ "$N8N_GATE_OUTCOME" == 'success' && "$N8N_REQUIRED" == 'false' ]]; then
+                result='Not run (no n8n runtime changes)'
+              else
+                result='Not run (check earlier steps)'
+              fi ;;
+            *) result='Unknown' ;;
+          esac
+          {
+            printf '## n8n verification: %s\n\n' "$GITHUB_SHA"
+            printf 'Isolated registration and inactive workflow import: **%s**.\n\n' "$result"
+            printf 'No production deployment or live provider verification.\n'
+          } >> "$GITHUB_STEP_SUMMARY"
