@@ -596,8 +596,9 @@ function enterDueDate(draft, text) {
 function enterDueTime(draft, text) {
   if (!draft?.day || typeof text !== 'string') return null;
   const normalized = normalize(text.trim()).replace(localReplyZone, '');
-  if (draft.alternatives || draft.nightBoundary) {
-    // Do not borrow the old period or silently move to a different day.
+  if (draft.alternatives || draft.nightBoundary || draft.beforeHour) {
+    // Replacing the clock must not inherit the old period or subtraction,
+    // or silently move to a different day.
     const fresh = freshClockDraft(draft);
     return fresh ? preciseClockResult(enterNormalizedDueTime(fresh, normalized), fresh.day) : null;
   }
@@ -1602,7 +1603,7 @@ function duePrompt(draft) {
     text: timeHint + (draft.invalidCorrectionClockReview ? 'الساعة المصححة غير صالحة. ردّ بوقت دقيق مثل 17:30، أو اختر الفترة ثم الساعة.'
       : draft.replacedClockReview ? 'ورد استبدال للساعة. ردّ بوقت دقيق مثل 17:30، أو اختر الفترة ثم الساعة.'
       : draft.clockRangeReview ? 'المذكور نطاق ساعات. ردّ بوقت دقيق واحد مثل 17:30، أو اختر الفترة ثم الساعة.'
-      : draft.hour === null ? 'اختر الفترة أو ردّ على البطاقة بوقت دقيق مثل 17:30 أو ٥ ونص مساءً.'
+      : (draft.hour === null || draft.beforeHour) ? 'اختر الفترة أو ردّ على البطاقة بوقت دقيق مثل 17:30 أو ٥ ونص مساءً.'
         : 'في أي فترة يحين الموعد؟') + typedReplacement,
     options: [{ label: 'صباحًا', value: 'am' }, { label: 'مساءً', value: 'pm' }],
   };

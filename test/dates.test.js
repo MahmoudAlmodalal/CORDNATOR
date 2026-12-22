@@ -811,6 +811,22 @@ test('written minute amounts use the same subtraction and ambiguity rules as dig
   }
 });
 
+test('an exact clock reply replaces a pending subtraction without carrying its minutes or date', () => {
+  const anchor = '2026-12-31T13:00:00Z';
+  const { draft } = parseDue('التسليم بكرا الساعة ٥ إلا عشر دقائق', anchor);
+  const restored = JSON.parse(JSON.stringify(draft));
+  assert.match(duePrompt(restored).text, /ردّ على البطاقة بوقت دقيق/u);
+  assert.equal(clarifyDue(restored, 'pm').dueAt, '2027-01-01T14:50:00.000Z');
+  assert.equal(enterDueTime(restored, 'الساعة ٦ المسا').dueAt, '2027-01-01T16:00:00.000Z');
+  assert.equal(enterDueTime(restored, '١٨:٠٠ بتوقيت القدس').dueAt, '2027-01-01T16:00:00.000Z');
+  assert.equal(enterDueTime(restored, '٦ ونص المسا').dueAt, '2027-01-01T16:30:00.000Z');
+  for (const invalid of ['٦', 'الساعة ٦', '٦ صفحات', '١٨:٠٠ بتوقيت دبي', '٠٠ إلا عشر دقائق']) {
+    assert.equal(enterDueTime(restored, invalid), null, invalid);
+  }
+  assert.equal(enterDueDate(restored, '٢ يناير ٢٠٢٧ الساعة ٦ المسا').dueAt, '2027-01-02T16:00:00.000Z');
+  assert.deepEqual(restored, draft, 'previewing a replacement does not change the original draft');
+});
+
 test('a malformed planned time is clarified instead of defaulting to the end of the day', () => {
   const anchor = '2025-01-06T10:00:00Z';
   for (const text of ['بكرا الساعة ٥:٣', 'بكرا ١٧:', 'بكرا الساعة ٢٥:٠٠', 'بكرا ١٧:٧٠', 'بكرا ٥::٣٠']) {
