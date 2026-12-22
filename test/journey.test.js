@@ -5593,6 +5593,54 @@ for (const kind of ['document', 'voice', 'audio']) test(
   assert.equal(status(), 'done');
 });
 
+test('forwarded document format metadata does not verify a caption or confirm a delivery', async t => {
+  const { db, cards, forward, update, chat, api } = fixture(t);
+  await forward(1, 'أرسل تقرير الحضور بتاريخ 2025-01-10 الساعة ١٦', 42);
+  const caption = 'أرسلت تقرير الحضور PDF بدل صيغة Word المطلوبة، وبعدها أعدت إرسال تقرير الحضور بصيغة DOCX';
+  const pdf = { file_name: 'synthetic-private-name.pdf', mime_type: 'application/pdf' };
+  const docx = { file_name: 'synthetic-private-name.docx',
+    mime_type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' };
+  const cases = [
+    { metadata: pdf, caption },
+    { metadata: docx, caption },
+    { metadata: {}, caption },
+    { metadata: pdf },
+  ];
+  const providerCalls = [];
+  for (const method of ['getFile', 'download', 'sendDocument']) api[method] = async () => providerCalls.push(method);
+  for (const [index, input] of cases.entries()) {
+    const message_id = index + 2;
+    await update({ message: {
+      chat, from: { id: 11 }, message_id, date: 1736334000 + index,
+      forward_origin: { type: 'user', sender_user: { id: 42 }, date: 1736157660 + index },
+      document: { file_id: 'synthetic-file-' + index, ...input.metadata },
+      ...(input.caption ? { caption: input.caption } : {}),
+    } });
+    const card = cards.get(1001 + index);
+    assert.ok(card);
+    assert.doesNotMatch(card.text, /synthetic-file-|synthetic-private-name|application\//u);
+    const row = db.prepare('SELECT * FROM messages WHERE id=?').get(message_id);
+    assert.equal(row.original_text, input.caption ?? '');
+    assert.doesNotMatch(JSON.stringify(row), /synthetic-file-|synthetic-private-name|application\//u);
+    assert.equal(row.review, 'pending');
+    assert.equal(row.task_id, null);
+    if (input.caption) {
+      assert.equal(row.type, 'reply');
+      assert.equal(row.outcome, 'done');
+      assert.equal(row.candidate_id, 1);
+      assert.match(card.text, /بانتظار التأكيد/u);
+    } else {
+      assert.equal(row.type, 'unknown');
+      assert.equal(row.outcome, null);
+      assert.equal(row.candidate_id, null);
+      assert.match(card.text, /لا يوجد نصّ أو تعليق محفوظ/u);
+    }
+  }
+  assert.deepEqual(providerCalls, []);
+  assert.deepEqual({ ...db.prepare('SELECT status,last_reply_id,last_reminder_for FROM tasks WHERE id=1').get() },
+    { status: 'waiting', last_reply_id: null, last_reminder_for: null });
+});
+
 test('a range typed during a deadline edit does not replace the saved hour', async t => {
   const now = new Date('2026-12-16T10:00:00Z');
   const { db, cards, forward, press, update, chat, api } = fixture(t, now);
