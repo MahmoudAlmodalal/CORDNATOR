@@ -2016,14 +2016,17 @@ test('/pending خارج المراجعة finds archived unlinked replies without
 
 test('private reply lists distinguish unconfirmed card delivery from unsent cards', async t => {
   const { request, filename } = fixture(t, db => {
-    const row = db.prepare(`INSERT INTO messages(id,message_key,received_at,original_text,type,review,card_id,card_creation_unconfirmed,pending_view)
-      VALUES (?,?,'2026-01-15T09:00:00Z','private reply','reply',?,?,?,'{}')`);
+    db.exec("INSERT INTO trainers(id,name) VALUES ('a','أحمد'),('b','سارة');");
+    const row = db.prepare(`INSERT INTO messages(id,message_key,received_at,original_text,type,review,card_id,card_creation_unconfirmed,pending_view,trainer_id,outcome)
+      VALUES (?,?,'2026-01-15T09:00:00Z','private reply','reply',?,?,?,'{}',?,?)`);
     for (const [group, review] of ['pending', 'excluded'].entries()) {
       for (const [i, [card, uncertain]] of [[null, 0], [null, 1], [400 + group, 0]].entries()) {
         const id = 3 * group + i + 1;
-        row.run(id, `fixture:${id}`, review, card, uncertain);
+        row.run(id, `fixture:${id}`, review, card, uncertain, 'a', review === 'pending' ? 'followup' : null);
       }
     }
+    row.run(9, 'fixture:9', 'pending', null, 1, 'b', 'followup');
+    row.run(10, 'fixture:10', 'pending', null, 1, 'a', 'done');
   });
   const readCards = () => {
     const db = openDb(filename);
@@ -2038,7 +2041,7 @@ test('private reply lists distinguish unconfirmed card delivery from unsent card
     async card() { assert.fail('listing replies must not deliver cards'); },
     async upload() { assert.fail('listing replies must not upload'); },
   };
-  await request('/pending مراجعة', api, 130);
+  await request('/pending مراجعة متابعة id a', api, 130);
   await request('/pending خارج المراجعة', api, 131);
   for (const [i, text] of inbox.entries()) {
     const rows = text.split('\n').filter(line => line.startsWith('•'));
@@ -2047,9 +2050,20 @@ test('private reply lists distinguish unconfirmed card delivery from unsent card
     assert.match(rows[1], /لم يتأكّد وصول البطاقة$/u);
     assert.doesNotMatch(rows[2], /لم تُرسل|لم يتأكّد/u);
     assert.match(text, new RegExp('^/review ' + (3 * i + 1) + '$', 'mu'));
-    assert.doesNotMatch(text, /private reply/u);
+    assert.doesNotMatch(text, /private reply|راجع المحادثة قبل استخدام الأمر التالي/u);
   }
-  assert.equal(inbox.length, 2);
+  await request('/pending مراجعة متابعة بعد 1 id a', api, 132);
+  await request('/pending خارج المراجعة بعد 4', api, 133);
+  for (const [i, reply] of [2, 5].entries()) {
+    const text = inbox[i + 2];
+    assert.ok(text.includes(`قد تكون بطاقة الردّ #${reply} وصلت؛ راجع المحادثة قبل استخدام الأمر التالي.\nلفتح البطاقة، انسخ الأمر كما هو:\n/review ${reply}\n`));
+    assert.doesNotMatch(text, /رسالة #(9|10) |private reply/u);
+    assert.ok(text.length <= 4096);
+  }
+  await request('/pending مراجعة متابعة بعد 2 id a', api, 134);
+  assert.match(inbox[4], /^\/review 3$/mu);
+  assert.doesNotMatch(inbox[4], /راجع المحادثة قبل استخدام الأمر التالي/u);
+  assert.equal(inbox.length, 5);
   assert.deepEqual(readCards(), before);
 });
 
@@ -2078,8 +2092,8 @@ test('private review continuation includes every reply when 20 rows would exceed
   const { request } = fixture(t, db => {
     db.prepare("INSERT INTO trainers(id,name,active) VALUES (?,?,1)").run(trainer, 'س'.repeat(120));
     const task = db.prepare("INSERT INTO tasks(id,trainer_id,title) VALUES(?,?,'private task')");
-    const reply = db.prepare(`INSERT INTO messages(id,message_key,trainer_id,received_at,original_text,type,review,candidate_id,outcome)
-      VALUES (?,?,?,'invalid','private reply','reply','pending',?,'followup')`);
+    const reply = db.prepare(`INSERT INTO messages(id,message_key,trainer_id,received_at,original_text,type,review,candidate_id,outcome,card_creation_unconfirmed,pending_view)
+      VALUES (?,?,?,'invalid','private reply','reply','pending',?,'followup',1,'{}')`);
     for (const [i, id] of expected.entries()) {
       task.run(base + i, trainer);
       reply.run(id, `fixture:${i}`, trainer, base + i);
@@ -2098,6 +2112,7 @@ test('private review continuation includes every reply when 20 rows would exceed
     assert.ok(ids.length > 0 && ids.length <= 20);
     if (!i) assert.match(text, new RegExp('عرض أقدم ' + ids.length + ' ردًّا', 'u'));
     assert.match(text, new RegExp('^/review ' + ids[0] + '$', 'mu'));
+    assert.ok(text.includes(`قد تكون بطاقة الردّ #${ids[0]} وصلت؛ راجع المحادثة قبل استخدام الأمر التالي.`));
     received.push(...ids);
     command = text.match(/^لبقية الردود، انسخ الأمر:\n(\/pending [^\n]+)$/mu)?.[1];
     if (!command) assert.doesNotMatch(text, /لبقية الردود، انسخ الأمر|^\/pending/mu);

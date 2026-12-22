@@ -331,7 +331,12 @@ async function check(bundle, tooling) {
     assert.ok(!proposalReport.text.includes(replyText));
     assert.equal(proposalReport.reply_parameters?.message_id, 11);
     assert.equal(sends.length, beforeReply + 1, 'the report did not recreate the missing card');
-    assert.equal(edits.length, beforeProposalList, 'the proposal list does not open a card');
+    const reviewList = { message_id: 9900015, text: '/pending مراجعة تسليم #أحمد' };
+    await webhook(reviewList);
+    assert.match(sends.at(-1).text, /قد تكون بطاقة الردّ #10 وصلت؛ راجع المحادثة قبل استخدام الأمر التالي\.\nلفتح البطاقة، انسخ الأمر كما هو:\n\/review 10$/mu);
+    assert.ok(!sends.at(-1).text.includes(replyText));
+    assert.equal(sends.length, beforeReply + 2, 'the review queue only sent the requested report');
+    assert.equal(edits.length, beforeProposalList, 'the reply lists do not open a card');
     assert.deepEqual(downloads, [...bothFiles, ...bothFiles]);
     // This fixture knows no card was delivered on the failed attempt. Only
     // the explicit coordinator command is allowed to trigger a fresh send.
@@ -340,11 +345,14 @@ async function check(bundle, tooling) {
     const replyCard = sends.at(-1), replyCardId = 100 + sends.length;
     assert.match(replyCard.text, /رفعت تقرير الحضور/u);
     await webhook(shortcut);
-    assert.equal(sends.length, beforeReply + 2, 'the command replay did not send a second card');
+    assert.equal(sends.length, beforeReply + 3, 'the command replay did not send a second card');
     assert.equal(edits.length, beforeProposalList);
     await webhook({ message_id: 9900012, text: '/pending رد مقترح #أحمد' });
     assert.match(sends.at(-1).text, /بانتظار الرد[^\n]+ردّ مقترح بانتظار التأكيد · \/review 10 · #1/u);
     assert.doesNotMatch(sends.at(-1).text, /لم يتأكّد وصول البطاقة|لم تُرسل البطاقة|رفعت تقرير الحضور/u);
+    await webhook({ ...reviewList, message_id: 9900016 });
+    assert.match(sends.at(-1).text, /^\/review 10$/mu);
+    assert.doesNotMatch(sends.at(-1).text, /قد تكون بطاقة الردّ #10 وصلت|لم يتأكّد وصول البطاقة/u);
     const knownShortcut = { ...shortcut, message_id: 9900013 };
     rejectNextEdit = true;
     await webhook(knownShortcut, null);

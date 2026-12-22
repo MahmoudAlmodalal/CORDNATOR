@@ -496,9 +496,11 @@ function receivedCursor(db, received, after, trainerId) {
     : { sql: `AND (${received} IS NULL OR (${received}, m.id) > (?, ?))`, params: [anchor.received, after] };
 }
 
-function missingCardHint({ card_id, card_creation_unconfirmed }, explainBeforeOpening = false) {
-  if (card_id > 0) return '';
-  if (card_creation_unconfirmed !== 1) return ' · لم تُرسل البطاقة بعد';
+const cardMayHaveArrived = ({ card_id, card_creation_unconfirmed }) => !(card_id > 0) && card_creation_unconfirmed === 1;
+
+function missingCardHint(row, explainBeforeOpening = false) {
+  if (row.card_id > 0) return '';
+  if (!cardMayHaveArrived(row)) return ' · لم تُرسل البطاقة بعد';
   return ' · لم يتأكّد وصول البطاقة'
     + (explainBeforeOpening ? '؛ راجع المحادثة قبل فتحها من جديد' : '');
 }
@@ -571,7 +573,12 @@ function reviewReport(db, view, after, trainer, kind) {
     const hasMore = nextRows.length > count;
     const lines = [heading];
     if (after === undefined && hasMore) lines.push(`عرض أقدم ${count} ردًّا.`);
-    lines.push(...rows.slice(0, count), 'أوقات التحويل بتوقيت القدس.', ...openCardLines('review', nextRows[0].id, count > 1));
+    lines.push(...rows.slice(0, count), 'أوقات التحويل بتوقيت القدس.');
+    const firstReply = nextRows[0];
+    if (cardMayHaveArrived(firstReply)) {
+      lines.push(`قد تكون بطاقة الردّ #${firstReply.id} وصلت؛ راجع المحادثة قبل استخدام الأمر التالي.`);
+    }
+    lines.push(...openCardLines('review', firstReply.id, count > 1));
     if (hasMore) lines.push('لبقية الردود، انسخ الأمر:', reviewCommand(view, nextRows[count - 1].id, trainer?.id, kind));
     return lines.join('\n');
   };
