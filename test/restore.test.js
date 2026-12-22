@@ -193,6 +193,71 @@ for (const deadlineEdit of ['none', 'same instant', 'rescheduled']) test(
   assert.deepEqual(readFileSync(source), original, 'retries never update the source backup');
 });
 
+test('a cold restore sends a repeated-hour reminder only at the coordinator’s chosen occurrence', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'trainer-restore-repeated-hour-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const source = join(dir, 'private-clock-source.sqlite'), restored = join(dir, 'restored.sqlite');
+  const chat = { id: 7, type: 'private' }, from = { id: 7 };
+  const trainers = [{ id: 'a', name: 'مدرب تجريبي', telegram_id: '22' }];
+  const cards = new Map(), reminders = [], uploads = [];
+  let wall = Date.parse('2025-10-25T09:00:00Z');
+  const execute = (filename, update) => run({
+    filename, trainers, update, now: new Date(wall), clock: () => wall,
+    config: { chatId: 7, coordinatorId: 7 },
+    api: {
+      async card(id, card) { const key = id ?? 100 + cards.size; cards.set(key, card); return key; },
+      async answer() {},
+      async send(text, replyTo) {
+        if (/^(?:فات|حان) موعد تكليف/u.test(text)) reminders.push({ text, replyTo });
+      },
+      async upload(name) { uploads.push(name); },
+    },
+  });
+  const saved = filename => {
+    const db = openDb(filename);
+    try { return { ...db.prepare('SELECT due_at,due_draft,last_reminder_for FROM tasks WHERE id=1').get() }; }
+    finally { db.close(); }
+  };
+  await execute(source, { message: {
+    message_id: 1, chat, from, date: wall / 1000, text: 'أرسل تقرير الحضور ٢٦ أكتوبر ٢٠٢٥ الساعة ١:٣٠ صباحًا',
+    forward_origin: { type: 'user', sender_user: { id: 22 }, date: wall / 1000 },
+  } });
+  const cardId = 100;
+  const button = cards.get(cardId).reply_markup.inline_keyboard.flat()
+    .find(button => button.text === '2025-10-26 01:30 (الثانية)');
+  assert.ok(button);
+  assert.equal(saved(source).due_at, null);
+  await execute(source, { callback_query: { id: 'fixture-choice', data: button.callback_data, from,
+    message: { chat, message_id: cardId } } });
+  assert.match(cards.get(cardId).text, /^الموعد: 2025-10-26 01:30 \(الثانية\)$/mu);
+  const chosen = '2025-10-25T23:30:00.000Z';
+  const chosenState = { due_at: chosen, due_draft: null, last_reminder_for: null };
+  assert.deepEqual(saved(source), chosenState);
+  const original = readFileSync(source), previousUploads = uploads.length;
+  const checked = spawnSync(process.execPath, [resolve(__dirname, '../scripts/check-backup.js'), source],
+    { cwd: dir, env: {}, encoding: 'utf8' });
+  assert.equal(checked.status, 0, checked.stderr);
+  assert.match(checked.stdout, /passed its local integrity check/u);
+  assert.doesNotMatch(checked.stdout + checked.stderr, /private-clock-source|تقرير الحضور/u);
+  copyFileSync(source, restored);
+  assert.deepEqual(saved(restored), chosenState);
+  for (const earlier of ['2025-10-25T22:30:00Z', '2025-10-25T23:29:59Z']) {
+    wall = Date.parse(earlier);
+    await execute(restored);
+    assert.deepEqual(reminders, []);
+    assert.deepEqual(saved(restored), chosenState);
+  }
+  wall = Date.parse(chosen);
+  await execute(restored);
+  await execute(restored);
+  assert.equal(reminders.length, 1);
+  assert.equal(reminders[0].replyTo, cardId);
+  assert.match(reminders[0].text, /الموعد: 2025-10-26 01:30 \(الثانية\) بتوقيت القدس/u);
+  assert.deepEqual(saved(restored), { ...chosenState, last_reminder_for: chosen });
+  assert.equal(uploads.length, previousUploads);
+  assert.deepEqual(readFileSync(source), original);
+});
+
 test('restoring an archived reply leaves it outside review until the coordinator reopens it', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'trainer-restore-review-'));
   t.after(() => rmSync(dir, { recursive: true }));
