@@ -2668,10 +2668,22 @@ async function check(bundle, tooling) {
     assert.deepEqual(downloads.slice(oldDownloads), bothFiles);
     await runtime.dispose();
     runtime = undefined;
+    runtime = boot();
+    const disabledDamagedExport = await status(18362);
+    assert.match(disabledDamagedExport, /الرفع إلى OneDrive غير مفعّل في نسخة Cloudflare/u);
+    assert.match(disabledDamagedExport, /تأكيد رفع الأرشيف المحفوظ غير صالح/u);
+    assert.match(disabledDamagedExport, /تعذّر قراءة نتيجة محاولة الرفع المحفوظة[^\n]+قبل تفعيل الرفع/u);
+    assert.equal(disabledDamagedExport.match(/\/export\b/gu)?.length, 1);
+    assert.doesNotMatch(disabledDamagedExport, /synthetic-private|HTTP 429|تأكّد رفع الأرشيف/u);
+    assert.deepEqual(downloads.slice(oldDownloads), bothFiles);
+    assert.equal(unexpectedPreviewUploads, oldRequests);
+    await runtime.dispose();
+    runtime = undefined;
     const damagedExportSaved = new DatabaseSync(unchangedFile, { readOnly: true });
     try { assert.deepEqual(savedExportParts(damagedExportSaved), damagedExportBefore); }
     finally { damagedExportSaved.close(); }
     console.log('Local workerd offered a fresh Telegram download despite unreadable OneDrive receipts, without changing or starting the pending upload.');
+    console.log('Local workerd retained both unreadable-receipt warnings with OneDrive disabled after restart.');
 
     stateDir = mkdtempSync(join(dataDir, 'onedrive-destination-restart-probe-'));
     const exportTaskId = 1840;
