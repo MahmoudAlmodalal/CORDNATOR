@@ -318,11 +318,24 @@ async function check(bundle, tooling) {
     await webhook({ ...forward, message_id: 10, text: 'رفعت تقرير الحضور',
       date: forward.date + 60, forward_origin: { ...forward.forward_origin, date: forward.date + 60 } });
     const replyCard = sends.at(-1), replyCardId = 100 + sends.length;
+    await restart();
+    const beforeProposalList = edits.length;
     await webhook({ message_id: 11, text: '/pending رد مقترح #أحمد' });
-    assert.match(sends.at(-1).text, /تقرير الحضور[^\n]+بانتظار الرد[^\n]+ردّ مقترح بانتظار التأكيد[^\n]+#1/u);
-    assert.doesNotMatch(sends.at(-1).text, /رفعت تقرير الحضور/u);
-    assert.equal(sends.at(-1).reply_parameters?.message_id, 11);
-    assert.deepEqual(downloads, [...bothFiles, ...bothFiles], 'the task report did not trigger downloads');
+    const proposalReport = sends.at(-1);
+    assert.match(proposalReport.text, /تقرير الحضور[^\n]+بانتظار الرد[^\n]+ردّ مقترح بانتظار التأكيد · \/review 10 · #1/u);
+    assert.doesNotMatch(proposalReport.text, /رفعت تقرير الحضور/u);
+    assert.equal(proposalReport.reply_parameters?.message_id, 11);
+    assert.equal(edits.length, beforeProposalList, 'the proposal list does not open a card');
+    const shortcut = { message_id: 9900011, text: proposalReport.text.match(/\/review 10/u)[0] };
+    await webhook(shortcut);
+    await webhook(shortcut);
+    assert.deepEqual(edits.slice(beforeProposalList).map(edit => edit.message_id), [replyCardId]);
+    assert.match(sends.at(-1).text, /بطاقة الردّ #10/u);
+    assert.equal(sends.at(-1).reply_parameters?.message_id, replyCardId);
+    await webhook({ message_id: 9900012, text: '/pending رد مقترح #أحمد' });
+    assert.match(sends.at(-1).text, /بانتظار الرد[^\n]+\/review 10 · #1/u, 'opening the card did not confirm the reply');
+    assert.deepEqual(downloads, [...bothFiles, ...bothFiles], 'the task report and reply shortcut did not trigger downloads');
+    console.log('Local workerd reopened the proposed reply after restart without confirming the link.');
     await webhook({ ...forward, message_id: 12, text: 'يرجى إرسال تقرير الفرز التجريبي',
       forward_origin: { ...forward.forward_origin, sender_user: { id: 7 } } });
     const intakeCardId = 100 + sends.length;

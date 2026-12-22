@@ -6,7 +6,7 @@ const { sqlExactInstant, sqlDeadline, instantMillis } = require('./sql-timestamp
 const { reminderQueue, reminderAttemptMatches, unreadableReminderReceipt, unreadableReminderReceiptCountSql, unreadableReminderReceiptPageSql,
   unconfirmedReminderCountSql, unconfirmedReminderPageSql } = require('./reminder-query');
 const { awaitingReview, excludedFromReview, confirmedLink, replyOutcome, deliveryProposalConflict, unproposedDeliveryIssue, groupedProposalCandidates } = require('./replies');
-const { awaitingIntake, brokenRequestCardLink, isForwarded } = require('./archive');
+const { awaitingIntake, brokenRequestCardLink, isForwarded, usableMessageId } = require('./archive');
 const { groupedKpiIds, legacyFenceKpiIds } = require('./trainer-sheet-data');
 const { awaitingCorrection, readCorrectionDraft } = require('./corrections');
 const { telegramRetryAt, telegramRetryDelayUnreadable } = require('./telegram-delivery');
@@ -158,18 +158,24 @@ function summaryPages(db, now, {
   const rows = readRows(query, ...params);
 
   // SQL first limits this to tasks with a pending candidate. The indexed
-  // lookup then stops as soon as one proposal could actually be confirmed.
+  // lookup stops at the first actionable reply. Only the dedicated list
+  // needs a stable reply number that the coordinator can open with /review.
   const proposalRows = deadlineChoices ? null : db.prepare(`
-    SELECT m.trainer_id,m.candidate_id,m.original_text,${sqlExactInstant('m.original_at')} AS original_instant
+    SELECT ${proposedReplies ? 'm.id,' : ''}m.trainer_id,m.candidate_id,m.original_text,${sqlExactInstant('m.original_at')} AS original_instant
     FROM messages m WHERE ${awaitingReview()} AND m.candidate_id=? AND m.trainer_id=?
+    ${proposedReplies ? 'ORDER BY m.id' : ''}
   `);
   const proposalCandidates = groupedProposalCandidates(db);
-  function hasActionableProposal(row) {
-    if (!row.review_pending || !proposalRows) return false;
+  function actionableProposal(row) {
+    if (!row.review_pending || !proposalRows) return null;
+    let fallback = null;
     for (const reply of readRows(proposalRows, row.id, row.trainer_id)) {
-      if (!deliveryProposalConflict(db, reply, proposalCandidates)) return true;
+      if (deliveryProposalConflict(db, reply, proposalCandidates)) continue;
+      if (!proposedReplies || usableMessageId(reply.id)) return reply;
+      // An unusable legacy ID must not hide the pending task.
+      fallback ??= reply;
     }
-    return false;
+    return fallback;
   }
 
   const pages = [];
@@ -217,14 +223,15 @@ function summaryPages(db, now, {
     }
     const trainer = `\n\n${trainerNamePreview(row.name, 250)}`;
     const prefix = '\n• ';
-    const actionableProposal = hasActionableProposal(row);
-    if (proposedReplies && !actionableProposal) continue;
-    const review = actionableProposal ? ' · ردّ مقترح بانتظار التأكيد' : '';
+    const proposal = actionableProposal(row);
+    if (proposedReplies && !proposal) continue;
+    const review = proposal ? ' · ردّ مقترح بانتظار التأكيد' : '';
+    const reviewLink = proposedReplies && usableMessageId(proposal?.id) ? ` · /review ${proposal.id}` : '';
     const reminderState = (row.reminder_unconfirmed ? ' · قد يكون التذكير وصل بلا تأكيد' : '')
       + (row.unreadable_reminder_receipt ? ' · تأكيد تذكير غير مقروء' : '');
     const reference = (offersCard && row.has_task_card ? '/task ' : '#') + row.id
       + (offersCard && !row.has_task_card ? ' · رابط الطلب غير صالح' : '');
-    const suffix = ` — ${statuses[row.status]} · ${when}${reminderState}${review} · ${reference}`;
+    const suffix = ` — ${statuses[row.status]} · ${when}${reminderState}${review}${reviewLink} · ${reference}`;
     // Reserve room for the trainer and deadline even when one title fills a page.
     const maxTitle = pageLimit - continuation.length - trainer.length - prefix.length - suffix.length - linkHint.length;
     // Task titles are copied from the request and can include the timing being reviewed.

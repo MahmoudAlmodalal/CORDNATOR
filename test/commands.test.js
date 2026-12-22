@@ -1496,7 +1496,7 @@ test('open-task lists distinguish a proposed reply without treating it as confir
     now: new Date('2026-01-15T15:01:00Z'), api });
   for (const report of inbox.slice(0, 2)) {
     assert.match(report, /الحضور[^\n]+بانتظار الرد[^\n]+ردّ مقترح بانتظار التأكيد[^\n]+#1/u);
-    assert.doesNotMatch(report, /(?:التقرير|المراجعة)[^\n]+ردّ مقترح بانتظار التأكيد|private/u);
+    assert.doesNotMatch(report, /(?:التقرير|المراجعة)[^\n]+ردّ مقترح بانتظار التأكيد|private|\/review/u);
   }
   assert.ok(inbox.slice(2).some(text => /^فات موعد[^\n]+#1/u.test(text)), 'reminders are not suppressed');
 });
@@ -1537,15 +1537,53 @@ test('/pending رد مقترح shows only open tasks with an actionable reply fr
   assert.equal(inbox.length, 1);
   assert.equal(inbox[0].replyTo, 90);
   assert.deepEqual([...inbox[0].text.matchAll(/ · #(\d+)$/gmu)].map(row => row[1]), ['1', '6']);
-  assert.match(inbox[0].text, /الحضور[^\n]+بانتظار الرد[^\n]+ردّ مقترح بانتظار التأكيد/u);
-  assert.doesNotMatch(inbox[0].text, /private/u);
+  assert.match(inbox[0].text, /الحضور[^\n]+بانتظار الرد[^\n]+ردّ مقترح بانتظار التأكيد · \/review 11 · #1/u);
+  assert.doesNotMatch(inbox[0].text, /private|\/review 12/u);
   await request('/pending ردّ مقترح #أحمد', api, 91);
   assert.match(inbox[1].text, /\/pending رد مقترح id a/u);
   assert.match(inbox[1].text, /أحمد السابق \(غير نشط\): \/pending رد مقترح id b/u);
   await request('/pending رد مقترح id b', api, 92);
-  assert.match(inbox[2].text, /مهمة المدرب السابق[^\n]+#6/u);
+  assert.match(inbox[2].text, /مهمة المدرب السابق[^\n]+\/review 19 · #6/u);
   assert.doesNotMatch(inbox[2].text, /#1/u);
   assert.deepEqual(snapshot(), before);
+});
+
+test('proposed reply shortcuts fit long reports and open only the selected card', async t => {
+  const { request, filename } = fixture(t, db => db.exec(`
+    INSERT INTO trainers(id,name) VALUES ('a','أحمد');
+    INSERT INTO tasks(id,trainer_id,title,status) VALUES
+      (1,'a','الحضور ' || printf('%06000d', 0),'waiting'),
+      (2,'a','التقرير ' || printf('%06000d', 0),'following'),
+      (3,'a','الملخص','waiting');
+    INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,candidate_id) VALUES
+      (-2,'fixture:-2','private invalid ID','2026-01-15T10:00:00Z','a','reply','pending',1),
+      (11,'fixture:11','private selected reply','2026-01-15T10:00:00Z','a','reply','pending',1),
+      (12,'fixture:12','private other reply','2026-01-15T10:00:00Z','a','reply','pending',2),
+      (0,'fixture:0','private unusable ID','2026-01-15T10:00:00Z','a','reply','pending',3);
+    INSERT INTO settings(key,value) VALUES ('export_pending','1');`));
+  const reports = [], cards = [];
+  const api = {
+    async send(text) { reports.push(text); },
+    async card(id, payload) { cards.push([id, payload]); return 201; },
+    async upload() { assert.fail('list and card lookup must not export'); },
+  };
+  await request('/pending رد مقترح', api, 930);
+  assert.ok(reports.every(text => text.length <= 4096 && !/private|\/review (?:0|-2)/u.test(text)));
+  assert.equal(cards.length, 0);
+  assert.deepEqual(reports.join('\n').match(/\/review \d+ · #\d+/gu), ['/review 11 · #1', '/review 12 · #2']);
+  assert.match(reports.at(-1), /الملخص[^\n]+ردّ مقترح بانتظار التأكيد · #3/u);
+  const shortcut = reports.join('\n').match(/\/review 11/u)[0];
+  await request(shortcut, api, 931);
+  assert.equal(cards.length, 1);
+  assert.match(cards[0][1].text, /private selected reply/u);
+  const db = openDb(filename);
+  try {
+    assert.equal(db.prepare('SELECT status FROM tasks WHERE id=1').get().status, 'waiting');
+    assert.deepEqual({ ...db.prepare('SELECT review,task_id,candidate_id FROM messages WHERE id=11').get() },
+      { review: 'pending', task_id: null, candidate_id: 1 });
+    assert.equal(db.prepare('SELECT card_id FROM messages WHERE id=12').get().card_id, null);
+    assert.equal(db.prepare("SELECT value FROM settings WHERE key='export_pending'").get().value, '1');
+  } finally { db.close(); }
 });
 
 test('task lists count valid proposals, not stale saved replies for other reports', async t => {
@@ -1579,7 +1617,8 @@ test('task lists count valid proposals, not stale saved replies for other report
   assert.doesNotMatch(reports[0], /تقرير المتابعة[^\n]+ردّ مقترح بانتظار التأكيد/u);
   assert.match(reports[0], /تكليف منفصل[^\n]+ردّ مقترح بانتظار التأكيد[^\n]+#3/u);
   assert.doesNotMatch(reports[1], /#1|#3|تقرير المتابعة|تكليف منفصل/u);
-  assert.match(reports[1], /مستند آخر[^\n]+ردّ مقترح بانتظار التأكيد[^\n]+#2/u);
+  assert.match(reports[1], /مستند آخر[^\n]+ردّ مقترح بانتظار التأكيد · \/review 13 · #2/u);
+  assert.doesNotMatch(reports[1], /\/review (?:11|12|14)/u);
   assert.match(reports[2], /تقرير المتابعة[^\n]+#1/u);
   assert.doesNotMatch(reports[2], /تقرير المتابعة[^\n]+ردّ مقترح بانتظار التأكيد|تكليف منفصل/u);
   assert.match(reports[3], /رسالة #11[^\n]+لا يوجد تكليف مطابق/u);
