@@ -1322,6 +1322,34 @@ test('an explicitly wrong uploaded version stays open until the correct version 
   assert.equal(dueReminderCount(db, now), 0);
 });
 
+test('a bounced email stays in follow-up until a completed resend is confirmed', t => {
+  const { db, incoming } = fixture(t);
+  const { dueReminderCount } = require('../src/reminders');
+  db.prepare('UPDATE tasks SET due_at=? WHERE id=1').run('2026-05-10T07:00:00Z');
+  const now = new Date('2026-05-10T10:00:00Z');
+  for (const [index, text] of ['بعثته بس الإيميل رجع', 'بعثت التقرير بس الإيميل رجع',
+    'أرسلت التقرير لكن البريد ارتد', 'أرسلت التقرير لكن رجع الإيميل',
+    'أرسلت التقرير، والإيميل رجعلي من السيرفر', 'بعثت التقرير والإيميل رجعلي من السيرفر',
+    'بعثته بس الإيميل رجع، وبعدين رح أبعثه من جديد',
+    'بعثت التقرير، البريد ارتد، وبعدين أرسلت العرض'].entries()) {
+    assert.equal(replyOutcome(text), 'followup', text);
+    const id = index + 2;
+    prepareReply(db, incoming(id, text));
+    confirmReply(db, id, 1);
+    assert.equal(candidates(db, 'a')[0].status, 'following', text);
+    assert.equal(dueReminderCount(db, now), 1);
+  }
+  for (const text of ['بعثته بس الإيميل رجعلي رد عليه', 'بعثت التقرير لكن بريد العرض ارتد',
+    'بعثته بس الإيميل رجع، وبعدين بعثته من جديد', 'أرسلت التقرير، البريد ارتد، وبعدها أرسلت التقرير من جديد']) {
+    assert.equal(replyOutcome(text), 'done', text);
+  }
+  prepareReply(db, incoming(20, 'بعثته بس الإيميل رجع، وبعدين بعثته من جديد'));
+  assert.equal(dueReminderCount(db, now), 1);
+  confirmReply(db, 20, 1);
+  assert.equal(candidates(db, 'a')[0].status, 'done');
+  assert.equal(dueReminderCount(db, now), 0);
+});
+
 test('missing access to the delivered link is a follow-up without treating protection as failure', t => {
   const { db, incoming } = fixture(t);
   for (const [i, text] of [

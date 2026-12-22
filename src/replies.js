@@ -725,8 +725,11 @@ function reportsFailedUpload(completion, delivery) {
 }
 
 const failedSendLead = /(?:^|[\s،,؛;.!])(?:ارسلت|بعثت|بعت|تم (?:ال)?ارسال)$/u;
-const sendFailureSplit = /[،,؛;.!]+\s*|\s+(?=و?(?:بس|لكن)\s+(?:الارسال|ارسال|فشل|رجعتلي\s+رسالة)(?![\p{L}\p{M}\p{N}_]))/u;
+const emailArtifact = String.raw`(?:الايميل|البريد(?:\s+الالكتروني)?)`;
+const sendFailureSplit = new RegExp(String.raw`[،,؛;.!]+\s*|\s+(?=و?(?:بس|لكن)\s+(?:الارسال|ارسال|فشل|رجعتلي\s+رسالة|${emailArtifact}|(?:رجع|ارتد)\s+${emailArtifact})(?![\p{L}\p{M}\p{N}_]))|\s+(?=و\s*${emailArtifact}\s+(?:رجع(?:لي)?|ارتد)(?![\p{L}\p{M}\p{N}_]))`, 'u');
 const failedSend = /^(?:و?(?:بس|لكن)\s+)?(?:(?:الارسال|ارسال\s+(.+?))\s+فشل|(?:رجعتلي\s+رسالة\s+)?فشل\s+(?:الارسال|ارسال\s+(.+)))$/u;
+// A returned email is not a message from the recipient in reply.
+const bouncedEmail = new RegExp(String.raw`^(?:(?:و?(?:بس|لكن)|و)\s*)?(?:${emailArtifact}\s+(?:رجع(?:لي)?|ارتد)|(?:رجع|ارتد)\s+${emailArtifact})(?:\s+(?:من السيرفر|من الخادم))?$`, 'u');
 const confirmedResend = /^(?:و\s*)?(?:بعدين|بعدها|ثم)\s+(?:اعدت ارسال|تمت اعاده ارسال|ارسلت|بعثت|بعت)\s+(.+)$/u;
 const unnamedSendLead = /(?:^|[\s،,؛;.!])(?:(?:ارسلت|بعثت)(ه|ها)|تم الارسال)$/u;
 const unnamedResend = /^(?:و\s*)?(?:بعدين|بعدها|ثم)\s+(?:ارسلت|بعثت)(ه|ها)\s+من جديد$/u;
@@ -739,18 +742,20 @@ function reportsFailedSend(completion, delivery) {
     // A generic failure can withdraw "I sent it"; a failure naming another
     // item cannot. Only an explicit resend with the same suffix can undo it.
     const [failure, retry, ...rest] = parts[0] ? parts : parts.slice(1);
-    const match = failedSend.exec(failure ?? '');
+    const match = failedSend.exec(failure ?? '') ?? bouncedEmail.exec(failure ?? '');
     if (match && !match[1] && !match[2]) {
       return !unnamed[1] || rest.length > 0 || unnamedResend.exec(retry ?? '')?.[1] !== unnamed[1];
     }
     if (unnamed[1]) return false;
   }
   const [subject, failure, retry, ...rest] = parts;
-  const match = failedSend.exec(failure ?? '');
+  const match = failedSend.exec(failure ?? '') ?? bouncedEmail.exec(failure ?? '');
   if (!subject || !match) return false;
   const failedSubject = match[1] ?? match[2];
   if (failedSubject && failedSubject !== subject) return false;
-  return rest.length > 0 || confirmedResend.exec(retry ?? '')?.[1] !== subject;
+  const resend = confirmedResend.exec(retry ?? '')?.[1];
+  const completedSubject = bouncedEmail.test(failure) ? resend?.replace(/\s+من جديد$/u, '') : resend;
+  return rest.length > 0 || completedSubject !== subject;
 }
 
 // A terminal self-correction can withdraw a delivery claim without a
