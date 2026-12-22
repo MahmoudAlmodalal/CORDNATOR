@@ -1165,6 +1165,26 @@ async function check(bundle, tooling) {
     assert.deepEqual(duePages.flatMap(page =>
       [...page.matchAll(/\/task (\d+)$/gmu)].map(match => Number(match[1]))), undatedIds.slice(2));
 
+    const overdueCommand = '/pending متأخر id a';
+    const beforeOverdueReport = sends.length;
+    await webhook({ message_id: 9911217, text: overdueCommand });
+    const overduePages = sends.slice(beforeOverdueReport).map(message => message.text);
+    assert.ok(overduePages.length > 2);
+    assert.match(overduePages[0], /^عدد التكليفات المطابقة: 8$/mu);
+    const overdueIds = overduePages.flatMap(page =>
+      [...page.matchAll(/ · #(\d+)$/gmu)].map(match => Number(match[1])));
+    assert.deepEqual(overdueIds, undatedIds.slice(1),
+      'a confirmed reminder still leaves its open task in the overdue list');
+    const replayOverdue = { message_id: 9911218, text: overdueCommand };
+    const secondOverdueRow = overduePages[1].split('\n').find(line => line.startsWith('• '));
+    const beforeOverdueRejected = sends.length;
+    reportPageOutcomes.set(secondOverdueRow, 'rejected');
+    await webhook(replayOverdue, null);
+    const overdueAttempts = sends.slice(beforeOverdueRejected);
+    assert.equal(overdueAttempts.length, 2);
+    assert.match(overdueAttempts[0].text, /^الصفحة 1 من \d+\nعدد التكليفات المطابقة: 8$/mu);
+    assert.match(overdueAttempts[1].text, /^الصفحة 2 من \d+$/mu);
+
     // Match the time-independent row, then inspect the entire attempted
     // payload. A fresh request made just across the minute can differ in time.
     const replayDue = { message_id: 9911216, text: dueCommand };
@@ -1192,10 +1212,25 @@ async function check(bundle, tooling) {
       assert.equal(page.reply_parameters?.message_id, 9911216);
       assert.ok(page.text.length <= 4096);
     }
+    const beforeOverdueReplay = sends.length;
+    await webhook(replayOverdue);
+    await webhook(replayOverdue);
+    const resumedOverdue = sends.slice(beforeOverdueReplay);
+    assert.equal(resumedOverdue.length, overduePages.length - 1);
+    assert.equal(resumedOverdue[0].text, overdueAttempts[1].text);
+    const overdueTime = overdueAttempts[0].text.split('\n')[1];
+    assert.match(overdueTime, /وقت إعداد القائمة: [^\n]+ بتوقيت القدس/u);
+    for (const [i, page] of resumedOverdue.entries()) {
+      const [, timestamp, number] = page.text.split('\n');
+      assert.equal(timestamp, overdueTime);
+      assert.equal(number, 'الصفحة ' + (i + 2) + ' من ' + overduePages.length);
+      assert.equal(page.reply_parameters?.message_id, replayOverdue.message_id);
+      assert.ok(page.text.length <= 4096);
+    }
     assert.deepEqual([edits.length, reminderAttempts.length, downloads.length], undatedEffects);
     await runtime.dispose();
     runtime = undefined;
-    console.log('Local workerd resumed numbered due reminders using their original Jerusalem report time without resending reminders or page one.');
+    console.log('Local workerd resumed overdue tasks and due reminders at page two and kept their original Jerusalem times; a confirmed reminder stayed in the overdue task count only.');
 
     stateDir = mkdtempSync(join(dataDir, 'report-recovery-probe-'));
     runtime = boot();
