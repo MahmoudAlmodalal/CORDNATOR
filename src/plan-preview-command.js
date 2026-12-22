@@ -3,7 +3,8 @@
 const { readDirectory } = require('./db');
 const { isForwarded, usableMessageId } = require('./archive');
 const { sendCommandReply } = require('./command-reply');
-const { sheetTargets } = require('./trainer-sheets');
+const { sheetTargets, sheetRetryStatus } = require('./trainer-sheets');
+const { formatDeadline } = require('./dates');
 const { planPlacementPreview } = require('./trainer-sheet-data');
 const { planMissingCommand } = require('./plan-missing-report');
 
@@ -17,7 +18,7 @@ function parsePlanPreviewRequest(message) {
   return { taskId: Number.isSafeInteger(id) ? id : null };
 }
 
-function buildPreview(db, trainers, taskId) {
+function buildPreview(db, trainers, taskId, asOf) {
   if (taskId == null) return 'اكتب الأمر في سطر واحد: /planpreview 42 لمعاينة شهر وأسبوع الخطة.';
   let targets;
   try { readDirectory(trainers); targets = sheetTargets(trainers); }
@@ -60,16 +61,22 @@ function buildPreview(db, trainers, taskId) {
     lines.push('لا يوجد ملف خطة مرتبط لهذا المدرّب والشهر.' + next);
   } else {
     lines.push(`ملف الخطة مرتبط في الإعدادات. لمعرفة نتيجة آخر مزامنة لهذا المدرّب والشهر: /sync ${info.month} id ${info.trainerId}.`);
+    const target = targets.find(item => item.trainer.id === info.trainerId && item.month === info.month);
+    if (target) {
+      const { retryAt, unreadable } = sheetRetryStatus(db, asOf, target.spreadsheetId);
+      if (unreadable) lines.push('تعذّر قراءة مهلة المزامنة المحفوظة لهذا الملف.');
+      else if (retryAt != null) lines.push(`المزامنة مؤجّلة لهذا الملف حتى نحو ${formatDeadline(Math.ceil(retryAt / 60_000) * 60_000)} بتوقيت القدس، بحسب المهلة المحفوظة.`);
+    }
   }
   lines.push('هذه معاينة من السجل المحلي، وليست تأكيدًا للكتابة في Google Sheets.');
   return lines.join('\n');
 }
 
-function sendPlanPreviewReply(db, trainers, message, request, send, runtime = 'n8n') {
+function sendPlanPreviewReply(db, trainers, message, request, send, runtime = 'n8n', clock = Date.now) {
   const key = `plan_preview_report:${message.chat.id}:${message.message_id}`;
   return sendCommandReply(db, key, send, () => runtime === 'Cloudflare'
     ? 'معاينة خطة Google Sheets متاحة في n8n فقط.'
-    : buildPreview(db, trainers, request.taskId));
+    : buildPreview(db, trainers, request.taskId, clock()));
 }
 
 module.exports = { parsePlanPreviewRequest, sendPlanPreviewReply };

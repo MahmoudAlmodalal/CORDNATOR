@@ -4741,6 +4741,7 @@ test('scheduled runs recover from a January plan read outage without touching th
 
   await sync();
   assert.deepEqual(writes, [dec]);
+  assert.doesNotMatch(await report('/planpreview ١'), /المزامنة مؤجّلة|تعذّر قراءة مهلة المزامنة/u);
   const original = owned(decRows);
   original.values[2].note += '|ملاحظة ديسمبر الخاصة';
   original.values[5] = { userEnteredValue: { formulaValue: '=2+2' } };
@@ -4762,6 +4763,10 @@ test('scheduled runs recover from a January plan read outage without touching th
   const current = await report('/sync ٢٠٢٧-٠١ id a');
   assert.match(current, /2027-01[^\n]+الملف غير متاح مؤقّتًا[^\n]+مؤجّل حتى نحو 2026-12-30 12:03/u);
   assert.doesNotMatch(current, /مواعيد قديمة بقيت للمراجعة|بلا ملف خطة للشهر/u);
+  const preview = await report('/planpreview ١');
+  assert.match(preview, /معاينة خطة التكليف #1 · 2027-01 · الأسبوع 1/u);
+  assert.match(preview, /المزامنة مؤجّلة لهذا الملف حتى نحو 2026-12-30 12:03 بتوقيت القدس، بحسب المهلة المحفوظة/u);
+  assert.match(preview, /ليست تأكيدًا للكتابة في Google Sheets/u);
   const old = await report('/sync ٢٠٢٦-١٢ id a');
   assert.match(old, /2026-12[^\n]+مواعيد قديمة بقيت للمراجعة/u);
   assert.doesNotMatch(old, /الملف غير متاح مؤقّتًا|2027-01/u);
@@ -4777,6 +4782,9 @@ test('scheduled runs recover from a January plan read outage without touching th
   const beforeRetry = [...reads];
   const decemberBeforeRetry = structuredClone(december);
   wall++;
+  assert.doesNotMatch(await report('/planpreview ١'), /المزامنة مؤجّلة|تعذّر قراءة مهلة المزامنة/u,
+    'the saved delay is no longer active at its exact boundary');
+  assert.deepEqual(reads, beforeRetry, 'preview at the boundary still does not start a sync');
   await sync();
   assert.equal(owned(janRows).values[2].userEnteredValue.stringValue, '2027-01-01 00:15');
   assert.deepEqual(writes, [dec, dec, jan]);
@@ -4789,6 +4797,15 @@ test('scheduled runs recover from a January plan read outage without touching th
   await sync();
   assert.equal(writes.length, afterRetry, 'the next scheduled invocation does not repeat the recovered write');
   assert.doesNotMatch(await report('/sync ٢٠٢٧-٠١ id a'), /الملف غير متاح مؤقّتًا|مؤجّل حتى نحو/u);
+  const writeRetry = (id, value) => withTracker(db => db.prepare('INSERT OR REPLACE INTO settings (key,value) VALUES(?,?)')
+    .run('google_sheets_file_throttle:' + id, value));
+  writeRetry(dec, '{fixture-private-malformed');
+  assert.doesNotMatch(await report('/planpreview ١'), /تعذّر قراءة مهلة المزامنة/u,
+    'a different month does not affect the preview');
+  writeRetry(jan, '{fixture-private-malformed');
+  const malformed = await report('/planpreview ١');
+  assert.match(malformed, /تعذّر قراءة مهلة المزامنة المحفوظة لهذا الملف/u);
+  assert.doesNotMatch(malformed, /fixture-private-malformed|المزامنة مؤجّلة لهذا الملف/u);
 });
 
 test('a scheduled tick backfills a cross-year assignment after its destination sheet is added', async t => {

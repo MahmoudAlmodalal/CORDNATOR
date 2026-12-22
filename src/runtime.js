@@ -73,7 +73,7 @@ async function execute({
     }
     const planPreview = parsePlanPreviewRequest(message);
     if (planPreview) {
-      await sendPlanPreviewReply(db, trainers, message, planPreview, reply);
+      await sendPlanPreviewReply(db, trainers, message, planPreview, reply, 'n8n', clock);
       return;
     }
     const planWeekRequest = parsePlanWeekCommand(message);
