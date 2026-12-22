@@ -7724,6 +7724,74 @@ test('a recorded KPI card warns about legacy scores without reclassifying the ar
   assert.equal(originalPlan[1][1].evaluations.length, 0);
 });
 
+test('re-forwarding only the missed legacy KPI updates January without rewriting December', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'cordnator-legacy-kpi-'));
+  const filename = join(dir, 'tracker.sqlite');
+  const db = openDb(filename);
+  t.after(() => { db.close(); rmSync(dir, { recursive: true, force: true }); });
+  const trainer = { id: 'a', name: 'أحمد', alias: 'أحمد', telegram_id: 42,
+    google_sheets: { '2026-12': 'fixture-december', '2027-01': 'fixture-january' } };
+  loadTrainers(db, [trainer]);
+  const now = new Date('2027-01-01T14:00:00Z'), date = now.getTime() / 1000;
+  const first = 'تقييم جودة الشرح للأسبوع ٤ شهر ٢٠٢٦-١٢: ٨٠٪';
+  const missed = 'تقييم جودة التلاخيص للأسبوع ١ شهر ٢٠٢٧-٠١ بِنِسْبَة ٪٩٠';
+  db.prepare(`INSERT INTO messages(id,message_key,trainer_id,original_text,type,review,received_at,revision,card_id)
+    VALUES (244,'fixture:legacy-bundle','a',?,'note','recorded',?,4,504)`).run(first + '\n' + missed, now.toISOString());
+  const oldRecord = () => db.prepare('SELECT id,original_text,review,revision,card_id FROM messages WHERE id=244').get();
+  const archived = oldRecord();
+  const december = fakeWorkbook(trainer.name, 12, 2026);
+  const january = fakeWorkbook(trainer.name, 1, 2027);
+  const books = new Map([['fixture-december', december.workbook], ['fixture-january', january.workbook]]);
+  const decemberScore = december.weeks[3].data[0].rowData[7].values;
+  const januaryScore = january.weeks[0].data[0].rowData[8].values;
+  januaryScore[5] = structuredClone(january.manual);
+  const untouchedJanuary = structuredClone(january.workbook);
+  const januaryFormula = structuredClone(januaryScore[4]);
+  const reads = [], writes = [], cards = [], reports = [];
+  const sync = () => syncTrainerSheets(db, sheetTargets([trainer]), {
+    async read(id) { reads.push(id); return structuredClone(books.get(id)); },
+    async write(id, requests) { writes.push(id); applyCellChanges(books.get(id), requests); },
+  }, now, () => now.getTime());
+
+  await sync();
+  assert.deepEqual([reads, writes], [['fixture-december'], ['fixture-december']]);
+  assert.deepEqual(decemberScore[3].userEnteredValue, { numberValue: 0.8 });
+  assert.deepEqual(january.workbook, untouchedJanuary);
+  const confirmedDecember = structuredClone(december.workbook);
+
+  const reply = { async card(id, view) { cards.push({ id, view }); return id ?? 505; },
+    async send(text) { reports.push(text); },
+    async upload() { assert.fail('review must not export'); },
+    get sheets() { assert.fail('review must not request Sheets'); } };
+  const config = { chatId: 7, coordinatorId: 7 };
+  const update = (message_id, text, forwarded = {}) => ({
+    message: { message_id, chat: { id: 7, type: 'private' }, from: { id: 7 }, text, date, ...forwarded },
+  });
+  const review = (id, text) => run({ filename, trainers: [trainer], config, now, clock: () => now.getTime(),
+    api: reply, update: update(id, text) });
+  await review(245, '/pending تقييمات قديمة #أحمد');
+  assert.match(reports.at(-1), /\/kpicard 244 · صيغة نسبة/u);
+  assert.doesNotMatch(reports.at(-1), /٨٠|٩٠|جودة الشرح|جودة التلاخيص/u);
+  await review(246, '/kpicard 244');
+  assert.equal(cards.at(-1).id, 504);
+  assert.match(cards.at(-1).view.text, /قد تكون الدرجة الأولى تزامنت بالفعل/u);
+  assert.deepEqual([reads, writes], [['fixture-december'], ['fixture-december']]);
+  assert.deepEqual(oldRecord(), archived);
+
+  const forwarded = update(247, missed, { forward_origin: { type: 'user', sender_user: { id: 42 }, date } });
+  await handleUpdate(db, forwarded, config, reply, now);
+  assert.equal(db.prepare('SELECT review FROM messages WHERE id=247').get()?.review, 'recorded');
+  await sync();
+  assert.deepEqual(writes, ['fixture-december', 'fixture-january']);
+  assert.deepEqual(december.workbook, confirmedDecember);
+  assert.deepEqual(januaryScore[3].userEnteredValue, { numberValue: 0.9 });
+  assert.deepEqual(januaryScore[4], januaryFormula);
+  assert.deepEqual(januaryScore[5], january.manual);
+  await sync();
+  assert.deepEqual(writes, ['fixture-december', 'fixture-january']);
+  assert.deepEqual(oldRecord(), archived);
+});
+
 test('local plan reports accept copied horizontal spacing without merging lines or changing scope', () => {
   const { parsePlanMissingRequest, parsePlanConflictsRequest } = require('../src/plan-missing-report');
   for (const [command, parse] of [['/planmissing', parsePlanMissingRequest], ['/planconflicts', parsePlanConflictsRequest]]) {
