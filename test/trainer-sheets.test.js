@@ -7338,7 +7338,8 @@ test('an entirely numbered KPI list is a held bundle, not an individual score', 
   assert.equal(hasMultipleKpiScores(['١. ملاحظة عادية', b, b].join('\n')), false);
 });
 
-test('new grouped evaluations stay archived and cannot partially sync as one KPI', async t => {
+for (const phrasedScore of [false, true]) test(
+  `grouped evaluations stay archived without partially syncing (${phrasedScore ? 'mixed delimiters' : 'colons'})`, async t => {
   const db = openDb();
   t.after(() => db.close());
   const trainer = { id: 'a', name: 'مدرب تجريبي', telegram_id: 42,
@@ -7359,7 +7360,7 @@ test('new grouped evaluations stay archived and cannot partially sync as one KPI
   const deliver = update => handleUpdate(db, update, { chatId: 7, coordinatorId: 7 }, bot, now);
   const forward = (message_id, text, origin = { type: 'user', sender_user: { id: 42 }, date }) =>
     deliver({ message: { message_id, chat, from, date, text, forward_origin: origin } });
-  const scoreA = 'تقييم جودة الشرح للأسبوع ٤ شهر ٢٠٢٦-١٢: ٨٠٪';
+  const scoreA = 'تقييم جودة الشرح للأسبوع ٤ شهر ٢٠٢٦-١٢' + (phrasedScore ? ' بنسبة ' : ': ') + '٨٠٪';
   const scoreB = 'تقييم جودة التلاخيص للأسبوع ١ شهر ٢٠٢٧-٠١: ٩٠٪';
   const combined = scoreA + '\n' + scoreB;
   assert.equal(kpiEntry(combined).notes, scoreB, 'legacy record parsing is unchanged');
@@ -7415,8 +7416,16 @@ test('new grouped evaluations stay archived and cannot partially sync as one KPI
   await forward(11, danglingFence);
   assert.deepEqual({ ...saved(11) }, { original_text: danglingFence, type: 'note', review: 'pending', trainer_id: 'a' });
   assert.match(cards.get(108).text, warning);
+  const reviews = [];
+  const request = { message_id: 77, chat, from, text: '/pending تقييمات مجمعة' };
+  await sendOpenTasks(db, now, request, parsePendingRequest(request), async page => reviews.push(page), () => now.getTime());
+  assert.equal(reviews.length, 1);
+  assert.match(reviews[0], /\/kpigroup 1\b/u);
+  assert.doesNotMatch(reviews[0], /جودة الشرح|جودة التلاخيص|٨٠٪|٩٠٪|١٠١٪|fixture-december|fixture-january/u);
   await sync();
   assert.deepEqual([reads, writes], [[], []]);
+  assert.equal(december.weeks[3].data[0].rowData[7].values[3].userEnteredValue, undefined);
+  assert.equal(january.weeks[0].data[0].rowData[8].values[3].userEnteredValue, undefined);
 
   const note = 'ملاحظة عادية\n> ' + scoreB + '\n```text\n' + scoreB + '\n```\n«\n' + scoreB + '\n»';
   await forward(5, scoreA + '\n' + note);
