@@ -315,27 +315,50 @@ async function check(bundle, tooling) {
     assert.deepEqual(downloads, [...bothFiles, ...bothFiles]);
     await webhook({ message_id: 9, text: '/pending رد مقترح #أحمد' });
     assert.match(sends.at(-1).text, /لا توجد تكليفات مفتوحة لها ردّ مقترح/u);
-    await webhook({ ...forward, message_id: 10, text: 'رفعت تقرير الحضور',
-      date: forward.date + 60, forward_origin: { ...forward.forward_origin, date: forward.date + 60 } });
-    const replyCard = sends.at(-1), replyCardId = 100 + sends.length;
+    const replyText = 'رفعت تقرير الحضور';
+    rejectNextCard = true;
+    const beforeReply = sends.length;
+    await webhook({ ...forward, message_id: 10, text: replyText,
+      date: forward.date + 60, forward_origin: { ...forward.forward_origin, date: forward.date + 60 } }, null);
+    assert.equal(rejectNextCard, false, 'the synthetic gateway failed the reply-card request');
+    assert.equal(sends.length, beforeReply);
     await restart();
     const beforeProposalList = edits.length;
     await webhook({ message_id: 11, text: '/pending رد مقترح #أحمد' });
     const proposalReport = sends.at(-1);
-    assert.match(proposalReport.text, /تقرير الحضور[^\n]+بانتظار الرد[^\n]+ردّ مقترح بانتظار التأكيد · \/review 10 · #1/u);
-    assert.doesNotMatch(proposalReport.text, /رفعت تقرير الحضور/u);
+    assert.match(proposalReport.text,
+      /تقرير الحضور[^\n]+بانتظار الرد[^\n]+لم يتأكّد وصول البطاقة؛ راجع المحادثة قبل فتحها من جديد · \/review 10 · #1/u);
+    assert.ok(!proposalReport.text.includes(replyText));
     assert.equal(proposalReport.reply_parameters?.message_id, 11);
+    assert.equal(sends.length, beforeReply + 1, 'the report did not recreate the missing card');
     assert.equal(edits.length, beforeProposalList, 'the proposal list does not open a card');
+    assert.deepEqual(downloads, [...bothFiles, ...bothFiles]);
+    // This fixture knows no card was delivered on the failed attempt. Only
+    // the explicit coordinator command is allowed to trigger a fresh send.
     const shortcut = { message_id: 9900011, text: proposalReport.text.match(/\/review 10/u)[0] };
     await webhook(shortcut);
+    const replyCard = sends.at(-1), replyCardId = 100 + sends.length;
+    assert.match(replyCard.text, /رفعت تقرير الحضور/u);
     await webhook(shortcut);
-    assert.deepEqual(edits.slice(beforeProposalList).map(edit => edit.message_id), [replyCardId]);
+    assert.equal(sends.length, beforeReply + 2, 'the command replay did not send a second card');
+    assert.equal(edits.length, beforeProposalList);
+    await webhook({ message_id: 9900012, text: '/pending رد مقترح #أحمد' });
+    assert.match(sends.at(-1).text, /بانتظار الرد[^\n]+ردّ مقترح بانتظار التأكيد · \/review 10 · #1/u);
+    assert.doesNotMatch(sends.at(-1).text, /لم يتأكّد وصول البطاقة|لم تُرسل البطاقة|رفعت تقرير الحضور/u);
+    const knownShortcut = { ...shortcut, message_id: 9900013 };
+    rejectNextEdit = true;
+    await webhook(knownShortcut, null);
+    await restart();
+    await webhook({ message_id: 9900014, text: '/pending رد مقترح #أحمد' });
+    assert.match(sends.at(-1).text, /ردّ مقترح بانتظار التأكيد · \/review 10 · #1/u);
+    assert.doesNotMatch(sends.at(-1).text, /لم يتأكّد وصول البطاقة|لم تُرسل البطاقة/u);
+    await webhook(knownShortcut);
+    await webhook(knownShortcut);
+    assert.deepEqual(edits.slice(beforeProposalList).map(edit => edit.message_id), [replyCardId, replyCardId]);
     assert.match(sends.at(-1).text, /بطاقة الردّ #10/u);
     assert.equal(sends.at(-1).reply_parameters?.message_id, replyCardId);
-    await webhook({ message_id: 9900012, text: '/pending رد مقترح #أحمد' });
-    assert.match(sends.at(-1).text, /بانتظار الرد[^\n]+\/review 10 · #1/u, 'opening the card did not confirm the reply');
-    assert.deepEqual(downloads, [...bothFiles, ...bothFiles], 'the task report and reply shortcut did not trigger downloads');
-    console.log('Local workerd reopened the proposed reply after restart without confirming the link.');
+    assert.deepEqual(downloads, [...bothFiles, ...bothFiles], 'no report or reply shortcut triggered downloads');
+    console.log('Local workerd retained an uncertain proposed reply card after restart, cleared its warning after an explicit successful open, and kept it clear after a failed edit.');
     await webhook({ ...forward, message_id: 12, text: 'يرجى إرسال تقرير الفرز التجريبي',
       forward_origin: { ...forward.forward_origin, sender_user: { id: 7 } } });
     const intakeCardId = 100 + sends.length;
