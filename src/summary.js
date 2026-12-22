@@ -110,7 +110,8 @@ function summaryPages(db, now, {
   const dueReminders = filter === 'due_reminders';
   const needsDeadline = filter === 'needs_deadline';
   const undatedByChoice = filter === 'undated_by_choice';
-  const numberPages = needsDeadline || undatedByChoice || proposedReplies || dueReminders;
+  const overdue = filter === 'overdue';
+  const numberPages = needsDeadline || undatedByChoice || proposedReplies || dueReminders || overdue;
   const pageLabel = (page, total) => `\nالصفحة ${page} من ${total}`;
   const countLabel = count => `\nعدد التكليفات المطابقة: ${count}`;
   // Reserve labels before laying out rows so numbering and the scoped count
@@ -119,7 +120,6 @@ function summaryPages(db, now, {
   const pageLimit = numberPages ? limit - pageLabel(maxCount, maxCount).length - countLabel(maxCount).length : limit;
   const offersCard = deadlineChoices || damagedDrafts || invalidDeadlines || dueReminders || needsDeadline || undatedByChoice;
   const linkHint = offersCard ? `\n\nلمراجعة روابط الطلبات: ${brokenRequestLinksCommand(undefined, onlyTrainer ?? undefined)}` : '';
-  const overdue = filter === 'overdue';
   const undated = filter === 'undated';
   const asOf = now.getTime();
   const hasProposedReply = `EXISTS (SELECT 1 FROM messages m WHERE ${awaitingReview()}

@@ -520,6 +520,11 @@ for (const filter of ['متأخر', 'تذكيرات']) test(`the ${filter} repor
   insert.run(1, 'التكليف الأول ' + '📌'.repeat(2150), '2026-01-15T14:57:00Z');
   insert.run(2, 'التكليف الثاني ' + '📌'.repeat(2150), '2026-01-15T14:58:00Z');
   insert.run(3, 'تكليف استحق لاحقًا', '2026-01-15T15:01:00Z');
+  if (filter === 'متأخر') {
+    insert.run(4, 'موعد على الحدّ', '2026-01-15T15:00:00Z');
+    db.exec("INSERT INTO trainers(id,name) VALUES ('b','سارة'); "
+      + "INSERT INTO tasks(id,trainer_id,title,due_at) VALUES (5,'b','متأخر خارج الفلتر','2026-01-15T14:59:00Z');");
+  }
   const saved = () => db.prepare('SELECT id,due_at,status,last_reminder_for FROM tasks ORDER BY id').all();
   const before = saved();
   const oldTime = new Date('2026-01-15T15:00:00Z');
@@ -533,20 +538,25 @@ for (const filter of ['متأخر', 'تذكيرات']) test(`the ${filter} repor
     seen.push(page);
   };
   const request = (message_id, now) => {
-    const message = { message_id, chat: { type: 'private', id: 7 }, text: '/pending ' + filter };
+    const message = { message_id, chat: { type: 'private', id: 7 }, text: '/pending ' + filter + ' id a' };
     return sendOpenTasks(db, now, message, parsePendingRequest(message), send);
   };
   await assert.rejects(request(210, oldTime), /synthetic failed page/u);
   assert.equal(seen.length, 1);
+  assert.match(seen[0], /^الصفحة 1 من 2\nعدد التكليفات المطابقة: 2$/mu);
   assert.match(seen[0].split('\n').slice(0, 2).join('\n'), oldLabel);
   reject = false;
   await request(210, newTime);
   await request(210, newTime);
   assert.equal(seen.length, 2);
-  assert.match(seen[1], /متابعة/u);
+  assert.match(seen[1], /^الصفحة 2 من 2$/mu);
+  assert.doesNotMatch(seen[1], /عدد التكليفات المطابقة/u);
   assert.match(seen[1].split('\n').slice(0, 2).join('\n'), oldLabel);
   assert.doesNotMatch(seen.join('\n'), /تكليف استحق لاحقًا/u);
+  assert.doesNotMatch(seen.join('\n'), /موعد على الحدّ|متأخر خارج الفلتر/u);
   await request(211, newTime);
+  assert.match(seen[2], filter === 'متأخر' ? /^عدد التكليفات المطابقة: 4$/mu : /^عدد التكليفات المطابقة: 3$/mu);
+  assert.doesNotMatch(seen.slice(2).join('\n'), /متأخر خارج الفلتر/u);
   assert.ok(seen.slice(2).every(page => newLabel.test(page) && page.length <= 4096));
   assert.match(seen.slice(2).join('\n'), /تكليف استحق لاحقًا/u);
   assert.deepEqual(saved(), before);

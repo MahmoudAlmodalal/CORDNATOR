@@ -961,7 +961,10 @@ async function check(bundle, tooling) {
       assert.doesNotMatch(page.text, /مستقبلي تجريبي|ملخص تجريبي/u);
       return page.text;
     };
-    assert.match(await report(1004, '/pending متأخر'), /تقرير قديم تجريبي[^\n]+#1001/u);
+    const overdueReport = await report(1004, '/pending متأخر');
+    assert.match(overdueReport, /تقرير قديم تجريبي[^\n]+#1001/u);
+    assert.match(overdueReport, /^عدد التكليفات المطابقة: 1$/mu);
+    assert.doesNotMatch(overdueReport, /الصفحة/u);
     assert.match(await report(1005, '/pending تذكيرات'), /تقرير قديم تجريبي[^\n]+\/task 1001/u);
     await webhook({ message_id: 9910071, text: '/sync' });
     assert.match(sends.at(-1).text, /تكليفات تحتاج تحديد موعد: 1 · \/pending يحتاج موعد/u);
