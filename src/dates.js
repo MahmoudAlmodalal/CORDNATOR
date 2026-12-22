@@ -273,8 +273,11 @@ const numberedMinutes = String.raw`و\s*\d+(?:\s*(?:دقيق[ةه]|دقائق|د
 const clockPhraseEnd = String.raw`(?=\s*(?:(?:${clockQualifierWords}|بتوقيت)(?![\p{L}\p{M}\p{N}_])|[.،,؛!?؟)]|$))`;
 const thirdHourWords = String.raw`(?:و\s*|الا\s+)(?:ثلث|تلت)`;
 const otherClockFractions = String.raw`و\s*(?:ال)?(?:نصف?|ربع)|الا\s+ربع`;
-// A subtraction with digits must name minutes, not pages or a condition.
-const subtractMinutes = String.raw`الا${inlineSpace}\d+${inlineSpace}(?:دقيق[ةه]|دقائق|دقايق)(?![\p{L}\p{M}\p{N}_])`;
+// Subtraction must name minutes, not pages or a condition.
+const subtractionAmount = String.raw`(?:\d+|${writtenCount})`;
+const subtractionPrefix = String.raw`الا${inlineSpace}`;
+const subtractMinutes = String.raw`${subtractionPrefix}${subtractionAmount}${inlineSpace}(?:دقيق[ةه]|دقائق|دقايق)(?![\p{L}\p{M}\p{N}_])`;
+const subtractionCount = new RegExp(String.raw`^${subtractionPrefix}(${subtractionAmount})${inlineSpace}`, 'u');
 const clockFraction = String.raw`${otherClockFractions}|${thirdHourWords}${clockPhraseEnd}|${subtractMinutes}|${numberedMinutes}`;
 const hourName = word => writtenHours.get(word?.replace(/\s+/gu, ' '));
 const labeledClock = new RegExp(String.raw`الساع[ةه]\s*(\d[\d:]*|${namedHour})(?:\s*(${clockFraction})(?![\p{L}\p{M}\p{N}_]))?`, 'u');
@@ -533,8 +536,9 @@ function startDue(anchorIso) {
 
 function spokenMinutes(tail) {
   const beforeHour = tail?.startsWith('الا');
-  const subtraction = Number(tail?.match(/^الا\s+(\d+)/u)?.[1]);
-  if (!Number.isNaN(subtraction)) {
+  const count = subtractionCount.exec(tail ?? '')?.[1];
+  if (count != null) {
+    const subtraction = writtenCountStems.get(count.replace(/[ةه]$/u, '')) ?? Number(count);
     // 60 is the invalid-minute sentinel used by both clock entry paths.
     return { beforeHour: true, minute: subtraction > 0 && subtraction < 60 ? 60 - subtraction : 60 };
   }
@@ -1501,7 +1505,7 @@ function parseDueWording(normalized, anchorIso, anchor, delivery) {
   const sharedClock = sameClauseDates && clauses.length === 1 && hasSharedNumberedDayClock(deadlineText, dates);
   // A second clock can share the first clock's date. Do not overwrite
   // the explicit subtraction by silently selecting a marked alternative.
-  const competingSubtractions = bareClocks.some(clock => /^الا\s+\d/u.test(clock[2] ?? '') &&
+  const competingSubtractions = bareClocks.some(clock => subtractionCount.test(clock[2] ?? '') &&
     (markedClock || alternateSubtraction.test(deadlineText.slice(clock.index + clock[0].length))));
   if (missingAnchor.includes(true) || adjacentClocks.length > 1 || competingSubtractions || ambiguousClock || (ambiguousDay && (!clockMatch || clauseClocks.length > 1
       || (sameClauseDates && !sharedClock)))) {

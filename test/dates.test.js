@@ -783,6 +783,34 @@ test('explicit 24-hour subtraction next to a date works without the clock label'
   }
 });
 
+test('written minute amounts use the same subtraction and ambiguity rules as digits', () => {
+  const anchor = '2026-12-31T13:00:00Z';
+  for (const text of [
+    'التسليم بكرا الساعة ١٧ إلا عشر دقائق',
+    'التسليم بكرا الساعة الخامسة إلا عَشْر دقايق المسا',
+    'التسليم بكرا ١٧ إلا عشر دقائق',
+  ]) assert.equal(parseDue(text, anchor).dueAt, '2027-01-01T14:50:00.000Z', text);
+  assert.equal(parseDue('التسليم بكرا ١٧ إلا خمس دقايق', anchor).dueAt, '2027-01-01T14:55:00.000Z');
+  assert.equal(parseDue('التسليم بكرا ٠٠ إلا تلات دقايق', anchor).dueAt, '2026-12-31T21:57:00.000Z');
+  const day = clarifyDue(startDue(anchor).draft, '2027-01-01').draft;
+  assert.equal(enterDueTime(day, '٥ إلا خمس دقايق المسا').dueAt, '2027-01-01T14:55:00.000Z');
+  const ambiguous = parseDue('التسليم بكرا الساعة ٥ إلا خمس دقايق', anchor);
+  assert.equal(ambiguous.dueAt, null);
+  assert.equal(clarifyDue(ambiguous.draft, 'pm').dueAt, '2027-01-01T14:55:00.000Z');
+  for (const text of [
+    'التسليم بكرا ١٧ إلا عشر دقائق أو ١٨ إلا ٥ دقائق',
+    'التسليم بكرا ١٧ إلا ١٠ دقائق أو ١٨ إلا خمس دقائق',
+  ]) {
+    const result = parseDue(text, anchor);
+    assert.equal(result.dueAt, null, text);
+    assert.equal(result.draft.day, '2027-01-01', text);
+    assert.equal(result.draft.hour, null, text);
+  }
+  for (const tail of ['إلا خمس صفحات', '، إلا إذا اتصلت']) {
+    assert.equal(parseDue('التسليم بكرا الساعة ١٧ ' + tail, anchor).dueAt, '2027-01-01T15:00:00.000Z', tail);
+  }
+});
+
 test('a malformed planned time is clarified instead of defaulting to the end of the day', () => {
   const anchor = '2025-01-06T10:00:00Z';
   for (const text of ['بكرا الساعة ٥:٣', 'بكرا ١٧:', 'بكرا الساعة ٢٥:٠٠', 'بكرا ١٧:٧٠', 'بكرا ٥::٣٠']) {
