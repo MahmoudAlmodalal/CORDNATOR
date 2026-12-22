@@ -193,22 +193,20 @@ for (const deadlineEdit of ['none', 'same instant', 'rescheduled']) test(
   assert.deepEqual(readFileSync(source), original, 'retries never update the source backup');
 });
 
-for (const chosenBeforeBackup of [true, false]) test(chosenBeforeBackup
-  ? 'a cold restore sends a repeated-hour reminder only at the coordinator’s chosen occurrence'
-  : 'a cold restore leaves a repeated-hour deadline unset until the coordinator chooses', async t => {
-  const dir = mkdtempSync(join(tmpdir(), 'trainer-restore-repeated-hour-'));
+function clockRestoreFixture(t, start) {
+  const dir = mkdtempSync(join(tmpdir(), 'trainer-restore-clock-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const source = join(dir, 'private-clock-source.sqlite'), restored = join(dir, 'restored.sqlite');
   const chat = { id: 7, type: 'private' }, from = { id: 7 };
   const trainers = [{ id: 'a', name: 'مدرب تجريبي', telegram_id: '22' }];
-  const cards = new Map(), reminders = [], uploads = [], reports = [];
-  let wall = Date.parse('2025-10-25T09:00:00Z');
+  const cards = new Map(), reminders = [], uploads = [], reports = [], answers = [];
+  let wall = Date.parse(start);
   const execute = (filename, update) => run({
     filename, trainers, update, now: new Date(wall), clock: () => wall,
     config: { chatId: 7, coordinatorId: 7 },
     api: {
       async card(id, card) { const key = id ?? 100 + cards.size; cards.set(key, card); return key; },
-      async answer() {},
+      async answer(id, text) { answers.push({ id, text }); },
       async send(text, replyTo) {
         if (/^(?:فات|حان) موعد تكليف/u.test(text)) reminders.push({ text, replyTo });
         else reports.push(text);
@@ -221,17 +219,40 @@ for (const chosenBeforeBackup of [true, false]) test(chosenBeforeBackup
     try { return { ...db.prepare('SELECT due_at,due_draft,last_reminder_for FROM tasks WHERE id=1').get() }; }
     finally { db.close(); }
   };
-  await execute(source, { message: {
-    message_id: 1, chat, from, date: wall / 1000, text: 'أرسل تقرير الحضور ٢٦ أكتوبر ٢٠٢٥ الساعة ١:٣٠ صباحًا',
-    forward_origin: { type: 'user', sender_user: { id: 22 }, date: wall / 1000 },
-  } });
   const cardId = 100;
+  const button = label => {
+    const item = cards.get(cardId).reply_markup.inline_keyboard.flat().find(entry => entry.text === label);
+    assert.ok(item, `missing deadline option: ${label}`);
+    return item.callback_data;
+  };
+  const forward = text => execute(source, { message: { message_id: 1, chat, from, date: wall / 1000, text,
+    forward_origin: { type: 'user', sender_user: { id: 22 }, date: wall / 1000 } } });
+  const command = (message_id, text, replyTo) => execute(restored, { message: { chat, from, message_id, text,
+    ...(replyTo == null ? {} : { reply_to_message: { message_id: replyTo } }) } });
+  const press = (filename, id, data) => execute(filename, { callback_query: { id, data, from,
+    message: { chat, message_id: cardId } } });
+  const restore = () => {
+    const original = readFileSync(source);
+    const checked = spawnSync(process.execPath, [resolve(__dirname, '../scripts/check-backup.js'), source],
+      { cwd: dir, env: {}, encoding: 'utf8' });
+    assert.equal(checked.status, 0, checked.stderr);
+    assert.match(checked.stdout, /passed its local integrity check/u);
+    assert.doesNotMatch(checked.stdout + checked.stderr, /private-clock-source|تقرير الحضور/u);
+    copyFileSync(source, restored);
+    return original;
+  };
+  return { source, restored, cardId, cards, reminders, uploads, reports, answers, at: instant => { wall = Date.parse(instant); },
+    execute, saved, forward, command, press, button, restore };
+}
+
+for (const chosenBeforeBackup of [true, false]) test(chosenBeforeBackup
+  ? 'a cold restore sends a repeated-hour reminder only at the coordinator’s chosen occurrence'
+  : 'a cold restore leaves a repeated-hour deadline unset until the coordinator chooses', async t => {
+  const { source, restored, cardId, cards, reminders, uploads, reports, at,
+    execute, saved, forward, command, press, button, restore } = clockRestoreFixture(t, '2025-10-25T09:00:00Z');
+  await forward('أرسل تقرير الحضور ٢٦ أكتوبر ٢٠٢٥ الساعة ١:٣٠ صباحًا');
   const chooseSecond = async filename => {
-    const button = cards.get(cardId).reply_markup.inline_keyboard.flat()
-      .find(button => button.text === '2025-10-26 01:30 (الثانية)');
-    assert.ok(button);
-    await execute(filename, { callback_query: { id: 'fixture-choice', data: button.callback_data, from,
-      message: { chat, message_id: cardId } } });
+    await press(filename, 'fixture-choice', button('2025-10-26 01:30 (الثانية)'));
     assert.match(cards.get(cardId).text, /^الموعد: 2025-10-26 01:30 \(الثانية\)$/mu);
   };
   const draftState = saved(source);
@@ -243,22 +264,15 @@ for (const chosenBeforeBackup of [true, false]) test(chosenBeforeBackup
   if (chosenBeforeBackup) await chooseSecond(source);
   const backupState = chosenBeforeBackup ? chosenState : draftState;
   assert.deepEqual(saved(source), backupState);
-  const original = readFileSync(source);
-  const checked = spawnSync(process.execPath, [resolve(__dirname, '../scripts/check-backup.js'), source],
-    { cwd: dir, env: {}, encoding: 'utf8' });
-  assert.equal(checked.status, 0, checked.stderr);
-  assert.match(checked.stdout, /passed its local integrity check/u);
-  assert.doesNotMatch(checked.stdout + checked.stderr, /private-clock-source|تقرير الحضور/u);
-  copyFileSync(source, restored);
+  const original = restore();
   assert.deepEqual(saved(restored), backupState);
   const uploadsBeforeChoice = uploads.length;
-  wall = Date.parse('2025-10-25T22:30:00Z');
+  at('2025-10-25T22:30:00Z');
   await execute(restored);
   assert.deepEqual(reminders, []);
   assert.deepEqual(saved(restored), backupState);
   assert.equal(uploads.length, uploadsBeforeChoice);
   if (!chosenBeforeBackup) {
-    const command = (message_id, text) => execute(restored, { message: { chat, from, message_id, text } });
     await command(2, '/pending توضيح الموعد');
     assert.match(reports.at(-1), /موعد بانتظار التحديد · ساعة مكرّرة؛ اختر المرة المقصودة · \/task 1/u);
     assert.doesNotMatch(reports.at(-1), /2025-10-26|الأولى|الثانية/u);
@@ -274,11 +288,11 @@ for (const chosenBeforeBackup of [true, false]) test(chosenBeforeBackup
     assert.deepEqual(saved(restored), chosenState);
   }
   const previousUploads = uploads.length;
-  wall = Date.parse('2025-10-25T23:29:59Z');
+  at('2025-10-25T23:29:59Z');
   await execute(restored);
   assert.deepEqual(reminders, []);
   assert.deepEqual(saved(restored), chosenState);
-  wall = Date.parse(chosen);
+  at(chosen);
   await execute(restored);
   await execute(restored);
   assert.equal(reminders.length, 1);
@@ -286,6 +300,57 @@ for (const chosenBeforeBackup of [true, false]) test(chosenBeforeBackup
   assert.match(reminders[0].text, /الموعد: 2025-10-26 01:30 \(الثانية\) بتوقيت القدس/u);
   assert.deepEqual(saved(restored), { ...chosenState, last_reminder_for: chosen });
   assert.equal(uploads.length, previousUploads);
+  assert.deepEqual(readFileSync(source), original);
+});
+
+test('a cold restore does not adopt the suggested replacement for a skipped local hour', async t => {
+  const { source, restored, cardId, cards, reminders, uploads, reports, answers, at,
+    execute, saved, forward, command, press, button, restore } = clockRestoreFixture(t, '2025-03-27T09:00:00Z');
+  await forward('أرسل تقرير الحضور ٢٨ مارس ٢٠٢٥ الساعة ٢:٣٠ صباحًا');
+  const draft = saved(source);
+  assert.equal(draft.due_at, null);
+  assert.ok(draft.due_draft);
+  assert.equal(draft.last_reminder_for, null);
+  const original = restore();
+  assert.deepEqual(saved(restored), draft);
+
+  at('2025-03-27T23:59:59Z');
+  await command(2, '/pending توضيح الموعد');
+  assert.match(reports.at(-1), /موعد بانتظار التحديد · ساعة غير موجودة بسبب تغيير التوقيت · \/task 1/u);
+  cards.delete(cardId);
+  await command(3, '/task 1');
+  assert.match(cards.get(cardId).text, /^الموعد: غير محدد$/mu);
+  const suggestion = button('2025-03-28 03:30');
+  const beforeEditUploads = uploads.length;
+  for (const instant of ['2025-03-28T00:00:00Z', '2025-03-28T00:30:00Z']) {
+    at(instant);
+    await execute(restored);
+    assert.deepEqual(reminders, []);
+    assert.deepEqual(saved(restored), draft);
+  }
+  assert.equal(uploads.length, beforeEditUploads);
+  await command(4, 'الساعة ٤:١٥ صباحًا بتوقيت القدس', cardId);
+  assert.match(cards.get(cardId).text, /^الموعد: 2025-03-28 04:15$/mu);
+  const chosen = '2025-03-28T01:15:00.000Z';
+  const current = { due_at: chosen, due_draft: null, last_reminder_for: null };
+  assert.deepEqual(saved(restored), current);
+  const afterEditUploads = uploads.length;
+  await press(restored, 'old-gap-suggestion', suggestion);
+  assert.equal(answers.at(-1)?.id, 'old-gap-suggestion');
+  assert.match(answers.at(-1).text, /افتح أحدث بطاقة/u);
+  assert.deepEqual(saved(restored), current);
+  assert.deepEqual(reminders, []);
+  at('2025-03-28T01:14:59Z');
+  await execute(restored);
+  assert.deepEqual(reminders, []);
+  at(chosen);
+  await execute(restored);
+  await execute(restored);
+  assert.equal(reminders.length, 1);
+  assert.equal(reminders[0].replyTo, cardId);
+  assert.match(reminders[0].text, /الموعد: 2025-03-28 04:15 بتوقيت القدس/u);
+  assert.deepEqual(saved(restored), { ...current, last_reminder_for: chosen });
+  assert.equal(uploads.length, afterEditUploads);
   assert.deepEqual(readFileSync(source), original);
 });
 
