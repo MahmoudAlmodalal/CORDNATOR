@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { mkdtempSync, rmSync } = require('node:fs');
+const { mkdtempSync, readFileSync, rmSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const { openDb, loadTrainers, pendingOutcomeMigrationKey } = require('../src/db');
@@ -2865,6 +2865,42 @@ test('/pending shows one Jerusalem calendar month and keeps the month when choos
     assert.equal(saved.prepare('SELECT count(*) AS total FROM tasks').get().total, 9);
     assert.equal(saved.prepare("SELECT value FROM settings WHERE key='export_pending'").get().value, '1');
   } finally { saved.close(); }
+});
+
+test('the Arabic quick-reference calendar commands open the intended private lists', async t => {
+  const { request, options } = fixture(t, db => db.exec(`
+    INSERT INTO trainers(id,name,alias) VALUES ('a','أحمد','أحمد'),('b','سارة','سارة');
+    INSERT INTO tasks(id,trainer_id,title,status,due_at) VALUES
+      (42,'a','تكليف اليوم','waiting','2027-02-03T13:00:00Z'),
+      (43,'a','تكليف غد','waiting','2027-02-04T12:00:00Z'),
+      (44,'a','تكليف آخر الشهر','waiting','2027-02-26T12:00:00Z'),
+      (45,'b','تكليف خارج الفلتر','waiting','2027-02-03T13:00:00Z');
+    INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,task_id) VALUES
+      (42,'fixture:42','طلب تجريبي خاص','2027-02-03T10:00:00Z','a','request','recorded',42);
+    INSERT INTO settings(key,value) VALUES ('export_pending','1');`));
+  options.now = new Date('2027-02-03T12:00:00Z');
+  options.clock = () => options.now.getTime();
+  const doc = readFileSync(join(__dirname, '../docs/deadlines-quick-ar.md'), 'utf8');
+  const calendar = doc.split('## التخطيط حسب التاريخ\n')[1].split('\n## ')[0];
+  const commands = [...calendar.matchAll(/^\|[^\n]+\| `(\/pending [^`]+)` \|$/gmu)].map(match => match[1]);
+  const expected = [[42], [43], [42, 43], [42], [42, 43, 44]];
+  assert.equal(commands.length, expected.length);
+  const reports = [];
+  const api = {
+    async send(text) { reports.push(text); },
+    async upload() { assert.fail('calendar help examples must not start an export'); },
+    async card() { assert.fail('viewing a list must not open a card'); },
+    get sheets() { assert.fail('calendar help examples must not open Google Sheets'); },
+  };
+  for (const [i, command] of commands.entries()) {
+    await request(command, api, 9100 + i);
+    assert.equal(reports.length, i + 1);
+    const ids = [...reports[i].matchAll(/ · (?:\/task (\d+)|#(\d+) · رابط الطلب غير صالح)$/gmu)]
+      .map(match => Number(match[1] ?? match[2]));
+    assert.deepEqual(ids, expected[i], command);
+    assert.ok(reports[i].split('\n').includes('عدد التكليفات المطابقة: ' + ids.length));
+    assert.doesNotMatch(reports[i], /طلب تجريبي خاص|تكليف خارج الفلتر/u);
+  }
 });
 
 test('/task only opens the requested card, leaving other card and export retries queued', async t => {
