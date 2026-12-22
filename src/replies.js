@@ -733,7 +733,12 @@ function failedUploadNotice(completion, delivery) {
   const { failedFirst, failedAfter, stoppedSubject, stalledSubject, progress } = match?.groups ?? {};
   const failedSubject = failedFirst ?? failedAfter ?? stoppedSubject ?? stalledSubject ?? processing?.groups.processingSubject ??
     processingFailure?.groups.transferSubject ?? processingFailure?.groups.processingSubject ?? processingFailure?.groups.failedSubject;
-  if (failedSubject && failedSubject !== subject) return null;
+  if (failedSubject && failedSubject !== subject) {
+    // A distinct, fully named upload problem does not undo this delivery
+    // or make the failed report the target. Only use the two clear clauses.
+    return retry == null && specificReportTitle.test(subject) && specificReportTitle.test(failedSubject)
+      ? { subject, routeNamed: true, unresolved: false } : null;
+  }
   // Only a separate, explicit successful retry of the same named upload
   // resolves this notice, not a promise or an upload of a different file.
   return { subject, routeNamed: clause !== failure || progress != null || processing != null || processingFailure != null,

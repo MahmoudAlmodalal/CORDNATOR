@@ -1816,6 +1816,51 @@ test('failed processing withdraws only the affected report until that report is 
   }
 });
 
+test('a named delivery with another upload problem proposes only its exact task', async t => {
+  const { candidates, suggestTask } = require('../src/replies');
+  const now = new Date('2027-01-01T10:00:00Z');
+  const { db, forward, press } = fixture(t, now);
+  const at = now.getTime() / 1000;
+  const separate = [
+    'رفعت تقرير الحضور، لكن رفع تقرير المتابعة فشل أثناء المعالجة',
+    'رفعت تقرير الحضور، لكن معالجة تقرير المتابعة فشلت',
+    'رفعت تقرير الحضور، لكن رفع تقرير المتابعة قيد المعالجة',
+    'رفعت تقرير الحضور، لكن رفع تقرير المتابعة وقف عند ٩٠٪',
+  ];
+  await forward(1, 'أرسل تقرير الحضور بتاريخ 2027-01-02 الساعة ١٧', 42, at);
+  await forward(2, 'أرسل تقرير المتابعة بتاريخ 2027-01-02 الساعة ١٧', 42, at + 1);
+  const task = id => db.prepare('SELECT status,last_reply_id FROM tasks WHERE id=?').get(id);
+  const reply = id => db.prepare('SELECT candidate_id,outcome FROM messages WHERE id=?').get(id);
+  const untouched = task(2);
+  for (const [i, text] of separate.entries()) {
+    const id = i + 3;
+    await forward(id, text, 42, at + id);
+    assert.deepEqual({ ...reply(id) }, { candidate_id: 1, outcome: 'done' }, text);
+    assert.equal(task(1).status, 'waiting');
+    assert.deepEqual(task(2), untouched);
+  }
+  const due = new Date('2027-01-02T15:00:00Z');
+  assert.equal(dueReminderCount(db, due), 2);
+  await press(1002, 'تأكيد الربط');
+  assert.deepEqual({ ...task(1) }, { status: 'done', last_reply_id: 3 });
+  assert.deepEqual(task(2), untouched);
+  const reminders = [];
+  await sendReminders(db, due, async (_text, card) => reminders.push(card));
+  assert.deepEqual(reminders, [1001]);
+
+  // Even with open alternatives, a missing exact report doesn't nominate one.
+  const onlyOther = candidates(db, 'a').filter(({ id }) => id === 2);
+  assert.equal(onlyOther.length, 1);
+  assert.equal(suggestTask(onlyOther, { original_text: separate[2] }), undefined);
+
+  await forward(8, 'أرسل تقرير الحضور', 42, at + 8);
+  await forward(9, 'أرسل تقرير الحضور', 42, at + 9);
+  await forward(10, separate[0], 42, at + 10);
+  assert.deepEqual({ ...reply(10) }, { candidate_id: null, outcome: 'done' });
+  assert.equal(task(8).status, 'waiting');
+  assert.equal(task(9).status, 'waiting');
+});
+
 test('confirming a conditional completion reply leaves the task open', async t => {
   const { db, forward, press } = fixture(t);
   const status = () => db.prepare('SELECT status FROM tasks WHERE id=1').get().status;
