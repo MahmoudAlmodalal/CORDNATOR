@@ -6,7 +6,7 @@ const { tmpdir } = require('node:os');
 const { join, resolve } = require('node:path');
 const { DatabaseSync } = require('node:sqlite');
 const { sqlCalendarInstant } = require('../src/sql-timestamps');
-const { formatDeadline } = require('../src/dates');
+const { formatDeadline, shiftDay, calendarMidnight } = require('../src/dates');
 const { pendingOutcomeMigrationKey } = require('../src/db');
 const { awaitingIntake } = require('../src/archive');
 const { archiveFingerprint } = require('../src/archive-export');
@@ -1269,6 +1269,61 @@ async function check(bundle, tooling) {
     try { assert.deepEqual(overdueDueState(afterRepairedCard), originalDueState); }
     finally { afterRepairedCard.close(); }
     console.log('Local workerd restored the overdue task shortcut after archive repair and opened only that card without changing the task or reminder.');
+
+    // Model an earlier Jerusalem day in the saved relative page metadata,
+    // rather than changing the machine clock or waiting for midnight.
+    const relativeDay = formatDeadline(Date.now()).slice(0, 10);
+    const relativeDate = offset => new Date((calendarMidnight(shiftDay(relativeDay, offset)) + 12 * 3600) * 1000).toISOString();
+    const relativeSeed = new DatabaseSync(undatedReportStore);
+    const staleRelative = { message_id: 9911224, text: '/pending اليوم id a' };
+    const staleKey = 'pending_report:7:' + staleRelative.message_id;
+    let relativeTasks;
+    try {
+      relativeSeed.exec('UPDATE tasks SET due_at=NULL');
+      const setDate = relativeSeed.prepare('UPDATE tasks SET due_at=? WHERE id=?');
+      for (const [index, offset] of [0, 0, 1, 6, 7, -1].entries()) {
+        setDate.run(relativeDate(offset), undatedIds[index + 1]);
+      }
+      relativeSeed.prepare('INSERT INTO settings(key,value) VALUES (?,?)').run(staleKey, JSON.stringify({
+        pages: ['الصفحة 2 من 2\nعدد التكليفات المطابقة: 999\nنص قديم تجريبي'],
+        next: 0, confirmedPrefix: 1, renderedOn: shiftDay(relativeDay, -1),
+      }));
+      relativeTasks = overdueDueState(relativeSeed);
+    } finally { relativeSeed.close(); }
+    runtime = boot();
+    const beforeRelative = [edits.length, reminderAttempts.length, downloads.length,
+      sends.filter(message => message.reply_markup).length];
+    const beforeStaleRelative = sends.length;
+    await webhook(staleRelative);
+    await webhook(staleRelative);
+    assert.equal(sends.length, beforeStaleRelative + 1);
+    assert.match(sends.at(-1).text, /أرسل الأمر من جديد/u);
+    assert.doesNotMatch(sends.at(-1).text, /نص قديم تجريبي|999|الصفحة/u);
+    for (const [i, [filter, indexes]] of [
+      ['اليوم', [1, 2]], ['بكرا', [3]], ['٧ أيام', [1, 2, 3, 4]],
+    ].entries()) {
+      const message_id = 9911225 + i;
+      const before = sends.length;
+      await webhook({ message_id, text: '/pending ' + filter + ' id a' });
+      const pages = sends.slice(before);
+      assert.ok(pages.every(page => page.reply_parameters?.message_id === message_id && page.text.length <= 4096));
+      assert.ok(pages[0].text.split('\n').includes('عدد التكليفات المطابقة: ' + indexes.length));
+      assert.deepEqual(pages.flatMap(page => [...page.text.matchAll(/ · #(\d+)$/gmu)].map(match => Number(match[1]))),
+        indexes.map(index => undatedIds[index]));
+      if (pages.length > 1) for (const [pageIndex, page] of pages.entries()) {
+        assert.ok(page.text.split('\n').includes('الصفحة ' + (pageIndex + 1) + ' من ' + pages.length));
+      }
+    }
+    assert.deepEqual([edits.length, reminderAttempts.length, downloads.length,
+      sends.filter(message => message.reply_markup).length], beforeRelative);
+    await runtime.dispose();
+    runtime = undefined;
+    const checkedRelative = new DatabaseSync(undatedReportStore, { readOnly: true });
+    try {
+      assert.deepEqual(overdueDueState(checkedRelative), relativeTasks);
+      assert.equal(checkedRelative.prepare('SELECT value FROM settings WHERE key=?').get(staleKey).value, '{}');
+    } finally { checkedRelative.close(); }
+    console.log('Local workerd retired a previous Jerusalem-day snapshot after restart and counted only current today, tomorrow, and seven-day tasks.');
 
     stateDir = mkdtempSync(join(dataDir, 'report-recovery-probe-'));
     runtime = boot();
