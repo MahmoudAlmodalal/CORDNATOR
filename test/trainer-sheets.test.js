@@ -4837,10 +4837,13 @@ test('a deferred cleanup in the previous month does not rewrite the destination 
   assert.doesNotMatch(recovered, /غير متاح مؤقّتًا|مؤجّل حتى نحو/u);
 });
 
-test('scheduled runs recover from a January plan read outage without touching the protected December deadline', async t => {
+for (const coldRestore of [false, true]) test(coldRestore
+  ? 'a cold restore keeps the January plan retry and protects the prior December deadline'
+  : 'scheduled runs recover from a January plan read outage without touching the protected December deadline', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'trainer-sheets-year-end-retry-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const filename = join(dir, 'tracker.sqlite');
+  const sourceFile = join(dir, 'tracker.sqlite');
+  let filename = sourceFile;
   const withTracker = action => {
     const db = openDb(filename);
     try { return action(db); } finally { db.close(); }
@@ -4919,6 +4922,16 @@ test('scheduled runs recover from a January plan read outage without touching th
   assert.deepEqual(original.values[5], decemberFormula);
   assert.deepEqual(janRows[5], manualJanuary);
   assert.equal(owned(janRows), undefined);
+  let cold;
+  if (coldRestore) {
+    const sourceBytes = readFileSync(sourceFile);
+    cold = { ...withTracker(db => restoreVerifiedSheetsCopy(t, db)), sourceBytes };
+    assert.doesNotMatch(cold.validation.stdout + cold.validation.stderr,
+      /fixture-(?:december|january)-plan|ملاحظة ديسمبر الخاصة|صف يناير اليدوي/u);
+    assert.deepEqual(readFileSync(sourceFile), sourceBytes);
+    filename = cold.restored;
+    assert.deepEqual(task(), movedTask);
+  }
   const snapshot = [reads.length, writes.length];
   const current = await report('/sync ٢٠٢٧-٠١ id a');
   assert.match(current, /2027-01[^\n]+الملف غير متاح مؤقّتًا[^\n]+مؤجّل حتى نحو 2026-12-30 12:03/u);
@@ -4956,7 +4969,14 @@ test('scheduled runs recover from a January plan read outage without touching th
   wall += 1_000;
   await sync();
   assert.equal(writes.length, afterRetry, 'the next scheduled invocation does not repeat the recovered write');
-  assert.doesNotMatch(await report('/sync ٢٠٢٧-٠١ id a'), /الملف غير متاح مؤقّتًا|مؤجّل حتى نحو/u);
+  const after = await report('/sync ٢٠٢٧-٠١ id a');
+  assert.match(after, /آخر نجاح مؤكّد: 2026-12-30 12:03/u);
+  assert.doesNotMatch(after, /الملف غير متاح مؤقّتًا|مؤجّل حتى نحو/u);
+  assert.match(await report('/sync ٢٠٢٦-١٢ id a'), /2026-12[^\n]+مواعيد قديمة بقيت للمراجعة/u);
+  if (cold) {
+    assert.deepEqual(readFileSync(sourceFile), cold.sourceBytes);
+    assert.deepEqual(readFileSync(cold.backup), cold.backupBytes);
+  }
   const writeRetry = (id, value) => withTracker(db => db.prepare('INSERT OR REPLACE INTO settings (key,value) VALUES(?,?)')
     .run('google_sheets_file_throttle:' + id, value));
   writeRetry(dec, '{fixture-private-malformed');
