@@ -1636,6 +1636,42 @@ async function check(bundle, tooling) {
     assert.deepEqual(readScore(), recorded);
     console.log('Local workerd reopened a private, recorded KPI card after restart without changing the saved evaluation or exporting.');
 
+    // Model an archive saved by the previous parser without re-ingesting it.
+    const oldText = score + '\nتقييم جودة التلاخيص للأسبوع ١ شهر ٢٠٢٧-٠١ بِنِسْبَة ٪٩٠';
+    const readExportState = db => db.prepare("SELECT key,value FROM settings WHERE key GLOB 'export_*' ORDER BY key").all();
+    const oldArchive = new DatabaseSync(scoreFilename);
+    let exportsBeforeReview;
+    try {
+      assert.equal(oldArchive.prepare('UPDATE messages SET original_text=? WHERE id=1301').run(oldText).changes, 1);
+      exportsBeforeReview = readExportState(oldArchive);
+    } finally { oldArchive.close(); }
+    const beforeOldReview = [sends.length, edits.length, downloads.length, reminderAttempts.length];
+    const oldList = { message_id: 1303, text: '/pending تقييمات قديمة #أحمد' };
+    runtime = boot();
+    await update(coordinatorMessage({ ...oldList, from: { id: 8 } }), { ok: true, ignored: true });
+    await update(coordinatorMessage({ ...oldList, chat: { id: 7, type: 'group' } }), { ok: true, ignored: true });
+    assert.deepEqual([sends.length, edits.length, downloads.length, reminderAttempts.length], beforeOldReview);
+    await webhook(oldList);
+    await webhook(oldList);
+    assert.deepEqual([sends.length, edits.length, downloads.length, reminderAttempts.length],
+      [beforeOldReview[0] + 1, ...beforeOldReview.slice(1)]);
+    assert.deepEqual([...sends.at(-1).text.matchAll(/\/kpicard (\d+)/gu)].map(match => match[1]), ['1301']);
+    assert.match(sends.at(-1).text, /صيغة نسبة تعرّف عليها البوت لاحقًا/u);
+    assert.doesNotMatch(sends.at(-1).text, /جودة الشرح|جودة التلاخيص|٨٠|٩٠|٢٠٢٦|٢٠٢٧/u);
+    await webhook({ ...command, message_id: 1304 });
+    assert.deepEqual([sends.length, edits.length, downloads.length, reminderAttempts.length],
+      [beforeOldReview[0] + 2, beforeOldReview[1] + 1, ...beforeOldReview.slice(2)]);
+    assert.equal(edits.at(-1).message_id, recorded.card_id);
+    assert.match(edits.at(-1).text, /قد تكون الدرجة الأولى تزامنت بالفعل/u);
+    assert.doesNotMatch(edits.at(-1).text, /لم تُسجّل أي درجة للمزامنة/u);
+    await runtime.dispose();
+    runtime = undefined;
+    assert.deepEqual({ ...readScore() }, { ...recorded, original_text: oldText });
+    const checkedArchive = new DatabaseSync(scoreFilename, { readOnly: true });
+    try { assert.deepEqual(readExportState(checkedArchive), exportsBeforeReview); }
+    finally { checkedArchive.close(); }
+    console.log('Local workerd privately reviewed a vocalized legacy KPI after restart without rewriting the archived row or requesting export.');
+
     for (const fixture of [
       {
         key: 'wrong-task',
