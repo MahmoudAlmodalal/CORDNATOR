@@ -216,9 +216,11 @@ async function check(bundle, tooling) {
             rangeNoticeWithoutReceipt = null;
             return Response.json({ ok: true, result: { chat: { id: 7 } } });
           }
-          if (reportPageOutcomes.has(message.text)) {
-            const outcome = reportPageOutcomes.get(message.text);
-            reportPageOutcomes.delete(message.text);
+          const reportKey = reportPageOutcomes.has(message.text) ? message.text
+            : message.text.split('\n').find(line => line.startsWith('• ') && reportPageOutcomes.has(line));
+          if (reportKey) {
+            const outcome = reportPageOutcomes.get(reportKey);
+            reportPageOutcomes.delete(reportKey);
             if (outcome === 'rejected') return Response.json({ ok: false, error_code: 429 }, { status: 429 });
             if (outcome === 'missing-receipt') return Response.json({ ok: true, result: { chat: { id: 7 } } });
           }
@@ -1139,6 +1141,58 @@ async function check(bundle, tooling) {
     runtime = undefined;
     assert.deepEqual(readUndatedReceipt(), uncertainReceipt, 'resuming the proposal list leaves other report receipts untouched');
     console.log('Local workerd resumed numbered proposed-reply pages after restart without repeating the first page or confirming a reply.');
+
+    // Reuse the disposable long-task storage, now with due dates. One task
+    // already has a matching receipt and must not count toward the report.
+    const dueReportSeed = new DatabaseSync(undatedReportStore);
+    const dueDate = '2020-01-15T15:30:00.000Z';
+    try {
+      dueReportSeed.prepare('UPDATE tasks SET due_at=? WHERE id > ?').run(dueDate, undatedIds[0]);
+      dueReportSeed.prepare('UPDATE tasks SET last_reminder_for=? WHERE id=?').run(dueDate, undatedIds[1]);
+    } finally { dueReportSeed.close(); }
+
+    runtime = boot();
+    const dueCommand = '/pending تذكيرات id a';
+    const beforeDueReport = sends.length;
+    await webhook({ message_id: 9911215, text: dueCommand });
+    const duePages = sends.slice(beforeDueReport).map(message => message.text);
+    assert.ok(duePages.length > 2);
+    assert.match(duePages[0], /^عدد التكليفات المطابقة: 7$/mu);
+    assert.ok(duePages.slice(1).every(page => !page.includes('عدد التكليفات المطابقة')));
+    assert.deepEqual(duePages.flatMap(page =>
+      [...page.matchAll(/\/task (\d+)$/gmu)].map(match => Number(match[1]))), undatedIds.slice(2));
+
+    // Match the time-independent row, then inspect the entire attempted
+    // payload. A fresh request made just across the minute can differ in time.
+    const replayDue = { message_id: 9911216, text: dueCommand };
+    const secondDueRow = duePages[1].split('\n').find(line => line.startsWith('• '));
+    reportPageOutcomes.set(secondDueRow, 'rejected');
+    const beforeDueRejected = sends.length;
+    await webhook(replayDue, null);
+    const dueAttempts = sends.slice(beforeDueRejected);
+    assert.equal(dueAttempts.length, 2);
+    assert.match(dueAttempts[0].text, /^الصفحة 1 من \d+\nعدد التكليفات المطابقة: 7$/mu);
+    assert.match(dueAttempts[1].text, /^الصفحة 2 من \d+$/mu);
+    const originalDueTimestamp = dueAttempts[1].text.split('\n')[1];
+    assert.match(originalDueTimestamp, /وقت إعداد القائمة: [^\n]+ بتوقيت القدس/u);
+    await restart();
+    const beforeDueReplay = sends.length;
+    await webhook(replayDue);
+    await webhook(replayDue);
+    const resumedDuePages = sends.slice(beforeDueReplay);
+    assert.equal(resumedDuePages.length, duePages.length - 1);
+    assert.equal(resumedDuePages[0].text, dueAttempts[1].text);
+    for (const [i, page] of resumedDuePages.entries()) {
+      const lines = page.text.split('\n');
+      assert.equal(lines[1], originalDueTimestamp);
+      assert.ok(lines.includes('الصفحة ' + (i + 2) + ' من ' + duePages.length));
+      assert.equal(page.reply_parameters?.message_id, 9911216);
+      assert.ok(page.text.length <= 4096);
+    }
+    assert.deepEqual([edits.length, reminderAttempts.length, downloads.length], undatedEffects);
+    await runtime.dispose();
+    runtime = undefined;
+    console.log('Local workerd resumed numbered due reminders using their original Jerusalem report time without resending reminders or page one.');
 
     stateDir = mkdtempSync(join(dataDir, 'report-recovery-probe-'));
     runtime = boot();
