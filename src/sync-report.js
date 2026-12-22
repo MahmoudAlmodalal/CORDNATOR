@@ -151,8 +151,12 @@ function oneDriveStatusText(db, asOf, configured, telegramExportAvailable, missi
     } else if (pending) {
       lines.push('يوجد رفع محفوظ محليًا؛ لن يبدأ ما دام OneDrive غير مفعّل.');
     }
-    if (pending && !pendingUnreadable && retryDelayUnreadable) {
-      lines.push('تعذّر قراءة مهلة إعادة الرفع؛ سيبقى الرفع متوقّفًا بعد تفعيل OneDrive ما دامت المهلة غير مقروءة.');
+    if (pending && !pendingUnreadable) {
+      if (archiveReceiptUnreadable) lines.push('تأكيد رفع الأرشيف المحفوظ غير صالح؛ لا يُعتمد عليه لتخطّي رفع الأرشيف.');
+      if (issueUnreadable) lines.push('تعذّر قراءة نتيجة محاولة الرفع المحفوظة في OneDrive. الطلب ما زال معلّقًا؛ راجع السجلّ قبل تفعيل الرفع.');
+      if (retryDelayUnreadable) {
+        lines.push('تعذّر قراءة مهلة إعادة الرفع؛ سيبقى الرفع متوقّفًا بعد تفعيل OneDrive ما دامت المهلة غير مقروءة.');
+      }
     }
     return lines.join('\n');
   }

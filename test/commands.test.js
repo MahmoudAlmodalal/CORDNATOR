@@ -2152,10 +2152,10 @@ test('Cloudflare sync offers Excel in Telegram after a current OneDrive failure 
     const save = db.prepare('INSERT OR REPLACE INTO settings(key,value) VALUES (?,?)');
     const snapshot = () => db.prepare("SELECT * FROM settings WHERE key NOT GLOB 'sync_report:*' ORDER BY key").all();
     let message_id = 300;
-    const status = async (runtime = 'Cloudflare', trainers = []) => {
+    const status = async (runtime = 'Cloudflare', trainers = [], oneDriveConfigured = true) => {
       const replies = [], before = snapshot();
       await sendSyncReport(db, trainers, { chat: { id: 7 }, message_id: ++message_id }, { month: '' },
-        async text => replies.push(text), () => now, { runtime, oneDriveConfigured: true });
+        async text => replies.push(text), () => now, { runtime, oneDriveConfigured });
       assert.equal(replies.length, 1);
       assert.deepEqual(snapshot(), before);
       return replies[0];
@@ -2200,7 +2200,19 @@ test('Cloudflare sync offers Excel in Telegram after a current OneDrive failure 
     assert.doesNotMatch(unreadableReceipt, /synthetic private|تأكّد رفع الأرشيف/u);
     save.run('scheduled_telegram_throttle', JSON.stringify({ until: now + 120_000, attempts: 1 }));
     assert.match(await status(), /في محادثة Telegram الخاصة بعد انتهاء مهلة Telegram: \/export/u);
+    save.run('export_last_issue', '{synthetic private disabled issue');
+    const disabled = await status('Cloudflare', [], false);
+    assert.match(disabled, /الرفع إلى OneDrive غير مفعّل في نسخة Cloudflare/u);
+    assert.match(disabled, /تأكيد رفع الأرشيف المحفوظ غير صالح/u);
+    assert.match(disabled, /تعذّر قراءة نتيجة محاولة الرفع المحفوظة[^\n]+قبل تفعيل الرفع/u);
+    assert.equal(disabled.match(/\/export\b/gu)?.length, 1);
+    assert.doesNotMatch(disabled, /synthetic private|تأكّد رفع الأرشيف|بعد الفحص التالي/u);
+    assert.doesNotMatch(await status('Cloudflare', null, false), /\/export/u);
+    save.run('export_last_issue', JSON.stringify({ generation: '2', file: 'archive', status: 403 }));
+    assert.doesNotMatch(await status('Cloudflare', [], false), /HTTP 403|تعذّر قراءة نتيجة محاولة الرفع/u);
+    save.run('export_last_issue', '{synthetic private disabled issue');
     db.exec("DELETE FROM settings WHERE key='export_pending'");
+    assert.doesNotMatch(await status('Cloudflare', [], false), /تأكيد رفع الأرشيف المحفوظ غير صالح|تعذّر قراءة نتيجة محاولة الرفع/u);
     assert.doesNotMatch(await status(), /\/export/u, 'orphaned receipts are not a pending upload');
   } finally { db.close(); }
 });
