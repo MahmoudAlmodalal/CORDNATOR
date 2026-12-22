@@ -3,6 +3,7 @@
 يتابع المنسّق تكليفات المدربين من محادثة Telegram خاصة. يحفظ n8n الرسائل والردود، ويرسل تذكيرات وملخّصًا يوميًا، ويصدّر سجل المتابعة وأرشيف الرسائل إلى OneDrive الشخصي.
 
 - [دليل التثبيت والاستخدام](docs/setup-ar.md)
+- [قائمة مراجعة نسخة التطوير قبل النشر](docs/release-review-ar.md)
 - [مرجع سريع لمواعيد التسليم](docs/deadlines-quick-ar.md)
 - [دليل حالات انتظار رفع OneDrive](docs/setup-ar.md#onedrive-retry-guide)
 - [مسار العمل للاستيراد في n8n](workflows/trainer-tracking.json)
