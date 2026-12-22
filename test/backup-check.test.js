@@ -1501,6 +1501,87 @@ test('a checked OneDrive backup keeps its confirmed archive tied to the same fol
   assert.deepEqual(readFileSync(filename), original);
 });
 
+test('a restored OneDrive backup retries an unconfirmed refreshed archive in the original folder', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'cordnator-backup-unconfirmed-archive-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const source = join(dir, 'private-fixture-source.sqlite'), copy = join(dir, 'restored.sqlite');
+  const { markDirty } = require('../src/db');
+  const { exportPending, exportStatus } = require('../src/exports');
+  const { sendSyncReport } = require('../src/sync-report');
+  const { MissingUploadConfirmationError, ProviderRequestError } = require('../src/provider-errors');
+  const { Workbook } = require('exceljs');
+  const archive = 'أرشيف الرسائل.xlsx', tracking = 'متابعة التكليفات.xlsx';
+  const originalFolder = { driveId: 'private-fixture-drive', folderId: 'private-fixture-folder' };
+  const originalMessage = 'ملاحظة تجريبية أولى خاصة';
+  const newMessage = 'رسالة تجريبية جديدة خاصة';
+  const date = '2027-01-02T09:00:00Z', time = Date.parse(date);
+  let destination = originalFolder, fail = 'tracking';
+  const uploads = [], lookups = [];
+  const upload = Object.assign(async (name, bytes, target) => {
+    uploads.push({ name, bytes, target });
+    if (fail === 'tracking' && name === tracking) throw new ProviderRequestError('Synthetic tracking upload', 403);
+    if (fail === 'archive' && name === archive) throw new MissingUploadConfirmationError();
+  }, { resolveDestination: async () => { lookups.push(destination); return destination; } });
+  const db = openDb(source);
+  try {
+    const add = db.prepare("INSERT INTO messages(id,message_key,original_text,received_at,type,review) VALUES(?,?,?,?,'note','recorded')");
+    add.run(1, 'fixture:1', originalMessage, date);
+    markDirty(db);
+    await assert.rejects(exportPending(db, upload, () => time), /HTTP 403/u);
+    assert.equal(exportStatus(db, time).archiveUploaded, true);
+    add.run(2, 'fixture:2', newMessage, '2027-01-02T09:01:00Z');
+    markDirty(db);
+    fail = 'archive';
+    await assert.rejects(exportPending(db, upload, () => time + 60_000), MissingUploadConfirmationError);
+    assert.equal(exportStatus(db, time + 60_000).archiveUploaded, false);
+    assert.deepEqual(uploads.map(({ name }) => name), [archive, tracking, archive]);
+  } finally { db.close(); }
+
+  const originalBytes = readFileSync(source), originalFiles = readdirSync(dir);
+  const check = spawnSync(process.execPath, [resolve(__dirname, '../scripts/check-backup.js'), source],
+    { cwd: dir, env: {}, encoding: 'utf8' });
+  assert.equal(check.status, 0, check.stderr);
+  assert.match(check.stdout, /passed its local integrity check/u);
+  assert.doesNotMatch(check.stdout + check.stderr, /private-fixture|ملاحظة تجريبية|رسالة تجريبية/u);
+  assert.deepEqual(readFileSync(source), originalBytes);
+  assert.deepEqual(readdirSync(dir), originalFiles);
+
+  copyFileSync(source, copy);
+  const restored = openDb(copy);
+  try {
+    let report;
+    const beforeReport = [uploads.length, lookups.length];
+    await sendSyncReport(restored, [], { message_id: 11, chat: { id: 7 } }, { month: '' },
+      async text => { report = text; }, () => time + 120_000);
+    assert.match(report, /ينتظر تأكيد رفع الأرشيف/u);
+    assert.doesNotMatch(report, /آخر رفع مؤكّد للملفّين:|private-fixture|ملاحظة تجريبية|رسالة تجريبية/u);
+    assert.deepEqual([uploads.length, lookups.length], beforeReport);
+    fail = null;
+    destination = { ...originalFolder, folderId: 'private-fixture-other-folder' };
+    await assert.rejects(exportPending(restored, upload, () => time + 120_000), /OneDrive destination changed/u);
+    assert.equal(uploads.length, beforeReport[0], 'a restored backup must not upload outside its pinned folder');
+    assert.equal(exportStatus(restored, time + 120_000).pending, true);
+    assert.equal(exportStatus(restored, time + 120_000).lastSuccess, null);
+    destination = originalFolder;
+    await exportPending(restored, upload, () => time + 120_000);
+    await exportPending(restored, upload, () => time + 120_000);
+    assert.deepEqual(uploads.map(({ name }) => name), [archive, tracking, archive, archive, tracking]);
+    assert.ok(uploads.every(({ target }) => target.driveId === originalFolder.driveId && target.folderId === originalFolder.folderId));
+    const rows = async bytes => {
+      const book = new Workbook();
+      await book.xlsx.load(bytes);
+      return book.worksheets[0].getSheetValues().filter(Boolean);
+    };
+    const previous = await rows(uploads[0].bytes), retried = await rows(uploads[3].bytes);
+    assert.deepEqual(await rows(uploads[2].bytes), retried);
+    assert.equal(retried.filter(row => row.includes(newMessage)).length, 1);
+    assert.deepEqual(retried.filter(row => !row.includes(newMessage)), previous);
+    assert.equal(exportStatus(restored, time + 120_000).lastSuccess, time + 120_000);
+    assert.equal(exportStatus(restored, time + 120_000).pending, false);
+  } finally { restored.close(); }
+  assert.deepEqual(readFileSync(source), originalBytes, 'resuming the copied backup does not modify its source');
+});
+
 test('backup check reports Telegram Excel receipt counts without exposing saved values', t => {
   const dir = mkdtempSync(join(tmpdir(), 'cordnator-backup-telegram-excel-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
