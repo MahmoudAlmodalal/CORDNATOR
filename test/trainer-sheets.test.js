@@ -4000,6 +4000,90 @@ test('/sync attributes distinct service failures to the latest n8n check', async
   assert.doesNotMatch(healthy, /الخدمات التي تعثّرت|HTTP 401/u);
 });
 
+test('Sheets recovers while the confirmed OneDrive archive waits only for its tracking workbook', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'trainer-services-recover-independently-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const filename = join(dir, 'tracker.sqlite');
+  const trainer = { id: 'a', name: 'مدرّب تجريبي', google_sheets: { '2027-01': 'fixture-recovering-sheet' } };
+  const db = openDb(filename);
+  try {
+    loadTrainers(db, [trainer]);
+    db.exec(`INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,task_id) VALUES
+      (1,'fixture:task','أرسل تقرير تجربة خاص','2027-01-02T08:00:00Z','a','request','recorded',1),
+      (2,'fixture:score','تقييم جودة الشرح للأسبوع ٢: ٨٠٪','2027-01-02T08:01:00Z','a','note','recorded',NULL);
+      INSERT INTO tasks(id,trainer_id,title,due_at) VALUES(1,'a','تقرير تجربة خاص','2027-01-02T08:30:00Z');`);
+    markDirty(db);
+  } finally { db.close(); }
+  const { workbook } = fakeWorkbook(trainer.name, 1, 2027);
+  let wall = Date.parse('2027-01-02T10:00:00Z');
+  let firstTracking = true, sheetsUnavailable = true;
+  const sends = [], uploads = [], reads = [], writes = [];
+  const archive = 'أرشيف الرسائل.xlsx', tracking = 'متابعة التكليفات.xlsx';
+  const options = { filename, trainers: [trainer], config: { chatId: 7, coordinatorId: 7 }, clock: () => wall,
+    api: {
+      async send(text) { sends.push(text); },
+      async upload(name) {
+        uploads.push(name);
+        if (firstTracking && name === tracking) {
+          firstTracking = false;
+          throw new ProviderRequestError('Synthetic private OneDrive write', 503, '180');
+        }
+      },
+      sheets: {
+        async read(id) {
+          reads.push(id);
+          if (sheetsUnavailable) throw new ProviderRequestError('Synthetic private Sheets read', 401);
+          return structuredClone(workbook);
+        },
+        async write(id, changes) { writes.push(id); applyCellChanges(workbook, changes); },
+      },
+    },
+  };
+  const report = async message_id => {
+    const before = [uploads.length, reads.length, writes.length];
+    await run({ ...options, update: { message: { message_id, text: '/sync ٢٠٢٧-٠١ id a',
+      chat: { id: 7, type: 'private' }, from: { id: 7 } } } });
+    const result = sends.at(-1);
+    assert.doesNotMatch(result, /Synthetic private|fixture-recovering-sheet|تقرير تجربة خاص/u);
+    assert.deepEqual([uploads.length, reads.length, writes.length], before);
+    return result;
+  };
+  await assert.rejects(run(options), /Synthetic private OneDrive write/u);
+  assert.deepEqual(uploads, [archive, tracking]);
+  assert.deepEqual(writes, []);
+  const both = await report(90);
+  assert.match(both, /الخدمات التي تعثّرت في هذا الفحص: OneDrive، Google Sheets\./u);
+  assert.match(both, /ملف المتابعة بانتظار الرفع/u);
+  assert.doesNotMatch(both, /آخر رفع مؤكّد للملفّين/u);
+
+  sheetsUnavailable = false;
+  wall += 60_000;
+  await run(options);
+  assert.deepEqual(writes, ['fixture-recovering-sheet']);
+  assert.deepEqual(uploads, [archive, tracking]);
+  const partial = await report(91);
+  assert.match(partial, /آخر نجاح مؤكّد: 2027-01-02 12:01/u);
+  assert.match(partial, /ملف المتابعة بانتظار الرفع/u);
+  assert.match(partial, /2027-01-02 12:03/u);
+  assert.doesNotMatch(partial, /HTTP 401|آخر رفع مؤكّد للملفّين/u);
+
+  wall += 119_999;
+  await run(options);
+  assert.deepEqual(uploads, [archive, tracking]);
+  assert.equal(writes.length, 1);
+  wall++;
+  await run(options);
+  await run(options);
+  assert.deepEqual(uploads, [archive, tracking, tracking]);
+  assert.equal(reads.length, 2);
+  assert.equal(writes.length, 1);
+  assert.equal(sends.filter(text => /^(?:فات|حان) موعد تكليف/u.test(text)).length, 1);
+  const healthy = await report(92);
+  assert.match(healthy, /آخر رفع مؤكّد للملفّين: 2027-01-02 12:03/u);
+  assert.match(healthy, /آخر نجاح مؤكّد: 2027-01-02 12:01/u);
+  assert.doesNotMatch(healthy, /ملف المتابعة بانتظار الرفع|الخدمات التي تعثّرت/u);
+});
+
 test('an unavailable Sheets file backs off without pausing other files or OneDrive', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'trainer-sheets-503-'));
   t.after(() => rmSync(dir, { recursive: true }));
