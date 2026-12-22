@@ -1861,6 +1861,34 @@ test('a named delivery with another upload problem proposes only its exact task'
   assert.equal(task(9).status, 'waiting');
 });
 
+test('a custom report name matches exactly in a reply about two uploads', async t => {
+  const now = new Date('2027-01-01T10:00:00Z');
+  const { db, forward, press } = fixture(t, now);
+  const at = now.getTime() / 1000;
+  const status = id => db.prepare('SELECT status FROM tasks WHERE id=?').get(id).status;
+  const reply = id => ({ ...db.prepare('SELECT candidate_id,outcome FROM messages WHERE id=?').get(id) });
+  const mixed = 'رفعت تقرير السلامة، لكن رفع تقرير المتابعة قيد المعالجة';
+  await forward(1, 'أرسل تقرير المتابعة', 42, at);
+  await forward(2, 'أرسل تقرير السلامة الأسبوعي', 42, at + 1);
+  await forward(3, mixed, 42, at + 2);
+  assert.deepEqual(reply(3), { candidate_id: null, outcome: 'done' });
+  await forward(4, 'أرسل تقرير السلامة بتاريخ 2027-01-02 الساعة ١٧', 42, at + 3);
+  await forward(5, 'أرسل تقرير المتابعة', 42, at + 4);
+  await forward(6, 'رفعت تقرير السلامة بس فشلت معالجة تقرير السلامة', 42, at + 5);
+  assert.deepEqual(reply(6), { candidate_id: 4, outcome: 'followup' });
+  await press(1005, 'تأكيد الربط');
+  assert.equal(status(4), 'following');
+  assert.equal(dueReminderCount(db, new Date('2027-01-02T15:00:00Z')), 1);
+  await forward(7, 'رفعت تقرير السلامة، المعالجة فشلت، وبعدين أعدت رفع تقرير السلامة', 42, at + 6);
+  assert.deepEqual(reply(7), { candidate_id: 4, outcome: 'done' });
+  await forward(8, mixed, 42, at + 7);
+  assert.deepEqual(reply(8), { candidate_id: 4, outcome: 'done' });
+  assert.equal(status(4), 'following');
+  await press(1007, 'تأكيد الربط');
+  assert.equal(status(4), 'done');
+  for (const id of [1, 2, 5]) assert.equal(status(id), 'waiting');
+});
+
 test('confirming a conditional completion reply leaves the task open', async t => {
   const { db, forward, press } = fixture(t);
   const status = () => db.prepare('SELECT status FROM tasks WHERE id=1').get().status;

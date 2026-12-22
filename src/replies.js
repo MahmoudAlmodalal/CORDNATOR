@@ -722,6 +722,11 @@ const uploadProcessing = /^(?:و?(?:بس|لكن)\s+)?(?:الرفع|التحمي�
 const uploadProcessingFailure = /^(?:و?(?:بس|لكن)\s+)?(?:(?:الرفع|التحميل|رفع\s+(?<transferSubject>.+?))\s+فشل\s+اثناء\s+المعالج[ةه]|(?:المعالج[ةه]|معالج[ةه]\s+(?<processingSubject>.+?))\s+فشلت|فشلت\s+(?:المعالج[ةه]|معالج[ةه]\s+(?<failedSubject>.+)))$/u;
 const confirmedReupload = /^(?:و\s*)?(?:بعدين|بعدها|ثم)\s+(?:اعدت رفع|تمت اعاده رفع|رفعت)\s+(.+)$/u;
 
+// Use the standard standalone title shape, but only for explicit reports.
+function explicitUploadReportName(subject) {
+  return /^(?:ال)?تقرير\s/u.test(subject) && namedDeliveryTail.test(subject);
+}
+
 function failedUploadNotice(completion, delivery) {
   if (!failedUploadLead.test(completion[0])) return null;
   const [subject, failure, retry, ...rest] = delivery.replace(/[.!]+$/u, '').split(uploadFailureSplit).map(clause => clause.trim());
@@ -736,7 +741,8 @@ function failedUploadNotice(completion, delivery) {
   if (failedSubject && failedSubject !== subject) {
     // A distinct, fully named upload problem does not undo this delivery
     // or make the failed report the target. Only use the two clear clauses.
-    return retry == null && specificReportTitle.test(subject) && specificReportTitle.test(failedSubject)
+    return retry == null && explicitUploadReportName(subject) && explicitUploadReportName(failedSubject) &&
+      titleWords(subject) !== titleWords(failedSubject)
       ? { subject, routeNamed: true, unresolved: false } : null;
   }
   // Only a separate, explicit successful retry of the same named upload
@@ -1075,9 +1081,13 @@ function deliverySubjectForReply(reply) {
   if (wrongEmailSubject && specificReportTitle.test(wrongEmailSubject)) {
     return { names: [wrongEmailSubject], standalone: true, requireMatch: true };
   }
-  const failedTransfer = failedUploadNotice(completion, delivery) ?? failedSendNotice(completion, delivery);
-  if (failedTransfer?.routeNamed && failedTransfer.subject && specificReportTitle.test(failedTransfer.subject)) {
-    return { names: [failedTransfer.subject], standalone: true, requireMatch: true };
+  const uploadNotice = failedUploadNotice(completion, delivery);
+  if (uploadNotice?.routeNamed && explicitUploadReportName(uploadNotice.subject)) {
+    return { names: [uploadNotice.subject], standalone: true, requireMatch: true };
+  }
+  const failedSend = uploadNotice ? null : failedSendNotice(completion, delivery);
+  if (failedSend?.routeNamed && failedSend.subject && specificReportTitle.test(failedSend.subject)) {
+    return { names: [failedSend.subject], standalone: true, requireMatch: true };
   }
   // A bounded shortage already names the report. Keep that exact target
   // for a status update or a genuine resend without changing the outcome.
