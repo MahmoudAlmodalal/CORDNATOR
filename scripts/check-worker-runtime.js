@@ -136,6 +136,7 @@ async function check(bundle, tooling) {
             assert.equal(bytes.readUInt32LE(0), 0x04034b50);
             assert.match(request.headers.get('content-type'), /^application\/vnd\.openxmlformats-officedocument\.spreadsheetml\.sheet/u);
             oneDriveProbe.puts.push(file);
+            if (file === 'أرشيف الرسائل.xlsx') oneDriveProbe.archivePayloads?.push(bytes);
             if (file === 'متابعة التكليفات.xlsx' && oneDriveProbe.trackingRetrySeconds) {
               const delay = oneDriveProbe.trackingRetrySeconds;
               oneDriveProbe.trackingRetrySeconds = null;
@@ -3357,10 +3358,11 @@ async function check(bundle, tooling) {
     console.log('Local workerd did not follow a OneDrive upload redirect or mark its workbook confirmed.');
     console.log('Local workerd did not confirm a workbook accepted by OneDrive for later processing.');
 
-    for (const telegramFirst of [false, true]) {
+    for (const mode of ['OneDrive first', 'Telegram first', 'archive changed']) {
+      const telegramFirst = mode === 'Telegram first', archiveChanged = mode === 'archive changed';
       stateDir = mkdtempSync(join(dataDir, 'independent-provider-waits-probe-'));
       runtime = boot();
-      const independentWaitId = telegramFirst ? 19980 : 19970;
+      const independentWaitId = archiveChanged ? 19990 : telegramFirst ? 19980 : 19970;
       await webhook({ ...datedRequest, message_id: independentWaitId });
       const independentReminderCard = 100 + sends.length;
       const beforeIndependentReminders = reminderAttempts.length;
@@ -3378,7 +3380,7 @@ async function check(bundle, tooling) {
       const telegramDelay = telegramFirst ? 240 : 360, driveDelay = telegramFirst ? 360 : 240;
       reminderRetrySeconds = telegramDelay;
       oneDriveProbe = { drive: 'fixture-original-drive', trackingRetrySeconds: driveDelay,
-        puts: [], lookups: 0, redirectsFollowed: 0 };
+        puts: [], lookups: 0, redirectsFollowed: 0, archivePayloads: [] };
       runtime = boot(localMicrosoft);
       const beforeRateLimits = Date.now();
       await tick(500);
@@ -3407,10 +3409,19 @@ async function check(bundle, tooling) {
         }
       } finally { partialState.close(); }
       runtime = boot(localMicrosoft);
+      const newNote = 'ملاحظة تجريبية عن جلسة التقييم خلال انتظار الرفع';
+      if (archiveChanged) {
+        await webhook({ ...datedRequest, message_id: independentWaitId + 4, text: newNote });
+        assert.deepEqual(oneDriveProbe.puts, bothFiles, 'a new forward cannot bypass the saved OneDrive wait');
+        assert.equal(reminderAttempts.length, beforeRetry, 'a new forward cannot advance scheduled reminders');
+      }
       const bothWaiting = await status(independentWaitId + 1);
       assert.match(bothWaiting, /الإرسال التلقائي مؤجّل حتى نحو/u);
       assert.match(bothWaiting, /الرفع مؤجّل حتى نحو/u);
-      assert.match(bothWaiting, /رُفع الأرشيف؛ ملف المتابعة بانتظار الرفع/u);
+      if (archiveChanged) {
+        assert.match(bothWaiting, /تغيّر الأرشيف المحلي بعد آخر رفع مؤكّد للأرشيف/u);
+        assert.ok(!bothWaiting.includes(newNote));
+      } else assert.match(bothWaiting, /رُفع الأرشيف؛ ملف المتابعة بانتظار الرفع/u);
       assert.match(bothWaiting, /الخدمات التي تعثّرت في هذا الفحص: Telegram، OneDrive/u);
       await tick(200);
       assert.equal(oneDriveProbe.lookups, 1, 'neither queue may resume while its saved wait remains');
@@ -3419,11 +3430,12 @@ async function check(bundle, tooling) {
       await runtime.dispose();
       runtime = undefined;
 
+      const finishedFiles = [...bothFiles, ...(archiveChanged ? bothFiles : [bothFiles[1]])];
       const expectPartialQueues = () => {
         const delivered = reminderAttempts.slice(beforeRetry)
           .map(message => message.reply_parameters?.message_id);
         assert.deepEqual(delivered, telegramFirst ? [independentReminderCard] : []);
-        assert.deepEqual(oneDriveProbe.puts, telegramFirst ? bothFiles : [...bothFiles, bothFiles[1]]);
+        assert.deepEqual(oneDriveProbe.puts, telegramFirst ? bothFiles : finishedFiles);
       };
       setIndependentWait(telegramFirst ? telegramKey : driveKey, Date.now() - 1000);
       runtime = boot(localMicrosoft);
@@ -3449,14 +3461,27 @@ async function check(bundle, tooling) {
       await tick(200);
       assert.deepEqual(reminderAttempts.slice(beforeRetry)
         .map(message => message.reply_parameters?.message_id), [independentReminderCard]);
-      assert.deepEqual(oneDriveProbe.puts, [...bothFiles, bothFiles[1]]);
+      assert.deepEqual(oneDriveProbe.puts, finishedFiles);
+      assert.equal(oneDriveProbe.archivePayloads.length, archiveChanged ? 2 : 1);
+      if (archiveChanged) {
+        const ExcelJS = require('exceljs');
+        const archiveMessages = async bytes => {
+          const workbook = new ExcelJS.Workbook();
+          await workbook.xlsx.load(bytes);
+          return workbook.worksheets[0].getColumn(2).values;
+        };
+        assert.ok(!(await archiveMessages(oneDriveProbe.archivePayloads[0])).includes(newNote));
+        assert.ok((await archiveMessages(oneDriveProbe.archivePayloads[1])).includes(newNote));
+      }
       const bothResumed = await status(independentWaitId + 3);
       assert.match(bothResumed, /آخر رفع مؤكّد للملفّين:/u);
       assert.doesNotMatch(bothResumed, /الإرسال التلقائي مؤجّل|الرفع مؤجّل حتى نحو/u);
       await runtime.dispose();
       runtime = undefined;
       oneDriveProbe = null;
-      console.log(`Local workerd saved both HTTP 429 waits across restart and resumed ${telegramFirst ? 'Telegram' : 'OneDrive'} first without duplicate work.`);
+      console.log(archiveChanged
+        ? 'Local workerd uploaded the new archived note before tracking after the OneDrive wait, without advancing Telegram.'
+        : `Local workerd saved both HTTP 429 waits across restart and resumed ${mode} without duplicate work.`);
     }
 
     stateDir = mkdtempSync(join(dataDir, 'legacy-confirmed-reply-outcome-probe-'));
