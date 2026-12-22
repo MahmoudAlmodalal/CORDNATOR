@@ -802,6 +802,34 @@ function wrongEmailDelivery(completion, delivery) {
   return { subject, resent };
 }
 
+// Require a stated contrast with the requested file format. A simple PDF
+// delivery or a format mentioned in a different clause is not a shortfall.
+const reportFormat = String.raw`(?:pdf|excel|xlsx|(?:ال)?اكسل|بي\s+دي\s+اف)`;
+const withFormat = String.raw`(?:بصيغ[ةه]\s+)?`;
+const wrongReportFormat = new RegExp(String.raw`^(?:(${pagedDocument})${immediatePageClause})?${clauseConnector}?${withFormat}(${reportFormat})\s+بدلا?(?:\s+من)?\s+${withFormat}(${reportFormat})\s+المطلوب[ةه]?$`, 'iu');
+const correctedReportFormat = new RegExp(String.raw`^(${pagedDocument})\s+${withFormat}(${reportFormat})$`, 'iu');
+const correctedImplicitFormat = new RegExp(String.raw`^(?:و\s*)?(?:بعدين|بعدها|ثم)\s+(?:ارسل|بعث|رفع)ت(ه|ها)\s+${withFormat}(${reportFormat})$`, 'iu');
+const normalizedReportFormat = value => /^(?:pdf|بي\s+دي\s+اف)$/iu.test(value ?? '') ? 'pdf'
+  : value ? 'excel' : null;
+
+function reportFormatMismatch(completion, delivery) {
+  if (completion.index !== 0) return null;
+  const separator = attachmentFollowupSeparator.exec(delivery);
+  const first = (separator ? delivery.slice(0, separator.index) : delivery).replace(/[.!]+$/u, '').trim();
+  const match = wrongReportFormat.exec(first);
+  if (!match) return null;
+  const required = normalizedReportFormat(match[3]);
+  if (normalizedReportFormat(match[2]) === required) return null;
+  const subject = completion.groups?.leadingSubject ?? match[1];
+  const suffix = /(?:ارسلت|بعثت|رفعت)(ها?)$/u.exec(completion[0])?.[1];
+  const retry = separator ? delivery.slice(separator.index + separator[0].length).replace(/[.!]+$/u, '').trim() : '';
+  const named = correctedReportFormat.exec(completedAttachmentResend.exec(retry)?.[1] ?? '');
+  const implicit = correctedImplicitFormat.exec(retry);
+  const corrected = !!((subject && named?.[1] === subject && normalizedReportFormat(named[2]) === required)
+    || (implicit?.[1] && implicit[1] === (suffix ?? (subject ? 'ه' : null)) && normalizedReportFormat(implicit[2]) === required));
+  return { subject, corrected };
+}
+
 // A terminal self-correction can withdraw a delivery claim without a
 // negation: "I uploaded it, I mean I only prepared it." Do not treat every
 // correction as a withdrawal (it may identify a destination or a full resend).
@@ -843,7 +871,7 @@ function replyOutcome(text) {
       || reportsExplicitAttachmentException(completion, delivery)
       || reportsMissingAttachment(delivery, completion.groups?.leadingSubject)
       || reportsPendingAttachment(delivery, completion.groups?.leadingSubject)
-      || reportsWrongVersion(completion, delivery)
+      || reportsWrongVersion(completion, delivery) || reportFormatMismatch(completion, delivery)?.corrected === false
       || reportsEmptyDocument(delivery, completion.groups?.leadingSubject,
         completion.index === 0 && (deliveredObjectPronoun.test(completion[0]) || passiveCompletedTransfer.test(completion[0])))
       || reportsMissingRequiredFeature(delivery, completion.groups?.leadingSubject)
@@ -987,6 +1015,10 @@ function deliverySubjectForReply(reply) {
   if (completion?.index !== 0) return null;
   const delivery = words.slice(completion[0].length).trim();
   const leadingSubject = completion.groups?.leadingSubject;
+  const formatSubject = reportFormatMismatch(completion, delivery)?.subject;
+  if (formatSubject && specificReportTitle.test(formatSubject)) {
+    return { names: [formatSubject], standalone: true, requireMatch: true };
+  }
   const wrongEmailSubject = wrongEmailDelivery(completion, delivery)?.subject;
   if (wrongEmailSubject && specificReportTitle.test(wrongEmailSubject)) {
     return { names: [wrongEmailSubject], standalone: true, requireMatch: true };
