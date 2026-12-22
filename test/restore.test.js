@@ -74,8 +74,9 @@ test('restoring the closed tracking database preserves reminder and export progr
   }
 });
 
-for (const reschedule of [false, true]) test(
-  `a cold restore preserves confirmed reminders and the current deadline (rescheduled: ${reschedule})`, async t => {
+for (const deadlineEdit of ['none', 'same instant', 'rescheduled']) test(
+  `a cold restore preserves confirmed reminders and the current deadline (edit: ${deadlineEdit})`, async t => {
+  const reschedule = deadlineEdit === 'rescheduled';
   const dir = mkdtempSync(join(tmpdir(), 'trainer-restore-uncertain-reminder-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const source = join(dir, 'private-reminder.sqlite'), restored = join(dir, 'restored.sqlite');
@@ -110,14 +111,33 @@ for (const reschedule of [false, true]) test(
   await assert.rejects(execute(source), /تعذّر إرسال بعض التذكيرات/u);
   assert.deepEqual(reminders.map(row => row.replyTo), [101, 102]);
 
-  if (reschedule) {
+  if (deadlineEdit !== 'none') {
+    const beforeEdit = uploads.length;
+    if (!reschedule) {
+      // A stored offset and the coordinator's re-entered Jerusalem time represent the same deadline.
+      const db = openDb(source);
+      try { db.prepare('UPDATE tasks SET due_at=? WHERE id=2').run('2025-01-12T11:05:00+02:00'); }
+      finally { db.close(); }
+    }
     const edit = cards.get(102).reply_markup.inline_keyboard.flat().find(button => button.text === 'تعديل الموعد');
     assert.ok(edit);
     await execute(source, { callback_query: { id: 'fixture-edit', from, data: edit.callback_data,
       message: { chat, message_id: 102 } } });
     await execute(source, { message: { chat, from, message_id: 9, date: wall / 1000,
-      text: '٢٠٢٥-٠١-١٢ ١٣:٣٠', reply_to_message: { message_id: 102 } } });
-    assert.match(cards.get(102).text, /الموعد: 2025-01-12 13:30/u);
+      text: reschedule ? '٢٠٢٥-٠١-١٢ ١٣:٣٠' : '٢٠٢٥-٠١-١٢ ١١:٠٥ صباحًا',
+      reply_to_message: { message_id: 102 } } });
+    assert.match(cards.get(102).text, reschedule ? /الموعد: 2025-01-12 13:30/u : /الموعد: 2025-01-12 11:05/u);
+    if (!reschedule) {
+      assert.equal(uploads.length, beforeEdit, 'saving the same instant must not mark exports dirty');
+      const db = openDb(source);
+      try {
+        const saved = db.prepare('SELECT due_at,due_draft FROM tasks WHERE id=2').get();
+        assert.equal(saved.due_at, '2025-01-12T09:05:00.000Z');
+        assert.equal(saved.due_draft, null);
+        assert.equal(db.prepare('SELECT deadline FROM reminder_unconfirmed WHERE task_id=2').get().deadline,
+          '2025-01-12T09:05:00.000Z');
+      } finally { db.close(); }
+    }
     assert.deepEqual(reminders.map(row => row.replyTo), [101, 102], 'saving the deadline does not retry the old reminder');
   }
 
