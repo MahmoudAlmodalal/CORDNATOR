@@ -193,6 +193,90 @@ for (const deadlineEdit of ['none', 'same instant', 'rescheduled']) test(
   assert.deepEqual(readFileSync(source), original, 'retries never update the source backup');
 });
 
+for (const delivered of [false, true]) test(
+  `a restored unconfirmed reminder respects the coordinator’s confirmed ${delivered ? 'delivery' : 'follow-up'}`, async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'trainer-restore-reminder-reply-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const source = join(dir, 'private-reply-restore.sqlite'), restored = join(dir, 'restored.sqlite');
+  const { TelegramSendUnconfirmedError } = require('../src/provider-errors');
+  const chat = { id: 7, type: 'private' }, from = { id: 7 };
+  const trainers = [{ id: 'a', name: 'أحمد التجريبي', telegram_id: 22 }, { id: 'b', name: 'سامي التجريبي', telegram_id: 23 }];
+  const cards = new Map(), attempts = [], reports = [], uploads = [];
+  let wall = Date.parse('2025-01-12T08:00:00Z'), nextCard = 101, loseReceipt = true;
+  const execute = (filename, update) => run({
+    filename, update, now: new Date(wall), clock: () => wall, config: { chatId: 7, coordinatorId: 7 }, trainers,
+    api: {
+      async card(id, payload) { id ??= nextCard++; cards.set(id, payload); return id; },
+      async answer() {},
+      async send(text, replyTo) {
+        if (!/^(?:فات|حان) موعد تكليف/u.test(text)) return void reports.push(text);
+        attempts.push(replyTo);
+        if (loseReceipt) throw new TelegramSendUnconfirmedError('private synthetic timeout');
+      },
+      async upload(name) { uploads.push(name); },
+    },
+  });
+  const forward = (filename, message_id, author, text) => execute(filename, { message: {
+    chat, from, message_id, text, date: wall / 1000,
+    forward_origin: { type: 'user', sender_user: { id: author }, date: wall / 1000 },
+  } });
+  const read = (filename, sql) => {
+    const db = openDb(filename);
+    try { return db.prepare(sql).all().map(row => ({ ...row })); } finally { db.close(); }
+  };
+  const pending = filename => read(filename, 'SELECT task_id FROM reminder_unconfirmed ORDER BY task_id')
+    .map(row => row.task_id);
+  const statuses = () => read(restored, 'SELECT status FROM tasks ORDER BY id').map(row => row.status);
+  const check = filename => spawnSync(process.execPath, [resolve(__dirname, '../scripts/check-backup.js'), filename],
+    { cwd: dir, env: {}, encoding: 'utf8' });
+  const list = message_id => execute(restored, { message: { chat, from, message_id, text: '/pending محاولات التذكير' } });
+
+  await forward(source, 1, 22, 'أرسل التقرير بتاريخ ٢٠٢٥-٠١-١٢ الساعة ١١:٠٠ صباحًا');
+  await forward(source, 2, 23, 'أرسل كشف الحضور بتاريخ ٢٠٢٥-٠١-١٢ الساعة ١١:٠٥ صباحًا');
+  wall = Date.parse('2025-01-12T09:06:00Z');
+  await assert.rejects(execute(source), /تعذّر إرسال بعض التذكيرات/u);
+  assert.deepEqual(attempts, [101, 102]);
+  assert.deepEqual(pending(source), [1, 2]);
+  const bytes = readFileSync(source);
+  const before = check(source);
+  assert.equal(before.status, 0, before.stderr);
+  assert.match(before.stderr, /Telegram reminders with unconfirmed delivery: 2\./u);
+  assert.doesNotMatch(before.stdout + before.stderr, /private synthetic timeout|أحمد التجريبي|كشف الحضور/u);
+  copyFileSync(source, restored);
+
+  await forward(restored, 3, 22, delivered ? 'أرسلت التقرير' : 'بعثت التقرير، بس المرفق ما وصل');
+  assert.deepEqual(statuses(), ['waiting', 'waiting']);
+  assert.deepEqual(pending(restored), [1, 2], 'a proposed link cannot clear the retry');
+  await list(4);
+  assert.match(reports.at(-1), /\/task 1/u);
+  assert.match(reports.at(-1), /\/task 2/u);
+
+  const button = cards.get(103).reply_markup.inline_keyboard.flat().find(item => item.text === 'تأكيد الربط');
+  assert.ok(button);
+  await execute(restored, { callback_query: { id: 'confirm-restored-reply', from, data: button.callback_data,
+    message: { chat, message_id: 103 } } });
+  assert.deepEqual(statuses(), [delivered ? 'done' : 'following', 'waiting']);
+  assert.deepEqual(pending(restored), delivered ? [2] : [1, 2]);
+  await list(5);
+  if (delivered) assert.doesNotMatch(reports.at(-1), /\/task 1/u);
+  else assert.match(reports.at(-1), /\/task 1/u);
+  assert.match(reports.at(-1), /\/task 2/u);
+  assert.deepEqual(attempts, [101, 102], 'commands and confirmation do not run the reminder queue');
+
+  const beforeRetryUploads = uploads.length;
+  loseReceipt = false;
+  wall += 60_000;
+  await execute(restored);
+  await execute(restored);
+  assert.deepEqual(attempts.slice(2), delivered ? [102] : [101, 102]);
+  assert.deepEqual(pending(restored), []);
+  assert.equal(uploads.length, beforeRetryUploads);
+  const after = check(restored);
+  assert.equal(after.status, 0, after.stderr);
+  assert.doesNotMatch(after.stderr, /Telegram reminders with unconfirmed delivery/u);
+  assert.deepEqual(readFileSync(source), bytes);
+});
+
 function clockRestoreFixture(t, start) {
   const dir = mkdtempSync(join(tmpdir(), 'trainer-restore-clock-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
