@@ -896,6 +896,16 @@ function deadlineReplyRange(text) {
   // Explain standalone deadline replies only, not prose that mentions a range.
   return dateRangeReply.test(normalized) ? 'date' : clockRangeReply.test(normalized) ? 'clock' : null;
 }
+const replyApproximatePrefix = new RegExp(String.raw`^(?:الساع[ةه]${inlineSpace})?${approximateClockWord}${inlineSpace}`, 'u');
+const replyApproximateSuffix = new RegExp(String.raw`${inlineSpace}${approximateClockWord}$`, 'u');
+function deadlineReplyApproximateTime(text) {
+  const normalized = normalize(text.trim()).replace(localReplyZone, '').replace(/[.!؟?]+$/u, '').trim();
+  if (/[\r\n\u2028\u2029]/u.test(normalized)) return false;
+  const exact = normalized.replace(replyApproximatePrefix, '').replace(replyApproximateSuffix, '');
+  if (exact === normalized) return false;
+  const spoken = standaloneClock.exec(exact);
+  return standaloneNumericClock.test(exact) || (!!spoken && (hourName(spoken[2]) ?? Number(spoken[2])) <= 23);
+}
 // An adjacent d/m can be a fraction. Without parentheses, require a deadline clock or the end of the text.
 const shortNumericDate = String.raw`(?:0?[1-9]|[12]\d|3[01])/(?:0?[1-9]|1[0-2])`;
 const shortDateTail = String.raw`(?=${inlineSpace}(?:(?:عند${inlineSpace})?الساع[ةه](?![\p{L}\p{M}\p{N}_])|${exactClock}(?![\p{L}\p{M}\p{N}_:]))|[\s،,.;؛!?؟]*$)`;
@@ -1654,5 +1664,5 @@ function changeDueDay(draft) {
   return { dueAt: null, draft: { ...fields, page: day, day: null } };
 }
 
-module.exports = { parseDue, duePrompt, clarifyDue, startDue, enterDueDate, enterDueTime, deadlineReplyHasForeignZone, deadlineReplyRange, deadlineReplyClockOnly, changeDueDay, formatDeadline, formatSavedDeadline, readDueDraft, shiftDay,
+module.exports = { parseDue, duePrompt, clarifyDue, startDue, enterDueDate, enterDueTime, deadlineReplyHasForeignZone, deadlineReplyRange, deadlineReplyApproximateTime, deadlineReplyClockOnly, changeDueDay, formatDeadline, formatSavedDeadline, readDueDraft, shiftDay,
   validCalendarMonth, validCalendarDay, calendarMidnight };

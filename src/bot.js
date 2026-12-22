@@ -3,7 +3,7 @@ const { archive, authorized, awaitingIntake, usableMessageId, isForwarded, broke
 const { trainerChoices, identify, formerTrainerReplySelection, canSelectTrainer, isTrainerTag } = require('./trainers');
 const { classify, ensureTask, noteReview } = require('./assignments');
 const { kpiEntry, groupedKpiCandidate, hasMultipleKpiScores, setGroupedKpiAcknowledged, invalidateGroupedKpiAcknowledgement } = require('./trainer-sheet-data');
-const { parseDue, clarifyDue, startDue, enterDueDate, enterDueTime, deadlineReplyHasForeignZone, deadlineReplyRange, deadlineReplyClockOnly, changeDueDay, readDueDraft } = require('./dates');
+const { parseDue, clarifyDue, startDue, enterDueDate, enterDueTime, deadlineReplyHasForeignZone, deadlineReplyRange, deadlineReplyApproximateTime, deadlineReplyClockOnly, changeDueDay, readDueDraft } = require('./dates');
 const { renderCardDelivery } = require('./cards');
 const { confirmReply, prepareReply, replyOutcome, deliveryProposalConflict, awaitingReview, excludedFromReview, confirmedLink } = require('./replies');
 const { stageCorrection, commitCorrection, readCorrectionDraft, awaitingCorrection } = require('./corrections');
@@ -26,6 +26,8 @@ const foreignDeadlineZoneReceipt = 'foreign-deadline-zone';
 const foreignDeadlineZoneNotice = 'ما انحفظ الموعد لأنه مكتوب بتوقيت مختلف. ابعت التاريخ والساعة بتوقيت القدس.';
 const notifyDeadlineRange = Symbol('notifyDeadlineRange');
 const deadlineRangeReceipt = 'deadline-range';
+const notifyApproximateDeadline = Symbol('notifyApproximateDeadline');
+const approximateDeadlineReceipt = 'approximate-deadline';
 const notifyDeadlineDateNeeded = Symbol('notifyDeadlineDateNeeded');
 const deadlineDateNeededReceipt = 'deadline-date-needed';
 const notifyBrokenRequest = Symbol('notifyBrokenRequest');
@@ -373,7 +375,7 @@ function route(db, update, config, now) {
     if (hashtag && !message.text.startsWith('#') && receipt.get('card_reply:' + suffix)) return passiveCardUpdate;
     const prior = receipt.get(key)?.value;
     if (prior === brokenRequestReceipt || (!hashtag && (prior === staleDeadlineReceipt ||
-        prior === foreignDeadlineZoneReceipt || prior === deadlineRangeReceipt || prior === deadlineDateNeededReceipt))) return passiveCardUpdate;
+        prior === foreignDeadlineZoneReceipt || prior === deadlineRangeReceipt || prior === approximateDeadlineReceipt || prior === deadlineDateNeededReceipt))) return passiveCardUpdate;
     const m = db.prepare('SELECT * FROM messages WHERE card_id=?').get(message.reply_to_message.message_id);
     if (!m) return;
     if (m.type === 'request' && requestCardLinkIsBroken(db, m.id)) {
@@ -396,9 +398,10 @@ function route(db, update, config, now) {
       const due = enterDueDate(dueDraft, message.text) ?? enterDueTime(dueDraft, message.text);
       const foreignZone = !due && deadlineReplyHasForeignZone(dueDraft, message.text);
       const range = !due && !foreignZone && deadlineReplyRange(message.text);
-      const missingDate = !due && !foreignZone && !range && dueDraft.deliveryConflictReview && !dueDraft.day &&
+      const approximate = !due && !foreignZone && !range && deadlineReplyApproximateTime(message.text);
+      const missingDate = !due && !foreignZone && !range && !approximate && dueDraft.deliveryConflictReview && !dueDraft.day &&
         deadlineReplyClockOnly(message.text);
-      if (!due && !foreignZone && !range && !missingDate) return;
+      if (!due && !foreignZone && !range && !approximate && !missingDate) return;
       const opened = dueDraft.openedAtSecond, sent = message.date;
       // Telegram timestamps only have second precision. A matching second,
       // legacy draft, or missing sent time is not proof that the reply is old.
@@ -417,6 +420,11 @@ function route(db, update, config, now) {
         const type = range === 'date' ? 'تواريخ' : 'ساعات';
         const next = range === 'clock' && dueDraft.day ? 'ساعة واحدة' : 'تاريخًا واحدًا وساعة محدّدة';
         return { kind: notifyDeadlineRange, text: `ما انحفظ الموعد لأنه نطاق ${type}. ابعت ${next} بتوقيت القدس.` };
+      }
+      if (approximate) {
+        db.prepare('UPDATE settings SET value=? WHERE key=?').run(approximateDeadlineReceipt, key);
+        const example = dueDraft.day ? 'ساعة محدّدة مثل 17:30' : 'تاريخًا وساعة محدّدين مثل 2027-01-15 17:30';
+        return { kind: notifyApproximateDeadline, text: `ما انحفظ الموعد لأن الساعة تقريبية. ابعت ${example} بتوقيت القدس.` };
       }
       if (missingDate) {
         db.prepare('UPDATE settings SET value=? WHERE key=?').run(deadlineDateNeededReceipt, key);
@@ -535,7 +543,8 @@ async function settleUpdate(db, update, config, api, now = new Date()) {
   const { id, notice, passive } = transaction(db, () => query
     ? routeCallback(db, query, now) : { id: route(db, update, config, now) });
   if (id === passiveCardUpdate) return passiveCardUpdate;
-  const storedNotice = id?.kind === notifyBrokenRequest || id?.kind === notifyDeadlineRange || id?.kind === notifyDeadlineDateNeeded;
+  const storedNotice = id?.kind === notifyBrokenRequest || id?.kind === notifyDeadlineRange ||
+    id?.kind === notifyApproximateDeadline || id?.kind === notifyDeadlineDateNeeded;
   if (id === notifyStaleDeadline || storedNotice || id === notifyForeignDeadlineZone) {
     if (api.ready?.() !== false) {
       const text = storedNotice ? id.text

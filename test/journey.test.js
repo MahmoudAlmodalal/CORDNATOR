@@ -5901,6 +5901,43 @@ test('a range typed during a deadline edit does not replace the saved hour', asy
   assert.match(sent[1].text, /16:30 بتوقيت القدس/u);
 });
 
+test('an approximate clock reply explains the rejection once and leaves the saved reminder active', async t => {
+  const now = new Date('2026-12-16T10:00:00Z');
+  const { db, cards, forward, press, update, chat, api } = fixture(t, now);
+  const notices = [];
+  api.send = async (text, replyTo) => notices.push({ text, replyTo });
+  const at = now.getTime() / 1000;
+  const old = '2026-12-17T13:00:00.000Z';
+  const reply = (message_id, text) => update({ message: { chat, from: { id: 11 }, message_id, date: at + message_id,
+    reply_to_message: { message_id: 1000 }, text } });
+  const state = () => ({ ...db.prepare('SELECT due_at,due_draft,last_reminder_for FROM tasks WHERE id=1').get() });
+  await forward(1, 'أرسل التقرير الخميس الساعة ١٥:٠٠', 42, at);
+  await press(1000, 'تعديل الموعد');
+  await press(1000, '2026-12-17');
+  const before = state();
+  assert.equal(before.due_at, old);
+  await reply(2, 'حوالي ٥ صفحات');
+  await reply(3, 'ناقشنا التقرير حوالي الساعة ١٧');
+  assert.deepEqual(notices, []);
+  await reply(4, 'الساعة حوالي ١٧');
+  await reply(4, 'الساعة حوالي ١٧');
+  assert.deepEqual(state(), before);
+  assert.equal(notices.length, 1);
+  assert.equal(notices[0].replyTo, 4);
+  assert.match(notices[0].text, /الساعة تقريبية.*17:30.*بتوقيت القدس/u);
+  const sent = [];
+  const tick = iso => sendReminders(db, new Date(iso), async (_text, card) => sent.push(card));
+  await tick(old);
+  assert.deepEqual(sent, [1000]);
+  await reply(5, '١٦:٣٠');
+  assert.match(cards.get(1000).text, /^الموعد: 2026-12-17 16:30$/mu);
+  await tick('2026-12-17T14:30:00Z');
+  await tick('2026-12-17T15:00:00Z');
+  assert.deepEqual(sent, [1000, 1000]);
+  await reply(4, 'الساعة حوالي ١٧');
+  assert.equal(notices.length, 1);
+});
+
 test('a date range reply prompts once without changing the saved deadline or draft', async t => {
   const now = new Date('2026-12-31T14:00:00Z');
   const { db, cards, forward, press, update, chat, api } = fixture(t, now);

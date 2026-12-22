@@ -2585,7 +2585,7 @@ async function check(bundle, tooling) {
         chosen: '١٦:٣٠', rejected: ['حوالي ١٧:٠٠'], localTime: '16:30', utcTime: '14:30', replayOriginal: true },
       { name: 'approximate-clock-after-hour-label', anchor: '2020-01-14T09:00:00Z',
         when: 'بكرا الساعة تقريباً ١٧', day: '2020-01-15', forwardDelay: 0,
-        chosen: '١٦:٣٠', rejected: ['الساعة حوالي ١٧'], localTime: '16:30', utcTime: '14:30', replayOriginal: true },
+        chosen: '١٦:٣٠', rejected: ['الساعة حوالي ١٧'], approximateNotice: true, localTime: '16:30', utcTime: '14:30', replayOriginal: true },
       { name: 'malformed-replacement-clock', anchor: '2020-01-14T09:00:00Z',
         when: 'بكرا ١٧:٩٩ بدل الساعة ١٦', day: '2020-01-15', forwardDelay: 0, replacementClock: true,
         chosen: '١٦:٣٠', localTime: '16:30', utcTime: '14:30' },
@@ -2707,6 +2707,16 @@ async function check(bundle, tooling) {
         const beforeRejected = [edits.length, reminderAttempts.length, downloads.length];
         for (const [index, text] of fixture.rejected.entries()) {
           await webhook({ ...morningReply, message_id: 1753 + index, text });
+        }
+        if (fixture.approximateNotice) {
+          assert.match(sends.at(-1).text, /ما انحفظ الموعد لأن الساعة تقريبية[^.]*\..*17:30.*بتوقيت القدس/u);
+          assert.equal(sends.at(-1).reply_parameters?.message_id, 1753);
+          const afterNotice = sends.length;
+          assert.deepEqual(readMorning(), beforeMorning);
+          await restart();
+          await webhook({ ...morningReply, message_id: 1753, text: fixture.rejected[0] });
+          assert.equal(sends.length, afterNotice, 'a replay must not send another approximation notice');
+          assert.deepEqual(readMorning(), beforeMorning);
         }
         await tick(200);
         assert.deepEqual([edits.length, reminderAttempts.length, downloads.length], beforeRejected);
