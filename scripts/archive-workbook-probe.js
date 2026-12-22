@@ -8,7 +8,7 @@ const { unzipSync, strFromU8 } = createRequire(require.resolve('write-excel-file
 
 // This probe recognizes the generated archive format only. Confirm the
 // shared text is referenced from the archive's message-text column (B).
-function archiveWorkbookContainsText(bytes, text) {
+function archiveWorkbookTextCount(bytes, text) {
   const entries = unzipSync(bytes);
   assert.ok(entries['xl/sharedStrings.xml'] && entries['xl/worksheets/sheet1.xml'],
     'expected the generated archive worksheet and its shared strings');
@@ -16,7 +16,9 @@ function archiveWorkbookContainsText(bytes, text) {
     .matchAll(/<si>[\s\S]*?<t(?:\s[^>]*)?>([\s\S]*?)<\/t>[\s\S]*?<\/si>/gu)];
   const index = strings.findIndex(item => item[1] === text);
   const sheet = strFromU8(entries['xl/worksheets/sheet1.xml']);
-  return index >= 0 && new RegExp(`<c\\b[^>]*\\br="B[0-9]+"[^>]*><v>${index}</v></c>`, 'u').test(sheet);
+  if (index < 0) return 0;
+  const cell = new RegExp(`<c\\b[^>]*\\br="B[0-9]+"[^>]*><v>${index}</v></c>`, 'gu');
+  return [...sheet.matchAll(cell)].length;
 }
 
-module.exports = { archiveWorkbookContainsText };
+module.exports = { archiveWorkbookTextCount };

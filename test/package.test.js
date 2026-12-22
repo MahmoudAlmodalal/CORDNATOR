@@ -10,15 +10,17 @@ const manifest = require('../package.json');
 const workflow = require('../workflows/trainer-tracking.json');
 
 test('the Worker archive row probe reads generated Excel with runtime-only dependencies', async () => {
-  const { archiveWorkbookContainsText } = require('../scripts/archive-workbook-probe');
+  const { archiveWorkbookTextCount } = require('../scripts/archive-workbook-probe');
   const { writeWorkbook } = require('../src/archive-export');
   const text = 'ملاحظة تجريبية في أرشيف الرسائل';
   const columns = [{ header: 'معرّف الرسالة', key: 'id', width: 23 },
     { header: 'النص الأصلي أو تعليق المرفق', key: 'text', width: 65 }];
   const before = await writeWorkbook('أرشيف الرسائل', columns, [{ id: text, text: 'رسالة أخرى' }]);
   const after = await writeWorkbook('أرشيف الرسائل', columns, [{ id: 'fixture:1', text }]);
-  assert.equal(archiveWorkbookContainsText(before, text), false, 'text outside column B does not count');
-  assert.equal(archiveWorkbookContainsText(after, text), true);
+  assert.equal(archiveWorkbookTextCount(before, text), 0, 'text outside column B does not count');
+  assert.equal(archiveWorkbookTextCount(after, text), 1);
+  const duplicates = await writeWorkbook('أرشيف الرسائل', columns, [{ id: 'fixture:1', text }, { id: 'fixture:2', text }]);
+  assert.equal(archiveWorkbookTextCount(duplicates, text), 2, 'repeated shared strings still count both rows');
 });
 
 test('the packaged node matches both operations in the inactive, credential-free n8n workflow', () => {
