@@ -1612,6 +1612,65 @@ async function check(bundle, tooling) {
     } finally { groupedStore.close(); }
     console.log('Local workerd held a mixed-format KPI group with a dangling fence and reopened it after restart without changing its archive or exporting.');
 
+    stateDir = mkdtempSync(join(dataDir, 'copied-trainer-tag-probe-'));
+    const copiedTagDirectory = { TRAINERS_JSON: { type: 'json', value: JSON.stringify([
+      { id: 'a', name: 'أحمد', alias: 'أحمد', telegram_id: '22' },
+      { id: 'b', name: 'سامي', alias: 'سامي', telegram_id: '23' },
+    ]) } };
+    runtime = boot(copiedTagDirectory);
+    const copiedTagText = 'أرسل التقرير يوم ٢٠٩٦-٠١-١٥ الساعة ١٧:٣٠';
+    await webhook({ ...forward, message_id: 1251, text: copiedTagText });
+    const copiedTagCard = 100 + sends.length;
+    assert.match(sends.at(-1).text, /المدرب: أحمد/u);
+    await runtime.dispose();
+    runtime = undefined;
+
+    const copiedTagPath = findDisposableTracker(stateDir, [1251]);
+    const copiedTagTask = db => db.prepare('SELECT trainer_id,due_at FROM tasks WHERE id=1251').get();
+    const copiedTagArchive = db => db.prepare('SELECT trainer_id,draft,original_text FROM messages WHERE id=1251').get();
+    const copiedTagSeed = new DatabaseSync(copiedTagPath);
+    let copiedTagInitial;
+    try {
+      copiedTagInitial = copiedTagTask(copiedTagSeed);
+      assert.equal(copiedTagInitial.trainer_id, 'a');
+      assert.ok(copiedTagInitial.due_at);
+      copiedTagSeed.prepare("INSERT INTO settings(key,value) VALUES('card_reply:7:1252','1')").run();
+    } finally { copiedTagSeed.close(); }
+    const copiedTagReply = { message_id: 1252, text: '\u200f#سامي\u061c',
+      reply_to_message: { message_id: copiedTagCard } };
+    const beforeCopiedTag = edits.length;
+    runtime = boot(copiedTagDirectory);
+    await webhook(copiedTagReply);
+    assert.equal(edits.length, beforeCopiedTag);
+    await webhook({ ...copiedTagReply, message_id: 1253 });
+    assert.equal(edits.length, beforeCopiedTag + 1);
+    const confirmCopiedTag = edits.at(-1).reply_markup.inline_keyboard.flat()
+      .find(button => button.text === 'تأكيد التعديل')?.callback_data;
+    assert.ok(confirmCopiedTag);
+    await runtime.dispose();
+    runtime = undefined;
+    const stagedCopiedTag = new DatabaseSync(copiedTagPath, { readOnly: true });
+    try {
+      assert.deepEqual(copiedTagTask(stagedCopiedTag), copiedTagInitial);
+      assert.equal(JSON.parse(copiedTagArchive(stagedCopiedTag).draft).trainer_id, 'b');
+    } finally { stagedCopiedTag.close(); }
+    runtime = boot(copiedTagDirectory);
+    await press(copiedTagCard, confirmCopiedTag);
+    assert.match(edits.at(-1).text, /المدرب: سامي/u);
+    const afterCopiedTag = edits.length;
+    await webhook(copiedTagReply);
+    await webhook({ ...copiedTagReply, message_id: 1253 });
+    assert.equal(edits.length, afterCopiedTag);
+    await runtime.dispose();
+    runtime = undefined;
+    const confirmedCopiedTag = new DatabaseSync(copiedTagPath, { readOnly: true });
+    try {
+      assert.deepEqual({ ...copiedTagTask(confirmedCopiedTag) }, { ...copiedTagInitial, trainer_id: 'b' });
+      assert.deepEqual({ ...copiedTagArchive(confirmedCopiedTag) },
+        { trainer_id: 'b', draft: null, original_text: copiedTagText });
+    } finally { confirmedCopiedTag.close(); }
+    console.log('Local workerd ignored a copied trainer reply from the old receipt namespace, confirmed only a fresh reply, and preserved its deadline.');
+
     stateDir = mkdtempSync(join(dataDir, 'recorded-kpi-card-probe-'));
     runtime = boot();
     const score = 'تقييم جودة الشرح للأسبوع ٤ شهر ٢٠٢٦-١٢: ٨٠٪';
