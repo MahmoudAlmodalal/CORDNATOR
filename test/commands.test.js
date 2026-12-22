@@ -5928,6 +5928,8 @@ test('deadline help is brief and ignores forwarded requests', async t => {
   assert.deepEqual(output.map(x => x.replyTo), [94, 95]);
   assert.equal(output[0].text, output[1].text);
   const reply = output[0].text;
+  assert.match(reply, /العدد في أول صفحة يخصّ الفلتر[^\n]+تُرقّم الصفحات إذا تعدّدت[^\n]+وقت إعداد القائمة بتوقيت القدس/u);
+  assert.match(reply, /\/pending محاولات التذكير: تذكيرات قد تكون وصلت بلا تأكيد/u);
   assert.ok(reply.length < 1000);
   for (const pattern of [/^دليل مواعيد التسليم/u, /بتوقيت القدس/u, /2027-02-03 17:30/u, /\/task ٤٢/u,
     /\/pending توضيح الموعد تضارب/u, /\/pending توضيح الموعد توقيت/u, /\/pending مواعيد غير صالحة/u, /\/pending تذكيرات/u]) {
