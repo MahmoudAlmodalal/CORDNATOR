@@ -2315,6 +2315,70 @@ async function check(bundle, tooling) {
     console.log('Local workerd reopened a captionless forwarded animation on its original intake card without downloading it or replaying the forward.');
     console.log('Local workerd marked only the captionless rows in the mixed intake list after restart, without exposing the saved caption.');
 
+    stateDir = mkdtempSync(join(dataDir, 'mixed-forwarded-album-probe-'));
+    runtime = boot();
+    const albumRequest = { ...datedRequest, message_id: 1691, text: 'أرسل تقرير الحضور بتاريخ 2020-01-15 الساعة ١٧:٣٠' };
+    const albumCaption = 'تم إرسال التقرير';
+    const album = {
+      ...albumRequest, text: undefined, media_group_id: 'synthetic-mixed-album',
+      date: albumRequest.date + 60, forward_origin: { ...albumRequest.forward_origin, date: albumRequest.date + 60 },
+    };
+    const captionedAlbumItem = { ...album, message_id: 1692, caption: albumCaption,
+      photo: [{ file_id: 'synthetic-album-photo' }] };
+    const blankAlbumItem = { ...album, message_id: 1693,
+      video: { file_id: 'synthetic-album-video', file_name: 'تم التسليم.mp4' } };
+    const albumEffects = [reminderAttempts.length, downloads.length];
+    await webhook(albumRequest);
+    await webhook(blankAlbumItem);
+    const blankAlbumCard = 100 + sends.length;
+    assert.deepEqual(sends.at(-1).reply_parameters, { message_id: 1693, allow_sending_without_reply: true });
+    assert.match(sends.at(-1).text, /لا يوجد نصّ أو تعليق محفوظ/u);
+    assert.doesNotMatch(sends.at(-1).text, /تم إرسال التقرير|تأكيد الربط|synthetic-album|تم التسليم/u);
+    await restart();
+    const beforeAlbumPhoto = sends.length;
+    await webhook(captionedAlbumItem);
+    assert.equal(sends.length, beforeAlbumPhoto + 1);
+    const captionedAlbumCard = 100 + sends.length;
+    assert.match(sends.at(-1).text, /^رسالة #1692 · رد/u);
+    assert.match(sends.at(-1).text, /تم إرسال التقرير[^]*بانتظار التأكيد/u);
+    const albumConfirm = confirmationButton(sends.at(-1));
+    await restart();
+    const beforeAlbumReplay = [sends.length, edits.length];
+    await webhook(captionedAlbumItem);
+    await webhook(blankAlbumItem);
+    assert.deepEqual([sends.length, edits.length], beforeAlbumReplay);
+    await webhook({ message_id: 1694, text: '/pending فرز' });
+    assert.match(sends.at(-1).text, /رسالة #1693[^\n]+بلا نصّ أو تعليق محفوظ/u);
+    assert.match(sends.at(-1).text, /\/intake 1693/u);
+    assert.doesNotMatch(sends.at(-1).text, /رسالة #1692|تم إرسال التقرير|synthetic-album/u);
+    await webhook({ message_id: 1695, text: '/intake 1693' });
+    assert.equal(edits.at(-1).message_id, blankAlbumCard);
+    assert.match(edits.at(-1).text, /لا يوجد نصّ أو تعليق محفوظ/u);
+    await webhook({ message_id: 1696, text: '/pending مراجعة تسليم' });
+    assert.match(sends.at(-1).text, /رسالة #1692[^\n]+التكليف المقترح #1691/u);
+    assert.doesNotMatch(sends.at(-1).text, /رسالة #1693|تم إرسال التقرير|synthetic-album/u);
+    await webhook({ message_id: 1697, text: '/pending تذكيرات' });
+    assert.match(sends.at(-1).text, /تقرير الحضور[^\n]+\/task 1691/u);
+    assert.deepEqual([reminderAttempts.length, downloads.length], albumEffects);
+    await press(captionedAlbumCard, albumConfirm);
+    await restart();
+    await tick(200);
+    assert.deepEqual([reminderAttempts.length, downloads.length], albumEffects);
+    await runtime.dispose();
+    runtime = undefined;
+    const albumStore = new DatabaseSync(findDisposableTracker(stateDir, [1691]), { readOnly: true });
+    try {
+      const items = albumStore.prepare('SELECT id,card_id,original_text,type,review,task_id FROM messages WHERE id IN (1692,1693) ORDER BY id').all();
+      assert.deepEqual(items.map(row => ({ ...row })), [
+        { id: 1692, card_id: captionedAlbumCard, original_text: albumCaption, type: 'reply', review: 'confirmed', task_id: 1691 },
+        { id: 1693, card_id: blankAlbumCard, original_text: '', type: 'unknown', review: 'pending', task_id: null },
+      ]);
+      assert.deepEqual(albumStore.prepare('SELECT id,status,last_reply_id FROM tasks').all().map(row => ({ ...row })), [
+        { id: 1691, status: 'done', last_reply_id: 1692 },
+      ]);
+    } finally { albumStore.close(); }
+    console.log('Local workerd kept mixed album captions on their own cards across restarts and confirmed only the captioned reply.');
+
     stateDir = mkdtempSync(join(dataDir, 'deadline-draft-probe-'));
     runtime = boot();
     const draftTask = { ...forward, message_id: 1701 };
