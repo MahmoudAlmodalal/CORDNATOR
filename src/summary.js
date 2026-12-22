@@ -110,7 +110,7 @@ function summaryPages(db, now, {
   const dueReminders = filter === 'due_reminders';
   const needsDeadline = filter === 'needs_deadline';
   const undatedByChoice = filter === 'undated_by_choice';
-  const numberPages = needsDeadline || undatedByChoice || proposedReplies;
+  const numberPages = needsDeadline || undatedByChoice || proposedReplies || dueReminders;
   const pageLabel = (page, total) => `\nالصفحة ${page} من ${total}`;
   const countLabel = count => `\nعدد التكليفات المطابقة: ${count}`;
   // Reserve labels before laying out rows so numbering and the scoped count
@@ -260,7 +260,8 @@ function summaryPages(db, now, {
   return pages.map((page, index) => {
     const pageNumber = pages.length > 1 ? pageLabel(index + 1, pages.length) : '';
     const scopedCount = index === 0 ? countLabel(matched) : '';
-    return page.replace('\n', pageNumber + scopedCount + '\n');
+    const headerLength = index === 0 ? firstHeading.length : continuation.length;
+    return page.slice(0, headerLength) + pageNumber + scopedCount + page.slice(headerLength);
   });
 }
 

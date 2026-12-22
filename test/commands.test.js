@@ -1720,6 +1720,8 @@ test('/pending تذكيرات lists only due, unconfirmed reminders without send
   assert.equal(inbox.length, 1);
   assert.equal(inbox[0].replyTo, 90);
   assert.match(inbox[0].text, /تذكيرات مستحقة لم يُؤكّد إرسالها/u);
+  assert.match(inbox[0].text, /^عدد التكليفات المطابقة: 3$/mu);
+  assert.doesNotMatch(inbox[0].text, /الصفحة/u);
   const taskIds = text => [...text.matchAll(/ · \/task (\d+)$/gmu)].map(row => row[1]).sort();
   assert.deepEqual(taskIds(inbox[0].text), ['1']);
   assert.match(inbox[0].text, /ملف مؤجل سابقًا[^\n]+#3 · رابط الطلب غير صالح/u);
@@ -1728,6 +1730,7 @@ test('/pending تذكيرات lists only due, unconfirmed reminders without send
   assert.match(inbox[0].text, /لمراجعة روابط الطلبات: \/pending روابط الطلبات$/u);
   await request('/pending تذكيرات #أحمد', api, 91);
   assert.deepEqual(taskIds(inbox[1].text), ['1']);
+  assert.match(inbox[1].text, /^عدد التكليفات المطابقة: 2$/mu);
   assert.match(inbox[1].text, /#8 · رابط الطلب غير صالح/u);
   assert.doesNotMatch(inbox[1].text, /#3/u);
   await request('/sync', api, 92);
@@ -1741,6 +1744,48 @@ test('/pending تذكيرات lists only due, unconfirmed reminders without send
   assert.deepEqual(snapshot(), before);
 });
 
+
+test('due reminder pages keep the original count, Jerusalem time and shortcuts after rejection', async t => {
+  const { request, options } = fixture(t, db => db.exec(`
+    INSERT INTO trainers(id,name,alias) VALUES ('a','أحمد','أحمد'),('b','سارة','سارة');
+    INSERT INTO tasks(id,trainer_id,title,status,due_at) VALUES
+      (1,'a','التقرير ' || printf('%06000d',0),'waiting','2026-01-15T11:00:00Z'),
+      (2,'a','المتابعة ' || printf('%06000d',0),'following','2026-01-15T11:01:00Z'),
+      (3,'a','موعد لم يحن','waiting','2026-01-15T12:01:00Z'),
+      (4,'b','مستحق خارج الفلتر','waiting','2026-01-15T11:00:00Z');
+    INSERT INTO messages(id,message_key,received_at,original_text,trainer_id,type,review,task_id) VALUES
+      (1,'fixture:1','2026-01-15T10:00:00Z','طلب خاص','a','request','recorded',1),
+      (2,'fixture:2','2026-01-15T10:00:00Z','طلب خاص','a','request','recorded',2);
+    INSERT INTO settings(key,value) VALUES ('export_pending','1');`));
+  options.clock = () => options.now.getTime();
+  const reports = [];
+  const api = {
+    async send(text, replyTo) {
+      assert.equal(replyTo, 940);
+      reports.push(text);
+      if (reports.length === 2) throw new ProviderRequestError('Telegram sendMessage', 429);
+    },
+    async card() { assert.fail('the report must not open a card'); },
+    async upload() { assert.fail('the report must not start an export'); },
+  };
+  const command = '/pending تذكيرات #أحمد';
+  await assert.rejects(request(command, api, 940), /HTTP 429/u);
+  options.now = new Date('2026-01-15T12:03:00Z');
+  await request(command, api, 940);
+  await request(command, api, 940);
+  assert.equal(reports.length, 3);
+  assert.equal(reports[1], reports[2]);
+  assert.match(reports[0], /^الصفحة 1 من 2\nعدد التكليفات المطابقة: 2$/mu);
+  assert.match(reports[0], /\/task 1$/mu);
+  assert.match(reports[1], /^الصفحة 2 من 2$/mu);
+  assert.match(reports[1], /\/task 2$/mu);
+  assert.doesNotMatch(reports[1], /عدد التكليفات المطابقة/u);
+  for (const text of reports) {
+    assert.match(text, /وقت إعداد القائمة: 2026-01-15 14:00 بتوقيت القدس/u);
+    assert.doesNotMatch(text, /مستحق خارج الفلتر|موعد لم يحن|طلب خاص|14:03/u);
+    assert.ok(text.length <= 4096);
+  }
+});
 
 test('/pending تذكيرات marks only the matching attempt or unreadable receipt without changing reminders', async t => {
   const { request, options, filename } = fixture(t, db => db.exec(`

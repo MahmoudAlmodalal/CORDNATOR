@@ -573,6 +573,7 @@ async function check(bundle, tooling) {
       'workerd must clear the new marker on explicit rejection');
     const rejectedList = await dueReminders(107);
     assert.match(rejectedList, /2020-01-15 17:30[^\n]+\/task 101/u);
+    assert.match(rejectedList, /^عدد التكليفات المطابقة: 1$/mu);
     assert.doesNotMatch(rejectedList, possibleDelivery);
     reminderOutcome = 'wrapped-timeout';
     await tick(500);
@@ -583,7 +584,9 @@ async function check(bundle, tooling) {
     await restart();
     assert.match(await status(104), /محاولات تذكير بلا تأكيد وصول: 1/u);
     const uncertainRow = text => text.split('\n').find(row => row.startsWith('• '));
-    assert.equal(uncertainRow(await dueReminders(109)), uncertainRow(uncertainList));
+    const restoredDueList = await dueReminders(109);
+    assert.equal(uncertainRow(restoredDueList), uncertainRow(uncertainList));
+    assert.match(restoredDueList, /^عدد التكليفات المطابقة: 1$/mu);
     await webhook({ message_id: 105, text: '/pending محاولات التذكير' });
     assert.match(sends.at(-1).text, /\/task 101 · أحمد · 2020-01-15 17:30/u);
     assert.doesNotMatch(sends.at(-1).text, /تقرير التذكير التجريبي/u);
@@ -595,7 +598,7 @@ async function check(bundle, tooling) {
     assert.doesNotMatch(await status(106), /محاولات تذكير بلا تأكيد وصول/u);
     const confirmedList = await dueReminders(110);
     assert.match(confirmedList, /لا توجد تذكيرات مستحقة غير مؤكّدة/u);
-    assert.doesNotMatch(confirmedList, /قد يكون التذكير وصل بلا تأكيد|\/task 101/u);
+    assert.doesNotMatch(confirmedList, /قد يكون التذكير وصل بلا تأكيد|\/task 101|عدد التكليفات المطابقة/u);
     await tick(200);
     assert.equal(reminderAttempts.length, 4, 'a confirmed retry is not repeated');
     assert.ok(reminderAttempts.every(reminder => reminder.reply_parameters?.message_id === reminderCard));
