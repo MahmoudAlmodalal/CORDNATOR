@@ -3363,12 +3363,13 @@ async function check(bundle, tooling) {
     console.log('Local workerd did not follow a OneDrive upload redirect or mark its workbook confirmed.');
     console.log('Local workerd did not confirm a workbook accepted by OneDrive for later processing.');
 
-    for (const mode of ['OneDrive first', 'Telegram first', 'archive changed', 'refreshed receipt missing']) {
+    for (const mode of ['OneDrive first', 'Telegram first', 'archive changed', 'refreshed receipt missing', 'identical note text']) {
       const telegramFirst = mode === 'Telegram first', missingArchiveReceipt = mode === 'refreshed receipt missing';
-      const archiveChanged = mode === 'archive changed' || missingArchiveReceipt;
+      const distinctEqualNotes = mode === 'identical note text';
+      const archiveChanged = mode === 'archive changed' || missingArchiveReceipt || distinctEqualNotes;
       stateDir = mkdtempSync(join(dataDir, 'independent-provider-waits-probe-'));
       runtime = boot();
-      const independentWaitId = missingArchiveReceipt ? 20000 : archiveChanged ? 19990 : telegramFirst ? 19980 : 19970;
+      const independentWaitId = distinctEqualNotes ? 20010 : missingArchiveReceipt ? 20000 : archiveChanged ? 19990 : telegramFirst ? 19980 : 19970;
       await webhook({ ...datedRequest, message_id: independentWaitId });
       const independentReminderCard = 100 + sends.length;
       const beforeIndependentReminders = reminderAttempts.length;
@@ -3417,9 +3418,11 @@ async function check(bundle, tooling) {
       runtime = boot(localMicrosoft);
       const newNote = 'ملاحظة تجريبية عن جلسة التقييم خلال انتظار الرفع';
       const forwardedNote = { ...datedRequest, message_id: independentWaitId + 4, text: newNote };
+      const separateNote = { ...forwardedNote, message_id: independentWaitId + 6 };
       if (archiveChanged) {
         await webhook(forwardedNote);
         await webhook(forwardedNote);
+        if (distinctEqualNotes) await webhook(separateNote);
         assert.deepEqual(oneDriveProbe.puts, bothFiles, 'a new forward cannot bypass the saved OneDrive wait');
         assert.equal(reminderAttempts.length, beforeRetry, 'a new forward cannot advance scheduled reminders');
       }
@@ -3496,7 +3499,7 @@ async function check(bundle, tooling) {
       if (archiveChanged) {
         assert.equal(archiveWorkbookTextCount(oneDriveProbe.archivePayloads[0], newNote), 0);
         for (const refreshed of oneDriveProbe.archivePayloads.slice(1)) {
-          assert.equal(archiveWorkbookTextCount(refreshed, newNote), 1);
+          assert.equal(archiveWorkbookTextCount(refreshed, newNote), distinctEqualNotes ? 2 : 1);
         }
       }
       if (archiveChanged) {
@@ -3510,8 +3513,18 @@ async function check(bundle, tooling) {
       assert.doesNotMatch(bothResumed, /الإرسال التلقائي مؤجّل|الرفع مؤجّل حتى نحو/u);
       await runtime.dispose();
       runtime = undefined;
+      if (distinctEqualNotes) {
+        const archived = new DatabaseSync(independentWaitDb, { readOnly: true });
+        try {
+          const keys = archived.prepare('SELECT message_key FROM messages WHERE original_text=? ORDER BY id')
+            .all(newNote).map(row => row.message_key);
+          assert.deepEqual(keys, [forwardedNote, separateNote].map(note => `7:${note.message_id}`));
+        } finally { archived.close(); }
+      }
       oneDriveProbe = null;
-      console.log(missingArchiveReceipt
+      console.log(distinctEqualNotes
+        ? 'Local workerd kept both independently forwarded archive rows with identical text and ignored message replays.'
+        : missingArchiveReceipt
         ? 'Local workerd withheld tracking across restart until the refreshed archive received confirmation.'
         : archiveChanged
         ? 'Local workerd archived a replayed forward exactly once and uploaded it before tracking without advancing Telegram.'
