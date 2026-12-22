@@ -814,6 +814,19 @@ function hasClockBound(text, day) {
   return false;
 }
 
+// An approximate hour may identify the right day but cannot set a reminder.
+const approximateClockWord = String.raw`(?:حوالي|حوالى|قراب[ةه]|تقريبا)`;
+const approximateClockPrefix = new RegExp(String.raw`(?<![\p{L}\p{M}\p{N}_])${approximateClockWord}${inlineSpace}$`, 'u');
+const approximateClockSuffix = new RegExp(String.raw`^(?:${adjacentClockPeriod})?${inlineSpace}${approximateClockWord}(?![\p{L}\p{M}\p{N}_])`, 'u');
+const approximateBareClock = dayPhrase(String.raw`(?:${fullDateEndpoint}|${relativeDayEndpoint})${inlineSpace}${approximateClockWord}${inlineSpace}${bareClockAtom}(?=${adjacentClockPeriod})`);
+function isApproximateDeliveryClock(text, clock, day) {
+  if (!clock) return day != null && !hasOtherEventMention(text) && approximateBareClock.test(text);
+  return !/[\r\n\u2028\u2029]/u.test(clock[0]) && (
+    approximateClockPrefix.test(text.slice(0, clock.index)) ||
+    approximateClockSuffix.test(text.slice(clock.index + clock[0].length))
+  );
+}
+
 function someClockHasZone(text, bareClocks) {
   const groups = [text.matchAll(allLabeledClocks), text.matchAll(allUnlabelledExactClocks), bareClocks];
   for (const clocks of groups) {
@@ -1487,6 +1500,9 @@ function parseDueWording(normalized, anchorIso, anchor, delivery) {
   }
   if (deliveryClockRange.test(deadlineText)) {
     return finish({ ...dateDraft, hour: null, minute: 0, period: null, clockRangeReview: true });
+  }
+  if (isApproximateDeliveryClock(deadlineText, clockMatch, day)) {
+    return finish({ ...dateDraft, hour: null, minute: 0, period: null });
   }
   // "Before/after 17:00" gives a bound, not an exact delivery time.
   if (hasClockBound(deadlineText, day)) {
