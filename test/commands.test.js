@@ -1536,6 +1536,8 @@ test('/pending رد مقترح shows only open tasks with an actionable reply fr
   await request('/pending رد مقترح', api, 90);
   assert.equal(inbox.length, 1);
   assert.equal(inbox[0].replyTo, 90);
+  assert.match(inbox[0].text, /^عدد التكليفات المطابقة: 2$/mu);
+  assert.doesNotMatch(inbox[0].text, /الصفحة/u);
   assert.deepEqual([...inbox[0].text.matchAll(/ · #(\d+)$/gmu)].map(row => row[1]), ['1', '6']);
   assert.match(inbox[0].text, /الحضور[^\n]+بانتظار الرد[^\n]+ردّ مقترح بانتظار التأكيد · لم تُرسل البطاقة بعد · \/review 11 · #1/u);
   assert.doesNotMatch(inbox[0].text, /private|\/review 12/u);
@@ -1545,11 +1547,12 @@ test('/pending رد مقترح shows only open tasks with an actionable reply fr
   await request('/pending رد مقترح id b', api, 92);
   assert.match(inbox[2].text, /مهمة المدرب السابق[^\n]+\/review 19 · #6/u);
   assert.doesNotMatch(inbox[2].text, /#1/u);
+  assert.match(inbox[2].text, /^عدد التكليفات المطابقة: 1$/mu);
   assert.deepEqual(snapshot(), before);
 });
 
 test('proposed reply shortcuts fit long reports and open only the selected card', async t => {
-  const { request, filename } = fixture(t, db => db.exec(`
+  const { request, filename, options } = fixture(t, db => db.exec(`
     INSERT INTO trainers(id,name) VALUES ('a','أحمد');
     INSERT INTO tasks(id,trainer_id,title,status) VALUES
       (1,'a','الحضور ' || printf('%06000d', 0),'waiting'),
@@ -1561,18 +1564,34 @@ test('proposed reply shortcuts fit long reports and open only the selected card'
       (12,'fixture:12','private other reply','2026-01-15T10:00:00Z','a','reply','pending',2),
       (0,'fixture:0','private unusable ID','2026-01-15T10:00:00Z','a','reply','pending',3);
     INSERT INTO settings(key,value) VALUES ('export_pending','1');`));
-  const reports = [], cards = [];
+  const reports = [], cards = [], attempts = [];
   const api = {
-    async send(text) { reports.push(text); },
+    async send(text) {
+      attempts.push(text);
+      if (attempts.length === 2) throw new ProviderRequestError('Telegram sendMessage', 429);
+      reports.push(text);
+    },
     async card(id, payload) { cards.push([id, payload]); return 201; },
     async upload() { assert.fail('list and card lookup must not export'); },
   };
+  options.clock = () => options.now.getTime();
+  await assert.rejects(request('/pending رد مقترح', api, 930), /HTTP 429/u);
   await request('/pending رد مقترح', api, 930);
+  await request('/pending رد مقترح', api, 930);
+  assert.equal(attempts[2], attempts[1], 'retry must preserve the rejected page including its numbering');
+  assert.equal(attempts.length, reports.length + 1);
+  assert.ok(reports.length > 1);
+  for (const [i, text] of reports.entries()) {
+    assert.ok(text.split('\n').includes('الصفحة ' + (i + 1) + ' من ' + reports.length));
+    if (i) assert.doesNotMatch(text, /عدد التكليفات المطابقة/u);
+    else assert.match(text, /^عدد التكليفات المطابقة: 3$/mu);
+  }
   assert.ok(reports.every(text => text.length <= 4096 && !/private|\/review (?:0|-2)/u.test(text)));
   assert.equal(cards.length, 0);
   assert.deepEqual(reports.join('\n').match(/\/review \d+ · #\d+/gu), ['/review 11 · #1', '/review 12 · #2']);
   assert.match(reports.at(-1), /الملخص[^\n]+ردّ مقترح بانتظار التأكيد · #3/u);
   const shortcut = reports.join('\n').match(/\/review 11/u)[0];
+  options.now = new Date('2026-01-15T12:10:00Z');
   await request(shortcut, api, 931);
   assert.equal(cards.length, 1);
   assert.match(cards[0][1].text, /private selected reply/u);

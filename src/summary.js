@@ -110,7 +110,7 @@ function summaryPages(db, now, {
   const dueReminders = filter === 'due_reminders';
   const needsDeadline = filter === 'needs_deadline';
   const undatedByChoice = filter === 'undated_by_choice';
-  const numberPages = needsDeadline || undatedByChoice;
+  const numberPages = needsDeadline || undatedByChoice || proposedReplies;
   const pageLabel = (page, total) => `\nالصفحة ${page} من ${total}`;
   const countLabel = count => `\nعدد التكليفات المطابقة: ${count}`;
   // Reserve labels before laying out rows so numbering and the scoped count

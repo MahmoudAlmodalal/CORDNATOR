@@ -315,6 +315,7 @@ async function check(bundle, tooling) {
     assert.deepEqual(downloads, [...bothFiles, ...bothFiles]);
     await webhook({ message_id: 9, text: '/pending رد مقترح #أحمد' });
     assert.match(sends.at(-1).text, /لا توجد تكليفات مفتوحة لها ردّ مقترح/u);
+    assert.doesNotMatch(sends.at(-1).text, /عدد التكليفات المطابقة|الصفحة/u);
     const replyText = 'رفعت تقرير الحضور';
     rejectNextCard = true;
     const beforeReply = sends.length;
@@ -329,6 +330,8 @@ async function check(bundle, tooling) {
     assert.match(proposalReport.text,
       /تقرير الحضور[^\n]+بانتظار الرد[^\n]+لم يتأكّد وصول البطاقة؛ راجع المحادثة قبل فتحها من جديد · \/review 10 · #1/u);
     assert.ok(!proposalReport.text.includes(replyText));
+    assert.match(proposalReport.text, /^عدد التكليفات المطابقة: 1$/mu);
+    assert.doesNotMatch(proposalReport.text, /الصفحة/u);
     assert.equal(proposalReport.reply_parameters?.message_id, 11);
     assert.equal(sends.length, beforeReply + 1, 'the report did not recreate the missing card');
     const reviewList = { message_id: 9900015, text: '/pending مراجعة تسليم #أحمد' };
