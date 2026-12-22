@@ -112,7 +112,7 @@ function summaryPages(db, now, {
   const needsDeadline = filter === 'needs_deadline';
   const undatedByChoice = filter === 'undated_by_choice';
   const overdue = filter === 'overdue';
-  const numberPages = needsDeadline || undatedByChoice || proposedReplies || dueReminders || overdue || relativeDayFilters.has(filter);
+  const numberPages = needsDeadline || undatedByChoice || proposedReplies || dueReminders || overdue || dayRange != null;
   const pageLabel = (page, total) => `\nالصفحة ${page} من ${total}`;
   const countLabel = count => `\nعدد التكليفات المطابقة: ${count}`;
   // Reserve labels before laying out rows so numbering and the scoped count

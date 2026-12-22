@@ -279,6 +279,7 @@ async function check(bundle, tooling) {
     await webhook({ message_id: 2, text: '/pending ٢٠٢٧-٠١-١٥ #أحمد' });
     assert.equal(sends.length, 2);
     assert.match(sends[1].text, /تقرير الحضور[^\n]+2027-01-15 17:30[^\n]+#1/u);
+    assert.match(sends[1].text, /^عدد التكليفات المطابقة: 1$/mu);
     assert.equal(sends[1].reply_parameters?.message_id, 2);
     await webhook({ message_id: 3, text: '/sync' });
     assert.equal(sends.length, 3);

@@ -2560,7 +2560,8 @@ test('/pending retires a relative snapshot at Jerusalem midnight but lets an exp
   await assert.rejects(request('/pending 2026-12', 50), /HTTP 429/u);
   assert.match(attempts[0].text, /^الصفحة 1 من 3\nعدد التكليفات المطابقة: 3$/mu);
   assert.match(attempts[1].text, /^الصفحة 2 من 3$/mu);
-  assert.doesNotMatch(attempts[2].text, /عدد التكليفات المطابقة|الصفحة/u);
+  assert.match(attempts[2].text, /^الصفحة 1 من 3\nعدد التكليفات المطابقة: 3$/mu);
+  assert.match(attempts[3].text, /^الصفحة 2 من 3$/mu);
   assert.equal(saved(40).renderedOn, '2026-12-31');
   assert.equal(saved(50).renderedOn, undefined);
   wall = Date.parse('2026-12-31T21:59:00Z');
@@ -2792,11 +2793,13 @@ test('/pending accepts an exact Jerusalem date and preserves it when choosing a 
   assert.match(messages[0].text, /\/pending 2028-02-29 id b/u);
   await request('/pending 2028-02-29 id a', api, 2);
   assert.match(messages[1].text, /بتوقيت القدس\) · 2028-02-29/u);
+  assert.match(messages[1].text, /^عدد التكليفات المطابقة: 2$/mu);
   assert.match(messages[1].text, /بداية اليوم المطلوب[^\n]+00:00 · #2/u);
   assert.match(messages[1].text, /نهاية اليوم المطلوب[^\n]+23:59 · #3/u);
   assert.doesNotMatch(messages[1].text, /#1|#4|#5|#6/u);
   await request('/pending ۲۰۲۸-۰۲-۲۹', api, 3);
   assert.match(messages[2].text, /تكليف المدرب الثاني[^\n]+#6/u);
+  assert.match(messages[2].text, /^عدد التكليفات المطابقة: 3$/mu);
   await request('/pending ٢٠٢٦-٠٢-٢٩ #أحمد', api, 4);
   assert.match(messages[3].text, /التاريخ غير صالح/u);
   assert.doesNotMatch(messages[3].text, /تكليف المدرب الثاني|#\d/u);
@@ -2835,11 +2838,13 @@ test('/pending shows one Jerusalem calendar month and keeps the month when choos
   assert.match(reports[0].text, /\/pending 2028-02 id b/u);
   await request('/pending 2028-02 id a', api, 2);
   assert.match(reports[1].text, /بتوقيت القدس\) · 2028-02-01 إلى 2028-02-29/u);
+  assert.match(reports[1].text, /^عدد التكليفات المطابقة: 2$/mu);
   assert.match(reports[1].text, /أول دقيقة في فبراير[^\n]+00:00 · #2/u);
   assert.match(reports[1].text, /آخر دقيقة في فبراير[^\n]+23:59 · #3/u);
   assert.doesNotMatch(reports[1].text, /#(?:1|4|5|6|7|8|9)\b/u);
   await request('/pending ۲۰۲۸-۰۲', api, 3);
   assert.match(reports[2].text, /تكليف المدرّب الثاني[^\n]+#6/u);
+  assert.match(reports[2].text, /^عدد التكليفات المطابقة: 3$/mu);
   await request('/pending ٢٠٢٨-١٣ #أحمد', api, 4);
   assert.match(reports[3].text, /الشهر غير صالح/u);
   assert.doesNotMatch(reports[3].text, /#\d/u);
