@@ -2187,15 +2187,20 @@ test('private review continuation includes every reply when 20 rows would exceed
 });
 
 test('/pending sorts by actual times and distinguishes invalid dates from missing ones', async t => {
-  const { request } = fixture(t, db => db.exec(`INSERT INTO trainers(id,name) VALUES ('a','أحمد');
+  const { request } = fixture(t, db => db.exec(`INSERT INTO trainers(id,name) VALUES ('a','أحمد'),('b','سارة');
     INSERT INTO tasks(id,trainer_id,title,due_at) VALUES
     (1,'a','أقدم موعد فعلي','2026-01-15T13:00:00+02:00'),
     (2,'a','موعد فات','2026-01-15T09:30:00-02:00'),
     (3,'a','موعد لاحق','2026-01-15T09:15:00-04:00'),
     (4,'a','يحتاج تصحيحًا','2026-02-30T10:00:00Z'),
-    (5,'a','يحتاج موعدًا',NULL);`));
+    (5,'a','يحتاج موعدًا',NULL);
+    INSERT INTO messages(id,message_key,received_at,original_text,trainer_id,type,review,task_id) VALUES
+      (1,'fixture:1','2026-01-15T10:00:00Z','أقدم طلب خاص','a','request','recorded',1),
+      (2,'fixture:2','2026-01-15T10:00:00Z','طلب خاص لمدرّب آخر','b','request','recorded',2);`));
   const inbox = [];
-  const api = { async send(text) { inbox.push(text); } };
+  const api = { async send(text) { inbox.push(text); },
+    async card() { assert.fail('listing overdue tasks must not open a card'); },
+    async upload() { assert.fail('listing overdue tasks must not export'); } };
   const ids = text => [...text.matchAll(/#(\d+)$/gmu)].map(match => Number(match[1]));
   await request('/pending', api, 1);
   assert.deepEqual(ids(inbox[0]), [1, 2, 3, 4, 5]);
@@ -2203,7 +2208,11 @@ test('/pending sorts by actual times and distinguishes invalid dates from missin
   assert.match(inbox[0], /يحتاج تصحيحًا[^\n]+موعد غير صالح · #4/u);
   assert.match(inbox[0], /يحتاج موعدًا[^\n]+بلا موعد · #5/u);
   await request('/pending متأخر', api, 2);
-  assert.deepEqual(ids(inbox[1]), [1, 2]);
+  assert.match(inbox[1], /^عدد التكليفات المطابقة: 2$/mu);
+  assert.match(inbox[1], /أقدم موعد فعلي[^\n]+\/task 1$/mu);
+  assert.match(inbox[1], /موعد فات[^\n]+#2 · رابط الطلب غير صالح$/mu);
+  assert.match(inbox[1], /لمراجعة روابط الطلبات: \/pending روابط الطلبات$/u);
+  assert.doesNotMatch(inbox[1], /\/task 2|طلب خاص/u);
   await request('/pending بلا موعد', api, 3);
   assert.deepEqual(ids(inbox[2]), [4, 5]);
   assert.doesNotMatch(inbox.join('\n'), /2026-02-30|2026-03-02/u);

@@ -962,7 +962,7 @@ async function check(bundle, tooling) {
       return page.text;
     };
     const overdueReport = await report(1004, '/pending متأخر');
-    assert.match(overdueReport, /تقرير قديم تجريبي[^\n]+#1001/u);
+    assert.match(overdueReport, /تقرير قديم تجريبي[^\n]+\/task 1001/u);
     assert.match(overdueReport, /^عدد التكليفات المطابقة: 1$/mu);
     assert.doesNotMatch(overdueReport, /الصفحة/u);
     assert.match(await report(1005, '/pending تذكيرات'), /تقرير قديم تجريبي[^\n]+\/task 1001/u);
@@ -1000,7 +1000,7 @@ async function check(bundle, tooling) {
     assert.match(reminderAttempts.at(-1).text, /#1001[^]*2020-01-15 17:30 بتوقيت القدس\nتقرير قديم تجريبي 👩‍🏫$/u);
     assert.doesNotMatch(reminderAttempts.at(-1).text, /\p{Bidi_Control}|\u0001/u);
     assert.match(await report(1007, '/pending تذكيرات'), /لا توجد تذكيرات مستحقة غير مؤكّدة/u);
-    assert.match(await report(1008, '/pending متأخر'), /تقرير قديم تجريبي[^\n]+بانتظار الرد[^\n]+#1001/u);
+    assert.match(await report(1008, '/pending متأخر'), /تقرير قديم تجريبي[^\n]+بانتظار الرد[^\n]+\/task 1001/u);
     await tick(200);
     assert.equal(reminderAttempts.length, beforeRead[0] + 1);
     assert.equal(downloads.length, beforeRead[1]);
@@ -1172,7 +1172,7 @@ async function check(bundle, tooling) {
     assert.ok(overduePages.length > 2);
     assert.match(overduePages[0], /^عدد التكليفات المطابقة: 8$/mu);
     const overdueIds = overduePages.flatMap(page =>
-      [...page.matchAll(/ · #(\d+)$/gmu)].map(match => Number(match[1])));
+      [...page.matchAll(/ · \/task (\d+)$/gmu)].map(match => Number(match[1])));
     assert.deepEqual(overdueIds, undatedIds.slice(1),
       'a confirmed reminder still leaves its open task in the overdue list');
     const replayOverdue = { message_id: 9911218, text: overdueCommand };
