@@ -7724,7 +7724,8 @@ test('a recorded KPI card warns about legacy scores without reclassifying the ar
   assert.equal(originalPlan[1][1].evaluations.length, 0);
 });
 
-test('re-forwarding only the missed legacy KPI updates January without rewriting December', async t => {
+for (const occupied of [false, true]) test(
+  `re-forwarding a missed legacy KPI leaves December unchanged (${occupied ? 'manual January score' : 'empty January score'})`, async t => {
   const dir = mkdtempSync(join(tmpdir(), 'cordnator-legacy-kpi-'));
   const filename = join(dir, 'tracker.sqlite');
   const db = openDb(filename);
@@ -7745,10 +7746,13 @@ test('re-forwarding only the missed legacy KPI updates January without rewriting
   const decemberScore = december.weeks[3].data[0].rowData[7].values;
   const januaryScore = january.weeks[0].data[0].rowData[8].values;
   januaryScore[5] = structuredClone(january.manual);
+  if (occupied) Object.assign(januaryScore[3], {
+    userEnteredValue: { numberValue: 0.73 }, note: 'تعليق تجريبي خاص بالدرجة',
+  });
   const untouchedJanuary = structuredClone(january.workbook);
   const januaryFormula = structuredClone(januaryScore[4]);
   const reads = [], writes = [], cards = [], reports = [];
-  const sync = () => syncTrainerSheets(db, sheetTargets([trainer]), {
+  const sync = (store = db) => syncTrainerSheets(store, sheetTargets([trainer]), {
     async read(id) { reads.push(id); return structuredClone(books.get(id)); },
     async write(id, requests) { writes.push(id); applyCellChanges(books.get(id), requests); },
   }, now, () => now.getTime());
@@ -7781,14 +7785,27 @@ test('re-forwarding only the missed legacy KPI updates January without rewriting
   const forwarded = update(247, missed, { forward_origin: { type: 'user', sender_user: { id: 42 }, date } });
   await handleUpdate(db, forwarded, config, reply, now);
   assert.equal(db.prepare('SELECT review FROM messages WHERE id=247').get()?.review, 'recorded');
-  await sync();
-  assert.deepEqual(writes, ['fixture-december', 'fixture-january']);
+  const reopened = openDb(filename);
+  try { await sync(reopened); } finally { reopened.close(); }
+  const expectedWrites = occupied ? ['fixture-december'] : ['fixture-december', 'fixture-january'];
+  assert.deepEqual(writes, expectedWrites);
   assert.deepEqual(december.workbook, confirmedDecember);
-  assert.deepEqual(januaryScore[3].userEnteredValue, { numberValue: 0.9 });
-  assert.deepEqual(januaryScore[4], januaryFormula);
-  assert.deepEqual(januaryScore[5], january.manual);
+  if (occupied) {
+    assert.deepEqual(january.workbook, untouchedJanuary);
+    assert.deepEqual(sheetSyncStatus(db, 'fixture-january').protectedScores, [{ week: 1, cell: 'D9' }]);
+    const readsBeforeReport = reads.slice();
+    await review(248, '/sync ٢٠٢٧-٠١ id a');
+    assert.match(reports.at(-1), /أُبقيت درجات يدوية[^\n]+D9 \(الأسبوع 1\)/u);
+    assert.doesNotMatch(reports.at(-1), /0[.]73|0[.]9|٧٣|٩٠|تعليق تجريبي|fixture-january|2026-12/u);
+    assert.deepEqual(reads, readsBeforeReport);
+    assert.deepEqual(writes, expectedWrites);
+  } else {
+    assert.deepEqual(januaryScore[3].userEnteredValue, { numberValue: 0.9 });
+    assert.deepEqual(januaryScore[4], januaryFormula);
+    assert.deepEqual(januaryScore[5], january.manual);
+  }
   await sync();
-  assert.deepEqual(writes, ['fixture-december', 'fixture-january']);
+  assert.deepEqual(writes, expectedWrites);
   assert.deepEqual(oldRecord(), archived);
 });
 
