@@ -4677,15 +4677,22 @@ test('a deferred cleanup in the previous month does not rewrite the destination 
   assert.doesNotMatch(recovered, /غير متاح مؤقّتًا|مؤجّل حتى نحو/u);
 });
 
-test('a January plan read outage leaves a moved task and the protected December deadline intact', async t => {
-  const db = openDb();
-  t.after(() => db.close());
+test('scheduled runs recover from a January plan read outage without touching the protected December deadline', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'trainer-sheets-year-end-retry-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const filename = join(dir, 'tracker.sqlite');
+  const withTracker = action => {
+    const db = openDb(filename);
+    try { return action(db); } finally { db.close(); }
+  };
   const dec = 'fixture-december-plan', jan = 'fixture-january-plan';
   const trainer = { id: 'a', name: 'مدرّب تجريبي', google_sheets: { '2026-12': dec, '2027-01': jan } };
-  loadTrainers(db, [trainer]);
-  db.exec(`INSERT INTO messages(id,message_key,trainer_id,type,review,task_id,original_text,received_at)
+  withTracker(db => {
+    loadTrainers(db, [trainer]);
+    db.exec(`INSERT INTO messages(id,message_key,trainer_id,type,review,task_id,original_text,received_at)
     VALUES(1,'fixture:1','a','request','recorded',1,'أرسل تقرير تجريبي خاص','2026-12-28T10:00:00Z');
     INSERT INTO tasks(id,trainer_id,title,due_at) VALUES(1,'a','تقرير تجريبي خاص','2026-12-30T15:00:00Z');`);
+  });
   const december = fakeWorkbook(trainer.name, 12, 2026).workbook;
   const january = fakeWorkbook(trainer.name, 1, 2027).workbook;
   const books = new Map([[dec, december], [jan, january]]);
@@ -4696,7 +4703,7 @@ test('a January plan read outage leaves a moved task and the protected December 
   const owned = rows => rows.find(row => row.values?.[2]?.note?.includes('|plan:1|'));
   const reads = [], writes = [];
   let wall = Date.parse('2026-12-30T10:00:00Z'), unavailable = false;
-  const api = {
+  const sheets = {
     async read(id) {
       reads.push(id);
       if (id === jan && unavailable) throw new ProviderRequestError('Synthetic Sheets read', 503, '120');
@@ -4707,14 +4714,27 @@ test('a January plan read outage leaves a moved task and the protected December 
       applyCellChanges(books.get(id), requests);
     },
   };
-  const sync = () => syncTrainerSheets(db, sheetTargets([trainer]), api, new Date(wall), () => wall,
-    { recheckProtectedCells: true });
-  const task = () => ({ ...db.prepare('SELECT status,due_at,last_reminder_for FROM tasks WHERE id=1').get() });
+  const execute = (api, update) => run({
+    filename, trainers: [trainer], api, update, now: new Date(wall), clock: () => wall,
+    config: { chatId: 7, coordinatorId: 7 },
+  });
+  // Each invocation opens and closes the tracker just as a separate scheduled run does.
+  const sync = () => execute({
+    sheets,
+    async send() { assert.fail('unexpected Telegram message'); },
+    async upload() { assert.fail('unexpected OneDrive upload'); },
+  });
+  const task = () => withTracker(db => ({ ...db.prepare(
+    'SELECT status,due_at,last_reminder_for FROM tasks WHERE id=1').get() }));
   let messageId = 50;
   const report = async text => {
-    const message = { message_id: messageId++, text, chat: { id: 7, type: 'private' } };
+    const message = { message_id: messageId++, text, chat: { id: 7, type: 'private' }, from: { id: 7 } };
     let response;
-    await sendSyncReport(db, [trainer], message, parseSyncRequest(message), async value => { response = value; }, () => wall);
+    await execute({
+      sheets,
+      async send(value) { response = value; },
+      async upload() { assert.fail('a status check must not upload'); },
+    }, { message });
     assert.doesNotMatch(response, /fixture-(?:december|january)-plan|تقرير تجريبي خاص|ملاحظة ديسمبر الخاصة|صف يناير اليدوي/u);
     return response;
   };
@@ -4728,7 +4748,7 @@ test('a January plan read outage leaves a moved task and the protected December 
   const decemberFormula = structuredClone(original.values[5]);
 
   wall += 60_000;
-  db.prepare('UPDATE tasks SET due_at=? WHERE id=1').run('2026-12-31T22:15:00Z');
+  withTracker(db => db.prepare('UPDATE tasks SET due_at=? WHERE id=1').run('2026-12-31T22:15:00Z'));
   const movedTask = task();
   assert.deepEqual(movedTask, { status: 'waiting', due_at: '2026-12-31T22:15:00Z', last_reminder_for: null });
   unavailable = true;
@@ -4749,7 +4769,9 @@ test('a January plan read outage leaves a moved task and the protected December 
 
   unavailable = false;
   wall += 119_999;
+  const earlyReads = reads.length;
   await sync();
+  assert.ok(!reads.slice(earlyReads).includes(jan), 'a fresh invocation must honor the saved retry time');
   assert.equal(owned(janRows), undefined);
   assert.deepEqual(task(), movedTask);
   const beforeRetry = [...reads];
@@ -4762,6 +4784,10 @@ test('a January plan read outage leaves a moved task and the protected December 
   assert.deepEqual(december, decemberBeforeRetry);
   assert.deepEqual(janRows[5], manualJanuary);
   assert.deepEqual(task(), movedTask);
+  const afterRetry = writes.length;
+  wall += 1_000;
+  await sync();
+  assert.equal(writes.length, afterRetry, 'the next scheduled invocation does not repeat the recovered write');
   assert.doesNotMatch(await report('/sync ٢٠٢٧-٠١ id a'), /الملف غير متاح مؤقّتًا|مؤجّل حتى نحو/u);
 });
 
