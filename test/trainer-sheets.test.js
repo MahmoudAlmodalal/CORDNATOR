@@ -13,7 +13,7 @@ const { classify } = require('../src/assignments');
 const { prepareReply, confirmReply } = require('../src/replies');
 const { run } = require('../src/runtime');
 const { dueReminderCount, sendReminders } = require('../src/reminders');
-const { ProviderRequestError } = require('../src/provider-errors');
+const { ProviderRequestError, MissingUploadConfirmationError } = require('../src/provider-errors');
 const { sheetTargets, syncTrainerSheets, sheetSyncStatus } = require('../src/trainer-sheets');
 const { explicitKpiMonth, kpiEntry, hasMultipleKpiScores, sheetRecordsByMonth, unlinkedPlanMonths, kpiHoldContext } = require('../src/trainer-sheet-data');
 const { kpiHoldKey } = require('../src/kpi-hold-receipt');
@@ -4000,9 +4000,10 @@ test('/sync attributes distinct service failures to the latest n8n check', async
   assert.doesNotMatch(healthy, /الخدمات التي تعثّرت|HTTP 401/u);
 });
 
-for (const change of ['none', 'deadline', 'deadline and archive']) test(
+for (const change of ['none', 'deadline', 'deadline and archive', 'archive receipt lost']) test(
   `Sheets recovers during the OneDrive tracking delay (change: ${change})`, async t => {
-  const moveDeadline = change !== 'none', archiveChanged = change === 'deadline and archive';
+  const loseArchiveReceipt = change === 'archive receipt lost';
+  const moveDeadline = change !== 'none', archiveChanged = change === 'deadline and archive' || loseArchiveReceipt;
   const dir = mkdtempSync(join(tmpdir(), 'trainer-services-recover-independently-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const filename = join(dir, 'tracker.sqlite');
@@ -4035,7 +4036,10 @@ for (const change of ['none', 'deadline', 'deadline and archive']) test(
       async upload(name, bytes) {
         uploads.push(name);
         if (name === tracking) trackingBuffers.push(bytes);
-        if (name === archive) archiveBuffers.push(bytes);
+        if (name === archive) {
+          archiveBuffers.push(bytes);
+          if (loseArchiveReceipt && archiveBuffers.length === 2) throw new MissingUploadConfirmationError();
+        }
         if (firstTracking && name === tracking) {
           firstTracking = false;
           throw new ProviderRequestError('Synthetic private OneDrive write', 503, '180');
@@ -4111,9 +4115,21 @@ for (const change of ['none', 'deadline', 'deadline and archive']) test(
   assert.deepEqual(uploads, [archive, tracking]);
   assert.equal(writes.length, moveDeadline ? 2 : 1);
   wall++;
+  if (loseArchiveReceipt) {
+    await assert.rejects(run(options), MissingUploadConfirmationError);
+    assert.deepEqual(uploads, [archive, tracking, archive], 'tracking waits until the new archive is confirmed');
+    const unconfirmed = await report(99);
+    assert.match(unconfirmed, /الخدمات التي تعثّرت في هذا الفحص: OneDrive\./u);
+    assert.match(unconfirmed, /ملف الأرشيف: لم يصل تأكيد الرفع/u);
+    assert.match(unconfirmed, /ملفّا الأرشيف والمتابعة بانتظار الرفع/u);
+    assert.match(unconfirmed, /آخر نجاح مؤكّد: 2027-01-02 12:01/u);
+    assert.doesNotMatch(unconfirmed, /الأرشيف المرفوع مطابق|آخر رفع مؤكّد للملفّين|ملف المتابعة: لم يصل تأكيد/u);
+    wall += 60_000;
+  }
   await run(options);
   await run(options);
-  assert.deepEqual(uploads, archiveChanged ? [archive, tracking, archive, tracking] : [archive, tracking, tracking]);
+  assert.deepEqual(uploads, loseArchiveReceipt ? [archive, tracking, archive, archive, tracking]
+    : archiveChanged ? [archive, tracking, archive, tracking] : [archive, tracking, tracking]);
   assert.equal(reads.length, moveDeadline ? 3 : 2);
   assert.equal(writes.length, moveDeadline ? 2 : 1);
   assert.equal(sends.filter(text => /^(?:فات|حان) موعد تكليف/u.test(text)).length, 1);
@@ -4124,10 +4140,11 @@ for (const change of ['none', 'deadline', 'deadline and archive']) test(
     return exported.worksheets[0].getSheetValues().filter(Boolean);
   };
   const trackingDeadline = async bytes => (await xlsxRows(bytes))[1].filter(value => /^2027-01-02 /.test(String(value)));
-  assert.equal(archiveBuffers.length, archiveChanged ? 2 : 1);
+  assert.equal(archiveBuffers.length, loseArchiveReceipt ? 3 : archiveChanged ? 2 : 1);
   if (archiveChanged) {
     const previous = await xlsxRows(archiveBuffers[0]);
-    const renewed = await xlsxRows(archiveBuffers[1]);
+    const renewed = await xlsxRows(archiveBuffers.at(-1));
+    if (loseArchiveReceipt) assert.deepEqual(await xlsxRows(archiveBuffers[1]), renewed);
     assert.equal(previous.filter(row => row.includes(newNote)).length, 0);
     assert.equal(renewed.filter(row => row.includes(newNote)).length, 1);
     assert.deepEqual(renewed.filter(row => !row.includes(newNote)), previous, 'the rest of the archive is preserved');
@@ -4136,7 +4153,8 @@ for (const change of ['none', 'deadline', 'deadline and archive']) test(
   assert.deepEqual(await trackingDeadline(trackingBuffers[0]), ['2027-01-02 10:30:00']);
   assert.deepEqual(await trackingDeadline(trackingBuffers[1]), [moveDeadline ? '2027-01-02 15:30:00' : '2027-01-02 10:30:00']);
   const healthy = await report(92);
-  assert.match(healthy, /آخر رفع مؤكّد للملفّين: 2027-01-02 12:03/u);
+  assert.match(healthy, loseArchiveReceipt
+    ? /آخر رفع مؤكّد للملفّين: 2027-01-02 12:04/u : /آخر رفع مؤكّد للملفّين: 2027-01-02 12:03/u);
   assert.match(healthy, /آخر نجاح مؤكّد: 2027-01-02 12:01/u);
   assert.doesNotMatch(healthy, /ملف المتابعة بانتظار الرفع|الخدمات التي تعثّرت/u);
 });
