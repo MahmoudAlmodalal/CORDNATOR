@@ -4808,6 +4808,66 @@ test('scheduled runs recover from a January plan read outage without touching th
   assert.doesNotMatch(malformed, /fixture-private-malformed|المزامنة مؤجّلة لهذا الملف/u);
 });
 
+test('plan preview distinguishes an account-wide retry from a workbook retry without opening Sheets', async t => {
+  const db = openDb();
+  t.after(() => db.close());
+  const { parsePlanPreviewRequest, sendPlanPreviewReply } = require('../src/plan-preview-command');
+  const trainer = { id: 'a', name: 'مدرّب تجريبي', google_sheets: { '2027-01': 'fixture-mapped-january' } };
+  loadTrainers(db, [trainer]);
+  db.exec(`INSERT INTO messages(id,message_key,trainer_id,type,review,task_id,original_text,received_at)
+    VALUES(1,'fixture:1','a','request','recorded',1,'طلب تجريبي خاص','2026-12-30T10:00:00Z');
+    INSERT INTO tasks(id,trainer_id,title,due_at) VALUES(1,'a','عنوان تجريبي خاص','2026-12-31T22:15:00Z');`);
+  const initialTask = db.prepare('SELECT * FROM tasks WHERE id=1').get();
+  const account = 'google_sheets_throttle', file = 'google_sheets_file_throttle:fixture-mapped-january';
+  const save = db.prepare('INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)');
+  let clock = Date.parse('2026-12-31T21:59:30Z');
+  const time = clock;
+  const until = ms => JSON.stringify({ until: time + ms, attempts: 1 });
+  let id = 10;
+  const report = async (runtime = 'n8n', trainers = [trainer]) => {
+    const message = { message_id: id++, text: '/planpreview ١', chat: { id: 7, type: 'private' } };
+    let response;
+    await sendPlanPreviewReply(db, trainers, message, parsePlanPreviewRequest(message),
+      async value => { response = value; }, runtime, () => clock);
+    assert.doesNotMatch(response, /fixture-mapped-january|عنوان تجريبي خاص|طلب تجريبي خاص|fixture-private-delay/u);
+    return response;
+  };
+  save.run(account, until(60_000));
+  const onlyGlobal = await report();
+  assert.match(onlyGlobal, /مزامنة جميع ملفات Google Sheets مؤجّلة حتى نحو 2027-01-01 00:01 بتوقيت القدس/u);
+  assert.doesNotMatch(onlyGlobal, /المزامنة مؤجّلة لهذا الملف/u);
+  save.run(file, until(120_000));
+  const fileLater = await report();
+  assert.match(fileLater, /مزامنة جميع ملفات Google Sheets مؤجّلة حتى نحو 2027-01-01 00:01/u);
+  assert.match(fileLater, /المزامنة مؤجّلة لهذا الملف حتى نحو 2027-01-01 00:02/u);
+  save.run(account, until(180_000));
+  const globalLater = await report();
+  assert.match(globalLater, /مزامنة جميع ملفات Google Sheets مؤجّلة حتى نحو 2027-01-01 00:03/u);
+  assert.match(globalLater, /المزامنة مؤجّلة لهذا الملف حتى نحو 2027-01-01 00:02/u);
+  assert.match(globalLater, /ليست تأكيدًا للكتابة في Google Sheets/u);
+  clock = time + 120_000;
+  const fileExpired = await report();
+  assert.match(fileExpired, /مزامنة جميع ملفات Google Sheets مؤجّلة حتى نحو 2027-01-01 00:03/u);
+  assert.doesNotMatch(fileExpired, /المزامنة مؤجّلة لهذا الملف/u);
+  clock = time + 180_000;
+  assert.doesNotMatch(await report(), /مؤجّلة/u);
+  save.run(account, 'fixture-private-delay');
+  save.run(file, until(240_000));
+  const unreadableGlobal = await report();
+  assert.match(unreadableGlobal, /تعذّر قراءة المهلة العامة المحفوظة/u);
+  assert.match(unreadableGlobal, /المزامنة مؤجّلة لهذا الملف حتى نحو 2027-01-01 00:04/u);
+  save.run(account, until(300_000));
+  save.run(file, 'fixture-private-delay');
+  const unreadableFile = await report();
+  assert.match(unreadableFile, /مزامنة جميع ملفات Google Sheets مؤجّلة حتى نحو 2027-01-01 00:05/u);
+  assert.match(unreadableFile, /تعذّر قراءة مهلة المزامنة المحفوظة لهذا الملف/u);
+  assert.doesNotMatch(await report('n8n', [{ ...trainer, google_sheets: {} }]), /مؤجّلة|تعذّر قراءة المهلة/u);
+  assert.equal(await report('Cloudflare'), 'معاينة خطة Google Sheets متاحة في n8n فقط.');
+  assert.deepEqual(db.prepare('SELECT * FROM tasks WHERE id=1').get(), initialTask);
+  assert.equal(db.prepare('SELECT value FROM settings WHERE key=?').get(account).value, until(300_000));
+  assert.equal(db.prepare('SELECT value FROM settings WHERE key=?').get(file).value, 'fixture-private-delay');
+});
+
 test('a scheduled tick backfills a cross-year assignment after its destination sheet is added', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'trainer-sheets-rollover-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));

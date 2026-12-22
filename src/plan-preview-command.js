@@ -3,7 +3,7 @@
 const { readDirectory } = require('./db');
 const { isForwarded, usableMessageId } = require('./archive');
 const { sendCommandReply } = require('./command-reply');
-const { sheetTargets, sheetRetryStatus } = require('./trainer-sheets');
+const { sheetTargets, sheetDiagnosticsReader } = require('./trainer-sheets');
 const { formatDeadline } = require('./dates');
 const { planPlacementPreview } = require('./trainer-sheet-data');
 const { planMissingCommand } = require('./plan-missing-report');
@@ -63,9 +63,13 @@ function buildPreview(db, trainers, taskId, asOf) {
     lines.push(`ملف الخطة مرتبط في الإعدادات. لمعرفة نتيجة آخر مزامنة لهذا المدرّب والشهر: /sync ${info.month} id ${info.trainerId}.`);
     const target = targets.find(item => item.trainer.id === info.trainerId && item.month === info.month);
     if (target) {
-      const { retryAt, unreadable } = sheetRetryStatus(db, asOf, target.spreadsheetId);
-      if (unreadable) lines.push('تعذّر قراءة مهلة المزامنة المحفوظة لهذا الملف.');
-      else if (retryAt != null) lines.push(`المزامنة مؤجّلة لهذا الملف حتى نحو ${formatDeadline(Math.ceil(retryAt / 60_000) * 60_000)} بتوقيت القدس، بحسب المهلة المحفوظة.`);
+      const retry = sheetDiagnosticsReader(db, asOf).retry;
+      const file = retry(target.spreadsheetId), account = retry();
+      const time = instant => formatDeadline(Math.ceil(instant / 60_000) * 60_000);
+      if (account.unreadable) lines.push('تعذّر قراءة المهلة العامة المحفوظة لمزامنة Google Sheets.');
+      else if (account.retryAt != null) lines.push(`مزامنة جميع ملفات Google Sheets مؤجّلة حتى نحو ${time(account.retryAt)} بتوقيت القدس، بحسب المهلة العامة المحفوظة.`);
+      if (file.unreadable) lines.push('تعذّر قراءة مهلة المزامنة المحفوظة لهذا الملف.');
+      else if (file.retryAt != null) lines.push(`المزامنة مؤجّلة لهذا الملف حتى نحو ${time(file.retryAt)} بتوقيت القدس، بحسب المهلة المحفوظة.`);
     }
   }
   lines.push('هذه معاينة من السجل المحلي، وليست تأكيدًا للكتابة في Google Sheets.');
