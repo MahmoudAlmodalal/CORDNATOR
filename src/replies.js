@@ -714,7 +714,7 @@ const mailboxBounceReason = /\s+لان\s+(?:صندوق\s+الوارد\s+(?:مل�
 
 const failedUploadLead = /(?:^|[\s،,؛;.!])(?:رفعت(?:ه|ها)?|تم (?:ال)?رفع)$/u;
 const uploadFailureSplit = /[،,؛;.!]+\s*|\s+(?=و?(?:بس|لكن)\s+(?:رفع|الرفع|التحميل|فشل)(?![\p{L}\p{M}\p{N}_]))/u;
-const failedUpload = /^(?:و?(?:بس|لكن)\s+)?(?:(?:الرفع|رفع\s+(.+?))\s+فشل|فشل\s+(?:الرفع|رفع\s+(.+))|(?:الرفع|التحميل|رفع\s+(.+?))\s+(?:توقف|وقف|انقطع)\s+(?:بالنص|بنصه|في\s+(?:النصف|المنتصف)|قبل\s+ما\s+يكتمل))$/u;
+const failedUpload = /^(?:و?(?:بس|لكن)\s+)?(?:(?:الرفع|رفع\s+(.+?))\s+فشل|فشل\s+(?:الرفع|رفع\s+(.+))|(?:الرفع|التحميل|رفع\s+(.+?))\s+(?:توقف|وقف|انقطع)\s+(?:بالنص|بنصه|في\s+(?:النصف|المنتصف)|قبل\s+ما\s+يكتمل)|(?:الرفع|التحميل|رفع\s+(.+?))\s+(?:علق|عالق))$/u;
 const confirmedReupload = /^(?:و\s*)?(?:بعدين|بعدها|ثم)\s+(?:اعدت رفع|تمت اعاده رفع|رفعت)\s+(.+)$/u;
 
 function failedUploadNotice(completion, delivery) {
@@ -723,7 +723,7 @@ function failedUploadNotice(completion, delivery) {
   const clause = (failure ?? '').replace(fileSizeFailureReason, '');
   const match = failedUpload.exec(clause);
   if (!subject || !match) return null;
-  const failedSubject = match[1] ?? match[2] ?? match[3];
+  const failedSubject = match[1] ?? match[2] ?? match[3] ?? match[4];
   if (failedSubject && failedSubject !== subject) return null;
   // Only a separate, explicit successful retry of the same named upload
   // overrides the failure, not a promise or an upload of a different file.

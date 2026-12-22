@@ -1695,20 +1695,27 @@ test('a promise or unrelated delivery does not complete a document with missing 
   assert.equal(dueReminderCount(db, due), 0);
 });
 
-test('an explicit failed upload leaves the task open after linking and keeps its reminder', async t => {
+for (const [kind, uploadReply] of [
+  ['failed', 'رفعت التقرير بس الرفع فشل'], ['stalled', 'رفعت التقرير بس التحميل علق'],
+]) test(`a ${kind} upload leaves the task open after linking and keeps its reminder`, async t => {
   const { replyOutcome } = require('../src/replies');
   for (const reply of ['رفعت التقرير بس الرفع فشل', 'رفعت التقرير، لكن فشل رفع التقرير',
-    'رفعت التقرير بس الرفع فشل، وبعدين رفعت الفيديو', 'رفعت التقرير بس الرفع فشل، وبعدين رح أعيد رفع التقرير']) {
+    'رفعت التقرير بس الرفع فشل، وبعدين رفعت الفيديو', 'رفعت التقرير بس الرفع فشل، وبعدين رح أعيد رفع التقرير',
+    'رفعت التقرير بس التحميل علق', 'رفعت التقرير، لكن الرفع عالق', 'رفعت التقرير بس رفع التقرير علّق',
+    'رفعت التقرير بس التحميل علق، وبعدين رفعت الفيديو',
+    'رفعت التقرير بس التحميل علق، وبعدين رح أعيد رفع التقرير']) {
     assert.equal(replyOutcome(reply), 'followup', reply);
   }
   for (const reply of ['رفعت التقرير', 'رفعت التقرير بس رفع الفيديو فشل',
-    'رفعت التقرير بس الرفع فشل، وبعدين أعدت رفع التقرير']) {
+    'رفعت التقرير بس الرفع فشل، وبعدين أعدت رفع التقرير',
+    'رفعت التقرير بس رفع الفيديو علق', 'رفعت التقرير، بس المشرف علّق على التقرير',
+    'رفعت التقرير بس التحميل علق، وبعدين أعدت رفع التقرير']) {
     assert.equal(replyOutcome(reply), 'done', reply);
   }
   const now = new Date('2027-01-01T10:00:00Z');
   const { db, forward, press } = fixture(t, now);
   await forward(1, 'ارفع التقرير بتاريخ 2027-01-02 الساعة ١٧', 42, now.getTime() / 1000);
-  await forward(2, 'رفعت التقرير بس الرفع فشل', 42, now.getTime() / 1000 + 1);
+  await forward(2, uploadReply, 42, now.getTime() / 1000 + 1);
   await press(1001, 'تأكيد الربط');
   const task = () => db.prepare('SELECT status,due_at,last_reminder_for FROM tasks WHERE id=1').get();
   const due = '2027-01-02T15:00:00.000Z';
