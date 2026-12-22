@@ -161,7 +161,7 @@ function summaryPages(db, now, {
   // lookup stops at the first actionable reply. Only the dedicated list
   // needs a stable reply number that the coordinator can open with /review.
   const proposalRows = deadlineChoices ? null : db.prepare(`
-    SELECT ${proposedReplies ? 'm.id,' : ''}m.trainer_id,m.candidate_id,m.original_text,${sqlExactInstant('m.original_at')} AS original_instant
+    SELECT ${proposedReplies ? 'm.id,m.card_id,m.card_creation_unconfirmed,' : ''}m.trainer_id,m.candidate_id,m.original_text,${sqlExactInstant('m.original_at')} AS original_instant
     FROM messages m WHERE ${awaitingReview()} AND m.candidate_id=? AND m.trainer_id=?
     ${proposedReplies ? 'ORDER BY m.id' : ''}
   `);
@@ -226,7 +226,8 @@ function summaryPages(db, now, {
     const proposal = actionableProposal(row);
     if (proposedReplies && !proposal) continue;
     const review = proposal ? ' · ردّ مقترح بانتظار التأكيد' : '';
-    const reviewLink = proposedReplies && usableMessageId(proposal?.id) ? ` · /review ${proposal.id}` : '';
+    const reviewLink = proposedReplies && usableMessageId(proposal?.id)
+      ? `${missingCardHint(proposal, true)} · /review ${proposal.id}` : '';
     const reminderState = (row.reminder_unconfirmed ? ' · قد يكون التذكير وصل بلا تأكيد' : '')
       + (row.unreadable_reminder_receipt ? ' · تأكيد تذكير غير مقروء' : '');
     const reference = (offersCard && row.has_task_card ? '/task ' : '#') + row.id
@@ -495,9 +496,11 @@ function receivedCursor(db, received, after, trainerId) {
     : { sql: `AND (${received} IS NULL OR (${received}, m.id) > (?, ?))`, params: [anchor.received, after] };
 }
 
-function missingCardHint({ card_id, card_creation_unconfirmed }) {
-  return card_id > 0 ? '' : card_creation_unconfirmed === 1
-    ? ' · لم يتأكّد وصول البطاقة' : ' · لم تُرسل البطاقة بعد';
+function missingCardHint({ card_id, card_creation_unconfirmed }, explainBeforeOpening = false) {
+  if (card_id > 0) return '';
+  if (card_creation_unconfirmed !== 1) return ' · لم تُرسل البطاقة بعد';
+  return ' · لم يتأكّد وصول البطاقة'
+    + (explainBeforeOpening ? '؛ راجع المحادثة قبل فتحها من جديد' : '');
 }
 
 function reviewTrainerLabel(name, active, max) {

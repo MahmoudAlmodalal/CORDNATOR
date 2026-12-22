@@ -1537,7 +1537,7 @@ test('/pending رد مقترح shows only open tasks with an actionable reply fr
   assert.equal(inbox.length, 1);
   assert.equal(inbox[0].replyTo, 90);
   assert.deepEqual([...inbox[0].text.matchAll(/ · #(\d+)$/gmu)].map(row => row[1]), ['1', '6']);
-  assert.match(inbox[0].text, /الحضور[^\n]+بانتظار الرد[^\n]+ردّ مقترح بانتظار التأكيد · \/review 11 · #1/u);
+  assert.match(inbox[0].text, /الحضور[^\n]+بانتظار الرد[^\n]+ردّ مقترح بانتظار التأكيد · لم تُرسل البطاقة بعد · \/review 11 · #1/u);
   assert.doesNotMatch(inbox[0].text, /private|\/review 12/u);
   await request('/pending ردّ مقترح #أحمد', api, 91);
   assert.match(inbox[1].text, /\/pending رد مقترح id a/u);
@@ -1586,6 +1586,46 @@ test('proposed reply shortcuts fit long reports and open only the selected card'
   } finally { db.close(); }
 });
 
+test('proposed tasks flag uncertain reply cards without recreating them or confusing a pending edit', async t => {
+  const { request, filename } = fixture(t, db => db.exec(`
+    INSERT INTO trainers(id,name) VALUES ('a','أحمد');
+    INSERT INTO tasks(id,trainer_id,title,status) VALUES
+      (1,'a','إرسال غير مؤكّد ' || printf('%06000d', 0),'waiting'),
+      (2,'a','بطاقة لم ترسل','waiting'),
+      (3,'a','تحديث بطاقة موجودة','waiting');
+    INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,candidate_id,card_id,card_creation_unconfirmed,pending_view) VALUES
+      (11,'fixture:11','private uncertain','2026-01-15T10:00:00Z','a','reply','pending',1,NULL,1,'{}'),
+      (12,'fixture:12','private unsent','2026-01-15T10:00:00Z','a','reply','pending',2,NULL,0,'{}'),
+      (13,'fixture:13','private existing','2026-01-15T10:00:00Z','a','reply','pending',3,101,0,'{}');
+    INSERT INTO settings(key,value) VALUES ('export_pending','1');`));
+  const saved = () => {
+    const db = openDb(filename);
+    try {
+      return [db.prepare('SELECT * FROM messages ORDER BY id').all(),
+        db.prepare('SELECT * FROM tasks ORDER BY id').all(),
+        db.prepare("SELECT value FROM settings WHERE key='export_pending'").get()];
+    } finally { db.close(); }
+  };
+  const before = saved(), reports = [];
+  const api = {
+    async send(text) { reports.push(text); },
+    async card() { assert.fail('reading the list must not create or update a card'); },
+    async upload() { assert.fail('reading the list must not export'); },
+  };
+  await request('/pending رد مقترح', api, 932);
+  assert.ok(reports.every(text => text.length <= 4096 && !/private/u.test(text)));
+  const rows = reports.join('\n').split('\n').filter(line => line.startsWith('• '));
+  assert.equal(rows.length, 3);
+  assert.match(rows[0], /إرسال غير مؤكّد[^\n]+لم يتأكّد وصول البطاقة؛ راجع المحادثة قبل فتحها من جديد · \/review 11 · #1$/u);
+  assert.match(rows[1], /بطاقة لم ترسل[^\n]+لم تُرسل البطاقة بعد · \/review 12 · #2$/u);
+  assert.match(rows[2], /تحديث بطاقة موجودة[^\n]+ردّ مقترح بانتظار التأكيد · \/review 13 · #3$/u);
+  assert.doesNotMatch(rows[2], /لم يتأكّد وصول|لم تُرسل البطاقة/u);
+  reports.length = 0;
+  await request('/pending', api, 933);
+  assert.ok(reports.every(text => !/\/review |لم يتأكّد وصول البطاقة|لم تُرسل البطاقة/u.test(text)));
+  assert.deepEqual(saved(), before);
+});
+
 test('task lists count valid proposals, not stale saved replies for other reports', async t => {
   const { request, filename } = fixture(t, db => db.exec(`
     INSERT INTO trainers(id,name,alias) VALUES ('a','أحمد','أحمد'),('b','سارة','سارة');
@@ -1617,7 +1657,7 @@ test('task lists count valid proposals, not stale saved replies for other report
   assert.doesNotMatch(reports[0], /تقرير المتابعة[^\n]+ردّ مقترح بانتظار التأكيد/u);
   assert.match(reports[0], /تكليف منفصل[^\n]+ردّ مقترح بانتظار التأكيد[^\n]+#3/u);
   assert.doesNotMatch(reports[1], /#1|#3|تقرير المتابعة|تكليف منفصل/u);
-  assert.match(reports[1], /مستند آخر[^\n]+ردّ مقترح بانتظار التأكيد · \/review 13 · #2/u);
+  assert.match(reports[1], /مستند آخر[^\n]+ردّ مقترح بانتظار التأكيد · لم تُرسل البطاقة بعد · \/review 13 · #2/u);
   assert.doesNotMatch(reports[1], /\/review (?:11|12|14)/u);
   assert.match(reports[2], /تقرير المتابعة[^\n]+#1/u);
   assert.doesNotMatch(reports[2], /تقرير المتابعة[^\n]+ردّ مقترح بانتظار التأكيد|تكليف منفصل/u);
