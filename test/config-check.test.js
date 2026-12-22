@@ -176,6 +176,41 @@ test('the offline Cloudflare Telegram preflight matches optional-chat setup and 
   assert.match(combined.stdout, /Cloudflare Telegram settings valid locally.+OneDrive not configured/u);
 });
 
+test('config preflight counts ambiguous selectors separately without exposing trainer details', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'cordnator-shared-selector-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const filename = join(dir, 'trainers.json'), envFile = join(dir, 'worker.vars');
+  const script = resolve(__dirname, '../scripts/check-config.js');
+  const local = [
+    { id: 'private-local-first', name: 'أحمد تجريبي', alias: 'وسم محلي خاص' },
+    { id: 'private-local-second', name: 'وسم محلي خاص', alias: 'احمد\u200f تجريبي' },
+    { id: 'private-local-third', name: 'اسم مستقل', alias: 'اسم مستقل' },
+  ];
+  const cloud = [
+    { id: 'private-worker-first', name: 'اسم سحابي خاص', alias: 'وسم سحابي' },
+    { id: 'private-worker-second', name: 'اسم سحابي آخر', alias: 'وسم\u061c سحابي' },
+    { id: 'private-worker-third', name: 'وسم سحابي', alias: ' ' },
+  ];
+  writeFileSync(filename, JSON.stringify(local));
+  writeFileSync(envFile, ['TELEGRAM_BOT_TOKEN=private-test-bot',
+    'TELEGRAM_WEBHOOK_SECRET=private-test-hook', 'COORDINATOR_TELEGRAM_ID=7',
+    "TRAINERS_JSON='" + JSON.stringify(cloud) + "'"].join('\n'), { mode: 0o600 });
+  const run = (...args) => spawnSync(process.execPath, [script, filename, ...args],
+    { cwd: dir, env: { NODE_NO_WARNINGS: '1' }, encoding: 'utf8' });
+  const result = run('--cloudflare-env', envFile);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /Configuration valid: 3 trainer\(s\)/u);
+  assert.match(result.stdout, /Local trainer directory: 2 ambiguous trainer selector\(s\)/u);
+  assert.match(result.stdout, /Cloudflare TRAINERS_JSON: 1 ambiguous trainer selector\(s\)/u);
+  assert.match(result.stdout, /Use exact local trainer IDs/u);
+  assert.doesNotMatch(result.stdout + result.stderr, /private-|وسم|أحمد|اسم مستقل/u);
+  assert.equal(result.stderr, '');
+  writeFileSync(filename, JSON.stringify([local[2]]));
+  const unique = run();
+  assert.equal(unique.status, 0, unique.stderr);
+  assert.doesNotMatch(unique.stdout, /ambiguous trainer/u);
+});
+
 test('Cloudflare preflight checks the effective inline trainer directory without printing its contents', t => {
   const dir = mkdtempSync(join(tmpdir(), 'cordnator-worker-inline-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));

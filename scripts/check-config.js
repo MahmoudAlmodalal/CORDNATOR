@@ -8,6 +8,7 @@ const { coordinatorConfig } = require('../src/coordinator-config');
 const { cloudflareTrainerDirectory } = require('../src/cloudflare-trainers');
 const { cloudflareTelegramConfig, webhookSecret } = require('../src/cloudflare-telegram-config');
 const { oneDriveConfigStatus } = require('../src/onedrive-config');
+const { ambiguousTrainerSelectorCount } = require('../src/trainers');
 
 const usage = 'Usage: npm run check:config -- [trainers.json] [--coordinator-env .env] [--cloudflare-env .dev.vars] [--onedrive-env .dev.vars]';
 
@@ -41,6 +42,11 @@ function checkConfig(args) {
     loadTrainers(db, trainers);
     const targets = sheetTargets(trainers);
     const checks = [];
+    const warnAmbiguous = (label, directory) => {
+      const count = ambiguousTrainerSelectorCount(directory);
+      if (count) checks.push(`${label}: ${count} ambiguous trainer selector(s). Use exact local trainer IDs to disambiguate.`);
+    };
+    warnAmbiguous('Local trainer directory', trainers);
     if (envFilename != null) {
       coordinatorConfig(readEnv(envFilename, 'environment file'));
       checks.push('Coordinator IDs valid.');
@@ -63,6 +69,7 @@ function checkConfig(args) {
       } finally { workerDb.close(); }
       checks.push(source === 'inline' ? `Cloudflare TRAINERS_JSON valid: ${workerTrainers.length} trainer(s).`
         : 'Cloudflare uses its bundled example trainer directory (TRAINERS_JSON is unset).');
+      if (source === 'inline') warnAmbiguous('Cloudflare TRAINERS_JSON', workerTrainers);
     }
     if (oneDriveFilename != null) {
       const oneDrive = oneDriveConfigStatus(readEnv(oneDriveFilename, 'OneDrive environment file'));

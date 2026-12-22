@@ -34,6 +34,20 @@ function trainersMatchingAlias(rows, alias) {
   return rows.filter(row => key === aliasKey(row.alias) || key === aliasKey(row.name));
 }
 
+// Preflight uses exactly the same key as live trainer selection. The
+// same trainer providing a name and alias with the same key isn't ambiguous.
+function ambiguousTrainerSelectorCount(trainers) {
+  const seen = new Set(), shared = new Set();
+  for (const trainer of trainers) {
+    for (const key of new Set([aliasKey(trainer.name), aliasKey(trainer.alias)])) {
+      if (!key) continue;
+      if (seen.has(key)) shared.add(key);
+      else seen.add(key);
+    }
+  }
+  return shared.size;
+}
+
 // Keep former trainers selectable only for an attributable, unlinked reply.
 function formerTrainerReplySelection(message) {
   return message.type === 'reply' && message.review === 'pending' && message.trainer_id == null
@@ -93,4 +107,4 @@ function trainerLabel(db, id) {
 }
 
 module.exports = { identify, trainerChoices, formerTrainerReplySelection, canSelectTrainer, trainerIdentity, trainerLabel,
-  parseTrainerScope, trainerTagStart, isTrainerTag, trainersMatchingAlias, oneLineDisplayText, oneLineTrainerName: oneLineDisplayText };
+  parseTrainerScope, trainerTagStart, isTrainerTag, trainersMatchingAlias, ambiguousTrainerSelectorCount, oneLineDisplayText, oneLineTrainerName: oneLineDisplayText };
