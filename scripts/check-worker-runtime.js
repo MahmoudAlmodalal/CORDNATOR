@@ -2357,6 +2357,10 @@ async function check(bundle, tooling) {
         complete: 'رفعته بس النسخة غلط، وبعدين رفعت النسخة الصح', remindBeforeConfirmation: true },
       { name: 'bounced-email-delivery', incomplete: 'بعثته بس الإيميل رجع، وبعدين رح أبعثه من جديد',
         complete: 'بعثته بس الإيميل رجع، وبعدين بعثته من جديد', remindBeforeConfirmation: true },
+      { name: 'wrong-email-destination', requestTitle: 'تقرير الحضور', competingTitle: 'تقرير المتابعة',
+        incomplete: 'بعثت تقرير الحضور بس على إيميل غلط، وبعدين بعثت تقرير المتابعة للإيميل الصحيح',
+        complete: 'بعثت تقرير الحضور بس على إيميل غلط، وبعدين أعدت إرسال تقرير الحضور إلى البريد الإلكتروني الصحيح',
+        remindBeforeConfirmation: true },
       { name: 'withdrawn-delivery', incomplete: 'رفعت التقرير، قصدي جهزته بس',
         complete: 'رفعت التقرير', remindBeforeConfirmation: true },
       { name: 'dated-colloquial-promise', incomplete: 'ببعتلك التقرير بكرا',
@@ -2376,12 +2380,21 @@ async function check(bundle, tooling) {
       const beforeAttachment = [reminderAttempts.length, downloads.length];
       await webhook(attachmentTask);
       const taskCardId = 100 + sends.length;
+      if (scenario.competingTitle) {
+        // A newer open task for the same trainer must not receive either reply.
+        await webhook(attachmentReply(1810, 'أرسل ' + scenario.competingTitle, 30));
+      }
       const expectedReminderCount = beforeAttachment[0] + Number(scenario.remindBeforeConfirmation === true);
       await webhook(missing);
       await press(100 + sends.length, confirmationButton(sends.at(-1)));
       await webhook(resent);
       const resendCardId = 100 + sends.length;
       assert.match(sends.at(-1).text, /بانتظار التأكيد/u);
+      if (scenario.competingTitle) {
+        await webhook({ message_id: 1807, text: '/pending مراجعة تسليم #أحمد' });
+        assert.match(sends.at(-1).text, /رسالة #1803[^\n]+التكليف المقترح #1801/u);
+        assert.doesNotMatch(sends.at(-1).text, /التكليف المقترح #1810|الإيميل|البريد الإلكتروني/u);
+      }
 
       await restart();
       await webhook({ message_id: 1804, text: '/pending تذكيرات' });
@@ -2414,7 +2427,8 @@ async function check(bundle, tooling) {
       await runtime.dispose();
       runtime = undefined;
 
-      const attachmentStore = new DatabaseSync(findDisposableTracker(stateDir, [1801]), { readOnly: true });
+      const probeTasks = scenario.competingTitle ? [1801, 1810] : [1801];
+      const attachmentStore = new DatabaseSync(findDisposableTracker(stateDir, probeTasks), { readOnly: true });
       try {
         const replies = attachmentStore.prepare('SELECT outcome,review,task_id FROM messages WHERE id IN (1802,1803) ORDER BY id').all();
         assert.deepEqual(replies.map(reply => ({ ...reply })), [
@@ -2423,6 +2437,10 @@ async function check(bundle, tooling) {
         ]);
         const task = attachmentStore.prepare('SELECT status,due_at,last_reminder_for FROM tasks WHERE id=1801').get();
         assert.deepEqual({ ...task }, { status: 'done', due_at: '2020-01-15T15:30:00.000Z', last_reminder_for: scenario.remindBeforeConfirmation ? '2020-01-15T15:30:00.000Z' : null });
+        if (scenario.competingTitle) {
+          const competing = attachmentStore.prepare('SELECT status,last_reply_id,last_reminder_for FROM tasks WHERE id=1810').get();
+          assert.deepEqual({ ...competing }, { status: 'waiting', last_reply_id: null, last_reminder_for: null });
+        }
       } finally { attachmentStore.close(); }
       console.log('Local workerd kept the ' + scenario.name + ' task open until the coordinator confirmed its resend, without replaying reminders.');
     }
