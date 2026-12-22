@@ -10,6 +10,7 @@ const { formatDeadline, shiftDay, calendarMidnight } = require('../src/dates');
 const { pendingOutcomeMigrationKey } = require('../src/db');
 const { awaitingIntake } = require('../src/archive');
 const { archiveFingerprint } = require('../src/archive-export');
+const { archiveWorkbookContainsText } = require('./archive-workbook-probe');
 
 const legacyDeadlineIndexes = ['unsent_reminders_calendar', 'reminder_receipts_by_id',
   'reminder_receipts_by_trainer', 'open_tasks_by_deadline'];
@@ -3483,19 +3484,10 @@ async function check(bundle, tooling) {
       assert.deepEqual(oneDriveProbe.puts, finishedFiles);
       assert.equal(oneDriveProbe.archivePayloads.length, missingArchiveReceipt ? 3 : archiveChanged ? 2 : 1);
       if (archiveChanged) {
-        // The packaged Worker check runs after npm ci --omit=dev. Inspect the
-        // generated sheet with the workbook writer's runtime ZIP dependency.
-        const { createRequire } = require('node:module');
-        const { unzipSync, strFromU8 } = createRequire(require.resolve('write-excel-file/universal'))('fflate');
-        const containsNewArchiveRow = bytes => {
-          const entries = unzipSync(bytes);
-          const strings = [...strFromU8(entries['xl/sharedStrings.xml']).matchAll(/<si>[\s\S]*?<t(?:\s[^>]*)?>([\s\S]*?)<\/t>[\s\S]*?<\/si>/gu)];
-          const index = strings.findIndex(item => item[1] === newNote);
-          const sheet = strFromU8(entries['xl/worksheets/sheet1.xml']);
-          return index >= 0 && new RegExp(`<c\\b[^>]*\\br="B[0-9]+"[^>]*><v>${index}</v></c>`, 'u').test(sheet);
-        };
-        assert.equal(containsNewArchiveRow(oneDriveProbe.archivePayloads[0]), false);
-        for (const refreshed of oneDriveProbe.archivePayloads.slice(1)) assert.equal(containsNewArchiveRow(refreshed), true);
+        assert.equal(archiveWorkbookContainsText(oneDriveProbe.archivePayloads[0], newNote), false);
+        for (const refreshed of oneDriveProbe.archivePayloads.slice(1)) {
+          assert.equal(archiveWorkbookContainsText(refreshed, newNote), true);
+        }
       }
       const bothResumed = await status(independentWaitId + 3);
       assert.match(bothResumed, /آخر رفع مؤكّد للملفّين:/u);
