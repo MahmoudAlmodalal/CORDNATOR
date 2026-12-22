@@ -819,20 +819,40 @@ const wrongReportFormat = new RegExp(String.raw`${formatReportLead}\s+بدلا?(
 const alternateRequiredFormat = new RegExp(String.raw`${formatReportLead}${immediatePageClause}و?(?:بس|لكن)\s+(?:المطلوب\s+${requestedFormatNoun}|الصيغ[ةه]\s+المطلوب[ةه]?\s+)(${reportFormat})${formatReportEnd}`, 'iu');
 const correctedReportFormat = new RegExp(String.raw`^(${pagedDocument})\s+${withFormat}(${reportFormat})${formatReportEnd}`, 'iu');
 const correctedImplicitFormat = new RegExp(String.raw`^(?:و\s*)?(?:بعدين|بعدها|ثم)\s+(?:ارسل|بعث|رفع)ت(ه|ها)\s+${withFormat}(${reportFormat})${formatReportEnd}`, 'iu');
+const joinedNamedFormatSend = new RegExp(String.raw`^(?:و\s*)?(?:ارسلت|بعثت|بعت|رفعت|اعدت\s+ارسال)\s+(${namedReportTitle})\s+${withFormat}(${reportFormat})${formatReportEnd}`, 'iu');
+const joinedNamedReportStatus = new RegExp(String.raw`^و\s*(${namedReportTitle})\s+(?:شغال|جاهز)${formatReportEnd}`, 'u');
 const normalizedReportFormat = value => reportFormatMatchers.find(({ matches }) => matches.test(value ?? ''))?.family ?? null;
 
 function reportFormatMismatch(completion, delivery) {
   if (completion.index !== 0) return null;
   const separator = attachmentFollowupSeparator.exec(delivery);
   const first = (separator ? delivery.slice(0, separator.index) : delivery).replace(/[.!]+$/u, '').trim();
-  const match = wrongReportFormat.exec(first) ?? alternateRequiredFormat.exec(first);
+  const matchFormat = clause => wrongReportFormat.exec(clause) ?? alternateRequiredFormat.exec(clause);
+  let match = matchFormat(first);
+  let joined = null;
+  if (!match && !separator) {
+    // A bounded second report clause must not erase the first report's explicit mismatch.
+    // Do not treat all comma-separated comments as resends or infer a title.
+    for (const boundary of delivery.matchAll(/[،,؛;.!]+\s*/gu)) {
+      const tail = delivery.slice(boundary.index + boundary[0].length);
+      const sent = joinedNamedFormatSend.exec(tail);
+      const title = sent?.[1] ?? joinedNamedReportStatus.exec(tail)?.[1];
+      if (!title) continue;
+      const initial = matchFormat(delivery.slice(0, boundary.index).trim());
+      const initialTitle = completion.groups?.leadingSubject ?? initial?.[1];
+      if (!initial || !initialTitle || !specificReportTitle.test(initialTitle)) continue;
+      match = initial;
+      joined = sent;
+      break;
+    }
+  }
   if (!match) return null;
   const required = normalizedReportFormat(match[3]);
   if (normalizedReportFormat(match[2]) === required) return null;
   const subject = completion.groups?.leadingSubject ?? match[1];
   const suffix = /(?:ارسلت|بعثت|رفعت)(ها?)$/u.exec(completion[0])?.[1];
   const retry = separator ? delivery.slice(separator.index + separator[0].length).replace(/[.!]+$/u, '').trim() : '';
-  const named = correctedReportFormat.exec(completedAttachmentResend.exec(retry)?.[1] ?? '');
+  const named = joined ?? correctedReportFormat.exec(completedAttachmentResend.exec(retry)?.[1] ?? '');
   const implicit = correctedImplicitFormat.exec(retry);
   const corrected = !!((subject && named?.[1] === subject && normalizedReportFormat(named[2]) === required)
     || (implicit?.[1] && implicit[1] === (suffix ?? (subject ? 'ه' : null)) && normalizedReportFormat(implicit[2]) === required));

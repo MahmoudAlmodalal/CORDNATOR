@@ -867,13 +867,14 @@ async function check(bundle, tooling) {
 
     stateDir = mkdtempSync(join(dataDir, 'pending-outcome-upgrade-probe-'));
     await restart();
-    await webhook({ ...accessRequest, message_id: 901 });
+    await webhook({ ...accessRequest, message_id: 901,
+      text: 'يرجى إرسال تقرير الحضور بتاريخ 2020-01-15 الساعة ١٧:٣٠' });
     const upgradedTaskCard = 100 + sends.length;
     await forwardReply(902, 'رفعت التقرير', 60);
     await press(100 + sends.length, confirmationButton(sends.at(-1)));
     await forwardReply(903, 'رفعت التقرير كامل إلا صفحتين وبدون الختم المطلوب', 120);
     await forwardReply(904, 'رفعت التقرير، بس رابط الفيديو الثاني ما عند المستلمين صلاحية', 180);
-    await forwardReply(910, 'بعثت التقرير PDF بس الصيغة المطلوبة Word، يعطيك العافية', 240);
+    await forwardReply(910, 'أرسلت تقرير الحضور PDF بدل صيغة Word المطلوبة، وبعت تقرير المتابعة DOCX', 240);
     await forwardReply(911, 'بعثت التقرير PDF، بس المطلوب Word. بعدين أعدت إرسال التقرير بصيغة DOCX. شكراً', 300);
     await runtime.dispose();
     runtime = undefined;
@@ -883,7 +884,7 @@ async function check(bundle, tooling) {
       FROM messages WHERE id IN (902,903,904,910,911) ORDER BY id`).all();
     const seed = new DatabaseSync(replyStore);
     const confirmedBeforeUpgrade = db => db.prepare('SELECT * FROM messages WHERE id=902').get();
-    const priorOutcomeMarker = 'pending_reply_outcome_v31';
+    const priorOutcomeMarker = 'pending_reply_outcome_v32';
     const orderingMarker = 'last_reply_same_trainer_v5';
     const oldOrderingMarker = 'last_reply_same_trainer_v4';
     const readGeneration = db => db.prepare("SELECT value FROM settings WHERE key='export_pending'").get()?.value;
@@ -922,7 +923,7 @@ async function check(bundle, tooling) {
       const result = sends.at(-1);
       assert.equal(result.reply_parameters?.message_id, message_id);
       assert.deepEqual([...result.text.matchAll(/رسالة #(\d+)/gu)].map(match => Number(match[1])).sort((a, b) => a - b), expectedIds);
-      assert.doesNotMatch(result.text, /الختم المطلوب|ما عند المستلمين صلاحية|المطلوب[ةه]? Word|بصيغة DOCX/u);
+      assert.doesNotMatch(result.text, /الختم المطلوب|ما عند المستلمين صلاحية|المطلوب[ةه]? Word|صيغة Word المطلوبة|بصيغة DOCX/u);
     };
     await filter(905, 'متابعة', [903, 910]);
     await filter(906, 'تسليم', [904, 911]);
