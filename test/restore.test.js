@@ -227,7 +227,7 @@ function clockRestoreFixture(t, start) {
   };
   const forward = text => execute(source, { message: { message_id: 1, chat, from, date: wall / 1000, text,
     forward_origin: { type: 'user', sender_user: { id: 22 }, date: wall / 1000 } } });
-  const command = (message_id, text, replyTo) => execute(restored, { message: { chat, from, message_id, text,
+  const command = (message_id, text, replyTo, filename = restored) => execute(filename, { message: { chat, from, message_id, text,
     ...(replyTo == null ? {} : { reply_to_message: { message_id: replyTo } }) } });
   const press = (filename, id, data) => execute(filename, { callback_query: { id, data, from,
     message: { chat, message_id: cardId } } });
@@ -303,52 +303,79 @@ for (const chosenBeforeBackup of [true, false]) test(chosenBeforeBackup
   assert.deepEqual(readFileSync(source), original);
 });
 
-test('a cold restore does not adopt the suggested replacement for a skipped local hour', async t => {
+for (const hasConfirmedDeadline of [false, true]) test(hasConfirmedDeadline
+  ? 'a cold restore keeps the confirmed reminder while a skipped-hour replacement awaits approval'
+  : 'a cold restore does not adopt the suggested replacement for a skipped local hour', async t => {
   const { source, restored, cardId, cards, reminders, uploads, reports, answers, at,
     execute, saved, forward, command, press, button, restore } = clockRestoreFixture(t, '2025-03-27T09:00:00Z');
-  await forward('أرسل تقرير الحضور ٢٨ مارس ٢٠٢٥ الساعة ٢:٣٠ صباحًا');
+  const confirmed = hasConfirmedDeadline ? '2025-03-27T23:50:00.000Z' : null;
+  await forward(hasConfirmedDeadline
+    ? 'أرسل تقرير الحضور ٢٨ مارس ٢٠٢٥ الساعة ١:٥٠ صباحًا'
+    : 'أرسل تقرير الحضور ٢٨ مارس ٢٠٢٥ الساعة ٢:٣٠ صباحًا');
+  if (hasConfirmedDeadline) {
+    assert.deepEqual(saved(source), { due_at: confirmed, due_draft: null, last_reminder_for: null });
+    const initialUploads = uploads.length;
+    await press(source, 'begin-deadline-edit', button('تعديل الموعد'));
+    await command(5, '٢٨ مارس ٢٠٢٥ الساعة ٢:٣٠ صباحًا', cardId, source);
+    assert.equal(uploads.length, initialUploads, 'an unresolved edit leaves published deadlines intact');
+  }
   const draft = saved(source);
-  assert.equal(draft.due_at, null);
+  assert.equal(draft.due_at, confirmed);
   assert.ok(draft.due_draft);
   assert.equal(draft.last_reminder_for, null);
   const original = restore();
   assert.deepEqual(saved(restored), draft);
 
-  at('2025-03-27T23:59:59Z');
-  await command(2, '/pending توضيح الموعد');
-  assert.match(reports.at(-1), /موعد بانتظار التحديد · ساعة غير موجودة بسبب تغيير التوقيت · \/task 1/u);
+  at('2025-03-27T23:49:59Z');
+  await command(6, '/pending توضيح الموعد');
+  assert.match(reports.at(-1), hasConfirmedDeadline
+    ? /2025-03-28 01:50[^\n]*تعديل الموعد بانتظار الاختيار · ساعة غير موجودة بسبب تغيير التوقيت · \/task 1/u
+    : /موعد بانتظار التحديد · ساعة غير موجودة بسبب تغيير التوقيت · \/task 1/u);
   cards.delete(cardId);
-  await command(3, '/task 1');
-  assert.match(cards.get(cardId).text, /^الموعد: غير محدد$/mu);
+  await command(7, '/task 1');
+  assert.match(cards.get(cardId).text, hasConfirmedDeadline
+    ? /^الموعد: 2025-03-28 01:50$/mu : /^الموعد: غير محدد$/mu);
   const suggestion = button('2025-03-28 03:30');
   const beforeEditUploads = uploads.length;
+  await execute(restored);
+  assert.deepEqual(reminders, []);
+  if (hasConfirmedDeadline) {
+    at(confirmed);
+    await execute(restored);
+    await execute(restored);
+    assert.equal(reminders.length, 1);
+    assert.equal(reminders[0].replyTo, cardId);
+    assert.match(reminders[0].text, /الموعد: 2025-03-28 01:50 بتوقيت القدس/u);
+  }
+  const remindersBeforeChoice = reminders.slice();
+  const retained = { ...draft, last_reminder_for: confirmed };
   for (const instant of ['2025-03-28T00:00:00Z', '2025-03-28T00:30:00Z']) {
     at(instant);
     await execute(restored);
-    assert.deepEqual(reminders, []);
-    assert.deepEqual(saved(restored), draft);
+    assert.deepEqual(reminders, remindersBeforeChoice);
+    assert.deepEqual(saved(restored), retained);
   }
   assert.equal(uploads.length, beforeEditUploads);
-  await command(4, 'الساعة ٤:١٥ صباحًا بتوقيت القدس', cardId);
+  await command(8, 'الساعة ٤:١٥ صباحًا بتوقيت القدس', cardId);
   assert.match(cards.get(cardId).text, /^الموعد: 2025-03-28 04:15$/mu);
   const chosen = '2025-03-28T01:15:00.000Z';
-  const current = { due_at: chosen, due_draft: null, last_reminder_for: null };
+  const current = { due_at: chosen, due_draft: null, last_reminder_for: confirmed };
   assert.deepEqual(saved(restored), current);
   const afterEditUploads = uploads.length;
   await press(restored, 'old-gap-suggestion', suggestion);
   assert.equal(answers.at(-1)?.id, 'old-gap-suggestion');
   assert.match(answers.at(-1).text, /افتح أحدث بطاقة/u);
   assert.deepEqual(saved(restored), current);
-  assert.deepEqual(reminders, []);
+  assert.deepEqual(reminders, remindersBeforeChoice);
   at('2025-03-28T01:14:59Z');
   await execute(restored);
-  assert.deepEqual(reminders, []);
+  assert.deepEqual(reminders, remindersBeforeChoice);
   at(chosen);
   await execute(restored);
   await execute(restored);
-  assert.equal(reminders.length, 1);
-  assert.equal(reminders[0].replyTo, cardId);
-  assert.match(reminders[0].text, /الموعد: 2025-03-28 04:15 بتوقيت القدس/u);
+  assert.equal(reminders.length, remindersBeforeChoice.length + 1);
+  assert.equal(reminders.at(-1).replyTo, cardId);
+  assert.match(reminders.at(-1).text, /الموعد: 2025-03-28 04:15 بتوقيت القدس/u);
   assert.deepEqual(saved(restored), { ...current, last_reminder_for: chosen });
   assert.equal(uploads.length, afterEditUploads);
   assert.deepEqual(readFileSync(source), original);
