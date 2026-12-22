@@ -4121,6 +4121,7 @@ for (const change of ['none', 'deadline', 'deadline and archive', 'archive recei
     const unconfirmed = await report(99);
     assert.match(unconfirmed, /الخدمات التي تعثّرت في هذا الفحص: OneDrive\./u);
     assert.match(unconfirmed, /ملف الأرشيف: لم يصل تأكيد الرفع/u);
+    assert.match(unconfirmed, /لم يبدأ رفع ملف المتابعة في هذه المحاولة؛ ينتظر تأكيد رفع الأرشيف/u);
     assert.match(unconfirmed, /ملفّا الأرشيف والمتابعة بانتظار الرفع/u);
     assert.match(unconfirmed, /آخر نجاح مؤكّد: 2027-01-02 12:01/u);
     assert.doesNotMatch(unconfirmed, /الأرشيف المرفوع مطابق|آخر رفع مؤكّد للملفّين|ملف المتابعة: لم يصل تأكيد/u);

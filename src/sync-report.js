@@ -205,6 +205,10 @@ function oneDriveStatusText(db, asOf, configured, telegramExportAvailable, missi
       if (status === 503) detail = `OneDrive غير متاح مؤقّتًا${retryDelayUnreadable ? '' : '، وستُعاد المحاولة بعد المهلة'}`;
     }
     lines.push(`${file}: ${detail}${code}.`);
+    if (pending && !pendingUnreadable && !archiveUploaded && !archiveReceiptUnreadable &&
+        issue.file === 'archive' && issue.unconfirmed && issue.stage !== 'auth') {
+      lines.push('لم يبدأ رفع ملف المتابعة في هذه المحاولة؛ ينتظر تأكيد رفع الأرشيف.');
+    }
   }
   if (retryAt) lines.push(`${pendingUnreadable || destinationBindingUnreadable ? 'مهلة الرفع المحفوظة حتى نحو' : 'الرفع مؤجّل حتى نحو'} ${formatDeadline(Math.ceil(retryAt / 60_000) * 60_000)}.`);
   if (retryDelayUnreadable) lines.push('تعذّر قراءة مهلة إعادة الرفع المحفوظة في OneDrive؛ أُوقف الرفع التلقائي حتى يمكن التحقّق من المهلة. راجع سجلّ التشغيل.');

@@ -635,14 +635,18 @@ test('/sync distinguishes unreadable OneDrive attempts from earlier and current 
       return pages.at(-1);
     } finally { db.close(); }
   };
+  const waitingForArchive = /ينتظر تأكيد رفع الأرشيف/u;
   assert.doesNotMatch(await report(211), diagnostic);
   assert.match(await report(212, '{private fixture'), diagnostic);
   assert.match(await report(213, JSON.stringify({ generation: '3', file: 'archive', status: 'private fixture' })), diagnostic);
   const older = await report(214, JSON.stringify({ generation: '2', file: 'archive', status: 403 }));
   assert.doesNotMatch(older, /HTTP 403|تعذّر قراءة نتيجة محاولة الرفع/u);
+  assert.doesNotMatch(older, waitingForArchive);
+  assert.doesNotMatch(await report(216, JSON.stringify({ generation: '2', file: 'archive', status: null, unconfirmed: true })), waitingForArchive);
   const current = await report(215, JSON.stringify({ generation: '3', file: 'archive', status: null, unconfirmed: true }));
   assert.match(current, /ملف الأرشيف: لم يصل تأكيد الرفع/u);
   assert.doesNotMatch(current, diagnostic);
+  assert.match(current, waitingForArchive);
 });
 
 test('the delivery queue shows unsent cards and pending updates without retrying them', async t => {

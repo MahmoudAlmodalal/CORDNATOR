@@ -496,7 +496,10 @@ for (const lostFile of ['أرشيف الرسائل.xlsx', 'متابعة التك
   lookupFails = true;
   await assert.rejects(tick(), error =>
     error.message === 'OneDrive folder lookup: request failed' && !/private synthetic lookup error/u.test(error.stack));
-  assert.match(await report(610), /تعذّر التحقّق من وجهة OneDrive/u);
+  const waitingForArchive = /ينتظر تأكيد رفع الأرشيف/u;
+  const unresolvedDestination = await report(610);
+  assert.match(unresolvedDestination, /تعذّر التحقّق من وجهة OneDrive/u);
+  assert.doesNotMatch(unresolvedDestination, waitingForArchive);
   assert.deepEqual(writes, []);
   lookupFails = false;
   await assert.rejects(tick(), error =>
@@ -504,12 +507,16 @@ for (const lostFile of ['أرشيف الرسائل.xlsx', 'متابعة التك
   const diagnostic = await report(611);
   assert.match(diagnostic, lostFile === archive ? /ملف الأرشيف: لم يصل تأكيد الرفع/u : /ملف المتابعة: لم يصل تأكيد الرفع/u);
   assert.doesNotMatch(diagnostic, /private synthetic|آخر رفع مؤكّد للملفّين:/u);
+  if (lostFile === archive) assert.match(diagnostic, waitingForArchive);
+  else assert.doesNotMatch(diagnostic, waitingForArchive);
   assert.equal(lookups, 2);
   assert.deepEqual(writes, lostFile === archive ? [archive] : [archive, tracking]);
   loseFile = false;
   await tick();
   assert.deepEqual(writes, lostFile === archive ? [archive, archive, tracking] : [archive, tracking, tracking]);
-  assert.match(await report(612), /آخر رفع مؤكّد للملفّين:/u);
+  const recovered = await report(612);
+  assert.match(recovered, /آخر رفع مؤكّد للملفّين:/u);
+  assert.doesNotMatch(recovered, waitingForArchive);
 });
 
 test('the n8n OneDrive adapter opts out of redirects for folder lookup and upload', async t => {
