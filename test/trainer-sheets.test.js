@@ -4757,9 +4757,10 @@ test('cancelling a deadline draft keeps the written plan week but saving a new m
   assert.deepEqual(janOwned.values.slice(5), janSide);
 });
 
-for (const coldRestore of [false, true]) test(coldRestore
-  ? 'a restored December cleanup retries without rewriting the confirmed January plan'
-  : 'a deferred cleanup in the previous month does not rewrite the destination on retry', async t => {
+for (const mode of ['warm rejection', 'restored rejection', 'restored lost receipt']) test(
+  `previous-month cleanup preserves the confirmed destination (${mode})`, async t => {
+  const coldRestore = mode !== 'warm rejection';
+  const appliedBeforeError = mode === 'restored lost receipt';
   const dir = mkdtempSync(join(tmpdir(), 'trainer-sheets-prior-month-cleanup-'));
   const source = join(dir, 'source.sqlite');
   let db = openDb(source);
@@ -4784,7 +4785,10 @@ for (const coldRestore of [false, true]) test(coldRestore
     async read(id) { reads.push(id); return structuredClone(books.get(id)); },
     async write(id, requests) {
       attempts.push(id);
-      if (id === dec && rejectCleanup) throw new ProviderRequestError('Synthetic Sheets write', 503, '120');
+      if (id === dec && rejectCleanup) {
+        if (appliedBeforeError) applyCellChanges(books.get(id), requests);
+        throw new ProviderRequestError('Synthetic Sheets write', 503, '120');
+      }
       applyCellChanges(books.get(id), requests);
     },
   };
@@ -4812,7 +4816,10 @@ for (const coldRestore of [false, true]) test(coldRestore
   rejectCleanup = true;
   await assert.rejects(sync(), /\(2025-12\): Synthetic Sheets write: HTTP 503/u);
   assert.deepEqual(attempts, [dec, dec, jan]);
-  assert.equal(owned(decRows).length, 1, 'the failed operation did not remove the old row');
+  assert.equal(owned(decRows).length, appliedBeforeError ? 0 : 1,
+    'the fake provider may have applied the cleanup before failing to confirm it');
+  const priorMonthAfterError = structuredClone(december);
+  assert.deepEqual(original.values.slice(5), manualDecember);
   assert.equal(owned(janRows)[0].values[2].userEnteredValue.stringValue, '2026-01-01 00:15');
   const writtenJanuary = structuredClone(january);
   let cold;
@@ -4841,7 +4848,8 @@ for (const coldRestore of [false, true]) test(coldRestore
   wall++;
   await sync();
   await sync();
-  assert.deepEqual(attempts, [...attemptsBeforeRetry, dec]);
+  assert.deepEqual(attempts, appliedBeforeError ? attemptsBeforeRetry : [...attemptsBeforeRetry, dec]);
+  if (appliedBeforeError) assert.deepEqual(december, priorMonthAfterError, 're-reading verifies the cleanup without rewriting');
   assert.deepEqual(reads, [...readsBeforeRetry, dec]);
   assert.deepEqual(owned(decRows), []);
   assert.deepEqual(original.values.slice(5), manualDecember);
@@ -4849,6 +4857,8 @@ for (const coldRestore of [false, true]) test(coldRestore
   assert.deepEqual(janRows[5], manualJanuary);
   const recovered = await report('/sync id a');
   assert.match(recovered, /الملفات: 2 · بها مشكلة: 0/u);
+  assert.match(recovered, /2025-12[^\n]+آخر نجاح مؤكّد: 2025-12-28 12:03/u);
+  assert.match(recovered, /2026-01[^\n]+آخر نجاح مؤكّد: 2025-12-28 12:01/u);
   assert.doesNotMatch(recovered, /غير متاح مؤقّتًا|مؤجّل حتى نحو|بلا تأكيد محفوظ/u);
   if (cold) {
     assert.deepEqual(readFileSync(source), cold.sourceBytes);
