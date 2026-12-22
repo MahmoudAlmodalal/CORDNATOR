@@ -2311,6 +2311,8 @@ async function check(bundle, tooling) {
         complete: 'رفعته بس الملف طلع فاضي، وبعدين رفعته من جديد', remindBeforeConfirmation: true },
       { name: 'wrong-delivered-version-correction', incomplete: 'رفعته بس النسخة غلط، وبعدين رح أرفع النسخة الصح',
         complete: 'رفعته بس النسخة غلط، وبعدين رفعت النسخة الصح', remindBeforeConfirmation: true },
+      { name: 'bounced-email-delivery', incomplete: 'بعثته بس الإيميل رجع، وبعدين رح أبعثه من جديد',
+        complete: 'بعثته بس الإيميل رجع، وبعدين بعثته من جديد', remindBeforeConfirmation: true },
       { name: 'withdrawn-delivery', incomplete: 'رفعت التقرير، قصدي جهزته بس',
         complete: 'رفعت التقرير', remindBeforeConfirmation: true },
       { name: 'dated-colloquial-promise', incomplete: 'ببعتلك التقرير بكرا',
