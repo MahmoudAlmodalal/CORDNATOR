@@ -263,9 +263,14 @@ function checkExportProgress(db, warn) {
       throw new BackupCheckError('OneDrive archive fingerprint does not match the saved upload receipt.');
     }
   }
-  const issue = setting.get('export_last_issue')?.value;
-  if (pending != null && issue !== undefined && !readExportAttemptResult(issue)) {
+  const savedIssue = setting.get('export_last_issue')?.value;
+  const issue = readExportAttemptResult(savedIssue);
+  if (pending != null && savedIssue !== undefined && !issue) {
     warn('The saved OneDrive upload attempt result could not be read. The upload queue remains pending; review /sync after the next scheduled check.');
+  } else if (pending != null && issue?.generation === pending && issue.unconfirmed &&
+      (issue.file !== 'archive' || archive !== pending)) {
+    const file = issue.file === 'archive' ? 'archive' : 'tracking workbook';
+    warn(`The pending OneDrive ${file} upload has no saved confirmation. The file may already exist; review the original OneDrive folder and /sync after restoring.`);
   }
   const { issue: destinationIssue } = readDestinationBinding(setting);
   if (destinationIssue === 'unverified') {

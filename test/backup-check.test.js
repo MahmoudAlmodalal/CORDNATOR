@@ -163,10 +163,11 @@ test('backup check warns about malformed OneDrive attempt details without alteri
   const fixture = openDb(filename);
   fixture.exec("INSERT INTO settings(key,value) VALUES ('export_pending','3')");
   fixture.close();
-  const verify = value => {
+  const verify = (value, receipt) => {
     const db = openDb(filename);
     try {
       if (value !== undefined) db.prepare("INSERT OR REPLACE INTO settings(key,value) VALUES ('export_last_issue',?)").run(value);
+      if (receipt !== undefined) db.prepare("INSERT OR REPLACE INTO settings(key,value) VALUES ('export_archive_uploaded',?)").run(receipt);
     } finally { db.close(); }
     const original = readFileSync(filename), files = readdirSync(dir);
     const result = spawnSync(process.execPath, [resolve(__dirname, '../scripts/check-backup.js'), filename],
@@ -182,7 +183,17 @@ test('backup check warns about malformed OneDrive attempt details without alteri
   assert.doesNotMatch(verify(undefined), warning);
   assert.match(verify(JSON.stringify({ generation: '3', file: 'fixture private file', status: 503 })), warning);
   assert.doesNotMatch(verify(JSON.stringify({ generation: '2', file: 'tracking', status: 503 })), warning);
-  assert.doesNotMatch(verify(JSON.stringify({ generation: '3', file: 'archive', status: null, unconfirmed: true })), warning);
+  const unknown = /pending OneDrive (?:archive|tracking workbook) upload has no saved confirmation/u;
+  const pendingArchive = JSON.stringify({ generation: '3', file: 'archive', status: null, unconfirmed: true });
+  const currentArchive = verify(pendingArchive);
+  assert.doesNotMatch(currentArchive, warning);
+  assert.match(currentArchive, /pending OneDrive archive upload has no saved confirmation/u);
+  assert.match(currentArchive, /file may already exist/u);
+  assert.doesNotMatch(verify(JSON.stringify({ generation: '2', file: 'archive', status: null, unconfirmed: true })), unknown);
+  assert.doesNotMatch(verify(pendingArchive, '3'), unknown, 'a saved confirmation for the current archive takes precedence');
+  const currentTracking = verify(JSON.stringify({ generation: '3', file: 'tracking', status: null, unconfirmed: true }), '3');
+  assert.match(currentTracking, /pending OneDrive tracking workbook upload has no saved confirmation/u);
+  assert.doesNotMatch(currentTracking, /pending OneDrive archive upload/u);
   assert.doesNotMatch(verify(JSON.stringify({ generation: '3', file: 'archive', status: 401, stage: 'auth' })), warning);
   assert.match(verify(JSON.stringify({ generation: '3', file: 'archive', status: 401, stage: 'fixture private file' })), warning);
   assert.match(verify(JSON.stringify({ generation: '3', file: 'archive', status: null, stage: 'auth', unconfirmed: true })), warning);
@@ -1542,6 +1553,7 @@ test('a restored OneDrive backup retries an unconfirmed refreshed archive in the
     { cwd: dir, env: {}, encoding: 'utf8' });
   assert.equal(check.status, 0, check.stderr);
   assert.match(check.stdout, /passed its local integrity check/u);
+  assert.match(check.stderr, /pending OneDrive archive upload has no saved confirmation/u);
   assert.doesNotMatch(check.stdout + check.stderr, /private-fixture|ملاحظة تجريبية|رسالة تجريبية/u);
   assert.deepEqual(readFileSync(source), originalBytes);
   assert.deepEqual(readdirSync(dir), originalFiles);
