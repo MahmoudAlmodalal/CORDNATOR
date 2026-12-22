@@ -323,6 +323,117 @@ test('Telegram throttling defers scheduled reminders and cards without delaying 
   assert.match(calls[4].text, /بطاقة معلّقة/u);
 });
 
+test('restoring separate Telegram and OneDrive waits lets each queue resume on its own deadline', async t => {
+  const { spawnSync } = require('node:child_process');
+  const { copyFileSync, readFileSync } = require('node:fs');
+  const { resolve } = require('node:path');
+  const { ProviderRequestError } = require('../src/provider-errors');
+  const dir = mkdtempSync(join(tmpdir(), 'trainer-restore-dual-provider-waits-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const source = join(dir, 'source.sqlite'), restored = join(dir, 'restored.sqlite');
+  const trainer = { id: 'a', name: 'مدرّب تجريبي' };
+  const archive = 'أرشيف الرسائل.xlsx', tracking = 'متابعة التكليفات.xlsx';
+  const initial = Date.parse('2026-01-15T11:00:00.000Z'), due = '2026-01-15T10:59:00.000Z';
+  let wall = initial, telegramLimited = true, driveLimited = true;
+  const reminders = [], reports = [], uploads = [];
+  const execute = (filename, update) => run({
+    filename, update, trainers: [trainer], clock: () => wall, config: { chatId: 7, coordinatorId: 7 },
+    api: {
+      async send(text, replyTo) {
+        if (!/^(?:فات|حان) موعد تكليف/u.test(text)) return void reports.push(text);
+        reminders.push({ wall, replyTo, text });
+        if (telegramLimited) throw new ProviderRequestError('Synthetic Telegram rate limit', 429, 90);
+      },
+      async upload(name) {
+        uploads.push({ name, wall });
+        if (driveLimited && name === tracking) throw new ProviderRequestError('Synthetic OneDrive rate limit', 429, 150);
+      },
+    },
+  });
+  const read = (filename, inspect) => {
+    const db = openDb(filename);
+    try { return inspect(db); } finally { db.close(); }
+  };
+  read(source, db => {
+    db.exec(`INSERT INTO trainers(id,name) VALUES ('a','مدرّب تجريبي');
+      INSERT INTO tasks(id,trainer_id,title,due_at) VALUES (1,'a','تكليف تجريبي','${due}');
+      INSERT INTO messages(id,message_key,trainer_id,type,review,task_id,original_text,received_at,card_id)
+        VALUES (1,'fixture:dual-wait','a','request','recorded',1,'أرسل تقرير الحضور','2026-01-15T10:00:00Z',101)`);
+    markDirty(db);
+  });
+  const state = filename => read(filename, db => {
+    const get = key => db.prepare('SELECT value FROM settings WHERE key=?').get(key)?.value;
+    return {
+      telegram: JSON.parse(get('scheduled_telegram_throttle') ?? 'null')?.until,
+      drive: JSON.parse(get('export_throttle') ?? 'null')?.until,
+      archive: get('export_archive_snapshot'),
+      exported: get('export_last_success'),
+      reminder: db.prepare('SELECT last_reminder_for FROM tasks WHERE id=1').get().last_reminder_for,
+    };
+  });
+  const report = async message_id => {
+    await execute(restored, { message: { message_id, text: '/sync', chat: { id: 7, type: 'private' }, from: { id: 7 } } });
+    assert.doesNotMatch(reports.at(-1), /Synthetic (?:Telegram|OneDrive)|أرسل تقرير الحضور/u);
+    return reports.at(-1);
+  };
+
+  await assert.rejects(execute(source), error => /تعذّر إرسال بعض التذكيرات/u.test(error.message)
+    && error.errors.some(cause => /Synthetic Telegram rate limit: HTTP 429/u.test(cause.message)));
+  assert.deepEqual(reminders.map(item => [item.wall, item.replyTo]), [[initial, 101]]);
+  assert.deepEqual(uploads, [{ name: archive, wall: initial }, { name: tracking, wall: initial }]);
+  const paused = state(source);
+  assert.equal(paused.telegram, initial + 90_000);
+  assert.equal(paused.drive, initial + 150_000);
+  assert.ok(paused.archive);
+  assert.equal(paused.exported, undefined);
+  assert.equal(paused.reminder, null);
+  const bytes = readFileSync(source);
+  const check = spawnSync(process.execPath, [resolve(__dirname, '../scripts/check-backup.js'), source],
+    { cwd: dir, env: {}, encoding: 'utf8' });
+  assert.equal(check.status, 0, check.stderr);
+  assert.match(check.stdout, /passed its local integrity check/u);
+  assert.doesNotMatch(check.stdout + check.stderr, /fixture:dual-wait|أرسل تقرير الحضور/u);
+  copyFileSync(source, restored);
+  assert.deepEqual(state(restored), paused);
+
+  telegramLimited = false;
+  driveLimited = false;
+  wall = initial + 89_999;
+  const waiting = await report(90);
+  assert.match(waiting, /الإرسال التلقائي مؤجّل حتى نحو 2026-01-15 13:02/u);
+  assert.match(waiting, /الرفع مؤجّل حتى نحو 2026-01-15 13:03/u);
+  assert.match(waiting, /الخدمات التي تعثّرت في هذا الفحص: Telegram، OneDrive/u);
+  assert.match(waiting, /رُفع الأرشيف؛ ملف المتابعة بانتظار الرفع/u);
+  await execute(restored);
+  assert.equal(reminders.length, 1);
+  assert.equal(uploads.length, 2);
+  wall++;
+  await execute(restored);
+  assert.deepEqual(reminders.map(item => [item.wall, item.replyTo]), [[initial, 101], [initial + 90_000, 101]]);
+  assert.equal(uploads.length, 2);
+  assert.equal(state(restored).drive, initial + 150_000);
+  assert.equal(state(restored).telegram, undefined);
+  assert.equal(state(restored).reminder, due);
+  const partial = await report(91);
+  assert.doesNotMatch(partial, /الإرسال التلقائي مؤجّل/u);
+  assert.match(partial, /الرفع مؤجّل حتى نحو 2026-01-15 13:03/u);
+  assert.equal(uploads.length, 2, 'reading status must not resume a paused upload');
+
+  wall = initial + 149_999;
+  await execute(restored);
+  assert.equal(uploads.length, 2);
+  wall++;
+  await execute(restored);
+  await execute(restored);
+  assert.deepEqual(uploads, [{ name: archive, wall: initial }, { name: tracking, wall: initial },
+    { name: tracking, wall: initial + 150_000 }]);
+  assert.equal(reminders.length, 2);
+  assert.equal(state(restored).drive, undefined);
+  assert.equal(state(restored).exported, new Date(wall).toISOString());
+  assert.match(await report(92), /آخر رفع مؤكّد للملفّين/u);
+  assert.deepEqual(readFileSync(source), bytes);
+});
+
 test('both repeated Jerusalem times stay distinct on reopened cards and reminders', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'trainer-repeated-hour-'));
   t.after(() => rmSync(dir, { recursive: true }));
