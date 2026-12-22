@@ -17,6 +17,7 @@ const localClock = new Intl.DateTimeFormat('en-CA', {
   hour: '2-digit', hourCycle: 'h23',
 });
 const limit = 4096;
+const relativeDayFilters = new Set(['today', 'tomorrow', 'next_week']);
 const taskSources = `tasks JOIN trainers ON trainers.id=tasks.trainer_id
   LEFT JOIN messages request ON request.id=tasks.id AND request.type='request' AND request.task_id=tasks.id AND request.trainer_id=tasks.trainer_id`;
 // The source join also inspects correction drafts. Keep card eligibility separate.
@@ -111,7 +112,7 @@ function summaryPages(db, now, {
   const needsDeadline = filter === 'needs_deadline';
   const undatedByChoice = filter === 'undated_by_choice';
   const overdue = filter === 'overdue';
-  const numberPages = needsDeadline || undatedByChoice || proposedReplies || dueReminders || overdue;
+  const numberPages = needsDeadline || undatedByChoice || proposedReplies || dueReminders || overdue || relativeDayFilters.has(filter);
   const pageLabel = (page, total) => `\nالصفحة ${page} من ${total}`;
   const countLabel = count => `\nعدد التكليفات المطابقة: ${count}`;
   // Reserve labels before laying out rows so numbering and the scoped count
@@ -590,8 +591,6 @@ function reviewReport(db, view, after, trainer, kind) {
   while (page.length > limit && count > 1) page = render(--count);
   return page;
 }
-
-const relativeDayFilters = new Set(['today', 'tomorrow', 'next_week']);
 
 function reportDayRange(now, { filter, day, month }) {
   if (day) return { first: day, last: day };

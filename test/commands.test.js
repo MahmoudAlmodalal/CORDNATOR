@@ -2558,6 +2558,9 @@ test('/pending retires a relative snapshot at Jerusalem midnight but lets an exp
   };
   await assert.rejects(request('/pending اليوم', 40), /HTTP 429/u);
   await assert.rejects(request('/pending 2026-12', 50), /HTTP 429/u);
+  assert.match(attempts[0].text, /^الصفحة 1 من 3\nعدد التكليفات المطابقة: 3$/mu);
+  assert.match(attempts[1].text, /^الصفحة 2 من 3$/mu);
+  assert.doesNotMatch(attempts[2].text, /عدد التكليفات المطابقة|الصفحة/u);
   assert.equal(saved(40).renderedOn, '2026-12-31');
   assert.equal(saved(50).renderedOn, undefined);
   wall = Date.parse('2026-12-31T21:59:00Z');
@@ -2575,6 +2578,7 @@ test('/pending retires a relative snapshot at Jerusalem midnight but lets an exp
   assert.deepEqual(saved(40), {});
   await request('/pending اليوم', 41);
   assert.match(attempts[6].text, /2027-01-01[\s\S]+تكليف يوم جديد/u);
+  assert.match(attempts[6].text, /^عدد التكليفات المطابقة: 1$/mu);
   await request('/pending 2026-12', 50);
   assert.deepEqual(attempts.slice(7).map(page => page.id), [50, 50]);
   assert.equal(attempts[7].text, attempts[3].text, 'the explicit month kept its original snapshot');
@@ -2669,11 +2673,13 @@ for (const timestamp of ['2026-01-15T22:15:00.000Z', '2026-07-15T21:15:00.000Z']
       message_id, chat: { id: 7, type: 'private' }, from: { id: 7 }, text,
     } }, api: { async send(text) { messages.push(text); } } });
     await request(1, '/pending اليَوم #أحمد');
+    assert.match(messages[0], /^عدد التكليفات المطابقة: 2$/mu);
     assert.match(messages[0], /بتوقيت القدس\) · 2026-(?:01|07)-16/u);
     assert.match(messages[0], /منتصف الليل[^\n]+00:00 \(متأخر\) · #2/u);
     assert.match(messages[0], /نهاية اليوم[^\n]+23:59 · #3/u);
     assert.doesNotMatch(messages[0], /#1|#4|#5|#6|#7/u);
     await request(2, '/pending today');
+    assert.match(messages[1], /^عدد التكليفات المطابقة: 3$/mu);
     assert.match(messages[1], /مطلوب من سارة[^\n]+#7/u);
     assert.doesNotMatch(messages[1], /#1|#4|#5|#6/u);
   });
@@ -2713,6 +2719,7 @@ for (const [timestamp, begins, day] of [
     assert.match(messages[0].text, /\/pending بكرا id b/u);
     await request(2, '/pending غدًا id a');
     assert.ok(messages[1].text.startsWith(`تكليفات بكرا (بتوقيت القدس) · ${day}`));
+    assert.match(messages[1].text, /^عدد التكليفات المطابقة: 2$/mu);
     assert.match(messages[1].text, /بداية بكرا[^\n]+00:00 · #2/u);
     assert.match(messages[1].text, /نهاية بكرا[^\n]+23:59 · #3/u);
     assert.doesNotMatch(messages[1].text, /#1|#4|#5|#6|#7/u);
@@ -2752,11 +2759,13 @@ for (const sample of [
     assert.match(messages[0].text, /\/pending ٧ أيام id a/u);
     assert.match(messages[0].text, /\/pending ٧ أيام id b/u);
     await request(2, '/pending 7 days id a');
+    assert.match(messages[1].text, /^عدد التكليفات المطابقة: 2$/mu);
     assert.ok(messages[1].text.includes(`${sample.start.slice(0, 10)} إلى ${sample.end.slice(0, 10)}`));
     assert.match(messages[1].text, /أول دقيقة[^\n]+00:00 \(متأخر\) · #2/u);
     assert.match(messages[1].text, /آخر دقيقة[^\n]+23:59 · #3/u);
     assert.doesNotMatch(messages[1].text, /#1|#4|#5|#6|#7/u);
     await request(3, '/pending ۷ أيام');
+    assert.match(messages[2].text, /^عدد التكليفات المطابقة: 3$/mu);
     assert.match(messages[2].text, /تكليف للثاني[^\n]+#7/u);
     assert.deepEqual(messages.map(x => x.replyTo), [1, 2, 3]);
   });
