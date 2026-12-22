@@ -1295,6 +1295,33 @@ test('an empty file described after an unnamed upload does not complete the task
   assert.equal(dueReminderCount(db, now), 0);
 });
 
+test('an explicitly wrong uploaded version stays open until the correct version is confirmed', t => {
+  const { db, incoming } = fixture(t);
+  const { dueReminderCount } = require('../src/reminders');
+  db.prepare('UPDATE tasks SET due_at=? WHERE id=1').run('2026-05-10T07:00:00Z');
+  const now = new Date('2026-05-10T10:00:00Z');
+  const failures = ['رفعته بس النسخة غلط', 'رفعت التقرير، بس هاي النسخة الغلط',
+    'رفعته بس النسخة طلعت غلط', 'رفعته بس النسخة غلط، وبعدين رح أرفع النسخة الصح',
+    'رفعته بس النسخة غلط، وبعدين أرسلت العرض', 'رفعته بس النسخة غلط، وبعدين رفعت النسخة الصح بس الإرسال فشل'];
+  for (const [index, text] of failures.entries()) {
+    assert.equal(replyOutcome(text), 'followup', text);
+    const id = index + 2;
+    prepareReply(db, incoming(id, text));
+    confirmReply(db, id, 1);
+    assert.equal(candidates(db, 'a')[0].status, 'following', text);
+    assert.equal(dueReminderCount(db, now), 1);
+  }
+  for (const text of ['رفعت التقرير بس نسخة العرض غلط', 'رفعت التقرير بس النسخة فيها شرح الغلط',
+    'رفعت النسخة الغلط، وبعدها رفعت النسخة الصحيحة', 'رفعته بس النسخة غلط، وبعدين رفعت النسخة الصح']) {
+    assert.equal(replyOutcome(text), 'done', text);
+  }
+  prepareReply(db, incoming(20, 'رفعته بس النسخة غلط، وبعدين رفعت النسخة الصح'));
+  assert.equal(dueReminderCount(db, now), 1);
+  confirmReply(db, 20, 1);
+  assert.equal(candidates(db, 'a')[0].status, 'done');
+  assert.equal(dueReminderCount(db, now), 0);
+});
+
 test('missing access to the delivered link is a follow-up without treating protection as failure', t => {
   const { db, incoming } = fixture(t);
   for (const [i, text] of [

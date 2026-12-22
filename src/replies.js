@@ -295,7 +295,23 @@ const wrongDeliveryObject = /^(?:(?:على|في|الى)\s+)?(?:ال)?(?:ملف|�
 const wrongDeliveryDestination = /^(التقرير|الملف|الفيديو|النسخ[ةه])\s+(?:(?:على|في|الى)\s+(?:ال)?|بال)(ملف|مجلد|رابط)\s+(?:ال)?(?:غلط|خط[اأ]|خاطئ)(?=\s|$)/u;
 const supersededDelivery = /^(?:ال)?نسخ[ةه]\s+(?:ال)?قديم[ةه]\s+بدلا?(?:\s+من)?\s+((?:ال)?نسخ[ةه]\s+(?:النهائي[ةه]|المطلوب[ةه]))(?=\s|$)/u;
 
-function explicitlyCorrectedDelivery(delivery, detail) {
+const wrongVersionObject = /^(?:ال)?نسخ[ةه]\s+(?:ال)?(?:غلط|خطا|خاطئ[ةه]?)$/u;
+const wrongVersionNotice = /^(?:[،,؛;]\s*)?(?:بس|لكن|ولكن)\s+(?:(?:هاي|هذي|هذه)\s+)?النسخ[ةه]\s+(?:(?:طلع[ت]?|كانت)\s+)?(?:ال)?(?:غلط|خطا|خاطئ[ةه]?)$/u;
+const correctVersionObject = /^(?:ال)?نسخ[ةه]\s+(?:ال)?(?:صح|صحيح[ةه])$/u;
+
+function reportsWrongVersion(completion, delivery) {
+  const separator = attachmentFollowupSeparator.exec(delivery);
+  const first = (separator ? delivery.slice(0, separator.index) : delivery).trim().replace(/[.!]+$/u, '').trim();
+  const initial = completion.groups?.leadingSubject == null ? scopedPageDocument.exec(first) : null;
+  const subject = completion.groups?.leadingSubject ?? initial?.[1];
+  const implicit = completion.index === 0 &&
+    (deliveredObjectPronoun.test(completion[0]) || passiveCompletedTransfer.test(completion[0]));
+  if ((!subject && !implicit) || (subject && !frontedDocument.test(subject))) return false;
+  if (!wrongVersionNotice.test(first.slice(initial?.[0].length ?? 0).trim())) return false;
+  return !explicitlyCorrectedDelivery(delivery, first, true);
+}
+
+function explicitlyCorrectedDelivery(delivery, detail, wrongVersion = false) {
   // Require one adjacent, unqualified completion of the named item.
   const continuation = /^\s*[،,؛;.!]\s*(?:و\s*)?(?:بعدها|بعدين|ثم)\s+([^،,؛;.!]+)[.!]*$/u.exec(delivery.slice(detail.length));
   if (!continuation) return false;
@@ -303,6 +319,7 @@ function explicitlyCorrectedDelivery(delivery, detail) {
   const completion = completionReport.exec(clause);
   if (completion?.index !== 0) return false;
   const corrected = clause.slice(completion[0].length).trim();
+  if (wrongVersion || wrongVersionObject.test(detail)) return correctVersionObject.test(corrected);
   const version = supersededDelivery.exec(detail);
   if (version?.[0] === detail) return corrected === version[1];
   const destination = wrongDeliveryDestination.exec(detail);
@@ -777,6 +794,7 @@ function replyOutcome(text) {
       || reportsExplicitAttachmentException(completion, delivery)
       || reportsMissingAttachment(delivery, completion.groups?.leadingSubject)
       || reportsPendingAttachment(delivery, completion.groups?.leadingSubject)
+      || reportsWrongVersion(completion, delivery)
       || reportsEmptyDocument(delivery, completion.groups?.leadingSubject,
         completion.index === 0 && (deliveredObjectPronoun.test(completion[0]) || passiveCompletedTransfer.test(completion[0])))
       || reportsMissingRequiredFeature(delivery, completion.groups?.leadingSubject)
