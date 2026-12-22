@@ -4,7 +4,7 @@ const { trainerChoices, identify, formerTrainerReplySelection, canSelectTrainer 
 const { classify, ensureTask, noteReview } = require('./assignments');
 const { kpiEntry, groupedKpiCandidate, hasMultipleKpiScores, setGroupedKpiAcknowledged, invalidateGroupedKpiAcknowledgement } = require('./trainer-sheet-data');
 const { parseDue, clarifyDue, startDue, enterDueDate, enterDueTime, deadlineReplyHasForeignZone, deadlineReplyRange, deadlineReplyClockOnly, changeDueDay, readDueDraft } = require('./dates');
-const { renderCard } = require('./cards');
+const { renderCardDelivery } = require('./cards');
 const { confirmReply, prepareReply, replyOutcome, deliveryProposalConflict, awaitingReview, excludedFromReview, confirmedLink } = require('./replies');
 const { stageCorrection, commitCorrection, readCorrectionDraft, awaitingCorrection } = require('./corrections');
 const { transaction, markDirty } = require('./db');
@@ -442,7 +442,7 @@ async function deliverCard(db, api, id) {
   // mark it delivered. Other queued cards can still be delivered.
   if (m?.pending_view == null || (m.type === 'request' && requestCardLinkIsBroken(db, id))) return;
   const view = readCardView(m.pending_view);
-  const card = renderCard(db, m, view);
+  const { card, replyToForward } = renderCardDelivery(db, m, view);
   // Creation and editing differ: a lost receipt can hide a second copy only
   // when a new Telegram message is sent. Keep any older uncertainty on retry.
   let startedHere = m.card_id == null && db.prepare(`UPDATE messages SET card_creation_unconfirmed=1
@@ -457,8 +457,7 @@ async function deliverCard(db, api, id) {
   };
   let cardId;
   try {
-    const source = m.original_text === '' && m.type === 'unknown' && m.review === 'pending'
-      && m.task_id == null && m.draft == null ? { id: m.id, key: m.message_key } : undefined;
+    const source = replyToForward ? { id: m.id, key: m.message_key } : undefined;
     cardId = await api.card(m.card_id, card, beforeReplacement, source);
   } catch (error) {
     if (startedHere && telegramDefinitelyNotDelivered(error)) {

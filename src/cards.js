@@ -42,7 +42,7 @@ function confirmedOutcomeWarning(id, text, saved) {
   return `مراجعة الردّ #${id}: المحفوظ «${replyOutcomeLabel(saved)}»، والتصنيف الحالي «${replyOutcomeLabel(current)}». لم تتغيّر حالة التكليف.`;
 }
 
-function renderCard(db, m, view = {}) {
+function renderCardDelivery(db, m, view = {}) {
   const draft = readCorrectionDraft(m.draft, m.id);
   const damagedDraft = m.draft != null && !draft;
   const unavailableTrainer = draft && correctionTrainerUnavailable(db, m, draft);
@@ -66,6 +66,12 @@ function renderCard(db, m, view = {}) {
   const lines = [`رسالة #${m.id} · ${types[type]}`, m.original_text.trim() ? pages[textPage] : 'لا يوجد نصّ أو تعليق محفوظ لهذه الرسالة.',
     'المدرب: ' + displayName(person?.name ?? 'غير محدد', 160 - trainerBadge.length) + trainerBadge];
   const rows = [];
+  let replyToForward = m.original_text === '' && m.type === 'unknown' && m.review === 'pending'
+    && m.task_id == null && m.draft == null;
+  const finish = () => ({
+    card: { text: clipText(lines.join('\n'), 4096), reply_markup: { inline_keyboard: rows } },
+    replyToForward,
+  });
   const button = (label, action, value = '') => ({
     text: label, callback_data: [m.id, m.revision, action, value].join(':'),
   });
@@ -79,7 +85,7 @@ function renderCard(db, m, view = {}) {
   if (m.type === 'reply' && m.review === 'excluded') {
     lines.push('محفوظ في الأرشيف دون ربط بتكليف. أُخرج من قائمة المراجعة.');
     rows.push([button('إرجاع إلى المراجعة', 'restoreReview')]);
-    return { text: clipText(lines.join('\n'), 4096), reply_markup: { inline_keyboard: rows } };
+    return finish();
   }
   if (!trainer) {
     if (m.origin_name && !m.origin_user_id) lines.push('اسم المصدر المقترح: ' + displayName(m.origin_name, 160));
@@ -107,7 +113,7 @@ function renderCard(db, m, view = {}) {
   if (damagedDraft) {
     lines.push('تعذّر قراءة مسودّة التصحيح؛ لم تتغيّر البيانات المؤكّدة.');
     rows.push([button('إلغاء مسودّة التصحيح', 'cancel')]);
-    return { text: clipText(lines.join('\n'), 4096), reply_markup: { inline_keyboard: rows } };
+    return finish();
   }
   if (unavailableTrainer) lines.push('المدرب المختار لم يعد نشطًا؛ اختر مدربًا آخر أو ألغِ المسودّة. لم تتغيّر البيانات المؤكّدة.');
   else if (draft) lines.push('راجِع التعديل ثم أكّده لتطبيقه.');
@@ -131,6 +137,7 @@ function renderCard(db, m, view = {}) {
   const deliveryConflict = pendingReply && task ? deliveryProposalConflict(db, m) : null;
   if (pendingReply && task && !deliveryConflict && previewOutcome === 'done'
       && reportsNamedFormatCorrection(m.original_text)) {
+    replyToForward = true;
     lines.push('الاقتراح مبني على وصف إعادة الإرسال؛ تحقّق من الملف في الرسالة المحوّلة قبل التأكيد.');
   }
   if (deliveryConflict) {
@@ -295,7 +302,9 @@ function renderCard(db, m, view = {}) {
     }
   }
   rows.push([button('تعديل المدرب', 'trainers'), button('تعديل النوع', 'types')]);
-  return { text: clipText(lines.join('\n'), 4096), reply_markup: { inline_keyboard: rows } };
+  return finish();
 }
 
-module.exports = { renderCard };
+const renderCard = (db, message, view) => renderCardDelivery(db, message, view).card;
+
+module.exports = { renderCard, renderCardDelivery };

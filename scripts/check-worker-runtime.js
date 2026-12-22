@@ -2653,7 +2653,8 @@ async function check(bundle, tooling) {
         complete: 'بعثت تقرير الحضور PDF بس المطلوب Excel، وبعدها أعدت إرسال تقرير الحضور بصيغة XLSX',
         remindBeforeConfirmation: true },
       { name: 'joined-required-report-format', requestTitle: 'تقرير الحضور', competingTitle: 'تقرير المتابعة',
-        competingDeadline: '2020-01-16', incomplete: 'أرسلت تقرير الحضور PDF بدل صيغة Word المطلوبة، وبعت تقرير المتابعة DOCX',
+        competingDeadline: '2020-01-16', documentFixture: true,
+        incomplete: 'أرسلت تقرير الحضور PDF بدل صيغة Word المطلوبة، وبعت تقرير المتابعة DOCX',
         complete: 'أرسلت تقرير الحضور PDF بدل صيغة Word المطلوبة، وأعدت إرسال تقرير الحضور بصيغة DOCX' },
       { name: 'wrong-email-destination', requestTitle: 'تقرير الحضور', competingTitle: 'تقرير المتابعة',
         incomplete: 'بعثت تقرير الحضور بس على إيميل غلط، وبعدين بعثت تقرير المتابعة للإيميل الصحيح',
@@ -2674,8 +2675,15 @@ async function check(bundle, tooling) {
         forward_origin: { ...attachmentTask.forward_origin, date: attachmentTask.date + offset },
       });
       const missing = attachmentReply(1802, scenario.incomplete, 60);
-      const resent = attachmentReply(1803, scenario.complete, 120);
+      const resend = attachmentReply(1803, scenario.complete, 120);
+      const resent = scenario.documentFixture ? {
+        ...resend, text: undefined, caption: resend.text,
+        document: { file_id: 'synthetic-format-source', file_unique_id: 'synthetic-format-unique',
+          file_name: 'synthetic-format-private.pdf', mime_type: 'application/pdf' },
+      } : resend;
       const beforeAttachment = [reminderAttempts.length, downloads.length];
+      const beforeReviewCards = [sends.length, edits.length];
+      const privateMetadata = /synthetic-format-|application\/pdf/u;
       const verifyForwardedFile = /تحقّق من الملف في الرسالة المحوّلة قبل التأكيد/u;
       await webhook(attachmentTask);
       const taskCardId = 100 + sends.length;
@@ -2701,7 +2709,10 @@ async function check(bundle, tooling) {
       await webhook(resent);
       const resendCardId = 100 + sends.length;
       assert.match(sends.at(-1).text, /بانتظار التأكيد/u);
-      if (scenario.competingDeadline) assert.match(sends.at(-1).text, verifyForwardedFile);
+      if (scenario.documentFixture) {
+        assert.match(sends.at(-1).text, verifyForwardedFile);
+        assert.deepEqual(sends.at(-1).reply_parameters, { message_id: 1803, allow_sending_without_reply: true });
+      }
       if (scenario.competingTitle) {
         await webhook({ message_id: 1807, text: '/pending مراجعة تسليم #أحمد' });
         assert.match(sends.at(-1).text, /رسالة #1803[^\n]+التكليف المقترح #1801/u);
@@ -2727,7 +2738,11 @@ async function check(bundle, tooling) {
       }
       await webhook({ message_id: 1805, text: '/review 1803' });
       assert.equal(edits.at(-1).message_id, resendCardId);
-      if (scenario.competingDeadline) assert.match(edits.at(-1).text, verifyForwardedFile);
+      if (scenario.documentFixture) {
+        assert.match(edits.at(-1).text, verifyForwardedFile);
+        assert.equal(edits.at(-1).reply_parameters, undefined, 'preserve the existing source link on edit');
+        assert.equal(sends.at(-1).reply_parameters?.message_id, resendCardId, 'review points to the exact saved card');
+      }
       const confirmResend = buttonTap(resendCardId, confirmationButton(edits.at(-1)));
       await update(confirmResend);
       assert.match(edits.at(-1).text, /أبلغ بالإنجاز/u);
@@ -2753,6 +2768,10 @@ async function check(bundle, tooling) {
       await webhook({ message_id: 1806, text: '/pending تذكيرات' });
       assert.match(sends.at(-1).text, /لا توجد تذكيرات مستحقة غير مؤكّدة/u);
       assert.deepEqual([reminderAttempts.length, downloads.length], [expectedReminderCount + Number(!!scenario.competingDeadline), beforeAttachment[1]]);
+      if (scenario.documentFixture) {
+        assert.doesNotMatch(JSON.stringify(sends.slice(beforeReviewCards[0])), privateMetadata);
+        assert.doesNotMatch(JSON.stringify(edits.slice(beforeReviewCards[1])), privateMetadata);
+      }
       await runtime.dispose();
       runtime = undefined;
 
@@ -2764,6 +2783,12 @@ async function check(bundle, tooling) {
           { outcome: 'followup', review: 'confirmed', task_id: 1801 },
           { outcome: 'done', review: 'confirmed', task_id: 1801 },
         ]);
+        if (scenario.documentFixture) {
+          const savedForward = attachmentStore.prepare('SELECT * FROM messages WHERE id=1803').get();
+          assert.equal(savedForward.original_text, scenario.complete);
+          assert.equal(savedForward.card_id, resendCardId);
+          assert.doesNotMatch(JSON.stringify(savedForward), privateMetadata);
+        }
         const task = attachmentStore.prepare('SELECT status,due_at,last_reminder_for FROM tasks WHERE id=1801').get();
         assert.deepEqual({ ...task }, { status: 'done', due_at: '2020-01-15T15:30:00.000Z', last_reminder_for: scenario.remindBeforeConfirmation ? '2020-01-15T15:30:00.000Z' : null });
         if (scenario.competingTitle) {
@@ -2773,6 +2798,9 @@ async function check(bundle, tooling) {
             last_reply_id: null, last_reminder_for: competingDue });
         }
       } finally { attachmentStore.close(); }
+      if (scenario.documentFixture) {
+        console.log('Local workerd linked the private format check to the exact forwarded copy without requesting or retaining its file metadata.');
+      }
       console.log('Local workerd kept the ' + scenario.name + ' task open until the coordinator confirmed its resend, without replaying reminders.');
     }
 
