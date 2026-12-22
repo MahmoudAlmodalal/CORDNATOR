@@ -1351,7 +1351,10 @@ test('an explicit PDF and Excel mismatch keeps the named report open until its c
   `);
   const now = new Date('2026-05-10T10:00:00Z'), original = '2026-05-10T07:30:00Z';
   const wrong = 'أرسلت تقرير الحضور بصيغة PDF بدل Excel المطلوب';
-  for (const [i, text] of [wrong, 'رفعت تقرير الحضور PDF بدل الإكسل المطلوب',
+  const colloquial = 'بعثت تقرير الحضور PDF بس المطلوب Excel';
+  for (const [i, text] of [wrong, 'رفعت تقرير الحضور PDF بدل الإكسل المطلوب', colloquial,
+    'أرسلت تقرير الحضور بصيغة PDF، لكن المطلوب صيغة Excel',
+    colloquial + '، وبعدها أرسلت تقرير المتابعة بصيغة Excel',
     wrong + '، وبعدها رح أرسل تقرير الحضور بصيغة Excel', wrong + '، وبعدها أرسلت تقرير المتابعة بصيغة Excel',
     wrong + '، وبعدها أرسلت تقرير الحضور بصيغة PDF'].entries()) {
     assert.equal(classify(text), 'reply', text);
@@ -1364,18 +1367,21 @@ test('an explicit PDF and Excel mismatch keeps the named report open until its c
     assert.equal(dueReminderCount(db, now), 1);
   }
   assert.equal(replyOutcome('رفعت التقرير بصيغة Excel بدل PDF المطلوب'), 'followup');
+  assert.equal(replyOutcome('رفعت تقرير الحضور Excel بس المطلوب PDF'), 'followup');
   assert.equal(replyOutcome('بعثت التقرير بس بصيغة PDF بدل Excel المطلوب'), 'followup');
-  const corrected = wrong + '، وبعدها أعدت إرسال تقرير الحضور بصيغة XLSX';
+  const corrected = colloquial + '، وبعدها أعدت إرسال تقرير الحضور بصيغة XLSX';
   for (const text of [corrected, 'بعثته بصيغة PDF بدل Excel المطلوب، وبعدين بعثته بصيغة Excel',
     'أرسلت التقرير بصيغة PDF', 'أرسلت التقرير بصيغة XLSX بدل Excel المطلوب',
+    'أرسلت التقرير بصيغة PDF لكن المطلوب مراجعة جدول الإكسل',
+    'أرسلت تقرير الحضور بصيغة PDF، لكن صيغة تقرير المتابعة المطلوبة Excel',
     'أرسلت تقرير الحضور بصيغة Excel، بس تقرير المتابعة بصيغة PDF بدل Excel المطلوب']) {
     assert.equal(replyOutcome(text), 'done', text);
   }
-  prepareReply(db, incoming(8, corrected, 'a', original));
-  assert.deepEqual({ ...db.prepare('SELECT outcome,candidate_id FROM messages WHERE id=8').get() },
+  prepareReply(db, incoming(20, corrected, 'a', original));
+  assert.deepEqual({ ...db.prepare('SELECT outcome,candidate_id FROM messages WHERE id=20').get() },
     { outcome: 'done', candidate_id: 1 });
   assert.equal(dueReminderCount(db, now), 1);
-  assert.ok(confirmReply(db, 8, 1));
+  assert.ok(confirmReply(db, 20, 1));
   assert.equal(dueReminderCount(db, now), 0);
   assert.deepEqual(db.prepare('SELECT status FROM tasks ORDER BY id').all().map(row => row.status), ['done', 'waiting']);
 });
