@@ -2639,6 +2639,40 @@ async function check(bundle, tooling) {
     } finally { tokenStore.close(); }
     console.log('Local workerd kept the upload queued without repeating a Microsoft token request during its retry delay.');
 
+    // Exercise only this disposed fixture, leaving the queued OneDrive work
+    // alone while explicitly requesting a separate Telegram copy.
+    const damagedExport = new DatabaseSync(unchangedFile);
+    const damagedExportKeys = ['export_pending', 'export_archive_uploaded', 'export_archive_snapshot', 'export_last_issue', 'export_onedrive_destination'];
+    const savedExportParts = db => damagedExportKeys.map(key => db.prepare('SELECT value FROM settings WHERE key=?').get(key)?.value);
+    let damagedExportBefore;
+    try {
+      damagedExport.exec("DELETE FROM settings WHERE key='export_throttle'");
+      const seed = damagedExport.prepare('INSERT OR REPLACE INTO settings(key,value) VALUES (?,?)');
+      seed.run('export_archive_snapshot', 'synthetic-private-receipt');
+      seed.run('export_last_issue', 'synthetic-private-attempt');
+      damagedExportBefore = savedExportParts(damagedExport);
+    } finally { damagedExport.close(); }
+    runtime = boot(localMicrosoft);
+    const oldDownloads = downloads.length, oldRequests = unexpectedPreviewUploads;
+    const unreadableExport = await status(18360);
+    assert.match(unreadableExport, /تأكيد رفع الأرشيف المحفوظ غير صالح/u);
+    assert.match(unreadableExport, /تعذّر قراءة نتيجة محاولة الرفع المحفوظة/u);
+    assert.match(unreadableExport, /لطلب ملفّي Excel الحاليّين في محادثة Telegram الخاصة: \/export/u);
+    assert.doesNotMatch(unreadableExport, /synthetic-private|HTTP 429|الرفع مؤجّل/u);
+    assert.deepEqual([downloads.length, unexpectedPreviewUploads], [oldDownloads, oldRequests]);
+    await webhook({ message_id: 18361, text: '/export' }, { ok: true, exported: true });
+    assert.deepEqual(downloads.slice(oldDownloads), bothFiles);
+    assert.equal(unexpectedPreviewUploads, oldRequests);
+    await restart(localMicrosoft);
+    await webhook({ message_id: 18361, text: '/export' }, { ok: true, exported: true });
+    assert.deepEqual(downloads.slice(oldDownloads), bothFiles);
+    await runtime.dispose();
+    runtime = undefined;
+    const damagedExportSaved = new DatabaseSync(unchangedFile, { readOnly: true });
+    try { assert.deepEqual(savedExportParts(damagedExportSaved), damagedExportBefore); }
+    finally { damagedExportSaved.close(); }
+    console.log('Local workerd offered a fresh Telegram download despite unreadable OneDrive receipts, without changing or starting the pending upload.');
+
     stateDir = mkdtempSync(join(dataDir, 'onedrive-destination-restart-probe-'));
     const exportTaskId = 1840;
     runtime = boot();
