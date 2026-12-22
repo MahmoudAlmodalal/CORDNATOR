@@ -117,7 +117,16 @@ async function check(bundle, tooling) {
           const url = new URL(request.url);
           // Only the isolated restart probe may reach these synthetic Graph branches.
           if (url.hostname === 'login.microsoftonline.com' && oneDriveProbe) {
+            if (url.pathname === '/synthetic-signin-redirect') {
+              oneDriveProbe.signInRedirectsFollowed = (oneDriveProbe.signInRedirectsFollowed ?? 0) + 1;
+              return new Response(null, { status: 418 });
+            }
             assert.equal(request.method, 'POST');
+            if (oneDriveProbe.redirectSignIn) {
+              return new Response('synthetic sign-in response', {
+                status: 302, headers: { Location: '/synthetic-signin-redirect' },
+              });
+            }
             return Response.json({ access_token: graphFixtureToken });
           }
           if (request.url === graphRedirectFixture && oneDriveProbe) {
@@ -3286,8 +3295,30 @@ async function check(bundle, tooling) {
     assert.match(deferred, /ملف المتابعة: لم يصل تأكيد الرفع/u);
     assert.doesNotMatch(deferred, /آخر رفع مؤكّد للملفّين:/u);
     oneDriveProbe.deferTracking = false;
+    oneDriveProbe.redirectSignIn = true;
+    const beforeSignInRedirect = [oneDriveProbe.lookups, oneDriveProbe.puts.length];
+    await restart(localMicrosoft);
+    await tick(500);
+    assert.deepEqual([oneDriveProbe.lookups, oneDriveProbe.puts.length], beforeSignInRedirect);
+    assert.equal(oneDriveProbe.signInRedirectsFollowed ?? 0, 0);
+    const failedSignIn = await status(1857);
+    assert.match(failedSignIn, /تعذّر تجديد اتصال Microsoft قبل بدء رفع الملف/u);
+    assert.doesNotMatch(failedSignIn, /synthetic sign-in|fixture-original-drive|آخر رفع مؤكّد للملفّين:/u);
+    assert.deepEqual([oneDriveProbe.lookups, oneDriveProbe.puts.length], beforeSignInRedirect);
+    await runtime.dispose();
+    runtime = undefined;
+    const heldSignInStore = new DatabaseSync(queuedOneDrivePath, { readOnly: true });
+    try {
+      assert.deepEqual(checkpoint(heldSignInStore), originalCheckpoint);
+      assert.equal(pinRead(heldSignInStore).get(originalPinKey).value, fixturePin);
+    } finally { heldSignInStore.close(); }
+
+    oneDriveProbe.redirectSignIn = false;
+    runtime = boot(localMicrosoft);
     await tick(200);
+    assert.deepEqual(oneDriveProbe.puts.slice(beforeSignInRedirect[1]), [bothFiles[1]]);
     assert.deepEqual(oneDriveProbe.puts, [...bothFiles, bothFiles[1], bothFiles[1], bothFiles[1], bothFiles[1]]);
+    console.log('Local workerd kept the confirmed archive through a Microsoft sign-in redirect and resumed only the tracking upload after restart.');
     assert.match(await status(1850), /آخر رفع مؤكّد للملفّين:/u);
     await runtime.dispose();
     runtime = undefined;
