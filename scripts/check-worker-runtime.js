@@ -71,6 +71,7 @@ async function check(bundle, tooling) {
   const reminderAttempts = [];
   let stateDir = dataDir;
   let reminderOutcome = null;
+  let reminderRetrySeconds = null;
   let recoveryNoticeOutcome = null;
   const reportPageOutcomes = new Map();
   let trackingFailure = null;
@@ -135,6 +136,11 @@ async function check(bundle, tooling) {
             assert.equal(bytes.readUInt32LE(0), 0x04034b50);
             assert.match(request.headers.get('content-type'), /^application\/vnd\.openxmlformats-officedocument\.spreadsheetml\.sheet/u);
             oneDriveProbe.puts.push(file);
+            if (file === 'متابعة التكليفات.xlsx' && oneDriveProbe.trackingRetrySeconds) {
+              const delay = oneDriveProbe.trackingRetrySeconds;
+              oneDriveProbe.trackingRetrySeconds = null;
+              return new Response('synthetic tracking throttle', { status: 429, headers: { 'Retry-After': String(delay) } });
+            }
             if (file === 'متابعة التكليفات.xlsx' && oneDriveProbe.rejectTracking) {
               return new Response('synthetic tracking refusal', { status: 403 });
             }
@@ -238,6 +244,11 @@ async function check(bundle, tooling) {
           }
           if (/^(?:فات موعد|حان موعد) تكليف /u.test(message.text)) {
             reminderAttempts.push(message);
+            if (reminderRetrySeconds != null) {
+              const retry_after = reminderRetrySeconds;
+              reminderRetrySeconds = null;
+              return Response.json({ ok: false, error_code: 429, parameters: { retry_after } }, { status: 429 });
+            }
             const outcome = reminderOutcome;
             reminderOutcome = null;
             if (outcome === 'rejected') return Response.json({ ok: false, error_code: 403 }, { status: 403 });
@@ -3363,42 +3374,53 @@ async function check(bundle, tooling) {
             .run(key, JSON.stringify({ until, attempts: 1 }));
         } finally { db.close(); }
       };
-      const futureWait = Date.now() + 600_000;
-      setIndependentWait('scheduled_telegram_throttle', futureWait);
-      oneDriveProbe = { drive: 'fixture-original-drive', rejectTracking: true, redirectTracking: false,
+      const telegramKey = 'scheduled_telegram_throttle', driveKey = 'export_throttle';
+      const telegramDelay = telegramFirst ? 240 : 360, driveDelay = telegramFirst ? 360 : 240;
+      reminderRetrySeconds = telegramDelay;
+      oneDriveProbe = { drive: 'fixture-original-drive', trackingRetrySeconds: driveDelay,
         puts: [], lookups: 0, redirectsFollowed: 0 };
       runtime = boot(localMicrosoft);
+      const beforeRateLimits = Date.now();
       await tick(500);
+      const afterRateLimits = Date.now();
+      assert.equal(reminderRetrySeconds, null);
+      assert.equal(oneDriveProbe.trackingRetrySeconds, null);
       assert.deepEqual(oneDriveProbe.puts, bothFiles);
-      assert.equal(reminderAttempts.length, beforeIndependentReminders);
+      assert.deepEqual(reminderAttempts.slice(beforeIndependentReminders)
+        .map(message => message.reply_parameters?.message_id), [independentReminderCard]);
+      const beforeRetry = reminderAttempts.length;
       await runtime.dispose();
       runtime = undefined;
 
-      // Resume one service at a time by expiring only its disposable saved
-      // wait while the Durable Object is stopped. No real-time sleep required.
+      // Both future waits come from the fake HTTP responses, not a fixture
+      // injection. Only expiry is simulated with the Durable Object stopped.
       const partialState = new DatabaseSync(independentWaitDb, { readOnly: true });
       try {
         const get = pinRead(partialState);
         assert.ok(checkpoint(partialState).every(Boolean));
         assert.equal(get.get('export_last_success'), undefined);
+        for (const [key, seconds] of [[telegramKey, telegramDelay], [driveKey, driveDelay]]) {
+          const saved = JSON.parse(get.get(key).value);
+          assert.equal(saved.attempts, 1);
+          assert.ok(saved.until >= beforeRateLimits + seconds * 1000 && saved.until <= afterRateLimits + seconds * 1000,
+            `saved ${key} must honor its own provider response`);
+        }
       } finally { partialState.close(); }
-      setIndependentWait('export_throttle', futureWait + 120_000);
-      oneDriveProbe.rejectTracking = false;
       runtime = boot(localMicrosoft);
       const bothWaiting = await status(independentWaitId + 1);
       assert.match(bothWaiting, /الإرسال التلقائي مؤجّل حتى نحو/u);
       assert.match(bothWaiting, /الرفع مؤجّل حتى نحو/u);
       assert.match(bothWaiting, /رُفع الأرشيف؛ ملف المتابعة بانتظار الرفع/u);
+      assert.match(bothWaiting, /الخدمات التي تعثّرت في هذا الفحص: Telegram، OneDrive/u);
       await tick(200);
       assert.equal(oneDriveProbe.lookups, 1, 'neither queue may resume while its saved wait remains');
       assert.deepEqual(oneDriveProbe.puts, bothFiles);
-      assert.equal(reminderAttempts.length, beforeIndependentReminders);
+      assert.equal(reminderAttempts.length, beforeRetry);
       await runtime.dispose();
       runtime = undefined;
 
-      const telegramKey = 'scheduled_telegram_throttle', driveKey = 'export_throttle';
       const expectPartialQueues = () => {
-        const delivered = reminderAttempts.slice(beforeIndependentReminders)
+        const delivered = reminderAttempts.slice(beforeRetry)
           .map(message => message.reply_parameters?.message_id);
         assert.deepEqual(delivered, telegramFirst ? [independentReminderCard] : []);
         assert.deepEqual(oneDriveProbe.puts, telegramFirst ? bothFiles : [...bothFiles, bothFiles[1]]);
@@ -3425,7 +3447,7 @@ async function check(bundle, tooling) {
       runtime = boot(localMicrosoft);
       await tick(200);
       await tick(200);
-      assert.deepEqual(reminderAttempts.slice(beforeIndependentReminders)
+      assert.deepEqual(reminderAttempts.slice(beforeRetry)
         .map(message => message.reply_parameters?.message_id), [independentReminderCard]);
       assert.deepEqual(oneDriveProbe.puts, [...bothFiles, bothFiles[1]]);
       const bothResumed = await status(independentWaitId + 3);
@@ -3434,7 +3456,7 @@ async function check(bundle, tooling) {
       await runtime.dispose();
       runtime = undefined;
       oneDriveProbe = null;
-      console.log(`Local workerd kept both saved provider waits across restart and resumed ${telegramFirst ? 'Telegram' : 'OneDrive'} first without duplicate work.`);
+      console.log(`Local workerd saved both HTTP 429 waits across restart and resumed ${telegramFirst ? 'Telegram' : 'OneDrive'} first without duplicate work.`);
     }
 
     stateDir = mkdtempSync(join(dataDir, 'legacy-confirmed-reply-outcome-probe-'));
