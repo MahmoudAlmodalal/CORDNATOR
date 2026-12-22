@@ -166,9 +166,13 @@ test('the report review demo only completes the correct report and reminds for t
   const transcript = readFileSync(join(output, 'اقرأني.txt'), 'utf8');
   const [first, partial, awaiting, confirmed] = transcript.split(/^\s*[٢٣٤]\. /mu);
   assert.match(first, /بيانات تجريبية فقط/u);
-  assert.match(first, /\/review ٣/u);
+  assert.match(first, /\/pending رد مقترح id demo/u);
+  assert.match(first, /^• تقرير الحضور[^\n]+\/review 3 · #1$/mu);
+  assert.match(first, /لفتح الردّ #3، انسخ \/review 3\. أمّا #1 فهو رقم التكليف/u);
+  assert.doesNotMatch(first.match(/^• تقرير الحضور[^\n]*$/mu)[0], /رفعته|صفحتين|الختم/u);
   assert.match(first, /رسالة #3.+التكليف المقترح #1.+اقتراح: متابعة/u);
   assert.match(partial, /\/task ١[\s\S]+قيد المتابعة[\s\S]+الموعد: 2026-12-13 17:30/u);
+  assert.match(awaiting, /^• تقرير الحضور[^\n]+قيد المتابعة[^\n]+\/review 4 · #1$/mu);
   assert.match(awaiting, /رسالة #4.+التكليف المقترح #1.+اقتراح: تسليم/u);
   assert.match(awaiting, /لم يتغيّر التكليف قبل تأكيد الربط/u);
   assert.match(confirmed, /تقرير الحضور[\s\S]+أبلغ بالإنجاز[\s\S]+تقرير المتابعة[\s\S]+بانتظار الرد/u);

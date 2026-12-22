@@ -109,26 +109,43 @@ async function reportReview({ cards, forward, update, press, command, tick, mess
   await update(forward(2, 'أرسل تقرير المتابعة اليوم الساعة ١٧:٣٠', originalSecond + 1));
   await update(forward(3, partial, originalSecond + 2));
   const [attendanceCard, followupCard, partialCard] = cards.keys();
+  const proposedCommand = '/pending رد مقترح id demo';
+  const openProposal = async (listId, replyId, status, replyText) => {
+    const list = await command(listId, proposedCommand);
+    assert.doesNotMatch(list, /تقرير المتابعة/u);
+    assert.ok(!list.includes(replyText), 'the task list does not expose the forwarded reply');
+    const [row] = list.split('\n').filter(line => line.startsWith('• '));
+    assert.ok(row?.includes('تقرير الحضور') && row.includes(status));
+    const shortcut = row.match(/(\/review \d+) · #1$/u)?.[1];
+    assert.equal(shortcut, `/review ${replyId}`);
+    const opened = await command(listId + 1, shortcut);
+    assert.equal(opened, `بطاقة الردّ #${replyId}`);
+    await command(listId + 2, '/task ١');
+    assert.ok(cards.get(attendanceCard).text.includes(status), 'opening the reply must not update the task');
+    return { list, shortcut };
+  };
+
   const pending = await command(50, '/pending مراجعة متابعة');
   assert.match(pending, /رسالة #3.+التكليف المقترح #1/u);
-  await command(51, '/review ٣');
+  const first = await openProposal(51, 3, 'بانتظار الرد', partial);
   const partialPreview = cards.get(partialCard).text;
+  assert.ok(partialPreview.includes(partial));
   await press(partialCard, 'تأكيد الربط', 'report-demo-partial');
-  await command(52, '/task ١');
+  await command(54, '/task ١');
   const partialTask = cards.get(attendanceCard).text;
   assert.match(partialTask, /قيد المتابعة/u);
   assert.match(partialTask, /الموعد: 2026-12-13 17:30/u);
 
   await update(forward(4, complete, originalSecond + 3));
   const fullCard = [...cards.keys()].at(-1);
-  const fullPending = await command(53, '/pending مراجعة تسليم');
+  const fullPending = await command(55, '/pending مراجعة تسليم');
   assert.match(fullPending, /رسالة #4.+التكليف المقترح #1/u);
-  assert.match(cards.get(attendanceCard).text, /قيد المتابعة/u);
-  await command(54, '/review ٤');
+  const second = await openProposal(56, 4, 'قيد المتابعة', complete);
   const completePreview = cards.get(fullCard).text;
+  assert.ok(completePreview.includes(complete));
   await press(fullCard, 'تأكيد الربط', 'report-demo-complete');
-  await command(55, '/task ١');
-  await command(56, '/task ٢');
+  await command(59, '/task ١');
+  await command(60, '/task ٢');
   const done = cards.get(attendanceCard).text;
   const untouched = cards.get(followupCard).text;
   assert.match(done, /أبلغ بالإنجاز/u);
@@ -145,14 +162,18 @@ async function reportReview({ cards, forward, update, press, command, tick, mess
     'تقرير الحضور #1 وتقرير المتابعة #2 للمدرّب نفسه. الأوقات بتوقيت القدس.',
     'يقرأ البوت وصف المدرّب. لا يفتح الملف ولا يتحقّق من صفحاته أو ختمه.',
     '',
-    '١. قبل تأكيد الربط: /pending مراجعة متابعة ثم /review ٣',
+    '١. قبل تأكيد الربط: ' + proposedCommand,
+    first.list,
+    `لفتح الردّ #3، انسخ ${first.shortcut}. أمّا #1 فهو رقم التكليف.`,
     pending,
     partialPreview,
     '',
     '٢. بعد تأكيد ربط النسخة المختومة غير الكاملة: /task ١',
     partialTask,
     '',
-    '٣. بعد وصول النسخة الكاملة المختومة وقبل ربطها: /review ٤',
+    '٣. بعد وصول النسخة الكاملة المختومة وقبل تأكيد ربطها: ' + proposedCommand,
+    second.list,
+    `افتح الردّ الجديد بالأمر ${second.shortcut}؛ رقم التكليف ما زال #1.`,
     fullPending,
     completePreview,
     'لم يتغيّر التكليف قبل تأكيد الربط.',
