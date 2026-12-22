@@ -1414,17 +1414,50 @@ test('a mismatched Word requirement needs the same report in DOCX before it can 
   assert.equal(dueReminderCount(db, now), 0);
 });
 
+test('closing courtesies do not hide a wrong report format or a matching resend', t => {
+  const { db, incoming } = fixture(t);
+  const { dueReminderCount } = require('../src/reminders');
+  db.prepare('UPDATE tasks SET due_at=? WHERE id=1').run('2026-05-10T07:00:00Z');
+  const now = new Date('2026-05-10T10:00:00Z');
+  const wrong = 'بعثت التقرير PDF بس المطلوب Word';
+  const wrongWithCourtesy = wrong + '، يعطيك العافية';
+  const corrected = 'بعثت التقرير PDF، بس المطلوب Word. بعدين أعدت إرسال التقرير بصيغة DOCX. شكراً';
+  for (const text of [wrongWithCourtesy, wrong + ' شكرا', 'بعثت التقرير PDF بدل Word المطلوب، شكراً',
+    wrong + '، وبعدها رح أرسل التقرير بصيغة DOCX، شكرا', wrong + '، وبعدها أرسلت تقرير المتابعة بصيغة DOCX، شكرا',
+    wrong + '، وبعدها أرسلت التقرير بصيغة XLSX، شكرا']) {
+    assert.equal(classify(text), 'reply', text);
+    assert.equal(replyOutcome(text), 'followup', text);
+  }
+  for (const text of [corrected, wrong + ' شكرا، وبعدها بعثته DOCX، بارك الله فيك',
+    'بعثت التقرير بصيغة PDF، شكرا', wrong + ' للتقرير الثاني، يعطيك العافية',
+    'بعثت التقرير DOCX بس المطلوب Word، يعطيك العافية']) {
+    assert.equal(replyOutcome(text), 'done', text);
+  }
+  prepareReply(db, incoming(2, wrongWithCourtesy));
+  assert.ok(confirmReply(db, 2, 1));
+  assert.equal(candidates(db, 'a')[0].status, 'following');
+  assert.equal(dueReminderCount(db, now), 1);
+  prepareReply(db, incoming(3, corrected));
+  assert.equal(dueReminderCount(db, now), 1);
+  assert.ok(confirmReply(db, 3, 1));
+  assert.equal(candidates(db, 'a')[0].status, 'done');
+  assert.equal(dueReminderCount(db, now), 0);
+});
+
 test('format classifier upgrade refreshes waiting proposals without rewriting confirmed delivery', t => {
   const { db, incoming } = fixture(t);
-  const wrong = 'بعثت التقرير PDF بس المطلوب Word';
+  const wrong = 'بعثت التقرير PDF بس المطلوب Word، يعطيك العافية';
+  const corrected = 'بعثت التقرير PDF، بس المطلوب Word. بعدين أعدت إرسال التقرير بصيغة DOCX. شكراً';
   incoming(2, wrong);
   incoming(3, wrong);
+  incoming(4, corrected);
   db.exec(`
     UPDATE messages SET review='pending', outcome='done', candidate_id=1 WHERE id=2;
     UPDATE messages SET review='confirmed', outcome='done', task_id=1, candidate_id=1 WHERE id=3;
+    UPDATE messages SET review='pending', outcome='followup', candidate_id=1 WHERE id=4;
     UPDATE tasks SET status='done',last_reply_id=3 WHERE id=1;
     DELETE FROM settings WHERE key='${pendingOutcomeMigrationKey}';
-    INSERT OR IGNORE INTO settings(key,value) VALUES ('pending_reply_outcome_v29','1');
+    INSERT OR IGNORE INTO settings(key,value) VALUES ('pending_reply_outcome_v30','1');
   `);
   initSchema(db);
   initSchema(db);
@@ -1432,6 +1465,7 @@ test('format classifier upgrade refreshes waiting proposals without rewriting co
     .map(row => ({ ...row })), [
     { review: 'pending', outcome: 'followup', task_id: null, candidate_id: 1 },
     { review: 'confirmed', outcome: 'done', task_id: 1, candidate_id: 1 },
+    { review: 'pending', outcome: 'done', task_id: null, candidate_id: 1 },
   ]);
   assert.equal(candidates(db, 'a')[0].status, 'done');
   assert.equal(db.prepare('SELECT value FROM settings WHERE key=?').get(pendingOutcomeMigrationKey).value, '1');

@@ -873,8 +873,8 @@ async function check(bundle, tooling) {
     await press(100 + sends.length, confirmationButton(sends.at(-1)));
     await forwardReply(903, 'رفعت التقرير كامل إلا صفحتين وبدون الختم المطلوب', 120);
     await forwardReply(904, 'رفعت التقرير، بس رابط الفيديو الثاني ما عند المستلمين صلاحية', 180);
-    await forwardReply(910, 'بعثت التقرير PDF بس المطلوب Word', 240);
-    await forwardReply(911, 'بعثت التقرير بصيغة DOCX', 300);
+    await forwardReply(910, 'بعثت التقرير PDF بس المطلوب Word، يعطيك العافية', 240);
+    await forwardReply(911, 'بعثت التقرير PDF، بس المطلوب Word. بعدين أعدت إرسال التقرير بصيغة DOCX. شكراً', 300);
     await runtime.dispose();
     runtime = undefined;
     const replyStore = findDisposableTracker(stateDir, [901]);
@@ -883,7 +883,7 @@ async function check(bundle, tooling) {
       FROM messages WHERE id IN (902,903,904,910,911) ORDER BY id`).all();
     const seed = new DatabaseSync(replyStore);
     const confirmedBeforeUpgrade = db => db.prepare('SELECT * FROM messages WHERE id=902').get();
-    const priorOutcomeMarker = 'pending_reply_outcome_v29';
+    const priorOutcomeMarker = 'pending_reply_outcome_v30';
     const orderingMarker = 'last_reply_same_trainer_v5';
     const oldOrderingMarker = 'last_reply_same_trainer_v4';
     const readGeneration = db => db.prepare("SELECT value FROM settings WHERE key='export_pending'").get()?.value;
@@ -903,6 +903,7 @@ async function check(bundle, tooling) {
         DELETE FROM settings WHERE key='${pendingOutcomeMigrationKey}';
         INSERT OR IGNORE INTO settings(key,value) VALUES('${priorOutcomeMarker}','1');
         UPDATE messages SET outcome='done' WHERE id IN (903,910) AND review='pending';
+        UPDATE messages SET outcome='followup' WHERE id=911 AND review='pending';
         INSERT INTO messages(id,message_key,original_text,received_at,original_at,trainer_id,type,review,outcome,task_id)
           SELECT 909,'synthetic:909','سؤال سابق عن التقرير','2020-01-15T10:00:00Z','2020-01-16T20:00:00',
             trainer_id,'reply','confirmed','followup',901 FROM messages WHERE id=902;
