@@ -4000,7 +4000,8 @@ test('/sync attributes distinct service failures to the latest n8n check', async
   assert.doesNotMatch(healthy, /الخدمات التي تعثّرت|HTTP 401/u);
 });
 
-test('Sheets recovers while the confirmed OneDrive archive waits only for its tracking workbook', async t => {
+for (const moveDeadline of [false, true]) test(
+  `Sheets recovers during the OneDrive tracking delay (deadline ${moveDeadline ? 'edited' : 'unchanged'})`, async t => {
   const dir = mkdtempSync(join(tmpdir(), 'trainer-services-recover-independently-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const filename = join(dir, 'tracker.sqlite');
@@ -4017,13 +4018,17 @@ test('Sheets recovers while the confirmed OneDrive archive waits only for its tr
   const { workbook } = fakeWorkbook(trainer.name, 1, 2027);
   let wall = Date.parse('2027-01-02T10:00:00Z');
   let firstTracking = true, sheetsUnavailable = true;
-  const sends = [], uploads = [], reads = [], writes = [];
+  const sends = [], uploads = [], trackingBuffers = [], reads = [], writes = [];
+  let taskCard;
   const archive = 'أرشيف الرسائل.xlsx', tracking = 'متابعة التكليفات.xlsx';
   const options = { filename, trainers: [trainer], config: { chatId: 7, coordinatorId: 7 }, clock: () => wall,
     api: {
       async send(text) { sends.push(text); },
-      async upload(name) {
+      async card(_id, card) { taskCard = card; return 300; },
+      async answer() {},
+      async upload(name, bytes) {
         uploads.push(name);
+        if (name === tracking) trackingBuffers.push(bytes);
         if (firstTracking && name === tracking) {
           firstTracking = false;
           throw new ProviderRequestError('Synthetic private OneDrive write', 503, '180');
@@ -4067,17 +4072,42 @@ test('Sheets recovers while the confirmed OneDrive archive waits only for its tr
   assert.match(partial, /2027-01-02 12:03/u);
   assert.doesNotMatch(partial, /HTTP 401|آخر رفع مؤكّد للملفّين/u);
 
+  if (moveDeadline) {
+    const chat = { id: 7, type: 'private' }, from = { id: 7 }, date = wall / 1000;
+    const update = input => run({ ...options, update: input });
+    await update({ message: { chat, from, date, message_id: 94, text: '/task 1' } });
+    const edit = taskCard.reply_markup.inline_keyboard.flat().find(button => button.text === 'تعديل الموعد');
+    assert.ok(edit);
+    await update({ callback_query: { id: 'fixture-edit', from, data: edit.callback_data, message: { chat, message_id: 300 } } });
+    await update({ message: { chat, from, date, message_id: 95, text: '٢٠٢٧-٠١-٠٢ ١٥:٣٠',
+      reply_to_message: { message_id: 300 } } });
+    assert.match(taskCard.text, /الموعد: 2027-01-02 15:30/u);
+    assert.deepEqual(uploads, [archive, tracking], 'a deadline edit does not bypass the OneDrive pause');
+    const planRow = workbook.sheets[0].data[0].rowData.find(row => row.values?.[2]?.note?.includes('|plan:1|'));
+    assert.equal(planRow.values[2].userEnteredValue.stringValue, '2027-01-02 15:30');
+    assert.match(await report(96), /الأرشيف المرفوع مطابق؛ ملف المتابعة بانتظار الرفع/u);
+  }
+
   wall += 119_999;
   await run(options);
   assert.deepEqual(uploads, [archive, tracking]);
-  assert.equal(writes.length, 1);
+  assert.equal(writes.length, moveDeadline ? 2 : 1);
   wall++;
   await run(options);
   await run(options);
   assert.deepEqual(uploads, [archive, tracking, tracking]);
-  assert.equal(reads.length, 2);
-  assert.equal(writes.length, 1);
+  assert.equal(reads.length, moveDeadline ? 3 : 2);
+  assert.equal(writes.length, moveDeadline ? 2 : 1);
   assert.equal(sends.filter(text => /^(?:فات|حان) موعد تكليف/u.test(text)).length, 1);
+  const { Workbook } = require('exceljs');
+  const trackingDeadline = async bytes => {
+    const exported = new Workbook();
+    await exported.xlsx.load(bytes);
+    return exported.worksheets[0].getRow(2).values.filter(value => /^2027-01-02 /.test(String(value)));
+  };
+  assert.equal(trackingBuffers.length, 2);
+  assert.deepEqual(await trackingDeadline(trackingBuffers[0]), ['2027-01-02 10:30:00']);
+  assert.deepEqual(await trackingDeadline(trackingBuffers[1]), [moveDeadline ? '2027-01-02 15:30:00' : '2027-01-02 10:30:00']);
   const healthy = await report(92);
   assert.match(healthy, /آخر رفع مؤكّد للملفّين: 2027-01-02 12:03/u);
   assert.match(healthy, /آخر نجاح مؤكّد: 2027-01-02 12:01/u);
