@@ -7,7 +7,7 @@ const { reminderQueue, reminderAttemptMatches, unreadableReminderReceipt, unread
   unconfirmedReminderCountSql, unconfirmedReminderPageSql } = require('./reminder-query');
 const { awaitingReview, excludedFromReview, confirmedLink, replyOutcome, deliveryProposalConflict, unproposedDeliveryIssue, groupedProposalCandidates } = require('./replies');
 const { awaitingIntake, brokenRequestCardLink, isForwarded, usableMessageId } = require('./archive');
-const { groupedKpiIds, legacyFenceKpiIds } = require('./trainer-sheet-data');
+const { groupedKpiIds, legacyRecordedKpiRows } = require('./trainer-sheet-data');
 const { awaitingCorrection, readCorrectionDraft } = require('./corrections');
 const { telegramRetryAt, telegramRetryDelayUnreadable } = require('./telegram-delivery');
 const { telegramDeliveryUncertain } = require('./provider-errors');
@@ -838,14 +838,15 @@ function legacyKpiCommand(after, trainerId) {
 function legacyKpiReport(db, after, trainer) {
   if (!trainer) return 'حدّد المدرّب لعرض بطاقات التقييم القديمة، مثل /pending تقييمات قديمة #أحمد.';
   const rows = [];
-  for (const id of legacyFenceKpiIds(db, trainer.id, after ?? 0)) {
-    rows.push(id);
+  for (const row of legacyRecordedKpiRows(db, trainer.id, after ?? 0)) {
+    rows.push(row);
     if (rows.length === 21) break;
   }
-  if (!rows.length) return 'لا توجد بطاقات تقييم قديمة أخرى بحاجة إلى مراجعة علامة الكود.';
-  const lines = ['بطاقات تقييم قديمة مع علامة كود غير مغلقة:', ...rows.slice(0,20).map(id => `• /kpicard ${id}`),
-    'هذه القائمة للمراجعة فقط؛ لم يتغيّر السجل أو تبدأ المزامنة.'];
-  if (rows.length > 20) lines.push(`للمتابعة: ${legacyKpiCommand(rows[19], trainer.id)}`);
+  if (!rows.length) return 'لا توجد بطاقات تقييم قديمة أخرى بحاجة إلى المراجعة.';
+  const lines = ['بطاقات تقييم قديمة بحاجة إلى مراجعة:', ...rows.slice(0,20).map(({ id, reason }) =>
+    `• /kpicard ${id} · ${reason === 'fence' ? 'علامة كود غير مغلقة' : 'صيغة نسبة تعرّف عليها البوت لاحقًا'}`),
+    'قد تكون الدرجة الأولى وصلت بالفعل. راجع الملف قبل إعادة تحويل أي تقييم؛ لم يتغيّر السجل أو تبدأ المزامنة.'];
+  if (rows.length > 20) lines.push(`للمتابعة: ${legacyKpiCommand(rows[19].id, trainer.id)}`);
   return lines.join('\n');
 }
 
@@ -960,7 +961,7 @@ function pendingPages(db, now, { filter, alias, localId, after, day, month, revi
       includeInactiveWithOpenTasks: !queueCommand || Boolean(reminderView) || filter === 'broken_request_links', includeInactiveWithReplyState: replyView ? filter : null,
       includeInactiveWithCorrection: blockedCorrection ? 'blocked' : correction,
       includeInactiveWithIntake: intake, includeInactiveForArchive: filter === 'legacy_kpi' || filter === 'reply_classification_audit',
-    }).filter(option => filter !== 'legacy_kpi' || option.active || !legacyFenceKpiIds(db, option.id, 0).next().done)
+    }).filter(option => filter !== 'legacy_kpi' || option.active || !legacyRecordedKpiRows(db, option.id, 0).next().done)
       : db.prepare('SELECT id,name,active FROM trainers WHERE id=?').all(localId);
     if (!matches.length) return ['لم أجد مدربًا مطابقًا. جرّب وسم المدرب أو معرّفه المحلي.'];
     if (matches.length > 1) {

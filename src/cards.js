@@ -3,7 +3,7 @@ const { trainerChoices, trainerIdentity, formerTrainerReplySelection } = require
 const { candidates, requestAfterReply, unproposedDeliveryIssue, prioritizeDeliveryChoices, deliveryProposalConflict, confirmedLink, replyOutcome, reportsDeliveryAccessFailure, isFrontedReportReply, reportsNamedFormatCorrection } = require('./replies');
 const { duePrompt, formatDeadline, formatSavedDeadline, readDueDraft } = require('./dates');
 const { kpiHoldRecordWarning } = require('./kpi-hold-receipt');
-const { inspectKpi, inspectKpiGroup, hasLegacyFenceHiddenKpi, hasNumberedKpiHeading, groupedKpiAcknowledged, explicitKpiArchiveDateStatus, implicitKpiPeriod } = require('./trainer-sheet-data');
+const { inspectKpi, inspectKpiGroup, legacyRecordedKpiReason, hasNumberedKpiHeading, groupedKpiAcknowledged, explicitKpiArchiveDateStatus, implicitKpiPeriod } = require('./trainer-sheet-data');
 const { sqlExactInstant, sqlDeadline, instantMillis } = require('./sql-timestamps');
 const { readCorrectionDraft, correctionTrainerUnavailable } = require('./corrections');
 
@@ -178,8 +178,11 @@ function renderCardDelivery(db, m, view = {}) {
     const pickTrainer = trainer ? '' : 'حدّد المدرّب أولًا. ';
     lines.push(`لم يُسجّل هذا التقييم بعد. ${pickTrainer}اختر نوع «ملاحظة»، ثم اضغط «تأكيد التعديل».`);
   }
-  if (alreadyRecordedNote && !draft && kpi?.entry && hasLegacyFenceHiddenKpi(m.original_text)) {
+  const legacyKpiReason = alreadyRecordedNote && !draft && kpi?.entry ? legacyRecordedKpiReason(m.original_text) : null;
+  if (legacyKpiReason === 'fence') {
     lines.push('مراجعة تقييم قديم: توجد أكثر من درجة في رسالة محفوظة بعلامة كود غير مغلقة. راجع الدرجات قبل الاعتماد عليها؛ لم يغيّر فتح البطاقة طريقة مزامنة السجل القديم.');
+  } else if (legacyKpiReason === 'percentage_phrase') {
+    lines.push('مراجعة تقييم قديم: تضمّ الرسالة درجة أخرى بصيغة نسبة تعرّف عليها البوت لاحقًا. قد تكون الدرجة الأولى تزامنت بالفعل؛ راجع الملف قبل إعادة التحويل. لم يغيّر فتح البطاقة المزامنة.');
   }
   if (grouped) {
     lines.push('حُفظ النص في الأرشيف، ولم تُسجّل أي درجة للمزامنة. حوّل كل تقييم في رسالة منفصلة.');

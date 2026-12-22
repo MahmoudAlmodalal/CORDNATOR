@@ -118,12 +118,15 @@ const kpiScoreSpacing = String.raw`[\s\u061c\u200e\u200f]*`;
 const kpiScoreEnd = String.raw`${kpiScoreSpacing}(?:[.۔]${kpiScoreSpacing})?$`;
 const trailingPercentScore = new RegExp(String.raw`^(?:تقييم|KPI)\s+(.+?)\s*[:=]?${kpiScoreSpacing}${kpiAmount}${kpiScoreSpacing}[%٪]${kpiScoreEnd}`, 'iu');
 // Some RTL editors put the Arabic percent sign first. Require an explicit score delimiter.
-const leadingPercentScore = new RegExp(String.raw`^(?:تقييم|KPI)\s+(.+?[^\s:=])(?:\s*[:=]|\s+بنسبة\s+)${kpiScoreSpacing}٪${kpiScoreSpacing}${kpiAmount}${kpiScoreEnd}`, 'iu');
+const leadingPercentScore = new RegExp(String.raw`^(?:تقييم|KPI)\s+(.+?[^\s:=])\s*[:=]${kpiScoreSpacing}٪${kpiScoreSpacing}${kpiAmount}${kpiScoreEnd}`, 'iu');
 
 // A complete score may use the spoken delimiter “بنسبة” instead of a colon.
 const phrasedPercentScore = new RegExp(String.raw`^(?:تقييم|KPI)\s+(.+?[^\s:=])\s+بنسبة\s+${kpiScoreSpacing}${kpiAmount}${kpiScoreSpacing}[%٪]${kpiScoreEnd}`, 'iu');
 
-const kpiScoreMatch = title => phrasedPercentScore.exec(title) ?? trailingPercentScore.exec(title) ?? leadingPercentScore.exec(title);
+const phrasedLeadingPercentScore = new RegExp(String.raw`^(?:تقييم|KPI)\s+(.+?[^\s:=])\s+بنسبة\s+${kpiScoreSpacing}٪${kpiScoreSpacing}${kpiAmount}${kpiScoreEnd}`, 'iu');
+const scoreBeforePercentagePhrase = title => trailingPercentScore.exec(title) ?? leadingPercentScore.exec(title);
+const kpiScoreMatch = title => phrasedPercentScore.exec(title) ?? phrasedLeadingPercentScore.exec(title)
+  ?? scoreBeforePercentagePhrase(title);
 
 const commentLabel = /^(خطة|ملاحظة)\s+(.+)$/u;
 const unfinishedCommentLabel = new RegExp(String.raw`(?:^|[\s،,])(?:شهر|${weekLabelWord})$`, 'u');
@@ -197,8 +200,8 @@ const inspectKpi = text => readKpi(text);
 const kpiEntry = text => inspectKpi(text)?.entry ?? null;
 const explicitKpiMonth = text => readKpi(text, true)?.entry?.month;
 
-function recognizedScoreDeclaration(line) {
-  const score = kpiScoreMatch(sheetText(line));
+function recognizedScoreDeclaration(line, match = kpiScoreMatch) {
+  const score = match(sheetText(line));
   if (!score) return false;
   const reference = sheetText(score[1]).replace(/\s*[:=]$/u, '');
   // This is only an intake guard, not permission to write. An exact
@@ -218,14 +221,14 @@ function hasNumberedKpiHeading(text) {
   return declaration !== first && kpiEntry(declaration)?.score != null;
 }
 
-function* groupedKpiScoreLines(text, recoverUnclosedFence = true) {
+function* groupedKpiScoreLines(text, recoverUnclosedFence = true, recognizes = recognizedScoreDeclaration) {
   const lines = stripOpeningGreeting(text).trim().split(/\r?\n/u);
   if (lines.length < 2) return;
   const first = withoutKpiListMarker(lines[0]);
   // A numbered first score can anchor a bundle, but only a second score
   // makes it actionable. The regular sync parser never strips numbering.
   if (!readKpi(text, true, null, true)?.entry && (first === lines[0] || kpiEntry(first)?.score == null)) return;
-  if (recognizedScoreDeclaration(first)) yield first;
+  if (recognizes(first)) yield first;
   let possibleQuote = null, seekFence = true;
   const marker = /^(`{3,}|~{3,})(.*)$/u;
   for (let i = 1; i < lines.length; i++) {
@@ -259,7 +262,7 @@ function* groupedKpiScoreLines(text, recoverUnclosedFence = true) {
       // Numbering on a later heading does not turn a second rating into prose.
       // Strip only an ordered-list marker for detection, never in the archive.
       const declaration = withoutKpiListMarker(trimmed);
-      if (!recognizedScoreDeclaration(declaration)) continue;
+      if (!recognizes(declaration)) continue;
       if (possibleQuote) possibleQuote.push(declaration);
       else yield declaration;
     }
@@ -280,13 +283,29 @@ function hasLegacyFenceHiddenKpi(text) {
   return true;
 }
 
-function* legacyFenceKpiIds(db, trainerId, after) {
+function legacyRecordedKpiReason(text) {
+  if (!kpiEntry(text)) return null;
+  if (hasLegacyFenceHiddenKpi(text)) return 'fence';
+  if (!text.includes('بنسبة') || !hasMultipleKpiScores(text)) return null;
+  const [first] = stripOpeningGreeting(text).trim().split(/\r?\n/u, 1);
+  const recognizedBefore = line => recognizedScoreDeclaration(line, scoreBeforePercentagePhrase);
+  // Limit review to notes whose first rating could have been synced already.
+  // Ignore quoted examples and messages already recognized as groups before.
+  if (!recognizedBefore(first)) return null;
+  let oldCount = 0;
+  for (const _line of groupedKpiScoreLines(text, true, recognizedBefore)) if (++oldCount >= 2) return null;
+  return 'percentage_phrase';
+}
+
+function* legacyRecordedKpiRows(db, trainerId, after) {
   if (!trainerId) return;
   const rows = db.prepare(`SELECT id,original_text FROM messages
     WHERE trainer_id=? AND id>? AND type='note' AND review='recorded' AND draft IS NULL AND instr(original_text,char(10))>0
-    AND (instr(original_text, char(96,96,96))>0 OR instr(original_text, '~~~')>0) ORDER BY id`).iterate(trainerId, after);
+    AND (instr(original_text, char(96,96,96))>0 OR instr(original_text, '~~~')>0
+      OR instr(original_text, 'بنسبة')>0) ORDER BY id`).iterate(trainerId, after);
   for (const row of rows) {
-    if (kpiEntry(row.original_text) && hasLegacyFenceHiddenKpi(row.original_text)) yield row.id;
+    const reason = legacyRecordedKpiReason(row.original_text);
+    if (reason) yield { id: row.id, reason };
   }
 }
 
@@ -835,5 +854,5 @@ function sheetRecordsByMonth(db, trainerId, months, now, targetsByMonth = new Ma
   return byMonth;
 }
 
-module.exports = { RecordDateError, RecordLinkError, PlanWeekConflictError, kpiEntry, inspectKpi, explicitKpiMonth, inspectKpiGroup, hasMultipleKpiScores, hasLegacyFenceHiddenKpi, legacyFenceKpiIds, hasNumberedKpiHeading, groupedKpiCandidate, groupedKpiIds, groupedKpiAcknowledged, setGroupedKpiAcknowledged, invalidateGroupedKpiAcknowledgement, invalidGroupedKpiAcknowledgementCount, staleKpiHoldCounts, kpiLabels, kpiRow, explicitKpiArchiveDateStatus, implicitKpiPeriod, sheetRecordsByMonth,
+module.exports = { RecordDateError, RecordLinkError, PlanWeekConflictError, kpiEntry, inspectKpi, explicitKpiMonth, inspectKpiGroup, hasMultipleKpiScores, legacyRecordedKpiReason, legacyRecordedKpiRows, hasNumberedKpiHeading, groupedKpiCandidate, groupedKpiIds, groupedKpiAcknowledged, setGroupedKpiAcknowledged, invalidateGroupedKpiAcknowledgement, invalidGroupedKpiAcknowledgementCount, staleKpiHoldCounts, kpiLabels, kpiRow, explicitKpiArchiveDateStatus, implicitKpiPeriod, sheetRecordsByMonth,
   sheetText, sheetWeek, unlinkedPlanMonths, unlinkedPlanTasks, unresolvedPlanWeeks, unlinkedKpiGroups, planPlacementPreview, currentPlanDate, currentKpiDate, unplacedKpiReviewSample, ineligiblePlanWeekChoiceCount, planWeekConflictContext, kpiHoldContext, kpiHoldCorrectionTrainer, archivedKpiHoldContext };

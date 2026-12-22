@@ -5002,6 +5002,11 @@ test('/pending تقييمات قديمة privately pages recorded fence-hidden s
     add(6, broken, 'pending', 'c');
     add(7, [first, fence, second, fence].join('\n'), 'recorded', 'd');
     for (let id = 11; id <= 32; id++) add(id);
+    const phrase = second.replace(': ٩٠٪', ' بنسبة ٪٩٠');
+    add(33, [first, phrase].join('\n'));
+    add(34, [first, '«', phrase, '»'].join('\n'));
+    add(35, [first, phrase, second].join('\n')); // Already recognizable before the new syntax.
+    add(36, [first, phrase].join('\n'), 'pending');
   });
   const archive = () => {
     const db = openDb(filename);
@@ -5026,7 +5031,8 @@ test('/pending تقييمات قديمة privately pages recorded fence-hidden s
   const next = sent[1].match(/\/pending تقييمات قديمة بعد 30 id a/u)?.[0];
   assert.ok(next);
   await request(next, api, 173);
-  assert.deepEqual(ids(sent[2]), [31,32]);
+  assert.deepEqual(ids(sent[2]), [31,32,33]);
+  assert.match(sent[2], /\/kpicard 33 · صيغة نسبة تعرّف عليها البوت لاحقًا/u);
   await request(command + ' id b', api, 174);
   assert.deepEqual(ids(sent[3]), [3]);
   await request(command + ' #سارة', api, 175);
