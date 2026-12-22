@@ -2386,6 +2386,43 @@ test('the Worker reports a new auth failure after a folder lookup wait, not a st
   assert.deepEqual([tokenCalls, lookups, writes.length], [3, 2, 2]);
 });
 
+test('the Worker leaves the upload queued when Microsoft sign-in returns a redirect', async t => {
+  const wall = Date.parse('2026-12-13T09:00:00Z');
+  t.mock.method(Date, 'now', () => wall);
+  const env = { ...ready, MS_CLIENT_ID: 'fixture', MS_CLIENT_SECRET: 'fixture', MS_REFRESH_TOKEN: 'fixture' };
+  const db = openDb();
+  t.after(() => { fixtureFetch = undefined; db.close(); });
+  markDirty(db);
+  const tracker = new Tracker({ storage: {} }, env);
+  tracker.initialized = true;
+  tracker.db = db;
+  const setting = key => db.prepare('SELECT value FROM settings WHERE key=?').get(key)?.value;
+  const pending = setting('export_pending'), requests = [], notices = [];
+  fixtureFetch = async (address, options) => {
+    const url = new URL(address);
+    if (url.hostname === 'api.telegram.org') {
+      notices.push(JSON.parse(options.body).text);
+      return Response.json({ ok: true, result: { message_id: 101 + notices.length, chat: { id: 1 } } });
+    }
+    requests.push([url.hostname, options.redirect]);
+    assert.equal(url.hostname, 'login.microsoftonline.com', 'no file or folder operation should start');
+    return new Response('private fixture sign-in response', { status: 302 });
+  };
+  const post = (path, body) => tracker.fetch(new Request('https://tracker.invalid' + path, {
+    method: 'POST', body: JSON.stringify(body),
+  }));
+  await assert.rejects(post('/tick', { scheduledTime: wall }), /Microsoft OAuth token refresh failed/u);
+  assert.deepEqual(requests, [['login.microsoftonline.com', 'manual']]);
+  assert.equal(setting('export_pending'), pending);
+  assert.equal(setting('export_onedrive_destination'), undefined);
+  assert.equal(setting('export_archive_uploaded'), undefined);
+  assert.equal(setting('export_last_success'), undefined);
+  await post('/update', { message: { message_id: 903, text: '/sync', from: { id: 1 }, chat: { id: 1, type: 'private' } } });
+  assert.match(notices.at(-1), /تعذّر تجديد اتصال Microsoft قبل بدء رفع الملف/u);
+  assert.doesNotMatch(notices.at(-1), /private fixture|login\.microsoftonline|fixture:/u);
+  assert.equal(requests.length, 1);
+});
+
 test('a Worker leaves a workbook unconfirmed if Graph names a different parent folder', async t => {
   const wall = Date.parse('2026-12-13T09:00:00Z');
   t.mock.method(Date, 'now', () => wall);

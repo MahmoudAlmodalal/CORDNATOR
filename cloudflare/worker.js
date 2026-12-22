@@ -194,6 +194,8 @@ async function getMicrosoftAccessToken(env) {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body,
+      // Only the configured sign-in endpoint can receive this request.
+      redirect: 'manual',
       signal: AbortSignal.timeout(15000),
     });
   } catch {
