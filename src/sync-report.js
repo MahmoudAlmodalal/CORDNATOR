@@ -206,7 +206,8 @@ function oneDriveStatusText(db, asOf, configured, telegramExportAvailable, missi
   if (retryDelayUnreadable) lines.push('تعذّر قراءة مهلة إعادة الرفع المحفوظة في OneDrive؛ أُوقف الرفع التلقائي حتى يمكن التحقّق من المهلة. راجع سجلّ التشغيل.');
   // Telegram downloads do not depend on OneDrive. Offer them for a
   // current failure as well as a paused queue, never for a stale attempt.
-  if (telegramExportAvailable && pending && (issue || destinationIssue || destinationBindingUnreadable || pendingUnreadable || retryDelayUnreadable || retryAt)) {
+  if (telegramExportAvailable && pending && (issue || issueUnreadable || archiveReceiptUnreadable ||
+    destinationIssue || destinationBindingUnreadable || pendingUnreadable || retryDelayUnreadable || retryAt)) {
     lines.push(`${telegramExcelDownloadHint(db, asOf)} (لا يغيّر حالة رفع OneDrive).`);
   }
   return lines.join('\n');

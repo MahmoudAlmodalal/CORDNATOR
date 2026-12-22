@@ -2184,6 +2184,24 @@ test('Cloudflare sync offers Excel in Telegram after a current OneDrive failure 
       const stale = await status();
       assert.doesNotMatch(stale, /HTTP 403|\/export/u);
     }
+    save.run('export_last_issue', '{synthetic private issue');
+    const unreadableIssue = await status();
+    assert.match(unreadableIssue, /تعذّر قراءة نتيجة محاولة الرفع المحفوظة/u);
+    assert.match(unreadableIssue, shortcut);
+    assert.doesNotMatch(unreadableIssue, /synthetic private/u);
+    assert.doesNotMatch(await status('n8n'), /\/export/u);
+    assert.doesNotMatch(await status('Cloudflare', null), /\/export/u);
+    db.exec("DELETE FROM settings WHERE key='export_last_issue'");
+    save.run('export_archive_uploaded', '3');
+    save.run('export_archive_snapshot', 'synthetic private receipt');
+    const unreadableReceipt = await status();
+    assert.match(unreadableReceipt, /تأكيد رفع الأرشيف المحفوظ غير صالح/u);
+    assert.match(unreadableReceipt, shortcut);
+    assert.doesNotMatch(unreadableReceipt, /synthetic private|تأكّد رفع الأرشيف/u);
+    save.run('scheduled_telegram_throttle', JSON.stringify({ until: now + 120_000, attempts: 1 }));
+    assert.match(await status(), /في محادثة Telegram الخاصة بعد انتهاء مهلة Telegram: \/export/u);
+    db.exec("DELETE FROM settings WHERE key='export_pending'");
+    assert.doesNotMatch(await status(), /\/export/u, 'orphaned receipts are not a pending upload');
   } finally { db.close(); }
 });
 
