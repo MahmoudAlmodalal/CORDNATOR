@@ -1350,6 +1350,49 @@ test('a bounced email stays in follow-up until a completed resend is confirmed',
   assert.equal(dueReminderCount(db, now), 0);
 });
 
+test('an explicit wrong email destination is follow-up until the same report is resent and confirmed', t => {
+  const { db, incoming } = fixture(t);
+  const { dueReminderCount } = require('../src/reminders');
+  db.exec(`
+    UPDATE tasks SET due_at='2026-05-10T07:00:00Z' WHERE id=1;
+    INSERT INTO tasks(id,trainer_id,title) VALUES (50,'a','تقرير المتابعة');
+    INSERT INTO messages(id,message_key,trainer_id,type,review,original_text,original_at,received_at,task_id) VALUES
+      (1,'test:request:1','a','request','recorded','أرسل تقرير الحضور','2026-05-10T06:00:00Z','2026-05-10T06:01:00Z',1),
+      (50,'test:request:50','a','request','recorded','أرسل تقرير المتابعة','2026-05-10T06:05:00Z','2026-05-10T06:06:00Z',50);
+  `);
+  const now = new Date('2026-05-10T10:00:00Z');
+  const original = '2026-05-10T07:30:00Z';
+  const wrong = 'بعثت تقرير الحضور بس على إيميل غلط';
+  for (const text of ['التقرير اتبعت بالغلط على إيميل ثاني', 'بعثته، بس على إيميل غلط', wrong,
+    'أرسلت تقرير الحضور إلى البريد الإلكتروني الخاطئ',
+    wrong + '، ورح أعيد إرساله للإيميل الصحيح',
+    wrong + '، وبعدين بعثت تقرير المتابعة للإيميل الصحيح',
+    wrong + '، وبعدين أعدت إرساله للإيميل الصحيح بس الإرسال فشل']) {
+    assert.equal(classify(text), 'reply', text);
+    assert.equal(replyOutcome(text), 'followup', text);
+  }
+  const resend = 'أعدت إرسال تقرير الحضور إلى البريد الإلكتروني الصحيح';
+  for (const text of ['بعثت التقرير على إيميل ثاني حسب طلبك', 'بعثت التقرير للإيميل الصحيح',
+    'بعثت التقرير على الإيميل الصحيح، لكن بريد العرض ارتد',
+    wrong + '، وبعدها ' + resend, wrong + ' وبعدين أعدت إرساله للإيميل الصحيح']) {
+    assert.equal(replyOutcome(text), 'done', text);
+  }
+  const replyState = id => db.prepare('SELECT outcome,candidate_id FROM messages WHERE id=?').get(id);
+  for (const [id, text] of [[2, wrong], [3, wrong + '، وبعدين بعثت تقرير المتابعة للإيميل الصحيح']]) {
+    prepareReply(db, incoming(id, text, 'a', original));
+    assert.deepEqual({ ...replyState(id) }, { outcome: 'followup', candidate_id: 1 });
+    assert.ok(confirmReply(db, id, 1));
+    assert.equal(db.prepare('SELECT status FROM tasks WHERE id=1').get().status, 'following');
+    assert.equal(dueReminderCount(db, now), 1);
+  }
+  prepareReply(db, incoming(4, wrong + '، وبعدها ' + resend, 'a', original));
+  assert.deepEqual({ ...replyState(4) }, { outcome: 'done', candidate_id: 1 });
+  assert.equal(dueReminderCount(db, now), 1);
+  assert.ok(confirmReply(db, 4, 1));
+  assert.equal(dueReminderCount(db, now), 0);
+  assert.deepEqual(db.prepare('SELECT status FROM tasks ORDER BY id').all().map(row => row.status), ['done', 'waiting']);
+});
+
 test('missing access to the delivered link is a follow-up without treating protection as failure', t => {
   const { db, incoming } = fixture(t);
   for (const [i, text] of [

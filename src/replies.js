@@ -758,6 +758,30 @@ function reportsFailedSend(completion, delivery) {
   return rest.length > 0 || completedSubject !== subject;
 }
 
+// An explicit wrong email destination withdraws the send claim for this
+// item. A different address by agreement is not itself a delivery failure.
+const emailDestination = String.raw`(?:ال)?(?:ايميل|بريد(?:\s+(?:ال)?الكتروني)?|عنوان\s+(?:البريد|الايميل))`;
+const emailTransfer = /^(?:[وف]\s*)?(?:(?:ارسلت|بعثت|بعت)(?:ها?)?|تم\s+(?:ال)?ارسال|(?:\S+\s+){0,2}ا(?:نبعت|تبعت)ت?)$/u;
+const wrongEmailDestination = new RegExp(String.raw`^(?:(${pagedDocument})(?:\s+|\s*[,،؛;]\s*))?\s*[,،؛;]?\s*(?:و?(?:بس|لكن)\s+)?(?:(?:على|الى)\s+${emailDestination}\s+(?:ال)?(?:غلط|خطا|خاطئ)|بالغلط\s+(?:على|الى)\s+${emailDestination}\s+(?:ثاني|تاني|اخر))(?=$|[\s،,؛;.!])`, 'u');
+const correctedEmailDestination = String.raw`(?:ل(?:ل| )|(?:على|الى)\s+(?:ال)?)(?:ايميل|بريد(?:\s+(?:ال)?الكتروني)?|عنوان\s+(?:البريد|الايميل))\s+(?:ال)?(?:صح|صحيح)`;
+const namedEmailResend = new RegExp(String.raw`^(${pagedDocument})\s+${correctedEmailDestination}$`, 'u');
+const sameEmailResend = new RegExp(String.raw`^(?:و\s*)?(?:بعدين|بعدها|ثم)\s+(?:اعدت\s+ارسال|ارسلت|بعثت|بعت)(ه|ها)\s+${correctedEmailDestination}$`, 'u');
+
+function wrongEmailDelivery(completion, delivery) {
+  if (completion.index !== 0 || !emailTransfer.test(completion[0])) return null;
+  const initial = wrongEmailDestination.exec(delivery);
+  if (!initial) return null;
+  const subject = completion.groups?.leadingSubject ?? initial[1];
+  const suffix = /(?:ارسلت|بعثت|بعت)(ها?)$/u.exec(completion[0])?.[1];
+  const rest = delivery.slice(initial[0].length).replace(/^[،,؛;.!]+\s*|[.!]+$/gu, '').trim();
+  const named = namedEmailResend.exec(confirmedResend.exec(rest)?.[1] ?? '')?.[1];
+  const pronoun = sameEmailResend.exec(rest)?.[1];
+  // Do not count a promise, a different item, or a resend still qualified
+  // by another failure. An attached pronoun can refer to the original item.
+  const resent = !!((subject && named === subject) || (pronoun && pronoun === (suffix ?? (subject ? 'ه' : null))));
+  return { subject, resent };
+}
+
 // A terminal self-correction can withdraw a delivery claim without a
 // negation: "I uploaded it, I mean I only prepared it." Do not treat every
 // correction as a withdrawal (it may identify a destination or a full resend).
@@ -794,7 +818,7 @@ function replyOutcome(text) {
   const delivery = words.slice(completion.index + completion[0].length).trim();
   const detail = delivery.split(/[.،,؛;!]/u, 1)[0].trim();
   if (withdrawnDelivery.test(delivery) || reportsFailedUpload(completion, delivery) || formalHalfDelivery.test(delivery) || reportsIncompletePages(delivery, completion.groups?.leadingSubject)
-      || reportsFailedSend(completion, delivery)
+      || reportsFailedSend(completion, delivery) || wrongEmailDelivery(completion, delivery)?.resent === false
       || reportsExplicitMissingPart(completion, delivery)
       || reportsExplicitAttachmentException(completion, delivery)
       || reportsMissingAttachment(delivery, completion.groups?.leadingSubject)
@@ -943,6 +967,10 @@ function deliverySubjectForReply(reply) {
   if (completion?.index !== 0) return null;
   const delivery = words.slice(completion[0].length).trim();
   const leadingSubject = completion.groups?.leadingSubject;
+  const wrongEmailSubject = wrongEmailDelivery(completion, delivery)?.subject;
+  if (wrongEmailSubject && specificReportTitle.test(wrongEmailSubject)) {
+    return { names: [wrongEmailSubject], standalone: true, requireMatch: true };
+  }
   // A bounded shortage already names the report. Keep that exact target
   // for a status update or a genuine resend without changing the outcome.
   const pages = reportedPageShortage(delivery, leadingSubject)?.subject;
