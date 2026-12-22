@@ -1149,9 +1149,13 @@ async function check(bundle, tooling) {
     // already has a matching receipt and must not count toward the report.
     const dueReportSeed = new DatabaseSync(undatedReportStore);
     const dueDate = '2020-01-15T15:30:00.000Z';
+    const overdueDueState = db => db.prepare('SELECT id,status,due_at,last_reminder_for FROM tasks ORDER BY id').all();
+    let originalDueState;
     try {
       dueReportSeed.prepare('UPDATE tasks SET due_at=? WHERE id > ?').run(dueDate, undatedIds[0]);
       dueReportSeed.prepare('UPDATE tasks SET last_reminder_for=? WHERE id=?').run(dueDate, undatedIds[1]);
+      dueReportSeed.prepare("UPDATE messages SET review='pending' WHERE id=?").run(undatedIds[1]);
+      originalDueState = overdueDueState(dueReportSeed);
     } finally { dueReportSeed.close(); }
 
     runtime = boot();
@@ -1172,7 +1176,10 @@ async function check(bundle, tooling) {
     assert.ok(overduePages.length > 2);
     assert.match(overduePages[0], /^عدد التكليفات المطابقة: 8$/mu);
     const overdueIds = overduePages.flatMap(page =>
-      [...page.matchAll(/ · \/task (\d+)$/gmu)].map(match => Number(match[1])));
+      [...page.matchAll(/ · (?:\/task (\d+)|#(\d+) · رابط الطلب غير صالح)$/gmu)].map(match => Number(match[1] ?? match[2])));
+    assert.match(overduePages[0], /#9911201 · رابط الطلب غير صالح/u);
+    assert.match(overduePages[0], /\/pending روابط الطلبات id a/u);
+    assert.ok(overduePages.every(page => !page.includes('/task 9911201')));
     assert.deepEqual(overdueIds, undatedIds.slice(1),
       'a confirmed reminder still leaves its open task in the overdue list');
     const replayOverdue = { message_id: 9911218, text: overdueCommand };
@@ -1231,6 +1238,37 @@ async function check(bundle, tooling) {
     await runtime.dispose();
     runtime = undefined;
     console.log('Local workerd resumed overdue tasks and due reminders at page two and kept their original Jerusalem times; a confirmed reminder stayed in the overdue task count only.');
+
+    const archiveRepair = new DatabaseSync(undatedReportStore);
+    try {
+      assert.deepEqual(overdueDueState(archiveRepair), originalDueState);
+      assert.equal(archiveRepair.prepare("UPDATE messages SET review='recorded' WHERE id=? AND review='pending'")
+        .run(undatedIds[1]).changes, 1);
+      // Clear only the synthetic reject delay before testing a manual lookup.
+      archiveRepair.prepare("DELETE FROM settings WHERE key='scheduled_telegram_throttle'").run();
+    } finally { archiveRepair.close(); }
+    runtime = boot();
+    const beforeRepairedList = sends.length;
+    await webhook({ message_id: 9911219, text: overdueCommand });
+    const repairedOverdue = sends.slice(beforeRepairedList);
+    assert.match(repairedOverdue[0].text, /\/task 9911201$/mu);
+    assert.match(repairedOverdue[0].text, /^عدد التكليفات المطابقة: 8$/mu);
+    assert.ok(repairedOverdue.every(page => !page.text.includes('رابط الطلب غير صالح')));
+    const restoredTaskShortcut = repairedOverdue[0].text.match(/\/task 9911201$/mu)?.[0];
+    assert.deepEqual([edits.length, reminderAttempts.length, downloads.length], undatedEffects);
+    const beforeRepairedCard = sends.length;
+    const openRepaired = { message_id: 9911220, text: restoredTaskShortcut };
+    await webhook(openRepaired);
+    await webhook(openRepaired);
+    assert.equal(sends.length, beforeRepairedCard + 1);
+    assert.match(sends.at(-1).text, /^رسالة #9911201 · تكليف/u);
+    assert.deepEqual([edits.length, reminderAttempts.length, downloads.length], undatedEffects);
+    await runtime.dispose();
+    runtime = undefined;
+    const afterRepairedCard = new DatabaseSync(undatedReportStore, { readOnly: true });
+    try { assert.deepEqual(overdueDueState(afterRepairedCard), originalDueState); }
+    finally { afterRepairedCard.close(); }
+    console.log('Local workerd restored the overdue task shortcut after archive repair and opened only that card without changing the task or reminder.');
 
     stateDir = mkdtempSync(join(dataDir, 'report-recovery-probe-'));
     runtime = boot();
