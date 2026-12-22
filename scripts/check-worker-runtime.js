@@ -278,7 +278,7 @@ async function check(bundle, tooling) {
     await webhook(forward);
     await webhook({ message_id: 2, text: '/pending ٢٠٢٧-٠١-١٥ #أحمد' });
     assert.equal(sends.length, 2);
-    assert.match(sends[1].text, /تقرير الحضور[^\n]+2027-01-15 17:30[^\n]+#1/u);
+    assert.match(sends[1].text, /تقرير الحضور[^\n]+2027-01-15 17:30[^\n]+\/task 1/u);
     assert.match(sends[1].text, /^عدد التكليفات المطابقة: 1$/mu);
     assert.equal(sends[1].reply_parameters?.message_id, 2);
     await webhook({ message_id: 3, text: '/sync' });
@@ -297,7 +297,7 @@ async function check(bundle, tooling) {
     await restart();
     await webhook({ message_id: 4, text: '/pending ٢٠٢٧-٠١-١٥ #أحمد' });
     assert.equal(sends.length, 4);
-    assert.match(sends[3].text, /تقرير الحضور[^\n]+#1/u);
+    assert.match(sends[3].text, /تقرير الحضور[^\n]+\/task 1/u);
     await webhook(forward);
     assert.equal(sends.length, 4, 'an already delivered task card must not be sent again on replay');
     assert.equal(edits.length, 0, 'a replay does not need to edit the existing card either');
@@ -305,7 +305,7 @@ async function check(bundle, tooling) {
     assert.equal(sends.length, 5);
     const rows = sends[4].text.split('\n').filter(line => line.startsWith('• '));
     assert.equal(rows.length, 1);
-    assert.match(rows[0], /تقرير الحضور[^\n]+#1/u);
+    assert.match(rows[0], /تقرير الحضور[^\n]+\/task 1/u);
     assert.equal(sends[4].reply_parameters?.message_id, 5);
     await webhook({ message_id: 6, text: '/task ١' });
     assert.deepEqual(edits.map(edit => edit.message_id), [101], 'the saved card is still reachable after restart');
@@ -1202,7 +1202,7 @@ async function check(bundle, tooling) {
       assert.ok(pages.length > 2);
       assert.match(pages[0], /^الصفحة 1 من \d+\nعدد التكليفات المطابقة: 8$/mu);
       assert.ok(pages[0].split('\n')[0].includes(filter === '2020-01' ? '2020-01-01 إلى 2020-01-31' : filter));
-      assert.deepEqual(pages.flatMap(page => [...page.matchAll(/ · #(\d+)$/gmu)].map(match => Number(match[1]))),
+      assert.deepEqual(pages.flatMap(page => [...page.matchAll(/ · (?:\/task (\d+)|#(\d+) · رابط الطلب غير صالح)$/gmu)].map(match => Number(match[1] ?? match[2]))),
         undatedIds.slice(1), 'exclude the undated task without excluding a task whose reminder arrived');
       const replay = { message_id: 9911231 + index * 2, text };
       const beforeRejection = sends.length;
@@ -1338,7 +1338,7 @@ async function check(bundle, tooling) {
       const pages = sends.slice(before);
       assert.ok(pages.every(page => page.reply_parameters?.message_id === message_id && page.text.length <= 4096));
       assert.ok(pages[0].text.split('\n').includes('عدد التكليفات المطابقة: ' + indexes.length));
-      assert.deepEqual(pages.flatMap(page => [...page.text.matchAll(/ · #(\d+)$/gmu)].map(match => Number(match[1]))),
+      assert.deepEqual(pages.flatMap(page => [...page.text.matchAll(/ · \/task (\d+)$/gmu)].map(match => Number(match[1]))),
         indexes.map(index => undatedIds[index]));
       if (pages.length > 1) for (const [pageIndex, page] of pages.entries()) {
         assert.ok(page.text.split('\n').includes('الصفحة ' + (pageIndex + 1) + ' من ' + pages.length));
@@ -2067,8 +2067,8 @@ async function check(bundle, tooling) {
     assert.match(intakeSync, /رسائل بانتظار الفرز: 7 · \/pending فرز\nمنها بلا مدرّب: 1 · \/pending فرز بلا مدرب/u);
     assert.ok(forwarded.every(message => !intakeSync.includes(message.text)));
     await webhook({ message_id: 1503, text: '/pending ٢٠٢٧-٠١-١٥ id a' });
-    assert.match(sends.at(-1).text, /تقرير التجربة[^\n]+2027-01-15 17:30[^\n]+#1501/u);
-    assert.doesNotMatch(sends.at(-1).text, /#1502|#1504|#1505|#1509|#151[456]|لو سمحت|وصل التقرير/u);
+    assert.match(sends.at(-1).text, /تقرير التجربة[^\n]+2027-01-15 17:30[^\n]+\/task 1501/u);
+    assert.doesNotMatch(sends.at(-1).text, /(?:#|\/task )(?:1502|1504|1505|1509|151[456])|لو سمحت|وصل التقرير/u);
     assert.deepEqual([reminderAttempts.length, downloads.length], beforePolite.slice(2));
     await runtime.dispose();
     runtime = undefined;
@@ -2331,10 +2331,10 @@ async function check(bundle, tooling) {
     await webhook(typedDateTime);
     assert.deepEqual([sends.length, edits.length], afterSave, 'the same combined date and time reply must not apply twice');
     await webhook({ message_id: 1708, text: '/pending 2027-01-17' });
-    assert.match(sends.at(-1).text, /2027-01-17 18:30[^\n]*#1701/u);
+    assert.match(sends.at(-1).text, /2027-01-17 18:30[^\n]*\/task 1701/u);
     for (const [index, oldDay] of ['2027-01-15', '2027-01-16'].entries()) {
       await webhook({ message_id: 1709 + index, text: `/pending ${oldDay}` });
-      assert.doesNotMatch(sends.at(-1).text, /#1701/u);
+      assert.doesNotMatch(sends.at(-1).text, /(?:#|\/task )1701/u);
     }
     assert.deepEqual([reminderAttempts.length, downloads.length], beforeDeadlineProbe.slice(2));
     await runtime.dispose();

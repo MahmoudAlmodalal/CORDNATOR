@@ -52,8 +52,8 @@ test('pending and daily rows distinguish the repeated hour without changing filt
   assert.equal(pending.length, 1);
   const view = rows(pending[0]);
   assert.equal(view.length, 2);
-  assert.match(view[0], /2025-10-26 01:30 \(الأولى\) \(متأخر\) · #8$/u);
-  assert.match(view[1], /2025-10-26 01:30 \(الثانية\) · #2$/u);
+  assert.match(view[0], /2025-10-26 01:30 \(الأولى\) \(متأخر\) · #8 · رابط الطلب غير صالح$/u);
+  assert.match(view[1], /2025-10-26 01:30 \(الثانية\) · #2 · رابط الطلب غير صالح$/u);
   assert.doesNotMatch(pending[0], /اليوم التالي/u);
 
   const daily = [];

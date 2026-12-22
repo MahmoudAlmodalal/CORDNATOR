@@ -2782,10 +2782,14 @@ test('/pending accepts an exact Jerusalem date and preserves it when choosing a 
       (4,'a','أول يوم تالٍ','waiting','2028-02-29T22:00:00Z'),
       (5,'a','تكليف مكتمل','done','2028-02-29T10:00:00Z'),
       (6,'b','تكليف المدرب الثاني','waiting','2028-02-29T10:00:00Z');
+    INSERT INTO messages(id,message_key,received_at,original_text,trainer_id,type,review,task_id) VALUES
+      (2,'fixture:date:2','2028-02-28T11:00:00Z','نص طلب خاص','a','request','recorded',2),
+      (3,'fixture:date:3','2028-02-28T11:00:00Z','طلب خاص لمدرّب آخر','b','request','recorded',3);
     INSERT INTO settings(key,value) VALUES ('export_pending','1');`));
   const messages = [];
   const api = {
     async send(text, replyTo) { messages.push({ text, replyTo }); },
+    async card() { assert.fail('viewing the date report must not open a card'); },
     async upload() { assert.fail('this report must not upload'); },
   };
   await request('/pending ٢٠٢٨-٠٢-٢٩ #أحمد', api, 1);
@@ -2794,9 +2798,11 @@ test('/pending accepts an exact Jerusalem date and preserves it when choosing a 
   await request('/pending 2028-02-29 id a', api, 2);
   assert.match(messages[1].text, /بتوقيت القدس\) · 2028-02-29/u);
   assert.match(messages[1].text, /^عدد التكليفات المطابقة: 2$/mu);
-  assert.match(messages[1].text, /بداية اليوم المطلوب[^\n]+00:00 · #2/u);
-  assert.match(messages[1].text, /نهاية اليوم المطلوب[^\n]+23:59 · #3/u);
+  assert.match(messages[1].text, /بداية اليوم المطلوب[^\n]+00:00 · \/task 2$/mu);
+  assert.match(messages[1].text, /نهاية اليوم المطلوب[^\n]+23:59 · #3 · رابط الطلب غير صالح$/mu);
   assert.doesNotMatch(messages[1].text, /#1|#4|#5|#6/u);
+  assert.match(messages[1].text, /\/pending روابط الطلبات id a$/u);
+  assert.doesNotMatch(messages[1].text, /\/task 3|طلب خاص/u);
   await request('/pending ۲۰۲۸-۰۲-۲۹', api, 3);
   assert.match(messages[2].text, /تكليف المدرب الثاني[^\n]+#6/u);
   assert.match(messages[2].text, /^عدد التكليفات المطابقة: 3$/mu);

@@ -119,7 +119,7 @@ function summaryPages(db, now, {
   // fit without truncating task shortcuts and stay stable on a retry.
   const maxCount = Number.MAX_SAFE_INTEGER;
   const pageLimit = numberPages ? limit - pageLabel(maxCount, maxCount).length - countLabel(maxCount).length : limit;
-  const offersCard = deadlineChoices || damagedDrafts || invalidDeadlines || dueReminders || needsDeadline || undatedByChoice || overdue;
+  const offersCard = deadlineChoices || damagedDrafts || invalidDeadlines || dueReminders || needsDeadline || undatedByChoice || overdue || dayRange != null;
   const linkHint = offersCard ? `\n\nلمراجعة روابط الطلبات: ${brokenRequestLinksCommand(undefined, onlyTrainer ?? undefined)}` : '';
   const undated = filter === 'undated';
   const asOf = now.getTime();
