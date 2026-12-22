@@ -713,11 +713,13 @@ const fileSizeFailureReason = /\s+بسبب\s+(?:الحجم|(?:كبر\s+)?حجم\
 const mailboxBounceReason = /\s+لان\s+(?:صندوق\s+الوارد\s+(?:مليان|ممتلئ)|العنوان\s+غير\s+موجود)$/u;
 
 const failedUploadLead = /(?:^|[\s،,؛;.!])(?:رفعت(?:ه|ها)?|تم (?:ال)?رفع)$/u;
-const uploadFailureSplit = /[،,؛;.!]+\s*|\s+(?=و?(?:بس|لكن)\s+(?:رفع|الرفع|التحميل|فشل)(?![\p{L}\p{M}\p{N}_]))/u;
+const uploadFailureSplit = /[،,؛;.!]+\s*|\s+(?=و?(?:بس|لكن)\s+(?:رفع|الرفع|التحميل|فشل|المعالج[ةه]|معالج[ةه]|فشلت\s+(?:ال)?معالج[ةه])(?![\p{L}\p{M}\p{N}_]))/u;
 // Treat a stopped progress percentage as incomplete only in this transfer clause.
 const failedUpload = /^(?:و?(?:بس|لكن)\s+)?(?:(?:الرفع|رفع\s+(?<failedFirst>.+?))\s+فشل|فشل\s+(?:الرفع|رفع\s+(?<failedAfter>.+))|(?:الرفع|التحميل|رفع\s+(?<stoppedSubject>.+?))\s+(?:توقف|وقف|انقطع)\s+(?:بالنص|بنصه|في\s+(?:النصف|المنتصف)|قبل\s+ما\s+يكتمل|(?<progress>عند\s+[0-9٠-٩۰-۹]{1,2}\s*[%٪]))|(?:الرفع|التحميل|رفع\s+(?<stalledSubject>.+?))\s+(?:علق|عالق))$/u;
 // A progress meter measures transfer, not whether the file is ready to use.
 const uploadProcessing = /^(?:و?(?:بس|لكن)\s+)?(?:الرفع|التحميل|رفع\s+(?<processingSubject>.+?))\s+(?:(?:وصل\s+(?:الى\s+)?)?[1١۱][0٠۰]{2}\s*[%٪]\s+و?\s*)?(?:لسه\s+|لسا\s+)?(?:قيد|تحت)\s+المعالج[ةه]$/u;
+// An explicit processing error withdraws that upload, not another file's.
+const uploadProcessingFailure = /^(?:و?(?:بس|لكن)\s+)?(?:(?:الرفع|التحميل|رفع\s+(?<transferSubject>.+?))\s+فشل\s+اثناء\s+المعالج[ةه]|(?:المعالج[ةه]|معالج[ةه]\s+(?<processingSubject>.+?))\s+فشلت|فشلت\s+(?:المعالج[ةه]|معالج[ةه]\s+(?<failedSubject>.+)))$/u;
 const confirmedReupload = /^(?:و\s*)?(?:بعدين|بعدها|ثم)\s+(?:اعدت رفع|تمت اعاده رفع|رفعت)\s+(.+)$/u;
 
 function failedUploadNotice(completion, delivery) {
@@ -726,13 +728,15 @@ function failedUploadNotice(completion, delivery) {
   const clause = (failure ?? '').replace(fileSizeFailureReason, '');
   const match = failedUpload.exec(clause);
   const processing = match ? null : uploadProcessing.exec(clause);
-  if (!subject || (!match && !processing)) return null;
+  const processingFailure = match || processing ? null : uploadProcessingFailure.exec(clause);
+  if (!subject || (!match && !processing && !processingFailure)) return null;
   const { failedFirst, failedAfter, stoppedSubject, stalledSubject, progress } = match?.groups ?? {};
-  const failedSubject = failedFirst ?? failedAfter ?? stoppedSubject ?? stalledSubject ?? processing?.groups.processingSubject;
+  const failedSubject = failedFirst ?? failedAfter ?? stoppedSubject ?? stalledSubject ?? processing?.groups.processingSubject ??
+    processingFailure?.groups.transferSubject ?? processingFailure?.groups.processingSubject ?? processingFailure?.groups.failedSubject;
   if (failedSubject && failedSubject !== subject) return null;
   // Only a separate, explicit successful retry of the same named upload
-  // overrides the failure, not a promise or an upload of a different file.
-  return { subject, routeNamed: clause !== failure || progress != null || processing != null,
+  // resolves this notice, not a promise or an upload of a different file.
+  return { subject, routeNamed: clause !== failure || progress != null || processing != null || processingFailure != null,
     unresolved: rest.length > 0 || confirmedReupload.exec(retry ?? '')?.[1] !== subject };
 }
 

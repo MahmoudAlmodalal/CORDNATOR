@@ -1796,6 +1796,26 @@ test('a file still processing at 100% keeps the named task open until a confirme
   assert.deepEqual(task(2), untouched);
 });
 
+test('failed processing withdraws only the affected report until that report is reuploaded', () => {
+  const { replyOutcome } = require('../src/replies');
+  for (const reply of ['رفعت تقرير الحضور بس المعالجة فشلت',
+    'رفعت تقرير الحضور، لكن التحميل فشل أثناء المعالجة',
+    'رفعت تقرير الحضور بس رفع تقرير الحضور فشل أثناء المعالجة',
+    'رفعت تقرير الحضور بس معالجة تقرير الحضور فشلت',
+    'رفعت تقرير الحضور بس فشلت معالجة تقرير الحضور',
+    'رفعت تقرير الحضور بس المعالجة فشلت، وبعدين رفعت تقرير المتابعة',
+    'رفعت تقرير الحضور بس المعالجة فشلت، وبعدين رح أعيد رفع تقرير الحضور']) {
+    assert.equal(replyOutcome(reply), 'followup', reply);
+  }
+  for (const reply of ['رفعت تقرير الحضور، لكن رفع تقرير المتابعة فشل أثناء المعالجة',
+    'رفعت تقرير الحضور بس معالجة تقرير المتابعة فشلت',
+    'رفعت تقرير الحضور بس فشلت معالجة تقرير المتابعة',
+    'رفعت تقرير الحضور بس معالجة البيانات فشلت',
+    'رفعت تقرير الحضور، المعالجة فشلت، وبعدين أعدت رفع تقرير الحضور']) {
+    assert.equal(replyOutcome(reply), 'done', reply);
+  }
+});
+
 test('confirming a conditional completion reply leaves the task open', async t => {
   const { db, forward, press } = fixture(t);
   const status = () => db.prepare('SELECT status FROM tasks WHERE id=1').get().status;
