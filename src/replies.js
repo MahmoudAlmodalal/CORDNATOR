@@ -804,15 +804,20 @@ function wrongEmailDelivery(completion, delivery) {
 
 // Require a stated contrast with the requested file format. A simple PDF
 // delivery or a format mentioned in a different clause is not a shortfall.
-const reportFormat = String.raw`(?:pdf|excel|xlsx|(?:ال)?اكسل|بي\s+دي\s+اف)`;
+const reportFormatFamilies = [
+  ['pdf', String.raw`pdf|بي\s+دي\s+اف`],
+  ['excel', String.raw`excel|xlsx|(?:ال)?اكسل`],
+  ['word', String.raw`word|docx|(?:ال)?وورد`],
+];
+const reportFormat = `(?:${reportFormatFamilies.map(([, pattern]) => pattern).join('|')})`;
+const reportFormatMatchers = reportFormatFamilies.map(([family, pattern]) => ({ family, matches: new RegExp(`^(?:${pattern})$`, 'iu') }));
 const withFormat = String.raw`(?:بصيغ[ةه]\s+)?`;
 const formatReportLead = String.raw`^(?:(${pagedDocument})${immediatePageClause})?${clauseConnector}?${withFormat}(${reportFormat})`;
 const wrongReportFormat = new RegExp(String.raw`${formatReportLead}\s+بدلا?(?:\s+من)?\s+${withFormat}(${reportFormat})\s+المطلوب[ةه]?$`, 'iu');
 const alternateRequiredFormat = new RegExp(String.raw`${formatReportLead}${immediatePageClause}و?(?:بس|لكن)\s+المطلوب\s+(?:صيغ[ةه]\s+)?(${reportFormat})$`, 'iu');
 const correctedReportFormat = new RegExp(String.raw`^(${pagedDocument})\s+${withFormat}(${reportFormat})$`, 'iu');
 const correctedImplicitFormat = new RegExp(String.raw`^(?:و\s*)?(?:بعدين|بعدها|ثم)\s+(?:ارسل|بعث|رفع)ت(ه|ها)\s+${withFormat}(${reportFormat})$`, 'iu');
-const normalizedReportFormat = value => /^(?:pdf|بي\s+دي\s+اف)$/iu.test(value ?? '') ? 'pdf'
-  : value ? 'excel' : null;
+const normalizedReportFormat = value => reportFormatMatchers.find(({ matches }) => matches.test(value ?? ''))?.family ?? null;
 
 function reportFormatMismatch(completion, delivery) {
   if (completion.index !== 0) return null;

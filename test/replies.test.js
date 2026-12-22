@@ -1386,6 +1386,57 @@ test('an explicit PDF and Excel mismatch keeps the named report open until its c
   assert.deepEqual(db.prepare('SELECT status FROM tasks ORDER BY id').all().map(row => row.status), ['done', 'waiting']);
 });
 
+test('a mismatched Word requirement needs the same report in DOCX before it can be completed', t => {
+  const { db, incoming } = fixture(t);
+  const { dueReminderCount } = require('../src/reminders');
+  db.prepare('UPDATE tasks SET due_at=? WHERE id=1').run('2026-05-10T07:00:00Z');
+  const now = new Date('2026-05-10T10:00:00Z');
+  const wrong = 'بعثت التقرير PDF بس المطلوب Word';
+  for (const text of [wrong, 'أرسلت التقرير DOCX بدل PDF المطلوب', 'أرسلت التقرير Excel بدل وورد المطلوب',
+    wrong + '، وبعدها أعدت إرسال التقرير بصيغة XLSX', wrong + '، وبعدها رح أرسل التقرير بصيغة DOCX',
+    wrong + '، وبعدها أرسلت تقرير المتابعة بصيغة DOCX']) {
+    assert.equal(classify(text), 'reply', text);
+    assert.equal(replyOutcome(text), 'followup', text);
+  }
+  const corrected = wrong + '، وبعدها أعدت إرسال التقرير بصيغة DOCX';
+  for (const text of [corrected, 'أرسلت التقرير بصيغة Word', 'بعثت التقرير DOCX بس المطلوب Word',
+    'أرسلت التقرير وورد بدل DOCX المطلوب', 'أرسلت التقرير PDF لكن صيغة تقرير المتابعة المطلوبة Word']) {
+    assert.equal(replyOutcome(text), 'done', text);
+  }
+  prepareReply(db, incoming(2, wrong));
+  assert.ok(confirmReply(db, 2, 1));
+  assert.equal(candidates(db, 'a')[0].status, 'following');
+  assert.equal(dueReminderCount(db, now), 1);
+  prepareReply(db, incoming(3, corrected));
+  assert.equal(dueReminderCount(db, now), 1);
+  assert.ok(confirmReply(db, 3, 1));
+  assert.equal(candidates(db, 'a')[0].status, 'done');
+  assert.equal(dueReminderCount(db, now), 0);
+});
+
+test('format classifier upgrade refreshes waiting proposals without rewriting confirmed delivery', t => {
+  const { db, incoming } = fixture(t);
+  const wrong = 'بعثت التقرير PDF بس المطلوب Word';
+  incoming(2, wrong);
+  incoming(3, wrong);
+  db.exec(`
+    UPDATE messages SET review='pending', outcome='done', candidate_id=1 WHERE id=2;
+    UPDATE messages SET review='confirmed', outcome='done', task_id=1, candidate_id=1 WHERE id=3;
+    UPDATE tasks SET status='done',last_reply_id=3 WHERE id=1;
+    DELETE FROM settings WHERE key='${pendingOutcomeMigrationKey}';
+    INSERT OR IGNORE INTO settings(key,value) VALUES ('pending_reply_outcome_v29','1');
+  `);
+  initSchema(db);
+  initSchema(db);
+  assert.deepEqual(db.prepare('SELECT review,outcome,task_id,candidate_id FROM messages ORDER BY id').all()
+    .map(row => ({ ...row })), [
+    { review: 'pending', outcome: 'followup', task_id: null, candidate_id: 1 },
+    { review: 'confirmed', outcome: 'done', task_id: 1, candidate_id: 1 },
+  ]);
+  assert.equal(candidates(db, 'a')[0].status, 'done');
+  assert.equal(db.prepare('SELECT value FROM settings WHERE key=?').get(pendingOutcomeMigrationKey).value, '1');
+});
+
 test('an explicitly wrong uploaded version stays open until the correct version is confirmed', t => {
   const { db, incoming } = fixture(t);
   const { dueReminderCount } = require('../src/reminders');

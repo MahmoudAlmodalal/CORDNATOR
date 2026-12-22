@@ -15,7 +15,7 @@ const markDirtySql = `INSERT INTO settings(key, value) VALUES ('export_pending',
   WHERE CAST(value AS INTEGER) > 0 AND value = CAST(CAST(value AS INTEGER) AS TEXT) COLLATE BINARY`;
 const lastReplyMigrationKey = 'last_reply_same_trainer_v5';
 // Bump when a classifier release changes the outcome of existing proposals.
-const pendingOutcomeMigrationKey = 'pending_reply_outcome_v29';
+const pendingOutcomeMigrationKey = 'pending_reply_outcome_v30';
 
 function refreshPendingOutcomes(db) {
   const scope = `${awaitingReview('')} AND task_id IS NULL AND outcome IN ('done','followup')`;
