@@ -273,7 +273,9 @@ const numberedMinutes = String.raw`و\s*\d+(?:\s*(?:دقيق[ةه]|دقائق|د
 const clockPhraseEnd = String.raw`(?=\s*(?:(?:${clockQualifierWords}|بتوقيت)(?![\p{L}\p{M}\p{N}_])|[.،,؛!?؟)]|$))`;
 const thirdHourWords = String.raw`(?:و\s*|الا\s+)(?:ثلث|تلت)`;
 const otherClockFractions = String.raw`و\s*(?:ال)?(?:نصف?|ربع)|الا\s+ربع`;
-const clockFraction = String.raw`${otherClockFractions}|${thirdHourWords}${clockPhraseEnd}|${numberedMinutes}`;
+// A subtraction with digits must name minutes, not pages or a condition.
+const subtractMinutes = String.raw`الا${inlineSpace}\d+${inlineSpace}(?:دقيق[ةه]|دقائق|دقايق)(?![\p{L}\p{M}\p{N}_])`;
+const clockFraction = String.raw`${otherClockFractions}|${thirdHourWords}${clockPhraseEnd}|${subtractMinutes}|${numberedMinutes}`;
 const hourName = word => writtenHours.get(word?.replace(/\s+/gu, ' '));
 const labeledClock = new RegExp(String.raw`الساع[ةه]\s*(\d[\d:]*|${namedHour})(?:\s*(${clockFraction})(?![\p{L}\p{M}\p{N}_]))?`, 'u');
 const standaloneClock = new RegExp(String.raw`^(?:(الساع[ةه])\s*)?(\d{1,2}|${namedHour})(?:\s*(${clockFraction}))?(?:\s*(${clockQualifierWords}))?$`, 'u');
@@ -531,6 +533,11 @@ function startDue(anchorIso) {
 
 function spokenMinutes(tail) {
   const beforeHour = tail?.startsWith('الا');
+  const subtraction = Number(tail?.match(/^الا\s+(\d+)/u)?.[1]);
+  if (!Number.isNaN(subtraction)) {
+    // 60 is the invalid-minute sentinel used by both clock entry paths.
+    return { beforeHour: true, minute: subtraction > 0 && subtraction < 60 ? 60 - subtraction : 60 };
+  }
   const digits = tail?.match(/^و\s*(\d+)/u)?.[1];
   const third = /(?:ثلث|تلت)$/u.test(tail ?? '');
   const minute = digits != null ? Number(digits) : third ? (beforeHour ? 40 : 20)

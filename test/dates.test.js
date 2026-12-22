@@ -734,6 +734,31 @@ test('a quarter to the hour uses the previous hour or date after the period is k
   assert.equal(enterDueTime(mixed.draft, '١٧:٣٠').dueAt, '2025-01-07T15:30:00.000Z');
 });
 
+test('a written clock subtracts explicit numbered minutes without dropping the suffix', () => {
+  const anchor = '2026-12-31T13:00:00Z';
+  for (const text of [
+    'التسليم بكرا المسا الساعة ٥ إلا ١٠ دقايق',
+    'التسليم بكرا الساعة ١٧ إلا ١٠ دقائق',
+    'التسليم بكرا ٥ إلا ١٠ دقيقة مساءً',
+  ]) assert.equal(parseDue(text, anchor).dueAt, '2027-01-01T14:50:00.000Z', text);
+  assert.equal(parseDue('التسليم بكرا الساعة ٠ إلا ١٠ دقائق', anchor).dueAt, '2026-12-31T21:50:00.000Z');
+  const day = clarifyDue(startDue(anchor).draft, '2027-01-01').draft;
+  assert.equal(enterDueTime(day, '٥ إلا ١٠ دقايق المسا').dueAt, '2027-01-01T14:50:00.000Z');
+  assert.equal(enterDueTime(day, '١٧ إلا ٦٠ دقيقة'), null);
+  const ambiguous = parseDue('التسليم بكرا الساعة ٥ إلا ١٠ دقائق', anchor);
+  assert.equal(ambiguous.dueAt, null);
+  assert.equal(clarifyDue(ambiguous.draft, 'pm').dueAt, '2027-01-01T14:50:00.000Z');
+  for (const tail of ['إلا ٠ دقيقة', 'إلا ٦٠ دقيقة', 'إلا ١٥٠ دقيقة']) {
+    const result = parseDue('التسليم بكرا الساعة ١٧ ' + tail, anchor);
+    assert.equal(result.dueAt, null, tail);
+    assert.equal(result.draft.day, '2027-01-01', tail);
+    assert.equal(result.draft.hour, null, tail);
+  }
+  for (const tail of ['إلا ١٠ صفحات', '، إلا إذا اتصلت']) {
+    assert.equal(parseDue('التسليم بكرا الساعة ١٧ ' + tail, anchor).dueAt, '2027-01-01T15:00:00.000Z', tail);
+  }
+});
+
 test('a malformed planned time is clarified instead of defaulting to the end of the day', () => {
   const anchor = '2025-01-06T10:00:00Z';
   for (const text of ['بكرا الساعة ٥:٣', 'بكرا ١٧:', 'بكرا الساعة ٢٥:٠٠', 'بكرا ١٧:٧٠', 'بكرا ٥::٣٠']) {
