@@ -3346,81 +3346,96 @@ async function check(bundle, tooling) {
     console.log('Local workerd did not follow a OneDrive upload redirect or mark its workbook confirmed.');
     console.log('Local workerd did not confirm a workbook accepted by OneDrive for later processing.');
 
-    stateDir = mkdtempSync(join(dataDir, 'independent-provider-waits-probe-'));
-    runtime = boot();
-    const independentWaitId = 19970;
-    await webhook({ ...datedRequest, message_id: independentWaitId });
-    const independentReminderCard = 100 + sends.length;
-    const beforeIndependentReminders = reminderAttempts.length;
-    await runtime.dispose();
-    runtime = undefined;
-    const independentWaitDb = findDisposableTracker(stateDir, [independentWaitId]);
-    const setIndependentWait = (key, until) => {
-      const db = new DatabaseSync(independentWaitDb);
+    for (const telegramFirst of [false, true]) {
+      stateDir = mkdtempSync(join(dataDir, 'independent-provider-waits-probe-'));
+      runtime = boot();
+      const independentWaitId = telegramFirst ? 19980 : 19970;
+      await webhook({ ...datedRequest, message_id: independentWaitId });
+      const independentReminderCard = 100 + sends.length;
+      const beforeIndependentReminders = reminderAttempts.length;
+      await runtime.dispose();
+      runtime = undefined;
+      const independentWaitDb = findDisposableTracker(stateDir, [independentWaitId]);
+      const setIndependentWait = (key, until) => {
+        const db = new DatabaseSync(independentWaitDb);
+        try {
+          db.prepare('INSERT OR REPLACE INTO settings(key,value) VALUES (?,?)')
+            .run(key, JSON.stringify({ until, attempts: 1 }));
+        } finally { db.close(); }
+      };
+      const futureWait = Date.now() + 600_000;
+      setIndependentWait('scheduled_telegram_throttle', futureWait);
+      oneDriveProbe = { drive: 'fixture-original-drive', rejectTracking: true, redirectTracking: false,
+        puts: [], lookups: 0, redirectsFollowed: 0 };
+      runtime = boot(localMicrosoft);
+      await tick(500);
+      assert.deepEqual(oneDriveProbe.puts, bothFiles);
+      assert.equal(reminderAttempts.length, beforeIndependentReminders);
+      await runtime.dispose();
+      runtime = undefined;
+
+      // Resume one service at a time by expiring only its disposable saved
+      // wait while the Durable Object is stopped. No real-time sleep required.
+      const partialState = new DatabaseSync(independentWaitDb, { readOnly: true });
       try {
-        db.prepare('INSERT OR REPLACE INTO settings(key,value) VALUES (?,?)')
-          .run(key, JSON.stringify({ until, attempts: 1 }));
-      } finally { db.close(); }
-    };
-    const futureWait = Date.now() + 600_000;
-    setIndependentWait('scheduled_telegram_throttle', futureWait);
-    oneDriveProbe = { drive: 'fixture-original-drive', rejectTracking: true, redirectTracking: false,
-      puts: [], lookups: 0, redirectsFollowed: 0 };
-    runtime = boot(localMicrosoft);
-    await tick(500);
-    assert.deepEqual(oneDriveProbe.puts, bothFiles);
-    assert.equal(reminderAttempts.length, beforeIndependentReminders);
-    await runtime.dispose();
-    runtime = undefined;
+        const get = pinRead(partialState);
+        assert.ok(checkpoint(partialState).every(Boolean));
+        assert.equal(get.get('export_last_success'), undefined);
+      } finally { partialState.close(); }
+      setIndependentWait('export_throttle', futureWait + 120_000);
+      oneDriveProbe.rejectTracking = false;
+      runtime = boot(localMicrosoft);
+      const bothWaiting = await status(independentWaitId + 1);
+      assert.match(bothWaiting, /الإرسال التلقائي مؤجّل حتى نحو/u);
+      assert.match(bothWaiting, /الرفع مؤجّل حتى نحو/u);
+      assert.match(bothWaiting, /رُفع الأرشيف؛ ملف المتابعة بانتظار الرفع/u);
+      await tick(200);
+      assert.equal(oneDriveProbe.lookups, 1, 'neither queue may resume while its saved wait remains');
+      assert.deepEqual(oneDriveProbe.puts, bothFiles);
+      assert.equal(reminderAttempts.length, beforeIndependentReminders);
+      await runtime.dispose();
+      runtime = undefined;
 
-    // Resume one service at a time by expiring only its disposable saved
-    // wait while the Durable Object is stopped. No real-time sleep required.
-    const partialState = new DatabaseSync(independentWaitDb, { readOnly: true });
-    try {
-      const get = pinRead(partialState);
-      assert.ok(checkpoint(partialState).every(Boolean));
-      assert.equal(get.get('export_last_success'), undefined);
-    } finally { partialState.close(); }
-    setIndependentWait('export_throttle', futureWait + 120_000);
-    oneDriveProbe.rejectTracking = false;
-    runtime = boot(localMicrosoft);
-    const bothWaiting = await status(19971);
-    assert.match(bothWaiting, /الإرسال التلقائي مؤجّل حتى نحو/u);
-    assert.match(bothWaiting, /الرفع مؤجّل حتى نحو/u);
-    assert.match(bothWaiting, /رُفع الأرشيف؛ ملف المتابعة بانتظار الرفع/u);
-    await tick(200);
-    assert.equal(oneDriveProbe.lookups, 1, 'neither queue may resume while its saved wait remains');
-    assert.deepEqual(oneDriveProbe.puts, bothFiles);
-    assert.equal(reminderAttempts.length, beforeIndependentReminders);
-    await runtime.dispose();
-    runtime = undefined;
+      const telegramKey = 'scheduled_telegram_throttle', driveKey = 'export_throttle';
+      const expectPartialQueues = () => {
+        const delivered = reminderAttempts.slice(beforeIndependentReminders)
+          .map(message => message.reply_parameters?.message_id);
+        assert.deepEqual(delivered, telegramFirst ? [independentReminderCard] : []);
+        assert.deepEqual(oneDriveProbe.puts, telegramFirst ? bothFiles : [...bothFiles, bothFiles[1]]);
+      };
+      setIndependentWait(telegramFirst ? telegramKey : driveKey, Date.now() - 1000);
+      runtime = boot(localMicrosoft);
+      await tick(200);
+      expectPartialQueues();
+      const oneWaiting = await status(independentWaitId + 2);
+      if (telegramFirst) {
+        assert.match(oneWaiting, /الرفع مؤجّل حتى نحو/u);
+        assert.match(oneWaiting, /رُفع الأرشيف؛ ملف المتابعة بانتظار الرفع/u);
+        assert.doesNotMatch(oneWaiting, /آخر رفع مؤكّد للملفّين:|الإرسال التلقائي مؤجّل/u);
+      } else {
+        assert.match(oneWaiting, /آخر رفع مؤكّد للملفّين:/u);
+        assert.match(oneWaiting, /الإرسال التلقائي مؤجّل حتى نحو/u);
+        assert.doesNotMatch(oneWaiting, /الرفع مؤجّل حتى نحو|ملف المتابعة بانتظار الرفع/u);
+      }
+      expectPartialQueues();
+      await runtime.dispose();
+      runtime = undefined;
 
-    setIndependentWait('export_throttle', Date.now() - 1000);
-    runtime = boot(localMicrosoft);
-    await tick(200);
-    assert.deepEqual(oneDriveProbe.puts, [...bothFiles, bothFiles[1]]);
-    assert.equal(reminderAttempts.length, beforeIndependentReminders);
-    const onlyTelegramWaiting = await status(19972);
-    assert.match(onlyTelegramWaiting, /آخر رفع مؤكّد للملفّين:/u);
-    assert.match(onlyTelegramWaiting, /الإرسال التلقائي مؤجّل حتى نحو/u);
-    assert.doesNotMatch(onlyTelegramWaiting, /الرفع مؤجّل حتى نحو|ملف المتابعة بانتظار الرفع/u);
-    await runtime.dispose();
-    runtime = undefined;
-
-    setIndependentWait('scheduled_telegram_throttle', Date.now() - 1000);
-    runtime = boot(localMicrosoft);
-    await tick(200);
-    await tick(200);
-    assert.deepEqual(reminderAttempts.slice(beforeIndependentReminders)
-      .map(message => message.reply_parameters?.message_id), [independentReminderCard]);
-    assert.deepEqual(oneDriveProbe.puts, [...bothFiles, bothFiles[1]]);
-    const bothResumed = await status(19973);
-    assert.match(bothResumed, /آخر رفع مؤكّد للملفّين:/u);
-    assert.doesNotMatch(bothResumed, /الإرسال التلقائي مؤجّل|الرفع مؤجّل حتى نحو/u);
-    await runtime.dispose();
-    runtime = undefined;
-    oneDriveProbe = null;
-    console.log('Local workerd kept both saved provider waits across restart and resumed the tracking upload before the reminder without duplicating either.');
+      setIndependentWait(telegramFirst ? driveKey : telegramKey, Date.now() - 1000);
+      runtime = boot(localMicrosoft);
+      await tick(200);
+      await tick(200);
+      assert.deepEqual(reminderAttempts.slice(beforeIndependentReminders)
+        .map(message => message.reply_parameters?.message_id), [independentReminderCard]);
+      assert.deepEqual(oneDriveProbe.puts, [...bothFiles, bothFiles[1]]);
+      const bothResumed = await status(independentWaitId + 3);
+      assert.match(bothResumed, /آخر رفع مؤكّد للملفّين:/u);
+      assert.doesNotMatch(bothResumed, /الإرسال التلقائي مؤجّل|الرفع مؤجّل حتى نحو/u);
+      await runtime.dispose();
+      runtime = undefined;
+      oneDriveProbe = null;
+      console.log(`Local workerd kept both saved provider waits across restart and resumed ${telegramFirst ? 'Telegram' : 'OneDrive'} first without duplicate work.`);
+    }
 
     stateDir = mkdtempSync(join(dataDir, 'legacy-confirmed-reply-outcome-probe-'));
     runtime = boot();
