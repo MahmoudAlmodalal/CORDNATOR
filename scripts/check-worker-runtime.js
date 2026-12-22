@@ -3854,6 +3854,8 @@ async function check(bundle, tooling) {
     assert.doesNotMatch(help.text, /OneDrive|أرسل التقرير/u);
     assert.match(help.text, /«إلغاء تعديل الموعد» يبقي الموعد المحفوظ وتذكيره/u);
     assert.match(help.text, /«إزالة الموعد» ثم «تأكيد إزالة الموعد»[^\n]+يبقى التكليف مفتوحًا/u);
+    assert.match(help.text, /\/pending متأخر: تكليفات مفتوحة فات موعدها، حتى لو وصل تذكيرها/u);
+    assert.match(help.text, /\/pending تذكيرات: تذكيرات مستحقة لم يُؤكّد إرسالها/u);
     assert.match(help.text, /العدد في أول صفحة يخصّ الفلتر[^\n]+وقت إعداد القائمة بتوقيت القدس/u);
     assert.match(help.text, /\/pending محاولات التذكير: تذكيرات قد تكون وصلت بلا تأكيد/u);
     assert.ok(help.text.length < 1000);
