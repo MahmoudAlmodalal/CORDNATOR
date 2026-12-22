@@ -4677,6 +4677,94 @@ test('a deferred cleanup in the previous month does not rewrite the destination 
   assert.doesNotMatch(recovered, /غير متاح مؤقّتًا|مؤجّل حتى نحو/u);
 });
 
+test('a January plan read outage leaves a moved task and the protected December deadline intact', async t => {
+  const db = openDb();
+  t.after(() => db.close());
+  const dec = 'fixture-december-plan', jan = 'fixture-january-plan';
+  const trainer = { id: 'a', name: 'مدرّب تجريبي', google_sheets: { '2026-12': dec, '2027-01': jan } };
+  loadTrainers(db, [trainer]);
+  db.exec(`INSERT INTO messages(id,message_key,trainer_id,type,review,task_id,original_text,received_at)
+    VALUES(1,'fixture:1','a','request','recorded',1,'أرسل تقرير تجريبي خاص','2026-12-28T10:00:00Z');
+    INSERT INTO tasks(id,trainer_id,title,due_at) VALUES(1,'a','تقرير تجريبي خاص','2026-12-30T15:00:00Z');`);
+  const december = fakeWorkbook(trainer.name, 12, 2026).workbook;
+  const january = fakeWorkbook(trainer.name, 1, 2027).workbook;
+  const books = new Map([[dec, december], [jan, january]]);
+  const decRows = december.sheets[0].data[0].rowData;
+  const janRows = january.sheets[0].data[0].rowData;
+  janRows[5] = row({}, cell('تقرير تجريبي خاص'), {}, {}, { note: 'صف يناير اليدوي' });
+  const manualJanuary = structuredClone(janRows[5]);
+  const owned = rows => rows.find(row => row.values?.[2]?.note?.includes('|plan:1|'));
+  const reads = [], writes = [];
+  let wall = Date.parse('2026-12-30T10:00:00Z'), unavailable = false;
+  const api = {
+    async read(id) {
+      reads.push(id);
+      if (id === jan && unavailable) throw new ProviderRequestError('Synthetic Sheets read', 503, '120');
+      return structuredClone(books.get(id));
+    },
+    async write(id, requests) {
+      writes.push(id);
+      applyCellChanges(books.get(id), requests);
+    },
+  };
+  const sync = () => syncTrainerSheets(db, sheetTargets([trainer]), api, new Date(wall), () => wall,
+    { recheckProtectedCells: true });
+  const task = () => ({ ...db.prepare('SELECT status,due_at,last_reminder_for FROM tasks WHERE id=1').get() });
+  let messageId = 50;
+  const report = async text => {
+    const message = { message_id: messageId++, text, chat: { id: 7, type: 'private' } };
+    let response;
+    await sendSyncReport(db, [trainer], message, parseSyncRequest(message), async value => { response = value; }, () => wall);
+    assert.doesNotMatch(response, /fixture-(?:december|january)-plan|تقرير تجريبي خاص|ملاحظة ديسمبر الخاصة|صف يناير اليدوي/u);
+    return response;
+  };
+
+  await sync();
+  assert.deepEqual(writes, [dec]);
+  const original = owned(decRows);
+  original.values[2].note += '|ملاحظة ديسمبر الخاصة';
+  original.values[5] = { userEnteredValue: { formulaValue: '=2+2' } };
+  const retained = structuredClone(original.values[2]);
+  const decemberFormula = structuredClone(original.values[5]);
+
+  wall += 60_000;
+  db.prepare('UPDATE tasks SET due_at=? WHERE id=1').run('2026-12-31T22:15:00Z');
+  const movedTask = task();
+  assert.deepEqual(movedTask, { status: 'waiting', due_at: '2026-12-31T22:15:00Z', last_reminder_for: null });
+  unavailable = true;
+  await assert.rejects(sync(), /\(2027-01\): Synthetic Sheets read: HTTP 503/u);
+  assert.deepEqual(writes, [dec, dec]);
+  assert.deepEqual(original.values[2], retained);
+  assert.deepEqual(original.values[5], decemberFormula);
+  assert.deepEqual(janRows[5], manualJanuary);
+  assert.equal(owned(janRows), undefined);
+  const snapshot = [reads.length, writes.length];
+  const current = await report('/sync ٢٠٢٧-٠١ id a');
+  assert.match(current, /2027-01[^\n]+الملف غير متاح مؤقّتًا[^\n]+مؤجّل حتى نحو 2026-12-30 12:03/u);
+  assert.doesNotMatch(current, /مواعيد قديمة بقيت للمراجعة|بلا ملف خطة للشهر/u);
+  const old = await report('/sync ٢٠٢٦-١٢ id a');
+  assert.match(old, /2026-12[^\n]+مواعيد قديمة بقيت للمراجعة/u);
+  assert.doesNotMatch(old, /الملف غير متاح مؤقّتًا|2027-01/u);
+  assert.deepEqual([reads.length, writes.length], snapshot, 'reading either report must not start a sync');
+
+  unavailable = false;
+  wall += 119_999;
+  await sync();
+  assert.equal(owned(janRows), undefined);
+  assert.deepEqual(task(), movedTask);
+  const beforeRetry = [...reads];
+  const decemberBeforeRetry = structuredClone(december);
+  wall++;
+  await sync();
+  assert.equal(owned(janRows).values[2].userEnteredValue.stringValue, '2027-01-01 00:15');
+  assert.deepEqual(writes, [dec, dec, jan]);
+  assert.equal(reads.slice(beforeRetry.length).filter(id => id === jan).length, 1);
+  assert.deepEqual(december, decemberBeforeRetry);
+  assert.deepEqual(janRows[5], manualJanuary);
+  assert.deepEqual(task(), movedTask);
+  assert.doesNotMatch(await report('/sync ٢٠٢٧-٠١ id a'), /الملف غير متاح مؤقّتًا|مؤجّل حتى نحو/u);
+});
+
 test('a scheduled tick backfills a cross-year assignment after its destination sheet is added', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'trainer-sheets-rollover-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
