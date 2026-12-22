@@ -3090,6 +3090,48 @@ test('a shared hashtag stays filtered when paging through more than eight matchi
   assert.ok(!names.some(name => name.includes('زميل')));
 });
 
+test('a copied trainer tag stages a fresh card reply without reinterpreting a legacy receipt', async t => {
+  const { db, cards, forward, press, update, chat } = fixture(t);
+  loadTrainers(db, [{ id: 'a', name: 'أحمد', alias: 'مشترك', telegram_id: 42 },
+    { id: 'b', name: 'سامي', alias: 'مشترك', telegram_id: 43 }]);
+  await forward(1, 'ارفع التقرير يوم ٢٠٢٦-١٢-١٥ الساعة ١٦', 42);
+  const row = () => db.prepare('SELECT trainer_id,draft,original_text,revision FROM messages WHERE id=1').get();
+  const task = () => db.prepare('SELECT trainer_id,due_at,last_reminder_for FROM tasks WHERE id=1').get();
+  const before = row(), original = task();
+  const get = key => db.prepare('SELECT value FROM settings WHERE key=?').get(key)?.value;
+  const reply = (id, text, params = {}) => update({ message: {
+    chat, from: { id: 11 }, message_id: id, text, reply_to_message: { message_id: 1000 }, ...params,
+  } });
+  const unique = '\u200f#سامي\u200e';
+  db.prepare("INSERT INTO settings(key,value) VALUES('card_reply:11:2','1')").run();
+  await reply(2, unique);
+  assert.deepEqual(row(), before);
+  assert.equal(get('hashtag:11:2'), undefined);
+  await reply(3, unique, { from: { id: 42 } });
+  await reply(3, unique, { chat: { ...chat, type: 'group' } });
+  assert.deepEqual(row(), before);
+
+  await reply(4, '\u061c#مشترك');
+  assert.deepEqual(task(), original);
+  assert.equal(row().draft, null);
+  const choices = cards.get(1000).reply_markup.inline_keyboard.flat().map(button => button.text);
+  assert.ok(choices.some(text => text.includes('أحمد')));
+  assert.ok(choices.some(text => text.includes('سامي')));
+  await reply(3, unique);
+  const staged = row();
+  assert.equal(staged.trainer_id, 'a');
+  assert.equal(JSON.parse(staged.draft).trainer_id, 'b');
+  assert.deepEqual(task(), original);
+  assert.equal(get('hashtag:11:3'), '1');
+  assert.equal(get('card_reply:11:3'), undefined);
+  await reply(3, unique);
+  assert.deepEqual(row(), staged);
+  await press(1000, 'تأكيد التعديل');
+  assert.deepEqual({ ...task() }, { ...original, trainer_id: 'b' });
+  assert.equal(row().draft, null);
+  assert.equal(row().original_text, before.original_text);
+});
+
 test('replaying a hashtag after a later trainer correction preserves the correction', async t => {
   const { cards, forward, press, update, chat } = fixture(t);
   await forward(1, 'ملاحظة');

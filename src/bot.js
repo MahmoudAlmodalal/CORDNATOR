@@ -1,6 +1,6 @@
 'use strict';
 const { archive, authorized, awaitingIntake, usableMessageId, isForwarded, brokenRequestCardLink } = require('./archive');
-const { trainerChoices, identify, formerTrainerReplySelection, canSelectTrainer } = require('./trainers');
+const { trainerChoices, identify, formerTrainerReplySelection, canSelectTrainer, isTrainerTag } = require('./trainers');
 const { classify, ensureTask, noteReview } = require('./assignments');
 const { kpiEntry, groupedKpiCandidate, hasMultipleKpiScores, setGroupedKpiAcknowledged, invalidateGroupedKpiAcknowledgement } = require('./trainer-sheet-data');
 const { parseDue, clarifyDue, startDue, enterDueDate, enterDueTime, deadlineReplyHasForeignZone, deadlineReplyRange, deadlineReplyClockOnly, changeDueDay, readDueDraft } = require('./dates');
@@ -364,10 +364,14 @@ function routeCallback(db, query, now) {
 function route(db, update, config, now) {
   const message = update.message;
   if (!isForwarded(message) && typeof message.text === 'string' && message.reply_to_message) {
-    const hashtag = /^#\S/u.test(message.text);
+    const hashtag = isTrainerTag(message.text);
     const prefix = hashtag ? 'hashtag:' : 'card_reply:';
-    const key = `${prefix}${message.chat.id}:${message.message_id}`;
-    const prior = db.prepare('SELECT value FROM settings WHERE key=?').get(key)?.value;
+    const receipt = db.prepare('SELECT value FROM settings WHERE key=?');
+    const suffix = `${message.chat.id}:${message.message_id}`;
+    const key = prefix + suffix;
+    // A copied tag previously routed as a clock reply is not a new edit.
+    if (hashtag && !message.text.startsWith('#') && receipt.get('card_reply:' + suffix)) return passiveCardUpdate;
+    const prior = receipt.get(key)?.value;
     if (prior === brokenRequestReceipt || (!hashtag && (prior === staleDeadlineReceipt ||
         prior === foreignDeadlineZoneReceipt || prior === deadlineRangeReceipt || prior === deadlineDateNeededReceipt))) return passiveCardUpdate;
     const m = db.prepare('SELECT * FROM messages WHERE card_id=?').get(message.reply_to_message.message_id);
@@ -496,7 +500,7 @@ async function acknowledgeDirectoryHeldUpdate(db, update, config, api, { record 
   const query = update?.callback_query;
   const message = update?.message;
   if (!query && (!usableMessageId(message?.reply_to_message?.message_id) || isForwarded(message) ||
-      typeof message.text !== 'string' || /^#\S/u.test(message.text))) return false;
+      typeof message.text !== 'string' || isTrainerTag(message.text))) return false;
   if (!authorized(update, config)) return false;
   if (query) return acknowledgeDirectoryHeldTap(db, query, api, record);
 

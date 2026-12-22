@@ -20,8 +20,9 @@ function aliasKey(value) {
 // The copied direction marks may precede the visible hash as well.
 const trainerTagStart = String.raw`[\u061c\u200e\u200f]*#\S`;
 const trainerTag = new RegExp('^' + trainerTagStart, 'u');
+const isTrainerTag = text => typeof text === 'string' && trainerTag.test(text);
 function parseTrainerScope(argument) {
-  if (trainerTag.test(argument)) return { alias: argument };
+  if (isTrainerTag(argument)) return { alias: argument };
   const localId = argument.match(/^id\s+([\w-]{1,24})$/iu)?.[1];
   return localId ? { localId } : null;
 }
@@ -92,4 +93,4 @@ function trainerLabel(db, id) {
 }
 
 module.exports = { identify, trainerChoices, formerTrainerReplySelection, canSelectTrainer, trainerIdentity, trainerLabel,
-  parseTrainerScope, trainerTagStart, trainersMatchingAlias, oneLineDisplayText, oneLineTrainerName: oneLineDisplayText };
+  parseTrainerScope, trainerTagStart, isTrainerTag, trainersMatchingAlias, oneLineDisplayText, oneLineTrainerName: oneLineDisplayText };
