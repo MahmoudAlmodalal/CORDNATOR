@@ -4868,6 +4868,64 @@ test('plan preview distinguishes an account-wide retry from a workbook retry wit
   assert.equal(db.prepare('SELECT value FROM settings WHERE key=?').get(file).value, 'fixture-private-delay');
 });
 
+test('plan preview reports a lost workbook write receipt without attributing a write to the task', async t => {
+  const db = openDb();
+  t.after(() => db.close());
+  const { parsePlanPreviewRequest, sendPlanPreviewReply } = require('../src/plan-preview-command');
+  const dec = 'fixture-pending-december', jan = 'fixture-clean-january';
+  const trainer = { id: 'a', name: 'مدرّب تجريبي', google_sheets: { '2026-12': dec, '2027-01': jan } };
+  loadTrainers(db, [trainer]);
+  db.exec(`INSERT INTO messages(id,message_key,trainer_id,type,review,task_id,original_text,received_at) VALUES
+    (1,'fixture:1','a','request','recorded',1,'طلب تجريبي خاص','2026-12-28T10:00:00Z'),
+    (2,'fixture:2','a','request','recorded',2,'طلب تجريبي خاص','2026-12-28T10:00:00Z');
+    INSERT INTO tasks(id,trainer_id,title,due_at) VALUES
+    (1,'a','عنوان تجريبي خاص','2026-12-30T15:00:00Z'),
+    (2,'a','عنوان تجريبي خاص','2027-01-03T16:00:00Z');`);
+  const books = new Map([[dec, fakeWorkbook(trainer.name, 12, 2026).workbook],
+    [jan, fakeWorkbook(trainer.name, 1, 2027).workbook]]);
+  const reads = [], writes = [];
+  const wall = Date.parse('2026-12-29T10:00:00Z');
+  const api = {
+    async read(id) { reads.push(id); return structuredClone(books.get(id)); },
+    async write(id, requests) {
+      writes.push(id);
+      applyCellChanges(books.get(id), requests);
+      if (id === dec) throw Error('fixture-private-write-receipt');
+    },
+  };
+  await assert.rejects(syncTrainerSheets(db, sheetTargets([trainer]), api, new Date(wall), () => wall),
+    /fixture-private-write-receipt/u);
+  assert.deepEqual(writes, [dec, jan]);
+  const originalTasks = db.prepare('SELECT * FROM tasks ORDER BY id').all();
+  const before = [reads.length, writes.length];
+  let id = 90;
+  const preview = async (taskId, trainers = [trainer], runtime = 'n8n') => {
+    const message = { message_id: id++, text: '/planpreview ' + taskId, chat: { id: 7, type: 'private' } };
+    let result;
+    await sendPlanPreviewReply(db, trainers, message, parsePlanPreviewRequest(message),
+      async text => { result = text; }, runtime, () => wall);
+    assert.doesNotMatch(result, /fixture-pending-december|fixture-clean-january|fixture-private|عنوان تجريبي/u);
+    return result;
+  };
+
+  const pending = await preview(1);
+  assert.match(pending, /لهذا الملف كتابة سابقة بلا تأكيد محفوظ\. لا يثبت ذلك كتابة هذا التكليف/u);
+  assert.match(pending, /ليست تأكيدًا للكتابة في Google Sheets/u);
+  assert.doesNotMatch(await preview(2), /كتابة سابقة|تعذّر قراءة تقدّم المزامنة/u);
+  const changed = await preview(2, [{ ...trainer, google_sheets: { '2027-01': dec } }]);
+  assert.match(changed, /لهذا الملف كتابة سابقة غير مؤكّدة؛ لا تُنسب إلى ربط الشهر الحالي/u);
+  assert.doesNotMatch(changed, /آخر نجاح مؤكّد|لا يثبت ذلك كتابة هذا التكليف/u);
+  const progress = db.prepare('SELECT value FROM settings WHERE key=?');
+  assert.equal(progress.get('google_sheets:' + dec).value, 'pending');
+  db.prepare('UPDATE settings SET value=? WHERE key=?').run('fixture-private-progress', 'google_sheets:' + dec);
+  assert.match(await preview(1), /تعذّر قراءة تقدّم المزامنة المحفوظ لهذا الملف؛ لا يمكن تأكيد الكتابة/u);
+  assert.doesNotMatch(await preview(1, [{ ...trainer, google_sheets: { '2027-01': jan } }]), /كتابة سابقة|تعذّر قراءة تقدّم المزامنة/u);
+  assert.equal(await preview(1, [trainer], 'Cloudflare'), 'معاينة خطة Google Sheets متاحة في n8n فقط.');
+  assert.equal(progress.get('google_sheets:' + dec).value, 'fixture-private-progress');
+  assert.deepEqual([reads.length, writes.length], before);
+  assert.deepEqual(db.prepare('SELECT * FROM tasks ORDER BY id').all(), originalTasks);
+});
+
 test('a scheduled tick backfills a cross-year assignment after its destination sheet is added', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'trainer-sheets-rollover-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));

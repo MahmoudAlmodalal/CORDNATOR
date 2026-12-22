@@ -63,8 +63,16 @@ function buildPreview(db, trainers, taskId, asOf) {
     lines.push(`ملف الخطة مرتبط في الإعدادات. لمعرفة نتيجة آخر مزامنة لهذا المدرّب والشهر: /sync ${info.month} id ${info.trainerId}.`);
     const target = targets.find(item => item.trainer.id === info.trainerId && item.month === info.month);
     if (target) {
-      const retry = sheetDiagnosticsReader(db, asOf).retry;
-      const file = retry(target.spreadsheetId), account = retry();
+      const diagnostics = sheetDiagnosticsReader(db, asOf);
+      const state = diagnostics.status(target.spreadsheetId, target.trainer, target.month);
+      if (state.pendingWrite) {
+        lines.push(state.issue?.code === 'mapping_changed'
+          ? 'لهذا الملف كتابة سابقة غير مؤكّدة؛ لا تُنسب إلى ربط الشهر الحالي.'
+          : 'لهذا الملف كتابة سابقة بلا تأكيد محفوظ. لا يثبت ذلك كتابة هذا التكليف.');
+      } else if (state.unreadableProgress) {
+        lines.push('تعذّر قراءة تقدّم المزامنة المحفوظ لهذا الملف؛ لا يمكن تأكيد الكتابة.');
+      }
+      const file = diagnostics.retry(target.spreadsheetId), account = diagnostics.retry();
       const time = instant => formatDeadline(Math.ceil(instant / 60_000) * 60_000);
       if (account.unreadable) lines.push('تعذّر قراءة المهلة العامة المحفوظة لمزامنة Google Sheets.');
       else if (account.retryAt != null) lines.push(`مزامنة جميع ملفات Google Sheets مؤجّلة حتى نحو ${time(account.retryAt)} بتوقيت القدس، بحسب المهلة العامة المحفوظة.`);
