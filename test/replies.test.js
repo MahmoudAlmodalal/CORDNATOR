@@ -1444,9 +1444,40 @@ test('closing courtesies do not hide a wrong report format or a matching resend'
   assert.equal(dueReminderCount(db, now), 0);
 });
 
+test('explicit required-format variants stay scoped to the same named report', t => {
+  const { db, incoming } = fixture(t);
+  const { dueReminderCount } = require('../src/reminders');
+  db.prepare('UPDATE tasks SET due_at=? WHERE id=1').run('2026-05-10T07:00:00Z');
+  const now = new Date('2026-05-10T10:00:00Z');
+  const wrong = 'بعثت التقرير PDF بس الصيغة المطلوبة Word';
+  const corrected = wrong + '، وبعدها أعدت إرسال التقرير بصيغة DOCX';
+  for (const text of [wrong, 'بعثت التقرير PDF بدل صيغة Word المطلوبة',
+    'بعثت التقرير بصيغة PDF بدل ملف Word المطلوب', 'بعثت التقرير PDF بس المطلوب ملف Word',
+    'بعثت التقرير بصيغة PDF لكن الصيغة المطلوبة إكسل، شكرًا',
+    wrong + '، وبعدها رح أرسل التقرير بصيغة DOCX', wrong + '، وبعدها أرسلت تقرير المتابعة بصيغة DOCX']) {
+    assert.equal(classify(text), 'reply', text);
+    assert.equal(replyOutcome(text), 'followup', text);
+  }
+  for (const text of [corrected, 'بعثت التقرير DOCX بس الصيغة المطلوبة Word',
+    'أرسلت تقرير الحضور PDF لكن صيغة تقرير المتابعة المطلوبة Word',
+    'أرسلت تقرير الحضور PDF لكن الصيغة المطلوبة لتقرير المتابعة Word',
+    'بعثت التقرير PDF بس الصيغة المطلوبة Word للتقرير الثاني', 'بعثت التقرير بصيغة PDF']) {
+    assert.equal(replyOutcome(text), 'done', text);
+  }
+  prepareReply(db, incoming(2, wrong));
+  assert.ok(confirmReply(db, 2, 1));
+  assert.equal(candidates(db, 'a')[0].status, 'following');
+  assert.equal(dueReminderCount(db, now), 1);
+  prepareReply(db, incoming(3, corrected));
+  assert.equal(dueReminderCount(db, now), 1);
+  assert.ok(confirmReply(db, 3, 1));
+  assert.equal(candidates(db, 'a')[0].status, 'done');
+  assert.equal(dueReminderCount(db, now), 0);
+});
+
 test('format classifier upgrade refreshes waiting proposals without rewriting confirmed delivery', t => {
   const { db, incoming } = fixture(t);
-  const wrong = 'بعثت التقرير PDF بس المطلوب Word، يعطيك العافية';
+  const wrong = 'بعثت التقرير PDF بس الصيغة المطلوبة Word، يعطيك العافية';
   const corrected = 'بعثت التقرير PDF، بس المطلوب Word. بعدين أعدت إرسال التقرير بصيغة DOCX. شكراً';
   incoming(2, wrong);
   incoming(3, wrong);
@@ -1457,7 +1488,7 @@ test('format classifier upgrade refreshes waiting proposals without rewriting co
     UPDATE messages SET review='pending', outcome='followup', candidate_id=1 WHERE id=4;
     UPDATE tasks SET status='done',last_reply_id=3 WHERE id=1;
     DELETE FROM settings WHERE key='${pendingOutcomeMigrationKey}';
-    INSERT OR IGNORE INTO settings(key,value) VALUES ('pending_reply_outcome_v30','1');
+    INSERT OR IGNORE INTO settings(key,value) VALUES ('pending_reply_outcome_v31','1');
   `);
   initSchema(db);
   initSchema(db);

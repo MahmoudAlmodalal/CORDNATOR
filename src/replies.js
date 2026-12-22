@@ -814,8 +814,9 @@ const reportFormatMatchers = reportFormatFamilies.map(([family, pattern]) => ({ 
 const withFormat = String.raw`(?:بصيغ[ةه]\s+)?`;
 const formatReportLead = String.raw`^(?:(${pagedDocument})${immediatePageClause})?${clauseConnector}?${withFormat}(${reportFormat})`;
 const formatReportEnd = String.raw`${deliveryCourtesy}\s*[.،,؛;!]*$`;
-const wrongReportFormat = new RegExp(String.raw`${formatReportLead}\s+بدلا?(?:\s+من)?\s+${withFormat}(${reportFormat})\s+المطلوب[ةه]?${formatReportEnd}`, 'iu');
-const alternateRequiredFormat = new RegExp(String.raw`${formatReportLead}${immediatePageClause}و?(?:بس|لكن)\s+المطلوب\s+(?:صيغ[ةه]\s+)?(${reportFormat})${formatReportEnd}`, 'iu');
+const requestedFormatNoun = String.raw`(?:(?:ب?صيغ[ةه]|ملف)\s+)?`;
+const wrongReportFormat = new RegExp(String.raw`${formatReportLead}\s+بدلا?(?:\s+من)?\s+${requestedFormatNoun}(${reportFormat})\s+المطلوب[ةه]?${formatReportEnd}`, 'iu');
+const alternateRequiredFormat = new RegExp(String.raw`${formatReportLead}${immediatePageClause}و?(?:بس|لكن)\s+(?:المطلوب\s+${requestedFormatNoun}|الصيغ[ةه]\s+المطلوب[ةه]?\s+)(${reportFormat})${formatReportEnd}`, 'iu');
 const correctedReportFormat = new RegExp(String.raw`^(${pagedDocument})\s+${withFormat}(${reportFormat})${formatReportEnd}`, 'iu');
 const correctedImplicitFormat = new RegExp(String.raw`^(?:و\s*)?(?:بعدين|بعدها|ثم)\s+(?:ارسل|بعث|رفع)ت(ه|ها)\s+${withFormat}(${reportFormat})${formatReportEnd}`, 'iu');
 const normalizedReportFormat = value => reportFormatMatchers.find(({ matches }) => matches.test(value ?? ''))?.family ?? null;
