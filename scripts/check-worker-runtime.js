@@ -2307,6 +2307,8 @@ async function check(bundle, tooling) {
         complete: 'أرسلت التقرير، الإرسال فشل، وبعدين أعدت إرسال التقرير', remindBeforeConfirmation: true },
       { name: 'unnamed-report-send-failure', incomplete: 'أرسلته بس الإرسال فشل',
         complete: 'أرسلته، الإرسال فشل، وبعدين أرسلته من جديد', remindBeforeConfirmation: true },
+      { name: 'unnamed-empty-delivered-file', incomplete: 'رفعته بس الملف طلع فاضي',
+        complete: 'رفعته بس الملف طلع فاضي، وبعدين رفعته من جديد', remindBeforeConfirmation: true },
       { name: 'withdrawn-delivery', incomplete: 'رفعت التقرير، قصدي جهزته بس',
         complete: 'رفعت التقرير', remindBeforeConfirmation: true },
       { name: 'dated-colloquial-promise', incomplete: 'ببعتلك التقرير بكرا',
