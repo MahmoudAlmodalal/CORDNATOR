@@ -1193,6 +1193,25 @@ async function check(bundle, tooling) {
     assert.match(overdueAttempts[0].text, /^الصفحة 1 من \d+\nعدد التكليفات المطابقة: 8$/mu);
     assert.match(overdueAttempts[1].text, /^الصفحة 2 من \d+$/mu);
 
+    const fixedReportReplays = [];
+    for (const [index, filter] of ['2020-01-15', '2020-01'].entries()) {
+      const text = '/pending ' + filter + ' id a';
+      const start = sends.length;
+      await webhook({ message_id: 9911230 + index * 2, text });
+      const pages = sends.slice(start).map(message => message.text);
+      assert.ok(pages.length > 2);
+      assert.match(pages[0], /^الصفحة 1 من \d+\nعدد التكليفات المطابقة: 8$/mu);
+      assert.ok(pages[0].split('\n')[0].includes(filter === '2020-01' ? '2020-01-01 إلى 2020-01-31' : filter));
+      assert.deepEqual(pages.flatMap(page => [...page.matchAll(/ · #(\d+)$/gmu)].map(match => Number(match[1]))),
+        undatedIds.slice(1), 'exclude the undated task without excluding a task whose reminder arrived');
+      const replay = { message_id: 9911231 + index * 2, text };
+      const beforeRejection = sends.length;
+      reportPageOutcomes.set(pages[1], 'rejected');
+      await webhook(replay, null);
+      assert.deepEqual(sends.slice(beforeRejection).map(message => message.text), pages.slice(0, 2));
+      fixedReportReplays.push({ replay, pages });
+    }
+
     // Match the time-independent row, then inspect the entire attempted
     // payload. A fresh request made just across the minute can differ in time.
     const replayDue = { message_id: 9911216, text: dueCommand };
@@ -1235,10 +1254,20 @@ async function check(bundle, tooling) {
       assert.equal(page.reply_parameters?.message_id, replayOverdue.message_id);
       assert.ok(page.text.length <= 4096);
     }
+    for (const { replay, pages } of fixedReportReplays) {
+      const beforeReplay = sends.length;
+      await webhook(replay);
+      await webhook(replay);
+      const remaining = sends.slice(beforeReplay);
+      assert.deepEqual(remaining.map(message => message.text), pages.slice(1));
+      assert.ok(remaining.every(message => message.reply_parameters?.message_id === replay.message_id &&
+        message.text.length <= 4096 && !message.text.includes('عدد التكليفات المطابقة')));
+    }
     assert.deepEqual([edits.length, reminderAttempts.length, downloads.length], undatedEffects);
     await runtime.dispose();
     runtime = undefined;
     console.log('Local workerd resumed overdue tasks and due reminders at page two and kept their original Jerusalem times; a confirmed reminder stayed in the overdue task count only.');
+    console.log('Local workerd resumed numbered fixed-date and fixed-month reports at the rejected page without changing their periods or sending reminders.');
 
     const archiveRepair = new DatabaseSync(undatedReportStore);
     try {
