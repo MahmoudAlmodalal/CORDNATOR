@@ -4687,6 +4687,51 @@ async function check(bundle, tooling) {
     runtime = undefined;
     console.log('Local workerd sent one written-subtraction reminder at 16:50 Jerusalem time after restart, never before it.');
 
+    stateDir = mkdtempSync(join(dataDir, 'written-subtraction-replacement-probe-'));
+    const hypotheticalOriginal = Date.parse('2020-01-16T14:50:00.000Z');
+    const replacementDue = Date.parse('2020-01-16T16:00:00.000Z');
+    const beforeClockReplacement = reminderAttempts.length;
+    runtime = boot({}, hypotheticalOriginal - 1);
+    await webhook({ ...datedRequest, message_id: 2082, text: 'أرسل التقرير بكرا الساعة ٥ إلا عشر دقائق' });
+    const subtractionReplacementCard = 100 + sends.length;
+    assert.match(sends.at(-1).text, /^الموعد: غير محدد$/mu);
+    const oldPeriod = deadlineButton(sends.at(-1), 'مساءً');
+    await runtime.dispose();
+
+    runtime = boot({}, hypotheticalOriginal);
+    await tick(200);
+    assert.equal(reminderAttempts.length, beforeClockReplacement);
+    const typedClockReplacement = { message_id: 2094, text: 'الساعة ٦ المسا',
+      reply_to_message: { message_id: subtractionReplacementCard } };
+    const beforeTypedReplacement = edits.length;
+    await webhook(typedClockReplacement);
+    await webhook(typedClockReplacement);
+    assert.equal(edits.length, beforeTypedReplacement + 1);
+    assert.equal(edits.at(-1).message_id, subtractionReplacementCard);
+    assert.match(edits.at(-1).text, /^الموعد: 2020-01-16 18:00$/mu);
+    await press(subtractionReplacementCard, oldPeriod);
+    assert.match(answers.at(-1).text, /افتح أحدث بطاقة/u);
+    assert.equal(edits.length, beforeTypedReplacement + 1);
+    await tick(200);
+    assert.equal(reminderAttempts.length, beforeClockReplacement);
+    await runtime.dispose();
+    runtime = undefined;
+
+    const replacementStore = new DatabaseSync(findDisposableTracker(stateDir, [2082]), { readOnly: true });
+    try {
+      const saved = replacementStore.prepare('SELECT due_at,due_draft FROM tasks WHERE id=2082').get();
+      assert.equal(saved.due_at, new Date(replacementDue).toISOString());
+      assert.equal(saved.due_draft, null);
+    } finally { replacementStore.close(); }
+
+    runtime = boot({}, replacementDue);
+    await tick(200);
+    await tick(200);
+    assert.deepEqual(reminderAttempts.slice(beforeClockReplacement).map(msg => msg.reply_parameters?.message_id), [subtractionReplacementCard]);
+    await runtime.dispose();
+    runtime = undefined;
+    console.log('Local workerd ignored the old period button and sent one reminder at the replacement clock after restart.');
+
     stateDir = mkdtempSync(join(dataDir, 'prefix-colloquial-clock-probe-'));
     runtime = boot();
     const prefixClock = { ...datedRequest, message_id: 2083, text: 'أرسل التقرير بكرا بعد الظهر الساعة ٥ ونص' };
