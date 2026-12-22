@@ -2243,6 +2243,8 @@ async function check(bundle, tooling) {
       { ...forward, message_id: 1669, text: undefined, audio: { file_id: 'synthetic-private-audio', file_name: 'تم التسليم.ogg' } },
       { ...forward, message_id: 1670, text: undefined, video_note: { file_id: 'synthetic-private-video-note', length: 240, duration: 8 },
         forward_origin: { type: 'channel', date: forward.forward_origin.date, chat: { id: -100012, title: 'قناة تجريبية' }, message_id: 7000 } },
+      { ...forward, message_id: 1672, text: undefined,
+        animation: { file_id: 'synthetic-private-animation', file_name: 'تم التسليم.gif' } },
     ];
     const mediaCards = [];
     const beforeMedia = [reminderAttempts.length, downloads.length];
@@ -2286,7 +2288,7 @@ async function check(bundle, tooling) {
     assert.doesNotMatch(captionedRow, /بلا نصّ أو تعليق محفوظ/u);
     assert.doesNotMatch(sends.at(-1).text, /synthetic-private|تم التسليم|وصف داخلي للصورة التجريبية/u);
     for (const [i, message] of media.entries()) {
-      await webhook({ message_id: 1664 + i, text: `/intake ${message.message_id}` });
+      await webhook({ message_id: 1673 + i, text: `/intake ${message.message_id}` });
       assert.equal(edits.at(-1).message_id, mediaCards[i]);
       assert.equal(edits.at(-1).reply_parameters, undefined);
       assert.ok(edits.at(-1).text.includes(`رسالة #${message.message_id}`));
@@ -2299,7 +2301,7 @@ async function check(bundle, tooling) {
     const mediaStore = new DatabaseSync(mediaFile, { readOnly: true });
     try {
       const archived = mediaStore.prepare('SELECT id,original_text,type,review,task_id FROM messages ORDER BY id').all();
-      assert.deepEqual(archived.map(row => ({ ...row })), [...media, captionedPhoto].map(message => ({
+      assert.deepEqual(archived.map(row => ({ ...row })), [...media, captionedPhoto].sort((a, b) => a.message_id - b.message_id).map(message => ({
         id: message.message_id, original_text: message.caption ?? '', type: 'unknown', review: 'pending', task_id: null,
       })));
       assert.equal(mediaStore.prepare('SELECT count(*) AS total FROM tasks').get().total, 0);
@@ -2310,6 +2312,7 @@ async function check(bundle, tooling) {
     console.log('Local workerd reopened captionless media after an intake index upgrade, keeping an incomplete forwarding date last without creating a task.');
     console.log('Local workerd reopened captionless forwarded voice and audio on the original intake cards after restart without replaying them.');
     console.log('Local workerd kept attachment replies anchored to the coordinator forward, including a circular video, without changing the anchor on edit or replay.');
+    console.log('Local workerd reopened a captionless forwarded animation on its original intake card without downloading it or replaying the forward.');
     console.log('Local workerd marked only the captionless rows in the mixed intake list after restart, without exposing the saved caption.');
 
     stateDir = mkdtempSync(join(dataDir, 'deadline-draft-probe-'));
