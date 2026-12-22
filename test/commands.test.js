@@ -5957,7 +5957,11 @@ test('n8n review help separates looking up a reply from confirming it without pr
   assert.ok(guide.length < 1000);
   assert.match(guide, /\/pending فرز[^\n]+\/intake ٤٢/u);
   assert.match(guide, /\/pending مراجعة تسليم #أحمد/u);
-  assert.match(guide, /\/review ٤٢: افتح الردّ المنتظر[^\n]+قبل تأكيد الربط/u);
+  assert.match(guide, /\/pending رد مقترح #أحمد/u);
+  assert.match(guide, /\/review ٤٢: افتح الردّ المنتظر برقم الرسالة في البوت، لا رقم التكليف[^\n]+\/task ٧/u);
+  assert.match(guide, /لم يتأكّد وصول البطاقة[^\n]+راجع المحادثة الخاصة قبل فتحها/u);
+  assert.match(guide, /راجع التصنيف والتكليف[^\n]+اضغط «تأكيد الربط»/u);
+  assert.match(guide, /إيميل غلط[^\n]+متابعة، لا تسليم[^\n]+البوت لا يتحقّق من البريد/u);
   assert.match(guide, /\/reply ٤٢: افتح ردًّا مؤكّدًا/u);
   assert.match(guide, /\/correction ٤٢[^\n]+أكّدها أو ألغها/u);
   assert.match(guide, /لا يؤكّد ربطًا ولا يغيّر تذكيرًا/u);

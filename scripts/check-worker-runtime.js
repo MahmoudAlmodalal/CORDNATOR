@@ -508,6 +508,19 @@ async function check(bundle, tooling) {
     assert.equal(await syncHelpReply({ message_id: 39, text: '/help sync' }), originalSyncHelp);
     assert.deepEqual([downloads.length, unexpectedPreviewUploads, reminderAttempts.length, edits.length], beforeSyncHelpEffects,
       'reading or replaying the guide must not send workbooks, retry OneDrive, send reminders, or edit cards');
+    const reviewHelp = { message_id: 9900050, text: '/help مراجعة' };
+    const beforeReviewHelp = sends.length;
+    await webhook(reviewHelp);
+    assert.equal(sends.at(-1).reply_parameters?.message_id, reviewHelp.message_id);
+    assert.match(sends.at(-1).text, /\/pending رد مقترح #أحمد/u);
+    assert.match(sends.at(-1).text, /\/review ٤٢[^\n]+لا رقم التكليف[^\n]+\/task ٧/u);
+    assert.match(sends.at(-1).text, /لم يتأكّد وصول البطاقة[^\n]+راجع المحادثة الخاصة/u);
+    assert.match(sends.at(-1).text, /إيميل غلط[^\n]+متابعة، لا تسليم/u);
+    assert.ok(sends.at(-1).text.length < 1000);
+    await restart();
+    await webhook(reviewHelp);
+    assert.equal(sends.length, beforeReviewHelp + 1);
+    assert.deepEqual([downloads.length, unexpectedPreviewUploads, reminderAttempts.length, edits.length], beforeSyncHelpEffects);
     assert.equal(await reportHeldExport(37), originalHeldReport, 'the saved Excel retry time must survive a restart');
     console.log('Local workerd did not replay the sync guide after restart or start the deferred export.');
     assert.ok(await checkDeferred(heldExport) <= beforeRestart, 'a restart must not extend the saved delay');
