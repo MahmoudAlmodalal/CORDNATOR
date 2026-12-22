@@ -80,6 +80,7 @@ async function check(bundle, tooling) {
   let rejectNextCard = false;
   let rejectNextAnswer = false;
   let rejectNextEdit = false;
+  let missingEditCardId = null;
   let unexpectedPreviewUploads = 0;
   let throttleMicrosoftToken = false;
   let oneDriveProbe = null;
@@ -199,6 +200,10 @@ async function check(bundle, tooling) {
           assert.equal(String(message.chat_id), '7');
           if (url.pathname === '/botsynthetic/editMessageText') {
             edits.push(message);
+            if (message.message_id === missingEditCardId) {
+              missingEditCardId = null;
+              return Response.json({ ok: false, error_code: 400, description: 'Bad Request: message to edit not found' }, { status: 400 });
+            }
             if (rejectNextEdit) {
               rejectNextEdit = false;
               return Response.json({ ok: false, error_code: 503 }, { status: 503 });
@@ -2743,7 +2748,32 @@ async function check(bundle, tooling) {
         assert.equal(edits.at(-1).reply_parameters, undefined, 'preserve the existing source link on edit');
         assert.equal(sends.at(-1).reply_parameters?.message_id, resendCardId, 'review points to the exact saved card');
       }
-      const confirmResend = buttonTap(resendCardId, confirmationButton(edits.at(-1)));
+      let reviewCardId = resendCardId;
+      let reviewCard = edits.at(-1);
+      if (scenario.documentFixture) {
+        const staleConfirmation = buttonTap(resendCardId, confirmationButton(reviewCard));
+        const beforeReplacement = sends.length;
+        missingEditCardId = resendCardId;
+        const reopen = { message_id: 1812, text: '/review 1803' };
+        await webhook(reopen);
+        assert.equal(sends.length, beforeReplacement + 1, 'send only the replacement card');
+        reviewCard = sends[beforeReplacement];
+        reviewCardId = 101 + beforeReplacement;
+        assert.notEqual(reviewCardId, resendCardId);
+        assert.match(reviewCard.text, verifyForwardedFile);
+        assert.deepEqual(reviewCard.reply_parameters, { message_id: 1803, allow_sending_without_reply: true });
+        await restart();
+        await webhook(reopen);
+        assert.equal(sends.length, beforeReplacement + 1, 'replaying the lookup does not replace the card again');
+        await webhook({ ...reopen, message_id: 1814 });
+        assert.equal(sends.length, beforeReplacement + 2, 'a fresh lookup only sends a locator');
+        assert.equal(sends.at(-1).reply_parameters?.message_id, reviewCardId);
+        await update(staleConfirmation);
+        await webhook({ message_id: 1813, text: '/pending رد مقترح #أحمد' });
+        assert.match(sends.at(-1).text, /تقرير الحضور[^\n]+ردّ مقترح بانتظار التأكيد[^\n]+\/review 1803/u);
+        assert.equal(reminderAttempts.length, beforeAttachment[0]);
+      }
+      const confirmResend = buttonTap(reviewCardId, confirmationButton(reviewCard));
       await update(confirmResend);
       assert.match(edits.at(-1).text, /أبلغ بالإنجاز/u);
       assert.doesNotMatch(edits.at(-1).text, verifyForwardedFile);
@@ -2786,7 +2816,7 @@ async function check(bundle, tooling) {
         if (scenario.documentFixture) {
           const savedForward = attachmentStore.prepare('SELECT * FROM messages WHERE id=1803').get();
           assert.equal(savedForward.original_text, scenario.complete);
-          assert.equal(savedForward.card_id, resendCardId);
+          assert.equal(savedForward.card_id, reviewCardId);
           assert.doesNotMatch(JSON.stringify(savedForward), privateMetadata);
         }
         const task = attachmentStore.prepare('SELECT status,due_at,last_reminder_for FROM tasks WHERE id=1801').get();
@@ -2799,7 +2829,7 @@ async function check(bundle, tooling) {
         }
       } finally { attachmentStore.close(); }
       if (scenario.documentFixture) {
-        console.log('Local workerd linked the private format check to the exact forwarded copy without requesting or retaining its file metadata.');
+        console.log('Local workerd replaced a deleted format-review card once, preserved its exact source, and rejected its stale confirmation.');
       }
       console.log('Local workerd kept the ' + scenario.name + ' task open until the coordinator confirmed its resend, without replaying reminders.');
     }
