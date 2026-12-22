@@ -5594,19 +5594,23 @@ for (const kind of ['document', 'voice', 'audio']) test(
 });
 
 test('forwarded document format metadata does not verify a caption or confirm a delivery', async t => {
-  const { db, cards, forward, update, chat, api } = fixture(t);
+  const { db, cards, forward, press, update, chat, api } = fixture(t);
   await forward(1, 'أرسل تقرير الحضور بتاريخ 2025-01-10 الساعة ١٦', 42);
   const caption = 'أرسلت تقرير الحضور PDF بدل صيغة Word المطلوبة، وبعدها أعدت إرسال تقرير الحضور بصيغة DOCX';
   const pdf = { file_name: 'synthetic-private-name.pdf', mime_type: 'application/pdf' };
   const docx = { file_name: 'synthetic-private-name.docx',
     mime_type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' };
+  const prompt = /تحقّق من الملف في الرسالة المحوّلة قبل التأكيد/u;
   const cases = [
     { metadata: pdf, caption },
     { metadata: docx, caption },
     { metadata: {}, caption },
     { metadata: pdf },
+    { metadata: docx, caption: 'أرسلت تقرير الحضور PDF بدل Word المطلوب، وبعت تقرير المتابعة DOCX', followup: true },
+    { metadata: docx, caption: 'أرسلت تقرير الحضور بصيغة DOCX', plain: true },
   ];
   const providerCalls = [];
+  api.send = async () => {};
   for (const method of ['getFile', 'download', 'sendDocument']) api[method] = async () => providerCalls.push(method);
   for (const [index, input] of cases.entries()) {
     const message_id = index + 2;
@@ -5626,19 +5630,27 @@ test('forwarded document format metadata does not verify a caption or confirm a 
     assert.equal(row.task_id, null);
     if (input.caption) {
       assert.equal(row.type, 'reply');
-      assert.equal(row.outcome, 'done');
+      assert.equal(row.outcome, input.followup ? 'followup' : 'done');
       assert.equal(row.candidate_id, 1);
       assert.match(card.text, /بانتظار التأكيد/u);
+      if (input.followup || input.plain) assert.doesNotMatch(card.text, prompt);
+      else assert.match(card.text, prompt);
     } else {
       assert.equal(row.type, 'unknown');
       assert.equal(row.outcome, null);
       assert.equal(row.candidate_id, null);
       assert.match(card.text, /لا يوجد نصّ أو تعليق محفوظ/u);
+      assert.doesNotMatch(card.text, prompt);
     }
   }
   assert.deepEqual(providerCalls, []);
   assert.deepEqual({ ...db.prepare('SELECT status,last_reply_id,last_reminder_for FROM tasks WHERE id=1').get() },
     { status: 'waiting', last_reply_id: null, last_reminder_for: null });
+  await update({ message: { chat, from: { id: 11 }, message_id: 10, text: '/review 2' } });
+  assert.match(cards.get(1001).text, prompt);
+  await press(1001, 'تأكيد الربط');
+  assert.doesNotMatch(cards.get(1001).text, prompt);
+  assert.equal(db.prepare('SELECT status FROM tasks WHERE id=1').get().status, 'done');
 });
 
 test('a range typed during a deadline edit does not replace the saved hour', async t => {

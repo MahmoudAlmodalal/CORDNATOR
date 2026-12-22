@@ -859,6 +859,15 @@ function reportFormatMismatch(completion, delivery) {
   return { subject, corrected };
 }
 
+// A private preview can ask for verification without inspecting an attachment.
+function reportsNamedFormatCorrection(text) {
+  const words = messageBodyForIntent(text).replace(/[أإآ]/gu, 'ا');
+  const completion = recognizedFrontedReport(words) ?? findReportedDelivery(words);
+  if (completion?.index !== 0) return false;
+  const format = reportFormatMismatch(completion, words.slice(completion[0].length).trim());
+  return format?.corrected === true && !!format.subject && specificReportTitle.test(format.subject);
+}
+
 // A terminal self-correction can withdraw a delivery claim without a
 // negation: "I uploaded it, I mean I only prepared it." Do not treat every
 // correction as a withdrawal (it may identify a destination or a full resend).
@@ -1173,4 +1182,4 @@ function confirmReply(db, messageId, taskId) {
 }
 
 module.exports = { replyOutcome, candidates, suggestTask, requestAfterReply, unproposedDeliveryIssue, prioritizeDeliveryChoices, deliveryProposalConflict, prepareReply, confirmReply, recompute,
-  groupedProposalCandidates, confirmedReplyOrder, confirmedLink, awaitingReview, excludedFromReview, reportsDeliveryAccessFailure, isFrontedReportReply };
+  groupedProposalCandidates, confirmedReplyOrder, confirmedLink, awaitingReview, excludedFromReview, reportsDeliveryAccessFailure, isFrontedReportReply, reportsNamedFormatCorrection };

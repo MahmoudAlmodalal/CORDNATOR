@@ -2676,6 +2676,7 @@ async function check(bundle, tooling) {
       const missing = attachmentReply(1802, scenario.incomplete, 60);
       const resent = attachmentReply(1803, scenario.complete, 120);
       const beforeAttachment = [reminderAttempts.length, downloads.length];
+      const verifyForwardedFile = /تحقّق من الملف في الرسالة المحوّلة قبل التأكيد/u;
       await webhook(attachmentTask);
       const taskCardId = 100 + sends.length;
       let competingCardId;
@@ -2689,6 +2690,7 @@ async function check(bundle, tooling) {
       await webhook(missing);
       const incompleteCardId = 100 + sends.length;
       if (scenario.competingDeadline) {
+        assert.doesNotMatch(sends.at(-1).text, verifyForwardedFile);
         await webhook({ message_id: 1808, text: '/pending مراجعة متابعة #أحمد' });
         assert.match(sends.at(-1).text, /رسالة #1802[^\n]+التكليف المقترح #1801/u);
         assert.doesNotMatch(sends.at(-1).text, /التكليف المقترح #1810|بعت تقرير المتابعة/u);
@@ -2699,10 +2701,11 @@ async function check(bundle, tooling) {
       await webhook(resent);
       const resendCardId = 100 + sends.length;
       assert.match(sends.at(-1).text, /بانتظار التأكيد/u);
+      if (scenario.competingDeadline) assert.match(sends.at(-1).text, verifyForwardedFile);
       if (scenario.competingTitle) {
         await webhook({ message_id: 1807, text: '/pending مراجعة تسليم #أحمد' });
         assert.match(sends.at(-1).text, /رسالة #1803[^\n]+التكليف المقترح #1801/u);
-        assert.doesNotMatch(sends.at(-1).text, /التكليف المقترح #1810|الإيميل|البريد الإلكتروني|حجم الملف|صندوق الصادر/u);
+        assert.doesNotMatch(sends.at(-1).text, /التكليف المقترح #1810|الإيميل|البريد الإلكتروني|حجم الملف|صندوق الصادر|تحقّق من الملف/u);
       }
 
       await restart();
@@ -2724,9 +2727,11 @@ async function check(bundle, tooling) {
       }
       await webhook({ message_id: 1805, text: '/review 1803' });
       assert.equal(edits.at(-1).message_id, resendCardId);
+      if (scenario.competingDeadline) assert.match(edits.at(-1).text, verifyForwardedFile);
       const confirmResend = buttonTap(resendCardId, confirmationButton(edits.at(-1)));
       await update(confirmResend);
       assert.match(edits.at(-1).text, /أبلغ بالإنجاز/u);
+      assert.doesNotMatch(edits.at(-1).text, verifyForwardedFile);
       await restart();
       const cardCounts = [sends.length, edits.length];
       await webhook(missing);

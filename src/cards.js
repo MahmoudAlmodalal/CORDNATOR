@@ -1,6 +1,6 @@
 'use strict';
 const { trainerChoices, trainerIdentity, formerTrainerReplySelection } = require('./trainers');
-const { candidates, requestAfterReply, unproposedDeliveryIssue, prioritizeDeliveryChoices, deliveryProposalConflict, confirmedLink, replyOutcome, reportsDeliveryAccessFailure, isFrontedReportReply } = require('./replies');
+const { candidates, requestAfterReply, unproposedDeliveryIssue, prioritizeDeliveryChoices, deliveryProposalConflict, confirmedLink, replyOutcome, reportsDeliveryAccessFailure, isFrontedReportReply, reportsNamedFormatCorrection } = require('./replies');
 const { duePrompt, formatDeadline, formatSavedDeadline, readDueDraft } = require('./dates');
 const { kpiHoldRecordWarning } = require('./kpi-hold-receipt');
 const { inspectKpi, inspectKpiGroup, hasLegacyFenceHiddenKpi, hasNumberedKpiHeading, groupedKpiAcknowledged, explicitKpiArchiveDateStatus, implicitKpiPeriod } = require('./trainer-sheet-data');
@@ -129,6 +129,10 @@ function renderCard(db, m, view = {}) {
     }
   }
   const deliveryConflict = pendingReply && task ? deliveryProposalConflict(db, m) : null;
+  if (pendingReply && task && !deliveryConflict && previewOutcome === 'done'
+      && reportsNamedFormatCorrection(m.original_text)) {
+    lines.push('الاقتراح مبني على وصف إعادة الإرسال؛ تحقّق من الملف في الرسالة المحوّلة قبل التأكيد.');
+  }
   if (deliveryConflict) {
     const { suggestedId, noMatch } = deliveryConflict;
     lines.push(noMatch
