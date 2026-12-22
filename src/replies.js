@@ -715,7 +715,7 @@ const mailboxBounceReason = /\s+لان\s+(?:صندوق\s+الوارد\s+(?:مل�
 const failedUploadLead = /(?:^|[\s،,؛;.!])(?:رفعت(?:ه|ها)?|تم (?:ال)?رفع)$/u;
 const uploadFailureSplit = /[،,؛;.!]+\s*|\s+(?=و?(?:بس|لكن)\s+(?:رفع|الرفع|التحميل|فشل)(?![\p{L}\p{M}\p{N}_]))/u;
 // Treat a stopped progress percentage as incomplete only in this transfer clause.
-const failedUpload = /^(?:و?(?:بس|لكن)\s+)?(?:(?:الرفع|رفع\s+(.+?))\s+فشل|فشل\s+(?:الرفع|رفع\s+(.+))|(?:الرفع|التحميل|رفع\s+(.+?))\s+(?:توقف|وقف|انقطع)\s+(?:بالنص|بنصه|في\s+(?:النصف|المنتصف)|قبل\s+ما\s+يكتمل|عند\s+[0-9٠-٩۰-۹]{1,2}\s*[%٪])|(?:الرفع|التحميل|رفع\s+(.+?))\s+(?:علق|عالق))$/u;
+const failedUpload = /^(?:و?(?:بس|لكن)\s+)?(?:(?:الرفع|رفع\s+(?<failedFirst>.+?))\s+فشل|فشل\s+(?:الرفع|رفع\s+(?<failedAfter>.+))|(?:الرفع|التحميل|رفع\s+(?<stoppedSubject>.+?))\s+(?:توقف|وقف|انقطع)\s+(?:بالنص|بنصه|في\s+(?:النصف|المنتصف)|قبل\s+ما\s+يكتمل|(?<progress>عند\s+[0-9٠-٩۰-۹]{1,2}\s*[%٪]))|(?:الرفع|التحميل|رفع\s+(?<stalledSubject>.+?))\s+(?:علق|عالق))$/u;
 const confirmedReupload = /^(?:و\s*)?(?:بعدين|بعدها|ثم)\s+(?:اعدت رفع|تمت اعاده رفع|رفعت)\s+(.+)$/u;
 
 function failedUploadNotice(completion, delivery) {
@@ -724,11 +724,12 @@ function failedUploadNotice(completion, delivery) {
   const clause = (failure ?? '').replace(fileSizeFailureReason, '');
   const match = failedUpload.exec(clause);
   if (!subject || !match) return null;
-  const failedSubject = match[1] ?? match[2] ?? match[3] ?? match[4];
+  const { failedFirst, failedAfter, stoppedSubject, stalledSubject, progress } = match.groups;
+  const failedSubject = failedFirst ?? failedAfter ?? stoppedSubject ?? stalledSubject;
   if (failedSubject && failedSubject !== subject) return null;
   // Only a separate, explicit successful retry of the same named upload
   // overrides the failure, not a promise or an upload of a different file.
-  return { subject, routeNamed: clause !== failure,
+  return { subject, routeNamed: clause !== failure || progress != null,
     unresolved: rest.length > 0 || confirmedReupload.exec(retry ?? '')?.[1] !== subject };
 }
 

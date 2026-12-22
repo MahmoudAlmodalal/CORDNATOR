@@ -1733,6 +1733,28 @@ for (const [kind, uploadReply] of [
   assert.deepEqual(sent, [1000]);
 });
 
+test('stopped upload and its resend propose the named report rather than a newer task', async t => {
+  const now = new Date('2027-01-01T10:00:00Z');
+  const { db, forward, press } = fixture(t, now);
+  const at = now.getTime() / 1000;
+  await forward(1, 'أرسل تقرير الحضور بتاريخ 2027-01-02 الساعة ١٧', 42, at);
+  await forward(2, 'أرسل تقرير المتابعة', 42, at + 10);
+  const task = id => db.prepare('SELECT status,last_reply_id FROM tasks WHERE id=?').get(id);
+  const reply = id => db.prepare('SELECT candidate_id,review FROM messages WHERE id=?').get(id);
+  const untouched = task(2);
+  await forward(3, 'رفعت تقرير الحضور بس الرفع وقف عند ٩٠٪', 42, at + 20);
+  assert.equal(reply(3).candidate_id, 1);
+  await press(1002, 'تأكيد الربط');
+  assert.equal(task(1).status, 'following');
+  await forward(4, 'رفعت تقرير الحضور، الرفع وقف عند ٩٠٪، وبعدين أعدت رفع تقرير الحضور', 42, at + 30);
+  assert.equal(reply(4).candidate_id, 1);
+  assert.equal(task(1).status, 'following');
+  assert.deepEqual(task(2), untouched);
+  await press(1003, 'تأكيد الربط');
+  assert.deepEqual({ ...task(1) }, { status: 'done', last_reply_id: 4 });
+  assert.deepEqual(task(2), untouched);
+});
+
 test('confirming a conditional completion reply leaves the task open', async t => {
   const { db, forward, press } = fixture(t);
   const status = () => db.prepare('SELECT status FROM tasks WHERE id=1').get().status;
