@@ -501,13 +501,6 @@ async function check(bundle, tooling) {
       return reply.text;
     };
     const originalSyncHelp = await syncHelpReply(syncHelpRequest);
-    await restart();
-    const afterHelpRestart = sends.length;
-    await webhook(syncHelpRequest);
-    assert.equal(sends.length, afterHelpRestart, 'a confirmed guide response must not replay after restart');
-    assert.equal(await syncHelpReply({ message_id: 39, text: '/help sync' }), originalSyncHelp);
-    assert.deepEqual([downloads.length, unexpectedPreviewUploads, reminderAttempts.length, edits.length], beforeSyncHelpEffects,
-      'reading or replaying the guide must not send workbooks, retry OneDrive, send reminders, or edit cards');
     const reviewHelp = { message_id: 9900050, text: '/help مراجعة' };
     const beforeReviewHelp = sends.length;
     await webhook(reviewHelp);
@@ -518,9 +511,14 @@ async function check(bundle, tooling) {
     assert.match(sends.at(-1).text, /إيميل غلط[^\n]+متابعة، لا تسليم/u);
     assert.ok(sends.at(-1).text.length < 1000);
     await restart();
+    const afterHelpRestart = sends.length;
+    assert.equal(afterHelpRestart, beforeReviewHelp + 1);
+    await webhook(syncHelpRequest);
     await webhook(reviewHelp);
-    assert.equal(sends.length, beforeReviewHelp + 1);
-    assert.deepEqual([downloads.length, unexpectedPreviewUploads, reminderAttempts.length, edits.length], beforeSyncHelpEffects);
+    assert.equal(sends.length, afterHelpRestart, 'confirmed guide responses must not replay after restart');
+    assert.equal(await syncHelpReply({ message_id: 39, text: '/help sync' }), originalSyncHelp);
+    assert.deepEqual([downloads.length, unexpectedPreviewUploads, reminderAttempts.length, edits.length], beforeSyncHelpEffects,
+      'reading or replaying either guide must not send workbooks, retry OneDrive, send reminders, or edit cards');
     assert.equal(await reportHeldExport(37), originalHeldReport, 'the saved Excel retry time must survive a restart');
     console.log('Local workerd did not replay the sync guide after restart or start the deferred export.');
     assert.ok(await checkDeferred(heldExport) <= beforeRestart, 'a restart must not extend the saved delay');

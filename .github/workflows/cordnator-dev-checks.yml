@@ -44,11 +44,11 @@ jobs:
           env -i PATH="$PATH" HOME="$tmp/home" CI=1 WRANGLER_SEND_METRICS=false CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV=false \
             "$tmp/cli/node_modules/.bin/wrangler" deploy --dry-run --config wrangler.jsonc --outdir "$tmp/bundle"
           test -s "$tmp/bundle/worker.js"
-          # The full restart suite can reach 150s on smaller runners.
-          # Keep a bounded timeout with headroom for the final scenarios and disposal.
+          # The full restart suite can exceed three minutes on hosted runners.
+          # Allow the final probes and disposal under a bounded five-minute cap.
           smoke_status=0
           env -i PATH="$PATH" HOME="$tmp/home" CI=1 WRANGLER_SEND_METRICS=false CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV=false \
-            timeout --kill-after=5s 180s node scripts/check-worker-runtime.js "$tmp/bundle/worker.js" "$tmp/cli" || smoke_status=$?
+            timeout --kill-after=5s 300s node scripts/check-worker-runtime.js "$tmp/bundle/worker.js" "$tmp/cli" || smoke_status=$?
           if [ "$smoke_status" -eq 124 ] || [ "$smoke_status" -eq 137 ]; then
             echo "::error::Worker runtime smoke timed out or was killed; see the last completed probe above."
           fi
