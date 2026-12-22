@@ -716,6 +716,8 @@ const failedUploadLead = /(?:^|[\s،,؛;.!])(?:رفعت(?:ه|ها)?|تم (?:ال
 const uploadFailureSplit = /[،,؛;.!]+\s*|\s+(?=و?(?:بس|لكن)\s+(?:رفع|الرفع|التحميل|فشل)(?![\p{L}\p{M}\p{N}_]))/u;
 // Treat a stopped progress percentage as incomplete only in this transfer clause.
 const failedUpload = /^(?:و?(?:بس|لكن)\s+)?(?:(?:الرفع|رفع\s+(?<failedFirst>.+?))\s+فشل|فشل\s+(?:الرفع|رفع\s+(?<failedAfter>.+))|(?:الرفع|التحميل|رفع\s+(?<stoppedSubject>.+?))\s+(?:توقف|وقف|انقطع)\s+(?:بالنص|بنصه|في\s+(?:النصف|المنتصف)|قبل\s+ما\s+يكتمل|(?<progress>عند\s+[0-9٠-٩۰-۹]{1,2}\s*[%٪]))|(?:الرفع|التحميل|رفع\s+(?<stalledSubject>.+?))\s+(?:علق|عالق))$/u;
+// A progress meter measures transfer, not whether the file is ready to use.
+const uploadProcessing = /^(?:و?(?:بس|لكن)\s+)?(?:الرفع|التحميل|رفع\s+(?<processingSubject>.+?))\s+(?:(?:وصل\s+(?:الى\s+)?)?[1١۱][0٠۰]{2}\s*[%٪]\s+و?\s*)?(?:لسه\s+|لسا\s+)?(?:قيد|تحت)\s+المعالج[ةه]$/u;
 const confirmedReupload = /^(?:و\s*)?(?:بعدين|بعدها|ثم)\s+(?:اعدت رفع|تمت اعاده رفع|رفعت)\s+(.+)$/u;
 
 function failedUploadNotice(completion, delivery) {
@@ -723,13 +725,14 @@ function failedUploadNotice(completion, delivery) {
   const [subject, failure, retry, ...rest] = delivery.replace(/[.!]+$/u, '').split(uploadFailureSplit).map(clause => clause.trim());
   const clause = (failure ?? '').replace(fileSizeFailureReason, '');
   const match = failedUpload.exec(clause);
-  if (!subject || !match) return null;
-  const { failedFirst, failedAfter, stoppedSubject, stalledSubject, progress } = match.groups;
-  const failedSubject = failedFirst ?? failedAfter ?? stoppedSubject ?? stalledSubject;
+  const processing = match ? null : uploadProcessing.exec(clause);
+  if (!subject || (!match && !processing)) return null;
+  const { failedFirst, failedAfter, stoppedSubject, stalledSubject, progress } = match?.groups ?? {};
+  const failedSubject = failedFirst ?? failedAfter ?? stoppedSubject ?? stalledSubject ?? processing?.groups.processingSubject;
   if (failedSubject && failedSubject !== subject) return null;
   // Only a separate, explicit successful retry of the same named upload
   // overrides the failure, not a promise or an upload of a different file.
-  return { subject, routeNamed: clause !== failure || progress != null,
+  return { subject, routeNamed: clause !== failure || progress != null || processing != null,
     unresolved: rest.length > 0 || confirmedReupload.exec(retry ?? '')?.[1] !== subject };
 }
 

@@ -1755,6 +1755,47 @@ test('stopped upload and its resend propose the named report rather than a newer
   assert.deepEqual(task(2), untouched);
 });
 
+test('a file still processing at 100% keeps the named task open until a confirmed resend', async t => {
+  const { replyOutcome } = require('../src/replies');
+  for (const reply of ['رفعت التقرير بس الرفع قيد المعالجة',
+    'رفعت التقرير لكن التحميل وصل إلى 100% وتحت المعالجة',
+    'رفعت تقرير الحضور، لكن رفع تقرير الحضور وصل ۱۰۰٪ وقيد المعالجة',
+    'رفعت التقرير بس الرفع ١٠٠٪ ولسه قيد المعالجة',
+    'رفعت التقرير بس الرفع وصل ١٠٠٪ وقيد المعالجة، وبعدين رفعت الفيديو',
+    'رفعت التقرير بس الرفع وصل ١٠٠٪ وقيد المعالجة، وبعدين رح أعيد رفع التقرير']) {
+    assert.equal(replyOutcome(reply), 'followup', reply);
+  }
+  for (const reply of ['رفعت التقرير وكان التحميل ١٠٠٪',
+    'رفعت التقرير، ورفع الفيديو قيد المعالجة',
+    'رفعت التقرير لكن رفع الفيديو وصل ١٠٠٪ وقيد المعالجة',
+    'رفعت التقرير والمشرف قيد المراجعة',
+    'رفعت تقرير الحضور بس الرفع ١٠٠٪ ولسه قيد المعالجة، وبعدها أعدت رفع تقرير الحضور']) {
+    assert.equal(replyOutcome(reply), 'done', reply);
+  }
+  const now = new Date('2027-01-01T10:00:00Z');
+  const { db, forward, press } = fixture(t, now);
+  const at = now.getTime() / 1000;
+  await forward(1, 'أرسل تقرير الحضور بتاريخ 2027-01-02 الساعة ١٧', 42, at);
+  await forward(2, 'أرسل تقرير المتابعة', 42, at + 10);
+  const task = id => db.prepare('SELECT status,last_reply_id FROM tasks WHERE id=?').get(id);
+  const reply = id => db.prepare('SELECT candidate_id,outcome FROM messages WHERE id=?').get(id);
+  const untouched = task(2);
+  const due = new Date('2027-01-02T15:00:00Z');
+  await forward(3, 'رفعت تقرير الحضور بس الرفع وصل ١٠٠٪ وقيد المعالجة', 42, at + 20);
+  assert.deepEqual({ ...reply(3) }, { candidate_id: 1, outcome: 'followup' });
+  await press(1002, 'تأكيد الربط');
+  assert.equal(task(1).status, 'following');
+  assert.equal(dueReminderCount(db, due), 1);
+  await forward(4, 'رفعت تقرير الحضور، رفع تقرير الحضور ١٠٠٪ ولسه قيد المعالجة، وبعدها أعدت رفع تقرير الحضور', 42, at + 30);
+  assert.deepEqual({ ...reply(4) }, { candidate_id: 1, outcome: 'done' });
+  assert.equal(task(1).status, 'following');
+  assert.equal(dueReminderCount(db, due), 1);
+  await press(1003, 'تأكيد الربط');
+  assert.deepEqual({ ...task(1) }, { status: 'done', last_reply_id: 4 });
+  assert.equal(dueReminderCount(db, due), 0);
+  assert.deepEqual(task(2), untouched);
+});
+
 test('confirming a conditional completion reply leaves the task open', async t => {
   const { db, forward, press } = fixture(t);
   const status = () => db.prepare('SELECT status FROM tasks WHERE id=1').get().status;
