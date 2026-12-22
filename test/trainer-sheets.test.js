@@ -79,12 +79,20 @@ test('an exact Arabic percentage phrase preserves KPI boundaries and grouped rev
     { criterion: 2, week: 4, month: '2026-12', score: 0.805, notes: note });
   assert.equal(classify(december + ' بنسبة ٨٠٪'), 'note');
   assert.equal(explicitKpiMonth(december + ' بنسبة ٨٠٪'), '2026-12');
-  const bundle = base + ' بنسبة ٨٠٪\nتقييم جودة التلاخيص للأسبوع الرابع: ٦٠٪';
-  assert.equal(hasMultipleKpiScores(bundle), true);
+  assert.deepEqual(kpiEntry(december + ' بنسبة \u061c٪\u200f٨٠٫٥\u200e\r\n' + note),
+    { criterion: 2, week: 4, month: '2026-12', score: 0.805, notes: note });
+  const conventional = 'تقييم جودة التلاخيص للأسبوع الرابع: ٦٠٪';
+  for (const phrased of [base + ' بنسبة ٨٠٪', december + ' بنسبة ٪٨٠']) {
+    assert.equal(hasMultipleKpiScores(phrased + '\n' + conventional), true);
+    assert.equal(hasMultipleKpiScores(conventional + '\n' + phrased), true);
+  }
 
   for (const text of [
     base + ' بنسبة ٨٠', base + 'بنسبة ٨٠٪', base + ' بنسبة٨٠٪', base + ' بنسبة بنسبة ٨٠٪',
     base + ' بنسبة تقريبًا ٨٠٪', base + ' بنسبة ٨٠٪ أو ٩٠٪', base + ' بنسبة ١٠١٪', base + ' بنسبة -١٪',
+    base + ' ٪٨٠', base + ' بنسبة٪٨٠', base + ' بنسبة %٨٠', base + ' بنسبة ٪٨٠٪', base + ' بنسبة ٪١٠١',
+    base + ' بنسبة ٪-١', base + ' بنسبة ٪٨٠ أو ٪٩٠', base + ' بنسبة ٪٨\u200f٠',
+    base + ' شهر ٢٠٢٦-١٣ بنسبة ٪٨٠',
     'تقييم جودة الشرح العام للأسبوع الرابع بنسبة ٨٠٪',
     base + ' شهر ٢٠٢٦-١٣ بنسبة ٨٠٪', december + ' شهر ٢٠٢٧-٠١ بنسبة ٨٠٪',
     december + ' للأسبوع الأول بنسبة ٨٠٪',
@@ -7338,8 +7346,8 @@ test('an entirely numbered KPI list is a held bundle, not an individual score', 
   assert.equal(hasMultipleKpiScores(['١. ملاحظة عادية', b, b].join('\n')), false);
 });
 
-for (const phrasedScore of [false, true]) test(
-  `grouped evaluations stay archived without partially syncing (${phrasedScore ? 'mixed delimiters' : 'colons'})`, async t => {
+for (const mode of ['colons', 'trailing phrase first', 'leading phrase second']) test(
+  `grouped evaluations stay archived without partially syncing (${mode})`, async t => {
   const db = openDb();
   t.after(() => db.close());
   const trainer = { id: 'a', name: 'مدرب تجريبي', telegram_id: 42,
@@ -7360,8 +7368,10 @@ for (const phrasedScore of [false, true]) test(
   const deliver = update => handleUpdate(db, update, { chatId: 7, coordinatorId: 7 }, bot, now);
   const forward = (message_id, text, origin = { type: 'user', sender_user: { id: 42 }, date }) =>
     deliver({ message: { message_id, chat, from, date, text, forward_origin: origin } });
-  const scoreA = 'تقييم جودة الشرح للأسبوع ٤ شهر ٢٠٢٦-١٢' + (phrasedScore ? ' بنسبة ' : ': ') + '٨٠٪';
-  const scoreB = 'تقييم جودة التلاخيص للأسبوع ١ شهر ٢٠٢٧-٠١: ٩٠٪';
+  const scoreA = 'تقييم جودة الشرح للأسبوع ٤ شهر ٢٠٢٦-١٢' + (mode === 'trailing phrase first' ? ' بنسبة ' : ': ') + '٨٠٪';
+  const scoreB = 'تقييم جودة التلاخيص للأسبوع ١ شهر ٢٠٢٧-٠١' +
+    (mode === 'leading phrase second' ? ' بنسبة ٪٩٠' : ': ٩٠٪');
+  const outOfRangeB = scoreB.replace('٩٠', '١٠١');
   const combined = scoreA + '\n' + scoreB;
   assert.equal(kpiEntry(combined).notes, scoreB, 'legacy record parsing is unchanged');
   const conflicting = scoreA + '\n' + scoreA.replace('٨٠٪', '٩٠٪');
@@ -7393,7 +7403,7 @@ for (const phrasedScore of [false, true]) test(
   assert.deepEqual({ ...saved(4) }, { original_text: planWithScores, type: 'note', review: 'pending', trainer_id: 'a' });
   assert.match(cards.get(102).text, warning);
   assert.match(cards.get(103).text, warning);
-  for (const [messageId, invalid] of [[7, scoreB.replace('٢٠٢٧-٠١', '٢٠٢٧-١٣')], [8, scoreB.replace('٩٠٪', '١٠١٪')]]) {
+  for (const [messageId, invalid] of [[7, scoreB.replace('٢٠٢٧-٠١', '٢٠٢٧-١٣')], [8, outOfRangeB]]) {
     const archived = scoreA + '\n' + invalid;
     await forward(messageId, archived);
     assert.deepEqual({ ...saved(messageId) }, { original_text: archived, type: 'note', review: 'pending', trainer_id: 'a' });
@@ -7402,7 +7412,7 @@ for (const phrasedScore of [false, true]) test(
     assert.match(cardText, messageId === 7 ? invalidPeriod : invalidScore);
     assert.doesNotMatch(cardText, messageId === 7 ? invalidScore : invalidPeriod);
   }
-  const both = [scoreA, '٢. ' + scoreB, '٣) ' + scoreB.replace('٢٠٢٧-٠١', '٢٠٢٧-١٣'), '٤. ' + scoreB.replace('٩٠٪', '١٠١٪')].join('\n');
+  const both = [scoreA, '٢. ' + scoreB, '٣) ' + scoreB.replace('٢٠٢٧-٠١', '٢٠٢٧-١٣'), '٤. ' + outOfRangeB].join('\n');
   await forward(9, both);
   assert.deepEqual({ ...saved(9) }, { original_text: both, type: 'note', review: 'pending', trainer_id: 'a' });
   assert.match(cards.get(106).text, invalidPeriod);

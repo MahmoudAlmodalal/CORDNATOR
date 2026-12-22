@@ -118,7 +118,7 @@ const kpiScoreSpacing = String.raw`[\s\u061c\u200e\u200f]*`;
 const kpiScoreEnd = String.raw`${kpiScoreSpacing}(?:[.۔]${kpiScoreSpacing})?$`;
 const trailingPercentScore = new RegExp(String.raw`^(?:تقييم|KPI)\s+(.+?)\s*[:=]?${kpiScoreSpacing}${kpiAmount}${kpiScoreSpacing}[%٪]${kpiScoreEnd}`, 'iu');
 // Some RTL editors put the Arabic percent sign first. Require an explicit score delimiter.
-const leadingPercentScore = new RegExp(String.raw`^(?:تقييم|KPI)\s+(.+?[^\s:=])\s*[:=]${kpiScoreSpacing}٪${kpiScoreSpacing}${kpiAmount}${kpiScoreEnd}`, 'iu');
+const leadingPercentScore = new RegExp(String.raw`^(?:تقييم|KPI)\s+(.+?[^\s:=])(?:\s*[:=]|\s+بنسبة\s+)${kpiScoreSpacing}٪${kpiScoreSpacing}${kpiAmount}${kpiScoreEnd}`, 'iu');
 
 // A complete score may use the spoken delimiter “بنسبة” instead of a colon.
 const phrasedPercentScore = new RegExp(String.raw`^(?:تقييم|KPI)\s+(.+?[^\s:=])\s+بنسبة\s+${kpiScoreSpacing}${kpiAmount}${kpiScoreSpacing}[%٪]${kpiScoreEnd}`, 'iu');

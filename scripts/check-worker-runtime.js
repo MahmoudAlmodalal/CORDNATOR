@@ -1519,7 +1519,7 @@ async function check(bundle, tooling) {
     const groupedText = [
       'تقييم جودة الشرح للأسبوع ٤ شهر ٢٠٢٦-١٢ بنسبة ٨٠٪',
       String.fromCharCode(96).repeat(3), // A copied fence with no closing marker.
-      'تقييم جودة التلاخيص للأسبوع ١ شهر ٢٠٢٧-١٣: ٩٠٪',
+      'تقييم جودة التلاخيص للأسبوع ١ شهر ٢٠٢٧-١٣ بنسبة ٪٩٠',
       'تقييم جودة الشرح للأسبوع ٤ شهر ٢٠٢٦-١٢: ١٠١٪',
     ].join('\n');
     const groupedForward = { ...forward, message_id: 1201, text: groupedText };
