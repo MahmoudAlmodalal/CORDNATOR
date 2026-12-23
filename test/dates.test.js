@@ -843,6 +843,25 @@ test('written additive minutes need a minute unit and preserve the stated period
   assert.equal(alternative.draft.hour,null);
 });
 
+test('compound and singular written minute quantities cannot collapse to an hour boundary', () => {
+  const anchor='2026-12-31T13:00:00Z';
+  for (const [tail,minute] of [
+    ['ودقيقة واحدة','01'], ['ودقيقتين','02'], ['وإحدى عشرة دقيقة','11'],
+    ['وخمس عشرة دقيقة','15'], ['وواحد وعشرين دقيقة','21'],
+    ['وخمس وعشرين دقيقة','25'], ['وتسع وخمسين دقيقة','59'],
+  ]) assert.equal(parseDue('أرسل التقرير بكرا الساعة ٥ '+tail+' مساء',anchor).dueAt,'2027-01-01T15:'+minute+':00.000Z',tail);
+  assert.equal(parseDue('التسليم بكرا الساعة ١٧ وخمسة وعشرين دقيقة',anchor).dueAt,'2027-01-01T15:25:00.000Z');
+  const pending=parseDue('التسليم بكرا الساعة ٥ وخمس وعشرين دقيقة',anchor);
+  assert.equal(pending.dueAt,null);
+  assert.equal(clarifyDue(pending.draft,'pm').dueAt,'2027-01-01T15:25:00.000Z');
+  for (const tail of ['وستين دقيقة','وواحد وستين دقيقة']) {
+    const bad=parseDue('التسليم بكرا الساعة ١٧ '+tail,anchor);
+    assert.equal(bad.dueAt,null,tail);
+    assert.equal(bad.draft?.hour,null,tail);
+  }
+  assert.equal(parseDue('التسليم بكرا الساعة ١٧ وخمس وعشرين صفحة',anchor).dueAt,'2027-01-01T15:00:00.000Z');
+});
+
 test('written minute amounts use the same subtraction and ambiguity rules as digits', () => {
   const anchor = '2026-12-31T13:00:00Z';
   for (const text of [

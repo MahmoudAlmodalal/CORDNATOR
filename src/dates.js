@@ -271,9 +271,23 @@ const namedHour = String.raw`(?:${hourWords})(?![\p{L}\p{M}\p{N}_])`;
 // Written quantities must have an explicit minute unit. Reuse the
 // small count vocabulary without broadening calendar-day parsing.
 const writtenMinuteTens = new Map([['عشرين',20],['عشرون',20],['ثلاثين',30],['تلاتين',30],['ثلاثون',30],
-  ['اربعين',40],['اربعون',40],['خمسين',50],['خمسون',50]]);
-const writtenMinuteAmount = String.raw`(?:${writtenCount}|${[...writtenMinuteTens.keys()].join('|')})`;
-const writtenMinuteSuffix = String.raw`و[^\S\r\n\u2028\u2029]*${writtenMinuteAmount}${inlineSpace}(?:دقيق[ةه]|دقائق|دقايق)(?![\p{L}\p{M}\p{N}_])`;
+  ['اربعين',40],['اربعون',40],['خمسين',50],['خمسون',50],['ستين',60],['ستون',60],
+  ['سبعين',70],['سبعون',70],['ثمانين',80],['ثمانون',80],['تسعين',90],['تسعون',90]]);
+const minuteUnits = new Map([['واحد',1],['واحدة',1],['احد',1],['احدى',1],['اثنين',2],['اثنتين',2],
+  ['اثنتا',2],['اثنا',2],['اثني',2],['اثنتي',2],['ثنتين',2],['تنتين',2]]);
+for (const [stem, value] of writtenCountStems) {
+  if (value < 10) for (const suffix of ['', 'ة', 'ه']) minuteUnits.set(stem + suffix, value);
+}
+const minuteUnitWords = [...minuteUnits.keys()].sort((a,b)=>b.length-a.length).join('|');
+const minuteTensWords = [...writtenMinuteTens.keys()].join('|');
+const minuteJoin = String.raw`[^\S\r\n\u2028\u2029]*و[^\S\r\n\u2028\u2029]*`;
+const minuteCompound = String.raw`(?:${minuteUnitWords})${minuteJoin}(?:${minuteTensWords})`;
+const minuteTeen = String.raw`(?:${minuteUnitWords})${inlineSpace}عشر[ةه]?`;
+const writtenMinuteAmount = String.raw`(?:${minuteCompound}|${minuteTeen}|${writtenCount}|${minuteUnitWords}|${minuteTensWords})`;
+const minuteAfterAnd = String.raw`و[^\S\r\n\u2028\u2029]*`;
+const minuteUnit = String.raw`(?:دقيق[ةه]|دقائق|دقايق)`;
+const singleOrDualMinutes = String.raw`(?:دقيق[ةه](?:${inlineSpace}واحد[ةه]?)?|دقيقت(?:ين|ان))`;
+const writtenMinuteSuffix = String.raw`${minuteAfterAnd}(?:${writtenMinuteAmount}${inlineSpace}${minuteUnit}|${singleOrDualMinutes})(?![\p{L}\p{M}\p{N}_])`;
 const numberedMinutes = String.raw`و\s*\d+(?:\s*(?:دقيق[ةه]|دقائق|دقايق)(?![\p{L}\p{M}\p{N}_])|(?=\s*(?:(?:${clockQualifierWords})(?![\p{L}\p{M}\p{N}_])|[.،,؛!?؟)]|$)))`;
 // A third can describe part of a report. Accept it only where a clock can end.
 const clockPhraseEnd = String.raw`(?=\s*(?:(?:${clockQualifierWords}|بتوقيت)(?![\p{L}\p{M}\p{N}_])|[.،,؛!?؟)]|$))`;
@@ -285,7 +299,18 @@ const subtractionPrefix = String.raw`الا${inlineSpace}`;
 const subtractMinutes = String.raw`${subtractionPrefix}${subtractionAmount}${inlineSpace}(?:دقيق[ةه]|دقائق|دقايق)(?![\p{L}\p{M}\p{N}_])`;
 const subtractionCount = new RegExp(String.raw`^${subtractionPrefix}(${subtractionAmount})${inlineSpace}`, 'u');
 const clockFraction = String.raw`${otherClockFractions}|${thirdHourWords}${clockPhraseEnd}|${subtractMinutes}|${writtenMinuteSuffix}|${numberedMinutes}`;
-const writtenMinuteCount = new RegExp(String.raw`^و[^\S\r\n\u2028\u2029]*(${writtenMinuteAmount})${inlineSpace}`, 'u');
+const writtenMinuteCount = new RegExp(String.raw`^${minuteAfterAnd}(${writtenMinuteAmount})${inlineSpace}${minuteUnit}$`, 'u');
+const writtenSingleOrDual = new RegExp(String.raw`^${minuteAfterAnd}(${singleOrDualMinutes})$`, 'u');
+const writtenCompoundCount = new RegExp(String.raw`^(${minuteUnitWords})${minuteJoin}(${minuteTensWords})$`, 'u');
+const writtenTeenCount = new RegExp(String.raw`^(${minuteUnitWords})${inlineSpace}عشر[ةه]?$`, 'u');
+function minuteWordValue(words) {
+  const compound = writtenCompoundCount.exec(words);
+  if (compound) return minuteUnits.get(compound[1]) + writtenMinuteTens.get(compound[2]);
+  const teen = writtenTeenCount.exec(words);
+  if (teen) return 10 + minuteUnits.get(teen[1]);
+  return writtenMinuteTens.get(words) ?? minuteUnits.get(words) ??
+    writtenCountStems.get(words.replace(/[ةه]$/u,'')) ?? 60;
+}
 const hourName = word => writtenHours.get(word?.replace(/\s+/gu, ' '));
 const labeledClock = new RegExp(String.raw`الساع[ةه]\s*(\d[\d:]*|${namedHour})(?:\s*(${clockFraction})(?![\p{L}\p{M}\p{N}_]))?`, 'u');
 const standaloneClock = new RegExp(String.raw`^(?:(الساع[ةه])\s*)?(\d{1,2}|${namedHour})(?:\s*(${clockFraction}))?(?:\s*(${clockQualifierWords}))?$`, 'u');
@@ -550,10 +575,9 @@ function spokenMinutes(tail) {
     return { beforeHour: true, minute: subtraction > 0 && subtraction < 60 ? 60 - subtraction : 60 };
   }
   const written = writtenMinuteCount.exec(tail ?? '')?.[1];
-  if (written != null) {
-    return { beforeHour: false, minute: writtenMinuteTens.get(written) ??
-      writtenCountStems.get(written.replace(/[ةه]$/u, '')) ?? 60 };
-  }
+  if (written != null) return { beforeHour: false, minute: minuteWordValue(written) };
+  const singleOrDual = writtenSingleOrDual.exec(tail ?? '')?.[1];
+  if (singleOrDual != null) return { beforeHour: false, minute: singleOrDual.startsWith('دقيقت') ? 2 : 1 };
   const digits = tail?.match(/^و\s*(\d+)/u)?.[1];
   const third = /(?:ثلث|تلت)$/u.test(tail ?? '');
   const minute = digits != null ? Number(digits) : third ? (beforeHour ? 40 : 20)

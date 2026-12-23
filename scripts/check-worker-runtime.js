@@ -5037,6 +5037,8 @@ async function check(bundle, tooling, deliveryShard, deliveryScenarios) {
         text: 'أرسل التقرير بكرا ١٧ إلا عشر دقائق' },
       { name: 'written-additive-minutes', id: 2089, due: '2020-01-16T15:05:00.000Z', clock: '17:05',
         text: 'أرسل التقرير بكرا الساعة خمسة وخمس دقائق مساء' },
+      { name: 'written-compound-minutes', id: 2099, due: '2020-01-16T15:25:00.000Z', clock: '17:25',
+        text: 'أرسل التقرير بكرا الساعة خمسة وخمس وعشرين دقيقة مساء' },
     ]) {
       stateDir = mkdtempSync(join(dataDir, writtenFixture.name + '-probe-'));
       const subtractionDue = Date.parse(writtenFixture.due);
