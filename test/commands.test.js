@@ -5172,6 +5172,9 @@ test('/planmissing privately lists exact missing plan rows including closed and 
     add(48, start, old, 'b');
     for (let id = 49; id <= 59; id++) add(id, start);
     add(60, null, '2026-02-30T12:00:00Z', 'a', 'waiting', 60, 'fixture bad date');
+    db.prepare('UPDATE messages SET draft=? WHERE id IN (43,48,59)').run('{"private":"correction"}');
+    db.prepare('UPDATE tasks SET due_draft=? WHERE id IN (42,43,48,59)').run('{"page":"2026-02-01","day":"2026-02-01","hour":null,"minute":0,"period":null}');
+
   });
   options.trainers = [
     { id: 'a', name: 'أحمد', alias: 'أحمد', google_sheets: { '2025-12': 'private-workbook' } },
@@ -5191,6 +5194,12 @@ test('/planmissing privately lists exact missing plan rows including closed and 
   assert.equal(sent.length, 1);
   assert.equal(sent[0].replyTo, 170);
   assert.match(sent[0].text, /^إجمالي التكليفات المطابقة محليًا: 14$/mu);
+  assert.match(sent[0].text,/^تحتاج مراجعة مسودّة تصحيح قبل ربط الملف: 1$/mu);
+  assert.match(sent[0].text,/^اختيارات موعد لم تُحفظ بعد \(الشهر المحفوظ\): 2$/mu);
+  assert.match(sent[0].text,/قد يشمل العددان التكليف نفسه/u);
+  assert.match(sent[0].text,/مسودّات هذا المدرّب: \/pending تصحيح id a/u);
+  assert.doesNotMatch(sent[0].text,/\/planpreview 59\b|2026-02-01/u);
+
   assert.match(sent[0].text, /^عدد التكليفات في هذه الصفحة: 10$/mu);
   assert.match(sent[0].text, /\/task 41 · الموعد المحفوظ: 2026-01-01 · \/planpreview 41/u); // A completed task moved to January.
   assert.match(sent[0].text, /\/task 42 · تاريخ الطلب: 2026-01-01/u); // Original date wins over the later receipt.
@@ -5207,6 +5216,9 @@ test('/planmissing privately lists exact missing plan rows including closed and 
   assert.deepEqual([...sent.at(-1).text.matchAll(/\/task (\d+)/gu)].map(x => Number(x[1])), [56, 57, 58, 59]);
   assert.match(sent.at(-1).text, /\/task 59 · الموعد المحفوظ: 2026-01-01/u);
   assert.match(sent.at(-1).text, /^عدد التكليفات في هذه الصفحة: 4$/mu);
+  assert.match(sent.at(-1).text,/\/planpreview 59[^\n]+مسودّة التصحيح[^\n]+اختيار الموعد/u);
+  assert.match(sent.at(-1).text,/مسودّات هذا المدرّب: \/pending تصحيح id a/u);
+  assert.doesNotMatch(sent.at(-1).text,/تحتاج مراجعة مسودّة تصحيح قبل ربط الملف:|اختيارات موعد لم تُحفظ بعد \(الشهر المحفوظ\):/u);
   assert.doesNotMatch(sent.at(-1).text, /إجمالي التكليفات المطابقة/u);
   await request('/planmissing ٢٠٢٦-٠١ #أحمد', api, 172);
   assert.match(sent.at(-1).text, /أكثر من مدرّب/u);
@@ -5221,17 +5233,20 @@ test('/planmissing privately lists exact missing plan rows including closed and 
   assert.match(sent.at(-1).text, /2026-01: 14 · \/planmissing 2026-01 id a/u);
   await request('/planmissing 2026-03 id a', api, 189);
   assert.match(sent.at(-1).text, /^إجمالي التكليفات المطابقة محليًا: 0$/mu);
+  assert.doesNotMatch(sent.at(-1).text,/مسودّات هذا المدرّب:|اختيارات موعد لم تُحفظ بعد/u);
   const move = openDb(filename);
   try { move.prepare('UPDATE tasks SET due_at=? WHERE id=59').run(old); }
   finally { move.close(); }
   await request(first, api, 190);
   assert.match(sent.at(-1).text, /^إجمالي التكليفات المطابقة محليًا: 13$/mu);
+  assert.match(sent.at(-1).text,/^اختيارات موعد لم تُحفظ بعد \(الشهر المحفوظ\): 1$/mu);
+  assert.doesNotMatch(sent.at(-1).text,/تحتاج مراجعة مسودّة تصحيح قبل ربط الملف:|مسودّات هذا المدرّب:/u);
   await request(next, api, 191);
   assert.match(sent.at(-1).text, /^عدد التكليفات في هذه الصفحة: 3$/mu);
   assert.doesNotMatch(sent.at(-1).text, /\/planpreview 59/u);
   await request('/sync 2026-01 id a', api, 192);
   assert.match(sent.at(-1).text, /2026-01: 13 · \/planmissing 2026-01 id a/u);
-  for (const { text } of sent) assert.doesNotMatch(text, /عنوان تجريبي خاص|النص الاصلي|private-source|private-workbook|fixture bad date|2026-02-30/u);
+  for (const { text } of sent) assert.doesNotMatch(text, /عنوان تجريبي خاص|النص الاصلي|private-source|private-workbook|fixture bad date|2026-02-30|private.*correction/u);
   const db = openDb(filename);
   try { assert.equal(db.prepare('SELECT status FROM tasks WHERE id=41').get().status, 'done'); }
   finally { db.close(); }

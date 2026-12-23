@@ -730,15 +730,16 @@ function unlinkedPlanTasks(db, trainerId, linked, month, after, limit) {
   if (!validCalendarMonth(month) || !linked.size || linked.has(month)) return [];
   // A malformed saved deadline must not fall back to the request date.
   const match = `SELECT t.id,${planTaskCardLink} AS can_open,m.review IS NOT 'recorded' AS unrecorded,
-    ${planMonthInstant} AS instant,t.due_at,m.original_at,t.due_draft IS NOT NULL AS has_due_draft
+    ${planMonthInstant} AS instant,t.due_at,m.original_at,t.due_draft IS NOT NULL AS has_due_draft,
+    m.draft IS NOT NULL AS has_draft
     FROM tasks t ${planRequestJoin} WHERE t.trainer_id=? AND t.id>?`;
   // Only classify the source for returned rows, not the whole trainer history.
   const source = `CASE WHEN due_at IS NOT NULL AND due_at<>'' THEN 'deadline'
     WHEN ${sqlExactInstant('original_at')} IS NOT NULL THEN 'original' ELSE 'receipt' END`;
-  const display = ({ id, can_open, unrecorded, instant, source, has_due_draft }) =>
-    ({ id, can_open, unrecorded, day: localDay.format(localDate(instant)), source, hasDueDraft: Boolean(has_due_draft) });
+  const display = ({ id, can_open, unrecorded, instant, source, has_due_draft, has_draft }) =>
+    ({ id, can_open, unrecorded, day: localDay.format(localDate(instant)), source, hasDueDraft: Boolean(has_due_draft), hasDraft: Boolean(has_draft) });
   const bounds = planMonthBounds(month);
-  if (bounds) return db.prepare(`SELECT id,can_open,unrecorded,instant,has_due_draft,${source} AS source FROM (
+  if (bounds) return db.prepare(`SELECT id,can_open,unrecorded,instant,has_due_draft,has_draft,${source} AS source FROM (
     SELECT * FROM (${match}) WHERE instant>=? AND instant<? ORDER BY id LIMIT ?
   ) ORDER BY id`).all(trainerId, after, ...bounds, limit).map(display);
   const rows = [];
@@ -750,14 +751,36 @@ function unlinkedPlanTasks(db, trainerId, linked, month, after, limit) {
   return rows;
 }
 
+// The scoped count and optional draft totals use the same saved instant;
+// only presence flags are read, never the contents of either draft.
+function unlinkedPlanMonthStats(db, trainerId, linked, month, includeDrafts = true) {
+  const result = { count: 0, corrections: 0, deadlines: 0 };
+  if (!validCalendarMonth(month) || linked.has(month)) return result;
+  const bounds = planMonthBounds(month);
+  const flags = includeDrafts ? ',m.draft IS NOT NULL AS has_draft,t.due_draft IS NOT NULL AS has_due_draft' : '';
+  if (bounds) {
+    const sums = includeDrafts ? ',COUNT(CASE WHEN has_draft THEN 1 END) AS corrections,COUNT(CASE WHEN has_due_draft THEN 1 END) AS deadlines' : '';
+    return { ...result, ...db.prepare(`SELECT COUNT(*) AS count${sums} FROM (
+      SELECT ${planMonthInstant} AS instant${flags} FROM tasks t ${planRequestJoin} WHERE t.trainer_id=?
+    ) WHERE instant >= ? AND instant < ?`).get(trainerId, ...bounds) };
+  }
+  // Same exact Jerusalem month fallback as the report's row selection.
+  for (const row of db.prepare(`SELECT ${planMonthInstant} AS instant${flags}
+    FROM tasks t ${planRequestJoin} WHERE t.trainer_id=?`).iterate(trainerId)) {
+    if (row.instant == null || period(row.instant, 0).month !== month) continue;
+    result.count++;
+    if (includeDrafts) {
+      result.corrections += Number(Boolean(row.has_draft));
+      result.deadlines += Number(Boolean(row.has_due_draft));
+    }
+  }
+  return result;
+}
+
 function unlinkedPlanMonths(db, trainerId, linked, onlyMonth) {
   const missing = new Map();
-  if (onlyMonth && linked.has(onlyMonth)) return missing;
-  const bounds = planMonthBounds(onlyMonth);
-  if (bounds) {
-    const { count } = db.prepare(`SELECT COUNT(*) AS count FROM (
-      SELECT ${planMonthInstant} AS instant FROM tasks t ${planRequestJoin} WHERE t.trainer_id=?
-    ) WHERE instant >= ? AND instant < ?`).get(trainerId, ...bounds);
+  if (onlyMonth) {
+    const { count } = unlinkedPlanMonthStats(db, trainerId, linked, onlyMonth, false);
     if (count) missing.set(onlyMonth, count);
     return missing;
   }
@@ -871,4 +894,4 @@ function sheetRecordsByMonth(db, trainerId, months, now, targetsByMonth = new Ma
 }
 
 module.exports = { RecordDateError, RecordLinkError, PlanWeekConflictError, kpiEntry, inspectKpi, explicitKpiMonth, inspectKpiGroup, hasMultipleKpiScores, legacyRecordedKpiReason, legacyRecordedKpiRows, hasNumberedKpiHeading, groupedKpiCandidate, groupedKpiIds, groupedKpiAcknowledged, setGroupedKpiAcknowledged, invalidateGroupedKpiAcknowledgement, invalidGroupedKpiAcknowledgementCount, staleKpiHoldCounts, kpiLabels, kpiRow, explicitKpiArchiveDateStatus, implicitKpiPeriod, sheetRecordsByMonth,
-  sheetText, sheetWeek, unlinkedPlanMonths, unlinkedPlanTasks, unresolvedPlanWeeks, unresolvedPlanWeekPage, unlinkedKpiGroups, planPlacementPreview, currentPlanDate, currentKpiDate, unplacedKpiReviewSample, ineligiblePlanWeekChoiceCount, planWeekConflictContext, kpiHoldContext, kpiHoldCorrectionTrainer, archivedKpiHoldContext };
+  sheetText, sheetWeek, unlinkedPlanMonths, unlinkedPlanMonthStats, unlinkedPlanTasks, unresolvedPlanWeeks, unresolvedPlanWeekPage, unlinkedKpiGroups, planPlacementPreview, currentPlanDate, currentKpiDate, unplacedKpiReviewSample, ineligiblePlanWeekChoiceCount, planWeekConflictContext, kpiHoldContext, kpiHoldCorrectionTrainer, archivedKpiHoldContext };

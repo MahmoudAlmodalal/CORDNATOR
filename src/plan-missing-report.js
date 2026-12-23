@@ -5,7 +5,7 @@ const { isForwarded, usableMessageId } = require('./archive');
 const { readDirectory } = require('./db');
 const { sendCommandReply } = require('./command-reply');
 const { sheetTargets } = require('./trainer-sheets');
-const { unlinkedPlanMonths, unlinkedPlanTasks, unresolvedPlanWeekPage } = require('./trainer-sheet-data');
+const { unlinkedPlanMonthStats, unlinkedPlanTasks, unresolvedPlanWeekPage } = require('./trainer-sheet-data');
 const { parseTrainerScope, trainersMatchingAlias, oneLineTrainerName } = require('./trainers');
 
 const digits = value => value.replace(/[٠-٩۰-۹]/gu, digit => String(digit.charCodeAt(0) & 15));
@@ -101,7 +101,8 @@ function buildReport(db, trainers, { month, alias, localId, after, splitLine, re
   const rows = unlinkedPlanTasks(db, trainer.id, linkedMonths, month, after, 11);
   // Count the whole matching month only at the start of the list, using
   // exactly the same saved-date and request-link rules as /sync.
-  const total = after === 0 ? unlinkedPlanMonths(db, trainer.id, linkedMonths, month).get(month) ?? 0 : null;
+  const stats = after === 0 ? unlinkedPlanMonthStats(db, trainer.id, linkedMonths, month) : null;
+  const total = stats?.count ?? null;
   if (!rows.length) return 'لا توجد تكليفات أخرى تنتظر ربط ملف الخطة لهذا المدرّب والشهر.' +
     (total == null ? '' : '\nإجمالي التكليفات المطابقة محليًا: ' + total);
   const name = displayTrainerName(trainer);
@@ -109,13 +110,17 @@ function buildReport(db, trainers, { month, alias, localId, after, splitLine, re
   const page = rows.slice(0, 10);
   const lines = [`تكليفات محفوظة بلا ملف خطة · ${name} · ${month} (بتوقيت القدس)`,
     ...(total == null ? [] : [`إجمالي التكليفات المطابقة محليًا: ${total}`]),
+    ...(stats?.corrections ? [`تحتاج مراجعة مسودّة تصحيح قبل ربط الملف: ${stats.corrections}`] : []),
+    ...(stats?.deadlines ? [`اختيارات موعد لم تُحفظ بعد (الشهر المحفوظ): ${stats.deadlines}`] : []),
+    ...(stats?.corrections && stats?.deadlines ? ['قد يشمل العددان التكليف نفسه.'] : []),
     `عدد التكليفات في هذه الصفحة: ${page.length}`,
-    ...page.map(({ id, can_open, unrecorded, day, source, hasDueDraft }) => {
+    ...page.map(({ id, can_open, unrecorded, day, source, hasDueDraft, hasDraft }) => {
       const reason = `${sourceLabels[source]}: ${day}`;
       const row = can_open ? `• /task ${id} · ${reason}`
         : `• #${id} · ${reason} · ${unrecorded ? 'الطلب غير مسجّل' : 'ربط قديم'}؛ راجع رقم الرسالة في الأرشيف`;
-      return `${row} · /planpreview ${id}` + (hasDueDraft ? ' · اختيار الموعد لم يُحفظ بعد' : '');
+      return `${row} · /planpreview ${id}` + (hasDraft ? ' · راجع مسودّة التصحيح قبل ربط الملف' : '') + (hasDueDraft ? ' · اختيار الموعد لم يُحفظ بعد' : '');
     })];
+  if (stats?.corrections || page.some(row => row.hasDraft)) lines.push(`مسودّات هذا المدرّب: /pending تصحيح id ${trainer.id}`);
   if (rows.length > 10) lines.push('التالي: ' + planMissingCommand(month, trainer.id, rows[9].id));
   return lines.join('\n');
 }

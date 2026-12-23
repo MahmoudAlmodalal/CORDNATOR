@@ -6183,6 +6183,17 @@ test('month-scoped missing plans return a single SQLite count at Jerusalem month
   assert.deepEqual([...unlinkedPlanMonths(countOnly, 'a', new Set(['2025-12']), '2026-03')], [['2026-03', 2]]);
   assert.deepEqual([...unlinkedPlanMonths(countOnly, 'a', new Set(['2026-01']), '2026-01')], []);
   assert.equal(counted, 2, 'a linked month needs no query');
+  const { unlinkedPlanMonthStats } = require('../src/trainer-sheet-data');
+  db.prepare('UPDATE messages SET draft=? WHERE id IN (2,4,5)').run('{"private":"draft"}');
+  db.prepare('UPDATE tasks SET due_draft=? WHERE id IN (4,6,7)').run('{}');
+  assert.deepEqual(unlinkedPlanMonthStats(countOnly, 'a', new Set(['2025-12']), '2026-01'), {
+    count: 3, corrections: 2, deadlines: 2,
+  });
+  assert.deepEqual(unlinkedPlanMonthStats(countOnly, 'a', new Set(['2026-01']), '2026-01'), {
+    count: 0, corrections: 0, deadlines: 0,
+  });
+  assert.equal(counted, 3, 'draft totals use one scoped count without reading rows');
+
   assert.equal(db.prepare('SELECT count(*) AS n FROM tasks').get().n, 5011);
 });
 
