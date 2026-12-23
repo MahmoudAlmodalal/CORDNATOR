@@ -1,12 +1,12 @@
 'use strict';
 
 const { createHash, randomBytes } = require('node:crypto');
-const { readDirectory, transaction } = require('./db');
+const { readDirectory } = require('./db');
 const { sheetTargets } = require('./trainer-sheets');
 const { planWeekConflictContext, planPlacementPreview, unresolvedPlanWeeks } = require('./trainer-sheet-data');
 const { planWeekDecisionKey, inspectPlanWeekDecision } = require('./plan-week-receipt');
 const { planConflictsCommand, planMissingCommand, planSyncCommand, planDatesCommand } = require('./plan-missing-report');
-const { sendCommandReply } = require('./command-reply');
+const { sendAtomicCommandReply } = require('./command-reply');
 
 function confirmationCode(context, choice, current) {
   return createHash('sha256').update(JSON.stringify([
@@ -90,8 +90,8 @@ function resolvePlanWeekCommand(db, trainers, { taskId, choice, token }) {
 }
 
 function sendPlanWeekReply(db, trainers, message, request, send) {
-  return sendCommandReply(db, `plan_week_command:${message.chat.id}:${message.message_id}`, send,
-    () => transaction(db, () => resolvePlanWeekCommand(db, trainers, request)));
+  return sendAtomicCommandReply(db, `plan_week_command:${message.chat.id}:${message.message_id}`, send,
+    () => resolvePlanWeekCommand(db, trainers, request), Boolean(request.token));
 }
 
 module.exports = { sendPlanWeekReply };

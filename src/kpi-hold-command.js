@@ -1,11 +1,11 @@
 'use strict';
 
 const { createHash, randomBytes } = require('node:crypto');
-const { readDirectory, transaction } = require('./db');
+const { readDirectory } = require('./db');
 const { sheetTargets } = require('./trainer-sheets');
 const { kpiHoldContext, kpiHoldCorrectionTrainer } = require('./trainer-sheet-data');
 const { kpiHoldKey, parseKpiHold } = require('./kpi-hold-receipt');
-const { sendCommandReply } = require('./command-reply');
+const { sendAtomicCommandReply } = require('./command-reply');
 
 function resolveKpiHold(db, trainers, { noteId, action, token }) {
   if (noteId == null) return 'اكتب الأمر في سطر واحد: /kpihold 42 hold لمراجعة استثناء التقييم، أو /kpihold 42 clear لمراجعة إلغائه.';
@@ -72,8 +72,8 @@ function resolveKpiHold(db, trainers, { noteId, action, token }) {
 }
 
 function sendKpiHoldReply(db, trainers, message, request, send) {
-  return sendCommandReply(db, `kpi_hold_command:${message.chat.id}:${message.message_id}`, send,
-    () => transaction(db, () => resolveKpiHold(db, trainers, request)));
+  return sendAtomicCommandReply(db, `kpi_hold_command:${message.chat.id}:${message.message_id}`, send,
+    () => resolveKpiHold(db, trainers, request), Boolean(request.token));
 }
 
 module.exports = { sendKpiHoldReply };

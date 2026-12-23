@@ -7887,3 +7887,80 @@ test('/plantiming follows scoped sync to all uncertain completed deliveries acro
   assert.deepEqual(snapshot(),before);
   for(const {text} of sent){assert.ok(text.length<=4096);assert.doesNotMatch(text,/private|bad original|bad receipt|2026-12-31T21:59:59/u);}
 });
+
+for (const kind of ['planweek', 'kpihold']) test(
+  `/${kind} commits the decision and its text-free receipt atomically before delivery`, async t => {
+  const plan = kind === 'planweek';
+  const { planWeekDecisionKey } = require('../src/plan-week-receipt');
+  const { kpiHoldKey } = require('../src/kpi-hold-receipt');
+  const decisionKey = plan ? planWeekDecisionKey(42) : kpiHoldKey(42);
+  const prefix = plan ? 'plan_week_command' : 'kpi_hold_command';
+  const trainer = { id: 'a', name: 'أحمد', google_sheets: { '2026-01': 'fixture-sheet' } };
+  const { filename, options, request } = fixture(t, db => {
+    loadTrainers(db, [trainer]);
+    if (plan) {
+      db.exec("INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,task_id) VALUES (42,'fixture:plan','أرسل التقرير من الأسبوع ٢ إلى الأسبوع ٣','2026-01-14T10:00:00Z','a','request','recorded',42)");
+      db.exec("INSERT INTO tasks(id,trainer_id,title,due_at) VALUES (42,'a','تقرير تجريبي','2026-01-15T15:00:00Z')");
+    } else {
+      db.exec("INSERT INTO messages(id,message_key,original_text,original_at,received_at,trainer_id,type,review) VALUES (42,'fixture:kpi','تقييم جودة الشرح للأسبوع ٢ شهر ٢٠٢٦-٠١: ٨٠٪','invalid','invalid','a','note','recorded')");
+    }
+  });
+  options.trainers = [trainer];
+  const read = id => {
+    const db = openDb(filename);
+    try {
+      const get = key => db.prepare('SELECT value FROM settings WHERE key=?').get(key)?.value;
+      return { decision: get(decisionKey), receipt: get(prefix + ':7:' + id) };
+    } finally { db.close(); }
+  };
+  const dbExec = sql => {
+    const db = openDb(filename);
+    try { db.exec(sql); } finally { db.close(); }
+  };
+  const replies = [];
+  const api = {
+    async send(text) { replies.push(text); },
+    async upload() { assert.fail('local commands must not upload'); },
+    sheets: { async read() { assert.fail('local commands must not open Sheets'); },
+      async write() { assert.fail('local commands must not write Sheets'); } },
+  };
+  const preview = plan ? '/planweek 42 2' : '/kpihold 42 hold';
+  await assert.rejects(request(preview, { ...api, async send() { throw new ProviderRequestError('Telegram sendMessage', 403); } }, 80));
+  assert.deepEqual(read(80), { decision: undefined, receipt: undefined });
+  await request(preview, api, 80);
+  const confirmation = replies.pop()?.match(new RegExp(preview + ' [a-f0-9]{16}', 'u'))?.[0];
+  assert.ok(confirmation, 'real preview must issue a valid confirmation');
+  // Both persistence failures must roll back all local state.
+  for (const [id, condition] of [[81, `NEW.key='${prefix}:7:81'`], [82, `NEW.key='${decisionKey}'`]]) {
+    dbExec(`CREATE TRIGGER fail_fixture_write BEFORE INSERT ON settings WHEN ${condition}
+      BEGIN SELECT RAISE(ABORT,'fixture atomic persistence failure'); END`);
+    await assert.rejects(request(confirmation, api, id), /fixture atomic persistence failure/u);
+    assert.deepEqual(read(id), { decision: undefined, receipt: undefined });
+    assert.deepEqual(replies, []);
+    dbExec('DROP TRIGGER fail_fixture_write');
+  }
+  // A claim silently ignored by storage also must not execute the decision.
+  dbExec(`CREATE TRIGGER ignore_fixture_claim BEFORE INSERT ON settings WHEN NEW.key='${prefix}:7:83'
+      BEGIN SELECT RAISE(IGNORE); END`);
+  await request(confirmation, api, 83);
+  assert.deepEqual(read(83), { decision: undefined, receipt: undefined });
+  assert.deepEqual(replies, []);
+  dbExec('DROP TRIGGER ignore_fixture_claim');
+  // The same validated confirmation now commits both before sending.
+  let saved;
+  await assert.rejects(request(confirmation, { ...api, async send() {
+    saved = read(81);
+    assert.equal(saved.receipt, 'unconfirmed');
+    assert.ok(saved.decision);
+    throw new ProviderRequestError('Telegram sendMessage', 403);
+  } }, 81), /403/u);
+  assert.equal(JSON.parse(saved.decision)[plan ? 'week' : 'held'], plan ? 2 : true);
+  assert.deepEqual(read(81), saved);
+  await request(confirmation, api, 81);
+  assert.deepEqual(read(81), saved, 'the old request must not mutate or send again');
+  assert.deepEqual(replies, []);
+  // A fresh request reviews the committed decision without replay.
+  await request(preview, api, 84);
+  assert.match(replies.at(-1), plan ? /محفوظ بالفعل/u : /مستثناة بالفعل/u);
+  assert.deepEqual(read(84), { decision: saved.decision, receipt: '1' });
+});
