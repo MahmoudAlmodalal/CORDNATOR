@@ -13,6 +13,8 @@ const command = '/planmissing';
 const conflictsCommand = '/planconflicts';
 const reasonTokens = { تعارض: 'conflict', قالب: 'unsupported', تالف: 'unreadable', قديم: 'stale' };
 const reasonToken = reason => Object.keys(reasonTokens).find(token => reasonTokens[token] === reason);
+const draftTokens = { تصحيح: 'correction', موعد: 'deadline' };
+const draftToken = filter => Object.keys(draftTokens).find(token => draftTokens[token] === filter);
 
 const parsePlanMissingRequest = message => parsePlanMonthRequest(message, command);
 const parsePlanConflictsRequest = message => parsePlanMonthRequest(message, conflictsCommand);
@@ -28,7 +30,7 @@ function parsePlanMonthRequest(message, prefix) {
   const parts = argumentsText.match(/^(\S+) +(.+?)(?: +بعد +([0-9٠-٩۰-۹]+))?$/u);
   if (!parts) return {};
   const month = digits(parts[1]);
-  let argument = parts[2], reason;
+  let argument = parts[2], reason, draftFilter;
   if (prefix === conflictsCommand) {
     const filter = argument.match(/ +سبب +([^ ]+)$/u);
     if (filter) {
@@ -37,20 +39,29 @@ function parsePlanMonthRequest(message, prefix) {
       argument = argument.slice(0, filter.index);
     }
     if (/(?:^| )سبب(?= |$)/u.test(argument)) return {};
+  } else {
+    const filter = argument.match(/ +مسود[ةه] +([^ ]+)$/u);
+    if (filter) {
+      if (!Object.hasOwn(draftTokens, filter[1])) return {};
+      draftFilter = draftTokens[filter[1]];
+      argument = argument.slice(0, filter.index);
+    }
+    if (/(?:^| )مسود[ةه](?= |$)/u.test(argument)) return {};
   }
   const scope = /(?:^|\s)بعد(?=\s|$)/u.test(argument) ? null : parseTrainerScope(argument);
   const after = parts[3] == null ? 0 : Number(digits(parts[3]));
   return validCalendarMonth(month) && scope && Number.isSafeInteger(after) && after >= 0
-    ? { month, after, ...scope, ...(reason ? { reason } : {}) } : {};
+    ? { month, after, ...scope, ...(reason ? { reason } : {}), ...(draftFilter ? { draftFilter } : {}) } : {};
 }
 
-const planMissingCommand = (month, trainerId, after = 0) => reportCommand(command, month, trainerId, after);
+const planMissingCommand = (month, trainerId, after = 0, draftFilter = null) => reportCommand(command, month, trainerId, after, draftFilter);
 const planConflictsCommand = (month, trainerId, after = 0, reason = null) => reportCommand(conflictsCommand, month, trainerId, after, reason);
 
 const planSyncCommand = (month, trainerId) => reportCommand('/sync', month, trainerId, 0);
 
-function reportCommand(prefix, month, trainerId, after, reason = null) {
-  return `${prefix} ${month} id ${trainerId}${reason ? ' سبب ' + reasonToken(reason) : ''}${after > 0 ? ' بعد ' + after : ''}`;
+function reportCommand(prefix, month, trainerId, after, filter = null) {
+  const suffix = !filter ? '' : prefix === conflictsCommand ? ' سبب ' + reasonToken(filter) : ' مسودة ' + draftToken(filter);
+  return `${prefix} ${month} id ${trainerId}${suffix}${after > 0 ? ' بعد ' + after : ''}`;
 }
 
 function foreignCursorNotice(db, prefix, month, trainerId, after, reason = null) {
@@ -67,12 +78,12 @@ function displayTrainerName(trainer) {
   return name.length > 100 ? name.slice(0, 99).replace(/[\uD800-\uDBFF]$/u, '') + '…' : name;
 }
 
-function buildReport(db, trainers, { month, alias, localId, after, splitLine, reason }, conflicts = false) {
+function buildReport(db, trainers, { month, alias, localId, after, splitLine, reason, draftFilter }, conflicts = false) {
   const prefix = conflicts ? conflictsCommand : command;
-  const pageCommand = conflicts ? (month, trainer, after = 0) => planConflictsCommand(month, trainer, after, reason) : planMissingCommand;
+  const pageCommand = conflicts ? (month, trainer, after = 0) => planConflictsCommand(month, trainer, after, reason) : (month, trainer, after = 0) => planMissingCommand(month, trainer, after, draftFilter);
   if (splitLine) return `اكتب الأمر في سطر واحد، مثل ${prefix} 2026-01 id a.`;
   if (!month) return `استخدم ${prefix} 2026-01 id a أو ${prefix} 2026-01 #أحمد لعرض تكليفات شهر ومدرّب محدّدَين.` +
-    (conflicts ? '\nللتصفية أضف سبب تعارض أو سبب قالب أو سبب تالف أو سبب قديم.' : '');
+    (conflicts ? '\nللتصفية أضف سبب تعارض أو سبب قالب أو سبب تالف أو سبب قديم.' : '\nللتصفية أضف مسودة تصحيح أو مسودة موعد.');
   let directory, targets;
   try { directory = readDirectory(trainers); targets = sheetTargets(trainers); }
   catch { return 'تعذّر التحقّق من ربط ملفات الخطة. راجع /sync.'; }
@@ -96,19 +107,23 @@ function buildReport(db, trainers, { month, alias, localId, after, splitLine, re
   const linkedMonths = new Set(targets.filter(target => target.trainer.id === trainer.id).map(target => target.month));
   if (!linkedMonths.size) return 'ليس لهذا المدرّب أي ملف خطة مرتبط. اربط ملف الشهر في دليل المدرّبين إذا كان يستخدم Google Sheets.';
   if (linkedMonths.has(month)) return `لهذا الشهر ملف خطة مرتبط بالفعل. لمعرفة حالته: ${planSyncCommand(month, trainer.id)}`;
-  const notice = foreignCursorNotice(db, command, month, trainer.id, after);
+  const notice = foreignCursorNotice(db, command, month, trainer.id, after, draftFilter);
   if (notice) return notice;
-  const rows = unlinkedPlanTasks(db, trainer.id, linkedMonths, month, after, 11);
+  const rows = unlinkedPlanTasks(db, trainer.id, linkedMonths, month, after, 11, draftFilter);
   // Count the whole matching month only at the start of the list, using
   // exactly the same saved-date and request-link rules as /sync.
-  const stats = after === 0 ? unlinkedPlanMonthStats(db, trainer.id, linkedMonths, month) : null;
+  const stats = after === 0 ? unlinkedPlanMonthStats(db, trainer.id, linkedMonths, month, true, draftFilter) : null;
   const total = stats?.count ?? null;
-  if (!rows.length) return 'لا توجد تكليفات أخرى تنتظر ربط ملف الخطة لهذا المدرّب والشهر.' +
-    (total == null ? '' : '\nإجمالي التكليفات المطابقة محليًا: ' + total);
+  const filterLabel = draftFilter ? 'المسودّة المحدّدة: ' + (draftFilter === 'correction' ? 'تصحيح' : 'موعد لم يُحفظ') : null;
+  const allDrafts = 'كل التكليفات: ' + planMissingCommand(month, trainer.id);
+  if (!rows.length) return ['لا توجد تكليفات أخرى تنتظر ربط ملف الخطة لهذا المدرّب والشهر.',
+    ...(filterLabel ? [filterLabel] : []), ...(total == null ? [] : [`إجمالي التكليفات المطابقة محليًا: ${total}`]),
+    ...(draftFilter ? [allDrafts] : [])].join('\n');
   const name = displayTrainerName(trainer);
   const sourceLabels = { deadline: 'الموعد المحفوظ', original: 'تاريخ الطلب', receipt: 'وقت التحويل' };
   const page = rows.slice(0, 10);
   const lines = [`تكليفات محفوظة بلا ملف خطة · ${name} · ${month} (بتوقيت القدس)`,
+    ...(filterLabel ? [filterLabel] : []),
     ...(total == null ? [] : [`إجمالي التكليفات المطابقة محليًا: ${total}`]),
     ...(stats?.corrections ? [`تحتاج مراجعة مسودّة تصحيح قبل ربط الملف: ${stats.corrections}`] : []),
     ...(stats?.deadlines ? [`اختيارات موعد لم تُحفظ بعد (الشهر المحفوظ): ${stats.deadlines}`] : []),
@@ -121,7 +136,8 @@ function buildReport(db, trainers, { month, alias, localId, after, splitLine, re
       return `${row} · /planpreview ${id}` + (hasDraft ? ' · راجع مسودّة التصحيح قبل ربط الملف' : '') + (hasDueDraft ? ' · اختيار الموعد لم يُحفظ بعد' : '');
     })];
   if (stats?.corrections || page.some(row => row.hasDraft)) lines.push(`مسودّات هذا المدرّب: /pending تصحيح id ${trainer.id}`);
-  if (rows.length > 10) lines.push('التالي: ' + planMissingCommand(month, trainer.id, rows[9].id));
+  if (rows.length > 10) lines.push('التالي: ' + planMissingCommand(month, trainer.id, rows[9].id, draftFilter));
+  if (draftFilter) lines.push(allDrafts);
   return lines.join('\n');
 }
 

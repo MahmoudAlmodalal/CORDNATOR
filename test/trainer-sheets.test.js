@@ -6193,6 +6193,14 @@ test('month-scoped missing plans return a single SQLite count at Jerusalem month
     count: 0, corrections: 0, deadlines: 0,
   });
   assert.equal(counted, 3, 'draft totals use one scoped count without reading rows');
+  assert.deepEqual(unlinkedPlanMonthStats(countOnly, 'a', new Set(['2025-12']), '2026-01', true, 'correction'), {
+    count: 2, corrections: 2, deadlines: 1,
+  });
+  assert.deepEqual(unlinkedPlanMonthStats(countOnly, 'a', new Set(['2025-12']), '2026-01', true, 'deadline'), {
+    count: 2, corrections: 1, deadlines: 2,
+  });
+  assert.equal(counted, 5, 'each draft filter still uses one scoped count');
+
 
   assert.equal(db.prepare('SELECT count(*) AS n FROM tasks').get().n, 5011);
 });

@@ -726,13 +726,18 @@ function unresolvedPlanWeeks(db, target, after, limit) {
   return unresolvedPlanWeekPage(db, target, after, limit).rows;
 }
 
-function unlinkedPlanTasks(db, trainerId, linked, month, after, limit) {
-  if (!validCalendarMonth(month) || !linked.size || linked.has(month)) return [];
+// Only these fixed SQL predicates may narrow the local missing-plan list.
+const missingPlanDraftCondition = filter => filter === 'correction' ? ' AND m.draft IS NOT NULL'
+  : filter === 'deadline' ? ' AND t.due_draft IS NOT NULL' : filter == null ? '' : null;
+
+function unlinkedPlanTasks(db, trainerId, linked, month, after, limit, draftFilter = null) {
+  const draftCondition = missingPlanDraftCondition(draftFilter);
+  if (!validCalendarMonth(month) || !linked.size || linked.has(month) || draftCondition == null) return [];
   // A malformed saved deadline must not fall back to the request date.
   const match = `SELECT t.id,${planTaskCardLink} AS can_open,m.review IS NOT 'recorded' AS unrecorded,
     ${planMonthInstant} AS instant,t.due_at,m.original_at,t.due_draft IS NOT NULL AS has_due_draft,
     m.draft IS NOT NULL AS has_draft
-    FROM tasks t ${planRequestJoin} WHERE t.trainer_id=? AND t.id>?`;
+    FROM tasks t ${planRequestJoin} WHERE t.trainer_id=? AND t.id>?${draftCondition}`;
   // Only classify the source for returned rows, not the whole trainer history.
   const source = `CASE WHEN due_at IS NOT NULL AND due_at<>'' THEN 'deadline'
     WHEN ${sqlExactInstant('original_at')} IS NOT NULL THEN 'original' ELSE 'receipt' END`;
@@ -753,20 +758,21 @@ function unlinkedPlanTasks(db, trainerId, linked, month, after, limit) {
 
 // The scoped count and optional draft totals use the same saved instant;
 // only presence flags are read, never the contents of either draft.
-function unlinkedPlanMonthStats(db, trainerId, linked, month, includeDrafts = true) {
+function unlinkedPlanMonthStats(db, trainerId, linked, month, includeDrafts = true, draftFilter = null) {
   const result = { count: 0, corrections: 0, deadlines: 0 };
-  if (!validCalendarMonth(month) || linked.has(month)) return result;
+  const draftCondition = missingPlanDraftCondition(draftFilter);
+  if (!validCalendarMonth(month) || linked.has(month) || draftCondition == null) return result;
   const bounds = planMonthBounds(month);
   const flags = includeDrafts ? ',m.draft IS NOT NULL AS has_draft,t.due_draft IS NOT NULL AS has_due_draft' : '';
   if (bounds) {
     const sums = includeDrafts ? ',COUNT(CASE WHEN has_draft THEN 1 END) AS corrections,COUNT(CASE WHEN has_due_draft THEN 1 END) AS deadlines' : '';
     return { ...result, ...db.prepare(`SELECT COUNT(*) AS count${sums} FROM (
-      SELECT ${planMonthInstant} AS instant${flags} FROM tasks t ${planRequestJoin} WHERE t.trainer_id=?
+      SELECT ${planMonthInstant} AS instant${flags} FROM tasks t ${planRequestJoin} WHERE t.trainer_id=?${draftCondition}
     ) WHERE instant >= ? AND instant < ?`).get(trainerId, ...bounds) };
   }
   // Same exact Jerusalem month fallback as the report's row selection.
   for (const row of db.prepare(`SELECT ${planMonthInstant} AS instant${flags}
-    FROM tasks t ${planRequestJoin} WHERE t.trainer_id=?`).iterate(trainerId)) {
+    FROM tasks t ${planRequestJoin} WHERE t.trainer_id=?${draftCondition}`).iterate(trainerId)) {
     if (row.instant == null || period(row.instant, 0).month !== month) continue;
     result.count++;
     if (includeDrafts) {

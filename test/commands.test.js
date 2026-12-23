@@ -5231,6 +5231,30 @@ test('/planmissing privately lists exact missing plan rows including closed and 
   assert.match(sent.at(-1).text, /ليس لهذا المدرّب أي ملف خطة مرتبط/u);
   await request('/sync 2026-01 id a', api, 175);
   assert.match(sent.at(-1).text, /2026-01: 14 · \/planmissing 2026-01 id a/u);
+  const correctionQuery='/planmissing 2026-01 id a مسودة تصحيح';
+  const deadlineQuery='/planmissing 2026-01 id a مسودة موعد';
+  const previewIds = text => [...text.matchAll(/\/planpreview (\d+)/gu)].map(m=>Number(m[1]));
+  await request(correctionQuery, api, 193);
+  assert.deepEqual(previewIds(sent.at(-1).text), [59]);
+  assert.match(sent.at(-1).text,/المسودّة المحدّدة: تصحيح/u);
+  assert.match(sent.at(-1).text,/إجمالي التكليفات المطابقة محليًا: 1/u);
+  assert.match(sent.at(-1).text,/كل التكليفات: \/planmissing 2026-01 id a$/u);
+  await request(deadlineQuery, api, 194);
+  assert.deepEqual(previewIds(sent.at(-1).text), [42,59]);
+  assert.match(sent.at(-1).text,/إجمالي التكليفات المطابقة محليًا: 2/u);
+  await request('/planmissing 2026-01 #أحمد مسودة تصحيح بعد 50', api, 195);
+  assert.match(sent.at(-1).text,/أكثر من مدرّب/u);
+  assert.ok(sent.at(-1).text.includes(correctionQuery));
+  assert.ok(sent.at(-1).text.includes('/planmissing 2026-01 id c مسودة تصحيح'));
+  assert.doesNotMatch(sent.at(-1).text,/بعد 50/u);
+  await request(correctionQuery+' بعد 48', api, 196);
+  assert.match(sent.at(-1).text,/رقم المتابعة لا يخصّ المدرّب/u);
+  assert.equal(sent.at(-1).text.split('\n').at(-1),correctionQuery);
+  for (const bad of ['مسودة','مسودة غيرمعروفة','مسودة تصحيح مسودة موعد']) {
+    await request('/planmissing 2026-01 id a '+bad, api, 197+['مسودة','مسودة غيرمعروفة','مسودة تصحيح مسودة موعد'].indexOf(bad));
+    assert.match(sent.at(-1).text,/استخدم \/planmissing/u);
+    assert.deepEqual(previewIds(sent.at(-1).text), []);
+  }
   await request('/planmissing 2026-03 id a', api, 189);
   assert.match(sent.at(-1).text, /^إجمالي التكليفات المطابقة محليًا: 0$/mu);
   assert.doesNotMatch(sent.at(-1).text,/مسودّات هذا المدرّب:|اختيارات موعد لم تُحفظ بعد/u);
@@ -5246,6 +5270,21 @@ test('/planmissing privately lists exact missing plan rows including closed and 
   assert.doesNotMatch(sent.at(-1).text, /\/planpreview 59/u);
   await request('/sync 2026-01 id a', api, 192);
   assert.match(sent.at(-1).text, /2026-01: 13 · \/planmissing 2026-01 id a/u);
+  await request(correctionQuery, api, 200);
+  assert.deepEqual(previewIds(sent.at(-1).text), []);
+  assert.match(sent.at(-1).text,/إجمالي التكليفات المطابقة محليًا: 0/u);
+  assert.match(sent.at(-1).text,/كل التكليفات: \/planmissing 2026-01 id a$/u);
+  const allDrafts = openDb(filename);
+  try { allDrafts.prepare("UPDATE tasks SET due_draft='{}' WHERE id IN (41,42,46,49,50,51,52,53,54,55,56,57,58)").run(); }
+  finally { allDrafts.close(); }
+  await request(deadlineQuery, api, 201);
+  assert.match(sent.at(-1).text,/إجمالي التكليفات المطابقة محليًا: 13/u);
+  const draftNext = sent.at(-1).text.match(/التالي: (\/planmissing [^\n]+)/u)?.[1];
+  assert.equal(draftNext, deadlineQuery+' بعد 55');
+  await request(draftNext, api, 202);
+  assert.deepEqual(previewIds(sent.at(-1).text), [56,57,58]);
+  assert.doesNotMatch(sent.at(-1).text,/إجمالي التكليفات المطابقة/u);
+  assert.match(sent.at(-1).text,/المسودّة المحدّدة: موعد لم يُحفظ/u);
   for (const { text } of sent) assert.doesNotMatch(text, /عنوان تجريبي خاص|النص الاصلي|private-source|private-workbook|fixture bad date|2026-02-30|private.*correction/u);
   const db = openDb(filename);
   try { assert.equal(db.prepare('SELECT status FROM tasks WHERE id=41').get().status, 'done'); }
