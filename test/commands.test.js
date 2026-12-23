@@ -25,7 +25,7 @@ function fixture(t, seed = () => {}) {
   return { filename, options, request };
 }
 
-for (const [command, heading] of [['/help', /\/pending متأخر #أحمد/u], ['/help مواعيد', /^دليل مواعيد التسليم/u], ['/sync ٢٠٢٦-١٢', /OneDrive/u]]) {
+for (const [command, heading] of [['/help', /\/pending متأخر #أحمد/u], ['/help مواعيد', /^دليل مواعيد التسليم/u], ['/help بطاقات', /^دليل البطاقات المعلّقة/u], ['/sync ٢٠٢٦-١٢', /OneDrive/u]]) {
   test(`${command} replies privately to the original command and retries only a rejected send`, async t => {
     const { request } = fixture(t, db => db.exec("INSERT INTO settings(key,value) VALUES ('export_pending','1')"));
     const attempts = [];
@@ -6683,6 +6683,33 @@ test('n8n review help separates looking up a reply from confirming it without pr
   assert.match(guide, /لا يؤكّد ربطًا ولا يغيّر تذكيرًا/u);
   const db = openDb(filename);
   try { assert.equal(db.prepare("SELECT value FROM settings WHERE key='export_pending'").get().value, '1'); }
+  finally { db.close(); }
+});
+
+test('card help explains each review queue without retrying delivery or reading archive contents', async t => {
+  const { request, filename } = fixture(t, db => db.exec(`
+    INSERT INTO messages(id,message_key,original_text,received_at,type,review,pending_view) VALUES
+      (1,'fixture:1','محتوى خاص','2026-01-15T10:00:00Z','note','recorded','{}');`));
+  const reports = [], api = { async send(text) { reports.push(text); },
+    async card() { assert.fail('help must not deliver cards'); }, async upload() { assert.fail('help must not export'); } };
+  await request('/help بطاقات', api, 90, 7, 'group');
+  assert.deepEqual(reports, []);
+  await request('/help بطاقات', api, 91);
+  await request('/help بطاقات', api, 91);
+  assert.equal(reports.length, 1);
+  await request('/help cards', api, 92);
+  assert.deepEqual(reports,[reports[0],reports[0]]);
+  const guide = reports[0];
+  for (const command of ['/pending بطاقات جديدة','/pending بطاقات تحديث','/pending بطاقات بلا تأكيد',
+    '/pending بطاقات موقوفة كلها','/pending بطاقات أرقام تالفة','/pending بطاقات تأكيد تالف','/card ٤٢','#أحمد','بلا مدرب']) {
+    assert.ok(guide.includes(command), command);
+  }
+  assert.match(guide, /لا يعيد الإرسال ولا يغيّر التكليفات أو التذكيرات/u);
+  assert.doesNotMatch(guide, /محتوى خاص|fixture:/u);
+  await request('/help\nبطاقات', api, 93);
+  assert.match(reports.at(-1), /اكتب الأمر في سطر واحد/u);
+  const db=openDb(filename);
+  try { assert.equal(db.prepare('SELECT pending_view FROM messages WHERE id=1').get().pending_view,'{}'); }
   finally { db.close(); }
 });
 

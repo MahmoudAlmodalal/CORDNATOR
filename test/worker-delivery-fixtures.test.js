@@ -20,3 +20,10 @@ test('the two delivery shards partition the full smoke fixture list exactly once
     assert.throws(() => selectDeliveryScenarios(invalid), /Delivery shard must be/u);
   }
 });
+
+test('the complete Worker smoke script parses before any focused probe is selected', () => {
+  const { Script } = require('node:vm');
+  const { readFileSync } = require('node:fs');
+  const filename = require('node:path').resolve(__dirname, '../scripts/check-worker-runtime.js');
+  assert.doesNotThrow(() => new Script(readFileSync(filename, 'utf8'), { filename }));
+});

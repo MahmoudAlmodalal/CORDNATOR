@@ -3965,8 +3965,8 @@ async function check(bundle, tooling, deliveryShard, deliveryScenarios) {
         (9056,'fixture-card-scope:9056','synthetic-hidden-intake','2020-01-15T12:02:00Z',NULL,'unknown','pending',NULL,NULL,9007199254740994,0),
         (9057,'fixture-card-scope:9057','synthetic-hidden-intake','2020-01-15T12:03:00Z',NULL,'unknown','pending',NULL,NULL,NULL,0);`);
     } finally { reviewSeed.close(); }
-    const reviewEffects = [edits.length, reminderAttempts.length, downloads.length];
-    const reviewSends = sends.length;
+    const safeReviewEffects = [edits.length, reminderAttempts.length, downloads.length];
+    const safeReviewSends = sends.length;
     runtime = boot();
     await webhook({ message_id: 1882, text: '/pending مراجعة' });
     assert.match(sends.at(-1).text, /رسالة #9054[^\n]+البطاقة موقوفة/u);
@@ -3980,8 +3980,13 @@ async function check(bundle, tooling, deliveryShard, deliveryScenarios) {
     assert.match(sends.at(-1).text, /رسالة #9056[^\n]+البطاقة موقوفة/u);
     assert.match(sends.at(-1).text, /\/intake 9057/u);
     assert.doesNotMatch(sends.at(-1).text, /\/intake 9056|9007199254740994|synthetic-hidden/u);
-    assert.equal(sends.length, reviewSends + 3);
-    assert.deepEqual([edits.length, reminderAttempts.length, downloads.length], reviewEffects);
+    await webhook({ message_id: 1885, text: '/help بطاقات' });
+    assert.match(sends.at(-1).text, /^دليل البطاقات المعلّقة/u);
+    assert.ok(sends.at(-1).text.includes('/pending بطاقات موقوفة كلها'));
+    assert.ok(sends.at(-1).text.includes('/pending بطاقات تأكيد تالف'));
+    await webhook({ message_id: 1885, text: '/help بطاقات' });
+    assert.equal(sends.length, safeReviewSends + 4);
+    assert.deepEqual([edits.length, reminderAttempts.length, downloads.length], safeReviewEffects);
     await runtime.dispose();
     runtime = undefined;
     console.log('Local workerd kept review, proposed reply and intake lists readable despite damaged saved card fields.');
