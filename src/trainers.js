@@ -1,6 +1,7 @@
 const { awaitingReview, excludedFromReview } = require('./replies');
 const { awaitingIntake, brokenRequestCardLink } = require('./archive');
 const { awaitingCorrection } = require('./corrections');
+const { retryableNewCardSql, retryableCardUpdateSql } = require('./card-delivery-status');
 
 function identify(db, message, config) {
   const origin = message.origin_user_id;
@@ -70,7 +71,7 @@ function canSelectTrainer(db, message, id) {
  *   includeInactiveWithReplyState?: 'review' | 'excluded' | null,
  *   includeInactiveWithCorrection?: boolean | 'blocked',
  *   includeInactiveWithIntake?: boolean,
- *   includeInactiveWithPendingCards?: 'card_queue' | 'unconfirmed_card_queue' | 'blocked_card_queue' | null,
+ *   includeInactiveWithPendingCards?: 'card_queue' | 'unconfirmed_card_queue' | 'blocked_card_queue' | 'new_card_queue' | 'update_card_queue' | null,
  *   includeInactiveForArchive?: boolean
  * }} [options]
  */
@@ -92,7 +93,9 @@ function trainerChoices(db, alias, {
   )` : '';
   const cardFilter = includeInactiveWithPendingCards === 'unconfirmed_card_queue'
     ? 'AND m.card_id IS NULL AND m.card_creation_unconfirmed=1'
-    : includeInactiveWithPendingCards === 'blocked_card_queue' ? `AND (${brokenRequestCardLink()})` : '';
+    : includeInactiveWithPendingCards === 'blocked_card_queue' ? `AND (${brokenRequestCardLink()})`
+    : includeInactiveWithPendingCards === 'new_card_queue' ? `AND (${retryableNewCardSql})`
+    : includeInactiveWithPendingCards === 'update_card_queue' ? `AND (${retryableCardUpdateSql})` : '';
   const cardHistory = includeInactiveWithPendingCards ? `OR EXISTS (
     SELECT 1 FROM messages m WHERE m.trainer_id=trainers.id AND m.pending_view IS NOT NULL ${cardFilter}
   )` : '';

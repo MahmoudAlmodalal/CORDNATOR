@@ -957,6 +957,59 @@ test('no-trainer card queues use only unassigned rows and keep that scope on fol
   assert.deepEqual(read(), before);
 });
 
+test('split pending card views separate clean updates from definite new sends without delivery', async t => {
+  const { request, options, filename } = fixture(t, db => db.exec(`
+    INSERT INTO trainers(id,name,active) VALUES ('a','أحمد',1),('old','مدرب سابق',0);
+    WITH RECURSIVE samples(id) AS (SELECT 1 UNION ALL SELECT id+1 FROM samples WHERE id<22)
+    INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,pending_view,card_id)
+      SELECT id,'synthetic:'||id,'نص خاص بالاختبار','2026-01-15T10:00:00Z','a','note','recorded','{}',100+id FROM samples;
+    INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,pending_view,card_id,card_creation_unconfirmed) VALUES
+      (23,'synthetic:23','نص خاص بالاختبار','2026-01-15T10:00:00Z','a','note','recorded','{}',NULL,0),
+      (24,'synthetic:24','نص خاص بالاختبار','2026-01-15T10:00:00Z','a','note','recorded','{}',NULL,1),
+      (25,'synthetic:25','نص خاص بالاختبار','2026-01-15T10:00:00Z','a','request','recorded','{}',125,0),
+      (26,'synthetic:26','نص خاص بالاختبار','2026-01-15T10:00:00Z','a','note','recorded',NULL,126,0),
+      (27,'synthetic:27','نص خاص بالاختبار','2026-01-15T10:00:00Z','a','note','recorded','{}',127,1),
+      (28,'synthetic:28','نص خاص بالاختبار','2026-01-15T10:00:00Z',NULL,'note','recorded','{}',128,0),
+      (29,'synthetic:29','نص خاص بالاختبار','2026-01-15T10:00:00Z','old','note','recorded','{}',129,0),
+      (30,'synthetic:30','نص خاص بالاختبار','2026-01-15T10:00:00Z','a','note','recorded','{}',0,0),
+      (31,'synthetic:31','نص خاص بالاختبار','2026-01-15T10:00:00Z','a','request','recorded','{}',NULL,0);`));
+  options.trainers = [{ id: 'a', name: 'أحمد' }];
+  const reports = [];
+  const api = { async send(text) { reports.push(text); }, async card() { assert.fail('must not send cards'); },
+    async upload() { assert.fail('must not export'); } };
+  const rows = () => {
+    const db = openDb(filename);
+    try { return db.prepare("SELECT id,card_id,card_creation_unconfirmed,pending_view FROM messages WHERE message_key LIKE 'synthetic:%' ORDER BY id").all(); }
+    finally { db.close(); }
+  };
+  const before = rows();
+  const last = () => reports.at(-1);
+  const ids = () => [...last().matchAll(/• رسالة #(\d+)/gu)].map(m => Number(m[1]));
+  await request('/pending بطاقات تحديث #أحمد', api, 80, 7, 'group');
+  assert.deepEqual(reports, []);
+  await request('/pending بطاقات تحديث #أحمد', api, 81);
+  assert.match(last(), /بطاقات موجودة بانتظار التحديث: 22/u);
+  assert.deepEqual(ids(), Array.from({ length: 20 }, (_, i) => i+1));
+  assert.ok(last().includes('/pending بطاقات تحديث بعد 20 id a'));
+  await request('/pending بطاقات تحديث بعد ٢٠ id a', api, 82);
+  assert.deepEqual(ids(), [21,22]);
+  await request('/pending بطاقات جديدة id a', api, 83);
+  assert.deepEqual(ids(), [23]);
+  await request('/pending بطاقات بلا تأكيد id a', api, 84);
+  assert.deepEqual(ids(), [24]);
+  await request('/pending بطاقات موقوفة id a', api, 85);
+  assert.deepEqual(ids(), [25,31]);
+  await request('/pending بطاقات تحديث بلا مدرب', api, 86);
+  assert.deepEqual(ids(), [28]);
+  await request('/pending بطاقات تحديث #مدرب سابق', api, 87);
+  assert.deepEqual(ids(), [29]);
+  await request('/pending بطاقات تحديث بعد ٢٩ id a', api, 88);
+  assert.ok(last().includes('ابدأ من جديد بالأمر /pending بطاقات تحديث id a'));
+  assert.deepEqual(ids(), []);
+  assert.ok(reports.every(text => !/نص خاص بالاختبار|synthetic:/u.test(text)));
+  assert.deepEqual(rows(), before);
+});
+
 test('/card retries only the requested pending card, including a recorded note', async t => {
   const { request, filename } = fixture(t, db => db.exec(`
     INSERT INTO trainers(id,name) VALUES ('a','أحمد');

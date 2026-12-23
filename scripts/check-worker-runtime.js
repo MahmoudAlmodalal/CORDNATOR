@@ -3800,12 +3800,16 @@ async function check(bundle, tooling, deliveryShard, deliveryScenarios) {
         VALUES (?,?,'synthetic-hidden-queue-body','2020-01-15T12:00:00Z',?,'note','recorded','{}',1)`);
       for (let id = 9000; id < 9044; id++) add.run(id, 'fixture-card-scope:' + id, id % 2 === 0 ? 'a' : 'b');
       add.run(9044, 'fixture-card-scope:9044', null);
+      add.run(9045, 'fixture-card-scope:9045', 'a');
+      add.run(9046, 'fixture-card-scope:9046', 'a');
+      queueSeed.exec(`UPDATE messages SET card_creation_unconfirmed=0 WHERE id IN (9045,9046);
+        UPDATE messages SET card_id=9500 WHERE id=9045;`);
     } finally { queueSeed.close(); }
     const queueSnapshot = () => {
       const db = new DatabaseSync(queuePath, { readOnly: true });
       try {
         return db.prepare(`SELECT id,trainer_id,pending_view,card_id,card_creation_unconfirmed
-          FROM messages WHERE id BETWEEN 9000 AND 9044 ORDER BY id`).all();
+          FROM messages WHERE id BETWEEN 9000 AND 9046 ORDER BY id`).all();
       } finally { db.close(); }
     };
     const beforeQueue = queueSnapshot(), queueEffects = [edits.length, reminderAttempts.length, downloads.length];
@@ -3835,7 +3839,11 @@ async function check(bundle, tooling, deliveryShard, deliveryScenarios) {
     await webhook({ message_id: 1872, text: '/sync' });
     assert.match(sends.at(-1).text, /بطاقات معلّقة بلا مدرّب: 1[^\n]+\/pending بطاقات بلا مدرب/u);
     assert.doesNotMatch(sends.at(-1).text, /synthetic-hidden-queue-body|fixture-card-scope:/u);
-    assert.equal(sends.length, beforeQueueSends + 5, 'only the requested private reports were sent');
+    await webhook({ message_id: 1873, text: '/pending بطاقات تحديث id a' });
+    assert.deepEqual(caseIds(sends.at(-1).text), [9045]);
+    await webhook({ message_id: 1874, text: '/pending بطاقات جديدة id a' });
+    assert.deepEqual(caseIds(sends.at(-1).text), [9046]);
+    assert.equal(sends.length, beforeQueueSends + 7, 'only the requested private reports were sent');
     assert.deepEqual([edits.length, reminderAttempts.length, downloads.length], queueEffects);
     await runtime.dispose();
     runtime = undefined;

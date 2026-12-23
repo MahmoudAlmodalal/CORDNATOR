@@ -10,6 +10,7 @@ const { awaitingIntake, brokenRequestCardLink, isForwarded, usableMessageId } = 
 const { groupedKpiIds, legacyRecordedKpiRows } = require('./trainer-sheet-data');
 const { awaitingCorrection, readCorrectionDraft } = require('./corrections');
 const { telegramRetryAt, telegramRetryDelayUnreadable } = require('./telegram-delivery');
+const { retryableNewCardSql, retryableCardUpdateSql } = require('./card-delivery-status');
 const { telegramDeliveryUncertain } = require('./provider-errors');
 const timeZone = 'Asia/Jerusalem';
 const localClock = new Intl.DateTimeFormat('en-CA', {
@@ -408,10 +409,11 @@ function parsePendingRequest(message) {
   const filterText = split === -1 ? argument : argument.slice(0, split);
   const scoped = split === -1 ? null : parseTrainerScope(argument.slice(split + 1));
   if (split !== -1 && !scoped) return { filter: 'invalid' };
-  const cards = filterLabel(filterText).match(/^(?:بطاقات|cards)(?: (بلا تاكيد|unconfirmed|موقوفة|blocked))?(?: (بلا مدرب|unassigned))?(?: (?:بعد|after) (.+))?$/u);
+  const cards = filterLabel(filterText).match(/^(?:بطاقات|cards)(?: (بلا تاكيد|unconfirmed|موقوفة|blocked|تحديث|updates|جديدة|new))?(?: (بلا مدرب|unassigned))?(?: (?:بعد|after) (.+))?$/u);
   if (cards) {
     const blocked = ['موقوفة', 'blocked'].includes(cards[1]);
-    const filter = blocked ? 'blocked_card_queue' : cards[1] ? 'unconfirmed_card_queue' : 'card_queue';
+    const filter = blocked ? 'blocked_card_queue' : ['جديدة', 'new'].includes(cards[1]) ? 'new_card_queue'
+      : ['تحديث', 'updates'].includes(cards[1]) ? 'update_card_queue' : cards[1] ? 'unconfirmed_card_queue' : 'card_queue';
     return cards[2] && scoped ? { filter: 'invalid_unassigned_cards', cardFilter: filter }
       : { filter, after: readCursorNumber(cards[3]), ...(cards[2] ? { unassignedCards: true } : scoped) };
   }
@@ -699,6 +701,8 @@ const unconfirmedCardSql = 'card_id IS NULL AND card_creation_unconfirmed=1';
 
 const pendingCardViews = {
   card_queue: { command: pendingCardsCommand },
+  new_card_queue: { command: pendingCardsCommand + ' جديدة', filterSql: retryableNewCardSql, heading: 'بطاقات جديدة لم تُرسل بعد' },
+  update_card_queue: { command: pendingCardsCommand + ' تحديث', filterSql: retryableCardUpdateSql, heading: 'بطاقات موجودة بانتظار التحديث' },
   unconfirmed_card_queue: { command: unconfirmedCardCommand, onlyUnconfirmed: true },
   blocked_card_queue: { command: blockedCardCommand, onlyBlocked: true },
 };
@@ -733,13 +737,14 @@ function pendingCardReport(db, now, after, view, trainer, unassigned) {
       return `رقم المتابعة غير متاح. ابدأ من جديد بالأمر ${command}.`;
     }
   }
-  const counts = pendingCardCounts(db, onlyBlocked, trainerId);
-  const total = onlyBlocked ? counts.blocked : onlyUnconfirmed ? counts.unconfirmed : counts.total;
-  const heading = onlyBlocked ? blockedCardHeading
-    : onlyUnconfirmed ? 'بطاقات جديدة بلا تأكيد وصول' : 'بطاقات بانتظار الإرسال أو التحديث';
+  const cardFilter = view.filterSql ?? (onlyBlocked ? brokenRequestCardLink() : onlyUnconfirmed ? unconfirmedCardSql : '1');
+  const { total } = db.prepare(`SELECT count(*) AS total FROM messages m
+    WHERE m.pending_view IS NOT NULL AND (${cardFilter})${cardTrainerPredicate(trainerId)}`)
+    .get(...cardTrainerParams(trainerId));
+  const heading = view.heading ?? (onlyBlocked ? blockedCardHeading
+    : onlyUnconfirmed ? 'بطاقات جديدة بلا تأكيد وصول' : 'بطاقات بانتظار الإرسال أو التحديث');
   const scope = unassigned ? ' · بلا مدرب' : trainer ? ` لهذا المدرب: ${trainerNamePreview(trainer.name, 100)}` : '';
   if (!total) return `لا توجد ${heading}${scope}.`;
-  const cardFilter = onlyBlocked ? brokenRequestCardLink() : onlyUnconfirmed ? unconfirmedCardSql : '1';
   // Explain only rows already matched by the same predicate used to stop delivery.
   const reasonSql = onlyBlocked ? blockedCardReasonSql : 'NULL';
   const max = 20;
