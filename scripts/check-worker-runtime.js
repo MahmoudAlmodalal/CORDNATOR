@@ -2908,6 +2908,8 @@ async function check(bundle, tooling) {
         remindBeforeConfirmation: true },
       { name: 'withdrawn-delivery', incomplete: 'رفعت التقرير، قصدي جهزته بس',
         complete: 'رفعت التقرير', remindBeforeConfirmation: true },
+      { name: 'polite-fronted-colloquial-promise', incomplete: 'لو سمحت بكرا برفع التقرير',
+        complete: 'رفعت التقرير', remindBeforeConfirmation: true },
       { name: 'dated-colloquial-promise', incomplete: 'ببعتلك التقرير بكرا',
         complete: 'بعثت التقرير', remindBeforeConfirmation: true },
     ]) {

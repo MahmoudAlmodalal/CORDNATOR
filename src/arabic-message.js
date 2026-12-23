@@ -174,7 +174,12 @@ const explicitFuture = String.raw`(?:(?:رح|راح|سوف)\s+|س)`;
 const plannedPassiveDelivery = new RegExp(String.raw`^${leadingConjunction}(?:(?:${namedDeliverySubject}\s+)?${explicitFuture}[يت](?:نبعت|تبعت|نرفع|ترفع|نسلم|تسلم)|${namedDeliverySubject}\s+${explicitFuture}[يت]رفع)(?=$|[^\p{L}\p{M}\p{N}_])`, 'u');
 // Palestinian first-person promises can omit «رح». Require both a
 // named deliverable and an explicit future cue; a bare verb is ambiguous.
-const datedColloquialDelivery = new RegExp(String.raw`^(?:(?:تمام|حاضر)(?:\s*[،,:]\s*|\s+))?${leadingConjunction}(?:[أا]نا\s+)?(?:ببع[تث](?:لكم?)?|برفع(?:لكم?)?|بسلم(?:لكم?)?|برسل(?:لكم?)?)\s+(?:${namedDeliverySubject}|العرض|المحاضر[ةه]|الملخص)\s+(?:بكرا|بكرة|غدا?|بعدين|لاحقا?|(?:يوم\s+)?(?:ال[أا]حد|الاثنين|الثلاثاء|ال[أا]ربعاء|الخميس|الجمع[ةه]|السبت))(?![\p{L}\p{M}\p{N}_])`, 'u');
+const colloquialDeliveryVerb = String.raw`(?:ببع[تث](?:لكم?)?|برفع(?:لكم?)?|بسلم(?:لكم?)?|برسل(?:لكم?)?)`;
+const colloquialDeliveryObject = String.raw`(?:${namedDeliverySubject}|العرض|المحاضر[ةه]|الملخص)`;
+const colloquialDeliveryTime = String.raw`(?:بكرا|بكرة|غدا?|بعدين|لاحقا?|(?:يوم\s+)?(?:ال[أا]حد|الاثنين|الثلاثاء|ال[أا]ربعاء|الخميس|الجمع[ةه]|السبت))`;
+const colloquialDeliveryLead = String.raw`^(?:(?:تمام|حاضر)(?:\s*[،,:]\s*|\s+))?${leadingConjunction}(?:[أا]نا\s+)?`;
+const datedColloquialDelivery = new RegExp(String.raw`${colloquialDeliveryLead}(?:${colloquialDeliveryVerb}\s+${colloquialDeliveryObject}\s+${colloquialDeliveryTime}|${colloquialDeliveryTime}\s+${colloquialDeliveryVerb}\s+${colloquialDeliveryObject})(?![\p{L}\p{M}\p{N}_])`, 'u');
+const ongoingColloquialDelivery = new RegExp(String.raw`${colloquialDeliveryLead}(?:لسه|لسا|لسى)\s+${colloquialDeliveryVerb}\s+${colloquialDeliveryObject}(?![\p{L}\p{M}\p{N}_])`, 'u');
 const startsWithPlannedDelivery = normalized => {
   const words = normalized.replace(politeRequest, '');
   return plannedDelivery.test(words) || plannedPassiveDelivery.test(words) || datedColloquialDelivery.test(words);
@@ -183,7 +188,10 @@ const deliveryNoun = String.raw`(?:[اأإآ]رسال|تسليم|رفع)`;
 // A delivery noun can take a definite article or an attached pronoun, not both.
 const inProgressNoun = String.raw`(?:جاري?|قيد)\s+(?:ال${deliveryNoun}|${deliveryNoun}(?:ها?|هما?|هن)?|[اإ]عاد[ةه]\s+${repeatDelivery})`;
 const inProgressDelivery = new RegExp(String.raw`^(?:(?:تمام|حاضر)(?:\s*[،,:]\s*|\s+))?${leadingConjunction}(?:${inProgressNoun}|(?:[أا]نا\s+)?عم\s+(?:[أا]|ب[أا]?)(?:رسل|بع[تث]|رفع|سلم)(?:ها?|هم|هن|لكم?)?)(?=$|[^\p{L}])`, 'u');
-const startsWithInProgressDelivery = normalized => inProgressDelivery.test(normalized.replace(politeRequest, ''));
+const startsWithInProgressDelivery = normalized => {
+  const words = normalized.replace(politeRequest, '');
+  return inProgressDelivery.test(words) || ongoingColloquialDelivery.test(words);
+};
 
 // This is independent of punctuation so classification and reply outcome agree.
 const startsWithQuestion = normalized => questionLead.test(normalized.replace(politeRequest, ''));

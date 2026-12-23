@@ -111,6 +111,18 @@ test('a courtesy before explicit completed delivery does not turn it into a requ
   }
 });
 
+test('a polite promise with leading time or still-uploading wording is a reply', () => {
+  for (const text of ['لو سمحت بكرا برفع التقرير', 'من فضلك لسه برفع التقرير',
+    'لو سمحت الخميس ببعتلك تقرير الحضور', 'لو سمحت أنا بكرا برسل الملف', 'لو سمحت بكرا بسلم الملخص',
+    'لو سمحت رح أبعث التقرير', 'ببعتلك التقرير بكرا']) {
+    assert.equal(classify(text), 'reply', text);
+  }
+  for (const text of ['لو سمحت إذا بتقدر ارفع التقرير', 'لو سمحت ممكن ترفع التقرير بكرا',
+    'لو سمحت ابعت التقرير بكرا', 'يرجى رفع التقرير الخميس']) {
+    assert.equal(classify(text), 'request', text);
+  }
+});
+
 test('upload requests, confirmations and colloquial negatives are distinct', () => {
   assert.equal(classify('ارفع التقرير'), 'request');
   assert.equal(classify('رَفعت الملف'), 'reply');

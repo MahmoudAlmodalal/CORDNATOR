@@ -1942,6 +1942,28 @@ test('a polite completed delivery waits for confirmation on the named task', asy
   assert.deepEqual(sent, [1001]);
 });
 
+test('linking a polite promise does not create or close a task or suppress its reminder', async t => {
+  const now = new Date('2027-01-01T10:00:00Z');
+  const { db, forward, press } = fixture(t, now);
+  const at = now.getTime() / 1000;
+  await forward(1, 'أرسل التقرير بتاريخ 2027-01-02 الساعة ١٧', 42, at);
+  for (const [i, text] of ['لو سمحت بكرا برفع التقرير', 'من فضلك لسه برفع التقرير'].entries()) {
+    const id = i + 2;
+    await forward(id, text, 42, at + id);
+    assert.deepEqual({ ...db.prepare('SELECT original_text,type,review,outcome,candidate_id FROM messages WHERE id=?').get(id) },
+      { original_text: text, type: 'reply', review: 'pending', outcome: 'followup', candidate_id: 1 });
+    await press(999 + id, 'تأكيد الربط');
+    assert.equal(db.prepare('SELECT status FROM tasks WHERE id=1').get().status, 'following');
+  }
+  assert.equal(db.prepare('SELECT count(*) AS total FROM tasks').get().total, 1);
+  const due = new Date('2027-01-02T15:00:00Z');
+  assert.equal(dueReminderCount(db, due), 1);
+  const sent = [];
+  await sendReminders(db, due, async (_text, card) => sent.push(card));
+  await sendReminders(db, new Date('2027-01-02T15:01:00Z'), async (_text, card) => sent.push(card));
+  assert.deepEqual(sent, [1000]);
+});
+
 test('confirming a conditional completion reply leaves the task open', async t => {
   const { db, forward, press } = fixture(t);
   const status = () => db.prepare('SELECT status FROM tasks WHERE id=1').get().status;
