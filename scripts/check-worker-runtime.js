@@ -1571,6 +1571,14 @@ async function check(bundle, tooling, deliveryShard, deliveryScenarios) {
     assert.equal(sends.at(-1).reply_parameters?.message_id, 1113);
     assert.deepEqual([edits.length, reminderAttempts.length, downloads.length], beforeRecovery);
 
+    const planDates = { message_id: 1114, text: '/plandates id a' };
+    await webhook(planDates);
+    await webhook(planDates);
+    assert.equal(sends.length, beforeHold + 8);
+    assert.match(sends.at(-1).text, /عرض تكليفات خطة Google Sheets التي لم يُحدَّد شهرها متاح في n8n فقط/u);
+    assert.equal(sends.at(-1).reply_parameters?.message_id, 1114);
+    assert.deepEqual([edits.length, reminderAttempts.length, downloads.length], beforeRecovery);
+
     stateDir = mkdtempSync(join(dataDir, 'grouped-kpi-probe-'));
     await restart();
     const groupedText = [

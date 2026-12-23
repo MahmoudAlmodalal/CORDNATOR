@@ -6919,6 +6919,7 @@ test('n8n sync help distinguishes local reports from scheduled writes and leaves
   assert.match(reply, /\/planmissing ٢٠٢٦-١٢ #أحمد/u);
   assert.match(reply, /\/kpimissing ٢٠٢٦-١٢ #أحمد/u);
   assert.match(reply, /\/kpiunplaced id a/u);
+  assert.match(reply, /\/plandates id a/u);
   assert.match(reply, /الكتابة[^\n]+أثناء الفحص المجدول/u);
   assert.match(reply, /\/export متاح في Cloudflare فقط/u);
   const db = openDb(filename);
@@ -7662,5 +7663,105 @@ test('/kpiunplaced opens a private trainer-scoped list from the current sync cou
   for(const {text} of sent) {
     assert.ok(text.length<=4096);
     assert.doesNotMatch(text,/private|جودة الشرح|٨٧٪|bad|\/kpihold \d+/u);
+  }
+});
+
+test('/plandates follows scoped sync to current plan-date blockers without exposing or editing requests', async t => {
+  const { parsePlanDatesRequest }=require('../src/plan-missing-report');
+  const { request, options, filename }=fixture(t,db=>{
+    db.exec("INSERT INTO trainers(id,name,alias) VALUES ('a','أحمد','أحمد'),('b','أحمد آخر','أحمد'),('c','مستقل','مستقل')");
+    const task=db.prepare("INSERT INTO tasks(id,trainer_id,title,due_at,status,due_draft) VALUES (?,?,'private title',?,?,?)");
+    const msg=db.prepare("INSERT INTO messages(id,message_key,trainer_id,original_text,original_at,received_at,type,review,task_id,draft) VALUES (?,?,?,'private request',?,?,'request',?,?,?)");
+    const valid='2027-01-01T10:00:00Z', invalid='2026-02-30T12:00:00Z';
+    const add=(id,who='a',due=invalid,original=valid,received=valid,status='waiting',link=id,review='recorded',draft=null,dueDraft=null)=>{
+      task.run(id,who,due,status,dueDraft);
+      msg.run(id,'private-key-'+id,who,original,received,review,link,draft);
+    };
+    for(let id=1;id<=10;id++) add(id);
+    add(11,'a',invalid,valid,valid,'done');
+    add(12,'a',null,'bad','bad');
+    add(13,'a','',null,'bad','done',null);
+    add(14,'a',invalid,valid,valid,'waiting',14,'recorded','{}','{}');
+    add(15,'a',null,'bad',valid);
+    add(16,'a',valid,'bad','bad');
+    add(17,'b');
+    add(18,'c');
+    db.prepare("INSERT INTO settings(key,value) VALUES ('export_pending','1')").run();
+  });
+  options.trainers=[
+    {id:'a',name:'أحمد',alias:'أحمد',google_sheets:{'2027-01':'private-jan-a'}},
+    {id:'b',name:'أحمد آخر',alias:'أحمد',google_sheets:{'2027-01':'private-jan-b'}},
+    {id:'c',name:'مستقل',alias:'مستقل'}
+  ];
+  const sent=[];
+  const api={async send(text,replyTo){sent.push({text,replyTo});},async card(){assert.fail('list must not open card');},
+    async upload(){assert.fail('no export');},get sheets(){assert.fail('no Sheets access');}};
+  const db=openDb(filename);t.after(()=>db.close());
+  const snapshot=()=>[db.prepare('SELECT * FROM tasks ORDER BY id').all(),db.prepare('SELECT * FROM messages ORDER BY id').all(),
+    db.prepare("SELECT * FROM settings WHERE key NOT GLOB 'plan_dates_report:*' AND key NOT GLOB 'sync_report:*' AND key NOT GLOB 'plan_preview_reply:*' ORDER BY key").all()];
+  const before=snapshot(),command='/plandates id a';
+  const parser=text=>parsePlanDatesRequest({message_id:1,text});
+  assert.equal(parser('/plandates_extra id a'),null);
+  assert.equal(parsePlanDatesRequest({message_id:1,text:command,forward_date:0}),null);
+  assert.deepEqual(parser('/plandates\t id a بعد ۱۰'),{localId:'a',after:10});
+  assert.deepEqual(parser('/plandates\nid a'),{splitLine:true});
+  for(const bad of ['/plandates','/plandates id a بعد nope','/plandates id a بعد 999999999999999999','/plandates 2027-01 id a']) assert.deepEqual(parser(bad),{});
+  await request(command,api,930,99);
+  await request(command,api,930,7,'group');
+  assert.deepEqual(sent,[]);
+  await request('/sync id a',api,931);
+  assert.match(sent.at(-1).text,/تكليفات محفوظة لا يمكن تحديد شهر خطتها حاليًا: 14 · منها مكتملة: 2/u);
+  const shortcut=sent.at(-1).text.match(/^عرض تكليفات الخطة مجهولة الشهر: (\/plandates [^\n]+)$/mu)?.[1];
+  assert.equal(shortcut,command);
+  await request(shortcut,api,932);
+  await request(shortcut,api,932);
+  assert.equal(sent.length,2);
+  const first=sent.at(-1).text;
+  const ids=text=>[...text.matchAll(/\/planpreview (\d+)/gu)].map(m=>Number(m[1]));
+  assert.deepEqual(ids(first),[1,2,3,4,5,6,7,8,9,10]);
+  assert.match(first,/إجمالي التكليفات المطابقة محليًا: 14 · منها مكتملة: 2/u);
+  assert.match(first,/مواعيد محفوظة غير صالحة: 12 · بلا موعد أو تاريخ طلب صالح: 2/u);
+  assert.match(first,/مسودّات تصحيح غير مطبّقة: 1/u);
+  assert.match(first,/اختيارات موعد لم تُحفظ: 1/u);
+  const next=first.match(/^التالي: (\/plandates [^\n]+)$/mu)?.[1];
+  assert.equal(next,command+' بعد 10');
+  await request(next,api,933);
+  const second=sent.at(-1).text;
+  assert.deepEqual(ids(second),[11,12,13,14]);
+  assert.match(second,/\/planpreview 11 · \/task 11 · مكتمل · موعد محفوظ غير صالح/u);
+  assert.match(second,/\/planpreview 12 · \/task 12 · بلا موعد أو تاريخ طلب صالح/u);
+  assert.match(second,/\/planpreview 13 · الطلب لا يملك بطاقة تكليف قابلة للفتح[^\n]+مكتمل · بلا موعد أو تاريخ طلب صالح/u);
+  assert.doesNotMatch(second,/\/task 13\b/u);
+  assert.match(second,/\/planpreview 14[^\n]+مسودّة تصحيح لم تُطبّق · اختيار موعد لم يُحفظ/u);
+  assert.match(second,/بداية القائمة: \/plandates id a/u);
+  assert.doesNotMatch(second,/إجمالي التكليفات/u);
+  await request(command+' بعد 14',api,934);
+  assert.match(sent.at(-1).text,/لا توجد تكليفات أخرى/u);
+  assert.match(sent.at(-1).text,/بداية القائمة: \/plandates id a/u);
+  await request(command+' بعد 17',api,935);
+  assert.match(sent.at(-1).text,/رقم المتابعة لا يخصّ المدرّب/u);
+  await request('/plandates #أحمد بعد ١٠',api,936);
+  assert.match(sent.at(-1).text,/أكثر من مدرّب/u);
+  assert.ok(sent.at(-1).text.includes(command));
+  assert.ok(sent.at(-1).text.includes('/plandates id b'));
+  assert.doesNotMatch(sent.at(-1).text,/بعد 10/u);
+  await request('/plandates id b',api,937);
+  assert.deepEqual(ids(sent.at(-1).text),[17]);
+  await request('/plandates id c',api,938);
+  assert.match(sent.at(-1).text,/ليس لهذا المدرّب أي ملف Google Sheets مرتبط/u);
+  await request('/plandates\nid a',api,939);
+  assert.match(sent.at(-1).text,/اكتب الأمر في سطر واحد/u);
+  assert.deepEqual(snapshot(),before);
+  db.prepare("UPDATE tasks SET due_at='2027-01-01T10:00:00Z' WHERE id=1").run();
+  await request(command,api,940);
+  assert.match(sent.at(-1).text,/إجمالي التكليفات المطابقة محليًا: 13/u);
+  assert.deepEqual(ids(sent.at(-1).text),[2,3,4,5,6,7,8,9,10,11]);
+  await request('/sync id a',api,941);
+  assert.match(sent.at(-1).text,/تكليفات محفوظة لا يمكن تحديد شهر خطتها حاليًا: 13/u);
+  db.prepare("UPDATE tasks SET due_at='2026-02-30T12:00:00Z' WHERE id=1").run();
+  assert.deepEqual(snapshot(),before);
+  for(const {text} of sent) {
+    assert.ok(text.length<=4096);
+    assert.doesNotMatch(text,/private|2026-02-30|bad/u);
   }
 });

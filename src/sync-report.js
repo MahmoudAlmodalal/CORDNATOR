@@ -18,7 +18,7 @@ const { awaitingIntake, isForwarded, brokenRequestCardLink } = require('./archiv
 const { awaitingReview } = require('./replies');
 const { awaitingCorrection } = require('./corrections');
 const { kpiLabels, unlinkedKpiGroups, unlinkedPlanMonths, unresolvedPlanWeeks, planPlacementPreview, currentPlanDate, currentKpiDate, unplacedKpiReviewSample, unplacedKpiPage, planDateStats, archivedKpiHoldContext, groupedKpiIds } = require('./trainer-sheet-data');
-const { planMissingCommand, planConflictsCommand, kpiMissingCommand, kpiUnplacedCommand } = require('./plan-missing-report');
+const { planMissingCommand, planConflictsCommand, kpiMissingCommand, kpiUnplacedCommand, planDatesCommand } = require('./plan-missing-report');
 const { kpiHoldRecordStatus, kpiHoldRecordWarning, activeKpiHoldReceipts } = require('./kpi-hold-receipt');
 
 function parseSyncRequest(message) {
@@ -912,7 +912,11 @@ function buildReport(db, trainers, { month, alias, localId, splitLine }, asOf, {
       const local = `\nتكليفات محفوظة لا يمكن تحديد شهر خطتها حاليًا: ${planDates.count} · منها مكتملة: ${planDates.completed}`
         + `\nمواعيد محفوظة غير صالحة: ${planDates.deadlines} · بلا موعد أو تاريخ طلب صالح: ${planDates.requests}`
         + '؛ قد تمنع تحديث ملفات المدرّب. راجع الأرشيف دون تخمين الموعد.';
-      if (text.length + local.length <= 4096) text += local;
+      const shortcut = `\nعرض تكليفات الخطة مجهولة الشهر: ${planDatesCommand(trainer.id)}`;
+      if (text.length + local.length <= 4096) {
+        text += local;
+        if (text.length + shortcut.length <= 4096) text += shortcut;
+      }
     }
     const { stats } = unplacedKpiPage(db, trainer.id, 0, 0);
     if (stats.count) {
