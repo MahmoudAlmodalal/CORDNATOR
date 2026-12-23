@@ -8,7 +8,7 @@ const { inconsistentCardCount } = require('./card-delivery-status');
 const { sendCommandReply } = require('./command-reply');
 const { telegramRetryAt, telegramRetryDelayUnreadable } = require('./telegram-delivery');
 const { dueReminderCount, unreadableReminderReceiptCount, unconfirmedReminderCount } = require('./reminders');
-const { summaryDeliveryStatus, deadlineDecisionStatus, pendingCardCounts, blockedCardCommand, blockedCardHeading, unconfirmedCardCommand, groupedKpiCommand,
+const { summaryDeliveryStatus, deadlineDecisionStatus, pendingCardCounts, blockedCardCommand, blockedCardHeading, unconfirmedCardCommand, unassignedCardCommand, groupedKpiCommand,
   reminderReceiptCommand, unconfirmedReminderCommand, needsDeadlineCount, needsDeadlineCommand, invalidDeadlineCount, invalidDeadlineCommand, damagedDraftCommand,
   brokenRequestLinksCommand, brokenRequestLinkCount, brokenRequestReviewCommand, unassignedIntakeCommand, blockedCorrectionCommand, zoneDecisionCommand, deliveryConflictCommand } = require('./summary');
 const { scheduledCheckTimestamp, scheduledExecutionStart, scheduledResult } = require('./schedule-status');
@@ -222,7 +222,7 @@ function oneDriveStatusText(db, asOf, configured, telegramExportAvailable, missi
 }
 
 function telegramStatusText(db, asOf) {
-  const { total: cards, unconfirmed: unconfirmedCards, blocked: blockedCards } = pendingCardCounts(db, true);
+  const { total: cards, unconfirmed: unconfirmedCards, blocked: blockedCards, unassigned: unassignedCards } = pendingCardCounts(db, true);
   const retryableCards = cards - blockedCards;
   const inconsistentCards = inconsistentCardCount(db);
   const reminders = dueReminderCount(db, new Date(asOf));
@@ -240,6 +240,7 @@ function telegramStatusText(db, asOf) {
     `${blockedCardHeading}: ${blockedCards}. راجع ${blockedCardCommand}.`);
   if (unconfirmedCards) lines.push(
     `بطاقات جديدة بلا تأكيد وصول: ${unconfirmedCards}. لعرضها: ${unconfirmedCardCommand}`);
+  if (unassignedCards) lines.push(`بطاقات معلّقة بلا مدرّب: ${unassignedCards}. لعرضها: ${unassignedCardCommand}`);
   if (inconsistentCards) lines.push(
     `سجلّات إرسال بطاقات غير متّسقة: ${inconsistentCards}. راجع المحادثة الخاصة والنسخة الاحتياطية قبل إعادة إرسال البطاقات.`);
   if (unreadableReminders) lines.push(

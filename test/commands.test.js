@@ -779,6 +779,41 @@ test('/sync separates inconsistent card records from real delivery uncertainty',
   assert.deepEqual(read(), before);
 });
 
+test('/sync counts only pending cards without an assigned trainer and points to the read-only list', async t => {
+  const { request, options, filename } = fixture(t, db => db.exec(`
+    INSERT INTO trainers(id,name,active) VALUES ('a','أحمد',1),('b','مدرب سابق',0);
+    INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,pending_view,card_creation_unconfirmed) VALUES
+      (1,'fixture:1','محتوى خاص','2026-01-15T10:00:00Z',NULL,'note','recorded','{}',1),
+      (2,'fixture:2','محتوى خاص','2026-01-15T10:00:00Z',NULL,'request','recorded','{}',0),
+      (3,'fixture:3','محتوى خاص','2026-01-15T10:00:00Z','a','note','recorded','{}',0),
+      (4,'fixture:4','محتوى خاص','2026-01-15T10:00:00Z','b','note','recorded','{}',0),
+      (5,'fixture:5','محتوى خاص','2026-01-15T10:00:00Z',NULL,'note','recorded',NULL,0);`));
+  options.trainers = [{ id: 'a', name: 'أحمد' }];
+  const snapshot = () => {
+    const db = openDb(filename);
+    try { return db.prepare("SELECT id,trainer_id,pending_view,card_id,card_creation_unconfirmed FROM messages WHERE message_key LIKE 'fixture:%' ORDER BY id").all(); }
+    finally { db.close(); }
+  };
+  const before = snapshot(), reports = [];
+  const api = { async send(text) { reports.push(text); }, async card() { assert.fail('must not send cards'); },
+    async upload() { assert.fail('must not export'); } };
+  await request('/sync', api, 79, 7, 'group');
+  assert.deepEqual(reports, []);
+  await request('/sync', api, 80);
+  assert.match(reports[0], /بطاقات بانتظار الإرسال: 3/u);
+  assert.match(reports[0], /بطاقات موقوفة بسبب رابط طلب غير صالح: 1/u);
+  assert.match(reports[0], /بطاقات جديدة بلا تأكيد وصول: 1/u);
+  assert.match(reports[0], /بطاقات معلّقة بلا مدرّب: 2[^\n]+\/pending بطاقات بلا مدرب/u);
+  assert.doesNotMatch(reports[0], /محتوى خاص|fixture:|• رسالة #/u);
+  await request('/pending بطاقات بلا مدرب', api, 81);
+  assert.deepEqual([...reports[1].matchAll(/• رسالة #(\d+)/gu)].map(m => Number(m[1])), [1, 2]);
+  assert.deepEqual(snapshot(), before);
+  const db = openDb(filename);
+  try { db.exec('UPDATE messages SET pending_view=NULL WHERE trainer_id IS NULL'); } finally { db.close(); }
+  await request('/sync', api, 82);
+  assert.doesNotMatch(reports[2], /بطاقات معلّقة بلا مدرّب|\/pending بطاقات بلا مدرب/u);
+});
+
 test('/pending lists unconfirmed new cards separately and preserves the filter on later pages', async t => {
   const { request, filename } = fixture(t, db => db.exec(`
     WITH RECURSIVE entries(id) AS (SELECT 1 UNION ALL SELECT id+1 FROM entries WHERE id<46)

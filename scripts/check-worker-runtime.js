@@ -3832,7 +3832,10 @@ async function check(bundle, tooling, deliveryShard, deliveryScenarios) {
     assert.match(sends.at(-1).text, /بطاقات جديدة بلا تأكيد وصول: 1 · بلا مدرب/u);
     assert.deepEqual(caseIds(sends.at(-1).text), [9044]);
     assert.doesNotMatch(sends.at(-1).text, /synthetic-hidden-queue-body|fixture-card-scope:/u);
-    assert.equal(sends.length, beforeQueueSends + 4, 'only the requested private reports were sent');
+    await webhook({ message_id: 1872, text: '/sync' });
+    assert.match(sends.at(-1).text, /بطاقات معلّقة بلا مدرّب: 1[^\n]+\/pending بطاقات بلا مدرب/u);
+    assert.doesNotMatch(sends.at(-1).text, /synthetic-hidden-queue-body|fixture-card-scope:/u);
+    assert.equal(sends.length, beforeQueueSends + 5, 'only the requested private reports were sent');
     assert.deepEqual([edits.length, reminderAttempts.length, downloads.length], queueEffects);
     await runtime.dispose();
     runtime = undefined;
