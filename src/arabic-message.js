@@ -180,9 +180,21 @@ const colloquialDeliveryTime = String.raw`(?:بكرا|بكرة|غدا?|بعدي�
 const colloquialDeliveryLead = String.raw`^(?:(?:تمام|حاضر)(?:\s*[،,:]\s*|\s+))?${leadingConjunction}(?:[أا]نا\s+)?`;
 const datedColloquialDelivery = new RegExp(String.raw`${colloquialDeliveryLead}(?:${colloquialDeliveryVerb}\s+(?<beforeTime>${colloquialDeliveryObject})\s+${colloquialDeliveryTime}|${colloquialDeliveryTime}\s+${colloquialDeliveryVerb}\s+(?<afterTime>${colloquialDeliveryObject}))(?![\p{L}\p{M}\p{N}_])`, 'u');
 const ongoingColloquialDelivery = new RegExp(String.raw`${colloquialDeliveryLead}(?:لسه|لسا|لسى)\s+${colloquialDeliveryVerb}\s+(?<ongoing>${colloquialDeliveryObject})(?![\p{L}\p{M}\p{N}_])`, 'u');
+// For custom titles, require a complete, single-clause first-person
+// promise. Match full words, not a prefix of a known report name.
+const reportTitleWords = String.raw`(?:ال)?تقرير[ \t]+[\p{L}\p{M}\p{N}]+(?:[ \t]+[\p{L}\p{M}\p{N}]+){0,7}`;
+const reportPromiseEnd = String.raw`[ \t.،,؛;!]*$`;
+const customPromiseBeforeTime = new RegExp(String.raw`${colloquialDeliveryLead}${colloquialDeliveryVerb}[ \t]+(${reportTitleWords})[ \t]+${colloquialDeliveryTime}${reportPromiseEnd}`, 'u');
+const customPromiseAfterTime = new RegExp(String.raw`${colloquialDeliveryLead}${colloquialDeliveryTime}[ \t]+${colloquialDeliveryVerb}[ \t]+(${reportTitleWords})${reportPromiseEnd}`, 'u');
+const customOngoingPromise = new RegExp(String.raw`${colloquialDeliveryLead}(?:لسه|لسا|لسى)[ \t]+${colloquialDeliveryVerb}[ \t]+(${reportTitleWords})${reportPromiseEnd}`, 'u');
+function customDatedPromise(words) {
+  return customPromiseBeforeTime.exec(words) ?? customPromiseAfterTime.exec(words);
+}
 const exactFollowupReport = new RegExp(String.raw`^${namedReportTitle}$`, 'u');
 function colloquialFollowupReport(normalized) {
   const words = normalized.replace(politeRequest, '');
+  const custom = !/[\r\n\u2028\u2029]/u.test(words) && (customDatedPromise(words) ?? customOngoingPromise.exec(words));
+  if (custom) return custom[1];
   const match = datedColloquialDelivery.exec(words) ?? ongoingColloquialDelivery.exec(words);
   // Don't shorten a longer title or treat a second clause as part of the promise.
   if (!match || !/^[\s.،,؛;!]*$/u.test(words.slice(match[0].length))) return null;
@@ -191,7 +203,8 @@ function colloquialFollowupReport(normalized) {
 }
 const startsWithPlannedDelivery = normalized => {
   const words = normalized.replace(politeRequest, '');
-  return plannedDelivery.test(words) || plannedPassiveDelivery.test(words) || datedColloquialDelivery.test(words);
+  return plannedDelivery.test(words) || plannedPassiveDelivery.test(words) || datedColloquialDelivery.test(words) ||
+    (!/[\r\n\u2028\u2029]/u.test(words) && customDatedPromise(words) != null);
 };
 const deliveryNoun = String.raw`(?:[اأإآ]رسال|تسليم|رفع)`;
 // A delivery noun can take a definite article or an attached pronoun, not both.
@@ -199,7 +212,8 @@ const inProgressNoun = String.raw`(?:جاري?|قيد)\s+(?:ال${deliveryNoun}|
 const inProgressDelivery = new RegExp(String.raw`^(?:(?:تمام|حاضر)(?:\s*[،,:]\s*|\s+))?${leadingConjunction}(?:${inProgressNoun}|(?:[أا]نا\s+)?عم\s+(?:[أا]|ب[أا]?)(?:رسل|بع[تث]|رفع|سلم)(?:ها?|هم|هن|لكم?)?)(?=$|[^\p{L}])`, 'u');
 const startsWithInProgressDelivery = normalized => {
   const words = normalized.replace(politeRequest, '');
-  return inProgressDelivery.test(words) || ongoingColloquialDelivery.test(words);
+  return inProgressDelivery.test(words) || ongoingColloquialDelivery.test(words) ||
+    (!/[\r\n\u2028\u2029]/u.test(words) && customOngoingPromise.test(words));
 };
 
 // This is independent of punctuation so classification and reply outcome agree.

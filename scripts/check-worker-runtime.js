@@ -2914,6 +2914,9 @@ async function check(bundle, tooling) {
         competingDeadline: '2020-01-16',
         incomplete: 'لو سمحت بكرا برفع تقرير الحضور',
         complete: 'لو سمحت رفعت تقرير الحضور' },
+      { name: 'custom-named-colloquial-promise', requestTitle: 'تقرير السلامة الميدانية', competingTitle: 'تقرير السلامة',
+        incomplete: 'لو سمحت بكرا برفع تقرير السلامة الميدانية',
+        complete: 'لو سمحت رفعت تقرير السلامة الميدانية', remindBeforeConfirmation: true },
       { name: 'dated-colloquial-promise', incomplete: 'ببعتلك التقرير بكرا',
         complete: 'بعثت التقرير', remindBeforeConfirmation: true },
     ]) {

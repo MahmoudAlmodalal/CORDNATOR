@@ -1994,6 +1994,35 @@ test('a promise naming an exact report does not propose a newer or missing task'
   assert.equal(suggestTask([newer, older], { ...reply, original_text: 'بكرا برفع التقرير' })?.id, 2);
 });
 
+test('custom report promises require the whole name before suggesting a task', async t => {
+  const { classify } = require('../src/assignments');
+  const { suggestTask } = require('../src/replies');
+  const now = new Date('2027-01-01T10:00:00Z');
+  const { db, forward, press } = fixture(t, now);
+  const at = now.getTime() / 1000;
+  await forward(1, 'أرسل تقرير السلامة الميدانية بتاريخ 2027-01-02 الساعة ١٧', 42, at);
+  await forward(2, 'أرسل تقرير السلامة بتاريخ 2027-01-02 الساعة ١٧', 42, at + 1);
+  const texts = ['لو سمحت بكرا برفع تقرير السلامة الميدانية', 'من فضلك لسه برفع تقرير السلامة الميدانية',
+    'لو سمحت برفع تقرير السلامة الميدانية بكرا'];
+  for (const [i, text] of texts.entries()) {
+    const id = i + 3;
+    await forward(id, text, 42, at + id);
+    assert.deepEqual({ ...db.prepare('SELECT type,outcome,candidate_id,review FROM messages WHERE id=?').get(id) },
+      { type: 'reply', outcome: 'followup', candidate_id: 1, review: 'pending' }, text);
+  }
+  assert.equal(classify('لو سمحت بكرا ارفع تقرير السلامة الميدانية'), 'request');
+  const short = { id: 2, title: 'تقرير السلامة', requested_instant: 20 };
+  const long = { id: 1, title: 'تقرير السلامة الميدانية', requested_instant: 10 };
+  const reply = { original_text: texts[0], original_instant: 30 };
+  assert.equal(suggestTask([short], reply), undefined);
+  assert.equal(suggestTask([short, long, { ...long, id: 9 }], reply), undefined);
+  await press(1002, 'تأكيد الربط');
+  assert.deepEqual(db.prepare('SELECT id,status,last_reply_id FROM tasks ORDER BY id').all().map(row => ({ ...row })), [
+    { id: 1, status: 'following', last_reply_id: 3 }, { id: 2, status: 'waiting', last_reply_id: null },
+  ]);
+  assert.equal(dueReminderCount(db, new Date('2027-01-02T15:00:00Z')), 2);
+});
+
 test('confirming a conditional completion reply leaves the task open', async t => {
   const { db, forward, press } = fixture(t);
   const status = () => db.prepare('SELECT status FROM tasks WHERE id=1').get().status;
