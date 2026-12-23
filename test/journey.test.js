@@ -616,6 +616,7 @@ test('a polite negative request stays in intake without changing an existing tas
     'يرجى ألّا ترسل التقرير بكرا', 'يرجى عدم إرساله مجددًا', 'يرجى عدم تسليمه اليوم',
     'الرجاء عدم رفعه الآن', 'الرجاء لا ترسلوا التقرير', 'لو سمحت لا تبعته اليوم',
     'صباح الخير، يرجى أن لا تعيدوا إرسالها غدًا',
+    'لو سمحت مش ضروري تبعت التقرير', 'من فضلك مو ضروري ترفعيه اليوم',
   ];
   for (const [index, text] of messages.entries()) {
     await forward(index + 2, text, 42, now.getTime() / 1000 + index + 1);
