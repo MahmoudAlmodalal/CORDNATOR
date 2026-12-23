@@ -632,13 +632,28 @@ export default {
         allowed_updates: ['message', 'callback_query'],
         secret_token: secret,
       };
-      const tgRes = await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/setWebhook`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      });
-      const data = await tgRes.json();
-      return Response.json(data, { status: tgRes.ok ? 200 : 502 });
+      // The registration request carries the webhook verification secret.
+      // Never forward it to a redirect target or expose a provider response
+      // that could echo the secret or authenticated URL.
+      const unconfirmed = status => Response.json({
+        ok: false, error: 'Telegram webhook setup could not be confirmed',
+        ...(Number.isInteger(status) ? { providerStatus: status } : {}),
+      }, { status: 502 });
+      try {
+        const tgRes = await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/setWebhook`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+          redirect: 'manual',
+          signal: AbortSignal.timeout(15000),
+        });
+        if (tgRes.status !== 200) return unconfirmed(tgRes.status);
+        const data = await tgRes.json().catch(() => null);
+        return data?.ok === true && data.result === true
+          ? Response.json({ ok: true, result: true }) : unconfirmed(tgRes.status);
+      } catch {
+        return unconfirmed(undefined);
+      }
     }
 
     return new Response('Not found', { status: 404 });

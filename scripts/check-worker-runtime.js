@@ -80,6 +80,7 @@ async function check(bundle, tooling, deliveryShard, deliveryScenarios) {
   const reportPageOutcomes = new Map();
   let trackingFailure = null;
   let redirectText = false, redirectDocument = false, telegramRedirectsFollowed = 0;
+  let setupWebhookOutcome = null, setupWebhookRequests = 0;
   const telegramRedirectFixture = 'https://telegram-redirect.invalid/unused';
   let gatewayFile = null;
   let opaqueExcelReceipt = null;
@@ -206,6 +207,19 @@ async function check(bundle, tooling, deliveryShard, deliveryScenarios) {
               ? { status: 429, headers: { 'Retry-After': '120' } } : { status: 503 });
           }
           assert.equal(url.hostname, 'api.telegram.org');
+          if (url.pathname === '/botsynthetic/setWebhook') {
+            assert.ok(setupWebhookOutcome);
+            setupWebhookRequests++;
+            assert.deepEqual(await request.json(), {
+              url: 'https://worker.invalid/webhook', allowed_updates: ['message', 'callback_query'], secret_token: token,
+            });
+            if (setupWebhookOutcome === 'redirect') return Response.json({ ok: true, result: true, description: token },
+              { status: 307, headers: { Location: telegramRedirectFixture } });
+            if (setupWebhookOutcome === 'partial') return Response.json({ ok: true, result: true, description: token }, { status: 202 });
+            if (setupWebhookOutcome === 'malformed') return new Response('synthetic private malformed response ' + token);
+            if (setupWebhookOutcome === 'false') return Response.json({ ok: true, result: false, description: token });
+            return Response.json({ ok: true, result: true, description: token });
+          }
           if (url.pathname === '/botsynthetic/sendDocument') {
             const form = await request.formData();
             assert.equal(form.get('chat_id'), '7');
@@ -5771,6 +5785,26 @@ async function check(bundle, tooling, deliveryShard, deliveryScenarios) {
     assert.equal(telegramRedirectsFollowed, 0);
     assert.deepEqual(downloads.slice(redirectFilesStart), ['أرشيف الرسائل.xlsx', 'متابعة التكليفات.xlsx', 'أرشيف الرسائل.xlsx', 'متابعة التكليفات.xlsx']);
     console.log('Local workerd did not follow Telegram message or workbook redirects, and did not replay an unconfirmed old export.');
+    const setupWebhook = () => runtime.dispatchFetch('https://worker.invalid/setup-webhook', {
+      method: 'POST', headers: { Authorization: 'Bearer ' + token },
+    });
+    for (const outcome of ['redirect', 'partial', 'malformed', 'false']) {
+      setupWebhookOutcome = outcome;
+      const result = await setupWebhook();
+      assert.equal(result.status, 502);
+      const data = await result.json();
+      assert.equal(data.ok, false);
+      assert.equal(data.error, 'Telegram webhook setup could not be confirmed');
+      assert.doesNotMatch(JSON.stringify(data), new RegExp(token));
+      assert.equal(telegramRedirectsFollowed, 0);
+    }
+    setupWebhookOutcome = 'success';
+    const setupConfirmed = await setupWebhook();
+    assert.equal(setupConfirmed.status, 200);
+    assert.deepEqual(await setupConfirmed.json(), { ok: true, result: true });
+    assert.equal(setupWebhookRequests, 5);
+    assert.equal(telegramRedirectsFollowed, 0);
+    console.log('Local workerd prevented webhook secret redirects, rejected incomplete setup responses, and returned only a verified setup confirmation.');
     beginPhase('cleanup');
   } catch (error) {
     if (runningDeliveryCase) console.error('Worker smoke delivery case failed: ' + runningDeliveryCase);

@@ -70,6 +70,56 @@ test('Worker rejects protected requests before loading storage when the runtime 
   assert.equal(notFound.status, 404);
 });
 
+test('authenticated webhook setup never follows redirects or exposes unverified provider bodies', async t => {
+  t.after(() => { fixtureFetch = undefined; });
+  const env = { ...ready, get TRACKER() { assert.fail('webhook setup should not access storage'); } };
+  const requests = [];
+  let reply;
+  fixtureFetch = async (address, options) => {
+    const url = new URL(address);
+    assert.equal(url.hostname, 'api.telegram.org');
+    assert.equal(url.pathname, '/botfixture/setWebhook');
+    assert.equal(options.redirect, 'manual');
+    assert.equal(options.method, 'POST');
+    assert.ok(options.signal instanceof AbortSignal);
+    assert.deepEqual(JSON.parse(options.body), {
+      url: 'https://worker.invalid/webhook',
+      allowed_updates: ['message', 'callback_query'], secret_token: secret,
+    });
+    requests.push(url.pathname);
+    return reply();
+  };
+  const setup = () => worker.fetch(request('/setup-webhook', { Authorization: 'Bearer ' + secret }), env);
+  const sensitive = { ok: true, result: true, description: 'synthetic private provider body ' + secret };
+  for (const status of [202, 206, 302, 307, 308, 401, 429, 503]) {
+    reply = () => Response.json(sensitive, { status, headers: { location: 'https://synthetic-private-redirect.invalid/unused' } });
+    const response = await setup();
+    assert.equal(response.status, 502);
+    assert.deepEqual(await response.json(), { ok: false, error: 'Telegram webhook setup could not be confirmed', providerStatus: status });
+  }
+  for (const body of [{ ok: false, result: true }, { ok: true, result: false }, { ok: true },
+    { ok: true, result: 'true' }, { ok: 'true', result: true }]) {
+    reply = () => Response.json({ ...body, description: secret });
+    const response = await setup();
+    assert.equal(response.status, 502);
+    assert.deepEqual(await response.json(), { ok: false, error: 'Telegram webhook setup could not be confirmed', providerStatus: 200 });
+  }
+  reply = () => new Response('synthetic-private malformed body');
+  assert.equal((await setup()).status, 502);
+  reply = () => { throw new Error('synthetic private transport error ' + secret); };
+  const disconnected = await setup();
+  assert.equal(disconnected.status, 502);
+  assert.deepEqual(await disconnected.json(), { ok: false, error: 'Telegram webhook setup could not be confirmed' });
+  reply = () => Response.json(sensitive);
+  const success = await setup();
+  assert.equal(success.status, 200);
+  assert.deepEqual(await success.json(), { ok: true, result: true });
+  const before = requests.length;
+  const missing = await worker.fetch(request('/setup-webhook', { Authorization: 'Bearer ' + secret }), { ...ready, TELEGRAM_BOT_TOKEN: '', get TRACKER() { assert.fail('webhook setup should not access storage'); } });
+  assert.equal(missing.status, 400);
+  assert.equal(requests.length, before);
+});
+
 test('Worker enforces the authentication for each route even with storage configured', async () => {
   const env = { ...ready, get TRACKER() { assert.fail('storage should not be used'); } };
   const health = await worker.fetch(new Request('https://worker.invalid/health'), env);
