@@ -813,6 +813,47 @@ test('invalid saved card IDs remain diagnostic, never definite new sends or upda
   assert.deepEqual(read(), before);
 });
 
+test('invalid card queue paginates only pending malformed bindings without shortcuts to resend', async t => {
+  const { request, options, filename } = fixture(t, db => db.exec(`
+    INSERT INTO trainers(id,name,active) VALUES ('a','أحمد',1),('old','مدرب سابق',0);
+    WITH RECURSIVE samples(id) AS (SELECT 1 UNION ALL SELECT id+1 FROM samples WHERE id<46)
+    INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,pending_view,card_id)
+    SELECT id,'fixture:'||id,'محتوى خاص','2026-01-15T10:00:00Z',
+      CASE WHEN id<45 AND id%2=0 THEN 'a' WHEN id<45 THEN 'old' END,
+      'note','recorded',CASE WHEN id<46 THEN '{}' END,'synthetic-invalid-'||id FROM samples;`));
+  options.trainers = [{ id: 'a', name: 'أحمد' }];
+  const reports = [];
+  const api = { async send(text) { reports.push(text); }, async card() { assert.fail('must not send cards'); },
+    async upload() { assert.fail('must not export'); } };
+  const read = () => {
+    const db = openDb(filename);
+    try { return db.prepare("SELECT id,card_id,pending_view FROM messages WHERE message_key LIKE 'fixture:%' ORDER BY id").all(); }
+    finally { db.close(); }
+  };
+  const before = read(), last = () => reports.at(-1);
+  const ids = () => [...last().matchAll(/• رسالة #(\d+)/gu)].map(m => Number(m[1]));
+  await request('/pending بطاقات أرقام تالفة id a', api, 80, 7, 'group');
+  assert.deepEqual(reports, []);
+  await request('/sync', api, 81);
+  assert.match(last(), /سجلّات فيها رقم بطاقة غير صالح: 46/u);
+  assert.ok(last().includes('بطاقات معلّقة بأرقام غير صالحة: 45. للمراجعة: /pending بطاقات أرقام تالفة'));
+  await request('/pending بطاقات أرقام تالفة #أحمد', api, 82);
+  assert.match(last(), /بطاقات معلّقة بأرقام غير صالحة: 22/u);
+  assert.deepEqual(ids(), Array.from({ length: 20 }, (_, i) => (i+1)*2));
+  assert.ok(last().includes('/pending بطاقات أرقام تالفة بعد 40 id a'));
+  await request('/pending بطاقات أرقام تالفة بعد ٤٠ id a', api, 83);
+  assert.deepEqual(ids(), [42,44]);
+  await request('/pending بطاقات أرقام تالفة بلا مدرب', api, 84);
+  assert.deepEqual(ids(), [45]);
+  await request('/pending بطاقات أرقام تالفة #مدرب سابق', api, 85);
+  assert.deepEqual(ids(), Array.from({ length: 20 }, (_, i) => i*2+1));
+  await request('/pending بطاقات أرقام تالفة بعد ٤١ id a', api, 86);
+  assert.match(last(), /رقم المتابعة غير متاح/u);
+  assert.deepEqual(ids(), []);
+  assert.ok(reports.every(text => !/محتوى خاص|synthetic-invalid-|fixture:|\/card \d+/u.test(text)));
+  assert.deepEqual(read(), before);
+});
+
 test('manual lookup and scheduled delivery leave invalid card bindings untouched and send healthy cards', async t => {
   const { request, options, filename } = fixture(t, db => db.exec(`
     INSERT INTO messages(id,message_key,original_text,received_at,type,review,card_id,pending_view) VALUES

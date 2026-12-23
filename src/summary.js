@@ -409,11 +409,12 @@ function parsePendingRequest(message) {
   const filterText = split === -1 ? argument : argument.slice(0, split);
   const scoped = split === -1 ? null : parseTrainerScope(argument.slice(split + 1));
   if (split !== -1 && !scoped) return { filter: 'invalid' };
-  const cards = filterLabel(filterText).match(/^(?:بطاقات|cards)(?: (بلا تاكيد|unconfirmed|موقوفة|blocked|تحديث|updates|جديدة|new))?(?: (بلا مدرب|unassigned))?(?: (?:بعد|after) (.+))?$/u);
+  const cards = filterLabel(filterText).match(/^(?:بطاقات|cards)(?: (بلا تاكيد|unconfirmed|موقوفة|blocked|تحديث|updates|جديدة|new|ارقام تالفة|invalid ids))?(?: (بلا مدرب|unassigned))?(?: (?:بعد|after) (.+))?$/u);
   if (cards) {
     const blocked = ['موقوفة', 'blocked'].includes(cards[1]);
     const filter = blocked ? 'blocked_card_queue' : ['جديدة', 'new'].includes(cards[1]) ? 'new_card_queue'
-      : ['تحديث', 'updates'].includes(cards[1]) ? 'update_card_queue' : cards[1] ? 'unconfirmed_card_queue' : 'card_queue';
+      : ['تحديث', 'updates'].includes(cards[1]) ? 'update_card_queue'
+      : ['ارقام تالفة', 'invalid ids'].includes(cards[1]) ? 'invalid_card_queue' : cards[1] ? 'unconfirmed_card_queue' : 'card_queue';
     return cards[2] && scoped ? { filter: 'invalid_unassigned_cards', cardFilter: filter }
       : { filter, after: readCursorNumber(cards[3]), ...(cards[2] ? { unassignedCards: true } : scoped) };
   }
@@ -701,10 +702,12 @@ const unconfirmedCardSql = 'card_id IS NULL AND card_creation_unconfirmed=1';
 
 const newCardView = { command: pendingCardsCommand + ' جديدة', filterSql: retryableNewCardSql, heading: 'بطاقات جديدة لم تُرسل بعد' };
 const updateCardView = { command: pendingCardsCommand + ' تحديث', filterSql: retryableCardUpdateSql, heading: 'بطاقات موجودة بانتظار التحديث' };
+const invalidCardView = { command: pendingCardsCommand + ' أرقام تالفة', filterSql: invalidSavedCardIdSql('m.card_id'), heading: 'بطاقات معلّقة بأرقام غير صالحة' };
 const pendingCardViews = {
   card_queue: { command: pendingCardsCommand },
   new_card_queue: newCardView,
   update_card_queue: updateCardView,
+  invalid_card_queue: invalidCardView,
   unconfirmed_card_queue: { command: unconfirmedCardCommand, onlyUnconfirmed: true },
   blocked_card_queue: { command: blockedCardCommand, onlyBlocked: true },
 };
@@ -726,6 +729,7 @@ function pendingCardCounts(db, includeBlocked = false, trainerId) {
   return db.prepare(`SELECT count(*) AS total, count(*) FILTER (WHERE m.trainer_id IS NULL) AS unassigned,
     count(*) FILTER (WHERE ${newCardView.filterSql}) AS newCards,
     count(*) FILTER (WHERE ${updateCardView.filterSql}) AS updates,
+    count(*) FILTER (WHERE ${invalidCardView.filterSql}) AS invalidPending,
     count(*) FILTER (WHERE ${unconfirmedCardSql}) AS unconfirmed${blocked}
     FROM messages m WHERE m.pending_view IS NOT NULL${cardTrainerPredicate(trainerId)}`)
     .get(...cardTrainerParams(trainerId));
@@ -1143,6 +1147,6 @@ async function sendOpenTasks(db, now, message, request, send, clock = () => now.
 }
 
 module.exports = { sendSummary, dailySummaryProgress, summaryDeliveryStatus, deadlineDecisionStatus,
-  parsePendingRequest, sendOpenTasks, groupedKpiCommand, pendingReportBackupWarnings, pendingCardCounts, newCardView, updateCardView, blockedCardCommand, blockedCardHeading, unconfirmedCardCommand, unassignedCardCommand, reminderReceiptCommand, unconfirmedReminderCommand,
+  parsePendingRequest, sendOpenTasks, groupedKpiCommand, pendingReportBackupWarnings, pendingCardCounts, newCardView, updateCardView, invalidCardView, blockedCardCommand, blockedCardHeading, unconfirmedCardCommand, unassignedCardCommand, reminderReceiptCommand, unconfirmedReminderCommand,
   needsDeadlineCount, needsDeadlineCommand, invalidDeadlineCount, invalidDeadlineCommand, damagedDraftCommand, brokenRequestLinksCommand, brokenRequestLinkCount,
   brokenRequestReviewCommand, unassignedIntakeCommand, blockedCorrectionCommand, zoneDecisionCommand, deliveryConflictCommand };
