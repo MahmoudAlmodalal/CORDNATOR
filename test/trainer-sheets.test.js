@@ -3687,6 +3687,109 @@ test('a truncated last plan section uses actual grid capacity before inserting o
   assert.deepEqual(writes, []);
 });
 
+test('merged writable cells and row insertion boundaries hold only the affected workbook', async t => {
+  const db = openDb(); t.after(() => db.close());
+  const trainers = [
+    { id: 'a', name: 'مدرب أول', google_sheets: { '2026-01': 'synthetic-private-first' } },
+    { id: 'b', name: 'مدرب ثان', google_sheets: { '2026-01': 'synthetic-private-second' } },
+  ];
+  loadTrainers(db, trainers);
+  const books = trainers.map(trainer => fakeWorkbook(trainer.name, 1, 2026));
+  const [first, second] = books, ids = trainers.map(t => t.google_sheets['2026-01']);
+  const note = db.prepare(`INSERT INTO messages(message_key,original_text,received_at,trainer_id,type,review)
+    VALUES (?,?,?,?,'note','recorded')`);
+  let now = Date.parse('2026-01-01T12:00:00Z'), writes = [];
+  const add = (key, score, trainer) => note.run(key, 'تقييم جودة الشرح للأسبوع ٢: ' + score + '٪', new Date(now).toISOString(), trainer);
+  add('fixture:a:1','٨٠','a'); add('fixture:b:1','٨٠','b');
+  const api = googleSheetsApi({ helpers: { async httpRequestWithAuthentication(_, options) {
+    const id = decodeURIComponent(new URL(options.url).pathname.split('/').at(-1).replace(/:batchUpdate$/u, ''));
+    const { workbook } = books[ids.indexOf(id)];
+    if (options.method === 'GET') {
+      assert.match(options.qs.fields,/merges\(sheetId,startRowIndex,endRowIndex,startColumnIndex,endColumnIndex\)/u);
+      return { statusCode: 200, body: { ...structuredClone(workbook), spreadsheetId: id } };
+    }
+    writes.push({ id, requests: structuredClone(options.body.requests) });
+    // No valid fixture below requires structural edits; the last one must
+    // be blocked before the insert can touch a side-column merge.
+    applyCellChanges(workbook, options.body.requests);
+    return { statusCode: 200, body: { spreadsheetId: id, replies: options.body.requests.map(() => ({})) } };
+  } } });
+  const sync = () => syncTrainerSheets(db, sheetTargets(trainers), api, new Date(now), () => now);
+  const status = () => sheetSyncStatus(db, ids[0], now);
+  const week = first.weeks[1], plan = first.workbook.sheets[0];
+  const score = book => book.weeks[1].data[0].rowData[7].values[3].userEnteredValue?.numberValue;
+  const merge = (sheetId,startRowIndex,endRowIndex,startColumnIndex,endColumnIndex) =>
+    ({sheetId,startRowIndex,endRowIndex,startColumnIndex,endColumnIndex});
+  const report = async message_id => {
+    const m = { message_id, text: '/sync 2026-01', chat: { id: 7, type: 'private' } };
+    const out = [];
+    await sendSyncReport(db, trainers, m, parseSyncRequest(m), async text => out.push(text), () => now);
+    const text = out.join('\n');
+    assert.doesNotMatch(text, /synthetic-private|private-range|٨٠٪|٦٠٪/u);
+    return text;
+  };
+  week.merges = [merge(2,7,8,2,4)]; // C8:D8, includes the intended score cell.
+  await assert.rejects(sync(), /KPI criterion cells intersect a merged range/u);
+  assert.deepEqual(writes.map(item => item.id), [ids[1]]);
+  assert.equal(score(first), undefined);
+  assert.equal(score(second), 0.8);
+  assert.equal(status().lastSuccess, undefined);
+  assert.match(await report(1), /دمج خلايا يتعارض[^\n]+الأسبوع 2[^\n]+C8[^\n]+لم تُكتب تغييرات/u);
+
+  // Header mergers outside both write areas remain harmless.
+  week.merges = [merge(2,0,1,0,2)];
+  plan.merges = [{endRowIndex:1,endColumnIndex:2}]; // Sheet 0/starts 0 omitted.
+  const headerMerges = structuredClone([week.merges, plan.merges]);
+  now += 60_000;
+  await sync();
+  assert.equal(score(first), 0.8);
+  assert.deepEqual([week.merges,plan.merges],headerMerges);
+  const success = status().lastSuccess;
+  now += 60_000;
+  add('fixture:a:2','٦٠','a');
+  writes = [];
+  const invalid = [
+    [week,[merge(2,7,7,2,4)]],
+    [week,[merge(2,7,8,2,21)]],
+    [week,[merge(1,7,8,2,4)]],
+    [week,[merge(2,7,8,'private-range',4)]],
+    [week,{}],
+  ];
+  for (const [sheet,ranges] of invalid) {
+    const prior = sheet.merges;
+    sheet.merges = ranges;
+    await assert.rejects(sync(), /invalid merged range metadata/u);
+    assert.equal(status().lastSuccess,success);
+    assert.deepEqual(writes,[]);
+    sheet.merges = prior;
+  }
+  assert.match(await report(2), /تعذّر التحقّق من بيانات الخلايا المدمجة[^\n]+الأسبوع 2/u);
+  plan.merges = [merge(0,5,6,1,3)];
+  await assert.rejects(sync(), /Plan task cells intersect a merged range/u);
+  assert.equal(status().lastSuccess,success);
+  assert.match(await report(3), /دمج خلايا يتعارض[^\n]+خطة المهام[^\n]+B6/u);
+  assert.deepEqual(writes,[]);
+  plan.merges = headerMerges[1];
+  now += 60_000;
+  await sync();
+  assert.equal(score(first),0.6);
+  assert.deepEqual(writes.map(item=>item.id),[ids[0]]);
+  assert.deepEqual(week.data[0].rowData[7].values[4],first.formula);
+  assert.deepEqual(week.data[0].rowData[7].values[5],first.manual);
+
+  // A merge wholly outside A:E is fine until an overflow insertion would
+  // split it. Do not insert a row through a supervisor's side-column merge.
+  const planRows = plan.data[0].rowData;
+  for (let i=5; i<=7; i++) planRows[i] = row(cell('مدخل يدوي'),cell('ملاحظة جانبية'));
+  plan.merges = [merge(0,6,8,5,6)];
+  db.exec("INSERT INTO tasks(id,trainer_id,title,due_at) VALUES(42,'a','fixture task','2026-01-02T10:00:00Z'); INSERT INTO messages(id,message_key,trainer_id,type,review,task_id,original_text,received_at) VALUES(42,'fixture:plan','a','request','recorded',42,'يرجى إرسال التقرير','2026-01-01T10:00:00Z')");
+  const before = structuredClone(first.workbook);
+  writes = []; now += 60_000;
+  await assert.rejects(sync(), /Plan insertion would split a merged range/u);
+  assert.deepEqual(writes,[]);
+  assert.deepEqual(first.workbook,before);
+});
+
 test('Sheets does not plan or write changes using a different workbook response', async t => {
   const { db, workbook, weeks } = fixture(t);
   const spreadsheetId = 'fake-sheet-01', instant = Date.parse('2025-12-03T10:00:00Z');

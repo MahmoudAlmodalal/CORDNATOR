@@ -285,6 +285,23 @@ function trackPlanDeadline(observation, row) {
   if (observation.cells.length > 3) observation.cells.pop();
 }
 
+function verifiedMerges(sheet, week = null) {
+  const ranges = sheet.merges ?? [];
+  const invalid = () => new TemplateError('Workbook: invalid merged range metadata', 'sheet_merge_invalid', week);
+  if (!Array.isArray(ranges)) throw invalid();
+  const { rowCount, columnCount } = sheet.properties.gridProperties;
+  return ranges.map(range => {
+    if (!range || typeof range !== 'object' || Array.isArray(range)) throw invalid();
+    const { sheetId = 0, startRowIndex: startRow = 0, endRowIndex: endRow,
+      startColumnIndex: startColumn = 0, endColumnIndex: endColumn } = range;
+    if (sheetId !== sheet.properties.sheetId ||
+        ![startRow, endRow, startColumn, endColumn].every(Number.isSafeInteger) ||
+        startRow < 0 || startColumn < 0 || endRow <= startRow || endColumn <= startColumn ||
+        endRow > rowCount || endColumn > columnCount) throw invalid();
+    return { startRow, endRow, startColumn, endColumn };
+  });
+}
+
 function writePlan(requests, sheet, plans, protectedDeadlines, staleDeadlines) {
   const rows = rowsOf(sheet);
   const sections = planSections(rows, sheet.properties.gridProperties.rowCount);
@@ -296,6 +313,15 @@ function writePlan(requests, sheet, plans, protectedDeadlines, staleDeadlines) {
   // or even a row before it. Do not insert into a malformed section.
   for (const { start, end, week } of sections) {
     if (end <= start) throw new TemplateError('Plan week has no valid task slot', 'plan_section_space', week);
+  }
+  const merges = verifiedMerges(sheet);
+  for (const { start, end } of sections) {
+    const overlap = merges.find(range => range.startRow < end && range.endRow > start && range.startColumn < 5);
+    if (overlap) {
+      const column = String.fromCharCode(65 + overlap.startColumn);
+      const cell = column + (Math.max(start, overlap.startRow) + 1);
+      throw new TemplateError('Plan task cells intersect a merged range', 'sheet_merge_conflict', null, cell);
+    }
   }
   // A manually moved or copied task marker outside the writable slots
   // is not a free row or evidence that the original task disappeared.
@@ -372,6 +398,9 @@ function writePlan(requests, sheet, plans, protectedDeadlines, staleDeadlines) {
         }
       });
     }
+    if (extra.length && merges.some(range => range.startRow < end - 1 && range.endRow > end - 1)) {
+      throw new TemplateError('Plan insertion would split a merged range', 'sheet_merge_conflict', null, `B${end}`);
+    }
     extraPlanRows(requests, insertions, sheet, end - 1, extra, cellsOf(rows, end - 1));
   }
   requests.push(...insertions);
@@ -391,6 +420,7 @@ function planTitlesByWeekAndCriterion(plans) {
 
 function writeEvaluations(requests, protectedScores, sheet, week, evaluations, planTitles) {
   const rows = rowsOf(sheet);
+  const merges = verifiedMerges(sheet, week);
   const criteria = new Set();
   const current = new Map();
   for (const evaluation of evaluations.filter(entry => entry.week === week)) {
@@ -409,6 +439,12 @@ function writeEvaluations(requests, protectedScores, sheet, week, evaluations, p
       throw new TemplateError('KPI marker is outside expected criterion cells', 'kpi_marker_outside_criterion', week, cell);
     }
     if (criterion < 0) continue;
+    const mergedColumn = [2, 3, 5].find(column => merges.some(range =>
+      range.startRow <= index && range.endRow > index && range.startColumn <= column && range.endColumn > column));
+    if (mergedColumn !== undefined) {
+      const cell = `${String.fromCharCode(65 + mergedColumn)}${index + 1}`;
+      throw new TemplateError('KPI criterion cells intersect a merged range', 'sheet_merge_conflict', week, cell);
+    }
     if (criteria.has(criterion)) {
       const cell = `A${index + 1}`;
       throw new TemplateError(`KPI week ${week}: duplicate criterion in ${cell}`, 'duplicate_criterion', week, cell);
