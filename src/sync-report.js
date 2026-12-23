@@ -8,7 +8,7 @@ const { inconsistentCardCount, invalidSavedCardIdCount } = require('./card-deliv
 const { sendCommandReply } = require('./command-reply');
 const { telegramRetryAt, telegramRetryDelayUnreadable } = require('./telegram-delivery');
 const { dueReminderCount, unreadableReminderReceiptCount, unconfirmedReminderCount } = require('./reminders');
-const { summaryDeliveryStatus, deadlineDecisionStatus, pendingCardCounts, newCardView, updateCardView, invalidCardView, blockedCardCommand, blockedCardHeading, unconfirmedCardCommand, unassignedCardCommand, groupedKpiCommand,
+const { summaryDeliveryStatus, deadlineDecisionStatus, pendingCardCounts, newCardView, updateCardView, invalidCardView, inconsistentCardView, blockedCardCommand, blockedCardHeading, unconfirmedCardCommand, unassignedCardCommand, groupedKpiCommand,
   reminderReceiptCommand, unconfirmedReminderCommand, needsDeadlineCount, needsDeadlineCommand, invalidDeadlineCount, invalidDeadlineCommand, damagedDraftCommand,
   brokenRequestLinksCommand, brokenRequestLinkCount, brokenRequestReviewCommand, unassignedIntakeCommand, blockedCorrectionCommand, zoneDecisionCommand, deliveryConflictCommand } = require('./summary');
 const { scheduledCheckTimestamp, scheduledExecutionStart, scheduledResult } = require('./schedule-status');
@@ -222,7 +222,7 @@ function oneDriveStatusText(db, asOf, configured, telegramExportAvailable, missi
 }
 
 function telegramStatusText(db, asOf) {
-  const { total: cards, unconfirmed: unconfirmedCards, blocked: blockedCards, unassigned: unassignedCards, newCards, updates, invalidPending } = pendingCardCounts(db, true);
+  const { total: cards, unconfirmed: unconfirmedCards, blocked: blockedCards, unassigned: unassignedCards, newCards, updates, invalidPending, inconsistentPending } = pendingCardCounts(db, true);
   const retryableCards = cards - blockedCards;
   const inconsistentCards = inconsistentCardCount(db);
   const invalidCardIds = invalidSavedCardIdCount(db);
@@ -247,6 +247,7 @@ function telegramStatusText(db, asOf) {
   if (invalidPending) lines.push(`${invalidCardView.heading}: ${invalidPending}. للمراجعة: ${invalidCardView.command}`);
   if (invalidCardIds) lines.push(
     `سجلّات فيها رقم بطاقة غير صالح: ${invalidCardIds}. راجع المحادثة الخاصة والنسخة الاحتياطية قبل إعادة الإرسال.`);
+  if (inconsistentPending) lines.push(`${inconsistentCardView.heading}: ${inconsistentPending}. للمراجعة: ${inconsistentCardView.command}`);
   if (inconsistentCards) lines.push(
     `سجلّات إرسال بطاقات غير متّسقة: ${inconsistentCards}. تتوقف محاولة إرسال هذه البطاقات فقط. راجع المحادثة الخاصة والنسخة الاحتياطية قبل إعادة الإرسال.`);
   if (unreadableReminders) lines.push(

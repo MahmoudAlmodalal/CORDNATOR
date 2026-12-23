@@ -894,6 +894,51 @@ test('manual lookup and scheduled delivery leave invalid card bindings untouched
   assert.deepEqual(after.slice(3).map(row => [row.saved,row.pending_view]), [['183',null],['184',null]]);
 });
 
+test('pending card reports safely list inconsistent receipt markers and keep trainer scope', async t => {
+  const { request, options, filename } = fixture(t, db => db.exec(`
+    INSERT INTO trainers(id,name,active) VALUES ('a','أحمد',1),('old','مدرب سابق',0);
+    WITH RECURSIVE samples(id) AS (SELECT 1 UNION ALL SELECT id+1 FROM samples WHERE id<46)
+    INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,pending_view,card_creation_unconfirmed)
+    SELECT id,'fixture:'||id,'محتوى خاص','2026-01-15T10:00:00Z',
+      CASE WHEN id<45 AND id%2=0 THEN 'a' WHEN id<45 THEN 'old' END,
+      'note','recorded',CASE WHEN id<46 THEN '{}' END, CASE WHEN id=2 THEN 9007199254740993 ELSE 2 END FROM samples;
+    INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,pending_view,card_creation_unconfirmed)
+      VALUES(47,'fixture:47','محتوى خاص','2026-01-15T10:00:00Z','a','note','recorded','{}',1);`));
+  options.trainers = [{ id: 'a', name: 'أحمد' }];
+  const reports = [], api = { async send(text) { reports.push(text); },
+    async card() { assert.fail('report must not deliver'); }, async upload() { assert.fail('report must not export'); } };
+  const read = () => {
+    const db = openDb(filename);
+    try { return db.prepare("SELECT id,CAST(card_creation_unconfirmed AS TEXT) AS marker,pending_view FROM messages ORDER BY id").all(); }
+    finally { db.close(); }
+  };
+  const before = read(), last = () => reports.at(-1);
+  const ids = () => [...last().matchAll(/• رسالة #(\d+)/gu)].map(m => Number(m[1]));
+  await request('/pending بطاقات تأكيد تالف id a', api, 80, 7, 'group');
+  assert.deepEqual(reports, []);
+  await request('/sync', api, 81);
+  assert.match(last(), /سجلّات إرسال بطاقات غير متّسقة: 46/u);
+  assert.ok(last().includes('بطاقات معلّقة بسجلّ وصول غير متّسق: 45. للمراجعة: /pending بطاقات تأكيد تالف'));
+  await request('/pending بطاقات #أحمد', api, 82);
+  assert.match(last(), /رسالة #2 · سجلّ الوصول غير متّسق · راجع المحادثة الخاصة/u);
+  await request('/pending بطاقات تأكيد تالف #أحمد', api, 83);
+  assert.deepEqual(ids(), Array.from({length:20}, (_,i)=>(i+1)*2));
+  assert.ok(last().includes('/pending بطاقات تأكيد تالف بعد 40 id a'));
+  await request('/pending بطاقات تأكيد تالف بعد ٤٠ id a', api, 84);
+  assert.deepEqual(ids(), [42,44]);
+  await request('/pending بطاقات تأكيد تالف بلا مدرب', api, 85);
+  assert.deepEqual(ids(), [45]);
+  await request('/pending بطاقات تأكيد تالف #مدرب سابق', api, 86);
+  assert.deepEqual(ids(), Array.from({length:20}, (_,i)=>i*2+1));
+  await request('/pending بطاقات تأكيد تالف بعد ٤١ id a', api, 87);
+  assert.deepEqual(ids(), []);
+  assert.match(last(), /رقم المتابعة غير متاح/u);
+  assert.ok(reports.every(text => !/محتوى خاص|fixture:|9007199254740993|\/card \d+/u.test(text)));
+  await request('/pending بطاقات بلا تأكيد id a', api, 88);
+  assert.deepEqual(ids(), [47]);
+  assert.deepEqual(read(), before);
+});
+
 test('inconsistent card delivery markers cannot trigger manual or automatic sends, while valid uncertainty still retries', async t => {
   const { request, options, filename } = fixture(t, db => db.exec(`
     INSERT INTO messages(id,message_key,original_text,received_at,type,review,card_id,pending_view,card_creation_unconfirmed) VALUES

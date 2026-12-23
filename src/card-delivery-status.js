@@ -4,9 +4,13 @@ const { brokenRequestCardLink } = require('./archive');
 
 // A new card may have an uncertain receipt only while it is queued and
 // unbound. Other marker values cannot be used to track an in-flight send.
-const inconsistentCardDelivery = `typeof(card_creation_unconfirmed) <> 'integer'
-  OR card_creation_unconfirmed NOT IN (0,1)
-  OR (card_creation_unconfirmed=1 AND (card_id IS NOT NULL OR pending_view IS NULL))`;
+const inconsistentCardDeliverySql = (alias = '') => {
+  const prefix = alias ? alias + '.' : '';
+  return `typeof(${prefix}card_creation_unconfirmed) <> 'integer'
+  OR ${prefix}card_creation_unconfirmed NOT IN (0,1)
+  OR (${prefix}card_creation_unconfirmed=1 AND (${prefix}card_id IS NOT NULL OR ${prefix}pending_view IS NULL))`;
+};
+const inconsistentCardDelivery = inconsistentCardDeliverySql();
 const inconsistentCardCountSql = `SELECT count(*) AS total FROM messages WHERE ${inconsistentCardDelivery}`;
 
 // Keep blocked links and inconsistent receipts in their existing review
@@ -22,4 +26,4 @@ function inconsistentCardCount(db) {
   return db.prepare(inconsistentCardCountSql).get().total;
 }
 
-module.exports = { inconsistentCardDelivery, inconsistentCardCountSql, inconsistentCardCount, retryableNewCardSql, retryableCardUpdateSql, usableSavedCardIdSql, invalidSavedCardIdSql, invalidSavedCardIdCount };
+module.exports = { inconsistentCardDelivery, inconsistentCardDeliverySql, inconsistentCardCountSql, inconsistentCardCount, retryableNewCardSql, retryableCardUpdateSql, usableSavedCardIdSql, invalidSavedCardIdSql, invalidSavedCardIdCount };

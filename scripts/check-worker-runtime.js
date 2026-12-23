@@ -3873,7 +3873,7 @@ async function check(bundle, tooling, deliveryShard, deliveryScenarios) {
           (9049,'fixture-card-scope:9049','بطاقة تجربة برقم غير صالح','2020-01-15T12:00:00Z','a','note','recorded','{}',0),
           (9050,'fixture-card-scope:9050','سجل تجربة غير متسق','2020-01-15T12:00:00Z','a','note','recorded','{}',NULL),
           (9053,'fixture-card-scope:9053','بطاقة تجربة بلا تأكيد','2020-01-15T12:00:00Z','a','note','recorded','{}',NULL);
-        UPDATE messages SET card_creation_unconfirmed=2 WHERE id=9050;
+        UPDATE messages SET card_creation_unconfirmed=9007199254740993 WHERE id=9050;
         UPDATE messages SET card_creation_unconfirmed=1 WHERE id=9053;`);
     } finally { deliverySeed.close(); }
     const heldBefore = queueSnapshot().find(row => row.id === 9047);
@@ -3886,6 +3886,10 @@ async function check(bundle, tooling, deliveryShard, deliveryScenarios) {
     await webhook({ message_id: 1879, text: '/card 9050' });
     assert.equal(sends.length, deliverySends + 3);
     assert.match(sends.at(-1).text, /سجلّ تأكيد وصولها غير متّسق/u);
+    await webhook({ message_id: 1880, text: '/pending بطاقات تأكيد تالف id a' });
+    assert.deepEqual(caseIds(sends.at(-1).text), [9050]);
+    assert.match(sends.at(-1).text, /رسالة #9050 · سجلّ الوصول غير متّسق · راجع المحادثة الخاصة/u);
+    assert.doesNotMatch(sends.at(-1).text, /9007199254740993|\/card 9050/u);
     await restart();
     for (let check = 0; check < 2; check++) {
       const response = await runtime.dispatchFetch('https://worker.invalid/tick', {
@@ -3907,9 +3911,9 @@ async function check(bundle, tooling, deliveryShard, deliveryScenarios) {
       const rows = verifyHeld.prepare('SELECT id,card_id,pending_view,card_creation_unconfirmed FROM messages WHERE id IN (9048,9049) ORDER BY id').all();
       assert.ok(rows[0].card_id > 0 && rows[0].pending_view == null);
       assert.deepEqual({ ...rows[1] }, { id: 9049, card_id: 0, pending_view: '{}', card_creation_unconfirmed: 0 });
-      const markerRows = verifyHeld.prepare('SELECT id,card_id,pending_view,card_creation_unconfirmed FROM messages WHERE id IN (9050,9053) ORDER BY id').all();
-      assert.deepEqual({ ...markerRows[0] }, { id: 9050, card_id: null, pending_view: '{}', card_creation_unconfirmed: 2 });
-      assert.ok(markerRows[1].card_id > 0 && markerRows[1].pending_view == null && markerRows[1].card_creation_unconfirmed === 0);
+      const markerRows = verifyHeld.prepare('SELECT id,card_id,pending_view,CAST(card_creation_unconfirmed AS TEXT) AS card_creation_unconfirmed FROM messages WHERE id IN (9050,9053) ORDER BY id').all();
+      assert.deepEqual({ ...markerRows[0] }, { id: 9050, card_id: null, pending_view: '{}', card_creation_unconfirmed: '9007199254740993' });
+      assert.ok(markerRows[1].card_id > 0 && markerRows[1].pending_view == null && markerRows[1].card_creation_unconfirmed === '0');
     } finally { verifyHeld.close(); }
     console.log('Local workerd skipped invalid saved card IDs and sent only the healthy neighbor after restart.');
     console.log('Local workerd held the inconsistent receipt, while the genuinely unconfirmed card retried once.');

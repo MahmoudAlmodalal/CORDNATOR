@@ -10,7 +10,7 @@ const { awaitingIntake, brokenRequestCardLink, isForwarded, usableMessageId } = 
 const { groupedKpiIds, legacyRecordedKpiRows } = require('./trainer-sheet-data');
 const { awaitingCorrection, readCorrectionDraft } = require('./corrections');
 const { telegramRetryAt, telegramRetryDelayUnreadable } = require('./telegram-delivery');
-const { retryableNewCardSql, retryableCardUpdateSql, invalidSavedCardIdSql } = require('./card-delivery-status');
+const { retryableNewCardSql, retryableCardUpdateSql, invalidSavedCardIdSql, inconsistentCardDeliverySql } = require('./card-delivery-status');
 const { telegramDeliveryUncertain } = require('./provider-errors');
 const timeZone = 'Asia/Jerusalem';
 const localClock = new Intl.DateTimeFormat('en-CA', {
@@ -409,12 +409,13 @@ function parsePendingRequest(message) {
   const filterText = split === -1 ? argument : argument.slice(0, split);
   const scoped = split === -1 ? null : parseTrainerScope(argument.slice(split + 1));
   if (split !== -1 && !scoped) return { filter: 'invalid' };
-  const cards = filterLabel(filterText).match(/^(?:بطاقات|cards)(?: (بلا تاكيد|unconfirmed|موقوفة|blocked|تحديث|updates|جديدة|new|ارقام تالفة|invalid ids))?(?: (بلا مدرب|unassigned))?(?: (?:بعد|after) (.+))?$/u);
+  const cards = filterLabel(filterText).match(/^(?:بطاقات|cards)(?: (بلا تاكيد|unconfirmed|موقوفة|blocked|تحديث|updates|جديدة|new|ارقام تالفة|invalid ids|تاكيد تالف|inconsistent receipts))?(?: (بلا مدرب|unassigned))?(?: (?:بعد|after) (.+))?$/u);
   if (cards) {
     const blocked = ['موقوفة', 'blocked'].includes(cards[1]);
     const filter = blocked ? 'blocked_card_queue' : ['جديدة', 'new'].includes(cards[1]) ? 'new_card_queue'
       : ['تحديث', 'updates'].includes(cards[1]) ? 'update_card_queue'
-      : ['ارقام تالفة', 'invalid ids'].includes(cards[1]) ? 'invalid_card_queue' : cards[1] ? 'unconfirmed_card_queue' : 'card_queue';
+      : ['ارقام تالفة', 'invalid ids'].includes(cards[1]) ? 'invalid_card_queue'
+      : ['تاكيد تالف', 'inconsistent receipts'].includes(cards[1]) ? 'inconsistent_card_queue' : cards[1] ? 'unconfirmed_card_queue' : 'card_queue';
     return cards[2] && scoped ? { filter: 'invalid_unassigned_cards', cardFilter: filter }
       : { filter, after: readCursorNumber(cards[3]), ...(cards[2] ? { unassignedCards: true } : scoped) };
   }
@@ -703,11 +704,13 @@ const unconfirmedCardSql = 'card_id IS NULL AND card_creation_unconfirmed=1';
 const newCardView = { command: pendingCardsCommand + ' جديدة', filterSql: retryableNewCardSql, heading: 'بطاقات جديدة لم تُرسل بعد' };
 const updateCardView = { command: pendingCardsCommand + ' تحديث', filterSql: retryableCardUpdateSql, heading: 'بطاقات موجودة بانتظار التحديث' };
 const invalidCardView = { command: pendingCardsCommand + ' أرقام تالفة', filterSql: invalidSavedCardIdSql('m.card_id'), heading: 'بطاقات معلّقة بأرقام غير صالحة' };
+const inconsistentCardView = { command: pendingCardsCommand + ' تأكيد تالف', filterSql: inconsistentCardDeliverySql('m'), heading: 'بطاقات معلّقة بسجلّ وصول غير متّسق' };
 const pendingCardViews = {
   card_queue: { command: pendingCardsCommand },
   new_card_queue: newCardView,
   update_card_queue: updateCardView,
   invalid_card_queue: invalidCardView,
+  inconsistent_card_queue: inconsistentCardView,
   unconfirmed_card_queue: { command: unconfirmedCardCommand, onlyUnconfirmed: true },
   blocked_card_queue: { command: blockedCardCommand, onlyBlocked: true },
 };
@@ -730,6 +733,7 @@ function pendingCardCounts(db, includeBlocked = false, trainerId) {
     count(*) FILTER (WHERE ${newCardView.filterSql}) AS newCards,
     count(*) FILTER (WHERE ${updateCardView.filterSql}) AS updates,
     count(*) FILTER (WHERE ${invalidCardView.filterSql}) AS invalidPending,
+    count(*) FILTER (WHERE ${inconsistentCardView.filterSql}) AS inconsistentPending,
     count(*) FILTER (WHERE ${unconfirmedCardSql}) AS unconfirmed${blocked}
     FROM messages m WHERE m.pending_view IS NOT NULL${cardTrainerPredicate(trainerId)}`)
     .get(...cardTrainerParams(trainerId));
@@ -757,8 +761,10 @@ function pendingCardReport(db, now, after, view, trainer, unassigned) {
   const reasonSql = onlyBlocked ? blockedCardReasonSql : 'NULL';
   const max = 20;
   const invalidCardId = invalidSavedCardIdSql('m.card_id');
+  const inconsistentReceipt = inconsistentCardDeliverySql('m');
   const rows = db.prepare(`SELECT m.id, CASE WHEN ${invalidCardId} THEN NULL ELSE m.card_id END AS card_id,
-      ${invalidCardId} AS invalid_card_id, m.card_creation_unconfirmed, ${reasonSql} AS reason, CASE
+      ${invalidCardId} AS invalid_card_id, (${inconsistentReceipt}) AS inconsistent_receipt,
+      CASE WHEN ${inconsistentReceipt} THEN NULL ELSE m.card_creation_unconfirmed END AS card_creation_unconfirmed, ${reasonSql} AS reason, CASE
       WHEN ${onlyBlocked ? '1' : brokenRequestCardLink()} THEN 'broken_request'
       WHEN ${awaitingCorrection()} THEN 'correction'
       WHEN m.type='request' AND m.task_id=m.id AND EXISTS (SELECT 1 FROM tasks WHERE id=m.id) THEN 'task'
@@ -771,24 +777,26 @@ function pendingCardReport(db, now, after, view, trainer, unassigned) {
     .all(...cardTrainerParams(trainerId), after ?? 0, max + 1);
   const lines = [`${heading}: ${total}${scope}`];
   if (!rows.length) return `لا توجد بطاقات أخرى بعد هذا الرقم. للعودة إلى البداية، أرسل ${command}.\n${lines[0]}`;
-  let uncertain = false, uncertainRetryable = false, invalid = false, blocked = 0, retryable = 0;
-  for (const { id, card_id, invalid_card_id, card_creation_unconfirmed, lookup, reason } of rows.slice(0, max)) {
-    const mayHaveArrived = !invalid_card_id && card_id == null && card_creation_unconfirmed === 1;
-    const state = invalid_card_id ? 'رقم البطاقة غير صالح' : card_id > 0 ? 'تحديث معلّق' : mayHaveArrived ? 'لم يتأكّد وصول البطاقة' : 'لم تُرسل بعد';
+  let uncertain = false, uncertainRetryable = false, invalid = false, inconsistent = false, blocked = 0, retryable = 0;
+  for (const { id, card_id, invalid_card_id, inconsistent_receipt, card_creation_unconfirmed, lookup, reason } of rows.slice(0, max)) {
+    const mayHaveArrived = !invalid_card_id && !inconsistent_receipt && card_id == null && card_creation_unconfirmed === 1;
+    const state = invalid_card_id ? 'رقم البطاقة غير صالح' : inconsistent_receipt ? 'سجلّ الوصول غير متّسق' : card_id > 0 ? 'تحديث معلّق' : mayHaveArrived ? 'لم يتأكّد وصول البطاقة' : 'لم تُرسل بعد';
     const detail = reason ? `: ${blockedCardReasons[reason]}` : '';
     const recovery = lookup === 'broken_request' ? 'رابط الطلب غير صالح' + detail
-      : invalid_card_id ? 'راجع المحادثة الخاصة' : `/${lookup} ${id}`;
+      : invalid_card_id || inconsistent_receipt ? 'راجع المحادثة الخاصة' : `/${lookup} ${id}`;
     lines.push(`• رسالة #${id} · ${state} · ${recovery}`);
     uncertain ||= mayHaveArrived;
     invalid ||= Boolean(invalid_card_id);
+    inconsistent ||= Boolean(inconsistent_receipt);
     if (lookup === 'broken_request') blocked++;
-    else if (!invalid_card_id) {
+    else if (!invalid_card_id && !inconsistent_receipt) {
       retryable++;
       uncertainRetryable ||= mayHaveArrived;
     }
   }
   if (uncertain) lines.push(uncertainRetryable ? 'قد تكون البطاقة وصلت؛ راجع المحادثة قبل إعادة المحاولة يدويًا.'
     : 'قد تكون بطاقة بلا تأكيد ظهرت سابقًا؛ راجع المحادثة الخاصة.');
+  if (inconsistent) lines.push('إرسال البطاقة ذات سجلّ الوصول غير المتّسق متوقّف. راجع المحادثة الخاصة والنسخة الاحتياطية.');
   if (invalid) lines.push('رقم البطاقة غير الصالح لا يثبت أنها جديدة. راجع المحادثة الخاصة قبل إعادة الإرسال.');
   if (onlyBlocked) lines.push('للمراجعة فقط؛ لا تُرسل هذه البطاقات قبل تصحيح رابط الطلب.');
   else {
@@ -1147,6 +1155,6 @@ async function sendOpenTasks(db, now, message, request, send, clock = () => now.
 }
 
 module.exports = { sendSummary, dailySummaryProgress, summaryDeliveryStatus, deadlineDecisionStatus,
-  parsePendingRequest, sendOpenTasks, groupedKpiCommand, pendingReportBackupWarnings, pendingCardCounts, newCardView, updateCardView, invalidCardView, blockedCardCommand, blockedCardHeading, unconfirmedCardCommand, unassignedCardCommand, reminderReceiptCommand, unconfirmedReminderCommand,
+  parsePendingRequest, sendOpenTasks, groupedKpiCommand, pendingReportBackupWarnings, pendingCardCounts, newCardView, updateCardView, invalidCardView, inconsistentCardView, blockedCardCommand, blockedCardHeading, unconfirmedCardCommand, unassignedCardCommand, reminderReceiptCommand, unconfirmedReminderCommand,
   needsDeadlineCount, needsDeadlineCommand, invalidDeadlineCount, invalidDeadlineCommand, damagedDraftCommand, brokenRequestLinksCommand, brokenRequestLinkCount,
   brokenRequestReviewCommand, unassignedIntakeCommand, blockedCorrectionCommand, zoneDecisionCommand, deliveryConflictCommand };
