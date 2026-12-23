@@ -816,7 +816,7 @@ test('Worker keeps general and review help in single replies with no card action
   for (const command of ['/pending ٧ أيام:', '/pending بطاقات بلا تأكيد:', '/help مزامنة', '/help مواعيد', '/help مراجعة', '/export:']) {
     assert.ok(text.includes(command), 'missing shortcut ' + command);
   }
-  assert.doesNotMatch(text, /^\/(?:planpreview|planmissing|planweek|kpicard|kpihold)/mu);
+  assert.doesNotMatch(text, /^\/(?:planpreview|planmissing|planweek|kpicard|kpihold|kpimissing)/mu);
   await run(72, '/help مراجعة', 99);
   await run(72, '/help مراجعة', 1, 'group');
   assert.equal(replies.length, 1);
@@ -2761,4 +2761,30 @@ test('an unreadable saved Excel receipt blocks only replay of its own request', 
   assert.deepEqual(await (await command(45)).json(), { ok: true, exported: true });
   assert.deepEqual(files, ['أرشيف الرسائل.xlsx', 'متابعة التكليفات.xlsx']);
   for (const [id, value] of cases) assert.equal(state(id), value);
+});
+
+test('Worker declines the private n8n-only missing KPI report without external work', async t => {
+  const { call, db } = workerTracker(t);
+  const replies=[];
+  fixtureFetch=async(address,options)=>{
+    const url=new URL(address);
+    assert.equal(url.hostname,'api.telegram.org');
+    assert.match(url.pathname,/\/sendMessage$/u);
+    replies.push(JSON.parse(options.body));
+    return Response.json({ok:true,result:{message_id:101,chat:{id:1}}});
+  };
+  db.prepare("INSERT INTO settings(key,value) VALUES ('export_pending','1')").run();
+  const run=(from=1,type='private')=>call('/update',{message:{
+    message_id:93,text:'/kpimissing ٢٠٢٧-٠١ id a',from:{id:from},chat:{id:1,type},
+  }});
+  await run(2);
+  await run(1,'group');
+  assert.deepEqual(replies,[]);
+  await run();
+  await run();
+  assert.equal(replies.length,1);
+  assert.match(replies[0].text,/عرض التقييمات بلا ملف شهر في Google Sheets متاح في n8n فقط/u);
+  assert.equal(replies[0].reply_parameters.message_id,93);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM messages').get().n,0);
+  assert.equal(db.prepare("SELECT value FROM settings WHERE key='export_pending'").get().value,'1');
 });

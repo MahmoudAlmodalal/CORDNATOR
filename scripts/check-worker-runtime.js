@@ -1550,6 +1550,14 @@ async function check(bundle, tooling, deliveryShard, deliveryScenarios) {
     assert.match(sends.at(-1).text, /عرض تعارضات أسابيع خطة Google Sheets متاح في n8n فقط/u);
     assert.deepEqual([edits.length, reminderAttempts.length, downloads.length], beforeRecovery);
 
+    const missingKpi = { message_id: 1112, text: '/kpimissing ٢٠٢٦-١٢ id a' };
+    await webhook(missingKpi);
+    await webhook(missingKpi);
+    assert.equal(sends.length, beforeHold + 6);
+    assert.match(sends.at(-1).text, /عرض التقييمات بلا ملف شهر في Google Sheets متاح في n8n فقط/u);
+    assert.equal(sends.at(-1).reply_parameters?.message_id, 1112);
+    assert.deepEqual([edits.length, reminderAttempts.length, downloads.length], beforeRecovery);
+
     stateDir = mkdtempSync(join(dataDir, 'grouped-kpi-probe-'));
     await restart();
     const groupedText = [

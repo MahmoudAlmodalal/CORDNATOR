@@ -5,12 +5,13 @@ const { isForwarded, usableMessageId } = require('./archive');
 const { readDirectory } = require('./db');
 const { sendCommandReply } = require('./command-reply');
 const { sheetTargets } = require('./trainer-sheets');
-const { unlinkedPlanMonthStats, unlinkedPlanTasks, unresolvedPlanWeekPage } = require('./trainer-sheet-data');
+const { unlinkedPlanMonthStats, unlinkedPlanTasks, unresolvedPlanWeekPage, unlinkedKpiPage } = require('./trainer-sheet-data');
 const { parseTrainerScope, trainersMatchingAlias, oneLineTrainerName } = require('./trainers');
 
 const digits = value => value.replace(/[٠-٩۰-۹]/gu, digit => String(digit.charCodeAt(0) & 15));
 const command = '/planmissing';
 const conflictsCommand = '/planconflicts';
+const kpiCommand = '/kpimissing';
 const reasonTokens = { تعارض: 'conflict', قالب: 'unsupported', تالف: 'unreadable', قديم: 'stale' };
 const reasonToken = reason => Object.keys(reasonTokens).find(token => reasonTokens[token] === reason);
 const draftTokens = { تصحيح: 'correction', موعد: 'deadline' };
@@ -18,6 +19,7 @@ const draftToken = filter => Object.keys(draftTokens).find(token => draftTokens[
 
 const parsePlanMissingRequest = message => parsePlanMonthRequest(message, command);
 const parsePlanConflictsRequest = message => parsePlanMonthRequest(message, conflictsCommand);
+const parseKpiMissingRequest = message => parsePlanMonthRequest(message, kpiCommand);
 
 function parsePlanMonthRequest(message, prefix) {
   if (!usableMessageId(message?.message_id) || isForwarded(message) ||
@@ -39,7 +41,7 @@ function parsePlanMonthRequest(message, prefix) {
       argument = argument.slice(0, filter.index);
     }
     if (/(?:^| )سبب(?= |$)/u.test(argument)) return {};
-  } else {
+  } else if (prefix === command) {
     const filter = argument.match(/ +مسود[ةه] +([^ ]+)$/u);
     if (filter) {
       if (!Object.hasOwn(draftTokens, filter[1])) return {};
@@ -57,6 +59,8 @@ function parsePlanMonthRequest(message, prefix) {
 const planMissingCommand = (month, trainerId, after = 0, draftFilter = null) => reportCommand(command, month, trainerId, after, draftFilter);
 const planConflictsCommand = (month, trainerId, after = 0, reason = null) => reportCommand(conflictsCommand, month, trainerId, after, reason);
 
+const kpiMissingCommand = (month, trainerId, after = 0) => reportCommand(kpiCommand, month, trainerId, after);
+
 const planSyncCommand = (month, trainerId) => reportCommand('/sync', month, trainerId, 0);
 
 function reportCommand(prefix, month, trainerId, after, filter = null) {
@@ -67,7 +71,8 @@ function reportCommand(prefix, month, trainerId, after, filter = null) {
 function foreignCursorNotice(db, prefix, month, trainerId, after, reason = null) {
   // Allow free numeric cutoffs and old positions on the same trainer's list.
   // A known task from another trainer must not hide this trainer's earlier rows.
-  if (after > 0 && db.prepare('SELECT 1 FROM tasks WHERE id=? AND trainer_id<>?').get(after, trainerId)) {
+  const table = prefix === kpiCommand ? 'messages' : 'tasks';
+  if (after > 0 && db.prepare(`SELECT 1 FROM ${table} WHERE id=? AND trainer_id<>?`).get(after, trainerId)) {
     return 'رقم المتابعة لا يخصّ المدرّب المحدّد. لعرض القائمة من البداية:\n' + reportCommand(prefix, month, trainerId, 0, reason);
   }
   return null;
@@ -78,15 +83,16 @@ function displayTrainerName(trainer) {
   return name.length > 100 ? name.slice(0, 99).replace(/[\uD800-\uDBFF]$/u, '') + '…' : name;
 }
 
-function buildReport(db, trainers, { month, alias, localId, after, splitLine, reason, draftFilter }, conflicts = false) {
-  const prefix = conflicts ? conflictsCommand : command;
-  const pageCommand = conflicts ? (month, trainer, after = 0) => planConflictsCommand(month, trainer, after, reason) : (month, trainer, after = 0) => planMissingCommand(month, trainer, after, draftFilter);
+function buildReport(db, trainers, { month, alias, localId, after, splitLine, reason, draftFilter }, prefix = command) {
+  const conflicts = prefix === conflictsCommand, kpi = prefix === kpiCommand;
+  const pageCommand = kpi ? kpiMissingCommand : conflicts ? (month, trainer, after = 0) => planConflictsCommand(month, trainer, after, reason) : (month, trainer, after = 0) => planMissingCommand(month, trainer, after, draftFilter);
   if (splitLine) return `اكتب الأمر في سطر واحد، مثل ${prefix} 2026-01 id a.`;
+  if (!month && kpi) return 'استخدم /kpimissing 2026-01 id a أو /kpimissing 2026-01 #أحمد لعرض تقييمات شهر ومدرّب محدّدَين.';
   if (!month) return `استخدم ${prefix} 2026-01 id a أو ${prefix} 2026-01 #أحمد لعرض تكليفات شهر ومدرّب محدّدَين.` +
     (conflicts ? '\nللتصفية أضف سبب تعارض أو سبب قالب أو سبب تالف أو سبب قديم.' : '\nللتصفية أضف مسودة تصحيح أو مسودة موعد.');
   let directory, targets;
   try { directory = readDirectory(trainers); targets = sheetTargets(trainers); }
-  catch { return 'تعذّر التحقّق من ربط ملفات الخطة. راجع /sync.'; }
+  catch { return kpi ? 'تعذّر التحقّق من ربط ملفات التقييم. راجع /sync.' : 'تعذّر التحقّق من ربط ملفات الخطة. راجع /sync.'; }
   const matches = localId ? [directory.get(localId)].filter(Boolean) : trainersMatchingAlias([...directory.values()], alias);
   if (!matches.length) return 'لم أجد مدرّبًا مطابقًا في الإعدادات.';
   if (matches.length > 1) {
@@ -105,6 +111,7 @@ function buildReport(db, trainers, { month, alias, localId, after, splitLine, re
   const trainer = matches[0];
   if (conflicts) return buildConflicts(db, targets, trainer, month, after, reason);
   const linkedMonths = new Set(targets.filter(target => target.trainer.id === trainer.id).map(target => target.month));
+  if (kpi) return buildKpiMissing(db, trainer, linkedMonths, month, after);
   if (!linkedMonths.size) return 'ليس لهذا المدرّب أي ملف خطة مرتبط. اربط ملف الشهر في دليل المدرّبين إذا كان يستخدم Google Sheets.';
   if (linkedMonths.has(month)) return `لهذا الشهر ملف خطة مرتبط بالفعل. لمعرفة حالته: ${planSyncCommand(month, trainer.id)}`;
   const notice = foreignCursorNotice(db, command, month, trainer.id, after, draftFilter);
@@ -198,10 +205,44 @@ function buildConflicts(db, targets, trainer, month, after, reason = null) {
   return lines.join('\n');
 }
 
+function buildKpiMissing(db, trainer, linkedMonths, month, after) {
+  const sync = planSyncCommand(month, trainer.id);
+  if (linkedMonths.has(month)) return `لهذا الشهر ملف تقييم مرتبط بالفعل. لمعرفة حالته: ${sync}`;
+  const notice = foreignCursorNotice(db, kpiCommand, month, trainer.id, after);
+  if (notice) return notice;
+  const { rows, stats } = unlinkedKpiPage(db, trainer.id, linkedMonths, month, after);
+  const page = rows.slice(0, 10);
+  const lines = [`تقييمات محفوظة بلا ملف شهر مرتبط · ${displayTrainerName(trainer)} · ${month} (بتوقيت القدس)`];
+  if (stats) {
+    lines.push(`إجمالي مدخلات التقييم المطابقة محليًا: ${stats.count}`);
+    if (stats.badDates) lines.push(`تواريخ محفوظة تحتاج مراجعة: ${stats.badDates}`);
+    if (stats.corrections) lines.push(`مسودّات تصحيح لم تُطبّق بعد: ${stats.corrections}`);
+  }
+  if (page.length) {
+    lines.push(`عدد المدخلات في هذه الصفحة: ${page.length}`);
+    for (const { id, badDate, editing } of page) {
+      const card = !Number.isSafeInteger(id) || id <= 0 ? 'رقم رسالة غير صالح؛ راجع الأرشيف'
+        : editing ? `/correction ${id} · مسودّة تصحيح لم تُطبّق` : `/kpicard ${id}`;
+      lines.push('• ' + card + (badDate ? ' · تاريخ محفوظ يحتاج مراجعة' : ''));
+    }
+  } else lines.push('لا توجد مدخلات تقييم أخرى ضمن هذا العرض.');
+  if (stats?.corrections || page.some(row => row.editing)) lines.push(`مسودّات هذا المدرّب: /pending تصحيح id ${trainer.id}`);
+  if (rows.length > 10 && Number.isSafeInteger(page.at(-1).id) && page.at(-1).id > 0) lines.push('التالي: ' + kpiMissingCommand(month, trainer.id, page.at(-1).id));
+  if (after > 0) lines.push('بداية القائمة: ' + kpiMissingCommand(month, trainer.id));
+  lines.push(`هذه قائمة محلية فقط ولا تؤكّد كتابة تقييم. الربط وحالته: ${sync}`);
+  return lines.join('\n');
+}
+
+function sendKpiMissingReport(db, trainers, message, request, send, runtime = 'n8n') {
+  return sendCommandReply(db, `kpi_missing_report:${message.chat.id}:${message.message_id}`, send,
+    () => runtime === 'Cloudflare' ? 'عرض التقييمات بلا ملف شهر في Google Sheets متاح في n8n فقط.'
+      : buildReport(db, trainers, request, kpiCommand));
+}
+
 function sendPlanConflictsReport(db, trainers, message, request, send, runtime = 'n8n') {
   return sendCommandReply(db, `plan_conflicts_report:${message.chat.id}:${message.message_id}`, send,
     () => runtime === 'Cloudflare' ? 'عرض تعارضات أسابيع خطة Google Sheets متاح في n8n فقط.'
-      : buildReport(db, trainers, request, true));
+      : buildReport(db, trainers, request, conflictsCommand));
 }
 
 function sendPlanMissingReport(db, trainers, message, request, send, runtime = 'n8n') {
@@ -209,4 +250,4 @@ function sendPlanMissingReport(db, trainers, message, request, send, runtime = '
     () => runtime === 'Cloudflare' ? 'عرض التكليفات بلا ملف خطة في Google Sheets متاح في n8n فقط.' : buildReport(db, trainers, request));
 }
 
-module.exports = { parsePlanMissingRequest, sendPlanMissingReport, planMissingCommand, parsePlanConflictsRequest, sendPlanConflictsReport, planConflictsCommand, planSyncCommand };
+module.exports = { parseKpiMissingRequest, sendKpiMissingReport, kpiMissingCommand, parsePlanMissingRequest, sendPlanMissingReport, planMissingCommand, parsePlanConflictsRequest, sendPlanConflictsReport, planConflictsCommand, planSyncCommand };

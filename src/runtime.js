@@ -9,7 +9,7 @@ const { sheetTargets, syncTrainerSheets } = require('./trainer-sheets');
 const { parseSyncRequest, sendSyncReport, parseKpiHoldsRequest, sendKpiHoldsReport } = require('./sync-report');
 const { isHelpRequest, sendHelp } = require('./help');
 const { parsePlanPreviewRequest, sendPlanPreviewReply } = require('./plan-preview-command');
-const { parsePlanMissingRequest, sendPlanMissingReport, parsePlanConflictsRequest, sendPlanConflictsReport } = require('./plan-missing-report');
+const { parseKpiMissingRequest, sendKpiMissingReport, parsePlanMissingRequest, sendPlanMissingReport, parsePlanConflictsRequest, sendPlanConflictsReport } = require('./plan-missing-report');
 const { parsePlanWeekCommand } = require('./plan-week-input');
 const { sendPlanWeekReply } = require('./plan-week-command');
 const { parseKpiHoldCommand } = require('./kpi-hold-input');
@@ -59,6 +59,11 @@ async function execute({
     const holdsReport = parseKpiHoldsRequest(message);
     if (holdsReport) {
       await sendKpiHoldsReport(db, trainers, message, holdsReport, reply);
+      return;
+    }
+    const missingKpi = parseKpiMissingRequest(message);
+    if (missingKpi) {
+      await sendKpiMissingReport(db, trainers, message, missingKpi, reply);
       return;
     }
     const missingPlan = parsePlanMissingRequest(message);

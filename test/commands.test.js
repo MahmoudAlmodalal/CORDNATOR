@@ -5425,7 +5425,7 @@ test('copied plan reports with a line break return one-line usage without proces
   const { request, filename } = fixture(t, db => {
     db.exec("INSERT INTO settings(key,value) VALUES ('export_pending','1')");
   });
-  const { parsePlanMissingRequest, parsePlanConflictsRequest } = require('../src/plan-missing-report');
+  const { parsePlanMissingRequest, parsePlanConflictsRequest, parseKpiMissingRequest } = require('../src/plan-missing-report');
   const { parsePlanPreviewRequest } = require('../src/plan-preview-command');
   const sent = [];
   const api = {
@@ -5435,7 +5435,7 @@ test('copied plan reports with a line break return one-line usage without proces
     get sheets() { assert.fail('a malformed report must not open a workbook'); },
   };
   const commands = [['/planmissing', parsePlanMissingRequest, '٢٠٢٦-٠١ id a'],
-    ['/planconflicts', parsePlanConflictsRequest, '٢٠٢٦-٠١ id a'], ['/planpreview', parsePlanPreviewRequest, '٤٢']];
+    ['/planconflicts', parsePlanConflictsRequest, '٢٠٢٦-٠١ id a'], ['/kpimissing', parseKpiMissingRequest, '٢٠٢٦-٠١ id a'], ['/planpreview', parsePlanPreviewRequest, '٤٢']];
   let id = 91;
   for (const [command, parse, args] of commands) {
     const message = text => ({ message_id: id, text });
@@ -5453,7 +5453,7 @@ test('copied plan reports with a line break return one-line usage without proces
       id++;
     }
   }
-  assert.equal(sent.length, 9);
+  assert.equal(sent.length, 12);
   const db = openDb(filename);
   try {
     assert.equal(db.prepare("SELECT value FROM settings WHERE key='export_pending'").get().value, '1');
@@ -6917,6 +6917,7 @@ test('n8n sync help distinguishes local reports from scheduled writes and leaves
   assert.match(reply, /\/sync يعرض آخر حالة[^\n]+دون بدء مزامنة/u);
   assert.match(reply, /\/planpreview ٤٢[^\n]+لا يؤكّد كتابة الخلايا/u);
   assert.match(reply, /\/planmissing ٢٠٢٦-١٢ #أحمد/u);
+  assert.match(reply, /\/kpimissing ٢٠٢٦-١٢ #أحمد/u);
   assert.match(reply, /الكتابة[^\n]+أثناء الفحص المجدول/u);
   assert.match(reply, /\/export متاح في Cloudflare فقط/u);
   const db = openDb(filename);
@@ -7491,4 +7492,82 @@ test('the deliberate undated filter includes only coordinator choices without an
   assert.match(sends.at(-1).text, /موعد محفوظ تالف[^\n]+موعد غير صالح/u);
   assert.deepEqual(state(), before);
 
+});
+
+test('/kpimissing privately lists saved evaluation IDs with exact scope, drafts and pagination', async t => {
+  const { archivedKpiHoldContext } = require('../src/trainer-sheet-data');
+  const { kpiHoldKey } = require('../src/kpi-hold-receipt');
+  const { request, options, filename } = fixture(t, db => {
+    db.exec("INSERT INTO trainers(id,name,alias) VALUES ('a','أحمد','أحمد'),('b','أحمد آخر','أحمد')");
+    const insert=db.prepare("INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,draft) VALUES (?,?,?,?,?,?,?,?)");
+    const explicit='تقييم جودة الشرح للأسبوع ١ شهر ٢٠٢٧-٠١: ٨٦٪';
+    const add=(id,who='a',date='2026-12-31T22:00:00Z',draft=null,text=explicit,type='note',review='recorded')=>
+      insert.run(id,'private-fixture-'+id,text+'\nprivate-body',date,who,type,review,draft);
+    for(let id=1;id<=12;id++) add(id);
+    add(13,'a','bad');
+    add(14,'a','bad','{}');
+    add(15,'a','bad');
+    add(16,'b');
+    add(17,'a','2026-12-31T21:59:59Z',null,explicit.replace('٢٠٢٧-٠١','٢٠٢٦-١٢'));
+    add(18,'a','2026-12-31T22:00:00Z',null,explicit,'note','pending');
+    const hold=archivedKpiHoldContext(db,15);
+    db.prepare('INSERT INTO settings(key,value) VALUES (?,?)').run(kpiHoldKey(15),JSON.stringify({binding:hold.binding,held:true,version:'a'.repeat(16)}));
+    db.prepare("INSERT INTO settings(key,value) VALUES ('export_pending','1')").run();
+  });
+  options.trainers=[
+    {id:'a',name:'أحمد',alias:'أحمد',google_sheets:{'2026-12':'private-december'}},
+    {id:'b',name:'أحمد آخر',alias:'أحمد'}
+  ];
+  const sent=[];
+  const api={async send(text,replyTo){sent.push({text,replyTo});},async card(){assert.fail('read-only list');},
+    async upload(){assert.fail('no export');},get sheets(){assert.fail('no Sheets access');}};
+  const db=openDb(filename);
+  t.after(()=>db.close());
+  const snapshot=()=>[db.prepare('SELECT * FROM messages ORDER BY id').all(),
+    db.prepare("SELECT * FROM settings WHERE key NOT GLOB 'kpi_missing_report:*' AND key NOT GLOB 'sync_report:*' ORDER BY key").all()];
+  const before=snapshot();
+  const command='/kpimissing 2027-01 id a';
+  await request(command,api,800,99);
+  await request(command,api,800,7,'group');
+  assert.deepEqual(sent,[]);
+  await request(command,api,800);
+  await request(command,api,800);
+  assert.equal(sent.length,1);
+  const first=sent[0].text;
+  const ids=text=>[...text.matchAll(/\/(?:kpicard|correction) (\d+)/gu)].map(m=>Number(m[1]));
+  assert.deepEqual(ids(first),[1,2,3,4,5,6,7,8,9,10]);
+  assert.match(first,/إجمالي مدخلات التقييم المطابقة محليًا: 14/u);
+  assert.match(first,/تواريخ محفوظة تحتاج مراجعة: 2/u);
+  assert.match(first,/مسودّات تصحيح لم تُطبّق بعد: 1/u);
+  const next=first.match(/^التالي: (\/kpimissing [^\n]+)$/mu)?.[1];
+  assert.equal(next,command+' بعد 10');
+  await request(next,api,801);
+  assert.deepEqual(ids(sent.at(-1).text),[11,12,13,14]);
+  assert.match(sent.at(-1).text,/\/kpicard 13 · تاريخ محفوظ/u);
+  assert.match(sent.at(-1).text,/\/correction 14 · مسودّة تصحيح لم تُطبّق · تاريخ محفوظ/u);
+  assert.match(sent.at(-1).text,/بداية القائمة: \/kpimissing 2027-01 id a/u);
+  assert.doesNotMatch(sent.at(-1).text,/إجمالي مدخلات/u);
+  await request(command+' بعد 14',api,802);
+  assert.deepEqual(ids(sent.at(-1).text),[]);
+  assert.match(sent.at(-1).text,/بداية القائمة: \/kpimissing 2027-01 id a/u);
+  await request(command+' بعد 16',api,803);
+  assert.match(sent.at(-1).text,/رقم المتابعة لا يخصّ المدرّب/u);
+  assert.equal(sent.at(-1).text.split('\n').at(-1),command);
+  await request('/kpimissing ٢٠٢٧-٠١ #أحمد بعد ١٠',api,804);
+  assert.match(sent.at(-1).text,/أكثر من مدرّب/u);
+  assert.ok(sent.at(-1).text.includes(command));
+  assert.ok(sent.at(-1).text.includes('/kpimissing 2027-01 id b'));
+  assert.doesNotMatch(sent.at(-1).text,/بعد 10/u);
+  await request('/kpimissing 2027-01 id b',api,805);
+  assert.deepEqual(ids(sent.at(-1).text),[16]);
+  await request('/kpimissing 2026-12 id a',api,806);
+  assert.match(sent.at(-1).text,/ملف تقييم مرتبط بالفعل[^\n]+\/sync 2026-12 id a/u);
+  await request('/kpimissing 2027-13 id a',api,807);
+  assert.match(sent.at(-1).text,/استخدم \/kpimissing/u);
+  assert.deepEqual(ids(sent.at(-1).text),[]);
+  assert.deepEqual(snapshot(),before);
+  for(const {text} of sent) {
+    assert.ok(text.length<=4096);
+    assert.doesNotMatch(text,/private|جودة الشرح|٨٦٪|bad/u);
+  }
 });
