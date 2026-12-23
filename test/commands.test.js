@@ -5219,7 +5219,7 @@ test('/planmissing privately lists exact missing plan rows including closed and 
   assert.match(sent.at(-1).text,/\/planpreview 59[^\n]+مسودّة التصحيح[^\n]+اختيار الموعد/u);
   assert.match(sent.at(-1).text,/مسودّات هذا المدرّب: \/pending تصحيح id a/u);
   assert.doesNotMatch(sent.at(-1).text,/تحتاج مراجعة مسودّة تصحيح قبل ربط الملف:|اختيارات موعد لم تُحفظ بعد \(الشهر المحفوظ\):/u);
-  assert.doesNotMatch(sent.at(-1).text, /إجمالي التكليفات المطابقة/u);
+  assert.doesNotMatch(sent.at(-1).text, /إجمالي التكليفات المطابقة|عرض مسودّات التصحيح:|عرض اختيارات الموعد:/u);
   await request('/planmissing ٢٠٢٦-٠١ #أحمد', api, 172);
   assert.match(sent.at(-1).text, /أكثر من مدرّب/u);
   await request('/planmissing 2025-12 id a', api, 173);
@@ -5231,14 +5231,17 @@ test('/planmissing privately lists exact missing plan rows including closed and 
   assert.match(sent.at(-1).text, /ليس لهذا المدرّب أي ملف خطة مرتبط/u);
   await request('/sync 2026-01 id a', api, 175);
   assert.match(sent.at(-1).text, /2026-01: 14 · \/planmissing 2026-01 id a/u);
-  const correctionQuery='/planmissing 2026-01 id a مسودة تصحيح';
-  const deadlineQuery='/planmissing 2026-01 id a مسودة موعد';
+  const correctionQuery=sent[0].text.match(/عرض مسودّات التصحيح: (\/planmissing [^\n]+)$/mu)?.[1];
+  const deadlineQuery=sent[0].text.match(/عرض اختيارات الموعد: (\/planmissing [^\n]+)$/mu)?.[1];
+  assert.equal(correctionQuery,'/planmissing 2026-01 id a مسودة تصحيح');
+  assert.equal(deadlineQuery,'/planmissing 2026-01 id a مسودة موعد');
   const previewIds = text => [...text.matchAll(/\/planpreview (\d+)/gu)].map(m=>Number(m[1]));
   await request(correctionQuery, api, 193);
   assert.deepEqual(previewIds(sent.at(-1).text), [59]);
   assert.match(sent.at(-1).text,/المسودّة المحدّدة: تصحيح/u);
   assert.match(sent.at(-1).text,/إجمالي التكليفات المطابقة محليًا: 1/u);
   assert.match(sent.at(-1).text,/كل التكليفات: \/planmissing 2026-01 id a$/u);
+  assert.doesNotMatch(sent.at(-1).text,/عرض مسودّات التصحيح:|عرض اختيارات الموعد:/u);
   await request(deadlineQuery, api, 194);
   assert.deepEqual(previewIds(sent.at(-1).text), [42,59]);
   assert.match(sent.at(-1).text,/إجمالي التكليفات المطابقة محليًا: 2/u);
@@ -5257,14 +5260,15 @@ test('/planmissing privately lists exact missing plan rows including closed and 
   }
   await request('/planmissing 2026-03 id a', api, 189);
   assert.match(sent.at(-1).text, /^إجمالي التكليفات المطابقة محليًا: 0$/mu);
-  assert.doesNotMatch(sent.at(-1).text,/مسودّات هذا المدرّب:|اختيارات موعد لم تُحفظ بعد/u);
+  assert.doesNotMatch(sent.at(-1).text,/مسودّات هذا المدرّب:|اختيارات موعد لم تُحفظ بعد|عرض مسودّات التصحيح:|عرض اختيارات الموعد:/u);
   const move = openDb(filename);
   try { move.prepare('UPDATE tasks SET due_at=? WHERE id=59').run(old); }
   finally { move.close(); }
   await request(first, api, 190);
   assert.match(sent.at(-1).text, /^إجمالي التكليفات المطابقة محليًا: 13$/mu);
   assert.match(sent.at(-1).text,/^اختيارات موعد لم تُحفظ بعد \(الشهر المحفوظ\): 1$/mu);
-  assert.doesNotMatch(sent.at(-1).text,/تحتاج مراجعة مسودّة تصحيح قبل ربط الملف:|مسودّات هذا المدرّب:/u);
+  assert.doesNotMatch(sent.at(-1).text,/تحتاج مراجعة مسودّة تصحيح قبل ربط الملف:|مسودّات هذا المدرّب:|عرض مسودّات التصحيح:/u);
+  assert.match(sent.at(-1).text,/عرض اختيارات الموعد: \/planmissing 2026-01 id a مسودة موعد$/mu);
   await request(next, api, 191);
   assert.match(sent.at(-1).text, /^عدد التكليفات في هذه الصفحة: 3$/mu);
   assert.doesNotMatch(sent.at(-1).text, /\/planpreview 59/u);
@@ -5285,7 +5289,10 @@ test('/planmissing privately lists exact missing plan rows including closed and 
   assert.deepEqual(previewIds(sent.at(-1).text), [56,57,58]);
   assert.doesNotMatch(sent.at(-1).text,/إجمالي التكليفات المطابقة/u);
   assert.match(sent.at(-1).text,/المسودّة المحدّدة: موعد لم يُحفظ/u);
-  for (const { text } of sent) assert.doesNotMatch(text, /عنوان تجريبي خاص|النص الاصلي|private-source|private-workbook|fixture bad date|2026-02-30|private.*correction/u);
+  for (const { text } of sent) {
+    assert.ok(text.length <= 4096);
+    assert.doesNotMatch(text, /عنوان تجريبي خاص|النص الاصلي|private-source|private-workbook|fixture bad date|2026-02-30|private.*correction/u);
+  }
   const db = openDb(filename);
   try { assert.equal(db.prepare('SELECT status FROM tasks WHERE id=41').get().status, 'done'); }
   finally { db.close(); }
@@ -5681,7 +5688,7 @@ test('/planconflicts reason filters retain trainer, month and reason through pag
   finally {db.close();}
 });
 
-test('plan conflict shortcuts fit an entire private page with long trainer labels', async t => {
+test('plan report shortcuts fit entire private pages with long trainer labels', async t => {
   const { planWeekDecisionKey } = require('../src/plan-week-receipt');
   const id='trainer-abcdefghijklmnop';
   assert.equal(id.length,24);
@@ -5693,6 +5700,11 @@ test('plan conflict shortcuts fit an entire private page with long trainer label
     for (let n=1;n<=12;n++) {
       task.run(n,id);
       msg.run(n,'private-item-'+n,n===2?'طلب للأسبوع الخامس':'طلب من الأسبوع ٢ إلى الأسبوع ٣',id,n);
+    }
+    const febTask=db.prepare("INSERT INTO tasks(id,trainer_id,title,due_at,due_draft) VALUES (?,?,'private title','2026-02-04T12:00:00Z','{}')");
+    for (let n=21;n<=32;n++) {
+      febTask.run(n,id);
+      msg.run(n,'private-item-'+n,'طلب خاص',id,n);
     }
     const save=db.prepare('INSERT INTO settings(key,value) VALUES (?,?)');
     save.run(planWeekDecisionKey(3),'private-invalid');
@@ -5709,6 +5721,15 @@ test('plan conflict shortcuts fit an entire private page with long trainer label
   const shortcuts=[...text.matchAll(/: (\/planconflicts [^\n]+ سبب (تعارض|قالب|تالف|قديم))$/gmu)].map(match=>match[1]);
   assert.deepEqual(shortcuts,['تعارض','قالب','تالف','قديم'].map(reason=>'/planconflicts 2026-01 id '+id+' سبب '+reason));
   assert.doesNotMatch(text,/private|[a-f0-9]{16}/u);
+  await request('/planmissing 2026-02 id '+id,api,1000);
+  const missing=texts[1];
+  assert.ok(missing.length <= 4096,missing.length);
+  assert.match(missing,/إجمالي التكليفات المطابقة محليًا: 12/u);
+  assert.match(missing,/عدد التكليفات في هذه الصفحة: 10/u);
+  const draftShortcuts=[...missing.matchAll(/: (\/planmissing [^\n]+ مسودة (تصحيح|موعد))$/gmu)].map(match=>match[1]);
+  assert.deepEqual(draftShortcuts,['تصحيح','موعد'].map(draft=>'/planmissing 2026-02 id '+id+' مسودة '+draft));
+  assert.doesNotMatch(missing,/private|[a-f0-9]{16}/u);
+
 });
 
 test('ambiguous plan report choices preserve the month but restart each trainer at page one', async t => {

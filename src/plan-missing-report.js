@@ -138,6 +138,10 @@ function buildReport(db, trainers, { month, alias, localId, after, splitLine, re
   if (stats?.corrections || page.some(row => row.hasDraft)) lines.push(`مسودّات هذا المدرّب: /pending تصحيح id ${trainer.id}`);
   if (rows.length > 10) lines.push('التالي: ' + planMissingCommand(month, trainer.id, rows[9].id, draftFilter));
   if (draftFilter) lines.push(allDrafts);
+  else if (stats) {
+    if (stats.corrections) lines.push('عرض مسودّات التصحيح: ' + planMissingCommand(month, trainer.id, 0, 'correction'));
+    if (stats.deadlines) lines.push('عرض اختيارات الموعد: ' + planMissingCommand(month, trainer.id, 0, 'deadline'));
+  }
   return lines.join('\n');
 }
 
