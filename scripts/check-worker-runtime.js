@@ -3802,14 +3802,16 @@ async function check(bundle, tooling, deliveryShard, deliveryScenarios) {
       add.run(9044, 'fixture-card-scope:9044', null);
       add.run(9045, 'fixture-card-scope:9045', 'a');
       add.run(9046, 'fixture-card-scope:9046', 'a');
-      queueSeed.exec(`UPDATE messages SET card_creation_unconfirmed=0 WHERE id IN (9045,9046);
-        UPDATE messages SET card_id=9500 WHERE id=9045;`);
+      add.run(9047, 'fixture-card-scope:9047', 'a');
+      queueSeed.exec(`UPDATE messages SET card_creation_unconfirmed=0 WHERE id IN (9045,9046,9047);
+        UPDATE messages SET card_id=9500 WHERE id=9045;
+        UPDATE messages SET card_id=9007199254740993 WHERE id=9047;`);
     } finally { queueSeed.close(); }
     const queueSnapshot = () => {
       const db = new DatabaseSync(queuePath, { readOnly: true });
       try {
-        return db.prepare(`SELECT id,trainer_id,pending_view,card_id,card_creation_unconfirmed
-          FROM messages WHERE id BETWEEN 9000 AND 9046 ORDER BY id`).all();
+        return db.prepare(`SELECT id,trainer_id,pending_view,CAST(card_id AS TEXT) AS card_id,card_creation_unconfirmed
+          FROM messages WHERE id BETWEEN 9000 AND 9047 ORDER BY id`).all();
       } finally { db.close(); }
     };
     const beforeQueue = queueSnapshot(), queueEffects = [edits.length, reminderAttempts.length, downloads.length];
@@ -3840,12 +3842,17 @@ async function check(bundle, tooling, deliveryShard, deliveryScenarios) {
     assert.match(sends.at(-1).text, /بطاقات معلّقة بلا مدرّب: 1[^\n]+\/pending بطاقات بلا مدرب/u);
     assert.ok(sends.at(-1).text.includes('بطاقات جديدة لم تُرسل بعد: 1. لعرضها: /pending بطاقات جديدة'));
     assert.ok(sends.at(-1).text.includes('بطاقات موجودة بانتظار التحديث: 1. لعرضها: /pending بطاقات تحديث'));
+    assert.match(sends.at(-1).text, /سجلّات فيها رقم بطاقة غير صالح: 1/u);
     assert.doesNotMatch(sends.at(-1).text, /synthetic-hidden-queue-body|fixture-card-scope:/u);
     await webhook({ message_id: 1873, text: '/pending بطاقات تحديث id a' });
     assert.deepEqual(caseIds(sends.at(-1).text), [9045]);
     await webhook({ message_id: 1874, text: '/pending بطاقات جديدة id a' });
     assert.deepEqual(caseIds(sends.at(-1).text), [9046]);
-    assert.equal(sends.length, beforeQueueSends + 7, 'only the requested private reports were sent');
+    await webhook({ message_id: 1875, text: '/pending بطاقات بعد 9046 id a' });
+    assert.deepEqual(caseIds(sends.at(-1).text), [9047]);
+    assert.match(sends.at(-1).text, /رسالة #9047 · رقم البطاقة غير صالح · راجع المحادثة الخاصة/u);
+    assert.doesNotMatch(sends.at(-1).text, /9007199254740993|\/card 9047/u);
+    assert.equal(sends.length, beforeQueueSends + 8, 'only the requested private reports were sent');
     assert.deepEqual([edits.length, reminderAttempts.length, downloads.length], queueEffects);
     await runtime.dispose();
     runtime = undefined;

@@ -12,7 +12,7 @@ const { confirmedLink, confirmedReplyOrder } = require('../src/replies');
 const { sqlDeadline, sqlExactInstant, confirmedAtMillis } = require('../src/sql-timestamps');
 const { telegramRetryDelayUnreadable } = require('../src/telegram-delivery');
 const { unconfirmedReminderCountSql } = require('../src/reminder-query');
-const { inconsistentCardCount } = require('../src/card-delivery-status');
+const { inconsistentCardCount, invalidSavedCardIdCount } = require('../src/card-delivery-status');
 const { dailySummaryProgress, pendingCardCounts, unconfirmedCardCommand, unconfirmedReminderCommand,
   invalidDeadlineCount, invalidDeadlineCommand, damagedDraftCommand, pendingReportBackupWarnings, deadlineDecisionStatus, deliveryConflictCommand } = require('../src/summary');
 const { validExportGeneration, readArchiveSnapshotReceipt, readExportAttemptResult, pendingExportRetryDelay, readTelegramExcelReceipt } = require('../src/export-receipts');
@@ -196,6 +196,10 @@ function checkReminderReceipts(db) {
 }
 
 function warnAboutCardAttempts(db, warn) {
+  if (db.prepare("SELECT 1 FROM pragma_table_info('messages') WHERE name='card_id'").get()) {
+    const invalidIds = invalidSavedCardIdCount(db);
+    if (invalidIds) warn(`Saved Telegram card IDs are invalid: ${invalidIds}. Review the coordinator's chat before resuming delivery.`);
+  }
   // The backup may predate tracking these attempts. Inspect it without
   // running the migration, and never infer uncertainty from an empty ID.
   if (!db.prepare("SELECT 1 FROM pragma_table_info('messages') WHERE name='card_creation_unconfirmed'").get()) return;

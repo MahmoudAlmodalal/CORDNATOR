@@ -779,6 +779,40 @@ test('/sync separates inconsistent card records from real delivery uncertainty',
   assert.deepEqual(read(), before);
 });
 
+test('invalid saved card IDs remain diagnostic, never definite new sends or update links', async t => {
+  const { request, filename } = fixture(t, db => db.exec(`
+    INSERT INTO messages(id,message_key,original_text,received_at,type,review,card_id,pending_view) VALUES
+      (80,'fixture:80','نص خاص','2026-01-15T10:00:00Z','note','recorded',0,'{}'),
+      (81,'fixture:81','نص خاص','2026-01-15T10:00:00Z','note','recorded',9007199254740993,'{}'),
+      (82,'fixture:82','نص خاص','2026-01-15T10:00:00Z','note','recorded','private-invalid-id','{}'),
+      (83,'fixture:83','نص خاص','2026-01-15T10:00:00Z','note','recorded',NULL,'{}'),
+      (84,'fixture:84','نص خاص','2026-01-15T10:00:00Z','note','recorded',184,'{}'),
+      (85,'fixture:85','نص خاص','2026-01-15T10:00:00Z','note','recorded',-9,NULL);`));
+  const read = () => {
+    const db = openDb(filename);
+    try { return db.prepare("SELECT id,CAST(card_id AS TEXT) AS saved,pending_view FROM messages WHERE message_key LIKE 'fixture:%' ORDER BY id").all(); }
+    finally { db.close(); }
+  };
+  const before = read(), reports = [];
+  const api = { async send(text) { reports.push(text); }, async card() { assert.fail('must not send cards'); },
+    async upload() { assert.fail('must not export'); } };
+  await request('/sync', api, 90);
+  assert.match(reports[0], /سجلّات فيها رقم بطاقة غير صالح: 4/u);
+  assert.doesNotMatch(reports[0], /بطاقات جديدة بلا تأكيد وصول|• رسالة #/u);
+  await request('/pending بطاقات', api, 91);
+  for (const id of [80,81,82]) {
+    const line = reports[1].split('\n').find(s => s.startsWith('• رسالة #' + id + ' '));
+    assert.ok(line?.includes('رقم البطاقة غير صالح'));
+    assert.doesNotMatch(line, /\/card|لم تُرسل بعد|تحديث معلّق/u);
+  }
+  await request('/pending بطاقات جديدة', api, 92);
+  assert.deepEqual([...reports[2].matchAll(/• رسالة #(\d+)/gu)].map(m => Number(m[1])), [83]);
+  await request('/pending بطاقات تحديث', api, 93);
+  assert.deepEqual([...reports[3].matchAll(/• رسالة #(\d+)/gu)].map(m => Number(m[1])), [84]);
+  assert.ok(reports.every(s => !/نص خاص|private-invalid-id|9007199254740993/u.test(s)));
+  assert.deepEqual(read(), before);
+});
+
 test('/sync counts only pending cards without an assigned trainer and points to the read-only list', async t => {
   const { request, options, filename } = fixture(t, db => db.exec(`
     INSERT INTO trainers(id,name,active) VALUES ('a','أحمد',1),('b','مدرب سابق',0);

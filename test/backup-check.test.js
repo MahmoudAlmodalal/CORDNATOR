@@ -965,7 +965,9 @@ test('backup validation distinguishes uncertain card delivery from inconsistent 
       (103,'private:103','نص خاص تجريبي','2026-01-15T10:00:00Z','note','recorded',201,'{}',1),
       (104,'private:104','نص خاص تجريبي','2026-01-15T10:00:00Z','note','recorded',NULL,NULL,1),
       (105,'private:105','نص خاص تجريبي','2026-01-15T10:00:00Z','note','recorded',NULL,'{}',2),
-      (106,'private:106','نص خاص تجريبي','2026-01-15T10:00:00Z','note','recorded',NULL,'{}','private-invalid');`);
+      (106,'private:106','نص خاص تجريبي','2026-01-15T10:00:00Z','note','recorded',NULL,'{}','private-invalid'),
+      (107,'private:107','نص خاص تجريبي','2026-01-15T10:00:00Z','note','recorded',0,'{}',0),
+      (108,'private:108','نص خاص تجريبي','2026-01-15T10:00:00Z','note','recorded','private-invalid-id',NULL,0);`);
   } finally { db.close(); }
   const check = () => {
     const original = readFileSync(filename), entries = readdirSync(dir);
@@ -980,6 +982,7 @@ test('backup validation distinguishes uncertain card delivery from inconsistent 
   };
   const advisory = check();
   assert.match(advisory, /Inconsistent saved Telegram card delivery states: 4\./u);
+  assert.match(advisory, /Saved Telegram card IDs are invalid: 2\./u);
   assert.match(advisory, /do not resume automatic card delivery until these records are verified/u);
   assert.match(advisory, /New Telegram cards with unconfirmed delivery: 1\./u);
   assert.match(advisory, /review the coordinator's Telegram chat before resuming automatic delivery/u);
@@ -988,8 +991,10 @@ test('backup validation distinguishes uncertain card delivery from inconsistent 
   const legacy = new DatabaseSync(filename);
   try { legacy.exec('DROP INDEX inconsistent_card_delivery_by_id; ALTER TABLE messages DROP COLUMN card_creation_unconfirmed'); }
   finally { legacy.close(); }
-  assert.doesNotMatch(check(), /unconfirmed delivery|Inconsistent saved Telegram card delivery states/u,
+  const legacyAdvisory = check();
+  assert.doesNotMatch(legacyAdvisory, /unconfirmed delivery|Inconsistent saved Telegram card delivery states/u,
     'older backups do not claim uncertainty they did not track');
+  assert.match(legacyAdvisory, /Saved Telegram card IDs are invalid: 2\./u);
 });
 
 test('backup validation detects unreadable daily summaries and preserves a resumable one', async t => {

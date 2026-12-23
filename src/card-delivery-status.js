@@ -12,11 +12,14 @@ const inconsistentCardCountSql = `SELECT count(*) AS total FROM messages WHERE $
 // Keep blocked links and inconsistent receipts in their existing review
 // views. A clean update requires a usable previously recorded card ID.
 const retryableNewCardSql = `m.card_id IS NULL AND m.card_creation_unconfirmed=0 AND NOT (${brokenRequestCardLink()})`;
-const retryableCardUpdateSql = `typeof(m.card_id)='integer' AND m.card_id BETWEEN 1 AND 9007199254740991
+const usableSavedCardIdSql = (column = 'card_id') => `typeof(${column})='integer' AND ${column} BETWEEN 1 AND 9007199254740991`;
+const invalidSavedCardIdSql = (column = 'card_id') => `${column} IS NOT NULL AND NOT (${usableSavedCardIdSql(column)})`;
+const invalidSavedCardIdCount = db => db.prepare(`SELECT count(*) AS total FROM messages WHERE ${invalidSavedCardIdSql()}`).get().total;
+const retryableCardUpdateSql = `${usableSavedCardIdSql('m.card_id')}
   AND m.card_creation_unconfirmed=0 AND NOT (${brokenRequestCardLink()})`;
 
 function inconsistentCardCount(db) {
   return db.prepare(inconsistentCardCountSql).get().total;
 }
 
-module.exports = { inconsistentCardDelivery, inconsistentCardCountSql, inconsistentCardCount, retryableNewCardSql, retryableCardUpdateSql };
+module.exports = { inconsistentCardDelivery, inconsistentCardCountSql, inconsistentCardCount, retryableNewCardSql, retryableCardUpdateSql, invalidSavedCardIdSql, invalidSavedCardIdCount };

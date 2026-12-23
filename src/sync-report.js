@@ -4,7 +4,7 @@ const { formatDeadline, validCalendarMonth } = require('./dates');
 const { sheetTargets, sheetDiagnosticsReader, UnsupportedSubjectRoutingError, DuplicateSheetMappingError, InvalidSheetMappingError } = require('./trainer-sheets');
 const { exportStatus } = require('./exports');
 const { readTelegramArchiveReceipt } = require('./export-receipts');
-const { inconsistentCardCount } = require('./card-delivery-status');
+const { inconsistentCardCount, invalidSavedCardIdCount } = require('./card-delivery-status');
 const { sendCommandReply } = require('./command-reply');
 const { telegramRetryAt, telegramRetryDelayUnreadable } = require('./telegram-delivery');
 const { dueReminderCount, unreadableReminderReceiptCount, unconfirmedReminderCount } = require('./reminders');
@@ -225,13 +225,14 @@ function telegramStatusText(db, asOf) {
   const { total: cards, unconfirmed: unconfirmedCards, blocked: blockedCards, unassigned: unassignedCards, newCards, updates } = pendingCardCounts(db, true);
   const retryableCards = cards - blockedCards;
   const inconsistentCards = inconsistentCardCount(db);
+  const invalidCardIds = invalidSavedCardIdCount(db);
   const reminders = dueReminderCount(db, new Date(asOf));
   const unreadableReminders = unreadableReminderReceiptCount(db);
   const unconfirmedReminders = unconfirmedReminderCount(db);
   const retryAt = telegramRetryAt(db, asOf);
   const unreadableRetry = telegramRetryDelayUnreadable(db);
   const summary = summaryDeliveryStatus(db, asOf);
-  if (!cards && !inconsistentCards && !reminders && !unreadableReminders && !unconfirmedReminders && !retryAt && !unreadableRetry && !summary) return '';
+  if (!cards && !inconsistentCards && !invalidCardIds && !reminders && !unreadableReminders && !unconfirmedReminders && !retryAt && !unreadableRetry && !summary) return '';
   const uncertain = unreadableReminders || unconfirmedReminders;
   const reminderLabel = uncertain ? 'تذكيرات مستحقة غير مؤكّدة الإرسال' : 'تذكيرات مستحقة لم تُرسل';
   const lines = ['Telegram (بتوقيت القدس)', `بطاقات بانتظار الإرسال: ${retryableCards} · ${reminderLabel}: ${reminders}`];
@@ -243,6 +244,8 @@ function telegramStatusText(db, asOf) {
   if (newCards) lines.push(`${newCardView.heading}: ${newCards}. لعرضها: ${newCardView.command}`);
   if (updates) lines.push(`${updateCardView.heading}: ${updates}. لعرضها: ${updateCardView.command}`);
   if (unassignedCards) lines.push(`بطاقات معلّقة بلا مدرّب: ${unassignedCards}. لعرضها: ${unassignedCardCommand}`);
+  if (invalidCardIds) lines.push(
+    `سجلّات فيها رقم بطاقة غير صالح: ${invalidCardIds}. راجع المحادثة الخاصة والنسخة الاحتياطية قبل إعادة الإرسال.`);
   if (inconsistentCards) lines.push(
     `سجلّات إرسال بطاقات غير متّسقة: ${inconsistentCards}. راجع المحادثة الخاصة والنسخة الاحتياطية قبل إعادة إرسال البطاقات.`);
   if (unreadableReminders) lines.push(
