@@ -82,11 +82,13 @@ function telegramApi(token, chatId) {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
+        redirect: 'manual',
         signal: AbortSignal.timeout(15000),
       });
     } catch {
       throw unconfirmed('connection failed');
     }
+    if (res.status >= 300 && res.status < 400) throw unconfirmed('redirect response without confirmation');
     const data = await res.json().catch(() => null);
     const status = method === 'sendMessage' ? telegramMessageErrorStatus(res.status, data)
       : telegramErrorStatus(res.status, data?.error_code);
@@ -142,12 +144,14 @@ function telegramApi(token, chatId) {
         res = await fetch(`${baseUrl}/sendDocument`, {
           method: 'POST',
           body: form,
+          redirect: 'manual',
           signal,
         });
       } catch (error) {
         if (documentTimedOut(signal, error)) throw new TelegramDocumentTimeoutError();
         throw new TelegramDocumentUnconfirmedError('connection failed');
       }
+      if (res.status >= 300 && res.status < 400) throw new TelegramDocumentUnconfirmedError('redirect response without confirmation');
       const data = await res.json().catch(error => {
         // Keep explicit HTTP rejections actionable, even if the body times out.
         if (res.ok && documentTimedOut(signal, error)) throw new TelegramDocumentTimeoutError();

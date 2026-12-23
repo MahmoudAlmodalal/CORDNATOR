@@ -79,6 +79,8 @@ async function check(bundle, tooling, deliveryShard, deliveryScenarios) {
   let recoveryNoticeOutcome = null;
   const reportPageOutcomes = new Map();
   let trackingFailure = null;
+  let redirectText = false, redirectDocument = false, telegramRedirectsFollowed = 0;
+  const telegramRedirectFixture = 'https://telegram-redirect.invalid/unused';
   let gatewayFile = null;
   let opaqueExcelReceipt = null;
   let rejectNextArchive = false;
@@ -136,6 +138,10 @@ async function check(bundle, tooling, deliveryShard, deliveryScenarios) {
         dev: { outboundService: { type: 'fetcher', async handler(request) {
           // Never pass an outbound request through to a provider.
           const url = new URL(request.url);
+          if (request.url === telegramRedirectFixture) {
+            telegramRedirectsFollowed++;
+            return new Response(null, { status: 418 });
+          }
           // Only the isolated restart probe may reach these synthetic Graph branches.
           if (url.hostname === 'login.microsoftonline.com' && oneDriveProbe) {
             if (url.pathname === '/synthetic-signin-redirect') {
@@ -206,6 +212,11 @@ async function check(bundle, tooling, deliveryShard, deliveryScenarios) {
             const document = form.get('document');
             assert.equal(Buffer.from(await document.arrayBuffer()).readUInt32LE(0), 0x04034b50);
             downloads.push(document.name);
+            if (redirectDocument && document.name === 'متابعة التكليفات.xlsx') {
+              redirectDocument = false;
+              return Response.json({ ok: false, error_code: 403 },
+                { status: 308, headers: { Location: telegramRedirectFixture } });
+            }
             if (document.name === 'أرشيف الرسائل.xlsx' && rejectNextArchive) {
               rejectNextArchive = false;
               return Response.json({ ok: false, error_code: 403 }, { status: 403 });
@@ -264,6 +275,11 @@ async function check(bundle, tooling, deliveryShard, deliveryScenarios) {
             return Response.json({ ok: false, error_code: 503 }, { status: 503 });
           }
           sends.push(message);
+          if (redirectText) {
+            redirectText = false;
+            return Response.json({ ok: true, result: { message_id: 101, chat: { id: 7 } } },
+              { status: 307, headers: { Location: telegramRedirectFixture } });
+          }
           if (rangeNoticeWithoutReceipt != null && message.reply_parameters?.message_id === rangeNoticeWithoutReceipt) {
             assert.match(message.text, /ما انحفظ الموعد لأنه نطاق/u);
             rangeNoticeWithoutReceipt = null;
@@ -5727,6 +5743,34 @@ async function check(bundle, tooling, deliveryShard, deliveryScenarios) {
     } finally { afterTick.close(); }
     console.log('Local workerd rejected a future completion from the matching attempt after restart and verified the next scheduled result.');
     console.log('Local workerd left a contradictory success receipt untouched across restart and replaced it only on the next verified check.');
+    beginPhase('Telegram redirect isolation');
+    await runtime?.dispose();
+    runtime = undefined;
+    stateDir = mkdtempSync(join(dataDir, 'telegram-redirect-probe-'));
+    runtime = boot();
+    const beforeRedirectSends = sends.length;
+    redirectText = true;
+    await webhook({ message_id: 29701, text: '/sync' }, null);
+    assert.equal(sends.length, beforeRedirectSends + 1);
+    assert.equal(telegramRedirectsFollowed, 0);
+    await restart();
+    await webhook({ message_id: 29702, text: '/sync' });
+    assert.equal(sends.length, beforeRedirectSends + 2);
+    const redirectFilesStart = downloads.length;
+    redirectDocument = true;
+    await webhook({ message_id: 29703, text: '/export' }, null);
+    assert.equal(telegramRedirectsFollowed, 0);
+    assert.deepEqual(downloads.slice(redirectFilesStart), ['أرشيف الرسائل.xlsx', 'متابعة التكليفات.xlsx']);
+    await restart();
+    await webhook({ message_id: 29703, text: '/export' }, { ok: true, exported: false, unconfirmed: true });
+    assert.equal(downloads.length, redirectFilesStart + 2);
+    await webhook({ message_id: 29704, text: '/sync' });
+    assert.match(sends.at(-1).text, /تأكّد إرسال الأرشيف؛ تعذّر تأكيد وصول ملف المتابعة/u);
+    assert.doesNotMatch(sends.at(-1).text, /telegram-redirect|HTTP 403/u);
+    await webhook({ message_id: 29705, text: '/export' }, { ok: true, exported: true });
+    assert.equal(telegramRedirectsFollowed, 0);
+    assert.deepEqual(downloads.slice(redirectFilesStart), ['أرشيف الرسائل.xlsx', 'متابعة التكليفات.xlsx', 'أرشيف الرسائل.xlsx', 'متابعة التكليفات.xlsx']);
+    console.log('Local workerd did not follow Telegram message or workbook redirects, and did not replay an unconfirmed old export.');
     beginPhase('cleanup');
   } catch (error) {
     if (runningDeliveryCase) console.error('Worker smoke delivery case failed: ' + runningDeliveryCase);

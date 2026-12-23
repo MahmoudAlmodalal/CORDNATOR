@@ -53,6 +53,27 @@ test('an unchanged card retains its ID without sending a new message', async () 
   assert.equal(requests.length, 1);
 });
 
+test('Telegram adapter refuses redirects without following them or accepting their bodies', async () => {
+  for (const statusCode of [302, '307', 308]) {
+    const { requests, api } = telegram(n => ({
+      statusCode, headers: { location: 'https://synthetic-redirect.invalid/private-location' },
+      body: n === 3 ? { ok: false, error_code: 400, description: 'Bad Request: message to edit not found' }
+        : { ok: true, result: { message_id: 91, chat: { id: 123 } } },
+    }));
+    let replacement = false;
+    const safe = error => /redirect response without confirmation/u.test(error.message) &&
+      !/private-location|synthetic-redirect|\/botfixture/u.test(error.stack);
+    await assert.rejects(api.send('تذكير'), safe);
+    await assert.rejects(api.card(null, { text: 'بطاقة' }), safe);
+    await assert.rejects(api.card(83, { text: 'بطاقة' }, () => { replacement = true; }), safe);
+    await assert.rejects(api.answer('fixture-query'), safe);
+    assert.equal(replacement, false);
+    assert.deepEqual(requests.map(request => [request.url.split('/').at(-1), request.disableFollowRedirect]),
+      [['sendMessage', true], ['sendMessage', true], ['editMessageText', true], ['answerCallbackQuery', true]]);
+    assert.ok(requests.every(request => new URL(request.url).hostname === 'api.telegram.org'));
+  }
+});
+
 test('a lost connection leaves delivery retryable without sending a replacement', async () => {
   const { requests, api } = telegram(() => { throw new Error('connection reset'); });
   await assert.rejects(api.card(83, { text: 'ملاحظة' }), /connection failed/);

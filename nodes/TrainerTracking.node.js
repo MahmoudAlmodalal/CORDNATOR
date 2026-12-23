@@ -24,12 +24,16 @@ function telegramApi(context, credential, chatId) {
         timeout: 15000,
         returnFullResponse: true,
         ignoreHttpStatusErrors: true,
+        disableFollowRedirect: true,
       });
     } catch {
       // The underlying request URL contains the bot token.
       throw unconfirmed('connection failed');
     }
     if (!response || typeof response !== 'object') throw unconfirmed('invalid response');
+    // A redirect is not a Bot API receipt, even if its body claims success
+    // or contains an error code that would otherwise permit a replacement.
+    if (/^3\d\d$/u.test(String(response.statusCode))) throw unconfirmed('redirect response without confirmation');
     const status = method === 'sendMessage' ? telegramMessageErrorStatus(response.statusCode, response.body)
       : telegramErrorStatus(response.statusCode, response.body?.error_code);
     if (status == null && /^2\d\d$/u.test(String(response.statusCode)) && response.body?.ok === true) {

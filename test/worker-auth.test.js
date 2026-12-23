@@ -550,6 +550,7 @@ function workerTracker(t, env = {}) {
 for (const { failure, status, error } of [
   { failure: 'an incomplete Telegram receipt', status: null, error: /missing or invalid message ID/u },
   { failure: 'a Telegram server error', status: 503, error: /Telegram sendMessage: HTTP 503/u },
+  { failure: 'a Telegram redirect', status: 307, error: /Telegram sendMessage: redirect response without confirmation/u },
 ]) test(`Worker does not repeat a daily summary page after ${failure}`, async t => {
   const { db, call } = workerTracker(t);
   const date = '2026-12-13';
@@ -564,6 +565,9 @@ for (const { failure, status, error } of [
     assert.match(url.pathname, /\/sendMessage$/u);
     const { text } = JSON.parse(options.body);
     attempts.push(text);
+    assert.equal(options.redirect, 'manual');
+    if (status === 307 && text === pages[1]) return Response.json({ ok: true, result: { chat: { id: 1 }, message_id: 101 } },
+      { status, headers: { location: 'https://synthetic-redirect.invalid/unused' } });
     if (status != null && text === pages[1]) return new Response(null, { status });
     return Response.json({ ok: true, result: text === pages[1] ? { chat: { id: 1 } }
       : { chat: { id: 1 }, message_id: 101 } });
@@ -2653,6 +2657,38 @@ test('/export saves an interruption marker before either workbook reaches Telegr
     assert.equal(current(id), file + '-unconfirmed');
   }
   assert.deepEqual(files, ['أرشيف الرسائل.xlsx', 'متابعة التكليفات.xlsx']);
+});
+
+for (const fileIndex of [1, 2]) test(`Worker refuses a document redirect for workbook ${fileIndex} and never replays the old request`, async t => {
+  const { db, call } = workerTracker(t);
+  const downloads = [], reports = [];
+  fixtureFetch = async (address, options) => {
+    const url = new URL(address);
+    assert.equal(url.hostname, 'api.telegram.org');
+    assert.equal(options.redirect, 'manual');
+    if (url.pathname.endsWith('/sendDocument')) {
+      const file = options.body.get('document');
+      const count = downloads.push(file.name);
+      if (count === fileIndex) return Response.json({ ok: false, error_code: 403 },
+        { status: 308, headers: { location: 'https://synthetic-private-redirect.invalid/unused' } });
+      return documentReceipt(file, 100 + count);
+    }
+    reports.push(JSON.parse(options.body).text);
+    return Response.json({ ok: true, result: { message_id: 300 + reports.length, chat: { id: 1 } } });
+  };
+  const command = (message_id, text = '/export') => call('/update', { message: {
+    message_id, text, from: { id: 1 }, chat: { id: 1, type: 'private' },
+  } });
+  await assert.rejects(command(41), /Telegram sendDocument: redirect response without confirmation; delivery unconfirmed/u);
+  const state = db.prepare("SELECT value FROM settings WHERE key='telegram_export:1:41'");
+  assert.equal(state.get()?.value, fileIndex === 1 ? 'archive-unconfirmed' : 'tracking-unconfirmed');
+  assert.deepEqual(await (await command(41)).json(), { ok: true, exported: false, unconfirmed: true });
+  assert.equal(downloads.length, fileIndex);
+  await command(42, '/sync');
+  assert.match(reports.at(-1), /هذا الطلب لن يُعاد تلقائيًا/u);
+  assert.doesNotMatch(reports.at(-1), /synthetic-private-redirect|HTTP 403/u);
+  assert.deepEqual(await (await command(43)).json(), { ok: true, exported: true });
+  assert.deepEqual(downloads.slice(fileIndex), ['أرشيف الرسائل.xlsx', 'متابعة التكليفات.xlsx']);
 });
 
 for (const [shape, fileIndex, response] of [
