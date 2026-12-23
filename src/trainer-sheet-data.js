@@ -939,6 +939,7 @@ function sheetRecordsByMonth(db, trainerId, months, now, targetsByMonth = new Ma
     LEFT ${planRequestJoin}
     WHERE t.trainer_id=? ORDER BY requested_at,t.id
   `).iterate(trainerId);
+  const delivered = messageInstant('done');
   let findReplyDetails, readDecision;
   for (const task of tasks) {
     // Never use a mismatched request's words or timestamps to choose a
@@ -974,9 +975,13 @@ function sheetRecordsByMonth(db, trainerId, months, now, targetsByMonth = new Ma
     if (needsCompletion || task.last_reply_id != null) {
       // Read reply text only in scope. The last confirmed reply can differ
       // from the earliest delivery needed to compare a finished task's deadline.
+      // An undated confirmed delivery could have preceded a known late
+      // delivery. A known timely delivery proves non-lateness, but a late
+      // result needs every matching confirmed delivery to have a usable time.
       findReplyDetails ??= db.prepare(`SELECT CASE WHEN ? THEN (
-          SELECT MIN(COALESCE(${sqlExactInstant('done.original_at')}, ${sqlExactInstant('done.received_at')})) FROM messages done
-          WHERE ${confirmedLink('done', 't')} AND done.outcome='done'
+          SELECT CASE WHEN MIN(${delivered})<=${sqlDeadline('t.due_at')}
+              OR COUNT(*)=COUNT(${delivered}) THEN MIN(${delivered}) END
+          FROM messages done WHERE ${confirmedLink('done', 't')} AND done.outcome='done'
         ) END AS completed_instant, reply.original_text AS last_reply
         FROM tasks t
         LEFT JOIN messages reply ON reply.id=t.last_reply_id AND ${confirmedLink('reply', 't')}

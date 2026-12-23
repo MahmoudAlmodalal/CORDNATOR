@@ -292,15 +292,15 @@ test('monthly plans read only in-scope confirmed replies and needed completion t
   db.function('fixture_completion', (id, instant) => { visited.push(id); return instant; });
   db.function('fixture_body', (id, body) => { if (body != null) bodies.push(id); return body; });
   const traced = { prepare(sql) {
-    return db.prepare(sql.replace(/SELECT MIN\(([\s\S]+?)\) FROM messages done/u,
-      'SELECT MIN(fixture_completion(done.task_id, $1)) FROM messages done')
+    return db.prepare(sql.replace(/SELECT CASE WHEN MIN\(([\s\S]+?)\)<=/u,
+      'SELECT CASE WHEN MIN(fixture_completion(done.task_id, $1))<=')
       .replace(/reply\.original_text AS last_reply/u, 'fixture_body(reply.task_id, reply.original_text) AS last_reply'));
   } };
   const records = sheetRecordsByMonth(traced, 'a', ['2027-01'], new Date('2027-01-02T10:00:00Z')).get('2027-01');
   assert.deepEqual(visited, [31, 31]);
   assert.deepEqual(bodies, [31, 32, 33]);
   assert.deepEqual(records.plans.map(({ values }) => values.slice(3)), [
-    ['تم التسليم متأخر', 'آخر رد مؤكّد: آخر رد تجريبي'],
+    [null, 'آخر رد مؤكّد: آخر رد تجريبي'],
     ['قيد التنفيذ', 'آخر رد مؤكّد: آخر رد تجريبي'],
     [null, 'آخر رد مؤكّد: آخر رد تجريبي'],
   ]);
@@ -8707,4 +8707,79 @@ test('current plan date counts show closed and undated blockers before sync and 
   assert.equal(planDatePage(db,'a').rows[0].id,2);
   db.prepare('UPDATE tasks SET due_at=? WHERE id=1').run(invalid);
   assert.deepEqual(snapshot(),saved);
+});
+
+test('a confirmed undated delivery cannot turn a known late reply into a definite late classification', t => {
+  const db=openDb();t.after(()=>db.close());
+  loadTrainers(db,[{id:'a',name:'أحمد'},{id:'b',name:'سارة'}]);
+  const due='2026-12-15T14:00:00Z', early='2026-12-15T13:00:00Z', late='2026-12-15T14:30:00Z', invalid='2026-12-15';
+  const task=db.prepare("INSERT INTO tasks(id,trainer_id,title,due_at,status,last_reply_id) VALUES (?,'a','fixture',?,'done',?)");
+  const message=db.prepare(`INSERT INTO messages(id,message_key,original_text,original_at,received_at,trainer_id,type,review,task_id,outcome)
+    VALUES (?,?,?, ?,?,?,?,?,?,?)`);
+  const reply=(id,taskId,original,received,who='a',review='confirmed',outcome='done')=>
+    message.run(id,'fixture:'+id,'رد تجريبي',original,received,who,'reply',review,taskId,outcome);
+  for (let id=1;id<=5;id++){
+    task.run(id,due,10+id);
+    message.run(id,'fixture:'+id,'طلب تجريبي',null,early,'a','request','recorded',id,null);
+    reply(10+id,id,id===2?early:id===3?invalid:late,id===3?invalid:late);
+  }
+  reply(21,1,invalid,invalid); // Known late + unknown => not proven late.
+  reply(22,2,invalid,invalid); // Known timely + unknown => proven timely.
+  reply(23,3,invalid,invalid); // No known completion time.
+  reply(24,4,invalid,invalid,'b'); // Wrong trainer: doesn't poison timing.
+  reply(25,4,invalid,invalid,'a','pending'); // Unconfirmed: ignored.
+  reply(26,4,invalid,invalid,'a','confirmed','followup'); // Not a delivery.
+  reply(27,5,invalid,late); // Valid receipt fallback means late remains proven.
+  const snapshot=()=>[db.prepare('SELECT * FROM tasks ORDER BY id').all(),db.prepare('SELECT * FROM messages ORDER BY id').all()];
+  const before=snapshot();
+  const result=()=>Object.fromEntries(sheetRecordsByMonth(db,'a',['2026-12'],new Date(late)).get('2026-12').plans.map(p=>[p.id,p.values[3]]));
+  assert.deepEqual(result(),{1:null,2:'تم التسليم قبل الموعد',3:null,4:'تم التسليم متأخر',5:'تم التسليم متأخر'});
+  assert.deepEqual(snapshot(),before);
+  db.prepare('UPDATE messages SET received_at=? WHERE id=21').run(late);
+  assert.equal(result()[1],'تم التسليم متأخر');
+  db.prepare('UPDATE messages SET original_at=? WHERE id=21').run(due);
+  assert.equal(result()[1],'تم التسليم قبل الموعد');
+  assert.deepEqual(db.prepare('SELECT status FROM tasks ORDER BY id').all().map(r=>r.status),Array(5).fill('done'));
+});
+
+test('Sheets removes only an unproven late classification and restores it when all delivery times are known', async t => {
+  const db=openDb();t.after(()=>db.close());
+  const trainer={id:'a',name:'مدرّب تجريبي',google_sheets:{'2026-12':'fake-december'}};
+  loadTrainers(db,[trainer]);
+  db.exec(`INSERT INTO tasks(id,trainer_id,title,due_at,status,last_reply_id)
+    VALUES(1,'a','تقرير الشهر','2026-12-15T14:00:00Z','done',11);
+    INSERT INTO messages(id,message_key,original_text,original_at,received_at,trainer_id,type,review,task_id,outcome) VALUES
+    (1,'fixture:1','أرسل التقرير',NULL,'2026-12-15T08:00:00Z','a','request','recorded',1,NULL),
+    (11,'fixture:11','تم رفع التقرير','2026-12-15T14:30:00Z','2026-12-15T14:35:00Z','a','reply','confirmed',1,'done');`);
+  const {workbook}=fakeWorkbook(trainer.name,12,2026);
+  const plan=workbook.sheets[0].data[0].rowData,writes=[];
+  const api={async read(){return structuredClone(workbook);},async write(id,requests){writes.push(requests);applyCellChanges(workbook,requests);}};
+  const now=new Date('2026-12-15T16:00:00Z'),sync=()=>syncTrainerSheets(db,sheetTargets([trainer]),api,now,()=>now.getTime());
+  await sync();
+  const owned=plan.find(r=>r.values?.some(value=>value?.note?.includes('|plan:1|')));
+  assert.equal(owned.values[3].userEnteredValue.stringValue,'تم التسليم متأخر');
+  const notes=structuredClone(owned.values[4]), task=()=>db.prepare('SELECT * FROM tasks WHERE id=1').get(), before=task();
+  owned.values[6]={note:'تعليق يدوي خاص',userEnteredValue:{formulaValue:'=1+1'}};
+  const manual=structuredClone(owned.values[6]);
+  db.exec(`INSERT INTO messages(id,message_key,original_text,original_at,received_at,trainer_id,type,review,task_id,outcome)
+    VALUES(12,'fixture:12','رد تسليم محفوظ','2026-12-15','2026-12-15T13:00:00','a','reply','confirmed',1,'done');`);
+  markDirty(db);
+  await sync();
+  assert.equal(owned.values[3].userEnteredValue,undefined);
+  assert.deepEqual(owned.values[4],notes);
+  assert.deepEqual(owned.values[6],manual);
+  assert.deepEqual(task(),before);
+  await sync();
+  assert.equal(writes.length,2);
+  db.prepare("UPDATE messages SET received_at='2026-12-15T14:10:00Z' WHERE id=12").run();
+  markDirty(db);await sync();
+  assert.equal(owned.values[3].userEnteredValue.stringValue,'تم التسليم متأخر');
+  db.prepare("UPDATE messages SET original_at='2026-12-15T13:59:59Z' WHERE id=12").run();
+  markDirty(db);await sync();
+  assert.equal(owned.values[3].userEnteredValue.stringValue,'تم التسليم قبل الموعد');
+  await sync();
+  assert.equal(writes.length,4);
+  assert.deepEqual(owned.values[4],notes);
+  assert.deepEqual(owned.values[6],manual);
+  assert.deepEqual(task(),before);
 });
