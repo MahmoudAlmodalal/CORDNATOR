@@ -466,9 +466,9 @@ function writePlan(requests, sheet, plans, protectedDeadlines, staleDeadlines, p
       if (!slot.key || desired.has(slot.key)) continue;
       slot.cells.forEach((cell, column) => {
         const result = writeCell(requests, sheet.properties.sheetId, slot.row, column, cell, slot.key, null);
-        if ([2, 3].includes(column) && result === 'protected' && cell?.userEnteredValue != null) {
+        if ([2, 3].includes(column) && result === 'protected' && (cell?.userEnteredValue != null || calculatedOnly(cell))) {
           const marker = owner(cell);
-          if (marker?.key === slot.key && marker.checksum == null) {
+          if (marker?.key === slot.key && (marker.checksum == null || calculatedOnly(cell))) {
             if (column === 2) trackPlanObservation(staleDeadlines, slot.row);
             else trackPlanObservation(staleStatuses, slot.row, 'D');
           }
@@ -548,9 +548,11 @@ function writeEvaluations(requests, protectedScores, sheet, week, evaluations, p
     if (result === 'protected' && score != null && existing !== score) {
       protectedScores.push({ week, cell: `D${index + 1}`,
         ...(Number.isFinite(existing) ? {} : { nonNumeric: true }) });
-    } else if (result === 'protected' && score == null && cells[3]?.userEnteredValue != null) {
+    } else if (result === 'protected' && score == null && (cells[3]?.userEnteredValue != null || calculatedOnly(cells[3]))) {
       const marker = owner(cells[3]);
-      if (marker?.key === key && marker.checksum == null) {
+      if (marker?.key === key && (marker.checksum == null || calculatedOnly(cells[3]))) {
+        // Retain the established stale-link observation flag for both
+        // damaged notes and calculated-only cells whose links cannot clear.
         protectedScores.push({ week, cell: `D${index + 1}`, staleMalformed: true });
       }
     }

@@ -739,7 +739,7 @@ function protectedScoreText(protectedScores) {
   const label = current.some(cell => cell.nonNumeric)
     ? 'أُبقيت خانات تقييم محمية' : 'أُبقيت درجات يدوية';
   return describe(current, label) + describe(protectedScores.filter(cell => cell.staleMalformed),
-    'درجات قديمة بقيت للمراجعة بسبب ملاحظة ربط غير واضحة');
+    'درجات قديمة بقيت للمراجعة بسبب ملاحظة ربط غير واضحة أو نتيجة محسوبة محمية');
 }
 
 function protectedPlanText(observation, pendingWrite,
@@ -949,11 +949,11 @@ function buildReport(db, trainers, { month, alias, localId, splitLine }, asOf, {
     const planNotice = protectedPlanText(state.legacyMapping ? undefined : state.protectedPlanDeadlines, state.pendingWrite) + (state.unreadablePlanObservation
       ? '؛ تعذّر قراءة سجلّ المواعيد المحمية أو حالات التسليم المحمية بالكامل؛ راجع الحالة بعد الفحص المجدول' : '');
     const stalePlanNotice = protectedPlanText(state.legacyMapping ? undefined : state.stalePlanDeadlines, state.pendingWrite,
-      'مواعيد قديمة بقيت للمراجعة بسبب ملاحظة ربط غير واضحة');
+      'مواعيد قديمة بقيت للمراجعة بسبب ملاحظة ربط غير واضحة أو نتيجة محسوبة محمية');
     const planStatusNotice = protectedPlanText(state.legacyMapping ? undefined : state.protectedPlanStatuses, state.pendingWrite,
       'حالات تسليم في الخطة تختلف عن السجل المحلي وبقيت محمية');
     const staleStatusNotice = protectedPlanText(state.legacyMapping ? undefined : state.stalePlanStatuses, state.pendingWrite,
-      'حالات تسليم قديمة بقيت للمراجعة بسبب ملاحظة ربط غير واضحة');
+      'حالات تسليم قديمة بقيت للمراجعة بسبب ملاحظة ربط غير واضحة أو نتيجة محسوبة محمية');
     const scoreNotice = protectedScoreText(state.legacyMapping ? undefined : state.protectedScores) + (state.unreadableScoreObservation
       ? '؛ تعذّر قراءة سجلّ درجات التقييم المحمية بالكامل؛ راجع الحالة بعد الفحص المجدول' : '');
     const historicalCells = state.legacyMapping && (state.protectedPlanDeadlines || state.stalePlanDeadlines || state.protectedPlanStatuses || state.stalePlanStatuses || state.protectedScores?.length)

@@ -10622,3 +10622,81 @@ test('calculated-only cells are occupied and cannot be written or cleared by She
   assert.deepEqual(rows.flatMap((r,i)=>r.values?.some(c=>c?.note?.includes('|plan:1|'))?[i]:[]),[11]);
   assert.equal(rows[11].values[2].userEnteredValue.stringValue,'2026-01-10 12:00');
 });
+
+test('stale calculated-only plan and score cells retain links and warn only in their previous month',async t=>{
+  const db=openDb();t.after(()=>db.close());
+  const trainer={id:'a',name:'مدرب تجريبي',google_sheets:{'2026-01':'synthetic-private-jan','2026-02':'synthetic-private-feb'}};
+  loadTrainers(db,[trainer]);
+  db.exec(`INSERT INTO tasks(id,trainer_id,title,due_at) VALUES(1,'a','private fixture task','2026-01-02T10:00:00Z');
+    INSERT INTO messages(id,message_key,trainer_id,type,review,task_id,original_text,received_at) VALUES
+    (1,'fixture:1','a','request','recorded',1,'يرجى إرسال التقرير','2026-01-01T10:00:00Z');
+    INSERT INTO messages(id,message_key,trainer_id,type,review,original_text,original_at,received_at) VALUES
+    (2,'fixture:kpi','a','note','recorded','تقييم جودة الشرح للأسبوع ٢: ٨٢٪','2026-01-32T21:59:00Z','2026-01-15T10:00:00Z');`);
+  const ids=Object.values(trainer.google_sheets),books=[fakeWorkbook(trainer.name,1,2026),fakeWorkbook(trainer.name,2,2026)];
+  const [oldRows,newRows]=books.map(x=>x.workbook.sheets[0].data[0].rowData);
+  const [oldKpi,newKpi]=books.map(x=>x.weeks[1].data[0].rowData);
+  let now=Date.parse('2026-02-03T12:00:00Z'),reads=[],writes=[],fail=false;
+  const sync=()=>syncTrainerSheets(db,sheetTargets([trainer]),{
+    async read(id){reads.push(id);if(fail&&id===ids[0])throw Error('synthetic read failure');return structuredClone(books[ids.indexOf(id)].workbook);},
+    async write(id,requests){writes.push(id);applyCellChanges(books[ids.indexOf(id)].workbook,requests);},
+  },new Date(now),()=>now,{recheckProtectedCells:true});
+  const status=id=>sheetSyncStatus(db,id,now);
+  const report=async(message_id,month)=>{
+    const m={message_id,text:'/sync '+month+' id a',chat:{id:7,type:'private'}},out=[];
+    await sendSyncReport(db,[trainer],m,parseSyncRequest(m),async text=>out.push(text),()=>now);
+    const text=out.join('\n');assert.doesNotMatch(text,/synthetic-private|private fixture|0\.82|٨٢٪|\|plan:|\|kpi:|[a-f0-9]{64}/u);return text;
+  };
+  await sync();
+  assert.deepEqual(writes,[ids[0]]);
+  const linked=[oldRows[5].values[2],oldRows[5].values[3],oldKpi[7].values[3]];
+  const originals=structuredClone(linked);
+  assert.equal(originals[2].userEnteredValue.numberValue,0.82);
+  for(const x of linked){x.effectiveValue=structuredClone(x.userEnteredValue);delete x.userEnteredValue;}
+  const calculated=structuredClone(linked);
+  // Manual calculated values without bot links are never stale bot records.
+  oldKpi[8].values[3]={effectiveValue:{numberValue:0}};
+  oldRows[5].values[4]={effectiveValue:{stringValue:'private fixture manual'}};
+  const manual=structuredClone([oldKpi[8].values[3],oldRows[5].values[4]]);
+  now+=60000;writes=[];reads=[];
+  db.exec("UPDATE tasks SET due_at='2026-02-02T10:00:00Z' WHERE id=1; UPDATE messages SET original_at='2026-02-02T10:00:00Z' WHERE id=2");
+  const snapshot=()=>[db.prepare('SELECT * FROM tasks ORDER BY id').all(),db.prepare('SELECT * FROM messages ORDER BY id').all()];
+  const before=snapshot();
+  await sync();
+  assert.deepEqual(writes,ids);
+  assert.deepEqual(linked,calculated);
+  assert.deepEqual(oldRows[5].values[1],{});
+  assert.equal(newRows[5].values[2].userEnteredValue.stringValue,'2026-02-02 12:00');
+  assert.equal(newKpi[7].values[3].userEnteredValue.numberValue,0.82);
+  assert.deepEqual(status(ids[0]).stalePlanDeadlines,{count:1,cells:['C6']});
+  assert.deepEqual(status(ids[0]).stalePlanStatuses,{count:1,cells:['D6']});
+  assert.deepEqual(status(ids[0]).protectedScores,[{week:2,cell:'D8',staleMalformed:true}]);
+  assert.equal(status(ids[0]).protectedPlanStatuses,undefined);
+  assert.equal(status(ids[1]).stalePlanStatuses,undefined);
+  const oldReport=await report(1,'2026-01');
+  assert.match(oldReport,/مواعيد قديمة بقيت للمراجعة[^\n]+نتيجة محسوبة محمية[^\n]+C6/u);
+  assert.match(oldReport,/حالات تسليم قديمة بقيت للمراجعة[^\n]+نتيجة محسوبة محمية[^\n]+D6/u);
+  assert.match(oldReport,/درجات قديمة بقيت للمراجعة[^\n]+نتيجة محسوبة محمية[^\n]+D8/u);
+  assert.doesNotMatch(oldReport,/D9/u);
+  assert.doesNotMatch(await report(2,'2026-02'),/قديمة بقيت للمراجعة/u);
+  assert.deepEqual(snapshot(),before);
+  const success=status(ids[0]).lastSuccess;
+  reads=[];writes=[];now+=3600000;fail=true;
+  await assert.rejects(sync(),/synthetic read failure/u);
+  assert.deepEqual(reads,[ids[0]]);assert.deepEqual(writes,[]);
+  assert.equal(status(ids[0]).lastSuccess,success);
+  assert.deepEqual(status(ids[0]).stalePlanStatuses,{count:1,cells:['D6']});
+  assert.deepEqual(status(ids[0]).protectedScores,[{week:2,cell:'D8',staleMalformed:true}]);
+  fail=false;now+=60000;
+  for(let i=0;i<linked.length;i++){delete linked[i].effectiveValue;linked[i].userEnteredValue=originals[i].userEnteredValue;}
+  await sync();
+  assert.deepEqual(linked,[{},{},{}]);
+  assert.deepEqual(writes,[ids[0]]);
+  assert.deepEqual([oldKpi[8].values[3],oldRows[5].values[4]],manual);
+  assert.deepEqual(oldKpi[7].values[4],books[0].formula);
+  assert.equal(status(ids[0]).stalePlanStatuses,undefined);
+  assert.equal(status(ids[0]).stalePlanDeadlines,undefined);
+  assert.equal(status(ids[0]).protectedScores,undefined);
+  assert.doesNotMatch(await report(3,'2026-01'),/قديمة بقيت للمراجعة/u);
+  assert.deepEqual(snapshot(),before);
+  await sync();assert.deepEqual(writes,[ids[0]]);
+});
