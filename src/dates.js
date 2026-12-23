@@ -1294,10 +1294,11 @@ function separateDeliveryClause(normalized, anchor) {
       (isSeparateEvent(clause, anchor) || isSeparateAvailability(clause, anchor) || afterAnnualReportTitle(clause) === ''));
     return separateContext ? { competingClauses: true } : null;
   }
-  // A self-contained delivery clock can precede a separately stated
-  // meeting. Keep the clock's written minutes rather than borrowing the
-  // meeting's marked hour. Do not discard a competing delivery claim.
-  const [first, second] = clauses;
+  // Separate an independent meeting from an ordinary delivery instruction
+  // in either order. Don't borrow the meeting's date or marked clock.
+  // Do not discard a competing delivery claim.
+  const deliveryFirst = deliveryInstruction.test(clauses[0]);
+  const [first, second] = deliveryFirst ? clauses : [clauses[1], clauses[0]];
   const event = second.replace(/^(?:و?بعدها|ثم)[^\S\r\n]+/u, '');
   const session = separateSession.exec(event);
   const details = session?.index === 0 ? event.slice(session[0].length) : '';
@@ -1312,7 +1313,7 @@ function separateDeliveryClause(normalized, anchor) {
         return { deliveryConflict: true };
       }
       const clocks = dateAdjacentClocks(first);
-      if (!days[0] || clocks.some(clock => explicitMinuteClock.test(clock[2] ?? '')) || (!findClock(first) && !clocks.length)) {
+      if (!deliveryFirst || !days[0] || clocks.some(clock => explicitMinuteClock.test(clock[2] ?? '')) || (!findClock(first) && !clocks.length)) {
         return { text: first };
       }
     }

@@ -4409,3 +4409,29 @@ test('an independent meeting cannot supply the missing delivery date', () => {
   assert.equal(parseDue('أرسل التقرير بعد الاجتماع بكرا ١٧ وخمس دقائق',anchor).dueAt,null);
   assert.equal(parseDue('أرسل التقرير بكرا ١٧ وخمس دقائق، وبعدها اجتماع الساعة ١٨',anchor).dueAt,'2027-01-01T15:05:00.000Z');
 });
+
+
+test('a meeting mentioned first cannot supply an ordinary later delivery instruction with timing', () => {
+  const anchor='2026-12-31T13:00:00Z';
+  for (const context of ['اجتماع بكرا الساعة ١٨','عندي اجتماع بكرا الساعة ١٨','لقاء بكرا الساعة ١٨ بتوقيت دبي']) {
+    const withoutDate=parseDue(context+'؛ أرسل التقرير الساعة ١٧',anchor);
+    assert.equal(withoutDate.dueAt,null,context);
+    assert.equal(withoutDate.draft?.day,null,context);
+    assert.equal(withoutDate.draft?.hour,17,context);
+    const withoutClock=parseDue(context+'؛ أرسل التقرير بكرا',anchor);
+    assert.equal(withoutClock.dueAt,null,context);
+    assert.equal(withoutClock.draft?.day,'2027-01-01',context);
+    assert.equal(withoutClock.draft?.hour,null,context);
+    const neither=parseDue(context+'؛ أرسل التقرير',anchor);
+    assert.equal(neither.dueAt,null,context);
+    assert.equal(neither.draft?.day,null,context);
+    assert.equal(neither.draft?.hour,null,context);
+    assert.equal(parseDue(context+'؛ أرسل التقرير بكرا ١٧ وخمس دقائق',anchor).dueAt,'2027-01-01T15:05:00.000Z');
+    assert.equal(parseDue(context+'؛ أرسل التقرير بكرا الساعة ١٧',anchor).dueAt,'2027-01-01T15:00:00.000Z');
+  }
+  assert.equal(parseDue('اجتماع بكرا الساعة ١٨؛ أرسل التقرير بعد الاجتماع',anchor).dueAt,null);
+  assert.equal(parseDue('أرسل التقرير بكرا ١٧ وخمس دقائق، وبعدها اجتماع الساعة ١٨',anchor).dueAt,'2027-01-01T15:05:00.000Z');
+  const conflict=parseDue('اجتماع بكرا الساعة ١٨ وموعد التسليم الساعة ١٩؛ أرسل التقرير بكرا الساعة ١٧',anchor);
+  assert.equal(conflict.dueAt,null);
+  assert.equal(conflict.draft?.deliveryConflictReview,true);
+});

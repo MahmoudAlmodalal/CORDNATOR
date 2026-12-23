@@ -5045,6 +5045,8 @@ async function check(bundle, tooling, deliveryShard, deliveryScenarios) {
         text: 'أرسل التقرير بكرا ١٧ وخمس وعشرين دقيقة' },
       { name: 'written-delivery-before-meeting', id: 2114, due: '2020-01-16T15:05:00.000Z', clock: '17:05',
         text: 'أرسل التقرير بكرا ١٧ وخمس دقائق، وبعدها اجتماع الساعة ١٨' },
+      { name: 'written-delivery-after-meeting', id: 2119, due: '2020-01-16T15:05:00.000Z', clock: '17:05', manualIntake: true,
+        text: 'اجتماع بكرا الساعة ١٨؛ أرسل التقرير بكرا ١٧ وخمس دقائق' },
     ]) {
       stateDir = mkdtempSync(join(dataDir, writtenFixture.name + '-probe-'));
       const subtractionDue = Date.parse(writtenFixture.due);
@@ -5053,8 +5055,15 @@ async function check(bundle, tooling, deliveryShard, deliveryScenarios) {
       const beforeSubtraction = reminderAttempts.length;
       runtime = boot({}, subtractionDue - 1);
       await webhook(subtraction);
-      assert.match(sends.at(-1).text, new RegExp('^الموعد: 2020-01-16 ' + writtenFixture.clock + '$', 'mu'));
       const subtractionCard = 100 + sends.length;
+      let confirmedClockCard = sends.at(-1);
+      if (writtenFixture.manualIntake) {
+        assert.match(confirmedClockCard.text, /غير محدد/u);
+        await press(subtractionCard, deadlineButton(confirmedClockCard, 'تعديل النوع'));
+        await press(subtractionCard, deadlineButton(edits.at(-1), 'تكليف'));
+        confirmedClockCard = edits.at(-1);
+      }
+      assert.match(confirmedClockCard.text, new RegExp('^الموعد: 2020-01-16 ' + writtenFixture.clock + '$', 'mu'));
       await tick(200);
       assert.equal(reminderAttempts.length, beforeSubtraction, 'must not remind even a millisecond early');
       await runtime.dispose();
