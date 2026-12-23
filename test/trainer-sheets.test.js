@@ -732,6 +732,93 @@ test('a new plan task does not claim rows with manual notes or formulas outside 
   assert.equal(rows.filter(r => r.values[1]?.note?.includes('|plan:1|')).length, 1);
 });
 
+test('a task marker moved to a plan separator or side column must not create a duplicate task', async t => {
+  const db = openDb(); t.after(() => db.close());
+  const trainers = [
+    { id: 'a', name: 'مدرب أول', google_sheets: { '2026-01': 'synthetic-private-first' } },
+    { id: 'b', name: 'مدرب ثان', google_sheets: { '2026-01': 'synthetic-private-second' } },
+  ];
+  loadTrainers(db, trainers);
+  const books = trainers.map(trainer => fakeWorkbook(trainer.name, 1, 2026));
+  const [first, second] = books, ids = trainers.map(t => t.google_sheets['2026-01']);
+  db.exec(`INSERT INTO tasks(id,trainer_id,title,due_at) VALUES
+    (1,'a','private fixture task','2026-01-02T10:00:00Z'),(2,'b','private fixture other task','2026-01-02T10:00:00Z');
+    INSERT INTO messages(id,message_key,trainer_id,type,review,task_id,original_text,received_at) VALUES
+    (1,'fixture:plan:1','a','request','recorded',1,'يرجى إرسال تقرير الحضور','2026-01-01T10:00:00Z'),
+    (2,'fixture:plan:2','b','request','recorded',2,'يرجى إرسال تقرير الحضور','2026-01-01T10:00:00Z');`);
+  const rows = first.workbook.sheets[0].data[0].rowData;
+  const otherRows = second.workbook.sheets[0].data[0].rowData;
+  let writes = [], now = Date.parse('2026-01-01T12:00:00Z');
+  const api = {
+    async read(id) { return structuredClone(books[ids.indexOf(id)].workbook); },
+    async write(id, requests) { writes.push(id); applyCellChanges(books[ids.indexOf(id)].workbook, requests); },
+  };
+  const sync = () => syncTrainerSheets(db, sheetTargets(trainers), api, new Date(now), () => now);
+  const status = () => sheetSyncStatus(db, ids[0], now);
+  const marked = (rows, id) => rows.flatMap((r,i) =>
+    r.values?.some(c => c?.note?.includes('|plan:' + id + '|')) ? [i] : []);
+  const report = async message_id => {
+    const m = { message_id, text: '/sync 2026-01', chat: { id: 7, type: 'private' } };
+    const out = [];
+    await sendSyncReport(db, trainers, m, parseSyncRequest(m), async text => out.push(text), () => now);
+    const text = out.join('\n');
+    assert.doesNotMatch(text, /synthetic-private|private fixture|\|plan:|[a-f0-9]{64}/u);
+    return text;
+  };
+
+  await sync();
+  assert.deepEqual(marked(rows, 1), [5]);
+  assert.deepEqual(marked(otherRows, 2), [5]);
+  const success = status().lastSuccess;
+  assert.ok(success);
+  // Coordinator moves the complete marked row to the gap before week 2.
+  rows[8] = rows[5];
+  rows[5] = row();
+  const moved = structuredClone(rows);
+  now += 60_000;
+  db.exec("UPDATE tasks SET due_at='2026-01-03T10:00:00Z'");
+  writes = [];
+  await assert.rejects(sync(), /Plan task marker is outside expected task slots/u);
+  assert.deepEqual(writes, [ids[1]], 'other workbook still receives its changed deadline');
+  assert.deepEqual(rows, moved, 'no duplicate row or mutation to the misplaced row');
+  assert.equal(status().issue.code, 'plan_marker_outside_section');
+  assert.equal(status().lastSuccess, success);
+  assert.match(await report(1), /ارتباط تكليف محفوظ خارج صفوف الخطة المتوقعة[^\n]+B9[^\n]+لم تُكتب تغييرات/u);
+
+  // Move it back without deleting its linked notes and keep the manual separator.
+  rows[5] = rows[8];
+  rows[8] = row({ note: 'ملاحظة يدوية بين الأسبوعين' });
+  now += 60_000;
+  await sync();
+  assert.deepEqual(writes, [ids[1], ids[0]]);
+  assert.deepEqual(marked(rows, 1), [5]);
+  assert.equal(rows[5].values[2].userEnteredValue.stringValue, '2026-01-03 12:00');
+  assert.equal(rows[8].values[0].note, 'ملاحظة يدوية بين الأسبوعين');
+  assert.equal(status().issue, undefined);
+
+  const repairedSuccess = status().lastSuccess;
+  db.exec("UPDATE tasks SET due_at='2026-01-04T10:00:00Z' WHERE id=1");
+  now += 60_000;
+  writes = [];
+  // A copied bot marker outside columns A:E or on a header must also be reviewed.
+  for (const [rowIndex, col] of [[5,5],[3,5]]) {
+    const original = structuredClone(rows[rowIndex]);
+    rows[rowIndex].values[col] = structuredClone(rows[5].values[1]);
+    const before = structuredClone(rows);
+    await assert.rejects(sync(), /Plan task marker is outside expected task slots/u);
+    assert.deepEqual(writes, []);
+    assert.deepEqual(rows, before);
+    assert.equal(status().lastSuccess, repairedSuccess);
+    rows[rowIndex] = original;
+  }
+  now += 60_000;
+  await sync();
+  assert.deepEqual(writes, [ids[0]]);
+  assert.deepEqual(marked(rows, 1), [5]);
+  assert.equal(rows[5].values[2].userEnteredValue.stringValue, '2026-01-04 12:00');
+  assert.equal(rows[8].values[0].note, 'ملاحظة يدوية بين الأسبوعين');
+});
+
 test('weekly KPI plans keep ordered unique task titles unless the supervisor supplied a plan', async t => {
   const db = openDb();
   t.after(() => db.close());

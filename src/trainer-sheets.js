@@ -291,6 +291,16 @@ function writePlan(requests, sheet, plans, protectedDeadlines, staleDeadlines) {
   if (sections.map(section => section.week).join(',') !== '1,2,3,4') {
     throw new TemplateError('Invalid trainer plan sections', 'plan_sections');
   }
+  // A manually moved or copied task marker outside the writable slots
+  // is not a free row or evidence that the original task disappeared.
+  // Do not duplicate it or clear the ambiguous copy.
+  for (const [row, entry] of rows.entries()) {
+    const inSection = sections.some(section => row >= section.start && row < section.end);
+    if ((entry.values ?? []).some((cell, column) =>
+      (!inSection || column >= 5) && owner(cell)?.key.startsWith('plan:'))) {
+      throw new TemplateError('Plan task marker is outside expected task slots', 'plan_marker_outside_section', null, `B${row + 1}`);
+    }
+  }
   const seen = new Map();
   const checked = sections.map(section => ({ ...section,
     slots: Array.from({ length: section.end - section.start }, (_, offset) => {
