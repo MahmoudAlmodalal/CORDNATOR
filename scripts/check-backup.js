@@ -21,7 +21,7 @@ const { scheduledCheckTimestamp, scheduledExecutionStart, scheduledResult } = re
 const { sheetSyncBackupWarnings } = require('../src/trainer-sheets');
 const { unreadablePlanWeekDecisionCount } = require('../src/plan-week-receipt');
 const { unreadableKpiHoldCount } = require('../src/kpi-hold-receipt');
-const { invalidGroupedKpiAcknowledgementCount, staleKpiHoldCounts, ineligiblePlanWeekChoiceCount, kpiDateBackupWarnings } = require('../src/trainer-sheet-data');
+const { invalidGroupedKpiAcknowledgementCount, staleKpiHoldCounts, ineligiblePlanWeekChoiceCount, kpiDateBackupWarnings, planDateBackupWarnings } = require('../src/trainer-sheet-data');
 
 class BackupCheckError extends Error {}
 
@@ -476,6 +476,16 @@ function checkBackup(args) {
       if (invalidDeadlines) {
         warn(`Open assignments with invalid saved deadlines: ${invalidDeadlines}.`);
         warn(`After restoring, use ${invalidDeadlineCommand} to find them and open the cards to correct their deadlines.`);
+      }
+      const planDates = planDateBackupWarnings(db);
+      if (planDates.deadlines) {
+        warn(`Plan assignments with an unusable saved deadline: ${planDates.deadlines} (completed: ${planDates.completed}).`);
+      }
+      if (planDates.requests) {
+        warn(`Plan assignments without a saved deadline or usable request timestamp: ${planDates.requests}.`);
+      }
+      if (planDates.deadlines || planDates.requests) {
+        warn('For trainers using Google Sheets, these assignments may block every linked month, including completed assignments. After restoring, review /sync by trainer and /planpreview by assignment. Do not guess a date.');
       }
       const archiveTimes = db.prepare(`SELECT
         count(*) FILTER (WHERE original_at IS NOT NULL AND ${sqlExactInstant('original_at')} IS NULL) AS originals,

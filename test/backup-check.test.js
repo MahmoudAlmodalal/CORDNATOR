@@ -798,11 +798,15 @@ test('backup validation warns about open invalid deadlines without exposing reco
   assert.match(warning, /Archive Excel leaves those timestamp cells blank/u);
   assert.doesNotMatch(warning, /2026-09-12|2026-09-13/u);
   assert.match(warning, /Open assignments with invalid saved deadlines: 2\./u);
+  assert.match(warning, /Plan assignments with an unusable saved deadline: 3 \(completed: 1\)\./u);
   assert.match(warning, /\/pending مواعيد غير صالحة/u);
 
   edit(`UPDATE tasks SET due_at='2026-02-28T12:00:00Z' WHERE id=1;
     UPDATE tasks SET due_at=NULL WHERE id=2;`);
-  assert.doesNotMatch(check(), /invalid saved deadlines|\/pending مواعيد غير صالحة/u);
+  const remaining=check();
+  assert.doesNotMatch(remaining, /invalid saved deadlines|\/pending مواعيد غير صالحة/u);
+  assert.match(remaining,/Plan assignments with an unusable saved deadline: 1 \(completed: 1\)\./u);
+  assert.match(remaining,/Plan assignments without a saved deadline or usable request timestamp: 1\./u);
 });
 
 test('backup validation rejects a saved deadline that contradicts its removal record', t => {
@@ -1693,4 +1697,58 @@ test('backup preflight distinguishes undated KPI blockers from generic timestamp
   const strict=verify('--fail-on-warning');
   assert.equal(strict.status,2,strict.stderr);
   assert.match(strict.stderr,/Review the backup warnings before proceeding/u);
+});
+
+test('backup plan-date warnings count only assignments the workbook writer cannot place', t => {
+  const dir=mkdtempSync(join(tmpdir(),'cordnator-plan-date-preflight-'));
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const file=join(dir,'private-plan-source.sqlite');
+  const db=openDb(file);
+  try {
+    db.exec("INSERT INTO trainers(id,name) VALUES ('a','private trainer A'),('b','private trainer B')");
+    const task=db.prepare("INSERT INTO tasks(id,trainer_id,title,due_at,status,last_reply_id) VALUES (?,?,'private task',?,?,?)");
+    const message=db.prepare(`INSERT INTO messages(id,message_key,trainer_id,original_text,original_at,received_at,type,review,task_id,outcome)
+      VALUES (?,?,?,'private request',?,?,?,?,?,?)`);
+    const valid='2027-01-01T10:00:00Z', invalid='2026-02-30T12:00:00Z';
+    const add=(id,trainer,due,original,received,status='waiting')=>{
+      task.run(id,trainer,due,status,status==='done'?id+100:null);
+      message.run(id,'private-key-'+id,trainer,original,received,'request','recorded',id,null);
+      if(status==='done') message.run(id+100,'private-reply-'+id,trainer,valid,valid,'reply','confirmed',id,'done');
+    };
+    add(702001,'a',invalid,valid,valid);
+    add(702002,'b','private invalid deadline',valid,valid,'done');
+    add(702003,'a',null,invalid,'private invalid receipt');
+    add(702004,'b','',null,'private invalid receipt','done');
+    add(702005,'a',null,invalid,valid);
+    add(702006,'a',null,valid,'private invalid receipt');
+    add(702007,'a',valid,invalid,'private invalid receipt');
+    add(702008,'a','',invalid,valid);
+    message.run(702009,'private-unrelated','a',invalid,'private invalid receipt','note','recorded',null,null);
+  } finally {db.close();}
+  const run=(...flags)=>{
+    const bytes=readFileSync(file),files=readdirSync(dir);
+    const result=spawnSync(process.execPath,[resolve(__dirname,'../scripts/check-backup.js'),...flags,file],{cwd:dir,env:{},encoding:'utf8'});
+    assert.deepEqual(readFileSync(file),bytes);
+    assert.deepEqual(readdirSync(dir),files);
+    assert.doesNotMatch(result.stdout+result.stderr,/private|70200[1-9]|2026-02-30|2027-01-01T10:00:00/u);
+    return result;
+  };
+  const result=run();
+  assert.equal(result.status,0,result.stderr);
+  assert.match(result.stdout,/passed its local integrity check/u);
+  assert.match(result.stderr,/Open assignments with invalid saved deadlines: 1\./u);
+  assert.match(result.stderr,/Plan assignments with an unusable saved deadline: 2 \(completed: 1\)\./u);
+  assert.match(result.stderr,/Plan assignments without a saved deadline or usable request timestamp: 2\./u);
+  assert.match(result.stderr,/may block every linked month[^\n]+\/planpreview/u);
+  assert.doesNotMatch(result.stderr,/Recorded KPI evaluations/u);
+  assert.equal(run('--fail-on-warning').status,2);
+  const restored=openDb(file);
+  try {
+    restored.prepare("UPDATE tasks SET due_at='2027-01-01T10:00:00Z' WHERE id IN (702001,702002,702004)").run();
+    restored.prepare("UPDATE messages SET received_at='2027-01-01T10:00:00Z' WHERE id=702003").run();
+  } finally {restored.close();}
+  const fixed=run();
+  assert.equal(fixed.status,0,fixed.stderr);
+  assert.doesNotMatch(fixed.stderr,/Plan assignments with an unusable saved deadline|Plan assignments without a saved deadline|Open assignments with invalid saved deadlines/u);
+  assert.match(fixed.stderr,/Archived messages with an unusable forwarding timestamp/u, 'generic archive timestamps still need review');
 });

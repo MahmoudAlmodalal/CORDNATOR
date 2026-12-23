@@ -731,6 +731,17 @@ const planOriginal = sqlExactInstant('m.original_at');
 const planDateSource = `CASE WHEN t.due_at IS NOT NULL AND t.due_at<>'' THEN 'deadline'
   WHEN ${planOriginal} IS NOT NULL THEN 'original' ELSE 'receipt' END`;
 
+// A valid plan request can still block every mapped month when its date
+// cannot be placed. The backup has no workbook mappings; count potential
+// blockers across all statuses, including completed assignments.
+function planDateBackupWarnings(db) {
+  return db.prepare(`SELECT
+    COUNT(*) FILTER (WHERE t.due_at IS NOT NULL AND t.due_at<>'') AS deadlines,
+    COUNT(*) FILTER (WHERE t.due_at IS NOT NULL AND t.due_at<>'' AND t.status='done') AS completed,
+    COUNT(*) FILTER (WHERE t.due_at IS NULL OR t.due_at='') AS requests
+    FROM tasks t ${planRequestJoin} WHERE (${planMonthInstant}) IS NULL`).get();
+}
+
 function ineligiblePlanWeekChoiceCount(db) {
   const read = db.prepare(`SELECT m.original_text,${planMonthInstant} AS instant
     FROM tasks t ${planRequestJoin} WHERE t.id=?`);
@@ -987,4 +998,4 @@ function sheetRecordsByMonth(db, trainerId, months, now, targetsByMonth = new Ma
 }
 
 module.exports = { RecordDateError, RecordLinkError, PlanWeekConflictError, kpiEntry, inspectKpi, explicitKpiMonth, inspectKpiGroup, hasMultipleKpiScores, legacyRecordedKpiReason, legacyRecordedKpiRows, hasNumberedKpiHeading, groupedKpiCandidate, groupedKpiIds, groupedKpiAcknowledged, setGroupedKpiAcknowledged, invalidateGroupedKpiAcknowledgement, invalidGroupedKpiAcknowledgementCount, staleKpiHoldCounts, kpiLabels, kpiRow, explicitKpiArchiveDateStatus, implicitKpiPeriod, sheetRecordsByMonth,
-  sheetText, sheetWeek, unlinkedPlanMonths, unlinkedPlanMonthStats, unlinkedPlanTasks, unresolvedPlanWeeks, unresolvedPlanWeekPage, unlinkedKpiGroups, unlinkedKpiPage, planPlacementPreview, currentPlanDate, currentKpiDate, unplacedKpiReviewSample, unplacedKpiPage, kpiDateBackupWarnings, ineligiblePlanWeekChoiceCount, planWeekConflictContext, kpiHoldContext, kpiHoldCorrectionTrainer, archivedKpiHoldContext };
+  sheetText, sheetWeek, unlinkedPlanMonths, unlinkedPlanMonthStats, unlinkedPlanTasks, unresolvedPlanWeeks, unresolvedPlanWeekPage, unlinkedKpiGroups, unlinkedKpiPage, planPlacementPreview, currentPlanDate, currentKpiDate, unplacedKpiReviewSample, unplacedKpiPage, kpiDateBackupWarnings, planDateBackupWarnings, ineligiblePlanWeekChoiceCount, planWeekConflictContext, kpiHoldContext, kpiHoldCorrectionTrainer, archivedKpiHoldContext };
