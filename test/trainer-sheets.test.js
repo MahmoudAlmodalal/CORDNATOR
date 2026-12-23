@@ -10144,3 +10144,94 @@ test('plan preview and scoped sync explain uncertain completion timing without r
   assert.doesNotMatch(sampleReport,/\/planpreview (?:2|3|4|5|6|7|10|11)\b/u);
   assert.deepEqual(snapshot(),expanded);
 });
+
+test('invalid reserved ownership keys never duplicate or clear linked tasks or evaluations', async t => {
+  const db = openDb(); t.after(() => db.close());
+  const trainers = [
+    { id: 'a', name: 'مدرب أول', google_sheets: { '2026-01': 'synthetic-private-first' } },
+    { id: 'b', name: 'مدرب ثان', google_sheets: { '2026-01': 'synthetic-private-second' } },
+  ];
+  loadTrainers(db, trainers);
+  const books = trainers.map(trainer => fakeWorkbook(trainer.name, 1, 2026));
+  const [first, second] = books, ids = trainers.map(t => t.google_sheets['2026-01']);
+  db.exec(`INSERT INTO tasks(id,trainer_id,title,due_at) VALUES
+    (1,'a','private fixture task','2026-01-02T10:00:00Z'),(2,'b','private fixture other task','2026-01-02T10:00:00Z');
+    INSERT INTO messages(id,message_key,trainer_id,type,review,task_id,original_text,received_at) VALUES
+    (1,'fixture:plan:1','a','request','recorded',1,'يرجى إرسال تقرير الحضور','2026-01-01T10:00:00Z'),
+    (2,'fixture:plan:2','b','request','recorded',2,'يرجى إرسال تقرير الحضور','2026-01-01T10:00:00Z');`);
+  const plan = first.workbook.sheets[0].data[0].rowData;
+  const week = first.weeks[1].data[0].rowData;
+  let now = Date.parse('2026-01-01T12:00:00Z'), writes = [];
+  const add = (key, score, who) => db.prepare(`INSERT INTO messages(message_key,original_text,received_at,trainer_id,type,review)
+    VALUES (?,?,?,?,'note','recorded')`).run(key, 'تقييم جودة الشرح للأسبوع ٢: '+score+'٪', new Date(now).toISOString(), who);
+  add('fixture:a:1','٨٠','a'); add('fixture:b:1','٨٠','b');
+  const api = {
+    async read(id) { return structuredClone(books[ids.indexOf(id)].workbook); },
+    async write(id, requests) { writes.push(id); applyCellChanges(books[ids.indexOf(id)].workbook, requests); },
+  };
+  const sync = () => syncTrainerSheets(db, sheetTargets(trainers), api, new Date(now), () => now);
+  const status = () => sheetSyncStatus(db, ids[0], now);
+  const report = async message_id => {
+    const m = {message_id,text:'/sync 2026-01',chat:{id:7,type:'private'}}, out=[];
+    await sendSyncReport(db, trainers, m, parseSyncRequest(m), async text=>out.push(text), ()=>now);
+    const text=out.join('\n');
+    assert.doesNotMatch(text,/synthetic-private|private fixture|private-broken|\|plan:|\|kpi:|[a-f0-9]{64}|٨٠٪|٦٠٪/u);
+    return text;
+  };
+  await sync();
+  const success = status().lastSuccess;
+  const originalRow = structuredClone(plan[5]);
+  const markers = originalRow.values.filter(c=>c?.note?.includes('|plan:1|'));
+  assert.ok(markers.length >= 2);
+  assert.equal(week[7].values[3].userEnteredValue.numberValue,0.8);
+  const originalScore = structuredClone(week[7].values[3]);
+  const archive = structuredClone(first.weeks[1]);
+  archive.properties = {...archive.properties,sheetId:20,title:'أرشيف الأسبوع الثاني'};
+  archive.data[0].rowData[7].values[3].note = 'متابعة المدربين|kpi:99|private-broken';
+  first.workbook.sheets.push(archive);
+  const archiveBefore = structuredClone(archive);
+  const manual = {note:'ملاحظة يدوية تتضمن متابعة المدربين|private-broken',userEnteredValue:{formulaValue:'=1+1'}};
+  plan[8] = row(manual);
+  now += 60_000;
+  db.exec("UPDATE tasks SET due_at='2026-01-03T10:00:00Z'");
+  add('fixture:a:2','٦٠','a'); add('fixture:b:2','٦٠','b');
+  writes = [];
+  for (const key of ['plan:private-broken','plan:0','plan:01','plan:9007199254740992','plan:1\n','', 'task:1']) {
+    plan[5] = structuredClone(originalRow);
+    for (const c of plan[5].values) {
+      if (c?.note?.includes('|plan:1|')) c.note = c.note.replace('|plan:1|','|'+key+'|');
+    }
+    const before=structuredClone(first.workbook);
+    await assert.rejects(sync(), /invalid ownership marker key/u);
+    assert.deepEqual(first.workbook,before);
+    assert.deepEqual(writes,[ids[1]]);
+    assert.equal(status().issue.code,'sheet_marker_key_invalid');
+    assert.equal(status().lastSuccess,success);
+  }
+  assert.equal(second.weeks[1].data[0].rowData[7].values[3].userEnteredValue.numberValue,0.6);
+  assert.match(await report(1),/مفتاح علامة ربط غير صالح[^\n]+خطة المهام[^\n]+[A-E]6[^\n]+لم تُكتب تغييرات/u);
+  plan[5] = originalRow;
+  for (const key of ['kpi:99','kpi:02','kpi:-1','kpi:2\n','private-broken']) {
+    week[7].values[3] = {...originalScore,note:originalScore.note.replace('|kpi:2|','|'+key+'|')};
+    const before=structuredClone(first.workbook);
+    await assert.rejects(sync(), /invalid ownership marker key/u);
+    assert.deepEqual(first.workbook,before);
+    assert.deepEqual(writes,[ids[1]]);
+    assert.equal(status().lastSuccess,success);
+  }
+  assert.match(await report(2),/مفتاح علامة ربط غير صالح[^\n]+الأسبوع 2[^\n]+D8[^\n]+لم تُكتب تغييرات/u);
+  week[7].values[3] = originalScore;
+  now += 60_000;
+  await sync();
+  assert.deepEqual(writes,[ids[1],ids[0]]);
+  assert.deepEqual(plan.flatMap((r,i)=>r.values?.some(c=>c?.note?.includes('|plan:1|'))?[i]:[]),[5]);
+  assert.equal(plan[5].values[2].userEnteredValue.stringValue,'2026-01-03 12:00');
+  assert.equal(week[7].values[3].userEnteredValue.numberValue,0.6);
+  assert.deepEqual(week[7].values[4],first.formula);
+  assert.deepEqual(week[7].values[5],first.manual);
+  assert.deepEqual(plan[8].values[0],manual);
+  assert.deepEqual(archive,archiveBefore);
+  assert.equal(status().issue,undefined);
+  await sync();
+  assert.deepEqual(writes,[ids[1],ids[0]]);
+});

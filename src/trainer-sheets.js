@@ -207,10 +207,25 @@ const scalar = value => typeof value === 'number' ? { numberValue: value } : { s
 const textOf = cell => cell?.userEnteredValue?.stringValue;
 const occupied = cell => cell?.userEnteredValue != null || !!cell?.note;
 
+// The namespace is reserved for our cell links. A malformed key must not
+// become an unrelated manual note or be treated as a stale managed record.
+function validOwnerKey(key) {
+  if (typeof key !== 'string') return false;
+  if (/^plan:[1-9][0-9]*$/u.test(key)) {
+    const id = Number(key.slice(5));
+    return Number.isSafeInteger(id) && String(id) === key.slice(5);
+  }
+  if (/^kpi:(?:0|[1-9][0-9]*)$/u.test(key)) {
+    const id = Number(key.slice(4));
+    return id < kpiLabels.length && String(id) === key.slice(4);
+  }
+  return false;
+}
+
 function owner(cell) {
   const note = cell?.note ?? '';
   const [prefix, key] = note.split('|', 2);
-  if (prefix !== notePrefix || !/^(?:plan|kpi):\d+$/u.test(key)) return null;
+  if (prefix !== notePrefix || !validOwnerKey(key)) return null;
   // Keep an identifiable row link, but never write or erase a malformed note.
   // Separate lines after a valid checksum belong to the supervisor.
   const parsed = /^([a-f0-9]{64})(?:(\r?\n)([\s\S]*))?$/u.exec(note.slice(prefix.length + key.length + 2));
@@ -545,16 +560,20 @@ function verifyGridOrigin(sheet, week = null) {
   // row/cell shapes before the planner can reuse or clear any cell.
   const object = value => value != null && typeof value === 'object' && !Array.isArray(value);
   const invalid = () => new TemplateError('Workbook: invalid row or cell data', 'sheet_grid_shape', week);
-  for (const row of grid.rowData) {
+  for (const [rowIndex, row] of grid.rowData.entries()) {
     if (!object(row) || (row.values !== undefined && !Array.isArray(row.values))) throw invalid();
     if ((row.values?.length ?? 0) > columnCount) throw dimensions();
-    for (const cell of row.values ?? []) {
+    for (const [columnIndex, cell] of (row.values ?? []).entries()) {
       // A sparse array slot is an omitted position, not a returned value.
       if (cell === undefined) continue;
       if (!object(cell) ||
           (cell.note != null && typeof cell.note !== 'string') ||
           (cell.userEnteredValue != null && !object(cell.userEnteredValue)) ||
           (cell.dataValidation != null && !object(cell.dataValidation))) throw invalid();
+      if (cell.note?.startsWith(notePrefix + '|') && !validOwnerKey(cell.note.split('|', 2)[1])) {
+        const position = `${columnIndex < 6 ? String.fromCharCode(65 + columnIndex) : 'A'}${rowIndex + 1}`;
+        throw new TemplateError('Workbook: invalid ownership marker key', 'sheet_marker_key_invalid', week, position);
+      }
     }
   }
 }
