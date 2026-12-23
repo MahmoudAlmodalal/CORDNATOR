@@ -4,15 +4,18 @@ const { readExportAttemptResult } = require('./export-receipts');
 const destinationKey = 'export_onedrive_destination';
 
 const endpoint = 'https://graph.microsoft.com/v1.0';
-const folderMetadataUrl = `${endpoint}/me/drive/root:/${encodeURIComponent('متابعة المدربين')}?$select=id,parentReference,folder,remoteItem`;
+const folderMetadataUrl = `${endpoint}/me/drive/root:/${encodeURIComponent('متابعة المدربين')}?$select=id,parentReference,folder,remoteItem,file,deleted,package`;
 
 // Reject anything that could change the structure of a Graph path.
 const validId = id => typeof id === 'string' && /^[A-Za-z0-9_!-][A-Za-z0-9_.!-]{0,254}$/u.test(id);
 const validDestination = value => validId(value?.driveId) && validId(value?.folderId);
 function readFolderMetadata(receipt) {
   const destination = { driveId: receipt?.parentReference?.driveId, folderId: receipt?.id };
+  // A folder-shaped response must not also identify a file, deleted item,
+  // remote item or package. Null optional facets are absent in Graph.
+  const conflictingFacet = ['remoteItem', 'file', 'deleted', 'package'].some(facet => receipt?.[facet] != null);
   return receipt?.folder && typeof receipt.folder === 'object' && !Array.isArray(receipt.folder) &&
-    receipt.remoteItem == null && validDestination(destination) ? destination : null;
+    !conflictingFacet && validDestination(destination) ? destination : null;
 }
 function parseSavedDestination(value) {
   try {

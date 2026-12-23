@@ -160,7 +160,10 @@ async function check(bundle, tooling, deliveryShard, deliveryScenarios) {
             if (request.method === 'GET') {
               assert.equal(path, '/v1.0/me/drive/root:/متابعة المدربين');
               oneDriveProbe.lookups++;
-              return Response.json({ id: 'fixture-folder', folder: {}, parentReference: { driveId: oneDriveProbe.drive } });
+              assert.deepEqual(url.searchParams.get('$select').split(',').sort(),
+                ['deleted', 'file', 'folder', 'id', 'package', 'parentReference', 'remoteItem'].sort());
+              return Response.json({ id: 'fixture-folder', folder: {}, parentReference: { driveId: oneDriveProbe.drive },
+                ...oneDriveProbe.folderFacets });
             }
             assert.equal(request.method, 'PUT');
             assert.match(path, /^\/v1\.0\/drives\/fixture-original-drive\/items\/fixture-folder:\//u);
@@ -3379,6 +3382,16 @@ async function check(bundle, tooling, deliveryShard, deliveryScenarios) {
     assert.equal(oneDriveProbe.lookups, 2, '/sync does not read Graph');
 
     oneDriveProbe.drive = 'fixture-original-drive';
+    for (const facet of ['file', 'deleted', 'package', 'remoteItem']) {
+      oneDriveProbe.folderFacets = { [facet]: { synthetic: 'private folder facet' } };
+      await tick(500);
+      assert.deepEqual(oneDriveProbe.puts, bothFiles, 'contradictory folder metadata cannot start a file upload');
+    }
+    const unverifiedFolder = await status(1856);
+    assert.match(unverifiedFolder, /تعذّر التحقّق من وجهة OneDrive.+لم يُرفع أي ملف في هذه المحاولة/u);
+    assert.doesNotMatch(unverifiedFolder, /private folder facet|fixture-folder|آخر رفع مؤكّد للملفّين:/u);
+    oneDriveProbe.folderFacets = { file: null, deleted: null, package: null, remoteItem: null };
+    console.log('Local workerd rejected contradictory folder metadata before any new PUT, preserving the partial queue.');
     oneDriveProbe.wrongReceipt = true;
     await restart(localMicrosoft);
     await tick(500);

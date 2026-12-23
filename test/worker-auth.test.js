@@ -2269,7 +2269,12 @@ test('a Worker reconnect cannot finish a partial OneDrive export in a different 
     if (url.hostname === 'login.microsoftonline.com') return Response.json({ access_token: token });
     if (url.hostname === 'graph.microsoft.com') {
       assert.equal(options.headers.Authorization, `Bearer ${token}`);
-      if (options.method === 'GET') { lookups++; return Response.json(folder); }
+      if (options.method === 'GET') {
+        lookups++;
+        assert.deepEqual(url.searchParams.get('$select').split(',').sort(),
+          ['deleted', 'file', 'folder', 'id', 'package', 'parentReference', 'remoteItem'].sort());
+        return Response.json(folder);
+      }
       assert.equal(options.method, 'PUT');
       const path = decodeURIComponent(url.pathname);
       assert.match(path, /^\/v1\.0\/drives\/synthetic-drive\/items\/synthetic-folder:\//u);
@@ -2318,8 +2323,23 @@ test('a Worker reconnect cannot finish a partial OneDrive export in a different 
   assert.match(notices.at(-1), /تغيّر حساب OneDrive أو مجلد الرفع.+\/export/su);
   assert.doesNotMatch(notices.at(-1), /other-private-drive|synthetic-folder|reconnected-token/u);
 
+  const pinned = get('export_onedrive_destination');
+  for (const facet of ['file', 'deleted', 'package', 'remoteItem']) {
+    folder = { ...oneDriveFolder, [facet]: { synthetic: 'private folder facet' } };
+    await assert.rejects(tick(), /OneDrive destination could not be verified/u);
+    assert.deepEqual(writes, earlyWrites);
+    assert.equal(get('export_pending'), pendingGeneration);
+    assert.equal(get('export_archive_snapshot'), partialReceipt);
+    assert.equal(get('export_onedrive_destination'), pinned);
+    assert.equal(get('export_last_success'), undefined);
+  }
+  await post('/update', { message: {
+    message_id: 1192, text: '/sync', from: { id: 1 }, chat: { id: 1, type: 'private' },
+  } });
+  assert.match(notices.at(-1), /تعذّر التحقّق من وجهة OneDrive.+لم يُرفع أي ملف في هذه المحاولة/u);
+  assert.doesNotMatch(notices.at(-1), /private folder facet|synthetic-folder|آخر رفع مؤكّد للملفّين:/u);
   denied = false;
-  folder = oneDriveFolder;
+  folder = { ...oneDriveFolder, file: null, deleted: null, package: null, remoteItem: null };
   tracker = boot();
   assert.equal((await tick()).status, 200);
   assert.deepEqual(writes, ['أرشيف الرسائل.xlsx', 'متابعة التكليفات.xlsx', 'متابعة التكليفات.xlsx']);

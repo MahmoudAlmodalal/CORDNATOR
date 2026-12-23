@@ -56,6 +56,8 @@ test('successful adapters preserve the Sheets payload and upload the original wo
   ]);
   assert.equal(calls[3].body, book);
   assert.match(decodeURIComponent(calls[2].url), /\/me\/drive\/root:\/متابعة المدربين\?\$select=/u);
+  assert.deepEqual(new URL(calls[2].url).searchParams.get('$select').split(',').sort(),
+    ['deleted', 'file', 'folder', 'id', 'package', 'parentReference', 'remoteItem'].sort());
   assert.match(decodeURIComponent(calls[3].url), /\/drives\/synthetic-drive\/items\/synthetic-folder:\/اختبار\.xlsx:\/content$/u);
   assert.deepEqual(calls[1].body, { requests });
   assert.match(calls[0].qs.fields, /^spreadsheetId,/u);
@@ -345,7 +347,24 @@ test('n8n skips all Graph writes after folder change and resumes only tracking i
   assert.equal(lookups, 2, '/sync must not read OneDrive');
   assert.deepEqual(writes, ['أرشيف الرسائل.xlsx', 'متابعة التكليفات.xlsx']);
 
-  folder = oneDriveFolder;
+  const checkpoint = () => {
+    const db = openDb(filename);
+    try { return ['export_pending', 'export_archive_uploaded', 'export_archive_snapshot', 'export_onedrive_destination']
+      .map(key => db.prepare('SELECT value FROM settings WHERE key=?').get(key)?.value); }
+    finally { db.close(); }
+  };
+  const saved = checkpoint();
+  assert.ok(saved.every(Boolean));
+  for (const facet of ['file', 'deleted', 'package', 'remoteItem']) {
+    folder = { ...oneDriveFolder, [facet]: { synthetic: 'private fixture facet' } };
+    await assert.rejects(tick(), /OneDrive destination could not be verified/u);
+    assert.deepEqual(checkpoint(), saved);
+    assert.deepEqual(writes, ['أرشيف الرسائل.xlsx', 'متابعة التكليفات.xlsx']);
+  }
+  const unverified = await report(403);
+  assert.match(unverified, /تعذّر التحقّق من وجهة OneDrive.+لم يُرفع أي ملف في هذه المحاولة/u);
+  assert.doesNotMatch(unverified, /private fixture facet|synthetic-folder|آخر رفع مؤكّد للملفّين:/u);
+  folder = { ...oneDriveFolder, file: null, deleted: null, package: null, remoteItem: null };
   rejectTracking = false;
   await tick();
   assert.deepEqual(writes, ['أرشيف الرسائل.xlsx', 'متابعة التكليفات.xlsx', 'متابعة التكليفات.xlsx']);
@@ -360,10 +379,37 @@ test('n8n rejects missing or malformed folder metadata before either OneDrive PU
   } } });
   for (const invalid of [null, { ...oneDriveFolder, folder: null },
     { ...oneDriveFolder, org: 'fixture', id: '../different' }, { ...oneDriveFolder, remoteItem: {} },
-    { ...oneDriveFolder, parentReference: {} }]) {
+    { ...oneDriveFolder, file: {} }, { ...oneDriveFolder, deleted: {} },
+    { ...oneDriveFolder, package: {} }, { ...oneDriveFolder, parentReference: {} }]) {
     metadata = invalid;
     assert.equal(await upload.resolveDestination(), null);
   }
+});
+
+test('n8n never pins a new export to a contradictory folder response', async t => {
+  let folder = { ...oneDriveFolder, deleted: {} };
+  const writes = [];
+  const { filename, tick } = setup(t, [], {
+    upload: oneDriveUpload({ helpers: { async httpRequestWithAuthentication(_, { url, method }) {
+      if (method === 'GET') return folder;
+      writes.push(decodeURIComponent(new URL(url).pathname).split('/').at(-2).replace(/:$/u, ''));
+      return completedUpload({ id: 'synthetic-item' });
+    } } }),
+  });
+  const db = openDb(filename);
+  try { markDirty(db); } finally { db.close(); }
+  await assert.rejects(tick(), /OneDrive destination could not be verified/u);
+  const pending = openDb(filename);
+  try {
+    const get = key => pending.prepare('SELECT value FROM settings WHERE key=?').get(key)?.value;
+    assert.ok(get('export_pending'));
+    assert.equal(get('export_onedrive_destination'), undefined);
+    assert.equal(get('export_archive_uploaded'), undefined);
+  } finally { pending.close(); }
+  assert.deepEqual(writes, []);
+  folder = oneDriveFolder;
+  await tick();
+  assert.deepEqual(writes, ['أرشيف الرسائل.xlsx', 'متابعة التكليفات.xlsx']);
 });
 
 for (const status of [429, 503]) test(`a folder lookup HTTP ${status} pauses OneDrive before writes, without asking to reconnect`, async t => {
