@@ -159,6 +159,9 @@ const scenarios = [
   { name: 'named-explicit-future-promise', requestTitle: 'تقرير الحضور', competingTitle: 'تقرير المتابعة',
     competingDeadline: '2020-01-16', incomplete: 'رح أرفع تقرير الحضور بكرا',
     complete: 'رفعت تقرير الحضور' },
+  { name: 'custom-explicit-timed-promise', requestTitle: 'تقرير السلامة الميدانية', competingTitle: 'تقرير السلامة',
+    incomplete: 'رح أرفع تقرير السلامة الميدانية بكرا',
+    complete: 'لو سمحت رفعت تقرير السلامة الميدانية', remindBeforeConfirmation: true },
 ];
 
 function selectDeliveryScenarios(shard = 'all') {

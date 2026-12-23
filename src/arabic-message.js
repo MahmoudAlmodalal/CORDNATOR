@@ -215,6 +215,9 @@ function customDatedPromise(words) {
 const explicitPromiseTiming = String.raw`(?:${colloquialDeliveryTime}|اليوم|الليل[ةه]|بعد\s+${deliveryInterval})`;
 const explicitPromiseTail = new RegExp(String.raw`^(?:\s+${explicitPromiseTiming})?${reportPromiseEnd}`, 'u');
 const promiseReportLead = /^تقرير(?=\s|$)/u;
+const customExplicitTimedReport = new RegExp(String.raw`^(${reportTitleWords})\s+${explicitPromiseTiming}${reportPromiseEnd}`, 'u');
+const promiseTitleHasAnotherClause = /(?:^|\s)(?:و?(?:ثم|بعدين|بعدها|بس|لكن)|[وف](?:ال)?تقرير|التقرير|تقرير)(?=\s|$)/u;
+const promiseTitleHasTrailingTime = new RegExp(String.raw`\s+${explicitPromiseTiming}$`, 'u');
 const promiseReportName = new RegExp(String.raw`^(${namedReportTitle})(?=$|[\s.،,؛;!])`, 'u');
 const frontedPromiseReport = new RegExp(String.raw`^${leadingConjunction}(${namedReportTitle})(?=\s)`, 'u');
 function explicitPromiseReport(normalized) {
@@ -227,7 +230,11 @@ function explicitPromiseReport(normalized) {
   const object = rest.trimStart();
   if (!promiseReportLead.test(object)) return undefined;
   const report = promiseReportName.exec(object);
-  return report && explicitPromiseTail.test(object.slice(report[0].length)) ? report[1] : null;
+  if (report && explicitPromiseTail.test(object.slice(report[0].length))) return report[1];
+  const customTitle = customExplicitTimedReport.exec(object)?.[1];
+  if (!customTitle || promiseTitleHasAnotherClause.test(customTitle.replace(promiseReportLead, '').trim()) ||
+      promiseTitleHasTrailingTime.test(customTitle)) return null;
+  return customTitle;
 }
 const exactFollowupReport = new RegExp(String.raw`^${namedReportTitle}$`, 'u');
 function colloquialFollowupReport(normalized) {

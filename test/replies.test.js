@@ -1234,6 +1234,36 @@ test('explicit future promises route the named report, not the newest task', t =
   assert.equal(prepareReply(db, incoming(26, 'رح أرفع تقرير المتابعة بكرا')).candidate_id, null);
 });
 
+test('an explicit timed promise matches a complete custom title, not its shorter neighbor', t => {
+  const { db, incoming } = fixture(t);
+  db.prepare("UPDATE tasks SET title='تقرير السلامة الميدانية' WHERE id=1").run();
+  db.exec("INSERT INTO tasks (id, trainer_id, title) VALUES (2, 'a', 'تقرير السلامة')");
+  const valid = [
+    ['رح أرفع تقرير السلامة الميدانية بكرا', 1],
+    ['راح أبعث تقرير السلامة الميدانية بعد ساعة', 1],
+    ['سأرسل تقرير السلامة الميدانية اليوم', 1],
+    ['رح ينبعت تقرير السلامة الميدانية بعد ٥ دقايق', 1],
+    ['رح أرفع تقرير السلامة بكرا', 2],
+  ];
+  for (const [i, [text, candidate]] of valid.entries()) {
+    assert.equal(classify(text), 'reply', text);
+    const row = prepareReply(db, incoming(30 + i, text));
+    assert.equal(row.candidate_id, candidate, text);
+    assert.equal(row.outcome, 'followup', text);
+  }
+  db.exec("INSERT INTO tasks (id, trainer_id, title) VALUES (3, 'a', 'تقرير السلامة وتقرير المتابعة'), (4, 'a', 'تقرير السلامة بعد ساعة'), (5, 'a', 'تقرير السلامة الميدانية لكن مش النهائي')");
+  for (const [i, text] of ['رح أرفع تقرير السلامة الميدانية', 'رح أرفع تقرير السلامة الميدانية الجزئي بكرا',
+    'رح أرفع تقرير السلامة وتقرير المتابعة بكرا', 'رح أرفع تقرير السلامة بعد ساعة بكرا',
+    'رح أرفع تقرير السلامة الميدانية لكن مش النهائي بكرا',
+    'رح أرفع تقرير السلامة الميدانية بكرا، وبعدين تقرير المتابعة'].entries()) {
+    const row = prepareReply(db, incoming(40 + i, text));
+    assert.equal(row.candidate_id, null, text);
+    assert.equal(row.outcome, 'followup', text);
+  }
+  db.exec("INSERT INTO tasks (id, trainer_id, title) VALUES (6, 'a', 'تقرير السلامة الميدانية')");
+  assert.equal(prepareReply(db, incoming(50, valid[0][0])).candidate_id, null);
+});
+
 test('explicit passive delivery plans can be linked without closing or rescheduling the task', t => {
   const { db, incoming } = fixture(t);
   const due = '2026-12-15T14:00:00.000Z';
