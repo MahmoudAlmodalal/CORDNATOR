@@ -925,8 +925,11 @@ function buildReport(db, trainers, { month, alias, localId, splitLine }, asOf, {
     // behind the service notices. Pagination can carry the first row and
     // its next command even when the legacy single-message budget is full.
     if (index > 0 && overBudget) {
-      return text + `\nو${states.length - index} ملفات أخرى.` +
+      text += `\nو${states.length - index} ملفات أخرى.` +
         `\nلعرض حالة أول ملف لم يظهر:\n/sync ${fileMonth} id ${targetTrainer.id}`;
+      // A bounded workbook sample must not suppress trainer-wide blockers.
+      if (!trainer) return text;
+      break;
     }
     text += line;
     if (index === 0 && overBudget && !(month && trainer)) {
@@ -942,7 +945,7 @@ function buildReport(db, trainers, { month, alias, localId, splitLine }, asOf, {
       text += shortcut;
     }
   }
-  if (trainer && text.length <= 3850) {
+  if (trainer) {
     // A previous issue identifies only one note. The scoped local count
     // can surface other blockers even before a scheduled check has seen them.
     const planDates = planDateStats(db, trainer.id);
@@ -951,10 +954,7 @@ function buildReport(db, trainers, { month, alias, localId, splitLine }, asOf, {
         + `\nمواعيد محفوظة غير صالحة: ${planDates.deadlines} · بلا موعد أو تاريخ طلب صالح: ${planDates.requests}`
         + '؛ قد تمنع تحديث ملفات المدرّب. راجع الأرشيف دون تخمين الموعد.';
       const shortcut = `\nعرض تكليفات الخطة مجهولة الشهر: ${planDatesCommand(trainer.id)}`;
-      if (text.length + local.length <= 4096) {
-        text += local;
-        if (text.length + shortcut.length <= 4096) text += shortcut;
-      }
+      text += local + shortcut;
     }
     const { stats } = unplacedKpiPage(db, trainer.id, 0, 0);
     if (stats.count) {
@@ -962,25 +962,19 @@ function buildReport(db, trainers, { month, alias, localId, splitLine }, asOf, {
         + (stats.corrections ? ` · منها مسودّات تصحيح غير مطبّقة: ${stats.corrections}` : '')
         + '؛ قد تمنع تحديث ملفات المدرّب. راجع الأرشيف قبل المزامنة.';
       const shortcut = `\nعرض بطاقات التقييم مجهولة الشهر: ${kpiUnplacedCommand(trainer.id)}`;
-      if (text.length + local.length <= 4096) {
-        text += local;
-        if (text.length + shortcut.length <= 4096) text += shortcut;
-      }
+      text += local + shortcut;
     }
-    if (text.length <= 3850) {
-      const { count: uncertain, ids } = completionTimingUncertaintySummary(db, trainer.id, targets.map(target => target.month));
-      if (uncertain) {
-        const notice = `\nتكليفات مكتملة توقيت تسليمها غير محسوم محليًا: ${uncertain}؛ لا تُصنّف متأخرة لمجرّد وجود ردّ متأخر. راجع أرشيف الردود؛ هذا ليس تأكيدًا لكتابة الخلايا.`;
-        if (text.length + notice.length <= 4096) {
-          text += notice;
-          // Keep the total even when the Telegram reply has no room for
-          // all examples. Never imply that a truncated sample is exhaustive.
-          const examples = ids.length ? '\n' + (ids.length === uncertain ? 'معاينات التكليفات: ' : 'أمثلة للمعاينة: ')
-            + ids.map(id => '/planpreview ' + id).join('، ') : '';
-          if (examples && text.length + examples.length <= 4096) text += examples;
-          const shortcut = `\nعرض كل حالات توقيت التسليم غير المحسوم: ${planTimingCommand(month, trainer.id)}`;
-          if (uncertain > ids.length && text.length + shortcut.length <= 4096) text += shortcut;
-        }
+    const { count: uncertain, ids } = completionTimingUncertaintySummary(db, trainer.id, targets.map(target => target.month));
+    if (uncertain) {
+      text += `\nتكليفات مكتملة توقيت تسليمها غير محسوم محليًا: ${uncertain}؛ لا تُصنّف متأخرة لمجرّد وجود ردّ متأخر. راجع أرشيف الردود؛ هذا ليس تأكيدًا لكتابة الخلايا.`;
+      // The count and a way to review it are essential; sample links
+      // can stay bounded to the old budget when pagination is necessary.
+      const examples = ids.length ? '\n' + (ids.length === uncertain ? 'معاينات التكليفات: ' : 'أمثلة للمعاينة: ')
+        + ids.map(id => '/planpreview ' + id).join('، ') : '';
+      const includeExamples = Boolean(examples && text.length + examples.length <= 4096);
+      if (includeExamples) text += examples;
+      if (!includeExamples || uncertain > ids.length) {
+        text += `\nعرض كل حالات توقيت التسليم غير المحسوم: ${planTimingCommand(month, trainer.id)}`;
       }
     }
     const historical = new Set(states.map(({ state: { issue } }) =>

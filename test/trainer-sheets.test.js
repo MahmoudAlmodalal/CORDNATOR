@@ -4683,6 +4683,68 @@ test('stacked service and workbook warnings paginate /sync without dropping warn
   assert.deepEqual(after, before);
 });
 
+test('long scoped sync retains all local date blockers and their review commands', async t => {
+  const { db, directory, now } = stackedSyncFixture(t);
+  const { createHash } = require('node:crypto');
+  const { planDateStats, unplacedKpiPage, completionTimingUncertaintyCount } = require('../src/trainer-sheet-data');
+  const trainer = directory[0];
+  trainer.google_sheets = Object.fromEntries(Array.from({ length: 12 }, (_, i) =>
+    ['2026-' + String(i + 1).padStart(2, '0'), 'fixture-scope-' + i]));
+  const save = db.prepare('INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)');
+  save.run('export_onedrive_destination', JSON.stringify({ driveId: 'synthetic-private-B', folderId: 'folder' }));
+  save.run('export_onedrive_last_destination', JSON.stringify({ driveId: 'synthetic-private-A', folderId: 'folder' }));
+  db.exec("DELETE FROM settings WHERE key='export_last_success'");
+  save.run('google_sheets_throttle', 'broken');
+  const mapping = createHash('sha256').update(JSON.stringify([trainer.id, trainer.name, '2026-01'])).digest('hex');
+  save.run('google_sheets_status:fixture-scope-0', JSON.stringify({
+    mapping, issue: { code: 'plan_trainer_name' },
+    unreadableScoreObservation: true, unreadablePlanObservation: true,
+    protectedPlanDeadlines: { count: 20, cells: ['C123','C124','C125'] },
+    stalePlanDeadlines: { count: 20, cells: ['C223','C224','C225'] },
+    protectedScores: ['D8','D9','D10','D11','D12','D13'].map((cell, i) =>
+      ({ week: i % 3 + 1, cell, ...(i > 2 ? { staleMalformed: true } : {}) })),
+  }));
+  save.run('google_sheets:fixture-scope-0', 'pending');
+  save.run('google_sheets_file_throttle:fixture-scope-0', 'broken');
+  db.prepare("INSERT INTO tasks(id,trainer_id,title,due_at) VALUES (100,?,'private title','invalid')").run(trainer.id);
+  db.prepare("INSERT INTO tasks(id,trainer_id,title,due_at,status,last_reply_id) VALUES (102,?,'private title','2026-01-15T10:00:00Z','done',103)").run(trainer.id);
+  const msg = db.prepare(`INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,task_id,outcome)
+    VALUES (?,?,?,'invalid',?,?,?,?,?)`);
+  msg.run(100,'fixture-plan','يرجى إرسال التقرير',trainer.id,'request','recorded',100,null);
+  msg.run(101,'fixture-kpi','تقييم جودة الشرح للأسبوع ٢: ٨٠٪',trainer.id,'note','recorded',null,null);
+  msg.run(102,'fixture-timing','private request',trainer.id,'request','recorded',102,null);
+  msg.run(103,'fixture-delivery','private reply',trainer.id,'reply','confirmed',102,'done');
+  assert.equal(planDateStats(db, trainer.id).count, 1);
+  assert.equal(unplacedKpiPage(db, trainer.id, 0, 0).stats.count, 1);
+  assert.equal(completionTimingUncertaintyCount(db, trainer.id, ['2026-01']), 1);
+  const snapshot = () => [
+    db.prepare('SELECT * FROM tasks ORDER BY id').all(), db.prepare('SELECT * FROM messages ORDER BY id').all(),
+    db.prepare("SELECT * FROM settings WHERE key NOT GLOB 'sync_report:*' ORDER BY key").all(),
+  ];
+  const before = snapshot();
+  for (const [id, filter] of [[17020, '2026-01 '], [17021, '']]) {
+    const message = { message_id: id, text: `/sync ${filter}id ${trainer.id}`, chat: { id: 7, type: 'private' } };
+    const pages = [];
+    const report = send => sendSyncReport(db, directory, message, parseSyncRequest(message), send, () => now, { oneDriveExpected: null });
+    await report(async text => pages.push(text));
+    assert.equal(pages.length, 2);
+    assert.ok(pages.every(page => page.length <= 4096 && page.isWellFormed()));
+    const text = pages.map(page => page.replace(/^تقرير \/sync · الصفحة [^\n]+\n\n/u, '')).join('');
+    assert.match(text, /اسم المدرب في B2/u);
+    assert.match(text, /تكليفات محفوظة لا يمكن تحديد شهر خطتها حاليًا: 1/u);
+    assert.ok(text.includes('/plandates id ' + trainer.id));
+    assert.match(text, /تقييمات محفوظة لم يُحدَّد شهرها حاليًا: 1/u);
+    assert.ok(text.includes('/kpiunplaced id ' + trainer.id));
+    assert.match(text, /تكليفات مكتملة توقيت تسليمها غير محسوم محليًا: 1/u);
+    assert.ok(text.includes(`/plantiming ${filter}id ${trainer.id}`));
+    if (filter) assert.doesNotMatch(text, /ملفات أخرى/u);
+    else assert.match(text, /لعرض حالة أول ملف لم يظهر:/u);
+    assert.doesNotMatch(text, /private title|private request|private reply|٨٠٪|fixture-scope|synthetic-private/u);
+    await report(async () => assert.fail('old report must not repeat'));
+  }
+  assert.deepEqual(snapshot(), before);
+});
+
 test('sync pagination preserves long Unicode text and command lines without cutting a surrogate pair', () => {
   const { syncReplyPages } = require('../src/sync-report');
   const simple = 'الحالة'; // Ordinary report remains unchanged.
