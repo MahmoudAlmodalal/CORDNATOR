@@ -11013,3 +11013,80 @@ test('unreadable Sheets status survives an empty-workbook skip and failed verifi
   assert.doesNotMatch(await report('2026-01'),warning);
   assert.equal(newRows.filter(r=>r.values?.some(c=>c?.note?.includes('|plan:1|'))).length,1);
 });
+
+test('plan previews show only the associated workbook status and mapping warnings without starting sync',async t=>{
+  const {parsePlanPreviewRequest,sendPlanPreviewReply}=require('../src/plan-preview-command');
+  const db=openDb();t.after(()=>db.close());
+  const trainers=[
+    {id:'a',name:'مدرب أول',google_sheets:{'2026-01':'synthetic-private-a-jan','2026-02':'synthetic-private-a-feb'}},
+    {id:'b',name:'مدرب ثان',google_sheets:{'2026-01':'synthetic-private-b-jan'}},
+  ];
+  loadTrainers(db,trainers);
+  db.exec(`INSERT INTO tasks(id,trainer_id,title,due_at) VALUES
+    (1,'a','private fixture first','2026-01-02T10:00:00Z'),
+    (2,'a','private fixture second','2026-02-02T10:00:00Z'),
+    (3,'b','private fixture third','2026-01-02T10:00:00Z');
+    INSERT INTO messages(id,message_key,trainer_id,type,review,task_id,original_text,received_at) VALUES
+    (1,'fixture:1','a','request','recorded',1,'يرجى إرسال التقرير','2026-01-01T10:00:00Z'),
+    (2,'fixture:2','a','request','recorded',2,'يرجى إرسال التقرير','2026-01-01T10:00:00Z'),
+    (3,'fixture:3','b','request','recorded',3,'يرجى إرسال التقرير','2026-01-01T10:00:00Z');`);
+  const targets=sheetTargets(trainers),ids=targets.map(x=>x.spreadsheetId),books=targets.map(x=>fakeWorkbook(x.trainer.name,Number(x.month.slice(-2)),2026));
+  let now=Date.parse('2026-01-01T12:00:00Z'),reads=[],writes=[];
+  const sync=()=>syncTrainerSheets(db,targets,{
+    async read(id){reads.push(id);return structuredClone(books[ids.indexOf(id)].workbook);},
+    async write(id,requests){writes.push(id);applyCellChanges(books[ids.indexOf(id)].workbook,requests);},
+  },new Date(now),()=>now);
+  await sync();
+  assert.deepEqual(writes,ids);
+  const target=ids[0],key='google_sheets_status:'+target,progressKey='google_sheets:'+target;
+  const get=db.prepare('SELECT value FROM settings WHERE key=?'),set=db.prepare('UPDATE settings SET value=? WHERE key=?');
+  const original=JSON.parse(get.get(key).value),fingerprint=get.get(progressKey).value;
+  const capture=()=>[db.prepare('SELECT * FROM tasks ORDER BY id').all(),db.prepare('SELECT * FROM messages ORDER BY id').all(),
+    db.prepare("SELECT key,value FROM settings WHERE key GLOB 'google_sheets*' ORDER BY key").all(),structuredClone(books)];
+  let nextId=10;
+  const preview=async(taskId,id=nextId++,runtime='n8n')=>{
+    const m={message_id:id,text:'/planpreview '+taskId,chat:{id:7,type:'private'}},out=[];
+    await sendPlanPreviewReply(db,trainers,m,parsePlanPreviewRequest(m),async text=>out.push(text),runtime,()=>now);
+    const text=out.join('\n');assert.ok(text.length<=4096);
+    assert.doesNotMatch(text,/synthetic-private|private fixture|private corrupt|[a-f0-9]{64}/u);return text;
+  };
+  const warnings=/حالة المزامنة المحفوظة لهذا الملف غير قابلة للقراءة|علامة محاولة الكتابة المحفوظة لهذا الملف غير قابلة للقراءة|تغيّر ربط هذا الملف|نجاح سابق للملف لم يُتحقّق/u;
+  reads=[];writes=[];
+  for(const [raw,pattern] of [
+    ['{private corrupt fixture',/حالة المزامنة المحفوظة لهذا الملف غير قابلة للقراءة/u],
+    [JSON.stringify({...original,writeAttemptPending:'private corrupt'}),/علامة محاولة الكتابة المحفوظة لهذا الملف غير قابلة للقراءة/u],
+    [JSON.stringify({...original,mapping:'a'.repeat(64)}),/تغيّر ربط هذا الملف؛ لم يُؤكّد نجاح المزامنة للربط الحالي/u],
+    [JSON.stringify({lastSuccess:original.lastSuccess}),/نجاح سابق للملف لم يُتحقّق من مطابقته للربط الحالي/u],
+  ]){
+    set.run(raw,key);
+    const before=capture(),id=nextId++;
+    const text=await preview(1,id);
+    assert.match(text,pattern);assert.match(text,/\/sync 2026-01 id a/u);
+    assert.match(text,/ليست تأكيدًا للكتابة في Google Sheets/u);
+    assert.doesNotMatch(await preview(2),warnings);assert.doesNotMatch(await preview(3),warnings);
+    assert.equal(await preview(1,id),'','replaying the same command does not send another preview');
+    assert.deepEqual(capture(),before);
+    assert.deepEqual(reads,[]);assert.deepEqual(writes,[]);
+  }
+  // A mapped but damaged attempt can coexist with independent progress
+  // corruption; both warnings survive without attributing it to a task.
+  set.run(JSON.stringify({...original,writeAttemptPending:null}),key);
+  set.run('private corrupt progress',progressKey);
+  const text=await preview(1);
+  assert.match(text,/علامة محاولة الكتابة المحفوظة لهذا الملف غير قابلة للقراءة/u);
+  assert.match(text,/تعذّر قراءة تقدّم المزامنة المحفوظ لهذا الملف/u);
+  // Preserve the existing distinct warning for a pending *different* mapping.
+  set.run(JSON.stringify({...original,mapping:'a'.repeat(64)}),key);
+  set.run('pending',progressKey);
+  const pending=await preview(1);
+  assert.match(pending,/كتابة سابقة غير مؤكّدة؛ لا تُنسب إلى ربط الشهر الحالي/u);
+  assert.doesNotMatch(pending,/تغيّر ربط هذا الملف/u);
+  assert.equal(await preview(1,nextId++,'Cloudflare'),'معاينة خطة Google Sheets متاحة في n8n فقط.');
+  assert.deepEqual(reads,[]);assert.deepEqual(writes,[]);
+  // A fresh verified read resolves an unreadable status, not the preview.
+  set.run('{private corrupt fixture',key);set.run(fingerprint,progressKey);
+  now+=60000;
+  await sync();
+  assert.deepEqual(reads,[target]);assert.deepEqual(writes,[]);
+  assert.doesNotMatch(await preview(1),warnings);
+});

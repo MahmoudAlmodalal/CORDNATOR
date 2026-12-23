@@ -88,6 +88,16 @@ function buildPreview(db, trainers, taskId, asOf) {
           ? 'لهذا الملف كتابة سابقة غير مؤكّدة؛ لا تُنسب إلى ربط الشهر الحالي.'
           : 'لهذا الملف كتابة سابقة بلا تأكيد محفوظ. لا يثبت ذلك كتابة هذا التكليف.');
       }
+      if (state.issue?.code === 'status_unreadable') {
+        lines.push('حالة المزامنة المحفوظة لهذا الملف غير قابلة للقراءة؛ راجع /sync والنسخة الاحتياطية قبل الاعتماد على النتيجة.');
+      } else if (state.issue?.code === 'pending_marker_unreadable') {
+        lines.push('علامة محاولة الكتابة المحفوظة لهذا الملف غير قابلة للقراءة؛ لا تثبت نجاحًا أو عدم إرسال. راجع /sync.');
+      } else if (state.issue?.code === 'mapping_changed' && !state.pendingWrite) {
+        lines.push('تغيّر ربط هذا الملف؛ لم يُؤكّد نجاح المزامنة للربط الحالي. راجع /sync.');
+      }
+      if (state.legacyMapping && state.lastSuccess) {
+        lines.push('هناك نجاح سابق للملف لم يُتحقّق من مطابقته للربط الحالي؛ لا يُعدّ تأكيدًا لكتابة هذا التكليف.');
+      }
       if (state.unreadableProgress) {
         lines.push('تعذّر قراءة تقدّم المزامنة المحفوظ لهذا الملف؛ لا يمكن تأكيد الكتابة.');
       }
