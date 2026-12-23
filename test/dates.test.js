@@ -4457,3 +4457,41 @@ test('a meeting report title is not an event reference that suppresses a written
   const conflict=parseDue('أرسل تقرير الاجتماع بكرا ١٧ وخمس دقائق؛ موعد التسليم بكرا الساعة ١٨',anchor);
   assert.equal(conflict.dueAt,null);
 });
+
+
+test('Arabic quick-reference deadline examples agree with actual parser and clarification states', () => {
+  const { readFileSync }=require('node:fs');
+  const { join }=require('node:path');
+  const doc=readFileSync(join(__dirname,'../docs/deadlines-quick-ar.md'),'utf8');
+  const section=doc.split('## أمثلة على قراءة الساعة المكتوبة\n')[1].split('\n## ')[0];
+  const examples=[...section.matchAll(/^\| `([^`]+)` \| ([^|]+) \|$/gmu)];
+  assert.equal(examples.length,14);
+  const anchor='2026-12-31T13:00:00Z';
+  for (const [,text,expectation] of examples) {
+    const parsed=parseDue(text,anchor);
+    const exact=/^`(2027-01-01 \d\d:\d\d)`$/u.exec(expectation);
+    if (exact) {
+      assert.ok(parsed.dueAt,text);
+      assert.equal(formatSavedDeadline(Date.parse(parsed.dueAt)),exact[1],text);
+      continue;
+    }
+    assert.equal(parsed.dueAt,null,text);
+    assert.ok(parsed.draft,text);
+    if (expectation.startsWith('اختيار صباحًا')) {
+      assert.equal(formatSavedDeadline(Date.parse(clarifyDue(parsed.draft,'am').dueAt)),'2027-01-01 05:05',text);
+      assert.equal(formatSavedDeadline(Date.parse(clarifyDue(parsed.draft,'pm').dueAt)),'2027-01-01 17:05',text);
+    } else if (expectation.startsWith('الساعة 17:00')) {
+      assert.equal(parsed.draft.day,null,text);
+      assert.equal(parsed.draft.hour,17,text);
+    } else if (expectation.startsWith('حدّد يوم التسليم')) {
+      assert.equal(parsed.draft.day,null,text);
+      assert.equal(parsed.draft.hour,null,text);
+    } else {
+      assert.equal(parsed.draft.day,'2027-01-01',text);
+      assert.equal(parsed.draft.hour,null,text);
+      if (expectation.startsWith('حدّ للوقت')) assert.equal(parsed.draft.clockBoundReview,true,text);
+      if (expectation.startsWith('نطاق ساعات')) assert.equal(parsed.draft.clockRangeReview,true,text);
+      assert.ok(enterDueTime(parsed.draft,'١٦:٣٠').dueAt,text);
+    }
+  }
+});
