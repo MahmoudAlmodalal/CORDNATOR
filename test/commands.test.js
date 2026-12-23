@@ -2924,7 +2924,9 @@ test('Cloudflare sync offers Excel in Telegram after a current OneDrive failure 
     ]) {
       save.run('export_last_issue', JSON.stringify(issue));
       const stale = await status();
-      assert.doesNotMatch(stale, /HTTP 403|\/export/u);
+      assert.doesNotMatch(stale, /HTTP 403/u, 'the stale HTTP failure is not current');
+      assert.match(stale, /وجهة محاولة الرفع السابقة غير محفوظة/u);
+      assert.match(stale, shortcut, 'the previous unbound write still prevents safe automatic uploads');
     }
     save.run('export_last_issue', '{synthetic private issue');
     const unreadableIssue = await status();

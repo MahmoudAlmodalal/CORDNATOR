@@ -130,7 +130,7 @@ function telegramExcelDownloadHint(db, asOf) {
 function oneDriveStatusText(db, asOf, configured, telegramExportAvailable, missing, expected) {
   const { pending, pendingUnreadable, archiveUploaded, archiveMatchesEarlier, archiveNeedsRefresh, archiveReceiptUnreadable,
     lastSuccess, lastSuccessUnreadable, issue, issueUnreadable, destinationIssue, destinationLookupStatus,
-    destinationBindingUnreadable, destinationBindingConflict, destinationBindingOrphaned, lastDestinationTimeMissing, legacySuccessUnbound, retryAt, retryDelayUnreadable } = exportStatus(db, asOf);
+    destinationBindingUnreadable, destinationBindingConflict, destinationBindingOrphaned, destinationBindingLegacy, lastDestinationTimeMissing, legacySuccessUnbound, retryAt, retryDelayUnreadable } = exportStatus(db, asOf);
   const waiting = configured && pending && !pendingUnreadable ? '؛ لا يشمل الرفع المعلّق' : '';
   const lines = ['OneDrive (بتوقيت القدس)', lastSuccess != null
     ? `آخر رفع مؤكّد للملفّين: ${formatDeadline(lastSuccess)}${waiting}`
@@ -139,6 +139,10 @@ function oneDriveStatusText(db, asOf, configured, telegramExportAvailable, missi
     lines.push('وجهة رفع OneDrive المعلّقة تتعارض مع وجهة آخر رفع مؤكّد. أُوقف الرفع؛ راجع الوجهة الأصلية.');
   } else if (destinationBindingUnreadable) {
     lines.push('تعذّر قراءة وجهة الرفع المحفوظة في OneDrive. لن يُستأنف الرفع قبل مراجعة الوجهة الأصلية.');
+  } else if (destinationBindingLegacy) {
+    lines.push(archiveReceiptUnreadable
+      ? 'وجهة محاولة الرفع السابقة غير محفوظة؛ أُوقف الرفع.'
+      : 'وجهة محاولة الرفع السابقة غير محفوظة. أُوقف رفع الملفّين إلى حين مراجعة المجلد والمحاولة السابقة؛ لا يكفي ربط الحساب الحالي أو إعداد الوجهة المتوقّعة.');
   } else if (destinationBindingOrphaned) {
     lines.push('يوجد سجلّ وجهة OneDrive محفوظ دون رفع معلّق. راجع المجلد الأصلي قبل محاولة رفع جديدة.');
   }
@@ -183,12 +187,13 @@ function oneDriveStatusText(db, asOf, configured, telegramExportAvailable, missi
   }
   if (pendingUnreadable) lines.push('تعذّر قراءة سجلّ انتظار الرفع في OneDrive؛ أُوقف الرفع التلقائي. راجع سجلّ التشغيل والنسخة الاحتياطية.');
   else if (pending) {
+    const legacyHold = destinationBindingLegacy ? '؛ التأكيد يخصّ محاولة بلا وجهة محفوظة، فلا يمكن استئناف الرفع تلقائيًا.' : '';
     if (archiveUploaded && destinationIssue === 'changed') {
       lines.push('تأكيد الأرشيف يخصّ الوجهة الأصلية فقط؛ ملف المتابعة معلّق.');
     } else if (archiveUploaded && destinationBindingUnreadable) {
       lines.push('تأكيد الأرشيف يخصّ محاولة سابقة؛ ملف المتابعة معلّق.');
-    } else if (archiveMatchesEarlier) lines.push('الأرشيف المرفوع مطابق؛ ملف المتابعة بانتظار الرفع.');
-    else if (archiveUploaded) lines.push('رُفع الأرشيف؛ ملف المتابعة بانتظار الرفع.');
+    } else if (archiveMatchesEarlier) lines.push('الأرشيف المرفوع مطابق؛ ملف المتابعة بانتظار الرفع' + (legacyHold || '.'));
+    else if (archiveUploaded) lines.push('رُفع الأرشيف؛ ملف المتابعة بانتظار الرفع' + (legacyHold || '.'));
     else {
       lines.push('ملفّا الأرشيف والمتابعة بانتظار الرفع.');
       if (archiveNeedsRefresh) lines.push('تغيّر الأرشيف المحلي بعد آخر رفع مؤكّد للأرشيف.');
@@ -198,7 +203,8 @@ function oneDriveStatusText(db, asOf, configured, telegramExportAvailable, missi
   if (issueUnreadable) lines.push('تعذّر قراءة نتيجة محاولة الرفع المحفوظة في OneDrive. الطلب ما زال بانتظار الرفع؛ راجع الحالة بعد الفحص التالي.');
   if (destinationIssue && (!destinationBindingUnreadable || destinationIssue === 'changed')) {
     if (destinationIssue === 'changed') lines.push('تغيّر حساب OneDrive أو مجلد الرفع منذ محاولة سابقة. أُوقف رفع الملفّين؛ أعد ربط الوجهة الأصلية لمتابعة المحاولة.');
-    else if (destinationIssue === 'legacy') lines.push('وجهة محاولة الرفع السابقة غير محفوظة. أُوقف رفع الملفّين إلى حين مراجعة المجلد والمحاولة السابقة.');
+    else if (destinationIssue === 'legacy' && !destinationBindingLegacy) lines.push('في المحاولة السابقة: وجهة محاولة الرفع السابقة غير محفوظة. أُوقف رفع الملفّين إلى حين مراجعة المجلد والمحاولة السابقة.');
+    else if (destinationIssue === 'legacy') { /* Current local warning is already shown. */ }
     else if (destinationIssue === 'legacy_success' && expectedStatus !== 'awaiting') lines.push('أُوقف الرفع في المحاولة السابقة حتى تُحدَّد وجهة الرفع القديمة صراحةً.');
     else if (destinationIssue === 'legacy_success') { /* Current configuration awaits verification. */ }
     else if (destinationIssue === 'expected_invalid' && expectedStatus !== 'invalid') lines.push('إعداد وجهة OneDrive المتوقّعة لم يكن صالحًا في المحاولة السابقة. سيُعاد التحقّق قبل الرفع.');
@@ -242,7 +248,7 @@ function oneDriveStatusText(db, asOf, configured, telegramExportAvailable, missi
   // Telegram downloads do not depend on OneDrive. Offer them for a
   // current failure as well as a paused queue, never for a stale attempt.
   if (telegramExportAvailable && pending && (issue || issueUnreadable || archiveReceiptUnreadable ||
-    destinationIssue || expectedStatus === 'invalid' || expectedStatus === 'mismatch' || legacySuccessUnbound || destinationBindingUnreadable || pendingUnreadable || retryDelayUnreadable || retryAt)) {
+    destinationIssue || expectedStatus === 'invalid' || expectedStatus === 'mismatch' || legacySuccessUnbound || destinationBindingLegacy || destinationBindingUnreadable || pendingUnreadable || retryDelayUnreadable || retryAt)) {
     lines.push(`${telegramExcelDownloadHint(db, asOf)} (لا يغيّر حالة رفع OneDrive).`);
   }
   return lines.join('\n');

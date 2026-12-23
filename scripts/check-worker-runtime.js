@@ -3359,6 +3359,27 @@ async function check(bundle, tooling, deliveryShard, deliveryScenarios) {
     } finally { pinRestore.close(); }
     console.log('Local workerd held a partially uploaded queue with an unreadable saved OneDrive pin after restart without losing the confirmed archive.');
 
+    const legacyPinSeed = new DatabaseSync(queuedOneDrivePath);
+    try { legacyPinSeed.prepare('DELETE FROM settings WHERE key=?').run(originalPinKey); }
+    finally { legacyPinSeed.close(); }
+    runtime = boot(localMicrosoft);
+    const legacyPartial = await status(1853);
+    assert.match(legacyPartial, /وجهة محاولة الرفع السابقة غير محفوظة.+لا يكفي ربط الحساب الحالي أو إعداد الوجهة المتوقّعة/u);
+    assert.match(legacyPartial, /التأكيد يخصّ محاولة بلا وجهة محفوظة، فلا يمكن استئناف الرفع تلقائيًا/u);
+    assert.match(legacyPartial, /\/export[^\n]+لا يغيّر حالة رفع OneDrive/u);
+    assert.doesNotMatch(legacyPartial, /fixture-folder|fixture-original-drive/u);
+    assert.equal(oneDriveProbe.lookups, 1);
+    assert.deepEqual(oneDriveProbe.puts, bothFiles);
+    await runtime.dispose();
+    runtime = undefined;
+    const legacyPinRestore = new DatabaseSync(queuedOneDrivePath);
+    try {
+      assert.deepEqual(checkpoint(legacyPinRestore), originalCheckpoint);
+      assert.equal(pinRead(legacyPinRestore).get(originalPinKey), undefined);
+      legacyPinRestore.prepare('INSERT INTO settings(key,value) VALUES(?,?)').run(originalPinKey, fixturePin);
+    } finally { legacyPinRestore.close(); }
+    console.log('Local workerd warned before any retry when a restored partial queue had no saved original destination.');
+
     runtime = boot({ MS_CLIENT_ID: { type: 'json', value: 'private-partial-fixture' } });
     const disabledWithReceipt = await status(1839);
     assert.match(disabledWithReceipt, /إعداد OneDrive غير مكتمل.+MS_CLIENT_SECRET.+MS_REFRESH_TOKEN/u);

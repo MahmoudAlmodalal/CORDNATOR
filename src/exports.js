@@ -107,6 +107,7 @@ function exportStatus(db, asOf = Date.now()) {
     destinationBindingConflict: Boolean(binding?.conflict),
     lastDestinationTimeMissing: Boolean(binding?.lastDestination && savedSuccess == null),
     destinationBindingOrphaned: destinationBindingIssue === 'orphan',
+    destinationBindingLegacy: destinationBindingIssue === 'legacy',
     legacySuccessUnbound: Boolean(binding?.legacySuccessUnbound && !binding.issue),
     issueUnreadable: rawIssue !== undefined && !savedIssue,
     retryAt: until > asOf ? until : null,

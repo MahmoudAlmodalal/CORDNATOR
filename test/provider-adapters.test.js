@@ -423,6 +423,49 @@ test('n8n retains the confirmed destination between completed OneDrive export ge
   assert.equal(get('export_onedrive_last_destination'), last);
 });
 
+test('n8n /sync exposes an old unbound partial export before attempting any provider request', async t => {
+  const writes = [], archive = 'أرشيف الرسائل.xlsx', tracking = 'متابعة التكليفات.xlsx';
+  let lookups = 0, denied = true;
+  const upload = oneDriveUpload({ helpers: { async httpRequestWithAuthentication(_, { url, method }) {
+    if (method === 'GET') { lookups++; return { statusCode: 200, body: oneDriveFolder }; }
+    const name = decodeURIComponent(new URL(url).pathname).split('/').at(-2).replace(/:$/u, '');
+    writes.push(name);
+    if (denied && name === tracking) throw { statusCode: 403 };
+    return completedUpload({ id: 'synthetic-item' });
+  } } }, { ONEDRIVE_EXPECTED_DRIVE_ID: 'synthetic-drive', ONEDRIVE_EXPECTED_FOLDER_ID: 'synthetic-folder' });
+  const { filename, tick, report } = setup(t, [], { upload });
+  const db = openDb(filename);
+  t.after(() => db.close());
+  markDirty(db);
+  await assert.rejects(tick(), /HTTP 403/u);
+  // Older databases may have a confirmed archive but no saved destination.
+  db.exec("DELETE FROM settings WHERE key='export_onedrive_destination'");
+  const state = () => db.prepare("SELECT key,value FROM settings WHERE key GLOB 'export_*' ORDER BY key").all();
+  const before = state();
+  const initial = await report(411);
+  assert.match(initial, /وجهة محاولة الرفع السابقة غير محفوظة.+لا يكفي ربط الحساب الحالي أو إعداد الوجهة المتوقّعة/u);
+  assert.match(initial, /التأكيد يخصّ محاولة بلا وجهة محفوظة، فلا يمكن استئناف الرفع تلقائيًا/u);
+  assert.doesNotMatch(initial, /synthetic-drive|synthetic-folder|سيُتحقّق من الحساب والمجلد قبل الرفع/u);
+  assert.deepEqual(state(), before);
+  assert.equal(lookups, 1);
+  assert.deepEqual(writes, [archive, tracking]);
+  denied = false;
+  await assert.rejects(tick(), /destination was not recorded for the prior attempt/u);
+  const persisted = await report(412);
+  assert.equal((persisted.match(/وجهة محاولة الرفع السابقة غير محفوظة/gu) ?? []).length, 1);
+  assert.equal(lookups, 1);
+  assert.deepEqual(writes, [archive, tracking]);
+  // Authentication failure alone does not prove a prior file request began.
+  const generation = db.prepare("SELECT value FROM settings WHERE key='export_pending'").get().value;
+  db.exec("DELETE FROM settings WHERE key IN ('export_archive_uploaded','export_archive_snapshot','export_onedrive_destination_issue','export_last_issue')");
+  db.prepare("INSERT INTO settings(key,value) VALUES('export_last_issue',?)")
+    .run(JSON.stringify({ generation, file: 'archive', status: 403, stage: 'auth' }));
+  const auth = await report(413);
+  assert.doesNotMatch(auth, /وجهة محاولة الرفع السابقة غير محفوظة/u);
+  assert.match(auth, /تعذّر تجديد اتصال Microsoft قبل بدء رفع الملف/u);
+  assert.equal(lookups, 1);
+});
+
 test('n8n legacy completed exports require a verified explicit original destination', async t => {
   let settings = {}, folder = oneDriveFolder, lookups = 0;
   const writes = [];
