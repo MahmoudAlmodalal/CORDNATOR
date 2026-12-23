@@ -1636,3 +1636,61 @@ test('backup check reports Telegram Excel receipt counts without exposing saved 
   assert.match(output, unknown);
   assert.match(output, /review the private Telegram chat before requesting another copy/u);
 });
+
+test('backup preflight distinguishes undated KPI blockers from generic timestamps and active holds', t => {
+  const { archivedKpiHoldContext } = require('../src/trainer-sheet-data');
+  const { kpiHoldKey } = require('../src/kpi-hold-receipt');
+  const dir=mkdtempSync(join(tmpdir(),'cordnator-kpi-date-preflight-'));
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const file=join(dir,'private-kpi-date-source.sqlite');
+  const db=openDb(file);
+  try {
+    db.exec("INSERT INTO trainers(id,name) VALUES ('a','private trainer A'),('b','private trainer B')");
+    const put=db.prepare(`INSERT INTO messages(id,message_key,trainer_id,original_text,original_at,received_at,type,review,draft)
+      VALUES (?,?,?,?,?,?,?,?,?)`);
+    const implicit='تقييم جودة الشرح للأسبوع ١: ٨٧٪', explicit='تقييم جودة الشرح للأسبوع ١ شهر ٢٠٢٧-٠١: ٨٧٪';
+    const add=(id,text=implicit,trainer='a',original='private bad date',received='private bad date',type='note',review='recorded',draft=null)=>
+      put.run(id,'private-note-'+id,trainer,text+'\nprivate score details',original,received,type,review,draft);
+    add(701001);
+    add(701002,implicit,'b','2026-02-30T12:00:00Z','2027-01-01T10:00:00','note','recorded',JSON.stringify({type:'note',trainer_id:'a',task_id:null}));
+    add(701003,explicit);
+    add(701004,explicit); // Exact active hold, even while a correction is pending.
+    add(701005,explicit); // Stale hold.
+    add(701006,explicit); // Unreadable hold.
+    add(701007,explicit); // Cleared hold.
+    add(701008,implicit,'a','private bad date','2027-01-01T10:00:00Z');
+    add(701009,explicit,'a','2027-01-01T10:00:00Z','private bad date');
+    add(701010,implicit,'a','private bad date','private bad date','note','pending');
+    add(701011,implicit,'a','private bad date','private bad date','reply');
+    add(701012,'private unrelated note');
+    add(701013,explicit.replace('٢٠٢٧-٠١','٢٠٢٧-١٣'));
+    add(701014,implicit.replace('٨٧٪','١٠١٪'));
+    add(701015,implicit,null);
+    const save=db.prepare('INSERT INTO settings(key,value) VALUES (?,?)');
+    for (const [id,held] of [[701004,true],[701005,true],[701007,false]]) {
+      const context=archivedKpiHoldContext(db,id);
+      save.run(kpiHoldKey(id),JSON.stringify({binding:context.binding,held,version:'a'.repeat(16)}));
+    }
+    save.run(kpiHoldKey(701006),'private broken receipt');
+    db.prepare("UPDATE messages SET original_text=replace(original_text,'٨٧٪','٨٨٪') WHERE id=701005").run();
+    db.prepare("UPDATE messages SET draft=? WHERE id=701004").run(JSON.stringify({type:'note',trainer_id:'b',task_id:null}));
+  } finally {db.close();}
+  const verify=(...flags)=>{
+    const before=readFileSync(file), files=readdirSync(dir);
+    const result=spawnSync(process.execPath,[resolve(__dirname,'../scripts/check-backup.js'),...flags,file],{cwd:dir,env:{},encoding:'utf8'});
+    assert.deepEqual(readFileSync(file),before);
+    assert.deepEqual(readdirSync(dir),files);
+    assert.doesNotMatch(result.stdout+result.stderr,/private|70100[1-9]|70101[0-5]|٨[٧٨]٪|جودة الشرح|2027-01-01T10:00:00|[a-f0-9]{16}/u);
+    return result;
+  };
+  const result=verify();
+  assert.equal(result.status,0,result.stderr);
+  assert.match(result.stdout,/passed its local integrity check/u);
+  assert.match(result.stderr,/Recorded KPI evaluations with an unknown month and no usable timestamp: 2\./u);
+  assert.match(result.stderr,/Recorded KPI evaluations with an explicit month, unusable timestamps and no active matching hold: 4\./u);
+  assert.match(result.stderr,/may block every linked month[^\n]+\/kpiunplaced id <trainer>/u);
+  assert.match(result.stderr,/may block their linked monthly workbook/u);
+  const strict=verify('--fail-on-warning');
+  assert.equal(strict.status,2,strict.stderr);
+  assert.match(strict.stderr,/Review the backup warnings before proceeding/u);
+});

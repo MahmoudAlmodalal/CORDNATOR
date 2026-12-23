@@ -483,6 +483,32 @@ function unplacedKpiPage(db, trainerId, after = 0, limit = 11) {
   return { rows, stats };
 }
 
+// Restore preflight has no workbook mapping or credentials. Count only
+// locally recorded evaluation notes which could block a mapped workbook;
+// do not infer a destination for an ordinary note or expose its contents.
+function kpiDateBackupWarnings(db) {
+  const counts = { unplaced: 0, explicit: 0 };
+  const notes = db.prepare(`SELECT id,message_key,trainer_id,original_text,original_at,received_at
+    FROM messages WHERE trainer_id IS NOT NULL AND type='note' AND review='recorded'
+    AND (${messageInstant()}) IS NULL`);
+  let readHold;
+  for (const note of notes.iterate()) {
+    const entry = readKpi(note.original_text, true, null, true)?.entry;
+    if (!entry) continue;
+    if (!entry.month) {
+      counts.unplaced++;
+      continue;
+    }
+    if (Number.isSafeInteger(note.id) && note.id > 0) {
+      readHold ??= db.prepare('SELECT value FROM settings WHERE key=?');
+      const hold = parseKpiHold(readHold.get(kpiHoldKey(note.id))?.value);
+      if (hold?.held && hold.binding === kpiHoldBinding(note, entry.month)) continue;
+    }
+    counts.explicit++;
+  }
+  return counts;
+}
+
 function staleKpiHoldCounts(db) {
   const counts = { changed: 0, ineligible: 0 };
   for (const { id, binding } of activeKpiHoldReceipts(db)) {
@@ -961,4 +987,4 @@ function sheetRecordsByMonth(db, trainerId, months, now, targetsByMonth = new Ma
 }
 
 module.exports = { RecordDateError, RecordLinkError, PlanWeekConflictError, kpiEntry, inspectKpi, explicitKpiMonth, inspectKpiGroup, hasMultipleKpiScores, legacyRecordedKpiReason, legacyRecordedKpiRows, hasNumberedKpiHeading, groupedKpiCandidate, groupedKpiIds, groupedKpiAcknowledged, setGroupedKpiAcknowledged, invalidateGroupedKpiAcknowledgement, invalidGroupedKpiAcknowledgementCount, staleKpiHoldCounts, kpiLabels, kpiRow, explicitKpiArchiveDateStatus, implicitKpiPeriod, sheetRecordsByMonth,
-  sheetText, sheetWeek, unlinkedPlanMonths, unlinkedPlanMonthStats, unlinkedPlanTasks, unresolvedPlanWeeks, unresolvedPlanWeekPage, unlinkedKpiGroups, unlinkedKpiPage, planPlacementPreview, currentPlanDate, currentKpiDate, unplacedKpiReviewSample, unplacedKpiPage, ineligiblePlanWeekChoiceCount, planWeekConflictContext, kpiHoldContext, kpiHoldCorrectionTrainer, archivedKpiHoldContext };
+  sheetText, sheetWeek, unlinkedPlanMonths, unlinkedPlanMonthStats, unlinkedPlanTasks, unresolvedPlanWeeks, unresolvedPlanWeekPage, unlinkedKpiGroups, unlinkedKpiPage, planPlacementPreview, currentPlanDate, currentKpiDate, unplacedKpiReviewSample, unplacedKpiPage, kpiDateBackupWarnings, ineligiblePlanWeekChoiceCount, planWeekConflictContext, kpiHoldContext, kpiHoldCorrectionTrainer, archivedKpiHoldContext };

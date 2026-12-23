@@ -21,7 +21,7 @@ const { scheduledCheckTimestamp, scheduledExecutionStart, scheduledResult } = re
 const { sheetSyncBackupWarnings } = require('../src/trainer-sheets');
 const { unreadablePlanWeekDecisionCount } = require('../src/plan-week-receipt');
 const { unreadableKpiHoldCount } = require('../src/kpi-hold-receipt');
-const { invalidGroupedKpiAcknowledgementCount, staleKpiHoldCounts, ineligiblePlanWeekChoiceCount } = require('../src/trainer-sheet-data');
+const { invalidGroupedKpiAcknowledgementCount, staleKpiHoldCounts, ineligiblePlanWeekChoiceCount, kpiDateBackupWarnings } = require('../src/trainer-sheet-data');
 
 class BackupCheckError extends Error {}
 
@@ -485,6 +485,17 @@ function checkBackup(args) {
         if (archiveTimes.originals) warn(`Archived messages with an unusable original timestamp: ${archiveTimes.originals}.`);
         if (archiveTimes.forwards) warn(`Archived messages with an unusable forwarding timestamp: ${archiveTimes.forwards}.`);
         warn('Archive Excel leaves those timestamp cells blank. Check the original conversation before relying on an affected time.');
+      }
+      if (archiveTimes.forwards) {
+        const kpiDates = kpiDateBackupWarnings(db);
+        if (kpiDates.unplaced) {
+          warn(`Recorded KPI evaluations with an unknown month and no usable timestamp: ${kpiDates.unplaced}.`);
+          warn('For trainers using Google Sheets, these evaluations may block every linked month. After restoring, review /kpiunplaced id <trainer> and do not guess a month.');
+        }
+        if (kpiDates.explicit) {
+          warn(`Recorded KPI evaluations with an explicit month, unusable timestamps and no active matching hold: ${kpiDates.explicit}.`);
+          warn('These evaluations may block their linked monthly workbook. After restoring, review /sync for the affected trainer and month.');
+        }
       }
       warnAboutCardAttempts(db, warn);
       warnAboutReminderAttempts(db, warn);
