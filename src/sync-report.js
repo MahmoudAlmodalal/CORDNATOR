@@ -76,6 +76,7 @@ function describeIssue(issue) {
       const more = labels.length > 3 ? ` و${labels.length - 3} أخرى` : '';
       return `تحقّق من وجود المعايير التسعة في العمود A${week}${missing ? `؛ المعايير الناقصة: ${missing}${more}` : ''}`;
     }
+    case 'sheet_grid_dimensions': return `أبعاد ${week ? `تبويب «الأسبوع ${issue.week}»` : 'تبويب خطة المهام'} غير صالحة أو لا تطابق البيانات المقروءة؛ لم تُكتب تغييرات. تحقّق من عدد الصفوف والأعمدة`;
     case 'sheet_grid_shape': return `تعذّر قراءة بنية الصفوف أو الخلايا في ${week ? `تبويب «الأسبوع ${issue.week}»` : 'تبويب خطة المهام'}؛ لم تُكتب تغييرات. أعد التحقّق من قراءة الملف كاملة`;
     case 'sheet_grid_origin': return `تعذّر التحقّق من بداية بيانات ${week ? `تبويب «الأسبوع ${issue.week}»` : 'تبويب خطة المهام'} من A1؛ لم تُكتب تغييرات. أعد التحقّق من قراءة الملف كاملة`;
     case 'sheet_id_invalid': return 'معرّف تبويب غير صالح في قراءة الملف؛ لم تُكتب تغييرات. تحقّق من سلامة قراءة Google Sheets';

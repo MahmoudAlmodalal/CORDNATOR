@@ -627,7 +627,7 @@ const cell = value => ({ userEnteredValue: typeof value === 'number'
   ? { numberValue: value } : { stringValue: value } });
 const row = (...values) => ({ values });
 const sheet = (sheetId, title, rowData) => ({
-  properties: { sheetId, title, gridProperties: { rowCount: 100 } }, data: [{ rowData }],
+  properties: { sheetId, title, gridProperties: { rowCount: 100, columnCount: 20 } }, data: [{ rowData }],
 });
 
 function fakeWorkbook(trainerName, month, year) {
@@ -3567,6 +3567,124 @@ test('malformed cell and row shapes must not be interpreted as empty writable ce
   assert.deepEqual(cells[5], first.manual);
   assert.equal(status().issue, undefined);
   assert.notEqual(status().lastSuccess, success);
+});
+
+test('inconsistent or undersized grid dimensions cannot authorize a Sheets write', async t => {
+  const db = openDb(); t.after(() => db.close());
+  const trainers = [
+    { id: 'a', name: 'مدرب أول', google_sheets: { '2026-01': 'synthetic-private-first' } },
+    { id: 'b', name: 'مدرب ثان', google_sheets: { '2026-01': 'synthetic-private-second' } },
+  ];
+  loadTrainers(db, trainers);
+  const books = trainers.map(trainer => fakeWorkbook(trainer.name, 1, 2026));
+  const [first, second] = books, ids = trainers.map(t => t.google_sheets['2026-01']);
+  const note = db.prepare(`INSERT INTO messages(message_key,original_text,received_at,trainer_id,type,review)
+    VALUES (?,?,?,?,'note','recorded')`);
+  let now = Date.parse('2026-01-15T12:00:00Z'), writes = [];
+  const add = (key, score, trainer) => note.run(key, 'تقييم جودة الشرح للأسبوع ٢: ' + score + '٪', new Date(now).toISOString(), trainer);
+  add('fixture:a:1','٨٠','a');
+  add('fixture:b:1','٨٠','b');
+  const api = googleSheetsApi({ helpers: { async httpRequestWithAuthentication(_, options) {
+    const id = decodeURIComponent(new URL(options.url).pathname.split('/').at(-1).replace(/:batchUpdate$/u, ''));
+    const { workbook } = books[ids.indexOf(id)];
+    if (options.method === 'GET') {
+      assert.match(options.qs.fields,/gridProperties\(rowCount,columnCount\)/u);
+      return { statusCode: 200, body: { ...structuredClone(workbook), spreadsheetId: id } };
+    }
+    writes.push({ id, requests: structuredClone(options.body.requests) });
+    applyCellChanges(workbook, options.body.requests);
+    return { statusCode: 200, body: { spreadsheetId: id, replies: options.body.requests.map(() => ({})) } };
+  } } });
+  const sync = () => syncTrainerSheets(db, sheetTargets(trainers), api, new Date(now), () => now);
+  const status = () => sheetSyncStatus(db, ids[0], now);
+  const week = first.weeks[1], plan = first.workbook.sheets[0];
+  const score = book => book.weeks[1].data[0].rowData[7].values[3].userEnteredValue?.numberValue;
+  const report = async message_id => {
+    const m = { message_id, text: '/sync 2026-01', chat: { id: 7, type: 'private' } };
+    const out = [];
+    await sendSyncReport(db, trainers, m, parseSyncRequest(m), async text => out.push(text), () => now);
+    const text = out.join('\n');
+    assert.doesNotMatch(text, /synthetic-private|private-grid|٨٠٪|٦٠٪/u);
+    return text;
+  };
+  week.properties.gridProperties = { rowCount: 7, columnCount: 3 };
+  await assert.rejects(sync(), /invalid or inconsistent grid dimensions/u);
+  assert.deepEqual(writes.map(item => item.id), [ids[1]]);
+  assert.equal(score(first), undefined);
+  assert.equal(score(second), 0.8);
+  assert.equal(status().lastSuccess, undefined);
+  assert.equal(status().issue.code, 'sheet_grid_dimensions');
+  assert.match(await report(1), /أبعاد تبويب «الأسبوع 2» غير صالحة أو لا تطابق البيانات المقروءة؛ لم تُكتب تغييرات/u);
+  week.properties.gridProperties = { rowCount: 100, columnCount: 6 };
+  now += 60_000;
+  await sync();
+  assert.equal(score(first), 0.8);
+  const success = status().lastSuccess;
+  now += 60_000;
+  add('fixture:a:2','٦٠','a');
+  writes = [];
+  for (const [sheet, dimensions] of [
+    [week, { rowCount: 100, columnCount: 5 }],
+    [week, { rowCount: 13, columnCount: 6 }],
+    [week, { rowCount: 100 }],
+    [week, { rowCount: 'private-grid', columnCount: 6 }],
+    [plan, { rowCount: -1, columnCount: 20 }],
+    [plan, { rowCount: 100, columnCount: 4 }],
+  ]) {
+    const original = sheet.properties.gridProperties;
+    sheet.properties.gridProperties = dimensions;
+    await assert.rejects(sync(), /invalid or inconsistent grid dimensions/u);
+    assert.equal(status().lastSuccess, success);
+    assert.deepEqual(writes, []);
+    assert.equal(score(first), 0.8);
+    sheet.properties.gridProperties = original;
+  }
+  assert.match(await report(2), /أبعاد تبويب خطة المهام غير صالحة أو لا تطابق البيانات المقروءة/u);
+  // Even hidden trailing data beyond the advertised width is contradictory.
+  week.data[0].rowData[7].values.push({ note: 'private-grid' });
+  await assert.rejects(sync(), /invalid or inconsistent grid dimensions/u);
+  week.data[0].rowData[7].values.pop();
+  // Valid repaired read targets exactly D8, with formula and manual notes intact.
+  now += 60_000;
+  await sync();
+  assert.equal(score(first), 0.6);
+  assert.deepEqual(writes.map(item => item.id), [ids[0]]);
+  assert.deepEqual(writes[0].requests.map(r => r.updateCells.start), [{ sheetId: 2, rowIndex: 7, columnIndex: 3 }]);
+  assert.deepEqual(week.data[0].rowData[7].values[4], first.formula);
+  assert.deepEqual(week.data[0].rowData[7].values[5], first.manual);
+  assert.equal(status().issue, undefined);
+});
+
+test('a truncated last plan section uses actual grid capacity before inserting overflow', async t => {
+  const db = openDb();t.after(() => db.close());
+  const trainer = { id: 'a', name: 'مدرب أول', google_sheets: { '2026-01': 'fixture-grid-book' } };
+  loadTrainers(db, [trainer]);
+  for (const id of [1,2]) {
+    db.prepare("INSERT INTO tasks(id,trainer_id,title,due_at) VALUES (?,'a','private title','2026-01-25T10:00:00Z')").run(id);
+    db.prepare(`INSERT INTO messages(id,message_key,trainer_id,type,review,task_id,original_text,received_at)
+      VALUES (?,?,'a','request','recorded',?,'يرجى إرسال التقرير','2026-01-23T10:00:00Z')`).run(id,'fixture:'+id,id);
+  }
+  const { workbook } = fakeWorkbook(trainer.name,1,2026);
+  const sheet = workbook.sheets[0], rows = sheet.data[0].rowData;
+  const heading = rows.findIndex(row => row.values[0]?.userEnteredValue?.stringValue === 'الأسبوع 4');
+  const start = heading + 2;
+  rows.splice(start); // Google can omit all trailing blank rows.
+  sheet.properties.gridProperties = { rowCount: start + 1, columnCount: 5 };
+  const writes = [], now = new Date('2026-01-23T12:00:00Z');
+  const api = { async read() { return workbook; }, async write(_id, requests) { writes.push(...requests); } };
+  const sync = () => syncTrainerSheets(db, sheetTargets([trainer]), api, now, () => now.getTime());
+  await sync();
+  const changes = writes.filter(r => r.updateCells && r.updateCells.start.sheetId === 0);
+  const insert = writes.find(r => r.insertDimension)?.insertDimension.range;
+  assert.deepEqual(insert, { sheetId: 0, dimension: 'ROWS', startIndex: start, endIndex: start + 1 });
+  assert.ok(changes.length > 0 && changes.every(r => r.updateCells.start.rowIndex === start));
+  assert.ok(changes.every(r => r.updateCells.start.columnIndex < 5));
+  // With no in-grid task row, never generate an out-of-grid direct update.
+  sheet.properties.gridProperties.rowCount = start;
+  db.prepare("UPDATE tasks SET due_at='2026-01-26T10:00:00Z' WHERE id=1").run();
+  writes.length = 0;
+  await assert.rejects(sync(), /Plan week has no valid task slot/u);
+  assert.deepEqual(writes, []);
 });
 
 test('Sheets does not plan or write changes using a different workbook response', async t => {

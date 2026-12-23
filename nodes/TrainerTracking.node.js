@@ -130,7 +130,7 @@ function googleSheetsApi(context) {
     async read(id) {
       const workbook = await request('Google Sheets read', {
         method: 'GET', url: endpoint + encodeURIComponent(id),
-        qs: { fields: 'spreadsheetId,sheets(properties(sheetId,title,gridProperties(rowCount)),data(startRow,startColumn,rowData(values(userEnteredValue,note,dataValidation))))' },
+        qs: { fields: 'spreadsheetId,sheets(properties(sheetId,title,gridProperties(rowCount,columnCount)),data(startRow,startColumn,rowData(values(userEnteredValue,note,dataValidation))))' },
       });
       // A workbook with similar tabs is not proof that it is the requested file.
       if (workbook?.spreadsheetId !== id) throw new UnverifiedSpreadsheetError();

@@ -237,7 +237,7 @@ function writeCell(requests, sheetId, rowIndex, columnIndex, cell, key, value) {
   requests.push(update);
 }
 
-function planSections(rows) {
+function planSections(rows, rowCount) {
   const sections = rows.flatMap((row, index) => {
     const title = sheetText(textOf(row.values?.[0]));
     const week = title.startsWith('الاسبوع ') ? sheetWeek(title) : 0;
@@ -247,7 +247,7 @@ function planSections(rows) {
   });
   return sections.map((section, index) => {
     const next = sections[index + 1];
-    return { ...section, end: next ? next.index - 1 : Math.max(section.start + 3, rows.length) };
+    return { ...section, end: next ? next.index - 1 : Math.min(rowCount, Math.max(section.start + 3, rows.length)) };
   });
 }
 
@@ -287,7 +287,7 @@ function trackPlanDeadline(observation, row) {
 
 function writePlan(requests, sheet, plans, protectedDeadlines, staleDeadlines) {
   const rows = rowsOf(sheet);
-  const sections = planSections(rows);
+  const sections = planSections(rows, sheet.properties.gridProperties.rowCount);
   if (sections.map(section => section.week).join(',') !== '1,2,3,4') {
     throw new TemplateError('Invalid trainer plan sections', 'plan_sections');
   }
@@ -500,12 +500,18 @@ function verifyGridOrigin(sheet, week = null) {
       (grid.startColumn !== undefined && grid.startColumn !== 0)) {
     throw new TemplateError('Workbook: grid does not have a verified A1 origin', 'sheet_grid_origin', week);
   }
+  const { rowCount, columnCount } = sheet.properties?.gridProperties ?? {};
+  const dimensions = () => new TemplateError('Workbook: invalid or inconsistent grid dimensions', 'sheet_grid_dimensions', week);
+  if (!Number.isSafeInteger(rowCount) || rowCount < 1 ||
+      !Number.isSafeInteger(columnCount) || columnCount < (week == null ? 5 : 6) ||
+      grid.rowData.length > rowCount) throw dimensions();
   // A malformed value can't prove a cell is empty. Validate returned
   // row/cell shapes before the planner can reuse or clear any cell.
   const object = value => value != null && typeof value === 'object' && !Array.isArray(value);
   const invalid = () => new TemplateError('Workbook: invalid row or cell data', 'sheet_grid_shape', week);
   for (const row of grid.rowData) {
     if (!object(row) || (row.values !== undefined && !Array.isArray(row.values))) throw invalid();
+    if ((row.values?.length ?? 0) > columnCount) throw dimensions();
     for (const cell of row.values ?? []) {
       // A sparse array slot is an omitted position, not a returned value.
       if (cell === undefined) continue;
