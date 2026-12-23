@@ -102,6 +102,7 @@ function initSchema(db) {
     CREATE INDEX IF NOT EXISTS corrections_by_trainer_received_v2 ON messages(trainer_id,(${received}) IS NULL,${received},id)
       WHERE ${awaitingCorrection('')};
     CREATE INDEX IF NOT EXISTS pending_cards ON messages(id) WHERE pending_view IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS pending_cards_by_trainer ON messages(trainer_id,id) WHERE pending_view IS NOT NULL;
     -- Archive scans stream in forwarding order, keeping unreadable dates last.
     CREATE INDEX IF NOT EXISTS archive_by_received_v2 ON messages((${received}) IS NULL,${received},id);
     DROP INDEX IF EXISTS archive_by_received;

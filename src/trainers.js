@@ -70,11 +70,12 @@ function canSelectTrainer(db, message, id) {
  *   includeInactiveWithReplyState?: 'review' | 'excluded' | null,
  *   includeInactiveWithCorrection?: boolean | 'blocked',
  *   includeInactiveWithIntake?: boolean,
+ *   includeInactiveWithPendingCards?: 'card_queue' | 'unconfirmed_card_queue' | 'blocked_card_queue' | null,
  *   includeInactiveForArchive?: boolean
  * }} [options]
  */
 function trainerChoices(db, alias, {
-  includeInactiveWithOpenTasks = false, includeInactiveWithReplyState = null, includeInactiveWithCorrection = false, includeInactiveWithIntake = false, includeInactiveForArchive = false,
+  includeInactiveWithOpenTasks = false, includeInactiveWithReplyState = null, includeInactiveWithCorrection = false, includeInactiveWithIntake = false, includeInactiveWithPendingCards = null, includeInactiveForArchive = false,
 } = {}) {
   const openScope = includeInactiveWithOpenTasks ? `OR ${openHistory}` : '';
   const replyFilter = includeInactiveWithReplyState === 'review' ? awaitingReview()
@@ -89,8 +90,14 @@ function trainerChoices(db, alias, {
   const intakeHistory = includeInactiveWithIntake ? `OR EXISTS (
     SELECT 1 FROM messages m WHERE m.trainer_id=trainers.id AND ${awaitingIntake()}
   )` : '';
+  const cardFilter = includeInactiveWithPendingCards === 'unconfirmed_card_queue'
+    ? 'AND m.card_id IS NULL AND m.card_creation_unconfirmed=1'
+    : includeInactiveWithPendingCards === 'blocked_card_queue' ? `AND (${brokenRequestCardLink()})` : '';
+  const cardHistory = includeInactiveWithPendingCards ? `OR EXISTS (
+    SELECT 1 FROM messages m WHERE m.trainer_id=trainers.id AND m.pending_view IS NOT NULL ${cardFilter}
+  )` : '';
   const rows = db.prepare(`SELECT id, name, alias, telegram_id, active FROM trainers
-    WHERE ${includeInactiveForArchive ? "1" : "active=1"} ${openScope} ${replyHistory} ${correctionHistory} ${intakeHistory} ORDER BY name, id`).all();
+    WHERE ${includeInactiveForArchive ? "1" : "active=1"} ${openScope} ${replyHistory} ${correctionHistory} ${intakeHistory} ${cardHistory} ORDER BY name, id`).all();
   return trainersMatchingAlias(rows, alias);
 }
 

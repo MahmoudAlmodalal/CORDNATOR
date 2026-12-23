@@ -401,12 +401,6 @@ function parsePendingRequest(message) {
   }
   const argument = input.match(/^\/pending\s+([\s\S]+)$/u)?.[1];
   if (argument == null) return null;
-  const cards = filterLabel(argument).match(/^(?:بطاقات|cards)(?: (بلا تاكيد|unconfirmed|موقوفة|blocked))?(?: (?:بعد|after) (.+))?$/u);
-  if (cards) {
-    const blocked = ['موقوفة', 'blocked'].includes(cards[1]);
-    return { filter: blocked ? 'blocked_card_queue' : cards[1] ? 'unconfirmed_card_queue' : 'card_queue',
-      after: readCursorNumber(cards[2]) };
-  }
   const scope = parseTrainerScope(argument);
   if (scope) return { filter: 'all', ...scope };
   // Put the filter before the selector so a trainer's multiword name is unambiguous.
@@ -414,6 +408,12 @@ function parsePendingRequest(message) {
   const filterText = split === -1 ? argument : argument.slice(0, split);
   const scoped = split === -1 ? null : parseTrainerScope(argument.slice(split + 1));
   if (split !== -1 && !scoped) return { filter: 'invalid' };
+  const cards = filterLabel(filterText).match(/^(?:بطاقات|cards)(?: (بلا تاكيد|unconfirmed|موقوفة|blocked))?(?: (?:بعد|after) (.+))?$/u);
+  if (cards) {
+    const blocked = ['موقوفة', 'blocked'].includes(cards[1]);
+    return { filter: blocked ? 'blocked_card_queue' : cards[1] ? 'unconfirmed_card_queue' : 'card_queue',
+      after: readCursorNumber(cards[2]), ...scoped };
+  }
   const groupedKpi = filterLabel(filterText).match(/^(?:تقييمات مجمعة|grouped kpi)(?: (?:بعد|after) (.+))?$/u);
   if (groupedKpi) return { filter: 'grouped_kpi', after: readCursorNumber(groupedKpi[1]), ...scoped };
   const legacy = filterLabel(filterText).match(/^(?:تقييمات قديمة|legacy kpi)(?: (?:بعد|after) (.+))?$/u);
@@ -694,24 +694,38 @@ const blockedCardReasons = {
 const unconfirmedCardCommand = '/pending بطاقات بلا تأكيد';
 const unconfirmedCardSql = 'card_id IS NULL AND card_creation_unconfirmed=1';
 
-function pendingCardCounts(db, includeBlocked = false) {
-  const blocked = includeBlocked ? `, count(*) FILTER (WHERE ${brokenRequestCardLink()}) AS blocked` : '';
-  return db.prepare(`SELECT count(*) AS total, count(*) FILTER (WHERE ${unconfirmedCardSql}) AS unconfirmed${blocked}
-    FROM messages m WHERE m.pending_view IS NOT NULL`).get();
+const pendingCardViews = {
+  card_queue: { command: '/pending بطاقات' },
+  unconfirmed_card_queue: { command: unconfirmedCardCommand, onlyUnconfirmed: true },
+  blocked_card_queue: { command: blockedCardCommand, onlyBlocked: true },
+};
+
+function pendingCardCommand(view, after, trainerId) {
+  return `${view.command}${after === undefined ? '' : ` بعد ${after}`}${trainerId == null ? '' : ` id ${trainerId}`}`;
 }
 
-function pendingCardReport(db, now, after, filter) {
-  const onlyUnconfirmed = filter === 'unconfirmed_card_queue';
-  const onlyBlocked = filter === 'blocked_card_queue';
-  const command = onlyBlocked ? blockedCardCommand : onlyUnconfirmed ? unconfirmedCardCommand : '/pending بطاقات';
-  if (after !== undefined && (!Number.isSafeInteger(after) || after <= 0)) {
-    return `رقم المتابعة غير صالح. ابدأ من جديد بالأمر ${command}.`;
+function pendingCardCounts(db, includeBlocked = false, trainerId) {
+  const blocked = includeBlocked ? `, count(*) FILTER (WHERE ${brokenRequestCardLink()}) AS blocked` : '';
+  return db.prepare(`SELECT count(*) AS total, count(*) FILTER (WHERE ${unconfirmedCardSql}) AS unconfirmed${blocked}
+    FROM messages m WHERE m.pending_view IS NOT NULL${trainerId == null ? '' : ' AND m.trainer_id=?'}`)
+    .get(...(trainerId == null ? [] : [trainerId]));
+}
+
+function pendingCardReport(db, now, after, view, trainer) {
+  const { onlyUnconfirmed, onlyBlocked } = view;
+  const command = pendingCardCommand(view, undefined, trainer?.id);
+  if (trainer && after !== undefined) {
+    const anchor = db.prepare('SELECT trainer_id FROM messages WHERE id=?').get(after);
+    if (anchor && anchor.trainer_id !== trainer.id) {
+      return `رقم المتابعة غير متاح. ابدأ من جديد بالأمر ${command}.`;
+    }
   }
-  const counts = pendingCardCounts(db, onlyBlocked);
+  const counts = pendingCardCounts(db, onlyBlocked, trainer?.id);
   const total = onlyBlocked ? counts.blocked : onlyUnconfirmed ? counts.unconfirmed : counts.total;
   const heading = onlyBlocked ? blockedCardHeading
     : onlyUnconfirmed ? 'بطاقات جديدة بلا تأكيد وصول' : 'بطاقات بانتظار الإرسال أو التحديث';
-  if (!total) return `لا توجد ${heading}.`;
+  const scope = trainer ? ` لهذا المدرب: ${trainerNamePreview(trainer.name, 100)}` : '';
+  if (!total) return `لا توجد ${heading}${scope}.`;
   const cardFilter = onlyBlocked ? brokenRequestCardLink() : onlyUnconfirmed ? unconfirmedCardSql : '1';
   // Explain only rows already matched by the same predicate used to stop delivery.
   const reasonSql = onlyBlocked ? blockedCardReasonSql : 'NULL';
@@ -725,8 +739,9 @@ function pendingCardReport(db, now, after, filter) {
       ELSE 'card'
     END AS lookup
     FROM messages m WHERE m.pending_view IS NOT NULL AND (${cardFilter})
-      AND m.id>? ORDER BY m.id LIMIT ?`).all(after ?? 0, max + 1);
-  const lines = [`${heading}: ${total}`];
+      ${trainer ? 'AND m.trainer_id=?' : ''} AND m.id>? ORDER BY m.id LIMIT ?`)
+    .all(...(trainer ? [trainer.id] : []), after ?? 0, max + 1);
+  const lines = [`${heading}: ${total}${scope}`];
   if (!rows.length) return `لا توجد بطاقات أخرى بعد هذا الرقم. للعودة إلى البداية، أرسل ${command}.\n${lines[0]}`;
   let uncertain = false, uncertainRetryable = false, blocked = 0, retryable = 0;
   for (const { id, card_id, card_creation_unconfirmed, lookup, reason } of rows.slice(0, max)) {
@@ -746,7 +761,7 @@ function pendingCardReport(db, now, after, filter) {
     : 'قد تكون بطاقة بلا تأكيد ظهرت سابقًا؛ راجع المحادثة الخاصة.');
   if (onlyBlocked) lines.push('للمراجعة فقط؛ لا تُرسل هذه البطاقات قبل تصحيح رابط الطلب.');
   else {
-    if (blocked) lines.push(`البطاقات الموقوفة لا تُرسل قبل تصحيح رابط الطلب. للمراجعة: ${blockedCardCommand}`);
+    if (blocked) lines.push(`البطاقات الموقوفة لا تُرسل قبل تصحيح رابط الطلب. للمراجعة: ${pendingCardCommand(pendingCardViews.blocked_card_queue, undefined, trainer?.id)}`);
     if (retryable) {
       const unreadable = telegramRetryDelayUnreadable(db);
       lines.push(unreadable ? 'هذه القائمة لا تعيد الإرسال.' : 'هذه القائمة لا تعيد الإرسال؛ تحاول الجدولة تسليم البطاقات القابلة للإرسال.');
@@ -755,7 +770,7 @@ function pendingCardReport(db, now, after, filter) {
       else if (unreadable) lines.push('تعذّر قراءة مهلة Telegram؛ أُوقف الإرسال التلقائي للبطاقات القابلة للإرسال.');
     }
   }
-  if (rows.length > max) lines.push(`لبقية البطاقات: ${command} بعد ${rows[max - 1].id}`);
+  if (rows.length > max) lines.push(`لبقية البطاقات: ${pendingCardCommand(view, rows[max - 1].id, trainer?.id)}`);
   return lines.join('\n');
 }
 
@@ -936,9 +951,7 @@ function pendingPages(db, now, { filter, alias, localId, after, day, month, revi
   if (filter === 'invalid_unassigned_intake') {
     return [`لا تجمع فلتر «بلا مدرّب» مع وسم أو معرّف مدرّب. استخدم ${unassignedIntakeCommand} وحده.`];
   }
-  if (['card_queue', 'unconfirmed_card_queue', 'blocked_card_queue'].includes(filter)) {
-    return [pendingCardReport(db, now, after, filter)];
-  }
+  const cardView = Object.hasOwn(pendingCardViews, filter) ? pendingCardViews[filter] : null;
   const blockedCorrection = filter === 'blocked_correction';
   const correction = filter === 'correction' || blockedCorrection;
   const intake = filter === 'intake';
@@ -950,7 +963,8 @@ function pendingPages(db, now, { filter, alias, localId, after, day, month, revi
     : filter === 'grouped_kpi' ? groupedKpiCommand
     : correction || intake ? (cursor, id) => unresolvedCommand(correction, cursor, id, false, blockedCorrection)
     : replyView ? (cursor, id) => reviewCommand(replyView, cursor, id, reviewKind)
-    : reminderView ? (cursor, id) => reminderReviewCommand(reminderView, cursor, id) : null;
+    : reminderView ? (cursor, id) => reminderReviewCommand(reminderView, cursor, id)
+    : cardView ? (cursor, id) => pendingCardCommand(cardView, cursor, id) : null;
   if (filter === 'invalid_month') return ['الشهر غير صالح. اكتب السنة بأربعة أرقام والشهر برقمين مثل /pending 2027-01.'];
   if (filter === 'invalid_date') return ['التاريخ غير صالح. اكتب تاريخًا موجودًا بصيغة السنة-الشهر-اليوم. مثال: /pending 2026-01-15.'];
   if (filter === 'invalid') return [`استخدم /pending لعرض الكل، أو /pending اليوم، أو /pending بكرا، أو /pending ٧ أيام، أو /pending 2026-01-15، أو /pending 2027-01، أو /pending متأخر، أو /pending بلا موعد، أو ${needsDeadlineCommand}، أو ${undatedByChoiceCommand}، أو ${invalidDeadlineCommand} للمواعيد التي تحتاج إلى تصحيح، أو /pending توضيح الموعد لاختيارات المواعيد، أو ${damagedDraftCommand} لمسودّات المواعيد غير المقروءة، أو /pending رد مقترح للتكليفات التي لها ردّ ينتظر التأكيد، أو /pending مراجعة لقائمة الردود، أو /pending تذكيرات للتذكيرات المستحقة غير المرسلة، أو /pending تأكيد التذكيرات لمراجعة سجلات التذكير غير المقروءة، أو /pending محاولات التذكير للمحاولات التي لم يصل تأكيدها. مثال لتصفية التكليفات: /pending اليوم #أحمد.`];
@@ -960,7 +974,7 @@ function pendingPages(db, now, { filter, alias, localId, after, day, month, revi
     const matches = alias ? trainerChoices(db, alias, {
       includeInactiveWithOpenTasks: !queueCommand || Boolean(reminderView) || filter === 'broken_request_links', includeInactiveWithReplyState: replyView ? filter : null,
       includeInactiveWithCorrection: blockedCorrection ? 'blocked' : correction,
-      includeInactiveWithIntake: intake, includeInactiveForArchive: filter === 'legacy_kpi' || filter === 'reply_classification_audit',
+      includeInactiveWithIntake: intake, includeInactiveWithPendingCards: cardView ? filter : null, includeInactiveForArchive: filter === 'legacy_kpi' || filter === 'reply_classification_audit',
     }).filter(option => filter !== 'legacy_kpi' || option.active || !legacyRecordedKpiRows(db, option.id, 0).next().done)
       : db.prepare('SELECT id,name,active FROM trainers WHERE id=?').all(localId);
     if (!matches.length) return ['لم أجد مدربًا مطابقًا. جرّب وسم المدرب أو معرّفه المحلي.'];
@@ -996,6 +1010,7 @@ function pendingPages(db, now, { filter, alias, localId, after, day, month, revi
   if (filter === 'grouped_kpi') return [groupedKpiReport(db, after, trainer)];
   if (correction || intake) return [unresolvedMessageReport(db, after, correction, trainer, false, blockedCorrection)];
   if (replyView) return [reviewReport(db, replyView, after, trainer, reviewKind)];
+  if (cardView) return [pendingCardReport(db, now, after, cardView, trainer)];
   if (reminderView) return [reminderReviewReport(db, now, reminderView, after, trainer)];
   const scopeText = trainer ? ` لهذا المدرب: ${trainerNamePreview(trainer.name, 100)}` : '';
   const dayRange = reportDayRange(now, { filter, day, month });

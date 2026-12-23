@@ -816,6 +816,61 @@ test('/pending lists unconfirmed new cards separately and preserves the filter o
   finally { db.close(); }
 });
 
+test('pending card views keep trainer scope, including counts and copied continuation', async t => {
+  const { request, options, filename } = fixture(t, db => db.exec(`
+    INSERT INTO trainers(id,name,alias,active) VALUES
+      ('a','مدرب أول','مشترك',1),('b','مدرب ثان','مشترك',1),('c','مدرب سابق','السابق',0);
+    WITH RECURSIVE samples(id) AS (SELECT 1 UNION ALL SELECT id+1 FROM samples WHERE id<46)
+    INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,pending_view,card_creation_unconfirmed)
+    SELECT id,'fixture:'||id,'محتوى خاص لا يظهر','2026-01-15T10:00:00Z',
+      CASE WHEN id<=44 AND id%2=0 THEN 'a' WHEN id<44 THEN 'b' WHEN id=45 THEN 'c' END,
+      CASE WHEN id IN (2,3) THEN 'request' ELSE 'note' END,
+      'recorded','{}', CASE WHEN id<=44 THEN 1 ELSE 0 END FROM samples;`));
+  options.trainers = [{ id: 'a', name: 'مدرب أول', alias: 'مشترك' }, { id: 'b', name: 'مدرب ثان', alias: 'مشترك' }];
+  const reports = [];
+  const api = { async send(text) { reports.push(text); }, async card() { assert.fail('must not send cards'); },
+    async upload() { assert.fail('must not export'); } };
+  const read = () => {
+    const db = openDb(filename);
+    try { return db.prepare("SELECT id, pending_view, card_id, card_creation_unconfirmed FROM messages WHERE message_key LIKE 'fixture:%' ORDER BY id").all(); }
+    finally { db.close(); }
+  };
+  const before = read();
+  const ids = () => [...reports.at(-1).matchAll(/• رسالة #(\d+)/gu)].map(match => Number(match[1]));
+  await request('/pending بطاقات id a', api, 81, 7, 'group');
+  await request('/pending بطاقات id a', api, 82, 99);
+  assert.equal(reports.length, 0);
+  await request('/pending بطاقات بلا تأكيد id a', api, 83);
+  assert.deepEqual(ids(), Array.from({ length: 20 }, (_, i) => (i+1)*2));
+  assert.match(reports.at(-1), /بلا تأكيد وصول: 22[^\n]*مدرب أول/u);
+  assert.match(reports.at(-1), /\/pending بطاقات بلا تأكيد بعد 40 id a/u);
+  await request('/pending بطاقات بلا تأكيد بعد ٤٠ id a', api, 84);
+  assert.deepEqual(ids(), [42,44]);
+  assert.doesNotMatch(reports.at(-1), /لبقية البطاقات/u);
+  await request('/pending بطاقات بلا تأكيد بعد ٤١ id a', api, 85);
+  assert.deepEqual(ids(), []);
+  assert.match(reports.at(-1), /ابدأ من جديد بالأمر \/pending بطاقات بلا تأكيد id a/u);
+  await request('/pending بطاقات بعد غلط id a', api, 86);
+  assert.match(reports.at(-1), /رقم المتابعة غير صالح[^\n]+\/pending بطاقات id a/u);
+  await request('/pending بطاقات موقوفة بعد ٤٠ #مشترك', api, 87);
+  assert.match(reports.at(-1), /من البداية/u);
+  assert.match(reports.at(-1), /\/pending بطاقات موقوفة id a/u);
+  assert.match(reports.at(-1), /\/pending بطاقات موقوفة id b/u);
+  assert.doesNotMatch(reports.at(-1), /بعد 40|• رسالة/u);
+  await request('/pending بطاقات موقوفة id a', api, 88);
+  assert.deepEqual(ids(), [2]);
+  await request('/pending بطاقات id a', api, 89);
+  assert.match(reports.at(-1), /للمراجعة: \/pending بطاقات موقوفة id a/u);
+  await request('/pending بطاقات #السابق', api, 90);
+  assert.deepEqual(ids(), [45]);
+  await request('/pending بطاقات بلا تأكيد #السابق', api, 91);
+  assert.match(reports.at(-1), /لم أجد مدربًا مطابقًا/u);
+  await request('/pending بطاقات بعد ٤٤', api, 92);
+  assert.deepEqual(ids(), [45,46]);
+  assert.ok(reports.every(text => !/محتوى خاص لا يظهر|fixture:/u.test(text)));
+  assert.deepEqual(read(), before);
+});
+
 test('/card retries only the requested pending card, including a recorded note', async t => {
   const { request, filename } = fixture(t, db => db.exec(`
     INSERT INTO trainers(id,name) VALUES ('a','أحمد');
