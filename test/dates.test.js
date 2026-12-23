@@ -4195,3 +4195,40 @@ test('compound written subtraction preserves the hour boundary, period and alter
     assert.equal(alternative.draft?.hour,null,ending);
   }
 });
+
+
+test('unmarked date-adjacent 24-hour clocks require an explicit minute unit', () => {
+  const anchor='2026-12-31T13:00:00Z';
+  for (const [clock,expected] of [
+    ['١٧ وخمس وعشرين دقيقة','2027-01-01T15:25:00.000Z'],
+    ['١٧ و٢٥ دقيقة','2027-01-01T15:25:00.000Z'],
+    ['١٧ ودقيقتين','2027-01-01T15:02:00.000Z'],
+    ['٠٠ ودقيقة','2026-12-31T22:01:00.000Z'],
+    ['٢٣ وتسع وخمسين دقيقة','2027-01-01T21:59:00.000Z'],
+  ]) {
+    for (const date of ['بكرا','٢٠٢٧-٠١-٠١']) {
+      assert.equal(parseDue('التسليم '+date+' '+clock,anchor).dueAt,expected,clock);
+    }
+  }
+  for (const suffix of ['وخمس وعشرين صفحة','و٢٥ صفحة','و٢٥']) {
+    assert.equal(parseDue('التسليم بكرا ١٧ '+suffix,anchor).dueAt,'2027-01-01T21:59:00.000Z',suffix);
+  }
+  for (const suffix of ['وستين دقيقة','و٦٠ دقيقة','وواحد وستين دقيقة']) {
+    const bad=parseDue('التسليم بكرا ١٧ '+suffix,anchor);
+    assert.equal(bad.dueAt,null,suffix);
+    assert.equal(bad.draft?.day,'2027-01-01',suffix);
+    assert.equal(bad.draft?.hour,null,suffix);
+  }
+  assert.equal(parseDue('التسليم بكرا ١٧ وخمس وعشرين دقيقة بتوقيت دبي',anchor).draft?.zoneReview,true);
+  for (const [first,ending] of [
+    ['١٧ وخمس وعشرين دقيقة','أو ١٨ ودقيقتين'],
+    ['١٧ وخمس وعشرين دقيقة','أو ١٨ إلا دقيقتين'],
+    ['١٧ إلا دقيقتين','أو ١٨ وخمس وعشرين دقيقة'],
+    ['١٧ وخمس وعشرين دقيقة','أو الساعة ١٨:٠٠'],
+    ['١٧ وخمس وعشرين دقيقة','أو بكرا ١٨ و٣٠ دقيقة'],
+  ]) {
+    const choice=parseDue('التسليم بكرا '+first+' '+ending,anchor);
+    assert.equal(choice.dueAt,null,first+' '+ending);
+    assert.equal(choice.draft?.hour,null,ending);
+  }
+});
