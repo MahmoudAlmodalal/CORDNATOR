@@ -248,7 +248,7 @@ function telegramStatusText(db, asOf) {
   if (invalidCardIds) lines.push(
     `سجلّات فيها رقم بطاقة غير صالح: ${invalidCardIds}. راجع المحادثة الخاصة والنسخة الاحتياطية قبل إعادة الإرسال.`);
   if (inconsistentCards) lines.push(
-    `سجلّات إرسال بطاقات غير متّسقة: ${inconsistentCards}. راجع المحادثة الخاصة والنسخة الاحتياطية قبل إعادة إرسال البطاقات.`);
+    `سجلّات إرسال بطاقات غير متّسقة: ${inconsistentCards}. تتوقف محاولة إرسال هذه البطاقات فقط. راجع المحادثة الخاصة والنسخة الاحتياطية قبل إعادة الإرسال.`);
   if (unreadableReminders) lines.push(
     `تعذّر قراءة تأكيد تذكير محفوظ: ${unreadableReminders}. قد يتكرّر تذكير سبق وصوله؛ راجع المحادثة قبل إعادة الإرسال يدويًا.`,
     `لعرض التكليفات المعنيّة: ${reminderReceiptCommand}`);

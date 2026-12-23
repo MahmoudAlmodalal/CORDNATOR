@@ -3870,7 +3870,11 @@ async function check(bundle, tooling, deliveryShard, deliveryScenarios) {
       deliverySeed.exec(`UPDATE messages SET pending_view=NULL WHERE id BETWEEN 9000 AND 9046;
         INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,pending_view,card_id) VALUES
           (9048,'fixture-card-scope:9048','بطاقة تجربة سليمة','2020-01-15T12:00:00Z','a','note','recorded','{}',NULL),
-          (9049,'fixture-card-scope:9049','بطاقة تجربة برقم غير صالح','2020-01-15T12:00:00Z','a','note','recorded','{}',0);`);
+          (9049,'fixture-card-scope:9049','بطاقة تجربة برقم غير صالح','2020-01-15T12:00:00Z','a','note','recorded','{}',0),
+          (9050,'fixture-card-scope:9050','سجل تجربة غير متسق','2020-01-15T12:00:00Z','a','note','recorded','{}',NULL),
+          (9053,'fixture-card-scope:9053','بطاقة تجربة بلا تأكيد','2020-01-15T12:00:00Z','a','note','recorded','{}',NULL);
+        UPDATE messages SET card_creation_unconfirmed=2 WHERE id=9050;
+        UPDATE messages SET card_creation_unconfirmed=1 WHERE id=9053;`);
     } finally { deliverySeed.close(); }
     const heldBefore = queueSnapshot().find(row => row.id === 9047);
     const deliverySends = sends.length, deliveryEdits = edits.length;
@@ -3879,6 +3883,9 @@ async function check(bundle, tooling, deliveryShard, deliveryScenarios) {
     await webhook({ message_id: 1877, text: '/card 9049' });
     assert.equal(sends.length, deliverySends + 2, 'manual lookup only sends the read-only notices');
     assert.ok(sends.slice(deliverySends).every(row => /رقمها المحفوظ غير صالح/u.test(row.text)));
+    await webhook({ message_id: 1879, text: '/card 9050' });
+    assert.equal(sends.length, deliverySends + 3);
+    assert.match(sends.at(-1).text, /سجلّ تأكيد وصولها غير متّسق/u);
     await restart();
     for (let check = 0; check < 2; check++) {
       const response = await runtime.dispatchFetch('https://worker.invalid/tick', {
@@ -3889,6 +3896,8 @@ async function check(bundle, tooling, deliveryShard, deliveryScenarios) {
     const newCards = sends.slice(deliverySends).filter(row => /^رسالة #90(?:47|48|49) ·/u.test(row.text));
     assert.equal(newCards.length, 1);
     assert.match(newCards[0].text, /^رسالة #9048 ·/u);
+    assert.equal(sends.slice(deliverySends).filter(row => /^رسالة #9050 ·/u.test(row.text)).length, 0);
+    assert.equal(sends.slice(deliverySends).filter(row => /^رسالة #9053 ·/u.test(row.text)).length, 1);
     assert.equal(edits.length, deliveryEdits);
     await runtime.dispose();
     runtime = undefined;
@@ -3898,8 +3907,12 @@ async function check(bundle, tooling, deliveryShard, deliveryScenarios) {
       const rows = verifyHeld.prepare('SELECT id,card_id,pending_view,card_creation_unconfirmed FROM messages WHERE id IN (9048,9049) ORDER BY id').all();
       assert.ok(rows[0].card_id > 0 && rows[0].pending_view == null);
       assert.deepEqual({ ...rows[1] }, { id: 9049, card_id: 0, pending_view: '{}', card_creation_unconfirmed: 0 });
+      const markerRows = verifyHeld.prepare('SELECT id,card_id,pending_view,card_creation_unconfirmed FROM messages WHERE id IN (9050,9053) ORDER BY id').all();
+      assert.deepEqual({ ...markerRows[0] }, { id: 9050, card_id: null, pending_view: '{}', card_creation_unconfirmed: 2 });
+      assert.ok(markerRows[1].card_id > 0 && markerRows[1].pending_view == null && markerRows[1].card_creation_unconfirmed === 0);
     } finally { verifyHeld.close(); }
     console.log('Local workerd skipped invalid saved card IDs and sent only the healthy neighbor after restart.');
+    console.log('Local workerd held the inconsistent receipt, while the genuinely unconfirmed card retried once.');
 
     const reminderSeed = new DatabaseSync(queuePath);
     try {

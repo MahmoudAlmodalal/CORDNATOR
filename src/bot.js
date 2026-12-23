@@ -11,7 +11,7 @@ const { transaction, markDirty } = require('./db');
 const { isRateLimit, telegramDefinitelyNotDelivered, ProviderRequestError,
   TelegramCredentialUnavailableError, TelegramSendUnconfirmedError } = require('./provider-errors');
 const { sqlExactInstant, sqlDeadline, instantMillis } = require('./sql-timestamps');
-const { invalidSavedCardIdSql } = require('./card-delivery-status');
+const { invalidSavedCardIdSql, inconsistentCardDelivery } = require('./card-delivery-status');
 const { unconfirmedCardCommand, brokenRequestReviewCommand } = require('./summary');
 
 const passiveCardUpdate = Symbol('passiveCardUpdate');
@@ -39,6 +39,7 @@ const useLatestCard = 'ما انحفظ اختيارك. افتح أحدث بطا�
 const directoryHeldTap = 'ما انحفظ اختيارك بسبب دليل المدرّبين. راجع /sync واضغط من جديد بعد ما ينصلح.';
 const brokenRequestCardNotice = 'تعذّر فتح البطاقة: رابط الطلب المحفوظ للتكليف غير صالح.';
 const invalidCardIdNotice = 'ما انرسلت البطاقة: رقمها المحفوظ غير صالح. راجع المحادثة الخاصة والنسخة الاحتياطية.';
+const inconsistentCardNotice = 'ما انرسلت البطاقة: سجلّ تأكيد وصولها غير متّسق. راجع المحادثة الخاصة والنسخة الاحتياطية.';
 const brokenRequestEditReason = 'ما انحفظ التعديل. رابط الطلب المحفوظ غير صالح.';
 const oldBrokenRequestTapNotice = 'ما انحفظ التعديل. رابط الطلب المحفوظ كان غير صالح وقت المحاولة. بعد تصحيح الرابط، افتح البطاقة من جديد.';
 const requestLinkNotice = (db, id, reason) => {
@@ -292,6 +293,9 @@ async function showCard(db, api, message, { kind, id }) {
     // unsafe SQLite integer or silently reinterpret it as an unbound card.
     const binding = db.prepare(`SELECT card_id FROM messages WHERE id=? AND NOT (${invalidSavedCardIdSql()})`).get(row.id);
     if (!binding) return { notice: invalidCardIdNotice };
+    if (db.prepare(`SELECT 1 FROM messages WHERE id=? AND (${inconsistentCardDelivery})`).get(row.id)) {
+      return { notice: inconsistentCardNotice };
+    }
     // A lookup does not change the card, so its displayed buttons stay valid
     // even if Telegram is temporarily unreachable.
     db.prepare("UPDATE messages SET pending_view=COALESCE(pending_view, card_view, '{}') WHERE id=?").run(row.id);
@@ -458,7 +462,7 @@ async function deliverCard(db, api, id) {
   // Filter in SQLite before loading the row: decoding a corrupt binding
   // may throw and treating it as null could create a duplicate card.
   const m = db.prepare(`SELECT *, ${sqlExactInstant('original_at')} AS original_instant
-    FROM messages WHERE id=? AND NOT (${invalidSavedCardIdSql()})`).get(id);
+    FROM messages WHERE id=? AND NOT (${invalidSavedCardIdSql()}) AND NOT (${inconsistentCardDelivery})`).get(id);
   // Leave a broken request visible in the queue but do not send it or
   // mark it delivered. Other queued cards can still be delivered.
   if (m?.pending_view == null || (m.type === 'request' && requestCardLinkIsBroken(db, id))) return;
