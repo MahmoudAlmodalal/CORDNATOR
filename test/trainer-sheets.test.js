@@ -8493,6 +8493,7 @@ test('/sync explains a genuinely unplaced KPI note without suggesting a workbook
     async text => scoped.push(text), () => now.getTime());
   assert.equal(scoped[0].match(/ملاحظات أخرى لهذا المدرّب/g)?.length, 1);
   assert.match(scoped[0], /ملاحظات أخرى لهذا المدرّب[^\n]+\/kpicard 43، \/correction 44، \/kpicard 48/u);
+  assert.match(scoped[0], /تقييمات محفوظة لم يُحدَّد شهرها حاليًا: 5 · منها مسودّات تصحيح غير مطبّقة: 2/u);
   assert.doesNotMatch(scoped[0], /\/(?:kpicard|correction) (?:45|46|47|49)\b|٨٧٪|fixture-sample/u);
   assert.ok(scoped[0].length <= 4096);
   const broad = [];
@@ -8510,6 +8511,11 @@ test('/sync explains a genuinely unplaced KPI note without suggesting a workbook
   await sendSyncReport(db, directory, { message_id: 917, chat: { id: 7 } }, { month: '' },
     async text => stale.push(text), () => now.getTime());
   assert.doesNotMatch(stale[0], /لم يُحدَّد شهرها: \/sync id a/u);
+  const stillBlocked = [];
+  await sendSyncReport(db, directory, { message_id: 918, chat: { id: 7 } }, { month: '', localId: 'a' },
+    async text => stillBlocked.push(text), () => now.getTime());
+  assert.match(stillBlocked[0], /تقييمات محفوظة لم يُحدَّد شهرها حاليًا: 4 · منها مسودّات تصحيح غير مطبّقة: 1/u);
+  assert.doesNotMatch(stillBlocked[0], /مدرّب آخر|٨٧٪|fixture-sample/u);
   db.prepare('UPDATE messages SET received_at=? WHERE id=41').run(before.received_at);
   assert.deepEqual(snapshot(), originalRows);
   assert.deepEqual(writes, ['fake-other-january']);
@@ -8580,4 +8586,64 @@ test('unlinked KPI pages and sync totals use the same archived eligibility and h
   assert.deepEqual(unlinkedKpiPage(db,'a',new Set(['2026-12',month]),month),{rows:[],stats:{count:0,badDates:0,corrections:0}});
   assert.deepEqual(snapshot(),saved);
   assert.doesNotMatch(JSON.stringify([first,next]),/private|٨٠|جودة|bad"/u);
+});
+
+test('unplaced KPI review pages find all implicit date blockers beyond the bounded diagnostic sample', async t => {
+  const { unplacedKpiPage, unplacedKpiReviewSample } = require('../src/trainer-sheet-data');
+  const db=openDb();
+  t.after(()=>db.close());
+  const trainers=[{id:'a',name:'Synthetic A',google_sheets:{'2026-12':'fixture-dec','2027-01':'fixture-jan'}},
+    {id:'b',name:'Synthetic B',google_sheets:{'2027-01':'fixture-other'}}];
+  loadTrainers(db,trainers);
+  const put=db.prepare(`INSERT INTO messages(id,message_key,trainer_id,original_text,original_at,received_at,type,review,draft)
+    VALUES (?,?,?,?,?,?,?,?,?)`);
+  const implicit='تقييم جودة الشرح للأسبوع ١: ٨٧٪';
+  const explicit='تقييم جودة الشرح للأسبوع ١ شهر ٢٠٢٧-٠١: ٨٧٪';
+  const add=(id,text=implicit,trainer='a',original='bad',received='bad',type='note',review='recorded',draft=null)=>
+    put.run(id,'private-fixture:'+id,trainer,text,original,received,type,review,draft);
+  db.exec('BEGIN');
+  for(let id=1;id<=128;id++) add(id,'non-evaluation private note');
+  for(let id=129;id<=141;id++) add(id,implicit,'a','2026-02-30T12:00:00Z','2027-01-01T10:00:00', 'note','recorded',id===140?'{}':null);
+  add(142,explicit);
+  add(143,implicit,'b');
+  add(144,implicit,'a','bad','2027-01-01T10:00:00Z');
+  add(145,implicit,'a','2027-01-01T10:00:00Z','bad');
+  add(146,implicit,'a','bad','bad','reply');
+  add(147,implicit,'a','bad','bad','note','pending');
+  add(148,implicit.replace('٨٧٪','١٠١٪'));
+  add(149,'ملاحظة جودة التلاخيص للأسبوع ١: private comment');
+  add(150,'ملاحظة جودة التلاخيص للأسبوع ١:   ');
+  db.exec('COMMIT');
+  const snapshot=()=>db.prepare('SELECT * FROM messages ORDER BY id').all();
+  const before=snapshot();
+  assert.deepEqual(unplacedKpiReviewSample(db,'a',new Set()),[], 'old diagnostic deliberately scans only the first 128 candidates');
+  const first=unplacedKpiPage(db,'a');
+  assert.deepEqual(first.stats,{count:14,corrections:1});
+  assert.deepEqual(first.rows.map(r=>r.id),Array.from({length:11},(_,i)=>129+i));
+  const next=unplacedKpiPage(db,'a',138);
+  assert.deepEqual(next,{rows:[
+    {id:139,editing:false},{id:140,editing:true},{id:141,editing:false},{id:149,editing:false},
+  ],stats:null});
+  assert.deepEqual(unplacedKpiPage(db,'b').rows,[{id:143,editing:false}]);
+  assert.deepEqual(unplacedKpiPage(db,'a',149),{rows:[],stats:null});
+  assert.doesNotMatch(JSON.stringify([first,next]),/private|٨٧|جودة|bad/u);
+  let preflight;
+  const message={message_id:12345,chat:{id:7},text:'/sync id a'};
+  await sendSyncReport(db,trainers,message,parseSyncRequest(message),async text=>{preflight=text;},
+    ()=>Date.parse('2027-01-02T10:00:00Z'));
+  assert.match(preflight,/تقييمات محفوظة لم يُحدَّد شهرها حاليًا: 14 · منها مسودّات تصحيح غير مطبّقة: 1/u);
+  assert.match(preflight,/بلا نتيجة مسجّلة: 2/u);
+  assert.doesNotMatch(preflight,/Synthetic B|private|٨٧|جودة|bad/u);
+  assert.ok(preflight.length<=4096);
+
+  assert.throws(()=>sheetRecordsByMonth(db,'a',['2026-12','2027-01'],new Date('2027-01-02T10:00:00Z')),
+    error=>error.issue?.noteId===129 && error.issue.monthUnknown===true);
+  // Repair only the first recorded date; other genuine blockers stay discoverable.
+  db.prepare("UPDATE messages SET received_at='2027-01-01T10:00:00Z' WHERE id=129").run();
+  assert.equal(unplacedKpiPage(db,'a').stats.count,13);
+  assert.equal(unplacedKpiPage(db,'a').rows[0].id,130);
+  assert.throws(()=>sheetRecordsByMonth(db,'a',['2026-12','2027-01'],new Date('2027-01-02T10:00:00Z')),
+    error=>error.issue?.noteId===130 && error.issue.monthUnknown===true);
+  db.prepare("UPDATE messages SET received_at='2027-01-01T10:00:00' WHERE id=129").run();
+  assert.deepEqual(snapshot(),before);
 });

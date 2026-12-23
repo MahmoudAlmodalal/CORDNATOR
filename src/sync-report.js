@@ -17,7 +17,7 @@ const { parseTrainerScope, trainersMatchingAlias, oneLineTrainerName } = require
 const { awaitingIntake, isForwarded, brokenRequestCardLink } = require('./archive');
 const { awaitingReview } = require('./replies');
 const { awaitingCorrection } = require('./corrections');
-const { kpiLabels, unlinkedKpiGroups, unlinkedPlanMonths, unresolvedPlanWeeks, planPlacementPreview, currentPlanDate, currentKpiDate, unplacedKpiReviewSample, archivedKpiHoldContext, groupedKpiIds } = require('./trainer-sheet-data');
+const { kpiLabels, unlinkedKpiGroups, unlinkedPlanMonths, unresolvedPlanWeeks, planPlacementPreview, currentPlanDate, currentKpiDate, unplacedKpiReviewSample, unplacedKpiPage, archivedKpiHoldContext, groupedKpiIds } = require('./trainer-sheet-data');
 const { planMissingCommand, planConflictsCommand, kpiMissingCommand } = require('./plan-missing-report');
 const { kpiHoldRecordStatus, kpiHoldRecordWarning, activeKpiHoldReceipts } = require('./kpi-hold-receipt');
 
@@ -905,6 +905,15 @@ function buildReport(db, trainers, { month, alias, localId, splitLine }, asOf, {
     }
   }
   if (trainer && text.length <= 3850) {
+    // A previous issue identifies only one note. The scoped local count
+    // can surface other blockers even before a scheduled check has seen them.
+    const { stats } = unplacedKpiPage(db, trainer.id, 0, 0);
+    if (stats.count) {
+      const local = `\nتقييمات محفوظة لم يُحدَّد شهرها حاليًا: ${stats.count}`
+        + (stats.corrections ? ` · منها مسودّات تصحيح غير مطبّقة: ${stats.corrections}` : '')
+        + '؛ قد تمنع تحديث ملفات المدرّب. راجع الأرشيف قبل المزامنة.';
+      if (text.length + local.length <= 4096) text += local;
+    }
     const historical = new Set(states.map(({ state: { issue } }) =>
       issue?.code === 'record_date' && 'monthUnknown' in issue && issue.monthUnknown === true
         ? issue.noteId : null).filter(Number.isSafeInteger));

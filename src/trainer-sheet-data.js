@@ -440,20 +440,47 @@ function currentKpiDate(db, trainerId, month, noteId) {
   return { status: message.editing ? 'editing' : 'invalid', binding: kpiHoldBinding(message, month) };
 }
 
+function* unplacedKpiRows(db, trainerId, after = 0, candidateLimit = null, alreadyShown = null) {
+  // Only recorded notes with neither a valid original nor receipt timestamp.
+  // No explicit month can be inferred from these notes. The writer refuses
+  // to update the trainer's workbooks until that ambiguity is resolved.
+  const notes = db.prepare(`SELECT id,original_text,draft IS NOT NULL AS editing
+    FROM messages WHERE trainer_id=? AND type='note' AND review='recorded'
+    AND (${messageInstant()}) IS NULL${after > 0 ? ' AND id>?' : ''} ORDER BY id${candidateLimit == null ? '' : ' LIMIT ?'}`);
+  const args = [trainerId, ...(after > 0 ? [after] : []), ...(candidateLimit == null ? [] : [candidateLimit])];
+  for (const note of notes.iterate(...args)) {
+    if (alreadyShown?.has(note.id)) continue;
+    const entry = readKpi(note.original_text, true, null, true)?.entry;
+    if (!entry || entry.month) continue;
+    // Return only card metadata; the parser's eligibility-only path never
+    // reconstructs the score/comment body for the report.
+    yield { id: note.id, editing: Boolean(note.editing) };
+  }
+}
+
 function unplacedKpiReviewSample(db, trainerId, alreadyShown) {
   const sample = [];
   // Bound the scan of ambiguous archived dates as well as the visible list.
   // This is a sample, not a count of all blockers.
-  for (const note of db.prepare(`SELECT id,original_text,draft IS NOT NULL AS editing
-    FROM messages WHERE trainer_id=? AND type='note' AND review='recorded'
-    AND (${messageInstant()}) IS NULL ORDER BY id LIMIT 128`).iterate(trainerId)) {
-    if (alreadyShown.has(note.id)) continue;
-    const entry = readKpi(note.original_text, true, null, true)?.entry;
-    if (!entry || entry.month || (!note.editing && !kpiEntry(note.original_text))) continue;
-    sample.push({ id: note.id, editing: Boolean(note.editing) });
+  for (const row of unplacedKpiRows(db, trainerId, 0, 128, alreadyShown)) {
+    sample.push(row);
     if (sample.length === 3) break;
   }
   return sample;
+}
+
+function unplacedKpiPage(db, trainerId, after = 0, limit = 11) {
+  const rows = [];
+  const stats = after === 0 ? { count: 0, corrections: 0 } : null;
+  for (const row of unplacedKpiRows(db, trainerId, after)) {
+    if (stats) {
+      stats.count++;
+      if (row.editing) stats.corrections++;
+    }
+    if (rows.length < limit) rows.push(row);
+    if (!stats && rows.length >= limit) break;
+  }
+  return { rows, stats };
 }
 
 function staleKpiHoldCounts(db) {
@@ -934,4 +961,4 @@ function sheetRecordsByMonth(db, trainerId, months, now, targetsByMonth = new Ma
 }
 
 module.exports = { RecordDateError, RecordLinkError, PlanWeekConflictError, kpiEntry, inspectKpi, explicitKpiMonth, inspectKpiGroup, hasMultipleKpiScores, legacyRecordedKpiReason, legacyRecordedKpiRows, hasNumberedKpiHeading, groupedKpiCandidate, groupedKpiIds, groupedKpiAcknowledged, setGroupedKpiAcknowledged, invalidateGroupedKpiAcknowledgement, invalidGroupedKpiAcknowledgementCount, staleKpiHoldCounts, kpiLabels, kpiRow, explicitKpiArchiveDateStatus, implicitKpiPeriod, sheetRecordsByMonth,
-  sheetText, sheetWeek, unlinkedPlanMonths, unlinkedPlanMonthStats, unlinkedPlanTasks, unresolvedPlanWeeks, unresolvedPlanWeekPage, unlinkedKpiGroups, unlinkedKpiPage, planPlacementPreview, currentPlanDate, currentKpiDate, unplacedKpiReviewSample, ineligiblePlanWeekChoiceCount, planWeekConflictContext, kpiHoldContext, kpiHoldCorrectionTrainer, archivedKpiHoldContext };
+  sheetText, sheetWeek, unlinkedPlanMonths, unlinkedPlanMonthStats, unlinkedPlanTasks, unresolvedPlanWeeks, unresolvedPlanWeekPage, unlinkedKpiGroups, unlinkedKpiPage, planPlacementPreview, currentPlanDate, currentKpiDate, unplacedKpiReviewSample, unplacedKpiPage, ineligiblePlanWeekChoiceCount, planWeekConflictContext, kpiHoldContext, kpiHoldCorrectionTrainer, archivedKpiHoldContext };
