@@ -10857,3 +10857,78 @@ for(const legacy of [false,true]) test(`lost first Sheets write stays pending if
   assert.equal(status().pendingWrite,undefined);
   await sync();assert.deepEqual(reads,[ids[0]]);
 });
+
+test('a damaged redundant attempt marker stays visible without authorizing cleanup of an empty former workbook',async t=>{
+  const {sheetSyncBackupWarnings}=require('../src/trainer-sheets');
+  const {MissingSheetsConfirmationError}=require('../src/provider-errors');
+  const db=openDb();t.after(()=>db.close());
+  const trainer={id:'a',name:'مدرب تجريبي',google_sheets:{'2026-01':'synthetic-private-jan','2026-02':'synthetic-private-feb'}};
+  loadTrainers(db,[trainer]);
+  db.exec(`INSERT INTO tasks(id,trainer_id,title,due_at) VALUES(1,'a','private fixture task','2026-01-02T10:00:00Z');
+    INSERT INTO messages(id,message_key,trainer_id,type,review,task_id,original_text,received_at) VALUES
+    (1,'fixture:1','a','request','recorded',1,'يرجى إرسال التقرير','2026-01-01T10:00:00Z');`);
+  const ids=Object.values(trainer.google_sheets),books=[fakeWorkbook(trainer.name,1,2026),fakeWorkbook(trainer.name,2,2026)];
+  const [oldRows,newRows]=books.map(x=>x.workbook.sheets[0].data[0].rowData);
+  const key='google_sheets:'+ids[0],statusKey='google_sheets_status:'+ids[0];
+  const get=db.prepare('SELECT value FROM settings WHERE key=?'),set=db.prepare('UPDATE settings SET value=? WHERE key=?');
+  let now=Date.parse('2026-01-01T12:00:00Z'),reads=[],writes=[],lose=true,fail=false;
+  const sync=()=>syncTrainerSheets(db,sheetTargets([trainer]),{
+    async read(id){reads.push(id);if(fail&&id===ids[0])throw Error('synthetic read failure');return structuredClone(books[ids.indexOf(id)].workbook);},
+    async write(id,requests){writes.push(id);applyCellChanges(books[ids.indexOf(id)].workbook,requests);
+      if(lose&&id===ids[0]){lose=false;throw new MissingSheetsConfirmationError();}},
+  },new Date(now),()=>now);
+  const status=()=>sheetSyncStatus(db,ids[0],now);
+  const report=async(message_id,month)=>{
+    const m={message_id,text:'/sync '+month+' id a',chat:{id:7,type:'private'}},out=[];
+    await sendSyncReport(db,[trainer],m,parseSyncRequest(m),async text=>out.push(text),()=>now);
+    const text=out.join('\n');assert.doesNotMatch(text,/synthetic-private|private fixture|private corrupt|[a-f0-9]{64}/u);return text;
+  };
+  await assert.rejects(sync(),/missing or invalid confirmation/u);
+  const {mapping}=JSON.parse(get.get(statusKey).value);
+  const old=structuredClone(books[0].workbook);
+  db.prepare('DELETE FROM settings WHERE key=?').run(key);
+  db.exec("UPDATE tasks SET due_at='2026-02-02T10:00:00Z' WHERE id=1");
+  now+=60000;reads=[];writes=[];
+  let messageId=1;
+  const warning=/علامة محاولة الكتابة المحفوظة غير قابلة للقراءة/u;
+  for(const marker of ['true',false,null,{value:'private corrupt marker'}]){
+    // Simulate interruption before saving an issue, then status corruption.
+    const saved=JSON.stringify({mapping,writeAttemptPending:marker});
+    set.run(saved,statusKey);
+    assert.equal(status().issue.code,'pending_marker_unreadable');
+    assert.equal(status().pendingWrite,undefined);
+    assert.equal(sheetSyncBackupWarnings(db,now).pendingWrites,0);
+    assert.equal(sheetSyncBackupWarnings(db,now).unreadableStatuses,1);
+    assert.match(await report(messageId++,'2026-01'),warning);
+    assert.doesNotMatch(await report(messageId++,'2026-02'),warning);
+    await sync();
+    assert.deepEqual(reads,[ids[1]],'the unknown marker does not authorize source reads or cleanup');
+    assert.deepEqual(writes,[ids[1]]);
+    assert.deepEqual(books[0].workbook,old);
+    assert.equal(get.get(statusKey).value,saved,'do not erase the unreadable evidence');
+  }
+  assert.equal(newRows[5].values[2].userEnteredValue.stringValue,'2026-02-02 12:00');
+  // After review, restore the verified original marker; old owned cells
+  // may now reconcile from a fresh read.
+  set.run(JSON.stringify({mapping,writeAttemptPending:true}),statusKey);
+  now+=60000;reads=[];writes=[];
+  await sync();
+  assert.deepEqual(reads,[ids[0]]);assert.deepEqual(writes,[ids[0]]);
+  assert.deepEqual(oldRows[5].values[1],{});
+  const good=get.get(statusKey).value;
+  assert.match(get.get(key).value,/^[a-f0-9]{64}$/u);
+  assert.equal(status().issue,undefined);assert.doesNotMatch(await report(messageId++,'2026-01'),warning);
+  // Independent confirmed progress allows a fresh read of a damaged
+  // attempt marker. If that read fails, retain the evidence, not raw data in chat.
+  const damaged=JSON.stringify({...JSON.parse(good),writeAttemptPending:'private corrupt marker'});
+  set.run(damaged,statusKey);fail=true;now+=60000;reads=[];writes=[];
+  await assert.rejects(sync(),/synthetic read failure/u);
+  assert.equal(get.get(statusKey).value,damaged);
+  assert.match(await report(messageId++,'2026-01'),warning);
+  assert.deepEqual(writes,[]);
+  fail=false;now+=60000;
+  await sync();assert.deepEqual(reads,[ids[0],ids[0]]);assert.deepEqual(writes,[]);
+  assert.equal(status().issue,undefined);assert.doesNotMatch(await report(messageId++,'2026-01'),warning);
+  assert.equal(sheetSyncBackupWarnings(db,now).unreadableStatuses,0);
+  assert.equal(newRows.filter(r=>r.values?.some(c=>c?.note?.includes('|plan:1|'))).length,1);
+});

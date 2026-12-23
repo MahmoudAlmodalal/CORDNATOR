@@ -170,6 +170,13 @@ function readSheetStatus(value, asOf, mapping) {
       (!stalePlanDeadlines && saved.stalePlanDeadlines !== undefined) ||
       (!protectedPlanStatuses && saved.protectedPlanStatuses !== undefined) ||
       (!stalePlanStatuses && saved.stalePlanStatuses !== undefined) ? { unreadablePlanObservation: true } : {}) };
+  // Only literal true or absence is valid. A corrupt marker is not a
+  // delivery receipt, nor proof that a first write never happened.
+  if (saved.writeAttemptPending !== undefined && saved.writeAttemptPending !== true) {
+    return { ...previous, issue: { code: 'pending_marker_unreadable' },
+      ...(mapping !== undefined && saved.mapping === undefined &&
+        (validTime || protectedScores.length || protectedPlanDeadlines || stalePlanDeadlines || protectedPlanStatuses || stalePlanStatuses) ? { legacyMapping: true } : {}) };
+  }
   if ((lastSuccess != null && !validTime) || (issue != null && typeof issue.code !== 'string')) {
     return { ...previous, ...unreadable };
   }
@@ -204,7 +211,7 @@ function sheetSyncBackupWarnings(db, asOf = Date.now()) {
         if (progress === undefined) unreadableProgress++;
         if (progress !== writePending && hasMappedPending(value)) pendingWrites++;
       }
-      if (status.issue?.code === 'status_unreadable') unreadableStatuses++;
+      if (['status_unreadable','pending_marker_unreadable'].includes(status.issue?.code)) unreadableStatuses++;
       if ('unreadablePlanObservation' in status && status.unreadablePlanObservation) unreadablePlanObservations++;
       if (status.unreadableScoreObservation) unreadableScoreObservations++;
     }
@@ -798,7 +805,7 @@ async function syncTrainerSheets(db, targets, api, now, clock = Date.now, { rech
       const records = snapshot.months.get(month);
       if (records.error) throw records.error;
       if (previous === undefined && !hasMappedHistory(savedStatus, status, mapping) && !records.plans.length && !records.evaluations.length) {
-        if (status.issue && status.issue.code !== 'mapping_changed') saveStatus({ lastSuccess: mappedSuccess, protectedScores: observedScores,
+        if (status.issue && !['mapping_changed','pending_marker_unreadable'].includes(status.issue.code)) saveStatus({ lastSuccess: mappedSuccess, protectedScores: observedScores,
           protectedPlanDeadlines: observedPlanDeadlines, stalePlanDeadlines: observedStaleDeadlines, protectedPlanStatuses: observedPlanStatuses, stalePlanStatuses: observedStaleStatuses, unreadablePlanObservation, unreadableScoreObservation });
         clearFileThrottle();
         continue;
@@ -865,8 +872,12 @@ async function syncTrainerSheets(db, targets, api, now, clock = Date.now, { rech
       const issue = syncIssue(error, operation);
       limited = issue.code === 'rate_limit';
       transaction(db, () => {
-        saveStatus({ lastSuccess: mappedSuccess, protectedScores: observedScores,
-          protectedPlanDeadlines: observedPlanDeadlines, stalePlanDeadlines: observedStaleDeadlines, protectedPlanStatuses: observedPlanStatuses, stalePlanStatuses: observedStaleStatuses, unreadablePlanObservation, unreadableScoreObservation, issue, ...(pendingAttempt ? { writeAttemptPending: true } : {}) });
+        // Do not silently replace a damaged attempt marker on an unsuccessful
+        // verification. A fresh verified write attempt may supersede it.
+        if (status.issue?.code !== 'pending_marker_unreadable' || pendingAttempt) {
+          saveStatus({ lastSuccess: mappedSuccess, protectedScores: observedScores,
+            protectedPlanDeadlines: observedPlanDeadlines, stalePlanDeadlines: observedStaleDeadlines, protectedPlanStatuses: observedPlanStatuses, stalePlanStatuses: observedStaleStatuses, unreadablePlanObservation, unreadableScoreObservation, issue, ...(pendingAttempt ? { writeAttemptPending: true } : {}) });
+        }
         // 503 can be specific to a complex spreadsheet. Back off just that file.
         if ('status' in issue && issue.status === 503) {
           save.run(fileKey, JSON.stringify(nextThrottle(fileThrottle, error.retryAfterSeconds, clock(), error.retryAfterAt)));
