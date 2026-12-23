@@ -49,8 +49,8 @@ function readDestinationBinding(select) {
   }
   if (saved != null) {
     const destination = parseSavedDestination(saved);
-    const consistent = destination && (!lastDestination || sameDestination(destination, lastDestination));
-    return { destination, lastDestination, issue: consistent ? null : 'unverified' };
+    const conflict = Boolean(destination && lastDestination && !sameDestination(destination, lastDestination));
+    return { destination, lastDestination, conflict, issue: destination && !conflict ? null : 'unverified' };
   }
   const previousIssue = select.get('export_last_issue')?.value;
   const priorWrite = select.get('export_archive_uploaded')?.value != null ||

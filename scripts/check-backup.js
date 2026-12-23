@@ -276,8 +276,10 @@ function checkExportProgress(db, warn) {
     const file = issue.file === 'archive' ? 'archive' : 'tracking workbook';
     warn(`The pending OneDrive ${file} upload has no saved confirmation. The file may already exist; review the original OneDrive folder and /sync after restoring.`);
   }
-  const { issue: destinationIssue, legacySuccessUnbound } = readDestinationBinding(setting);
-  if (destinationIssue === 'unverified') {
+  const { issue: destinationIssue, legacySuccessUnbound, lastDestination, conflict } = readDestinationBinding(setting);
+  if (conflict) {
+    warn('The pending OneDrive destination conflicts with the last confirmed destination. Automatic retries stay paused; review the original folder before resuming uploads.');
+  } else if (destinationIssue === 'unverified') {
     warn('The saved OneDrive destination could not be read. Automatic retries stay paused; review the original folder before resuming uploads.');
   } else if (destinationIssue === 'legacy') {
     warn('A prior OneDrive attempt has no saved destination. Automatic retries stay paused; review the prior files and original folder.');
@@ -288,7 +290,9 @@ function checkExportProgress(db, warn) {
     warn('A previous confirmed OneDrive upload has a saved time but no saved destination. Verify and explicitly configure the original drive and folder before resuming uploads.');
   }
   const lastSuccess = setting.get('export_last_success')?.value;
-  if (lastSuccess != null && confirmedAtMillis(lastSuccess, Date.now()) == null) {
+  if (lastDestination && lastSuccess == null) {
+    warn('The saved OneDrive last destination has no confirmed upload time. Keep the saved destination bound; review the missing time before resuming uploads.');
+  } else if (lastSuccess != null && confirmedAtMillis(lastSuccess, Date.now()) == null) {
     warn('The saved time of the last confirmed OneDrive upload is invalid. Check the system clock and use /sync to review the next confirmed upload.');
   }
   if (pendingExportRetryDelay(setting, pending).unreadable) {

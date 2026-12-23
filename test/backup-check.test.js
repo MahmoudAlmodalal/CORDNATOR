@@ -1478,6 +1478,90 @@ test('backup validation quietly distinguishes unreadable, missing and orphan One
   }
 });
 
+test('strict backup validation distinguishes legacy completion, conflicting or incomplete destination history, and a valid saved target', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'cordnator-backup-last-destination-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const filename = join(dir, 'private-destination-history.sqlite');
+  const script = resolve(__dirname, '../scripts/check-backup.js');
+  const pin = JSON.stringify({ driveId: 'private-drive-A', folderId: 'private-folder-A' });
+  const other = JSON.stringify({ driveId: 'private-drive-B', folderId: 'private-folder-B' });
+  const time = '2020-12-14T08:00:00Z';
+  function check(values, expected, warning) {
+    const db = openDb(filename);
+    try {
+      db.exec("DELETE FROM settings WHERE key LIKE 'export_%'");
+      const save = db.prepare('INSERT INTO settings(key,value) VALUES(?,?)');
+      for (const [key, value] of Object.entries(values)) save.run('export_' + key, value);
+    } finally { db.close(); }
+    const original = readFileSync(filename), files = readdirSync(dir);
+    const result = spawnSync(process.execPath, [script, '--fail-on-warning', filename],
+      { cwd: dir, env: { NODE_NO_WARNINGS: '1' }, encoding: 'utf8' });
+    assert.equal(result.status, expected, result.stderr);
+    assert.match(result.stdout, /passed its local integrity check/u);
+    if (warning) assert.match(result.stderr, warning);
+    else assert.equal(result.stderr, '');
+    assert.doesNotMatch(result.stdout + result.stderr, /private-destination-history|private-drive|private-folder|private raw/u);
+    assert.deepEqual(readFileSync(filename), original);
+    assert.deepEqual(readdirSync(dir), files);
+  }
+  check({ last_success: time }, 2, /saved time but no saved destination/u);
+  check({ last_success: time, pending: '1' }, 2, /saved time but no saved destination/u);
+  check({ last_success: time, onedrive_last_destination: 'private raw value' }, 2, /destination could not be read/u);
+  check({ last_success: time, onedrive_last_destination: pin, pending: '1', onedrive_destination: other },
+    2, /pending OneDrive destination conflicts with the last confirmed destination/u);
+  check({ onedrive_last_destination: pin }, 2, /last destination has no confirmed upload time/u);
+  check({ last_success: time, onedrive_last_destination: pin }, 0);
+  check({ last_success: time, onedrive_last_destination: pin, pending: '1' }, 0);
+  check({ last_success: time, onedrive_last_destination: pin, pending: '1', onedrive_destination: pin }, 0);
+  check({ last_success: time, pending: '1', onedrive_destination: pin }, 0);
+});
+
+test('a restored completed OneDrive backup rejects a new account while retaining the last destination and success', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'cordnator-backup-completed-destination-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const source = join(dir, 'source.sqlite'), copy = join(dir, 'restore.sqlite');
+  const { markDirty } = require('../src/db');
+  const { exportPending, exportStatus } = require('../src/exports');
+  const original = { driveId: 'private-drive-original', folderId: 'private-folder-original' };
+  let folder = original;
+  const writes = [];
+  const upload = Object.assign(async (name, bytes, destination) => {
+    writes.push([name, destination]);
+  }, { resolveDestination: async () => folder });
+  const db = openDb(source);
+  try {
+    markDirty(db);
+    await exportPending(db, upload, () => Date.parse('2020-12-14T08:00:00Z'));
+  } finally { db.close(); }
+  const sourceBytes = readFileSync(source);
+  const check = spawnSync(process.execPath, [resolve(__dirname, '../scripts/check-backup.js'), '--fail-on-warning', source],
+    { cwd: dir, env: { NODE_NO_WARNINGS: '1' }, encoding: 'utf8' });
+  assert.equal(check.status, 0, check.stderr);
+  assert.doesNotMatch(check.stdout + check.stderr, /private-drive|private-folder/u);
+  copyFileSync(source, copy);
+  const restored = openDb(copy);
+  try {
+    const get = key => restored.prepare('SELECT value FROM settings WHERE key=?').get(key)?.value;
+    const success = get('export_last_success');
+    const pin = get('export_onedrive_last_destination');
+    markDirty(restored);
+    const generation = get('export_pending');
+    folder = { ...original, driveId: 'other-private-drive' };
+    await assert.rejects(exportPending(restored, upload), /OneDrive destination changed/u);
+    assert.equal(writes.length, 2);
+    assert.equal(get('export_pending'), generation);
+    assert.equal(get('export_last_success'), success);
+    assert.equal(get('export_onedrive_last_destination'), pin);
+    assert.equal(get('export_onedrive_destination'), undefined);
+    folder = original;
+    await exportPending(restored, upload);
+    assert.equal(writes.length, 4);
+    assert.ok(writes.every(([, destination]) => JSON.stringify(destination) === pin));
+    assert.equal(exportStatus(restored).pending, false);
+  } finally { restored.close(); }
+  assert.deepEqual(readFileSync(source), sourceBytes);
+});
+
 test('a checked OneDrive backup keeps its confirmed archive tied to the same folder on restore', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'cordnator-backup-folder-restore-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));

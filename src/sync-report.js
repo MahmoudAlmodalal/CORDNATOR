@@ -129,15 +129,20 @@ function telegramExcelDownloadHint(db, asOf) {
 function oneDriveStatusText(db, asOf, configured, telegramExportAvailable, missing) {
   const { pending, pendingUnreadable, archiveUploaded, archiveMatchesEarlier, archiveNeedsRefresh, archiveReceiptUnreadable,
     lastSuccess, lastSuccessUnreadable, issue, issueUnreadable, destinationIssue, destinationLookupStatus,
-    destinationBindingUnreadable, destinationBindingOrphaned, legacySuccessUnbound, retryAt, retryDelayUnreadable } = exportStatus(db, asOf);
+    destinationBindingUnreadable, destinationBindingConflict, destinationBindingOrphaned, lastDestinationTimeMissing, legacySuccessUnbound, retryAt, retryDelayUnreadable } = exportStatus(db, asOf);
   const waiting = configured && pending && !pendingUnreadable ? '؛ لا يشمل الرفع المعلّق' : '';
   const lines = ['OneDrive (بتوقيت القدس)', lastSuccess != null
     ? `آخر رفع مؤكّد للملفّين: ${formatDeadline(lastSuccess)}${waiting}`
     : lastSuccessUnreadable ? 'وقت آخر رفع محفوظ غير صالح؛ سيظهر الوقت بعد رفع ناجح.' : 'لا يوجد رفع مؤكّد للملفّين بعد'];
-  if (destinationBindingUnreadable) {
+  if (destinationBindingConflict) {
+    lines.push('وجهة رفع OneDrive المعلّقة تتعارض مع وجهة آخر رفع مؤكّد. أُوقف الرفع؛ راجع الوجهة الأصلية.');
+  } else if (destinationBindingUnreadable) {
     lines.push('تعذّر قراءة وجهة الرفع المحفوظة في OneDrive. لن يُستأنف الرفع قبل مراجعة الوجهة الأصلية.');
   } else if (destinationBindingOrphaned) {
     lines.push('يوجد سجلّ وجهة OneDrive محفوظ دون رفع معلّق. راجع المجلد الأصلي قبل محاولة رفع جديدة.');
+  }
+  if (lastDestinationTimeMissing) {
+    lines.push('وجهة آخر رفع في OneDrive محفوظة لكن وقت تأكيد الرفع غير موجود. تبقى الوجهة مثبتة؛ راجع وقت المحاولة السابقة.');
   }
   if (legacySuccessUnbound) {
     lines.push('وقت آخر رفع قديم لا يثبت هوية وجهة OneDrive. قبل الرفع، تحقّق من الحساب والمجلد الأصلي واضبط ONEDRIVE_EXPECTED_DRIVE_ID وONEDRIVE_EXPECTED_FOLDER_ID.');

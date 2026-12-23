@@ -3554,6 +3554,36 @@ async function check(bundle, tooling, deliveryShard, deliveryScenarios) {
       assert.equal(setting.get('export_archive_uploaded'), undefined);
     } finally { pendingInspection.close(); }
 
+    // A restored queue may have two individually readable but conflicting
+    // destination records; distinguish that from a malformed record.
+    const conflictPin = JSON.stringify({ driveId: 'fixture-conflicting-drive', folderId: 'fixture-folder' });
+    const conflictSeed = new DatabaseSync(finalOneDrivePath);
+    try {
+      conflictSeed.prepare('INSERT INTO settings(key,value) VALUES(?,?)').run(originalPinKey, conflictPin);
+      conflictSeed.prepare("DELETE FROM settings WHERE key='export_last_success'").run();
+    } finally { conflictSeed.close(); }
+    runtime = boot(localMicrosoft);
+    const conflictStatus = await status(1854);
+    assert.match(conflictStatus, /وجهة رفع OneDrive المعلّقة تتعارض مع وجهة آخر رفع مؤكّد/u);
+    assert.match(conflictStatus, /وقت تأكيد الرفع غير موجود/u);
+    assert.doesNotMatch(conflictStatus, /fixture-conflicting-drive|fixture-folder|تعذّر قراءة وجهة الرفع المحفوظة/u);
+    await tick(500);
+    assert.deepEqual([oneDriveProbe.lookups, oneDriveProbe.puts.length], beforeStatus);
+    await runtime.dispose();
+    runtime = undefined;
+    const conflictRepair = new DatabaseSync(finalOneDrivePath);
+    try {
+      const get = key => pinRead(conflictRepair).get(key)?.value;
+      assert.equal(get(originalPinKey), conflictPin);
+      assert.equal(get('export_onedrive_last_destination'), fixturePin);
+      assert.equal(get('export_pending'), '1');
+      assert.equal(get('export_last_success'), undefined);
+      // Repair the disposable fixture only, using its independently saved data.
+      conflictRepair.prepare('DELETE FROM settings WHERE key=?').run(originalPinKey);
+      conflictRepair.prepare("INSERT INTO settings(key,value) VALUES('export_last_success',?)").run(previousSuccess);
+    } finally { conflictRepair.close(); }
+    console.log('Local workerd distinguished conflicting destination records and missing success time without provider requests.');
+
     oneDriveProbe.drive = 'fixture-reconnected-drive';
     runtime = boot(localMicrosoft);
     await tick(500);

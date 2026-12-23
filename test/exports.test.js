@@ -1419,6 +1419,7 @@ test('an unreadable or contradictory last confirmed OneDrive destination holds t
   await assert.rejects(exportPending(db, upload), /OneDrive destination could not be verified/u);
   assert.equal(calls, 0);
   assert.equal(exportStatus(db).destinationBindingUnreadable, true);
+  assert.equal(exportStatus(db).destinationBindingConflict, true);
   assert.equal(db.prepare('SELECT value FROM settings WHERE key=?').get(last).value, JSON.stringify(original));
 });
 

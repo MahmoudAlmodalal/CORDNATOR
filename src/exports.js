@@ -104,6 +104,8 @@ function exportStatus(db, asOf = Date.now()) {
     destinationIssue: destination.reason,
     destinationLookupStatus: destination.lookupStatus,
     destinationBindingUnreadable: destinationBindingIssue === 'unverified',
+    destinationBindingConflict: Boolean(binding?.conflict),
+    lastDestinationTimeMissing: Boolean(binding?.lastDestination && savedSuccess == null),
     destinationBindingOrphaned: destinationBindingIssue === 'orphan',
     legacySuccessUnbound: Boolean(binding?.legacySuccessUnbound && !binding.issue),
     issueUnreadable: rawIssue !== undefined && !savedIssue,
