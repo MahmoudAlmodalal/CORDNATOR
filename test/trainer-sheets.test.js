@@ -2919,6 +2919,94 @@ test('two tabs with the same normalized name are not treated as a unique destina
   assert.equal(weeks[1].data[0].rowData[7].values[3].userEnteredValue.numberValue, 0.8);
 });
 
+test('ambiguous or invalid numeric tab identities cannot route a Sheets write to the wrong week', async t => {
+  const db = openDb(); t.after(() => db.close());
+  const trainers = [
+    { id: 'a', name: 'مدرب أول', google_sheets: { '2026-01': 'synthetic-private-first' } },
+    { id: 'b', name: 'مدرب ثان', google_sheets: { '2026-01': 'synthetic-private-second' } },
+  ];
+  loadTrainers(db, trainers);
+  const books = trainers.map(trainer => fakeWorkbook(trainer.name, 1, 2026));
+  const [first, second] = books;
+  const ids = trainers.map(trainer => trainer.google_sheets['2026-01']);
+  let now = Date.parse('2026-01-15T12:00:00Z');
+  const note = db.prepare(`INSERT INTO messages(message_key,original_text,received_at,trainer_id,type,review)
+    VALUES (?,?,?,?,'note','recorded')`);
+  note.run('fixture:first', 'تقييم جودة الشرح للأسبوع ٢: ٨٠٪', new Date(now).toISOString(), 'a');
+  note.run('fixture:second', 'تقييم جودة الشرح للأسبوع ٢: ٨٠٪', new Date(now).toISOString(), 'b');
+  let writes = [], reads = [];
+  const api = googleSheetsApi({ helpers: { async httpRequestWithAuthentication(_, options) {
+    const id = decodeURIComponent(new URL(options.url).pathname.split('/').at(-1).replace(/:batchUpdate$/u, ''));
+    const { workbook } = books[ids.indexOf(id)];
+    if (options.method === 'GET') {
+      reads.push(id);
+      return { statusCode: 200, body: { ...structuredClone(workbook), spreadsheetId: id } };
+    }
+    writes.push({ id, requests: structuredClone(options.body.requests) });
+    applyCellChanges(workbook, options.body.requests);
+    return { statusCode: 200, body: { spreadsheetId: id, replies: options.body.requests.map(() => ({})) } };
+  } } });
+  const sync = () => syncTrainerSheets(db, sheetTargets(trainers), api, new Date(now), () => now);
+  const score = (book, week) => book.weeks[week - 1].data[0].rowData[7].values[3].userEnteredValue?.numberValue;
+  const status = () => sheetSyncStatus(db, ids[0], now);
+  const report = async message_id => {
+    const m = { message_id, text: '/sync 2026-01', chat: { id: 7, type: 'private' } };
+    const out = [];
+    await sendSyncReport(db, trainers, m, parseSyncRequest(m), async text => out.push(text), () => now);
+    assert.doesNotMatch(out.join('\n'), /synthetic-private|private-archive|private-id|٦٠٪|٨٠٪/u);
+    return out.join('\n');
+  };
+
+  // Week 2 and week 1 look like separate correct titles, but share an ID.
+  first.weeks[1].properties.sheetId = 1;
+  await assert.rejects(sync(), /duplicate tab identity/u);
+  assert.deepEqual(writes.map(item => item.id), [ids[1]], 'healthy workbook is not blocked');
+  assert.equal(score(first, 1), undefined);
+  assert.equal(score(first, 2), undefined);
+  assert.equal(score(second, 2), 0.8);
+  assert.deepEqual(status().issue.code, 'sheet_id_duplicate');
+  assert.equal(status().lastSuccess, undefined);
+  assert.match(await report(1), /معرّف تبويب مكرّر في قراءة الملف؛ لم تُكتب تغييرات/u);
+
+  first.weeks[1].properties.sheetId = 2;
+  now += 60000;
+  await sync();
+  assert.equal(score(first, 2), 0.8);
+  assert.equal(score(first, 1), undefined);
+  assert.deepEqual(writes.at(-1).requests.map(r => r.updateCells.start.sheetId), [2]);
+  const success = status().lastSuccess;
+  assert.ok(success);
+  now += 60000;
+  note.run('fixture:updated', 'تقييم جودة الشرح للأسبوع ٢: ٦٠٪', new Date(now).toISOString(), 'a');
+  writes = []; reads = [];
+  for (const id of [0, -1, '2', 2.5, undefined, Number.MAX_SAFE_INTEGER + 1, 'private-id']) {
+    first.weeks[1].properties.sheetId = id;
+    const duplicate = id === 0; // Plan's ID 0 is valid, but not twice.
+    await assert.rejects(sync(), duplicate ? /duplicate tab identity/u : /invalid tab identity/u);
+    assert.equal(status().issue.code, duplicate ? 'sheet_id_duplicate' : 'sheet_id_invalid');
+    assert.equal(status().lastSuccess, success, 'preserve the earlier confirmed time');
+    assert.equal(score(first, 2), 0.8);
+    assert.deepEqual(writes, []);
+  }
+  assert.match(await report(2), /معرّف تبويب غير صالح في قراءة الملف؛ لم تُكتب تغييرات/u);
+  first.weeks[1].properties.sheetId = 2;
+  first.workbook.sheets.push(sheet(2, 'private-archive', []));
+  await assert.rejects(sync(), /duplicate tab identity/u);
+  assert.deepEqual(writes, [], 'even an unrelated archive tab cannot alias a write target');
+  first.workbook.sheets.at(-1).properties.sheetId = 20;
+  now += 60000;
+  await sync();
+  assert.equal(score(first, 1), undefined);
+  assert.equal(score(first, 2), 0.6);
+  assert.deepEqual(writes.map(item => item.id), [ids[0]]);
+  assert.deepEqual(writes[0].requests.map(r => r.updateCells.start.sheetId), [2]);
+  assert.deepEqual(first.weeks[1].data[0].rowData[7].values[4], first.formula);
+  assert.deepEqual(first.weeks[1].data[0].rowData[7].values[5], first.manual);
+  assert.equal(status().issue, undefined);
+  assert.notEqual(status().lastSuccess, success);
+  assert.ok(reads.every(id => id === ids[0]));
+});
+
 test('Sheets does not plan or write changes using a different workbook response', async t => {
   const { db, workbook, weeks } = fixture(t);
   const spreadsheetId = 'fake-sheet-01', instant = Date.parse('2025-12-03T10:00:00Z');

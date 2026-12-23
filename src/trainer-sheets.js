@@ -446,6 +446,21 @@ function movePlanObservationAfterInsert(observation, requests, planSheetId) {
     ? safePlanDeadlines({ count: observation.count, cells, afterConfirmedInsert: true }) : observation;
 }
 
+function verifySheetIdentities(sheets) {
+  // Titles select the intended tabs, but write requests address numeric
+  // IDs. A response with aliases or invalid IDs cannot authorize a write.
+  if (!Array.isArray(sheets)) throw new TemplateError('Workbook: invalid tab identities', 'sheet_id_invalid');
+  const seen = new Set();
+  for (const sheet of sheets) {
+    const id = sheet?.properties?.sheetId;
+    if (!Number.isSafeInteger(id) || id < 0) {
+      throw new TemplateError('Workbook: invalid tab identity', 'sheet_id_invalid');
+    }
+    if (seen.has(id)) throw new TemplateError('Workbook: duplicate tab identity', 'sheet_id_duplicate');
+    seen.add(id);
+  }
+}
+
 function workbookChanges(workbook, trainer, month, records) {
   const [year, monthNumber] = month.split('-');
   const requests = [];
@@ -453,6 +468,7 @@ function workbookChanges(workbook, trainer, month, records) {
   const protectedPlanDeadlines = { count: 0, cells: [] };
   const stalePlanDeadlines = { count: 0, cells: [] };
   const sheets = workbook.sheets ?? [];
+  verifySheetIdentities(sheets);
   const plan = uniqueTab(sheets, `خطة المهام - شهر ${Number(monthNumber)}`);
   if (!plan) {
     throw new TemplateError(`Trainer ${trainer.id}: missing plan tab for ${month}`, 'plan_tab_missing');
