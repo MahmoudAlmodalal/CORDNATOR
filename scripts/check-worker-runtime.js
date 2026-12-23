@@ -3,6 +3,7 @@
 const assert = require('node:assert/strict');
 const { cpSync, mkdtempSync, readFileSync, readdirSync, rmSync } = require('node:fs');
 const { tmpdir } = require('node:os');
+const { performance } = require('node:perf_hooks');
 const { join, resolve } = require('node:path');
 const { DatabaseSync } = require('node:sqlite');
 const { sqlCalendarInstant } = require('../src/sql-timestamps');
@@ -97,8 +98,25 @@ async function check(bundle, tooling) {
     TRAINERS_JSON: JSON.stringify([{ id: 'a', name: 'أحمد', alias: 'أحمد', telegram_id: '22' }]),
   }).map(([key, value]) => [key, { type: 'json', value }]));
   let runtime;
+  let workerStarts = 0;
+  const started = performance.now();
+  let runningPhase;
+  const finishPhase = (outcome = 'completed') => {
+    if (!runningPhase) return;
+    const elapsed = performance.now() - runningPhase.started;
+    console.log('Worker smoke phase ' + outcome + ': ' + runningPhase.name + ' · ' +
+      (elapsed / 1000).toFixed(1) + 's · worker starts: ' + (workerStarts - runningPhase.workerStarts));
+    runningPhase = undefined;
+  };
+  const beginPhase = name => {
+    finishPhase();
+    const time = performance.now();
+    runningPhase = { name, started: time, workerStarts };
+    console.log('Worker smoke phase started: ' + name + ' · total ' + ((time - started) / 1000).toFixed(1) + 's');
+  };
+  beginPhase('startup, cards and reminders');
   try {
-    const boot = (override = {}, fixedClock) => new Miniflare({
+    const createRuntime = (override = {}, fixedClock) => new Miniflare({
       host: '127.0.0.1', port: 0, cf: false, enableDevRegistry: false,
       telemetry: { enabled: false }, resourcePersistencePath: stateDir,
       workers: [{
@@ -276,6 +294,11 @@ async function check(bundle, tooling) {
         } } },
       }],
     });
+    const boot = (override, fixedClock) => {
+      const next = createRuntime(override, fixedClock);
+      workerStarts += 1;
+      return next;
+    };
     const restart = async (override) => {
       await runtime.dispose();
       runtime = undefined;
@@ -2127,6 +2150,7 @@ async function check(bundle, tooling) {
       }
     }
 
+    beginPhase('intake and media');
     stateDir = mkdtempSync(join(dataDir, 'courteous-request-probe-'));
     const sharedAliasDirectory = { TRAINERS_JSON: { type: 'json', value: JSON.stringify([
       { id: 'a', name: 'أحمد', alias: 'أحمد', telegram_id: '22' },
@@ -2389,6 +2413,7 @@ async function check(bundle, tooling) {
     } finally { albumStore.close(); }
     console.log('Local workerd kept mixed album captions on their own cards across restarts and confirmed only the captioned reply.');
 
+    beginPhase('deadline clarification');
     stateDir = mkdtempSync(join(dataDir, 'deadline-draft-probe-'));
     runtime = boot();
     const draftTask = { ...forward, message_id: 1701 };
@@ -2767,6 +2792,7 @@ async function check(bundle, tooling) {
       console.log(`Local workerd withheld reminders for ${fixture.name} and delivered one on the original card after confirming the deadline and restarting.`);
     }
 
+    beginPhase('delivery review and reminders');
     for (const scenario of [
       { name: 'missing-attachment', incomplete: 'بعثت التقرير، بس مرفق التقرير ما وصل',
         complete: 'بعثت التقرير، بس مرفق التقرير ما وصل، وبعدين أعدت إرسال مرفق التقرير' },
@@ -3386,6 +3412,7 @@ async function check(bundle, tooling) {
     console.log('Local workerd offered a fresh Telegram download despite unreadable OneDrive receipts, without changing or starting the pending upload.');
     console.log('Local workerd retained both unreadable-receipt warnings with OneDrive disabled after restart.');
 
+    beginPhase('provider retries and legacy recovery');
     stateDir = mkdtempSync(join(dataDir, 'onedrive-destination-restart-probe-'));
     const exportTaskId = 1840;
     runtime = boot();
@@ -3897,6 +3924,7 @@ async function check(bundle, tooling) {
     ]);
     console.log('Local workerd rejected an old wrong upload proposal and reminded only for the other report after manual review.');
 
+    beginPhase('deadline edits, exports and scheduling');
     stateDir = mkdtempSync(join(dataDir, 'relative-deadline-title-probe-'));
     runtime = boot();
     const relativeMessage = (message_id, text, offset = 0) => ({
@@ -5191,9 +5219,16 @@ async function check(bundle, tooling) {
     } finally { afterTick.close(); }
     console.log('Local workerd rejected a future completion from the matching attempt after restart and verified the next scheduled result.');
     console.log('Local workerd left a contradictory success receipt untouched across restart and replaced it only on the next verified check.');
+    beginPhase('cleanup');
+  } catch (error) {
+    finishPhase('failed');
+    throw error;
   } finally {
     try { await runtime?.dispose(); } finally { rmSync(dataDir, { recursive: true, force: true }); }
   }
+  finishPhase();
+  console.log('Worker smoke completed in ' + ((performance.now() - started) / 1000).toFixed(1) +
+    's · worker starts: ' + workerStarts);
 }
 
 check(process.argv[2], process.argv[3]).catch(error => {
