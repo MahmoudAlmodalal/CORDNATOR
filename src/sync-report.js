@@ -681,6 +681,14 @@ function buildKpiHoldsReport(db, trainers, { month, alias, localId, before, spli
     }
     return lines.join('\n');
   }
+  const scopedTrainerId = alias || localId ? matches[0].id : undefined;
+  // A copied cursor from a different trainer could otherwise hide this
+  // trainer's newer exclusions. Keep free numeric cutoffs and global pages.
+  if (scopedTrainerId && before != null &&
+      db.prepare('SELECT 1 FROM messages WHERE id=? AND trainer_id<>?').get(before, scopedTrainerId)) {
+    return 'رقم المتابعة لا يخصّ المدرّب المحدّد. لعرض القائمة من البداية:\n' +
+      kpiHoldsCommand(month, scopedTrainerId);
+  }
   let targets = null;
   try { targets = sheetTargets(trainers); } catch {
     // A stored hold can still be reviewed if the mapping is broken. Do not
@@ -690,7 +698,8 @@ function buildKpiHoldsReport(db, trainers, { month, alias, localId, before, spli
   const lines = rows.length ? ['استثناءات تقييم فعّالة:', ...rows.map(formatKpiHoldRow)]
     : ['لا توجد استثناءات تقييم فعّالة ضمن هذا العرض.'];
   if (targets == null) lines.push('تعذّر التحقّق من ربط الملفات. راجع /sync.');
-  if (count > rows.length) lines.push('الأقدم: ' + kpiHoldsCommand(month, alias ? matches[0].id : localId, rows.at(-1).id));
+  if (count > rows.length) lines.push('الأقدم: ' + kpiHoldsCommand(month, scopedTrainerId, rows.at(-1).id));
+  if (before != null) lines.push('بداية القائمة: ' + kpiHoldsCommand(month, scopedTrainerId));
   return lines.join('\n');
 }
 

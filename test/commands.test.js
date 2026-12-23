@@ -5060,6 +5060,30 @@ test('/kpiholds privately pages through matching confirmed exclusions without ru
   assert.match(replies.at(-1).text, /استخدم \/kpiholds/u);
   await request('/kpiholds 2026-12 id a قبل 21', api, 175);
   assert.match(replies.at(-1).text, /لا توجد استثناءات تقييم فعّالة/u);
+  assert.match(replies.at(-1).text, /بداية القائمة: \/kpiholds 2026-12 id a$/u);
+
+  // Changing trainers while retaining an old cursor must not silently
+  // hide the newer hold of the selected trainer. Never name its owner.
+  for (const [index, input] of ['/kpiholds 2026-12 id b قبل 24', '/kpiholds ٢٠٢٦-١٢ #سارة قبل ٢٤'].entries()) {
+    const id = 187 + index;
+    await request(input, api, id);
+    const warning = replies.at(-1).text;
+    assert.match(warning, /^رقم المتابعة لا يخصّ المدرّب المحدّد/u);
+    assert.equal(warning.split('\n').at(-1), '/kpiholds 2026-12 id b');
+    assert.doesNotMatch(warning, /أحمد|سارة|\/kpicard|قبل 24|لا توجد استثناءات/u);
+    const length = replies.length;
+    await request(input, api, id);
+    assert.equal(replies.length, length);
+  }
+  await request('/kpiholds 2026-12 id b', api, 189);
+  assert.deepEqual(ids(replies.at(-1).text), [37]);
+  await request('/kpiholds 2026-12 قبل 24', api, 190);
+  assert.deepEqual(ids(replies.at(-1).text), [23, 22, 21], 'global numeric cursor keeps its meaning');
+  assert.match(replies.at(-1).text, /بداية القائمة: \/kpiholds 2026-12$/u);
+  await request('/kpiholds 2026-12 id b قبل 1000', api, 191);
+  assert.deepEqual(ids(replies.at(-1).text), [37], 'unknown numeric cutoffs remain usable');
+  await request('/kpiholds 2026-12 id a قبل 36', api, 192);
+  assert.deepEqual(ids(replies.at(-1).text), [33, 32, 31, 30, 29, 28, 27, 26, 25, 24], 'same-trainer old cutoffs remain usable');
   await request('/sync 2026-12 id a', api, 176);
   assert.match(replies.at(-1).text, /و9 أخرى[^\n]+\/kpiholds 2026-12 id a قبل 30/u);
 
