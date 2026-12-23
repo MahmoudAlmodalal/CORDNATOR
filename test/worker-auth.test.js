@@ -2423,7 +2423,7 @@ test('the Worker leaves the upload queued when Microsoft sign-in returns a redir
   assert.equal(requests.length, 1);
 });
 
-test('a Worker leaves a workbook unconfirmed if Graph names a different parent folder', async t => {
+test('a Worker leaves a workbook unconfirmed if Graph names a different parent, redirects or returns a non-file receipt', async t => {
   const wall = Date.parse('2026-12-13T09:00:00Z');
   t.mock.method(Date, 'now', () => wall);
   const db = openDb();
@@ -2435,7 +2435,7 @@ test('a Worker leaves a workbook unconfirmed if Graph names a different parent f
   tracker.db = db;
   const writes = [], notices = [];
   const archive = 'أرشيف الرسائل.xlsx', tracking = 'متابعة التكليفات.xlsx';
-  let parentReference, redirectTracking = false;
+  let parentReference, redirectTracking = false, facets = {};
   fixtureFetch = async (address, options) => {
     const url = new URL(address);
     if (url.hostname === 'login.microsoftonline.com') return Response.json({ access_token: 'fixture' });
@@ -2450,7 +2450,7 @@ test('a Worker leaves a workbook unconfirmed if Graph names a different parent f
         return new Response(null, { status: 307, headers: { Location: 'https://synthetic-redirect.invalid/unused' } });
       }
       return Response.json(name === archive ? { id: 'fixture-archive' } :
-        { id: 'fixture-tracking', name, parentReference });
+        { id: 'fixture-tracking', name, parentReference, ...facets });
     }
     assert.equal(url.hostname, 'api.telegram.org');
     notices.push(JSON.parse(options.body).text);
@@ -2480,8 +2480,16 @@ test('a Worker leaves a workbook unconfirmed if Graph names a different parent f
   assert.equal(db.prepare("SELECT value FROM settings WHERE key='export_last_success'").get(), undefined);
   redirectTracking = false;
   parentReference = { id: 'synthetic-folder' };
+  const invalidFacets = [{ folder: {} }, { deleted: {} }, { remoteItem: {} }, { package: {} },
+    { file: false }, { file: [] }, { file: {}, folder: {} }];
+  for (const invalid of invalidFacets) {
+    facets = invalid;
+    await assert.rejects(tick(), /OneDrive upload: missing or invalid confirmation/u);
+    assert.equal(db.prepare("SELECT value FROM settings WHERE key='export_last_success'").get(), undefined);
+  }
+  facets = { file: {}, folder: null, deleted: null, remoteItem: null, package: null };
   assert.equal((await tick()).status, 200);
-  assert.deepEqual(writes, [archive, tracking, tracking, tracking, tracking, tracking, tracking]);
+  assert.deepEqual(writes, [archive, ...Array(6 + invalidFacets.length).fill(tracking)]);
   assert.ok(db.prepare("SELECT value FROM settings WHERE key='export_last_success'").get()?.value);
 });
 

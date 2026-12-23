@@ -187,7 +187,8 @@ async function check(bundle, tooling, deliveryShard, deliveryScenarios) {
             }
             return Response.json({ id: 'synthetic-drive-item', name: file, size: bytes.length,
               parentReference: { driveId: 'fixture-original-drive',
-                id: oneDriveProbe.wrongReceipt ? 'fixture-wrong-folder' : 'fixture-folder' } },
+                id: oneDriveProbe.wrongReceipt ? 'fixture-wrong-folder' : 'fixture-folder' },
+              ...(file === 'متابعة التكليفات.xlsx' ? oneDriveProbe.trackingFacets : {}) },
             { status: oneDriveProbe.deferTracking && file === 'متابعة التكليفات.xlsx' ? 202 : 201 });
           }
           if (url.hostname === 'login.microsoftonline.com') {
@@ -3399,6 +3400,16 @@ async function check(bundle, tooling, deliveryShard, deliveryScenarios) {
     assert.match(deferred, /ملف المتابعة: لم يصل تأكيد الرفع/u);
     assert.doesNotMatch(deferred, /آخر رفع مؤكّد للملفّين:/u);
     oneDriveProbe.deferTracking = false;
+    const invalidTrackingFacets = [{ folder: {} }, { deleted: {} }, { remoteItem: {} }, { package: {} }, { file: [] }];
+    for (const facets of invalidTrackingFacets) {
+      oneDriveProbe.trackingFacets = facets;
+      await tick(500);
+    }
+    assert.deepEqual(oneDriveProbe.puts, [...bothFiles, ...Array(3 + invalidTrackingFacets.length).fill(bothFiles[1])]);
+    const nonFileReceipt = await status(1837);
+    assert.match(nonFileReceipt, /ملف المتابعة: لم يصل تأكيد الرفع/u);
+    assert.doesNotMatch(nonFileReceipt, /آخر رفع مؤكّد للملفّين:/u);
+    oneDriveProbe.trackingFacets = { file: {}, folder: null, remoteItem: null, deleted: null, package: null };
     oneDriveProbe.redirectSignIn = true;
     const beforeSignInRedirect = [oneDriveProbe.lookups, oneDriveProbe.puts.length];
     await restart(localMicrosoft);
@@ -3421,7 +3432,8 @@ async function check(bundle, tooling, deliveryShard, deliveryScenarios) {
     runtime = boot(localMicrosoft);
     await tick(200);
     assert.deepEqual(oneDriveProbe.puts.slice(beforeSignInRedirect[1]), [bothFiles[1]]);
-    assert.deepEqual(oneDriveProbe.puts, [...bothFiles, bothFiles[1], bothFiles[1], bothFiles[1], bothFiles[1]]);
+    assert.deepEqual(oneDriveProbe.puts, [...bothFiles, ...Array(4 + invalidTrackingFacets.length).fill(bothFiles[1])]);
+    console.log('Local workerd rejected non-file workbook receipts and retried only the unconfirmed tracking workbook.');
     console.log('Local workerd kept the confirmed archive through a Microsoft sign-in redirect and resumed only the tracking upload after restart.');
     assert.match(await status(1850), /آخر رفع مؤكّد للملفّين:/u);
     await runtime.dispose();

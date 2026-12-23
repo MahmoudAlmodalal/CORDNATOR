@@ -473,6 +473,38 @@ for (const mismatch of ['archive drive', 'tracking folder']) test(`rejects a Gra
   assert.match(await report(702), /آخر رفع مؤكّد للملفّين:/u);
 });
 
+test('n8n OneDrive rejects non-file receipts and retries only the unconfirmed workbook', async t => {
+  const archive = 'أرشيف الرسائل.xlsx', tracking = 'متابعة التكليفات.xlsx';
+  const writes = [];
+  let facets = {};
+  const { filename, tick, report } = setup(t, [], {
+    upload: oneDriveUpload({ helpers: { async httpRequestWithAuthentication(_, { url, method }) {
+      if (method === 'GET') return oneDriveFolder;
+      const name = decodeURIComponent(new URL(url).pathname).split('/').at(-2).replace(/:$/u, '');
+      writes.push(name);
+      return completedUpload({ id: 'synthetic-item', name,
+        ...(name === tracking ? facets : { file: {} }) });
+    } } }),
+  });
+  const db = openDb(filename);
+  try { markDirty(db); } finally { db.close(); }
+  const invalid = [{ folder: {} }, { remoteItem: {} }, { deleted: {} }, { package: {} },
+    { file: [] }, { file: 'private synthetic facet' }, { file: {}, deleted: {} }];
+  for (const receipt of invalid) {
+    facets = receipt;
+    await assert.rejects(tick(), error => error.message === 'OneDrive upload: missing or invalid confirmation' &&
+      !/private synthetic facet/u.test(error.stack));
+  }
+  assert.deepEqual(writes, [archive, ...invalid.map(() => tracking)]);
+  const held = await report(709);
+  assert.match(held, /ملف المتابعة: لم يصل تأكيد الرفع/u);
+  assert.doesNotMatch(held, /private synthetic facet|آخر رفع مؤكّد للملفّين:/u);
+  facets = { file: {}, folder: null, remoteItem: null, deleted: null, package: null };
+  await tick();
+  assert.deepEqual(writes, [archive, ...invalid.map(() => tracking), tracking]);
+  assert.match(await report(710), /آخر رفع مؤكّد للملفّين:/u);
+});
+
 for (const lostFile of ['أرشيف الرسائل.xlsx', 'متابعة التكليفات.xlsx']) test(`statusless n8n OneDrive failure leaves ${lostFile} unconfirmed`, async t => {
   const archive = 'أرشيف الرسائل.xlsx', tracking = 'متابعة التكليفات.xlsx';
   const writes = [];

@@ -94,7 +94,11 @@ function requireUploadConfirmation(receipt, filename, byteLength, destination) {
   const normalizedFilename = value => typeof value === 'string' ? value.normalize('NFC').toLowerCase() : null;
   // A driveItem ID is the minimum receipt. If Graph supplies file or parent
   // metadata, it must not contradict what this request uploaded or where.
-  if (typeof receipt?.id !== 'string' || !receipt.id.trim() ||
+  const conflictingFacet = ['folder', 'remoteItem', 'deleted', 'package']
+    .some(facet => receipt?.[facet] != null);
+  const file = receipt?.file;
+  const malformedFile = file != null && (typeof file !== 'object' || Array.isArray(file));
+  if (typeof receipt?.id !== 'string' || !receipt.id.trim() || conflictingFacet || malformedFile ||
       (Object.hasOwn(receipt, 'name') && normalizedFilename(receipt.name) !== normalizedFilename(filename)) ||
       (Object.hasOwn(receipt, 'size') && receipt.size !== byteLength) ||
       !uploadParentMatches(receipt, destination)) throw new MissingUploadConfirmationError();
