@@ -699,10 +699,12 @@ const pendingCardsCommand = '/pending بطاقات';
 const unassignedCardCommand = pendingCardsCommand + ' بلا مدرب';
 const unconfirmedCardSql = 'card_id IS NULL AND card_creation_unconfirmed=1';
 
+const newCardView = { command: pendingCardsCommand + ' جديدة', filterSql: retryableNewCardSql, heading: 'بطاقات جديدة لم تُرسل بعد' };
+const updateCardView = { command: pendingCardsCommand + ' تحديث', filterSql: retryableCardUpdateSql, heading: 'بطاقات موجودة بانتظار التحديث' };
 const pendingCardViews = {
   card_queue: { command: pendingCardsCommand },
-  new_card_queue: { command: pendingCardsCommand + ' جديدة', filterSql: retryableNewCardSql, heading: 'بطاقات جديدة لم تُرسل بعد' },
-  update_card_queue: { command: pendingCardsCommand + ' تحديث', filterSql: retryableCardUpdateSql, heading: 'بطاقات موجودة بانتظار التحديث' },
+  new_card_queue: newCardView,
+  update_card_queue: updateCardView,
   unconfirmed_card_queue: { command: unconfirmedCardCommand, onlyUnconfirmed: true },
   blocked_card_queue: { command: blockedCardCommand, onlyBlocked: true },
 };
@@ -722,6 +724,8 @@ const cardTrainerParams = trainerId => trainerId === undefined ? [] : [trainerId
 function pendingCardCounts(db, includeBlocked = false, trainerId) {
   const blocked = includeBlocked ? `, count(*) FILTER (WHERE ${brokenRequestCardLink()}) AS blocked` : '';
   return db.prepare(`SELECT count(*) AS total, count(*) FILTER (WHERE m.trainer_id IS NULL) AS unassigned,
+    count(*) FILTER (WHERE ${newCardView.filterSql}) AS newCards,
+    count(*) FILTER (WHERE ${updateCardView.filterSql}) AS updates,
     count(*) FILTER (WHERE ${unconfirmedCardSql}) AS unconfirmed${blocked}
     FROM messages m WHERE m.pending_view IS NOT NULL${cardTrainerPredicate(trainerId)}`)
     .get(...cardTrainerParams(trainerId));
@@ -1134,6 +1138,6 @@ async function sendOpenTasks(db, now, message, request, send, clock = () => now.
 }
 
 module.exports = { sendSummary, dailySummaryProgress, summaryDeliveryStatus, deadlineDecisionStatus,
-  parsePendingRequest, sendOpenTasks, groupedKpiCommand, pendingReportBackupWarnings, pendingCardCounts, blockedCardCommand, blockedCardHeading, unconfirmedCardCommand, unassignedCardCommand, reminderReceiptCommand, unconfirmedReminderCommand,
+  parsePendingRequest, sendOpenTasks, groupedKpiCommand, pendingReportBackupWarnings, pendingCardCounts, newCardView, updateCardView, blockedCardCommand, blockedCardHeading, unconfirmedCardCommand, unassignedCardCommand, reminderReceiptCommand, unconfirmedReminderCommand,
   needsDeadlineCount, needsDeadlineCommand, invalidDeadlineCount, invalidDeadlineCommand, damagedDraftCommand, brokenRequestLinksCommand, brokenRequestLinkCount,
   brokenRequestReviewCommand, unassignedIntakeCommand, blockedCorrectionCommand, zoneDecisionCommand, deliveryConflictCommand };

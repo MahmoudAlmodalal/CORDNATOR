@@ -1006,6 +1006,19 @@ test('split pending card views separate clean updates from definite new sends wi
   await request('/pending بطاقات تحديث بعد ٢٩ id a', api, 88);
   assert.ok(last().includes('ابدأ من جديد بالأمر /pending بطاقات تحديث id a'));
   assert.deepEqual(ids(), []);
+  await request('/sync', api, 89);
+  assert.ok(last().includes("بطاقات جديدة لم تُرسل بعد: 1. لعرضها: /pending بطاقات جديدة"));
+  assert.ok(last().includes("بطاقات موجودة بانتظار التحديث: 24. لعرضها: /pending بطاقات تحديث"));
+  assert.match(last(), /بطاقات موقوفة بسبب رابط طلب غير صالح: 2/u);
+  assert.match(last(), /بطاقات جديدة بلا تأكيد وصول: 1/u);
+  assert.doesNotMatch(last(), /• رسالة #/u);
+  await request('/pending بطاقات تحديث', api, 90);
+  const updateIDs = ids();
+  await request('/pending بطاقات تحديث بعد ' + updateIDs.at(-1), api, 91);
+  assert.deepEqual([...updateIDs, ...ids()], [...Array.from({ length: 22 }, (_, i) => i+1), 28, 29]);
+  await request('/pending بطاقات جديدة', api, 92);
+  assert.deepEqual(ids(), [23]);
+
   assert.ok(reports.every(text => !/نص خاص بالاختبار|synthetic:/u.test(text)));
   assert.deepEqual(rows(), before);
 });

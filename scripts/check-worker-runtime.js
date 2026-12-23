@@ -3838,6 +3838,8 @@ async function check(bundle, tooling, deliveryShard, deliveryScenarios) {
     assert.doesNotMatch(sends.at(-1).text, /synthetic-hidden-queue-body|fixture-card-scope:/u);
     await webhook({ message_id: 1872, text: '/sync' });
     assert.match(sends.at(-1).text, /بطاقات معلّقة بلا مدرّب: 1[^\n]+\/pending بطاقات بلا مدرب/u);
+    assert.ok(sends.at(-1).text.includes('بطاقات جديدة لم تُرسل بعد: 1. لعرضها: /pending بطاقات جديدة'));
+    assert.ok(sends.at(-1).text.includes('بطاقات موجودة بانتظار التحديث: 1. لعرضها: /pending بطاقات تحديث'));
     assert.doesNotMatch(sends.at(-1).text, /synthetic-hidden-queue-body|fixture-card-scope:/u);
     await webhook({ message_id: 1873, text: '/pending بطاقات تحديث id a' });
     assert.deepEqual(caseIds(sends.at(-1).text), [9045]);
