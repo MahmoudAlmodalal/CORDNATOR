@@ -5031,39 +5031,47 @@ async function check(bundle, tooling, deliveryShard, deliveryScenarios) {
     runtime = undefined;
     console.log('Local workerd preserved the written colloquial hour with a fraction across restart and issued one reminder.');
 
-    stateDir = mkdtempSync(join(dataDir, 'written-minute-subtraction-probe-'));
-    const subtractionDue = Date.parse('2020-01-16T14:50:00.000Z');
-    const subtractionText = 'أرسل التقرير بكرا ١٧ إلا عشر دقائق';
-    const subtraction = { ...datedRequest, message_id: 2081, text: subtractionText };
-    const beforeSubtraction = reminderAttempts.length;
-    runtime = boot({}, subtractionDue - 1);
-    await webhook(subtraction);
-    assert.match(sends.at(-1).text, /^الموعد: 2020-01-16 16:50$/mu);
-    const subtractionCard = 100 + sends.length;
-    await tick(200);
-    assert.equal(reminderAttempts.length, beforeSubtraction, 'must not remind even a millisecond early');
-    await runtime.dispose();
-    runtime = undefined;
+    // Written minutes share the same precision and persistence guarantees.
+    for (const writtenFixture of [
+      { name: 'written-subtraction', id: 2081, due: '2020-01-16T14:50:00.000Z', clock: '16:50',
+        text: 'أرسل التقرير بكرا ١٧ إلا عشر دقائق' },
+      { name: 'written-additive-minutes', id: 2089, due: '2020-01-16T15:05:00.000Z', clock: '17:05',
+        text: 'أرسل التقرير بكرا الساعة خمسة وخمس دقائق مساء' },
+    ]) {
+      stateDir = mkdtempSync(join(dataDir, writtenFixture.name + '-probe-'));
+      const subtractionDue = Date.parse(writtenFixture.due);
+      const subtractionText = writtenFixture.text;
+      const subtraction = { ...datedRequest, message_id: writtenFixture.id, text: subtractionText };
+      const beforeSubtraction = reminderAttempts.length;
+      runtime = boot({}, subtractionDue - 1);
+      await webhook(subtraction);
+      assert.match(sends.at(-1).text, new RegExp('^الموعد: 2020-01-16 ' + writtenFixture.clock + '$', 'mu'));
+      const subtractionCard = 100 + sends.length;
+      await tick(200);
+      assert.equal(reminderAttempts.length, beforeSubtraction, 'must not remind even a millisecond early');
+      await runtime.dispose();
+      runtime = undefined;
 
-    const subtractionStore = new DatabaseSync(findDisposableTracker(stateDir, [2081]), { readOnly: true });
-    try {
-      assert.equal(subtractionStore.prepare('SELECT original_text FROM messages WHERE id=2081').get().original_text,
-        subtractionText);
-      assert.equal(subtractionStore.prepare('SELECT due_at FROM tasks WHERE id=2081').get().due_at,
-        new Date(subtractionDue).toISOString());
-    } finally { subtractionStore.close(); }
+      const subtractionStore = new DatabaseSync(findDisposableTracker(stateDir, [writtenFixture.id]), { readOnly: true });
+      try {
+        assert.equal(subtractionStore.prepare('SELECT original_text FROM messages WHERE id=?').get(writtenFixture.id).original_text,
+          subtractionText);
+        assert.equal(subtractionStore.prepare('SELECT due_at FROM tasks WHERE id=?').get(writtenFixture.id).due_at,
+          new Date(subtractionDue).toISOString());
+      } finally { subtractionStore.close(); }
 
-    runtime = boot({}, subtractionDue);
-    await tick(200);
-    assert.deepEqual(reminderAttempts.slice(beforeSubtraction).map(msg => msg.reply_parameters?.message_id), [subtractionCard]);
-    await tick(200);
-    await runtime.dispose();
-    runtime = boot({}, subtractionDue + 60_000);
-    await tick(200);
-    assert.equal(reminderAttempts.length, beforeSubtraction + 1);
-    await runtime.dispose();
-    runtime = undefined;
-    console.log('Local workerd sent one written-subtraction reminder at 16:50 Jerusalem time after restart, never before it.');
+      runtime = boot({}, subtractionDue);
+      await tick(200);
+      assert.deepEqual(reminderAttempts.slice(beforeSubtraction).map(msg => msg.reply_parameters?.message_id), [subtractionCard]);
+      await tick(200);
+      await runtime.dispose();
+      runtime = boot({}, subtractionDue + 60_000);
+      await tick(200);
+      assert.equal(reminderAttempts.length, beforeSubtraction + 1);
+      await runtime.dispose();
+      runtime = undefined;
+      console.log('Local workerd sent one ' + writtenFixture.name + ' reminder at ' + writtenFixture.clock + ' Jerusalem time after restart, never before it.');
+    }
 
     stateDir = mkdtempSync(join(dataDir, 'written-subtraction-replacement-probe-'));
     const hypotheticalOriginal = Date.parse('2020-01-16T14:50:00.000Z');

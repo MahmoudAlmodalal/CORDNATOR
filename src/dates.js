@@ -268,6 +268,12 @@ const hourWords = [...writtenHours.keys()].sort((a, b) => b.length - a.length)
 const namedHour = String.raw`(?:${hourWords})(?![\p{L}\p{M}\p{N}_])`;
 // A bare number after "and" is a minute only when the time phrase ends there.
 // "17 and 20 pages" must not quietly move a 17:00 deadline to 17:20.
+// Written quantities must have an explicit minute unit. Reuse the
+// small count vocabulary without broadening calendar-day parsing.
+const writtenMinuteTens = new Map([['عشرين',20],['عشرون',20],['ثلاثين',30],['تلاتين',30],['ثلاثون',30],
+  ['اربعين',40],['اربعون',40],['خمسين',50],['خمسون',50]]);
+const writtenMinuteAmount = String.raw`(?:${writtenCount}|${[...writtenMinuteTens.keys()].join('|')})`;
+const writtenMinuteSuffix = String.raw`و[^\S\r\n\u2028\u2029]*${writtenMinuteAmount}${inlineSpace}(?:دقيق[ةه]|دقائق|دقايق)(?![\p{L}\p{M}\p{N}_])`;
 const numberedMinutes = String.raw`و\s*\d+(?:\s*(?:دقيق[ةه]|دقائق|دقايق)(?![\p{L}\p{M}\p{N}_])|(?=\s*(?:(?:${clockQualifierWords})(?![\p{L}\p{M}\p{N}_])|[.،,؛!?؟)]|$)))`;
 // A third can describe part of a report. Accept it only where a clock can end.
 const clockPhraseEnd = String.raw`(?=\s*(?:(?:${clockQualifierWords}|بتوقيت)(?![\p{L}\p{M}\p{N}_])|[.،,؛!?؟)]|$))`;
@@ -278,7 +284,8 @@ const subtractionAmount = String.raw`(?:\d+|${writtenCount})`;
 const subtractionPrefix = String.raw`الا${inlineSpace}`;
 const subtractMinutes = String.raw`${subtractionPrefix}${subtractionAmount}${inlineSpace}(?:دقيق[ةه]|دقائق|دقايق)(?![\p{L}\p{M}\p{N}_])`;
 const subtractionCount = new RegExp(String.raw`^${subtractionPrefix}(${subtractionAmount})${inlineSpace}`, 'u');
-const clockFraction = String.raw`${otherClockFractions}|${thirdHourWords}${clockPhraseEnd}|${subtractMinutes}|${numberedMinutes}`;
+const clockFraction = String.raw`${otherClockFractions}|${thirdHourWords}${clockPhraseEnd}|${subtractMinutes}|${writtenMinuteSuffix}|${numberedMinutes}`;
+const writtenMinuteCount = new RegExp(String.raw`^و[^\S\r\n\u2028\u2029]*(${writtenMinuteAmount})${inlineSpace}`, 'u');
 const hourName = word => writtenHours.get(word?.replace(/\s+/gu, ' '));
 const labeledClock = new RegExp(String.raw`الساع[ةه]\s*(\d[\d:]*|${namedHour})(?:\s*(${clockFraction})(?![\p{L}\p{M}\p{N}_]))?`, 'u');
 const standaloneClock = new RegExp(String.raw`^(?:(الساع[ةه])\s*)?(\d{1,2}|${namedHour})(?:\s*(${clockFraction}))?(?:\s*(${clockQualifierWords}))?$`, 'u');
@@ -541,6 +548,11 @@ function spokenMinutes(tail) {
     const subtraction = writtenCountStems.get(count.replace(/[ةه]$/u, '')) ?? Number(count);
     // 60 is the invalid-minute sentinel used by both clock entry paths.
     return { beforeHour: true, minute: subtraction > 0 && subtraction < 60 ? 60 - subtraction : 60 };
+  }
+  const written = writtenMinuteCount.exec(tail ?? '')?.[1];
+  if (written != null) {
+    return { beforeHour: false, minute: writtenMinuteTens.get(written) ??
+      writtenCountStems.get(written.replace(/[ةه]$/u, '')) ?? 60 };
   }
   const digits = tail?.match(/^و\s*(\d+)/u)?.[1];
   const third = /(?:ثلث|تلت)$/u.test(tail ?? '');

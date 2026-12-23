@@ -820,6 +820,29 @@ test('explicit 24-hour subtraction next to a date works without the clock label'
   }
 });
 
+test('written additive minutes need a minute unit and preserve the stated period', () => {
+  const anchor = '2026-12-31T13:00:00Z';
+  for (const [text,minute] of [
+    ['الساعة ٥ وخمس دقائق مساء', '05'],
+    ['الساعة الخامسة وعشر دقايق المسا', '10'],
+    ['الساعة خمسة وعشرين دقيقة مساء', '20'],
+    ['الساعة ٥ واربعين دقيقة مساء', '40'],
+    ['٥ وخمس دقائق مساء', '05'],
+    ['الساعة ١٧ وخمسين دقيقة', '50'],
+  ]) assert.equal(parseDue('أرسل التقرير بكرا '+text,anchor).dueAt,'2027-01-01T15:'+minute+':00.000Z',text);
+  const ambiguous = parseDue('التسليم بكرا الساعة ٥ وخمس دقائق', anchor);
+  assert.equal(ambiguous.dueAt, null);
+  assert.equal(clarifyDue(ambiguous.draft,'pm').dueAt,'2027-01-01T15:05:00.000Z');
+  const day=clarifyDue(startDue(anchor).draft,'2027-01-01').draft;
+  assert.equal(enterDueTime(day,'الساعة خمسة وخمس دقائق مساء').dueAt,'2027-01-01T15:05:00.000Z');
+  for (const tail of ['وخمس صفحات','وعشرين سؤال']) {
+    assert.equal(parseDue('أرسل التقرير بكرا الساعة ١٧ '+tail,anchor).dueAt,'2027-01-01T15:00:00.000Z',tail);
+  }
+  const alternative=parseDue('التسليم بكرا الساعة ١٧ وخمس دقائق أو الساعة ١٨ وعشر دقائق',anchor);
+  assert.equal(alternative.dueAt,null);
+  assert.equal(alternative.draft.hour,null);
+});
+
 test('written minute amounts use the same subtraction and ambiguity rules as digits', () => {
   const anchor = '2026-12-31T13:00:00Z';
   for (const text of [
