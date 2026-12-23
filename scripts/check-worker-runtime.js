@@ -5081,6 +5081,34 @@ async function check(bundle, tooling, deliveryShard, deliveryScenarios) {
       console.log('Local workerd sent one ' + writtenFixture.name + ' reminder at ' + writtenFixture.clock + ' Jerusalem time after restart, never before it.');
     }
 
+    stateDir = mkdtempSync(join(dataDir, 'meeting-without-delivery-clock-probe-'));
+    const missingDeliveryDue = Date.parse('2020-01-16T15:05:00.000Z');
+    const beforeMissingDeliveryReminder = reminderAttempts.length;
+    runtime = boot({}, missingDeliveryDue - 1);
+    await webhook({ ...datedRequest, message_id: 2115, text: 'أرسل التقرير بكرا، وبعدها اجتماع الساعة ١٨' });
+    const missingDeliveryCard = 100 + sends.length;
+    assert.match(sends.at(-1).text, /^الموعد: غير محدد$/mu);
+    await tick(200);
+    assert.equal(reminderAttempts.length, beforeMissingDeliveryReminder);
+    await runtime.dispose();
+    runtime = boot({}, missingDeliveryDue - 1);
+    await webhook({ message_id: 2116, text: '١٧:٠٥', reply_to_message: { message_id: missingDeliveryCard } });
+    assert.match(edits.at(-1).text, /^الموعد: 2020-01-16 17:05$/mu);
+    await tick(200);
+    assert.equal(reminderAttempts.length, beforeMissingDeliveryReminder);
+    await runtime.dispose();
+    runtime = boot({}, missingDeliveryDue);
+    await tick(200);
+    await tick(200);
+    assert.deepEqual(reminderAttempts.slice(beforeMissingDeliveryReminder).map(msg => msg.reply_parameters?.message_id), [missingDeliveryCard]);
+    await runtime.dispose();
+    runtime = boot({}, Date.parse('2020-01-16T16:00:00.000Z'));
+    await tick(200);
+    assert.equal(reminderAttempts.length, beforeMissingDeliveryReminder + 1);
+    await runtime.dispose();
+    runtime = undefined;
+    console.log('Local workerd requested the missing delivery hour and sent one reminder at 17:05, not at the meeting time.');
+
     stateDir = mkdtempSync(join(dataDir, 'written-minute-range-probe-'));
     const oldRangeDue = Date.parse('2020-01-16T15:05:00.000Z');
     const chosenRangeDue = Date.parse('2020-01-16T16:02:00.000Z');

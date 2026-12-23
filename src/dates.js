@@ -1303,11 +1303,19 @@ function separateDeliveryClause(normalized, anchor) {
   const details = session?.index === 0 ? event.slice(session[0].length) : '';
   if (deliveryInstruction.test(first) && !hasOtherEventMention(first) &&
       !inlineDayCorrection.test(first) && !alternativeDays.test(first) &&
-      new Set(calendarCandidates(first, anchor)).size === 1 && calendarCandidates(first, anchor)[0] &&
-      dateAdjacentClocks(first).some(clock => explicitMinuteClock.test(clock[2] ?? '')) &&
-      details && !embeddedDelivery.test(details) && !embeddedDeliveryPromise.test(details) &&
-      !inlineDayCorrection.test(details) && isSeparateEvent(event, anchor)) {
-    return { text: first };
+      details && isSeparateEvent(event, anchor)) {
+    const days = calendarCandidates(first, anchor);
+    if (new Set(days).size === 1 && days[0]) {
+      // A later delivery claim inside the meeting clause prevents us from
+      // treating it as mere context. Do not borrow the meeting clock.
+      if (embeddedDelivery.test(details) || embeddedDeliveryPromise.test(details) || inlineDayCorrection.test(details)) {
+        return { deliveryConflict: true };
+      }
+      const clocks = dateAdjacentClocks(first);
+      if (clocks.some(clock => explicitMinuteClock.test(clock[2] ?? '')) || (!findClock(first) && !clocks.length)) {
+        return { text: first };
+      }
+    }
   }
   const delivery = clauses.filter(clause => {
     if (deliveryLabel.test(clause)) return true;
@@ -1424,6 +1432,7 @@ function parseDue(text, anchorIso) {
   const reportDate = afterAnnualReportTitle(normalized.trim());
   const delivery = reportDate && markedReportDate.test(reportDate.replace(localReplyZone, ''))
     ? { text: reportDate } : separateDeliveryClause(normalized, anchor);
+  if (delivery?.deliveryConflict) return finish({ page: anchor, day: null, hour: null, minute: 0, period: null, deliveryConflictReview: true });
   return parseDueWording(normalized, anchorIso, anchor, delivery);
 }
 

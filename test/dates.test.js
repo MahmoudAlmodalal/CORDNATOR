@@ -4365,3 +4365,24 @@ test('a separate later meeting cannot replace a date-adjacent written delivery c
   assert.equal(parseDue('أرسل التقرير بكرا الساعة ١٧ وخمس دقائق، وبعدها اجتماع الساعة ١٨',anchor).dueAt,'2027-01-01T15:05:00.000Z');
   assert.equal(parseDue('اجتماع بكرا ١٨ ودقيقتين؛ موعد التسليم بكرا ١٧ وخمس دقائق',anchor).dueAt,'2027-01-01T15:05:00.000Z');
 });
+
+
+test('independent meeting hours cannot fill a missing delivery time or resolve an embedded delivery claim', () => {
+  const anchor='2026-12-31T13:00:00Z';
+  for (const phrase of ['وبعدها اجتماع الساعة ١٨','اجتماع الساعة ١٨','ثم لقاء الساعة ١٨ بتوقيت دبي']) {
+    const result=parseDue('أرسل التقرير بكرا، '+phrase,anchor);
+    assert.equal(result.dueAt,null,phrase);
+    assert.equal(result.draft?.day,'2027-01-01',phrase);
+    assert.equal(result.draft?.hour,null,phrase);
+    assert.equal(enterDueTime(result.draft,'١٧:٠٥').dueAt,'2027-01-01T15:05:00.000Z');
+  }
+  for (const phrase of ['وبعدها اجتماع الساعة ١٨ وموعد التسليم الساعة ١٩','وبعدها اجتماع الساعة ١٨ بس التسليم الساعة ١٩']) {
+    const result=parseDue('أرسل التقرير بكرا ١٧ وخمس دقائق، '+phrase,anchor);
+    assert.equal(result.dueAt,null,phrase);
+    assert.equal(result.draft?.deliveryConflictReview,true,phrase);
+    assert.equal(result.draft?.hour,null,phrase);
+  }
+  assert.equal(parseDue('أرسل تقرير الاجتماع بكرا الساعة ١٨',anchor).dueAt,'2027-01-01T16:00:00.000Z');
+  assert.equal(parseDue('أرسل التقرير بكرا ١٧ وخمس دقائق، وبعدها اجتماع الساعة ١٨',anchor).dueAt,'2027-01-01T15:05:00.000Z');
+  assert.equal(parseDue('أرسل التقرير بعد الاجتماع بكرا ١٧ وخمس دقائق',anchor).dueAt,null);
+});
