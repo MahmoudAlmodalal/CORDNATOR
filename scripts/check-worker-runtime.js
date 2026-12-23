@@ -3640,7 +3640,16 @@ async function check(bundle, tooling, deliveryShard, deliveryScenarios) {
       ONEDRIVE_EXPECTED_DRIVE_ID: { type: 'json', value: 'fixture-original-drive' },
       ONEDRIVE_EXPECTED_FOLDER_ID: { type: 'json', value: 'fixture-folder' } };
     oneDriveProbe.drive = 'fixture-reconnected-drive';
+    await restart({ ...localMicrosoft, ONEDRIVE_EXPECTED_DRIVE_ID: originalExpected.ONEDRIVE_EXPECTED_DRIVE_ID });
+    const partialExpected = await status(19874);
+    assert.match(partialExpected, /إعداد وجهة OneDrive المتوقّعة غير مكتمل أو غير صالح/u);
+    assert.doesNotMatch(partialExpected, /fixture-original-drive|fixture-folder/u);
+    assert.equal(oneDriveProbe.lookups, 0);
     await restart(originalExpected);
+    const awaitingExpected = await status(19875);
+    assert.match(awaitingExpected, /الإعداد محدّد؛ ينتظر التحقّق من المجلد عبر OneDrive/u);
+    assert.doesNotMatch(awaitingExpected, /واضبط ONEDRIVE_EXPECTED|fixture-original-drive|fixture-folder/u);
+    assert.equal(oneDriveProbe.lookups, 0);
     await tick(500);
     assert.equal(oneDriveProbe.lookups, 1);
     assert.deepEqual(oneDriveProbe.puts, []);
@@ -3651,7 +3660,15 @@ async function check(bundle, tooling, deliveryShard, deliveryScenarios) {
     await restart(originalExpected);
     await tick(200);
     assert.deepEqual(oneDriveProbe.puts, bothFiles);
-    assert.doesNotMatch(await status(19873), /وقت آخر رفع قديم لا يثبت/u);
+    const matchedExpected = await status(19873);
+    assert.doesNotMatch(matchedExpected, /وقت آخر رفع قديم لا يثبت/u);
+    assert.match(matchedExpected, /يطابق الوجهة المحفوظة محليًا؛ لا يثبت ذلك اتصال الحساب الحالي/u);
+    const beforeExpectedMismatch = [oneDriveProbe.lookups, oneDriveProbe.puts.length];
+    await restart({ ...originalExpected, ONEDRIVE_EXPECTED_FOLDER_ID: { type: 'json', value: 'fixture-other-folder' } });
+    const mismatchExpected = await status(19876);
+    assert.match(mismatchExpected, /إعداد وجهة OneDrive المتوقّعة يتعارض مع الوجهة المحفوظة/u);
+    assert.doesNotMatch(mismatchExpected, /fixture-other-folder|fixture-original-drive|fixture-folder/u);
+    assert.deepEqual([oneDriveProbe.lookups, oneDriveProbe.puts.length], beforeExpectedMismatch);
     await runtime.dispose();
     runtime = undefined;
     oneDriveProbe = null;

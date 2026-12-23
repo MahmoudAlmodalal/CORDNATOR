@@ -413,6 +413,7 @@ export class TrainerTrackerDO extends DurableObject {
         await sendSyncReport(this.db, trainers, message, sync, reply, clock, {
           runtime: 'Cloudflare', oneDriveConfigured: oneDrive.configured,
           oneDriveMissing: oneDrive.incomplete ? oneDrive.missing : [],
+          oneDriveExpected: expectedDestination(this.env),
         });
         return { ok: true };
       }

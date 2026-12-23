@@ -53,7 +53,7 @@ async function execute({
     }
     const syncRequest = parseSyncRequest(message);
     if (syncRequest) {
-      await sendSyncReport(db, trainers, message, syncRequest, reply, clock);
+      await sendSyncReport(db, trainers, message, syncRequest, reply, clock, { oneDriveExpected: api.upload?.expectedDestination });
       return;
     }
     const holdsReport = parseKpiHoldsRequest(message);

@@ -3,7 +3,7 @@ const { archiveFingerprint, archiveSnapshot, writeWorkbook, localTimestamp } = r
 const { transaction } = require('./db');
 const { isForwarded, usableMessageId } = require('./archive');
 const { sendCommandReply } = require('./command-reply');
-const { validDestination, readDestinationBinding, destinationKey, lastDestinationKey, sameDestination, destinationLookupIssue, readDestinationIssue } = require('./onedrive-destination');
+const { validDestination, readDestinationBinding, destinationKey, lastDestinationKey, expectedDestinationStatus, sameDestination, destinationLookupIssue, readDestinationIssue } = require('./onedrive-destination');
 const { ProviderRequestError, MicrosoftTokenRefreshError, MissingUploadConfirmationError } = require('./provider-errors');
 const { readThrottle, nextThrottle } = require('./provider-throttle');
 const { sqlExactInstant, sqlDeadline, instantMillis, confirmedAtMillis } = require('./sql-timestamps');
@@ -171,14 +171,15 @@ async function exportPending(db, upload, clock = Date.now) {
   // Both production adapters resolve the folder before any file request.
   // The pin survives a crash or an updated generation until the pair completes.
   if (typeof upload.resolveDestination === 'function' || savedDestination != null || savedLastDestination != null) {
-    const { destination: pinned, lastDestination, legacySuccessUnbound, issue } = readDestinationBinding(select);
+    const binding = readDestinationBinding(select);
+    const { destination: pinned, lastDestination, legacySuccessUnbound, issue } = binding;
     if (issue) holdDestination(issue === 'legacy' ? 'legacy' : 'unverified');
     if (typeof upload.resolveDestination !== 'function') holdDestination('unverified');
     const expected = upload.expectedDestination;
-    if (expected !== undefined && !validDestination(expected)) holdDestination('expected_invalid');
+    const expectedStatus = expectedDestinationStatus(binding, expected);
+    if (expectedStatus === 'invalid') holdDestination('expected_invalid');
     if (legacySuccessUnbound && expected === undefined) holdDestination('legacy_success');
-    if (expected && ((pinned && !sameDestination(expected, pinned)) ||
-        (lastDestination && !sameDestination(expected, lastDestination)))) holdDestination('expected_mismatch');
+    if (expectedStatus === 'mismatch') holdDestination('expected_mismatch');
     try { destination = await upload.resolveDestination(); } catch (error) {
       // No file request began; preserve any previous archive receipt.
       // OAuth failures retain their existing status and retry behavior.

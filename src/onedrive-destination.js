@@ -59,6 +59,18 @@ function readDestinationBinding(select) {
   return { destination: null, lastDestination, legacySuccessUnbound, issue: priorWrite ? 'legacy' : null };
 }
 
+// Report and upload share the same comparison, without a network request.
+// Matching a saved target is not proof that current Graph credentials reach it.
+function expectedDestinationStatus(binding, expected) {
+  if (expected === undefined) return null;
+  if (!validDestination(expected)) return 'invalid';
+  const { destination, lastDestination, issue } = binding;
+  if (issue) return 'unverified';
+  if ((destination && !sameDestination(expected, destination)) ||
+      (lastDestination && !sameDestination(expected, lastDestination))) return 'mismatch';
+  return destination || lastDestination ? 'matched' : 'awaiting';
+}
+
 const lookupStatuses = new Set([401, 403, 404, 429, 503]);
 function destinationLookupIssue(status) {
   return lookupStatuses.has(status) ? `lookup:${status}` : 'unverified';
@@ -79,5 +91,5 @@ function workbookUploadUrl(destination, filename) {
   return `${endpoint}/drives/${encodeURIComponent(driveId)}/items/${encodeURIComponent(folderId)}:/${encodeURIComponent(filename)}:/content`;
 }
 
-module.exports = { folderMetadataUrl, validDestination, readFolderMetadata, readDestinationBinding, destinationKey, lastDestinationKey, expectedDestination,
+module.exports = { folderMetadataUrl, validDestination, readFolderMetadata, readDestinationBinding, destinationKey, lastDestinationKey, expectedDestination, expectedDestinationStatus,
   sameDestination, workbookUploadUrl, destinationLookupIssue, readDestinationIssue };
