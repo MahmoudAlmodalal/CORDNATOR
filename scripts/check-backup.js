@@ -230,10 +230,7 @@ function warnAboutReminderAttempts(db, warn) {
 }
 
 // These commands share the text-free sendCommandReply receipt format.
-function checkPrivateCommandReceipts(db, warn) {
-  const prefixes = ['sync_report', 'help', 'kpi_holds_report', 'kpi_missing_report',
-    'kpi_unplaced_report', 'plan_timing_report', 'plan_dates_report',
-    'plan_conflicts_report', 'plan_missing_report', 'plan_preview_report'];
+function commandReceiptCounts(db, prefixes) {
   const rows = db.prepare('SELECT key,value FROM settings WHERE key GLOB ?');
   let unconfirmed = 0, unreadable = 0;
   for (const prefix of prefixes) {
@@ -244,10 +241,29 @@ function checkPrivateCommandReceipts(db, warn) {
       else if (value === 'unconfirmed') unconfirmed++;
     }
   }
+  return { unconfirmed, unreadable };
+}
+
+function checkPrivateCommandReceipts(db, warn) {
+  const { unconfirmed, unreadable } = commandReceiptCounts(db, [
+    'sync_report', 'help', 'kpi_holds_report', 'kpi_missing_report',
+    'kpi_unplaced_report', 'plan_timing_report', 'plan_dates_report',
+    'plan_conflicts_report', 'plan_missing_report', 'plan_preview_report',
+    'export_command_notice',
+  ]);
   if (unconfirmed) warn(`Saved read-only command replies with unconfirmed delivery: ${unconfirmed}.`);
   if (unreadable) warn(`Unreadable saved read-only command reply receipts: ${unreadable}.`);
   if (unconfirmed || unreadable) {
     warn('These may be older requests. After restoring, send a new /sync or other relevant read-only command for current information; do not replay old requests.');
+  }
+}
+
+function checkDecisionCommandReceipts(db, warn) {
+  const { unconfirmed, unreadable } = commandReceiptCounts(db, ['plan_week_command', 'kpi_hold_command']);
+  if (unconfirmed) warn(`Saved plan or KPI decision command replies with unconfirmed delivery: ${unconfirmed}.`);
+  if (unreadable) warn(`Unreadable saved plan or KPI decision command reply receipts: ${unreadable}.`);
+  if (unconfirmed || unreadable) {
+    warn('A local decision may already have been saved; the receipt alone does not prove a decision was made. After restoring, review current state using a new /planpreview or /kpiholds command. Do not replay an old confirmation.');
   }
 }
 
@@ -502,6 +518,7 @@ function checkBackup(args) {
         warn('After restoring, send a new /pending command if you need the current list.');
       }
       checkPrivateCommandReceipts(db, warn);
+      checkDecisionCommandReceipts(db, warn);
       const invalidDeadlines = invalidDeadlineCount(db);
       if (invalidDeadlines) {
         warn(`Open assignments with invalid saved deadlines: ${invalidDeadlines}.`);

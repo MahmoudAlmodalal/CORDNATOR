@@ -1896,13 +1896,13 @@ test('backup preflight counts completed assignments with genuinely uncertain del
   assert.match(fixed.stderr,/Archived messages with an unusable forwarding timestamp/u);
 });
 
-test('backup check counts text-free read-only command receipts without exposing keys or values', t => {
+test('backup check separately counts text-free read-only and decision command receipts without exposing keys or values', t => {
   const dir = mkdtempSync(join(tmpdir(), 'trainer-command-report-backup-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const file = join(dir, 'fixture.sqlite');
   const prefixes = ['sync_report', 'help', 'kpi_holds_report', 'kpi_missing_report',
     'kpi_unplaced_report', 'plan_timing_report', 'plan_dates_report',
-    'plan_conflicts_report', 'plan_missing_report', 'plan_preview_report'];
+    'plan_conflicts_report', 'plan_missing_report', 'plan_preview_report', 'export_command_notice'];
   const db = openDb(file);
   try {
     const set = db.prepare('INSERT INTO settings(key,value) VALUES (?,?)');
@@ -1916,6 +1916,10 @@ test('backup check counts text-free read-only command receipts without exposing 
     set.run('plan_preview_report:777777:0', '1');
     set.run('plan_week_command:777777:888804', 'unconfirmed');
     set.run('kpi_hold_command:777777:888805', 'private damaged value');
+    set.run('plan_week_command:777777:888807', '1');
+    set.run('kpi_hold_command:777777:888808', 'unconfirmed');
+    set.run('kpi_hold_command:private-key', '1');
+    set.run('not_plan_week_command:777777:888809', 'private unrelated');
     set.run('not_sync_report:777777:888806', 'private unrelated');
   } finally { db.close(); }
   const check = (...flags) => {
@@ -1931,15 +1935,19 @@ test('backup check counts text-free read-only command receipts without exposing 
   for (const flags of [[], ['--fail-on-warning']]) {
     const result = check(...flags);
     assert.equal(result.status, flags.length ? 2 : 0, result.stderr);
-    assert.match(result.stderr, /Saved read-only command replies with unconfirmed delivery: 10\./u);
+    assert.match(result.stderr, /Saved read-only command replies with unconfirmed delivery: 11\./u);
     assert.match(result.stderr, /Unreadable saved read-only command reply receipts: 4\./u);
     assert.match(result.stderr, /send a new \/sync or other relevant read-only command/u);
+    assert.match(result.stderr, /Saved plan or KPI decision command replies with unconfirmed delivery: 2\./u);
+    assert.match(result.stderr, /Unreadable saved plan or KPI decision command reply receipts: 2\./u);
+    assert.match(result.stderr, /does not prove a decision was made.*new \/planpreview or \/kpiholds command\. Do not replay an old confirmation/u);
   }
   const clean = openDb(file);
   try {
     for (const prefix of prefixes) clean.prepare("DELETE FROM settings WHERE key GLOB ? AND (value <> '1' OR key <> ?)").run(prefix + ':*', prefix + ':777777:888801');
+    clean.exec("DELETE FROM settings WHERE (key GLOB 'plan_week_command:*' OR key GLOB 'kpi_hold_command:*') AND key <> 'plan_week_command:777777:888807'");
   } finally { clean.close(); }
   const healthy = check('--fail-on-warning');
   assert.equal(healthy.status, 0, healthy.stderr);
-  assert.doesNotMatch(healthy.stderr, /read-only command repl/u);
+  assert.doesNotMatch(healthy.stderr, /read-only command repl|decision command repl/u);
 });

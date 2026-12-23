@@ -1082,3 +1082,77 @@ test('restored text-free paginated command receipt suppresses replay but allows 
   } finally { db.close(); }
   assert.deepEqual(readFileSync(source), bytes);
 });
+
+for (const kind of ['planweek', 'kpihold']) test(
+  `restore warns about an unconfirmed /${kind} response without replaying the saved decision`, async t => {
+  const { loadTrainers } = require('../src/db');
+  const { ProviderRequestError } = require('../src/provider-errors');
+  const { planWeekDecisionKey } = require('../src/plan-week-receipt');
+  const { kpiHoldKey } = require('../src/kpi-hold-receipt');
+  const plan = kind === 'planweek';
+  const dir = mkdtempSync(join(tmpdir(), 'trainer-decision-restore-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const source = join(dir, 'source.sqlite'), restored = join(dir, 'restored.sqlite');
+  const trainer = { id: 'a', name: 'private fixture trainer', google_sheets: { '2026-01': 'private-fixture-workbook' } };
+  const decisionKey = plan ? planWeekDecisionKey(42) : kpiHoldKey(42);
+  const prefix = plan ? 'plan_week_command' : 'kpi_hold_command';
+  const coordinator = 777777, previewId = 888801, confirmId = 888802;
+  const db = openDb(source);
+  try {
+    loadTrainers(db, [trainer]);
+    if (plan) {
+      db.exec("INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,task_id) VALUES (42,'fixture:plan','أرسل التقرير من الأسبوع ٢ إلى الأسبوع ٣','2026-01-14T10:00:00Z','a','request','recorded',42)");
+      db.exec("INSERT INTO tasks(id,trainer_id,title,due_at) VALUES (42,'a','private fixture title','2026-01-15T15:00:00Z')");
+    } else {
+      db.exec("INSERT INTO messages(id,message_key,original_text,original_at,received_at,trainer_id,type,review) VALUES (42,'fixture:kpi','تقييم جودة الشرح للأسبوع ٢ شهر ٢٠٢٦-٠١: ٨٠٪','invalid','invalid','a','note','recorded')");
+    }
+  } finally { db.close(); }
+  const call = (filename, message_id, text, send) => run({
+    filename, trainers: [trainer], config: { chatId: coordinator, coordinatorId: coordinator },
+    now: new Date('2026-01-15T12:00:00Z'),
+    api: { send, async upload() { assert.fail('no upload'); },
+      get sheets() { assert.fail('no Sheets request'); } },
+    update: { message: { message_id, text, chat: { id: coordinator, type: 'private' }, from: { id: coordinator } } },
+  });
+  const preview = plan ? '/planweek 42 2' : '/kpihold 42 hold';
+  let confirmation;
+  await call(source, previewId, preview, async text => {
+    confirmation = text.match(new RegExp(preview + ' [a-f0-9]{16}', 'u'))?.[0];
+  });
+  assert.ok(confirmation);
+  await assert.rejects(call(source, confirmId, confirmation, async () => {
+    throw new ProviderRequestError('Telegram sendMessage', 403);
+  }), /403/u);
+  const read = file => {
+    const check = openDb(file);
+    try {
+      const get = key => check.prepare('SELECT value FROM settings WHERE key=?').get(key)?.value;
+      return { decision: get(decisionKey), receipt: get(prefix + ':' + coordinator + ':' + confirmId) };
+    } finally { check.close(); }
+  };
+  const saved = read(source), bytes = readFileSync(source);
+  assert.equal(saved.receipt, 'unconfirmed');
+  assert.equal(JSON.parse(saved.decision)[plan ? 'week' : 'held'], plan ? 2 : true);
+  copyFileSync(source, restored);
+  const checked = spawnSync(process.execPath, [resolve(__dirname, '../scripts/check-backup.js'), '--fail-on-warning', restored],
+    { cwd: dir, env: { NODE_NO_WARNINGS: '1' }, encoding: 'utf8' });
+  assert.equal(checked.status, 2, checked.stderr);
+  assert.match(checked.stderr, /Saved plan or KPI decision command replies with unconfirmed delivery: 1\./u);
+  assert.match(checked.stderr, /Do not replay an old confirmation/u);
+  assert.doesNotMatch(checked.stderr, /Saved read-only command replies with unconfirmed delivery/u);
+  assert.doesNotMatch(checked.stdout + checked.stderr, /private fixture|private-fixture|777777|88880|[a-f0-9]{16}/u);
+  assert.deepEqual(readFileSync(restored), bytes);
+  await call(restored, confirmId, confirmation, async () => assert.fail('old confirmation must not replay'));
+  const replies = [];
+  await call(restored, 888803, plan ? '/planpreview 42' : '/kpiholds 2026-01 id a', async text => replies.push(text));
+  assert.equal(replies.length, 1);
+  if (plan) {
+    assert.match(replies[0], /الأسبوع 2/u);
+    assert.match(replies[0], /اختيار محفوظ للربط الحالي/u);
+  } else {
+    assert.match(replies[0], /استثناءات تقييم فعّالة/u);
+    assert.match(replies[0], /\/kpicard 42/u);
+  }
+  assert.deepEqual(read(restored), saved);
+  assert.deepEqual(readFileSync(source), bytes);
+});
