@@ -3101,6 +3101,91 @@ test('offset or segmented grid data cannot shift a plan or KPI write to neighbor
   assert.notEqual(status().lastSuccess, success);
 });
 
+test('malformed cell and row shapes must not be interpreted as empty writable cells', async t => {
+  const db = openDb(); t.after(() => db.close());
+  const trainers = [
+    { id: 'a', name: 'مدرب أول', google_sheets: { '2026-01': 'synthetic-private-first' } },
+    { id: 'b', name: 'مدرب ثان', google_sheets: { '2026-01': 'synthetic-private-second' } },
+  ];
+  loadTrainers(db, trainers);
+  const books = trainers.map(trainer => fakeWorkbook(trainer.name, 1, 2026));
+  const [first, second] = books, ids = trainers.map(t => t.google_sheets['2026-01']);
+  let instant = Date.parse('2026-01-15T12:00:00Z');
+  const note = db.prepare(`INSERT INTO messages(message_key,original_text,received_at,trainer_id,type,review)
+    VALUES (?,?,?,?,'note','recorded')`);
+  note.run('fixture:first', 'تقييم جودة الشرح للأسبوع ٢: ٨٠٪', new Date(instant).toISOString(), 'a');
+  note.run('fixture:second', 'تقييم جودة الشرح للأسبوع ٢: ٨٠٪', new Date(instant).toISOString(), 'b');
+  let writes = [];
+  const api = googleSheetsApi({ helpers: { async httpRequestWithAuthentication(_, options) {
+    const id = decodeURIComponent(new URL(options.url).pathname.split('/').at(-1).replace(/:batchUpdate$/u, ''));
+    const { workbook } = books[ids.indexOf(id)];
+    if (options.method === 'GET') return { statusCode: 200, body: { ...structuredClone(workbook), spreadsheetId: id } };
+    writes.push({ id, requests: structuredClone(options.body.requests) });
+    applyCellChanges(workbook, options.body.requests);
+    return { statusCode: 200, body: { spreadsheetId: id, replies: options.body.requests.map(() => ({})) } };
+  } } });
+  const sync = () => syncTrainerSheets(db, sheetTargets(trainers), api, new Date(instant), () => instant);
+  const status = () => sheetSyncStatus(db, ids[0], instant);
+  const weekRows = first.weeks[1].data[0].rowData, planRows = first.workbook.sheets[0].data[0].rowData;
+  const cells = weekRows[7].values;
+  const report = async id => {
+    const m = { message_id: id, text: '/sync 2026-01', chat: { id: 7, type: 'private' } };
+    const out = [];
+    await sendSyncReport(db, trainers, m, parseSyncRequest(m), async text => out.push(text), () => instant);
+    assert.doesNotMatch(out.join('\n'), /synthetic-private|private malformed|٨٠٪|٦٠٪/u);
+    return out.join('\n');
+  };
+  cells[3] = 'private malformed existing cell';
+  await assert.rejects(sync(), error => {
+    assert.match(error.message, /invalid row or cell data/u);
+    assert.doesNotMatch(error.stack, /private malformed/u);
+    return true;
+  });
+  assert.deepEqual(writes.map(item => item.id), [ids[1]]);
+  assert.equal(second.weeks[1].data[0].rowData[7].values[3].userEnteredValue.numberValue, 0.8);
+  assert.equal(cells[3], 'private malformed existing cell');
+  assert.equal(status().issue.code, 'sheet_grid_shape');
+  assert.equal(status().lastSuccess, undefined);
+  assert.match(await report(1), /بنية الصفوف أو الخلايا في تبويب «الأسبوع 2»؛ لم تُكتب تغييرات/u);
+  cells[3] = {};
+  // Google may omit values for an empty row and omit trailing cells.
+  planRows[5] = {};
+  planRows[6].values[5] = { note: 'ملاحظة جانبية' }; // Sparse preceding cells remain empty.
+  instant += 60_000;
+  await sync();
+  assert.equal(cells[3].userEnteredValue.numberValue, 0.8);
+  const success = status().lastSuccess, confirmedCell = structuredClone(cells[3]);
+  instant += 60_000;
+  note.run('fixture:updated', 'تقييم جودة الشرح للأسبوع ٢: ٦٠٪', new Date(instant).toISOString(), 'a');
+  writes = [];
+  const malformed = [
+    [cells, 3, []], [cells, 3, null], [cells, 3, { userEnteredValue: 'private malformed value' }],
+    [cells, 3, { note: ['private malformed note'] }], [cells, 3, { dataValidation: 'private malformed rule' }],
+    [weekRows[7], 'values', { 0: cells[0] }], [weekRows, 7, 'private malformed row'],
+    [planRows, 5, { values: ['private malformed plan cell'] }],
+  ];
+  for (const [parent, key, value] of malformed) {
+    const original = parent[key];
+    parent[key] = value;
+    await assert.rejects(sync(), /invalid row or cell data/u);
+    assert.equal(status().issue.code, 'sheet_grid_shape');
+    assert.equal(status().lastSuccess, success);
+    assert.deepEqual(writes, []);
+    parent[key] = original;
+    assert.deepEqual(cells[3], confirmedCell);
+  }
+  assert.match(await report(2), /بنية الصفوف أو الخلايا في تبويب خطة المهام؛ لم تُكتب تغييرات/u);
+  instant += 60_000;
+  await sync();
+  assert.equal(cells[3].userEnteredValue.numberValue, 0.6);
+  assert.deepEqual(writes.map(item => item.id), [ids[0]]);
+  assert.deepEqual(writes[0].requests.map(r => r.updateCells.start), [{ sheetId: 2, rowIndex: 7, columnIndex: 3 }]);
+  assert.deepEqual(cells[4], first.formula);
+  assert.deepEqual(cells[5], first.manual);
+  assert.equal(status().issue, undefined);
+  assert.notEqual(status().lastSuccess, success);
+});
+
 test('Sheets does not plan or write changes using a different workbook response', async t => {
   const { db, workbook, weeks } = fixture(t);
   const spreadsheetId = 'fake-sheet-01', instant = Date.parse('2025-12-03T10:00:00Z');

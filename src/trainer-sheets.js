@@ -471,6 +471,21 @@ function verifyGridOrigin(sheet, week = null) {
       (grid.startColumn !== undefined && grid.startColumn !== 0)) {
     throw new TemplateError('Workbook: grid does not have a verified A1 origin', 'sheet_grid_origin', week);
   }
+  // A malformed value can't prove a cell is empty. Validate returned
+  // row/cell shapes before the planner can reuse or clear any cell.
+  const object = value => value != null && typeof value === 'object' && !Array.isArray(value);
+  const invalid = () => new TemplateError('Workbook: invalid row or cell data', 'sheet_grid_shape', week);
+  for (const row of grid.rowData) {
+    if (!object(row) || (row.values !== undefined && !Array.isArray(row.values))) throw invalid();
+    for (const cell of row.values ?? []) {
+      // A sparse array slot is an omitted position, not a returned value.
+      if (cell === undefined) continue;
+      if (!object(cell) ||
+          (cell.note != null && typeof cell.note !== 'string') ||
+          (cell.userEnteredValue != null && !object(cell.userEnteredValue)) ||
+          (cell.dataValidation != null && !object(cell.dataValidation))) throw invalid();
+    }
+  }
 }
 
 function workbookChanges(workbook, trainer, month, records) {
