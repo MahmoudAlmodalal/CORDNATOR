@@ -4683,6 +4683,63 @@ test('stacked service and workbook warnings paginate /sync without dropping warn
   assert.deepEqual(after, before);
 });
 
+test('long global sync keeps a complete review command for every displayed missing month', async t => {
+  const { db, directory, now } = stackedSyncFixture(t);
+  const { parsePlanMissingRequest, sendPlanMissingReport } = require('../src/plan-missing-report');
+  // Two same-named trainers: each visible period must be actionable by ID.
+  directory[1].name = directory[0].name;
+  const put = db.prepare("INSERT INTO tasks(id,trainer_id,title,due_at) VALUES (?,?,'private title',?)");
+  const add = db.prepare(`INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,task_id)
+    VALUES (?,?,?,'2026-01-15T10:00:00Z',?,?,'recorded',?)`);
+  for (let index = 2; index <= 9; index++) {
+    const month = '2026-0' + index, id = index + 100, trainer = directory[index % 2];
+    put.run(id, trainer.id, month + '-01T10:00:00Z');
+    add.run(id, 'fixture:plan:' + id, 'يرجى إرسال تقرير الحضور', trainer.id, 'request', id);
+    add.run(id + 100, 'fixture:kpi:' + id, `تقييم جودة الشرح للأسبوع ٢ شهر ${month}: ٨٠٪`, trainer.id, 'note', null);
+  }
+  for (const [index, person] of directory.entries()) person.google_sheets = { '2026-01': 'fixture-budget-' + index };
+  const save = db.prepare('INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)');
+  save.run('export_onedrive_destination', JSON.stringify({ driveId: 'synthetic-private-B', folderId: 'folder' }));
+  save.run('export_onedrive_last_destination', JSON.stringify({ driveId: 'synthetic-private-A', folderId: 'folder' }));
+  db.exec("DELETE FROM settings WHERE key='export_last_success'");
+  save.run('google_sheets_throttle', 'broken');
+  const snapshot = () => [
+    db.prepare('SELECT * FROM tasks ORDER BY id').all(), db.prepare('SELECT * FROM messages ORDER BY id').all(),
+    db.prepare("SELECT * FROM settings WHERE key NOT GLOB 'sync_report:*' AND key NOT GLOB 'plan_missing_report:*' ORDER BY key").all(),
+  ];
+  const before = snapshot();
+  const message = (message_id, text) => ({ message_id, text, chat: { id: 7, type: 'private' } });
+  const global = message(17006, '/sync'), pages = [];
+  const report = (m, send) => sendSyncReport(db, directory, m, parseSyncRequest(m), send, () => now, { oneDriveExpected: null });
+  await report(global, async text => pages.push(text));
+  assert.equal(pages.length, 2);
+  assert.ok(pages.every(page => page.length <= 4096 && page.isWellFormed()));
+  const text = pages.map(page => page.replace(/^تقرير \/sync · الصفحة [^\n]+\n\n/u, '')).join('');
+  const [planGaps, kpiGaps] = text.split('تكليفات محفوظة بلا ملف خطة للشهر')[1].split('مدخلات تقييم بلا ملف شهر مرتبط');
+  const kpiSection = kpiGaps.split('آخر حالة مسجّلة')[0];
+  const expected = Array.from({ length: 4 }, (_, i) => {
+    const index = i + 2;
+    return '2026-0' + index + ' id ' + directory[index % 2].id;
+  });
+  assert.deepEqual([...planGaps.matchAll(/\/planmissing (\d{4}-\d{2} id [\w-]+)$/gmu)].map(m => m[1]), expected);
+  assert.deepEqual([...kpiSection.matchAll(/\/sync (\d{4}-\d{2} id [\w-]+)$/gmu)].map(m => m[1]), expected);
+  assert.equal((text.match(/و4 فترات أخرى/gu) ?? []).length, 2);
+  assert.doesNotMatch(text, /private title|٨٠٪|fixture-budget|synthetic-private/u);
+  await report(global, async () => assert.fail('old status command must not replay'));
+
+  const plan = message(17007, '/planmissing ' + expected[0]), planReplies = [];
+  await sendPlanMissingReport(db, directory, plan, parsePlanMissingRequest(plan), async text => planReplies.push(text));
+  assert.equal(planReplies.length, 1);
+  assert.match(planReplies[0], /\/planpreview 102/u);
+  assert.doesNotMatch(planReplies[0], /\/planpreview 103/u);
+  const kpi = message(17008, '/sync ' + expected[1]), kpiReplies = [];
+  await report(kpi, async text => kpiReplies.push(text));
+  const scoped = kpiReplies.join('\n');
+  assert.match(scoped, /\/kpimissing 2026-03 id trainer-fixture-00001/u);
+  assert.doesNotMatch(scoped, /\/kpimissing 2026-02/u);
+  assert.deepEqual(snapshot(), before);
+});
+
 test('long exact-month sync retains both missing-workbook review commands alongside active holds', async t => {
   const { db, directory, now } = stackedSyncFixture(t);
   const { parseKpiMissingRequest, sendKpiMissingReport, parsePlanMissingRequest, sendPlanMissingReport } = require('../src/plan-missing-report');

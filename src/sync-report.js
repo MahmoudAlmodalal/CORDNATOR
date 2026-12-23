@@ -579,7 +579,7 @@ function currentPlanConflictText(db, current, target, issue, scoped, linkedPlanM
   return `${history}؛ ${why} للتكليف #${issue.taskId}؛ معاينة الخطة: /planpreview ${issue.taskId}${action}${deadlineDraft}؛ للتعارضات الأخرى: ${planConflictsCommand(target.month, target.trainer.id)}`;
 }
 
-function missingMonthsSection(groups, currentMonth, heading, action, scopedTrainer = false) {
+function missingMonthsSection(groups, currentMonth, heading, action, scopedTrainer = false, rowAction = null) {
   const top = [];
   let omitted = 0;
   const current = monthIndex(currentMonth);
@@ -591,7 +591,7 @@ function missingMonthsSection(groups, currentMonth, heading, action, scopedTrain
       b.count - a.count || a.trainer.id.localeCompare(b.trainer.id));
     if (top.length > 4) { top.pop(); omitted++; }
   }
-  if (!top.length) return () => '';
+  if (!top.length) return '';
   // The enclosing report already names the selected trainer. Avoid
   // repeating a long name across several months of the same trainer.
   const showTrainer = !scopedTrainer || top.length === 1;
@@ -599,22 +599,13 @@ function missingMonthsSection(groups, currentMonth, heading, action, scopedTrain
     `• ${showTrainer ? trainerName(trainer.name) + ' · ' : ''}${month}: ${count}`
     + (badDates ? ` · تواريخ محفوظة تحتاج مراجعة: ${badDates}` : '')
     + (dateCardIds?.length ? ' · بطاقات للمراجعة: ' + dateCardIds.map(id => '/kpicard ' + id).join('، ') : '')
-    + (hasDateCorrection ? ` · في بعضها مسودّات تصحيح؛ لمراجعة مسودّات هذا المدرّب: /pending تصحيح id ${trainer.id}` : ''));
+    + (hasDateCorrection ? ` · في بعضها مسودّات تصحيح؛ لمراجعة مسودّات هذا المدرّب: /pending تصحيح id ${trainer.id}` : '')
+    // All displayed rows are bounded to four. Keep the complete trainer
+    // and period command with each row even if the report needs another page.
+    + (rowAction ? ' · ' + rowAction(month, trainer.id) : ''));
   if (top.some(group => group.badDates)) lines.push('ربط الملف وحده لا يكفي لهذه التقييمات؛ راجع التاريخ في أرشيف المدرّب.');
   if (omitted) lines.push(`و${omitted} فترات أخرى؛ ضيّق العرض بذكر الشهر أو المدرّب.`);
-  const base = [heading, ...lines, action].join('\n');
-  return (rowAction, budget) => {
-    if (!rowAction || budget <= base.length) return base;
-    let room = budget - base.length;
-    const decorated = [...lines];
-    for (const [index, { month, trainer }] of top.entries()) {
-      const shortcut = ' · ' + rowAction(month, trainer.id);
-      if (shortcut.length > room) break;
-      decorated[index] += shortcut;
-      room -= shortcut.length;
-    }
-    return [heading, ...decorated, action].join('\n');
-  };
+  return [heading, ...lines, action].join('\n');
 }
 
 function activeKpiHoldsPage(db, trainers, targets, month, before, limit) {
@@ -836,26 +827,16 @@ function buildReport(db, trainers, { month, alias, localId, splitLine }, asOf, {
   }
   const currentMonth = formatDeadline(asOf).slice(0, 7);
   const beforeGaps = [status, !month && trainer ? groupedKpiStatusText(db, trainer.id) : ''];
-  const planSection = missingMonthsSection(unlinkedPlanGroups(db, targets, month), currentMonth, 'تكليفات محفوظة بلا ملف خطة للشهر',
-    'التكليفات محفوظة محليًا. اربط ملف الشهر لتظهر في الخطة عند المزامنة التالية.', Boolean(trainer));
-  const kpiSection = missingMonthsSection(
-    unlinkedKpiGroups(db, trainer ? [trainer] : directory.values(), targets, month, Boolean(month && trainer)), currentMonth,
-    'مدخلات تقييم بلا ملف شهر مرتبط', 'اربط ملف الشهر في دليل المدرّبين قبل المزامنة.', Boolean(trainer));
-  const holds = activeKpiHoldsText(db, trainer ? [trainer] : directory.values(), targets, month, trainer?.id);
-  // Share one optional shortcut budget. Counts and warnings come first;
-  // leave room for the workbook heading and continuation.
-  const basePlan = planSection(), baseKpi = kpiSection();
-  const joinNotices = (plans, kpi) => [...beforeGaps, plans, kpi, holds].filter(Boolean).join('\n\n');
-  const budget = Math.max(0, 3870 - joinNotices(basePlan, baseKpi).length);
   const scoped = Boolean(month && trainer);
-  const plans = planSection(planMissingCommand, scoped ? Infinity : basePlan.length + budget);
-  const remainingBudget = Math.max(0, budget - (plans.length - basePlan.length));
+  const plans = missingMonthsSection(unlinkedPlanGroups(db, targets, month), currentMonth, 'تكليفات محفوظة بلا ملف خطة للشهر',
+    'التكليفات محفوظة محليًا. اربط ملف الشهر لتظهر في الخطة عند المزامنة التالية.', Boolean(trainer), planMissingCommand);
+  const baseKpi = missingMonthsSection(
+    unlinkedKpiGroups(db, trainer ? [trainer] : directory.values(), targets, month, scoped), currentMonth,
+    'مدخلات تقييم بلا ملف شهر مرتبط', 'اربط ملف الشهر في دليل المدرّبين قبل المزامنة.', Boolean(trainer),
+    scoped ? null : (period, id) => `/sync ${period} id ${id}`);
   const kpiShortcut = scoped && baseKpi ? `\nعرض بطاقات التقييم المطابقة: ${kpiMissingCommand(month, trainer.id)}` : '';
-  // An exact trainer/month selection is already a bounded review. Keep
-  // its direct KPI list command just like the plan command, even on page 2.
-  const kpi = scoped ? baseKpi + kpiShortcut
-    : kpiSection((period, id) => `/sync ${period} id ${id}`, baseKpi.length + remainingBudget);
-  const notices = joinNotices(plans, kpi);
+  const holds = activeKpiHoldsText(db, trainer ? [trainer] : directory.values(), targets, month, trainer?.id);
+  const notices = [...beforeGaps, plans, baseKpi + kpiShortcut, holds].filter(Boolean).join('\n\n');
   if (!targets.length && !trainer) return `${notices}\n\nلا توجد ملفات Google Sheets مرتبطة.`;
   const linkedPlanMonths = new Set(targets.map(target => `${target.trainer.id}:${target.month}`));
   if (month) targets = targets.filter(target => target.month === month);
