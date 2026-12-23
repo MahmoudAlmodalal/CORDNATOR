@@ -3,7 +3,7 @@
 const { sqlExactInstant, sqlDeadline } = require('./sql-timestamps');
 const { validCalendarDay } = require('./dates');
 const { analysisText, messageBodyForIntent, startsWithQuestion, completionReport, findReportedDelivery, stripPoliteDelivery, startsWithConditionalCompletion,
-  startsWithUncertainCompletion, startsWithPlannedDelivery, startsWithInProgressDelivery,
+  startsWithUncertainCompletion, startsWithPlannedDelivery, startsWithInProgressDelivery, colloquialFollowupReport,
   startsWithNegatedDelivery, passiveDeliveryHasFutureTiming, attachmentAccessIssue, definiteLink, linkNoun, linkExpiry, brokenOrDeletedLink,
   sentAttachmentReference, namedReportTitle, ordinalVideo,
   startsWithAccessFailure, isAttachmentAccessFollowup, namedReportWithAccessFault, parseLinkIssueContinuation, parseLinkProblemNotice, parseReportAttachmentNotice, attachmentNotReceived,
@@ -1050,6 +1050,8 @@ function partialAccessResendTitle(words) {
 
 function deliverySubjectForReply(reply) {
   const words = stripPoliteDelivery(messageBodyForIntent(reply.original_text)).replace(/[أإآ]/gu, 'ا');
+  const promisedReport = colloquialFollowupReport(words);
+  if (promisedReport) return { names: [promisedReport], standalone: true, requireMatch: true };
   const attachment = parseReportAttachmentNotice(words);
   if (attachment?.subject) return { names: [attachment.subject], standalone: true, requireMatch: true };
   const accessTitle = parseLinkProblemNotice(words)?.subject ?? namedReportWithAccessFault(words);

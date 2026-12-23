@@ -178,8 +178,17 @@ const colloquialDeliveryVerb = String.raw`(?:ببع[تث](?:لكم?)?|برفع(?
 const colloquialDeliveryObject = String.raw`(?:${namedDeliverySubject}|العرض|المحاضر[ةه]|الملخص)`;
 const colloquialDeliveryTime = String.raw`(?:بكرا|بكرة|غدا?|بعدين|لاحقا?|(?:يوم\s+)?(?:ال[أا]حد|الاثنين|الثلاثاء|ال[أا]ربعاء|الخميس|الجمع[ةه]|السبت))`;
 const colloquialDeliveryLead = String.raw`^(?:(?:تمام|حاضر)(?:\s*[،,:]\s*|\s+))?${leadingConjunction}(?:[أا]نا\s+)?`;
-const datedColloquialDelivery = new RegExp(String.raw`${colloquialDeliveryLead}(?:${colloquialDeliveryVerb}\s+${colloquialDeliveryObject}\s+${colloquialDeliveryTime}|${colloquialDeliveryTime}\s+${colloquialDeliveryVerb}\s+${colloquialDeliveryObject})(?![\p{L}\p{M}\p{N}_])`, 'u');
-const ongoingColloquialDelivery = new RegExp(String.raw`${colloquialDeliveryLead}(?:لسه|لسا|لسى)\s+${colloquialDeliveryVerb}\s+${colloquialDeliveryObject}(?![\p{L}\p{M}\p{N}_])`, 'u');
+const datedColloquialDelivery = new RegExp(String.raw`${colloquialDeliveryLead}(?:${colloquialDeliveryVerb}\s+(?<beforeTime>${colloquialDeliveryObject})\s+${colloquialDeliveryTime}|${colloquialDeliveryTime}\s+${colloquialDeliveryVerb}\s+(?<afterTime>${colloquialDeliveryObject}))(?![\p{L}\p{M}\p{N}_])`, 'u');
+const ongoingColloquialDelivery = new RegExp(String.raw`${colloquialDeliveryLead}(?:لسه|لسا|لسى)\s+${colloquialDeliveryVerb}\s+(?<ongoing>${colloquialDeliveryObject})(?![\p{L}\p{M}\p{N}_])`, 'u');
+const exactFollowupReport = new RegExp(String.raw`^${namedReportTitle}$`, 'u');
+function colloquialFollowupReport(normalized) {
+  const words = normalized.replace(politeRequest, '');
+  const match = datedColloquialDelivery.exec(words) ?? ongoingColloquialDelivery.exec(words);
+  // Don't shorten a longer title or treat a second clause as part of the promise.
+  if (!match || !/^[\s.،,؛;!]*$/u.test(words.slice(match[0].length))) return null;
+  const subject = match.groups.beforeTime ?? match.groups.afterTime ?? match.groups.ongoing;
+  return exactFollowupReport.test(subject) ? subject : null;
+}
 const startsWithPlannedDelivery = normalized => {
   const words = normalized.replace(politeRequest, '');
   return plannedDelivery.test(words) || plannedPassiveDelivery.test(words) || datedColloquialDelivery.test(words);
@@ -209,7 +218,7 @@ const startsWithUncertainCompletion = normalized => completionAfterLead(normaliz
 
 module.exports = { analysisText, messageBodyForIntent, stripOpeningGreeting, politeRequest, startsWithQuestion, completionReport, findReportedDelivery, stripPoliteDelivery,
   startsWithConditionalCompletion, startsWithUncertainCompletion, startsWithPlannedDelivery,
-  startsWithInProgressDelivery, startsWithDeliveryReply, startsWithNegatedDelivery, passiveDeliveryHasFutureTiming,
+  startsWithInProgressDelivery, colloquialFollowupReport, startsWithDeliveryReply, startsWithNegatedDelivery, passiveDeliveryHasFutureTiming,
   attachmentAccessIssue, definiteLink, linkNoun, linkExpiry, brokenOrDeletedLink, sentAttachmentReference, namedReportTitle, ordinalVideo,
   startsWithAccessFailure, isAttachmentAccessFollowup, namedReportWithAccessFault, parseLinkIssueContinuation, parseLinkProblemNotice, parseReportAttachmentNotice, attachmentNotReceived, attachmentUploadFailure, attachmentTransferNoun,
   deliveryAfterAccessUpdate, accessUpdateDeliverySubject, accessUpdateTail, normalizePermissionScreenPunctuation };

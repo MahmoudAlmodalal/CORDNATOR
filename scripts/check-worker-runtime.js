@@ -2910,6 +2910,10 @@ async function check(bundle, tooling) {
         complete: 'رفعت التقرير', remindBeforeConfirmation: true },
       { name: 'polite-fronted-colloquial-promise', incomplete: 'لو سمحت بكرا برفع التقرير',
         complete: 'رفعت التقرير', remindBeforeConfirmation: true },
+      { name: 'named-colloquial-promise', requestTitle: 'تقرير الحضور', competingTitle: 'تقرير المتابعة',
+        competingDeadline: '2020-01-16',
+        incomplete: 'لو سمحت بكرا برفع تقرير الحضور',
+        complete: 'لو سمحت رفعت تقرير الحضور' },
       { name: 'dated-colloquial-promise', incomplete: 'ببعتلك التقرير بكرا',
         complete: 'بعثت التقرير', remindBeforeConfirmation: true },
     ]) {

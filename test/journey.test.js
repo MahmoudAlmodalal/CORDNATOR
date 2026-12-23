@@ -1964,6 +1964,36 @@ test('linking a polite promise does not create or close a task or suppress its r
   assert.deepEqual(sent, [1000]);
 });
 
+test('a promise naming an exact report does not propose a newer or missing task', async t => {
+  const { suggestTask } = require('../src/replies');
+  const now = new Date('2027-01-01T10:00:00Z');
+  const { db, forward, press } = fixture(t, now);
+  const at = now.getTime() / 1000;
+  await forward(1, 'أرسل تقرير الحضور بتاريخ 2027-01-02 الساعة ١٧', 42, at);
+  await forward(2, 'أرسل تقرير المتابعة بتاريخ 2027-01-02 الساعة ١٧', 42, at + 1);
+  const task = id => ({ ...db.prepare('SELECT status,last_reply_id FROM tasks WHERE id=?').get(id) });
+  const untouched = task(2);
+  const replies = ['لو سمحت بكرا برفع تقرير الحضور', 'من فضلك لسه برفع تقرير الحضور', 'لو سمحت برفع تقرير الحضور بكرا'];
+  for (const [i, text] of replies.entries()) {
+    const id = i + 3;
+    await forward(id, text, 42, at + id);
+    assert.deepEqual({ ...db.prepare('SELECT outcome,candidate_id,review FROM messages WHERE id=?').get(id) },
+      { outcome: 'followup', candidate_id: 1, review: 'pending' }, text);
+  }
+  await press(1002, 'تأكيد الربط');
+  assert.deepEqual(task(1), { status: 'following', last_reply_id: 3 });
+  assert.deepEqual(task(2), untouched);
+  const due = new Date('2027-01-02T15:00:00Z');
+  assert.equal(dueReminderCount(db, due), 2);
+  const older = { id: 1, title: 'تقرير الحضور', requested_instant: 10 };
+  const newer = { id: 2, title: 'تقرير المتابعة', requested_instant: 20 };
+  const reply = { original_text: replies[0], original_instant: 30 };
+  assert.equal(suggestTask([newer], reply), undefined);
+  assert.equal(suggestTask([newer, older, { ...older, id: 9 }], reply), undefined);
+  assert.equal(suggestTask([newer, { ...older, requested_instant: 40 }], reply), undefined);
+  assert.equal(suggestTask([newer, older], { ...reply, original_text: 'بكرا برفع التقرير' })?.id, 2);
+});
+
 test('confirming a conditional completion reply leaves the task open', async t => {
   const { db, forward, press } = fixture(t);
   const status = () => db.prepare('SELECT status FROM tasks WHERE id=1').get().status;
