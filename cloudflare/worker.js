@@ -89,10 +89,11 @@ function telegramApi(token, chatId) {
       throw unconfirmed('connection failed');
     }
     if (res.status >= 300 && res.status < 400) throw unconfirmed('redirect response without confirmation');
+    if (res.ok && res.status !== 200) throw unconfirmed('incomplete response without confirmation');
     const data = await res.json().catch(() => null);
     const status = method === 'sendMessage' ? telegramMessageErrorStatus(res.status, data)
       : telegramErrorStatus(res.status, data?.error_code);
-    if (status == null && res.ok && data?.ok === true) {
+    if (status == null && res.status === 200 && data?.ok === true) {
       const message = data.result;
       const sameChat = sentToChat(message);
       if (method === 'sendMessage') {
@@ -152,6 +153,7 @@ function telegramApi(token, chatId) {
         throw new TelegramDocumentUnconfirmedError('connection failed');
       }
       if (res.status >= 300 && res.status < 400) throw new TelegramDocumentUnconfirmedError('redirect response without confirmation');
+      if (res.ok && res.status !== 200) throw new TelegramDocumentUnconfirmedError('invalid response');
       const data = await res.json().catch(error => {
         // Keep explicit HTTP rejections actionable, even if the body times out.
         if (res.ok && documentTimedOut(signal, error)) throw new TelegramDocumentTimeoutError();
@@ -163,10 +165,10 @@ function telegramApi(token, chatId) {
       if (res.status === 502 && status === 502 && !explicitRejection) {
         throw new TelegramDocumentUnconfirmedError('gateway response without confirmation');
       }
-      if (res.ok && status == null && data?.ok !== true) {
+      if (res.status === 200 && status == null && data?.ok !== true) {
         throw new TelegramDocumentUnconfirmedError('invalid response');
       }
-      if (status != null || !res.ok || data?.ok !== true) {
+      if (status != null || res.status !== 200 || data?.ok !== true) {
         throw new ProviderRequestError('Telegram sendDocument', status, data?.parameters?.retry_after, res.headers?.get('Retry-After'));
       }
       if (!usableMessageId(data.result?.message_id)) throw new TelegramDocumentUnconfirmedError('missing or invalid message ID');

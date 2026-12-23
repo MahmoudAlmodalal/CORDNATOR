@@ -80,6 +80,7 @@ async function check(bundle, tooling, deliveryShard, deliveryScenarios) {
   const reportPageOutcomes = new Map();
   let trackingFailure = null;
   let redirectText = false, redirectDocument = false, telegramRedirectsFollowed = 0;
+  let nonfinalText = false, nonfinalDocument = false;
   let setupWebhookOutcome = null, setupWebhookRequests = 0;
   const telegramRedirectFixture = 'https://telegram-redirect.invalid/unused';
   let gatewayFile = null;
@@ -255,11 +256,13 @@ async function check(bundle, tooling, deliveryShard, deliveryScenarios) {
             if (failure === 'outage') return Response.json({ ok: false, error_code: 503 }, {
               status: 503, headers: { 'Retry-After': new Date(Date.now() + 240_000).toUTCString() },
             });
+            const documentStatus = nonfinalDocument && document.name === 'متابعة التكليفات.xlsx' ? 206 : 200;
+            if (documentStatus !== 200) nonfinalDocument = false;
             return Response.json({ ok: true, result: {
               message_id: 200 + downloads.length, chat: { id: 7 },
               document: { file_id: 'synthetic-file', file_unique_id: 'synthetic-unique',
                 file_name: document.name, file_size: document.size - Number(failure === 'wrong-size') },
-            } });
+            } }, { status: documentStatus });
           }
           const message = await request.json();
           if (url.pathname === '/botsynthetic/answerCallbackQuery') {
@@ -289,6 +292,10 @@ async function check(bundle, tooling, deliveryShard, deliveryScenarios) {
             return Response.json({ ok: false, error_code: 503 }, { status: 503 });
           }
           sends.push(message);
+          if (nonfinalText) {
+            nonfinalText = false;
+            return Response.json({ ok: true, result: { message_id: 100 + sends.length, chat: { id: 7 } } }, { status: 202 });
+          }
           if (redirectText) {
             redirectText = false;
             return Response.json({ ok: true, result: { message_id: 101, chat: { id: 7 } } },
@@ -5805,6 +5812,25 @@ async function check(bundle, tooling, deliveryShard, deliveryScenarios) {
     assert.equal(setupWebhookRequests, 5);
     assert.equal(telegramRedirectsFollowed, 0);
     console.log('Local workerd prevented webhook secret redirects, rejected incomplete setup responses, and returned only a verified setup confirmation.');
+    const beforeNonfinalText = sends.length;
+    nonfinalText = true;
+    await webhook({ message_id: 29706, text: '/sync' }, null);
+    assert.equal(sends.length, beforeNonfinalText + 1);
+    await restart();
+    await webhook({ message_id: 29707, text: '/sync' });
+    assert.equal(sends.length, beforeNonfinalText + 2);
+    const beforeNonfinalFiles = downloads.length;
+    nonfinalDocument = true;
+    await webhook({ message_id: 29708, text: '/export' }, null);
+    assert.deepEqual(downloads.slice(beforeNonfinalFiles), ['أرشيف الرسائل.xlsx', 'متابعة التكليفات.xlsx']);
+    await restart();
+    await webhook({ message_id: 29708, text: '/export' }, { ok: true, exported: false, unconfirmed: true });
+    assert.equal(downloads.length, beforeNonfinalFiles + 2);
+    await webhook({ message_id: 29709, text: '/sync' });
+    assert.match(sends.at(-1).text, /تأكّد إرسال الأرشيف؛ تعذّر تأكيد وصول ملف المتابعة/u);
+    await webhook({ message_id: 29710, text: '/export' }, { ok: true, exported: true });
+    assert.equal(downloads.length, beforeNonfinalFiles + 4);
+    console.log('Local workerd rejected plausible HTTP 202 text and 206 document receipts and preserved the unconfirmed export across restart.');
     beginPhase('cleanup');
   } catch (error) {
     if (runningDeliveryCase) console.error('Worker smoke delivery case failed: ' + runningDeliveryCase);

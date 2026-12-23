@@ -34,9 +34,13 @@ function telegramApi(context, credential, chatId) {
     // A redirect is not a Bot API receipt, even if its body claims success
     // or contains an error code that would otherwise permit a replacement.
     if (/^3\d\d$/u.test(String(response.statusCode))) throw unconfirmed('redirect response without confirmation');
+    const complete = response.statusCode === 200 || response.statusCode === '200';
+    // Accepted, partial or otherwise non-final HTTP responses cannot
+    // establish delivery, even if they contain a plausible Telegram result.
+    if (!complete && /^2\d\d$/u.test(String(response.statusCode))) throw unconfirmed('incomplete response without confirmation');
     const status = method === 'sendMessage' ? telegramMessageErrorStatus(response.statusCode, response.body)
       : telegramErrorStatus(response.statusCode, response.body?.error_code);
-    if (status == null && /^2\d\d$/u.test(String(response.statusCode)) && response.body?.ok === true) {
+    if (status == null && complete && response.body?.ok === true) {
       const sent = response.body.result;
       const recipient = sent?.chat?.id;
       const sameChat = Number.isSafeInteger(recipient) && String(recipient) === String(body.chat_id);

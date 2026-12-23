@@ -74,6 +74,26 @@ test('Telegram adapter refuses redirects without following them or accepting the
   }
 });
 
+test('Telegram adapter requires HTTP 200 for final message, card and callback responses', async () => {
+  for (const statusCode of [201, '202', 204, 206]) {
+    const { requests, api } = telegram(n => ({
+      statusCode,
+      body: n === 3 ? { ok: false, error_code: 400, description: 'Bad Request: message to edit not found' }
+        : { ok: true, result: { message_id: 91, chat: { id: 123 } } },
+    }));
+    let replacement = false;
+    const incomplete = /incomplete response without confirmation/u;
+    await assert.rejects(api.send('تذكير'), incomplete);
+    await assert.rejects(api.card(null, { text: 'بطاقة' }), incomplete);
+    await assert.rejects(api.card(83, { text: 'بطاقة' }, () => { replacement = true; }), incomplete);
+    await assert.rejects(api.answer('fixture-query'), incomplete);
+    assert.equal(replacement, false);
+    assert.equal(requests.length, 4);
+  }
+  const { api } = telegram(() => ({ statusCode: '200', body: { ok: true, result: { message_id: 91, chat: { id: 123 } } } }));
+  assert.equal(await api.card(null, { text: 'بطاقة' }), 91);
+});
+
 test('a lost connection leaves delivery retryable without sending a replacement', async () => {
   const { requests, api } = telegram(() => { throw new Error('connection reset'); });
   await assert.rejects(api.card(83, { text: 'ملاحظة' }), /connection failed/);

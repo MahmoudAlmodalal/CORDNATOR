@@ -601,6 +601,8 @@ for (const { failure, status, error } of [
   { failure: 'an incomplete Telegram receipt', status: null, error: /missing or invalid message ID/u },
   { failure: 'a Telegram server error', status: 503, error: /Telegram sendMessage: HTTP 503/u },
   { failure: 'a Telegram redirect', status: 307, error: /Telegram sendMessage: redirect response without confirmation/u },
+  { failure: 'a queued Telegram response with matching message receipt', status: 202, error: /incomplete response without confirmation/u },
+  { failure: 'a partial Telegram response with matching message receipt', status: 206, error: /incomplete response without confirmation/u },
 ]) test(`Worker does not repeat a daily summary page after ${failure}`, async t => {
   const { db, call } = workerTracker(t);
   const date = '2026-12-13';
@@ -616,6 +618,7 @@ for (const { failure, status, error } of [
     const { text } = JSON.parse(options.body);
     attempts.push(text);
     assert.equal(options.redirect, 'manual');
+    if ([202, 206].includes(status) && text === pages[1]) return Response.json({ ok: true, result: { chat: { id: 1 }, message_id: 101 } }, { status });
     if (status === 307 && text === pages[1]) return Response.json({ ok: true, result: { chat: { id: 1 }, message_id: 101 } },
       { status, headers: { location: 'https://synthetic-redirect.invalid/unused' } });
     if (status != null && text === pages[1]) return new Response(null, { status });
@@ -2737,6 +2740,36 @@ for (const fileIndex of [1, 2]) test(`Worker refuses a document redirect for wor
   await command(42, '/sync');
   assert.match(reports.at(-1), /هذا الطلب لن يُعاد تلقائيًا/u);
   assert.doesNotMatch(reports.at(-1), /synthetic-private-redirect|HTTP 403/u);
+  assert.deepEqual(await (await command(43)).json(), { ok: true, exported: true });
+  assert.deepEqual(downloads.slice(fileIndex), ['أرشيف الرسائل.xlsx', 'متابعة التكليفات.xlsx']);
+});
+
+for (const [statusCode, fileIndex] of [[202, 1], [206, 2]]) test(`Worker does not confirm a non-final ${statusCode} document response with matching receipt`, async t => {
+  const { db, call } = workerTracker(t);
+  const downloads = [], reports = [];
+  fixtureFetch = async (address, options) => {
+    const url = new URL(address);
+    assert.equal(url.hostname, 'api.telegram.org');
+    if (url.pathname.endsWith('/sendDocument')) {
+      const file = options.body.get('document');
+      const count = downloads.push(file.name);
+      const receipt = documentReceipt(file, 100 + count);
+      if (count === fileIndex) return Response.json(await receipt.json(), { status: statusCode });
+      return receipt;
+    }
+    reports.push(JSON.parse(options.body).text);
+    return Response.json({ ok: true, result: { message_id: 300 + reports.length, chat: { id: 1 } } });
+  };
+  const command = (message_id, text = '/export') => call('/update', { message: {
+    message_id, text, from: { id: 1 }, chat: { id: 1, type: 'private' },
+  } });
+  await assert.rejects(command(41), /Telegram sendDocument: invalid response; delivery unconfirmed/u);
+  const state = db.prepare("SELECT value FROM settings WHERE key='telegram_export:1:41'");
+  assert.equal(state.get()?.value, fileIndex === 1 ? 'archive-unconfirmed' : 'tracking-unconfirmed');
+  assert.deepEqual(await (await command(41)).json(), { ok: true, exported: false, unconfirmed: true });
+  assert.equal(downloads.length, fileIndex);
+  await command(42, '/sync');
+  assert.match(reports.at(-1), /هذا الطلب لن يُعاد تلقائيًا/u);
   assert.deepEqual(await (await command(43)).json(), { ok: true, exported: true });
   assert.deepEqual(downloads.slice(fileIndex), ['أرشيف الرسائل.xlsx', 'متابعة التكليفات.xlsx']);
 });
