@@ -407,8 +407,15 @@ function writePlan(requests, sheet, plans, protectedDeadlines, staleDeadlines, p
   for (const { index, week } of sections) {
     const headers = cellsOf(rows, index + 1);
     for (let column = 2; column < 5; column++) {
-      const expected = headingColumns.get(sheetText(textOf(headers[column])));
-      if (expected !== undefined && expected !== column) {
+      const header = headers[column];
+      // The displayed heading can be supplied by a formula or a
+      // calculated-only cell. Either recognized label is evidence of a
+      // wrong destination; unknown labels remain uninterpreted.
+      const labels = [textOf(header), header?.effectiveValue?.stringValue];
+      if (labels.some(label => {
+        const expected = headingColumns.get(sheetText(label));
+        return expected !== undefined && expected !== column;
+      })) {
         const position = `${String.fromCharCode(65 + column)}${index + 2}`;
         throw new TemplateError('Plan heading is in the wrong column', 'plan_header_column_mismatch', week, position);
       }

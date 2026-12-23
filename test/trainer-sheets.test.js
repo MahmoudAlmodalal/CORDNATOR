@@ -11356,3 +11356,72 @@ test('calculated or mismatched displayed week headings cannot hide an ambiguous 
   assert.equal(status().issue,undefined);
   await sync();assert.deepEqual(writes,[ids[1],ids[0]]);
 });
+
+test('known calculated column headings in the wrong plan column block writes without changing formulas',async t=>{
+  const db=openDb();t.after(()=>db.close());
+  const trainers=[
+    {id:'a',name:'مدرب أول',google_sheets:{'2026-01':'synthetic-private-first'}},
+    {id:'b',name:'مدرب ثان',google_sheets:{'2026-01':'synthetic-private-second'}},
+  ];
+  loadTrainers(db,trainers);
+  db.exec(`INSERT INTO tasks(id,trainer_id,title,due_at) VALUES
+    (1,'a','private fixture first','2026-01-02T10:00:00Z'),(2,'b','private fixture second','2026-01-02T10:00:00Z');
+    INSERT INTO messages(id,message_key,trainer_id,type,review,task_id,original_text,received_at) VALUES
+    (1,'fixture:1','a','request','recorded',1,'يرجى إرسال التقرير','2026-01-01T10:00:00Z'),
+    (2,'fixture:2','b','request','recorded',2,'يرجى إرسال التقرير','2026-01-01T10:00:00Z');`);
+  const books=trainers.map(x=>fakeWorkbook(x.name,1,2026)),ids=trainers.map(x=>x.google_sheets['2026-01']);
+  const rows=books[0].workbook.sheets[0].data[0].rowData,other=books[1].workbook.sheets[0].data[0].rowData;
+  const headers=rows[4].values;
+  const formula=label=>({userEnteredValue:{formulaValue:'=private fixture formula'},effectiveValue:{stringValue:label}});
+  const calculated=label=>({effectiveValue:{stringValue:label}});
+  const both=(entered,visible)=>({userEnteredValue:{stringValue:entered},effectiveValue:{stringValue:visible}});
+  headers[2]=formula('الحالة');headers[3]=calculated('آخر موعد للتسليم');headers[4]=cell('ملاحظات المشرف');
+  let now=Date.parse('2026-01-01T12:00:00Z'),writes=[];
+  const sync=()=>syncTrainerSheets(db,sheetTargets(trainers),{
+    async read(id){return structuredClone(books[ids.indexOf(id)].workbook);},
+    async write(id,requests){writes.push(id);applyCellChanges(books[ids.indexOf(id)].workbook,requests);},
+  },new Date(now),()=>now);
+  const status=()=>sheetSyncStatus(db,ids[0],now);
+  const report=async message_id=>{
+    const m={message_id,text:'/sync 2026-01',chat:{id:7,type:'private'}},out=[];
+    await sendSyncReport(db,trainers,m,parseSyncRequest(m),async text=>out.push(text),()=>now);
+    const text=out.join('\n');assert.doesNotMatch(text,/synthetic-private|private fixture|[a-f0-9]{64}/u);return text;
+  };
+  const before=structuredClone(books[0].workbook);
+  await assert.rejects(sync(),/Plan heading is in the wrong column/u);
+  assert.deepEqual(writes,[ids[1]]);assert.deepEqual(books[0].workbook,before);
+  assert.equal(status().issue.cell,'C5');assert.equal(status().lastSuccess,undefined);
+  assert.match(await report(1),/عنوان عمود معروف في غير موضعه[^\n]+الأسبوع 1[^\n]+C5[^\n]+لم تُكتب تغييرات/u);
+  // Correct known calculated labels preserve manual formulas and permit
+  // fixed-coordinate writes; ordinary literal/visible pairs also agree.
+  headers[2]=formula('آخِر موعد للتسليم');headers[3]=calculated('حالة التسليم');
+  headers[4]=both('ملاحظات المشرف','ملاحظات المشرف');
+  const correct=structuredClone(headers);
+  now+=60000;await sync();
+  assert.deepEqual(writes,[ids[1],ids[0]]);
+  assert.deepEqual(headers,correct);
+  assert.equal(rows[5].values[2].userEnteredValue.stringValue,'2026-01-02 12:00');
+  assert.equal(rows[5].values[3].userEnteredValue.stringValue,'لم يبدأ');
+  const success=status().lastSuccess;
+  now+=60000;writes=[];db.exec("UPDATE tasks SET due_at='2026-01-03T10:00:00Z'");
+  for(const [column,label] of [
+    [3,calculated('موعد التسليم')],[4,formula('الحالة')],[2,both('موعد التسليم','حالة التسليم')],
+    [3,both('موعد التسليم','الحالة')],
+  ]){
+    const prior=headers[column];headers[column]=label;
+    const frozen=structuredClone(books[0].workbook);
+    await assert.rejects(sync(),/Plan heading is in the wrong column/u);
+    assert.deepEqual(writes,[ids[1]]);assert.deepEqual(books[0].workbook,frozen);
+    assert.equal(status().lastSuccess,success);
+    assert.equal(status().issue.cell,String.fromCharCode(65+column)+'5');
+    headers[column]=prior;
+  }
+  assert.equal(other[5].values[2].userEnteredValue.stringValue,'2026-01-03 12:00');
+  now+=60000;await sync();
+  assert.deepEqual(writes,[ids[1],ids[0]]);
+  assert.deepEqual(headers,correct);
+  assert.equal(rows[5].values[2].userEnteredValue.stringValue,'2026-01-03 12:00');
+  assert.equal(rows[5].values[3].userEnteredValue.stringValue,'لم يبدأ');
+  assert.equal(status().issue,undefined);
+  await sync();assert.deepEqual(writes,[ids[1],ids[0]]);
+});
