@@ -6,7 +6,7 @@ import { authorized, usableMessageId, forwardedCopyReply } from '../src/archive.
 import { sendSummary, parsePendingRequest, sendOpenTasks } from '../src/summary.js';
 import { sendReminders, remindDuringDirectoryFailure } from '../src/reminders.js';
 import { exportPending, trackingWorkbook, parseExcelDownloadRequest, sendExcelDownloadNotice } from '../src/exports.js';
-import { folderMetadataUrl, readFolderMetadata, workbookUploadUrl } from '../src/onedrive-destination.js';
+import { folderMetadataUrl, readFolderMetadata, workbookUploadUrl, expectedDestination } from '../src/onedrive-destination.js';
 import { archiveSnapshot } from '../src/archive-export.js';
 import { readTelegramExcelReceipt } from '../src/export-receipts.js';
 import { isHelpRequest, sendHelp } from '../src/help.js';
@@ -251,6 +251,7 @@ function createUploader(env, configured) {
       });
       requireUploadConfirmation(receipt, filename, buffer.byteLength, destination);
     }, {
+      expectedDestination: expectedDestination(env),
       async resolveDestination() {
         return readFolderMetadata(await request('OneDrive folder lookup', folderMetadataUrl, { method: 'GET' }));
       },

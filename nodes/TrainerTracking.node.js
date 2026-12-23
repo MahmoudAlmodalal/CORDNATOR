@@ -5,7 +5,7 @@ const { run } = require('../src/runtime');
 const { coordinatorConfig } = require('../src/coordinator-config');
 const { ProviderRequestError, TelegramCredentialUnavailableError, TelegramSendUnconfirmedError, MissingSheetsConfirmationError,
   MissingUploadConfirmationError, UnverifiedSpreadsheetError, requireUploadConfirmation, httpErrorStatus, telegramErrorStatus, telegramMessageErrorStatus } = require('../src/provider-errors');
-const { folderMetadataUrl, readFolderMetadata, workbookUploadUrl } = require('../src/onedrive-destination');
+const { folderMetadataUrl, readFolderMetadata, workbookUploadUrl, expectedDestination } = require('../src/onedrive-destination');
 const { usableMessageId, forwardedCopyReply } = require('../src/archive');
 const deletedCard = Symbol('deleted Telegram card');
 
@@ -120,7 +120,7 @@ function googleSheetsApi(context) {
   };
 }
 
-function oneDriveUpload(context) {
+function oneDriveUpload(context, env = {}) {
   // Keep the authenticated folder check and workbook upload on their
   // verified Graph URLs; a redirect is not a confirmation.
   const request = (action, options) => providerRequest(context, 'microsoftOAuth2Api', action, {
@@ -159,6 +159,7 @@ function oneDriveUpload(context) {
     if (status !== 200 && status !== 201) throw new MissingUploadConfirmationError();
     requireUploadConfirmation(jsonBody(response.body), filename, buffer.byteLength, destination);
   }, {
+    expectedDestination: expectedDestination(env),
     async resolveDestination() {
       const action = 'OneDrive folder lookup';
       const response = await request(action, {
@@ -213,7 +214,7 @@ async function executeTracker(context, {
     answer: async (id, text) => (await telegram()).answer(id, text),
     send: async (text, replyTo) => (await telegram()).send(text, replyTo),
     sheets: googleSheetsApi(context),
-    upload: oneDriveUpload(context),
+    upload: oneDriveUpload(context, env),
   };
   const timestamp = operation === 'tick' ? input?.timestamp : null;
   const scheduledAt = typeof timestamp === 'string' || typeof timestamp === 'number' ? new Date(timestamp) : null;

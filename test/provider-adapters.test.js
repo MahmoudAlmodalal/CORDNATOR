@@ -423,6 +423,55 @@ test('n8n retains the confirmed destination between completed OneDrive export ge
   assert.equal(get('export_onedrive_last_destination'), last);
 });
 
+test('n8n legacy completed exports require a verified explicit original destination', async t => {
+  let settings = {}, folder = oneDriveFolder, lookups = 0;
+  const writes = [];
+  const helper = { helpers: { async httpRequestWithAuthentication(_, { url, method }) {
+    if (method === 'GET') { lookups++; return { statusCode: 200, body: folder }; }
+    writes.push(decodeURIComponent(new URL(url).pathname));
+    return completedUpload({ id: 'synthetic-item' });
+  } } };
+  // Recreate the adapter each scheduled attempt, as the node does.
+  const upload = Object.assign((...args) => oneDriveUpload(helper, settings)(...args), {
+    resolveDestination: () => oneDriveUpload(helper, settings).resolveDestination(),
+  });
+  Object.defineProperty(upload, 'expectedDestination', { get: () => oneDriveUpload(helper, settings).expectedDestination });
+  const { filename, tick, report } = setup(t, [], { upload });
+  const db = openDb(filename);
+  t.after(() => db.close());
+  const get = key => db.prepare('SELECT value FROM settings WHERE key=?').get(key)?.value;
+  const earlier = '2026-01-14T12:00:00Z';
+  db.prepare("INSERT INTO settings(key,value) VALUES('export_last_success',?)").run(earlier);
+  markDirty(db);
+  const pending = get('export_pending');
+  await assert.rejects(tick(), /last successful destination was not recorded/u);
+  assert.equal(lookups, 0);
+  assert.match(await report(405), /وقت آخر رفع قديم لا يثبت هوية وجهة OneDrive/u);
+  settings = { ONEDRIVE_EXPECTED_DRIVE_ID: 'synthetic-drive' };
+  await assert.rejects(tick(), /expected destination configuration is invalid/u);
+  assert.equal(lookups, 0);
+  settings = { ...settings, ONEDRIVE_EXPECTED_FOLDER_ID: 'synthetic-folder' };
+  folder = { ...oneDriveFolder, id: 'private-different-folder' };
+  await assert.rejects(tick(), /expected destination does not match/u);
+  assert.equal(lookups, 1);
+  assert.deepEqual(writes, []);
+  assert.equal(get('export_pending'), pending);
+  assert.equal(get('export_last_success'), earlier);
+  assert.equal(get('export_onedrive_last_destination'), undefined);
+  assert.equal(get('export_onedrive_destination'), undefined);
+  folder = oneDriveFolder;
+  await tick();
+  assert.equal(writes.length, 2);
+  assert.equal(get('export_pending'), undefined);
+  assert.ok(get('export_onedrive_last_destination'));
+  assert.doesNotMatch(await report(406), /وقت آخر رفع قديم لا يثبت/u);
+  settings = { ...settings, ONEDRIVE_EXPECTED_FOLDER_ID: 'private-different-folder' };
+  markDirty(db);
+  await assert.rejects(tick(), /expected destination does not match/u);
+  assert.equal(writes.length, 2);
+  assert.equal(lookups, 2);
+});
+
 test('n8n rejects missing or malformed folder metadata before either OneDrive PUT', async () => {
   let metadata;
   const upload = oneDriveUpload({ helpers: { async httpRequestWithAuthentication(_, options) {

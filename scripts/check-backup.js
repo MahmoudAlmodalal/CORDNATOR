@@ -276,13 +276,16 @@ function checkExportProgress(db, warn) {
     const file = issue.file === 'archive' ? 'archive' : 'tracking workbook';
     warn(`The pending OneDrive ${file} upload has no saved confirmation. The file may already exist; review the original OneDrive folder and /sync after restoring.`);
   }
-  const { issue: destinationIssue } = readDestinationBinding(setting);
+  const { issue: destinationIssue, legacySuccessUnbound } = readDestinationBinding(setting);
   if (destinationIssue === 'unverified') {
     warn('The saved OneDrive destination could not be read. Automatic retries stay paused; review the original folder before resuming uploads.');
   } else if (destinationIssue === 'legacy') {
     warn('A prior OneDrive attempt has no saved destination. Automatic retries stay paused; review the prior files and original folder.');
   } else if (destinationIssue === 'orphan') {
     warn('The saved OneDrive destination has no pending upload. Review the isolated record before resuming uploads.');
+  }
+  if (legacySuccessUnbound && !destinationIssue) {
+    warn('A previous confirmed OneDrive upload has a saved time but no saved destination. Verify and explicitly configure the original drive and folder before resuming uploads.');
   }
   const lastSuccess = setting.get('export_last_success')?.value;
   if (lastSuccess != null && confirmedAtMillis(lastSuccess, Date.now()) == null) {

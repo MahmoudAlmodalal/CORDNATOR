@@ -18,6 +18,15 @@ function readFolderMetadata(receipt) {
   return receipt?.folder && typeof receipt.folder === 'object' && !Array.isArray(receipt.folder) &&
     !conflictingFacet && validDestination(destination) ? destination : null;
 }
+// Only an operator-provided pair of identifiers can establish an old
+// destination; a lookup of the currently authenticated account cannot.
+function expectedDestination(env = {}) {
+  const driveId = env.ONEDRIVE_EXPECTED_DRIVE_ID;
+  const folderId = env.ONEDRIVE_EXPECTED_FOLDER_ID;
+  if ((driveId == null || driveId === '') && (folderId == null || folderId === '')) return undefined;
+  const destination = { driveId, folderId };
+  return validDestination(destination) ? destination : null;
+}
 function parseSavedDestination(value) {
   try {
     const destination = JSON.parse(value);
@@ -30,12 +39,13 @@ function readDestinationBinding(select) {
   const saved = select.get(destinationKey)?.value;
   const last = select.get(lastDestinationKey)?.value;
   const lastDestination = last == null ? null : parseSavedDestination(last);
+  const legacySuccessUnbound = last == null && saved == null && select.get('export_last_success')?.value != null;
   // A completed pair establishes a durable boundary, separate from the
   // pending pin. A corrupt or contradictory saved boundary cannot authorize
   // the current connection to adopt a different destination.
   if (last != null && !lastDestination) return { destination: null, lastDestination: null, issue: 'unverified' };
   if (select.get('export_pending')?.value == null) {
-    return { destination: null, lastDestination, issue: saved == null ? null : 'orphan' };
+    return { destination: null, lastDestination, legacySuccessUnbound, issue: saved == null ? null : 'orphan' };
   }
   if (saved != null) {
     const destination = parseSavedDestination(saved);
@@ -46,7 +56,7 @@ function readDestinationBinding(select) {
   const priorWrite = select.get('export_archive_uploaded')?.value != null ||
     select.get('export_archive_snapshot')?.value != null ||
     (previousIssue != null && readExportAttemptResult(previousIssue)?.stage !== 'auth');
-  return { destination: null, lastDestination, issue: priorWrite ? 'legacy' : null };
+  return { destination: null, lastDestination, legacySuccessUnbound, issue: priorWrite ? 'legacy' : null };
 }
 
 const lookupStatuses = new Set([401, 403, 404, 429, 503]);
@@ -54,7 +64,7 @@ function destinationLookupIssue(status) {
   return lookupStatuses.has(status) ? `lookup:${status}` : 'unverified';
 }
 function readDestinationIssue(value) {
-  if (value == null || value === 'changed' || value === 'legacy') return { reason: value ?? null, lookupStatus: null };
+  if (value == null || ['changed', 'legacy', 'legacy_success', 'expected_invalid', 'expected_mismatch'].includes(value)) return { reason: value ?? null, lookupStatus: null };
   const lookup = typeof value === 'string' && /^lookup:(401|403|404|429|503)$/u.exec(value);
   // Never interpolate a saved value into the report or provider URL.
   return { reason: 'unverified', lookupStatus: lookup ? Number(lookup[1]) : null };
@@ -69,5 +79,5 @@ function workbookUploadUrl(destination, filename) {
   return `${endpoint}/drives/${encodeURIComponent(driveId)}/items/${encodeURIComponent(folderId)}:/${encodeURIComponent(filename)}:/content`;
 }
 
-module.exports = { folderMetadataUrl, validDestination, readFolderMetadata, readDestinationBinding, destinationKey, lastDestinationKey,
+module.exports = { folderMetadataUrl, validDestination, readFolderMetadata, readDestinationBinding, destinationKey, lastDestinationKey, expectedDestination,
   sameDestination, workbookUploadUrl, destinationLookupIssue, readDestinationIssue };

@@ -3588,6 +3588,44 @@ async function check(bundle, tooling, deliveryShard, deliveryScenarios) {
     console.log('Local workerd did not follow a OneDrive upload redirect or mark its workbook confirmed.');
     console.log('Local workerd did not confirm a workbook accepted by OneDrive for later processing.');
 
+    stateDir = mkdtempSync(join(dataDir, 'onedrive-legacy-success-probe-'));
+    runtime = boot();
+    const legacySuccessTask = 19870;
+    await webhook({ ...forward, message_id: legacySuccessTask, text: 'يرجى إرسال تقرير تجريبي بتاريخ 2096-01-15 الساعة ١٧ : ٣٠' });
+    await runtime.dispose();
+    runtime = undefined;
+    const legacySuccessFile = findDisposableTracker(stateDir, [legacySuccessTask]);
+    const legacySuccessDb = new DatabaseSync(legacySuccessFile);
+    const legacyTime = '2026-12-12T10:00:00Z';
+    try { legacySuccessDb.prepare("INSERT INTO settings(key,value) VALUES('export_last_success',?)").run(legacyTime); }
+    finally { legacySuccessDb.close(); }
+    oneDriveProbe = { drive: 'fixture-original-drive', puts: [], lookups: 0, redirectsFollowed: 0 };
+    runtime = boot(localMicrosoft);
+    await tick(500);
+    assert.equal(oneDriveProbe.lookups, 0);
+    assert.deepEqual(oneDriveProbe.puts, []);
+    const legacyStatus = await status(19871);
+    assert.match(legacyStatus, /وقت آخر رفع قديم لا يثبت هوية وجهة OneDrive/u);
+    const originalExpected = { ...localMicrosoft,
+      ONEDRIVE_EXPECTED_DRIVE_ID: { type: 'json', value: 'fixture-original-drive' },
+      ONEDRIVE_EXPECTED_FOLDER_ID: { type: 'json', value: 'fixture-folder' } };
+    oneDriveProbe.drive = 'fixture-reconnected-drive';
+    await restart(originalExpected);
+    await tick(500);
+    assert.equal(oneDriveProbe.lookups, 1);
+    assert.deepEqual(oneDriveProbe.puts, []);
+    const wrongExpected = await status(19872);
+    assert.match(wrongExpected, /وجهة OneDrive المتوقّعة لا تطابق/u);
+    assert.doesNotMatch(wrongExpected, /fixture-reconnected-drive|fixture-folder/u);
+    oneDriveProbe.drive = 'fixture-original-drive';
+    await restart(originalExpected);
+    await tick(200);
+    assert.deepEqual(oneDriveProbe.puts, bothFiles);
+    assert.doesNotMatch(await status(19873), /وقت آخر رفع قديم لا يثبت/u);
+    await runtime.dispose();
+    runtime = undefined;
+    oneDriveProbe = null;
+    console.log('Local workerd held an unbound legacy successful export until an explicitly reviewed original destination matched.');
     for (const mode of ['OneDrive first', 'Telegram first', 'archive changed', 'refreshed receipt missing', 'identical note text']) {
       const telegramFirst = mode === 'Telegram first', missingArchiveReceipt = mode === 'refreshed receipt missing';
       const distinctEqualNotes = mode === 'identical note text';

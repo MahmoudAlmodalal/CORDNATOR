@@ -745,7 +745,7 @@ test('a restored delivery conflict stays in private review without sending an un
       async card(id, body) { id ??= 101 + cards.size; cards.set(id, body); return id; },
       async send(text, replyTo) { sends.push({ text, replyTo }); },
       async answer() {},
-      async upload(name) { uploads.push(name); },
+      upload: Object.assign(async name => { uploads.push(name); }, { resolveDestination: async () => ({ driveId: 'synthetic-drive', folderId: 'synthetic-folder' }) }),
     },
   };
   const update = (filename, message_id, text, extra = {}) => run({
@@ -910,7 +910,7 @@ test('restoring a confirmed deadline removal never reuses the archived date or i
       async card(id, body) { id ??= 101 + cards.size; cards.set(id, body); return id; },
       async answer() {},
       async send(text, replyTo) { sends.push({ text, replyTo }); },
-      async upload() {},
+      upload: Object.assign(async () => {}, { resolveDestination: async () => ({ driveId: 'synthetic-drive', folderId: 'synthetic-folder' }) }),
     },
   };
   const forward = (message_id, text) => ({ message: {

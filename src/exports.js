@@ -51,6 +51,9 @@ const destinationIssues = {
   changed: 'OneDrive destination changed',
   legacy: 'OneDrive destination was not recorded for the prior attempt',
   unverified: 'OneDrive destination could not be verified',
+  legacy_success: 'OneDrive last successful destination was not recorded',
+  expected_invalid: 'OneDrive expected destination configuration is invalid',
+  expected_mismatch: 'OneDrive expected destination does not match',
 };
 
 function savedArchiveReceipt(select, archiveGeneration, pending) {
@@ -86,7 +89,8 @@ function exportStatus(db, asOf = Date.now()) {
     ? { file: savedIssue.file, status: savedIssue.status, unconfirmed: savedIssue.unconfirmed,
       ...(savedIssue.stage === 'auth' ? { stage: savedIssue.stage } : {}) } : null;
   const destination = readDestinationIssue(pending == null || pendingUnreadable ? null : select.get(destinationIssueKey)?.value);
-  const destinationBindingIssue = pendingUnreadable ? null : readDestinationBinding(select).issue;
+  const binding = pendingUnreadable ? null : readDestinationBinding(select);
+  const destinationBindingIssue = binding?.issue;
   return {
     pending: pending != null,
     pendingUnreadable,
@@ -101,6 +105,7 @@ function exportStatus(db, asOf = Date.now()) {
     destinationLookupStatus: destination.lookupStatus,
     destinationBindingUnreadable: destinationBindingIssue === 'unverified',
     destinationBindingOrphaned: destinationBindingIssue === 'orphan',
+    legacySuccessUnbound: Boolean(binding?.legacySuccessUnbound && !binding.issue),
     issueUnreadable: rawIssue !== undefined && !savedIssue,
     retryAt: until > asOf ? until : null,
     retryDelayUnreadable,
@@ -164,9 +169,14 @@ async function exportPending(db, upload, clock = Date.now) {
   // Both production adapters resolve the folder before any file request.
   // The pin survives a crash or an updated generation until the pair completes.
   if (typeof upload.resolveDestination === 'function' || savedDestination != null || savedLastDestination != null) {
-    const { destination: pinned, lastDestination, issue } = readDestinationBinding(select);
+    const { destination: pinned, lastDestination, legacySuccessUnbound, issue } = readDestinationBinding(select);
     if (issue) holdDestination(issue === 'legacy' ? 'legacy' : 'unverified');
     if (typeof upload.resolveDestination !== 'function') holdDestination('unverified');
+    const expected = upload.expectedDestination;
+    if (expected !== undefined && !validDestination(expected)) holdDestination('expected_invalid');
+    if (legacySuccessUnbound && expected === undefined) holdDestination('legacy_success');
+    if (expected && ((pinned && !sameDestination(expected, pinned)) ||
+        (lastDestination && !sameDestination(expected, lastDestination)))) holdDestination('expected_mismatch');
     try { destination = await upload.resolveDestination(); } catch (error) {
       // No file request began; preserve any previous archive receipt.
       // OAuth failures retain their existing status and retry behavior.
@@ -188,6 +198,7 @@ async function exportPending(db, upload, clock = Date.now) {
       throw error;
     }
     if (!validDestination(destination)) holdDestination('unverified');
+    if (expected && !sameDestination(expected, destination)) holdDestination('expected_mismatch');
     if ((pinned && !sameDestination(pinned, destination)) ||
         (lastDestination && !sameDestination(lastDestination, destination))) holdDestination('changed');
     if (!pinned) save.run(destinationKey, JSON.stringify(destination));
