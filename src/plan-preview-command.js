@@ -87,7 +87,8 @@ function buildPreview(db, trainers, taskId, asOf) {
         lines.push(state.issue?.code === 'mapping_changed'
           ? 'لهذا الملف كتابة سابقة غير مؤكّدة؛ لا تُنسب إلى ربط الشهر الحالي.'
           : 'لهذا الملف كتابة سابقة بلا تأكيد محفوظ. لا يثبت ذلك كتابة هذا التكليف.');
-      } else if (state.unreadableProgress) {
+      }
+      if (state.unreadableProgress) {
         lines.push('تعذّر قراءة تقدّم المزامنة المحفوظ لهذا الملف؛ لا يمكن تأكيد الكتابة.');
       }
       const file = diagnostics.retry(target.spreadsheetId), account = diagnostics.retry();

@@ -102,11 +102,18 @@ function safePlanObservation(value, column = 'C') {
 // A status bound to this workbook's current mapping can prove earlier
 // reconciliation even when the separate progress fingerprint is lost.
 // Unbound legacy status and a different mapping cannot prove that history.
+function hasMappedPending(raw, mapping = undefined) {
+  let saved;
+  try { saved = JSON.parse(raw); } catch { return false; }
+  return validFingerprint(saved?.mapping) && (mapping === undefined || saved.mapping === mapping) &&
+    (saved.writeAttemptPending === true || saved.issue?.code === 'write_unconfirmed');
+}
+
 function hasMappedHistory(raw, status, mapping = undefined) {
   let saved;
   try { saved = JSON.parse(raw); } catch { return false; }
   return validFingerprint(saved?.mapping) && (mapping === undefined || saved.mapping === mapping) &&
-    Boolean(status.lastSuccess || status.protectedScores?.length || status.protectedPlanDeadlines ||
+    Boolean(hasMappedPending(raw, mapping) || status.lastSuccess || status.protectedScores?.length || status.protectedPlanDeadlines ||
       status.stalePlanDeadlines || status.protectedPlanStatuses || status.stalePlanStatuses);
 }
 
@@ -118,6 +125,9 @@ function lookupSheetStatus(get, spreadsheetId, asOf, mapping) {
   // A failed re-read can replace the last issue without confirming the write.
   if (progress === writePending) return { ...saved, pendingWrite: true };
   if (saved.issue?.code === 'mapping_changed') return saved;
+  if (hasMappedPending(raw, mapping)) {
+    return { ...saved, pendingWrite: true, ...(!validFingerprint(progress) ? { unreadableProgress: true } : {}) };
+  }
   if (progress !== undefined ? !validFingerprint(progress) : hasMappedHistory(raw, saved, mapping)) {
     return { ...saved, unreadableProgress: true };
   }
@@ -189,8 +199,10 @@ function sheetSyncBackupWarnings(db, asOf = Date.now()) {
       else if (!validFingerprint(value)) unreadableProgress++;
     } else {
       const status = readSheetStatus(value, asOf);
-      if (hasMappedHistory(value, status) && progressExists.get(progressKey(key.slice(statusPrefix.length))) === undefined) {
-        unreadableProgress++;
+      if (hasMappedHistory(value, status)) {
+        const progress = progressExists.get(progressKey(key.slice(statusPrefix.length)))?.value;
+        if (progress === undefined) unreadableProgress++;
+        if (progress !== writePending && hasMappedPending(value)) pendingWrites++;
       }
       if (status.issue?.code === 'status_unreadable') unreadableStatuses++;
       if ('unreadablePlanObservation' in status && status.unreadablePlanObservation) unreadablePlanObservations++;
@@ -769,6 +781,7 @@ async function syncTrainerSheets(db, targets, api, now, clock = Date.now, { rech
     let observedStaleStatuses = status.legacyMapping ? undefined : status.stalePlanStatuses;
     let unreadablePlanObservation = status.unreadablePlanObservation;
     let operation;
+    let pendingAttempt = hasMappedPending(savedStatus, mapping);
     try {
       const key = progressKey(spreadsheetId);
       const previous = get.get(key)?.value;
@@ -796,7 +809,7 @@ async function syncTrainerSheets(db, targets, api, now, clock = Date.now, { rech
       const recheckDue = recheckProtectedCells &&
         (status.protectedScores?.length || status.protectedPlanDeadlines || status.stalePlanDeadlines || status.protectedPlanStatuses || status.stalePlanStatuses || status.unreadablePlanObservation || unreadableScoreObservation) &&
         (!status.lastSuccess || asOf - Date.parse(status.lastSuccess) >= protectedCellRecheckMs);
-      if (previous === fingerprint && !status.issue && !recheckDue) {
+      if (previous === fingerprint && !status.issue && !recheckDue && !pendingAttempt) {
         // Only an exact, confirmed snapshot proves which mapping produced a
         // legacy success. Preserve its saved time and observations as-is.
         if (status.legacyMapping && !status.unreadablePlanObservation && !status.unreadableScoreObservation) {
@@ -822,7 +835,16 @@ async function syncTrainerSheets(db, targets, api, now, clock = Date.now, { rech
       if (requests.length) {
         // A response can be lost after Google applies the write. Re-read even
         // if a subsequent Telegram correction returns to the prior snapshot.
-        save.run(key, writePending);
+        // Keep redundant, mapping-bound evidence before contacting Google.
+        // Both records commit atomically; the marker survives loss of either
+        // the write receipt or the separate progress fingerprint.
+        transaction(db, () => {
+          save.run(key, writePending);
+          saveStatus({ lastSuccess: mappedSuccess, protectedScores: observedScores,
+            protectedPlanDeadlines: observedPlanDeadlines, stalePlanDeadlines: observedStaleDeadlines,
+            protectedPlanStatuses: observedPlanStatuses, stalePlanStatuses: observedStaleStatuses, writeAttemptPending: true });
+        });
+        pendingAttempt = true;
         operation = 'write';
         await api.write(spreadsheetId, requests);
         operation = undefined;
@@ -844,7 +866,7 @@ async function syncTrainerSheets(db, targets, api, now, clock = Date.now, { rech
       limited = issue.code === 'rate_limit';
       transaction(db, () => {
         saveStatus({ lastSuccess: mappedSuccess, protectedScores: observedScores,
-          protectedPlanDeadlines: observedPlanDeadlines, stalePlanDeadlines: observedStaleDeadlines, protectedPlanStatuses: observedPlanStatuses, stalePlanStatuses: observedStaleStatuses, unreadablePlanObservation, unreadableScoreObservation, issue });
+          protectedPlanDeadlines: observedPlanDeadlines, stalePlanDeadlines: observedStaleDeadlines, protectedPlanStatuses: observedPlanStatuses, stalePlanStatuses: observedStaleStatuses, unreadablePlanObservation, unreadableScoreObservation, issue, ...(pendingAttempt ? { writeAttemptPending: true } : {}) });
         // 503 can be specific to a complex spreadsheet. Back off just that file.
         if ('status' in issue && issue.status === 503) {
           save.run(fileKey, JSON.stringify(nextThrottle(fileThrottle, error.retryAfterSeconds, clock(), error.retryAfterAt)));

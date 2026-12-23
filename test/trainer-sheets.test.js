@@ -6451,7 +6451,9 @@ test('plan preview reports a lost workbook write receipt without attributing a w
   const progress = db.prepare('SELECT value FROM settings WHERE key=?');
   assert.equal(progress.get('google_sheets:' + dec).value, 'pending');
   db.prepare('UPDATE settings SET value=? WHERE key=?').run('fixture-private-progress', 'google_sheets:' + dec);
-  assert.match(await preview(1), /تعذّر قراءة تقدّم المزامنة المحفوظ لهذا الملف؛ لا يمكن تأكيد الكتابة/u);
+  const damagedProgress = await preview(1);
+  assert.match(damagedProgress, /لهذا الملف كتابة سابقة بلا تأكيد محفوظ/u);
+  assert.match(damagedProgress, /تعذّر قراءة تقدّم المزامنة المحفوظ لهذا الملف؛ لا يمكن تأكيد الكتابة/u);
   assert.doesNotMatch(await preview(1, [{ ...trainer, google_sheets: { '2027-01': jan } }]), /كتابة سابقة|تعذّر قراءة تقدّم المزامنة/u);
   assert.equal(await preview(1, [trainer], 'Cloudflare'), 'معاينة خطة Google Sheets متاحة في n8n فقط.');
   assert.equal(progress.get('google_sheets:' + dec).value, 'fixture-private-progress');
@@ -10773,4 +10775,85 @@ test('a missing progress fingerprint on a verified former workbook prompts recon
   assert.doesNotMatch(await report(5,'2026-03'),warning);
   assert.doesNotMatch(await report(6,'2026-04'),warning);
   assert.match(await report(6+1,'2026-04'),/تغيّر ربط الملف/u);
+});
+
+for(const legacy of [false,true]) test(`lost first Sheets write stays pending if progress disappears (legacy=${legacy})`,async t=>{
+  const {sheetSyncBackupWarnings}=require('../src/trainer-sheets');
+  const {MissingSheetsConfirmationError}=require('../src/provider-errors');
+  const db=openDb();t.after(()=>db.close());
+  const trainer={id:'a',name:'مدرب تجريبي',google_sheets:{'2026-01':'synthetic-private-jan','2026-02':'synthetic-private-feb'}};
+  loadTrainers(db,[trainer]);
+  db.exec(`INSERT INTO tasks(id,trainer_id,title,due_at) VALUES(1,'a','private fixture task','2026-01-02T10:00:00Z');
+    INSERT INTO messages(id,message_key,trainer_id,type,review,task_id,original_text,received_at) VALUES
+    (1,'fixture:1','a','request','recorded',1,'يرجى إرسال التقرير','2026-01-01T10:00:00Z');`);
+  const ids=Object.values(trainer.google_sheets),books=[fakeWorkbook(trainer.name,1,2026),fakeWorkbook(trainer.name,2,2026)];
+  const [oldRows,newRows]=books.map(x=>x.workbook.sheets[0].data[0].rowData);
+  const key='google_sheets:'+ids[0],statusKey='google_sheets_status:'+ids[0],get=db.prepare('SELECT value FROM settings WHERE key=?');
+  const raw=id=>JSON.parse(get.get('google_sheets_status:'+id).value);
+  let now=Date.parse('2026-01-01T12:00:00Z'),reads=[],writes=[],fail=false,lose=true;
+  const sync=()=>syncTrainerSheets(db,sheetTargets([trainer]),{
+    async read(id){reads.push(id);if(fail&&id===ids[0])throw Error('synthetic read failure');return structuredClone(books[ids.indexOf(id)].workbook);},
+    async write(id,requests){
+      // The durable evidence is already visible before the provider call.
+      assert.equal(get.get('google_sheets:'+id).value,'pending');assert.equal(raw(id).writeAttemptPending,true);
+      assert.match(raw(id).mapping,/^[a-f0-9]{64}$/u);
+      writes.push(id);applyCellChanges(books[ids.indexOf(id)].workbook,requests);
+      if(lose&&id===ids[0]){lose=false;throw new MissingSheetsConfirmationError();}
+    },
+  },new Date(now),()=>now);
+  const status=()=>sheetSyncStatus(db,ids[0],now);
+  const report=async(message_id,month)=>{
+    const m={message_id,text:'/sync '+month+' id a',chat:{id:7,type:'private'}},out=[];
+    await sendSyncReport(db,[trainer],m,parseSyncRequest(m),async text=>out.push(text),()=>now);
+    const text=out.join('\n');assert.doesNotMatch(text,/synthetic-private|private fixture|\|plan:|[a-f0-9]{64}/u);return text;
+  };
+  await assert.rejects(sync(),/missing or invalid confirmation/u);
+  assert.deepEqual(writes,[ids[0]]);assert.equal(status().pendingWrite,true);assert.equal(status().lastSuccess,undefined);
+  assert.equal(raw(ids[0]).writeAttemptPending,true);
+  assert.equal(sheetSyncBackupWarnings(db,now).pendingWrites,1,'one pending attempt, not two');
+  if(legacy){
+    const {writeAttemptPending,...old}=raw(ids[0]);
+    db.prepare('UPDATE settings SET value=? WHERE key=?').run(JSON.stringify(old),statusKey);
+  }
+  db.prepare('DELETE FROM settings WHERE key=?').run(key);
+  assert.equal(status().pendingWrite,true);assert.equal(status().unreadableProgress,true);
+  assert.equal(sheetSyncBackupWarnings(db,now).pendingWrites,1);
+  assert.equal(sheetSyncBackupWarnings(db,now).unreadableProgress,1);
+  assert.match(await report(1,'2026-01'),/لم يصل تأكيد الكتابة/u);
+  assert.doesNotMatch(await report(2,'2026-02'),/لم يصل تأكيد الكتابة/u);
+  oldRows[5].values[2].note+='\nملاحظة يدوية محمية';
+  const manual={effectiveValue:{numberValue:0}};
+  oldRows[5].values[7]=manual;
+  const before=structuredClone(books[0].workbook);
+  db.exec("UPDATE tasks SET due_at='2026-02-02T10:00:00Z' WHERE id=1");
+  now+=60000;reads=[];writes=[];fail=true;
+  for(let attempt=0;attempt<2;attempt++){
+    await assert.rejects(sync(),/synthetic read failure/u);
+    assert.equal(status().pendingWrite,true);
+    assert.equal(raw(ids[0]).writeAttemptPending,true,'read failures cannot erase legacy pending evidence');
+    assert.equal(status().lastSuccess,undefined);
+    assert.deepEqual(books[0].workbook,before);
+  }
+  assert.deepEqual(writes,[ids[1]]);
+  assert.match(await report(3,'2026-01'),/آخر كتابة بلا تأكيد محفوظ/u);
+  assert.equal(sheetSyncBackupWarnings(db,now).pendingWrites,1);
+  fail=false;now+=60000;reads=[];writes=[];
+  await sync();
+  assert.deepEqual(reads,[ids[0]]);assert.deepEqual(writes,[ids[0]]);
+  assert.deepEqual(oldRows[5].values[1],{});
+  assert.deepEqual(oldRows[5].values[2],{note:'ملاحظة يدوية محمية'});
+  assert.deepEqual(oldRows[5].values[7],manual);
+  assert.equal(newRows[5].values[2].userEnteredValue.stringValue,'2026-02-02 12:00');
+  assert.equal(newRows.filter(r=>r.values?.some(c=>c?.note?.includes('|plan:1|'))).length,1);
+  assert.equal(status().pendingWrite,undefined);assert.equal(status().unreadableProgress,undefined);
+  assert.equal(raw(ids[0]).writeAttemptPending,undefined);assert.match(get.get(key).value,/^[a-f0-9]{64}$/u);
+  assert.equal(sheetSyncBackupWarnings(db,now).pendingWrites,0);
+  assert.doesNotMatch(await report(4,'2026-01'),/بلا تأكيد محفوظ|لم يصل تأكيد الكتابة/u);
+  // A valid fingerprint alongside a surviving redundant pending marker
+  // cannot prove completion; a new verified read resolves it without writing.
+  db.prepare('UPDATE settings SET value=? WHERE key=?').run(JSON.stringify({...raw(ids[0]),writeAttemptPending:true}),statusKey);
+  reads=[];writes=[];now+=60000;
+  await sync();assert.deepEqual(reads,[ids[0]]);assert.deepEqual(writes,[]);
+  assert.equal(status().pendingWrite,undefined);
+  await sync();assert.deepEqual(reads,[ids[0]]);
 });
