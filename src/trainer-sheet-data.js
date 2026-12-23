@@ -700,6 +700,14 @@ const completionTimingKnown = delivered => `MIN(${delivered})<=${sqlDeadline('t.
 const completionTimingUncertain = `(SELECT CASE WHEN ${completionTimingKnown(messageInstant('done'))} THEN 0 ELSE 1 END
   FROM messages done WHERE ${confirmedLink('done', 't')} AND done.outcome='done')`;
 
+// Backup preflight has no active workbook mapping. Count completed
+// assignments with a saved deadline and genuinely uncertain delivery
+// timing without reading reply bodies or treating them as unfinished.
+function completionTimingBackupWarningCount(db) {
+  return db.prepare(`SELECT COUNT(*) AS count FROM tasks t ${planRequestJoin}
+    WHERE t.status='done' AND (${sqlDeadline('t.due_at')}) IS NOT NULL AND ${completionTimingUncertain}`).get().count;
+}
+
 function completionTimingUncertaintyPage(db, trainerId, months, after = 0, limit = 11) {
   const first = after === 0;
   const unique = [...new Set(months)];
@@ -1071,4 +1079,4 @@ function sheetRecordsByMonth(db, trainerId, months, now, targetsByMonth = new Ma
 }
 
 module.exports = { RecordDateError, RecordLinkError, PlanWeekConflictError, kpiEntry, inspectKpi, explicitKpiMonth, inspectKpiGroup, hasMultipleKpiScores, legacyRecordedKpiReason, legacyRecordedKpiRows, hasNumberedKpiHeading, groupedKpiCandidate, groupedKpiIds, groupedKpiAcknowledged, setGroupedKpiAcknowledged, invalidateGroupedKpiAcknowledgement, invalidGroupedKpiAcknowledgementCount, staleKpiHoldCounts, kpiLabels, kpiRow, explicitKpiArchiveDateStatus, implicitKpiPeriod, sheetRecordsByMonth,
-  sheetText, sheetWeek, unlinkedPlanMonths, unlinkedPlanMonthStats, unlinkedPlanTasks, unresolvedPlanWeeks, unresolvedPlanWeekPage, unlinkedKpiGroups, unlinkedKpiPage, planPlacementPreview, currentPlanDate, currentKpiDate, unplacedKpiReviewSample, unplacedKpiPage, kpiDateBackupWarnings, planDateBackupWarnings, planDateStats, planDatePage, completionTimingUncertaintyCount, completionTimingUncertaintySummary, completionTimingUncertaintyPage, ineligiblePlanWeekChoiceCount, planWeekConflictContext, kpiHoldContext, kpiHoldCorrectionTrainer, archivedKpiHoldContext };
+  sheetText, sheetWeek, unlinkedPlanMonths, unlinkedPlanMonthStats, unlinkedPlanTasks, unresolvedPlanWeeks, unresolvedPlanWeekPage, unlinkedKpiGroups, unlinkedKpiPage, planPlacementPreview, currentPlanDate, currentKpiDate, unplacedKpiReviewSample, unplacedKpiPage, kpiDateBackupWarnings, planDateBackupWarnings, planDateStats, planDatePage, completionTimingUncertaintyCount, completionTimingUncertaintySummary, completionTimingUncertaintyPage, completionTimingBackupWarningCount, ineligiblePlanWeekChoiceCount, planWeekConflictContext, kpiHoldContext, kpiHoldCorrectionTrainer, archivedKpiHoldContext };

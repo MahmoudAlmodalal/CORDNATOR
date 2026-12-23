@@ -21,7 +21,7 @@ const { scheduledCheckTimestamp, scheduledExecutionStart, scheduledResult } = re
 const { sheetSyncBackupWarnings } = require('../src/trainer-sheets');
 const { unreadablePlanWeekDecisionCount } = require('../src/plan-week-receipt');
 const { unreadableKpiHoldCount } = require('../src/kpi-hold-receipt');
-const { invalidGroupedKpiAcknowledgementCount, staleKpiHoldCounts, ineligiblePlanWeekChoiceCount, kpiDateBackupWarnings, planDateBackupWarnings } = require('../src/trainer-sheet-data');
+const { invalidGroupedKpiAcknowledgementCount, staleKpiHoldCounts, ineligiblePlanWeekChoiceCount, kpiDateBackupWarnings, planDateBackupWarnings, completionTimingBackupWarningCount } = require('../src/trainer-sheet-data');
 
 class BackupCheckError extends Error {}
 
@@ -495,6 +495,13 @@ function checkBackup(args) {
         if (archiveTimes.originals) warn(`Archived messages with an unusable original timestamp: ${archiveTimes.originals}.`);
         if (archiveTimes.forwards) warn(`Archived messages with an unusable forwarding timestamp: ${archiveTimes.forwards}.`);
         warn('Archive Excel leaves those timestamp cells blank. Check the original conversation before relying on an affected time.');
+      }
+      if (archiveTimes.forwards) {
+        const uncertainCompletion = completionTimingBackupWarningCount(db);
+        if (uncertainCompletion) {
+          warn(`Completed assignments with uncertain delivery timing: ${uncertainCompletion}.`);
+          warn('Completion remains recorded. If a trainer uses Google Sheets, the generated delivery timing cell may remain blank rather than misclassifying lateness. After restoring, review /plantiming id <trainer> and /sync.');
+        }
       }
       if (archiveTimes.forwards) {
         const kpiDates = kpiDateBackupWarnings(db);

@@ -1752,3 +1752,62 @@ test('backup plan-date warnings count only assignments the workbook writer canno
   assert.doesNotMatch(fixed.stderr,/Plan assignments with an unusable saved deadline|Plan assignments without a saved deadline|Open assignments with invalid saved deadlines/u);
   assert.match(fixed.stderr,/Archived messages with an unusable forwarding timestamp/u, 'generic archive timestamps still need review');
 });
+
+test('backup preflight counts completed assignments with genuinely uncertain delivery timing', t => {
+  const { completionTimingBackupWarningCount }=require('../src/trainer-sheet-data');
+  const { confirmedLink, confirmedReplyOrder }=require('../src/replies');
+  const dir=mkdtempSync(join(tmpdir(),'cordnator-completion-preflight-'));
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const file=join(dir,'private-completion-source.sqlite');
+  const db=openDb(file);
+  const latest=tracker=>tracker.exec(`UPDATE tasks AS t SET last_reply_id=(
+    SELECT r.id FROM messages r WHERE ${confirmedLink('r','t')} ORDER BY ${confirmedReplyOrder('r')} LIMIT 1)`);
+  try {
+    db.exec("INSERT INTO trainers(id,name) VALUES ('a','private trainer A'),('b','private trainer B')");
+    const task=db.prepare("INSERT INTO tasks(id,trainer_id,title,due_at,status) VALUES (?,?,'private title',?,'done')");
+    const put=db.prepare(`INSERT INTO messages(id,message_key,trainer_id,original_text,original_at,received_at,type,review,task_id,outcome)
+      VALUES (?,?,?,'private reply text',?,?,?,?,?,?)`);
+    const due='2027-01-01T10:00:00Z', early='2027-01-01T09:00:00Z', late='2027-01-01T11:00:00Z', invalid='2027-02-30T10:00:00Z';
+    const add=(id,who='a',deadline=due,original=late,received=late)=>{
+      task.run(id,who,deadline);
+      put.run(id,'private-request-'+id,who,null,early,'request','recorded',id,null);
+      put.run(id+100,'private-known-'+id,who,original,received,'reply','confirmed',id,'done');
+    };
+    const unknown=(id,taskId,who='a',outcome='done')=>put.run(id,'private-unknown-'+id,who,invalid,'private unusable receipt','reply','confirmed',taskId,outcome);
+    add(703001); unknown(703201,703001);
+    add(703002,'b',due,invalid,'private unusable receipt'); // All completion times unknown.
+    add(703003,'a',due,early,late); unknown(703203,703003); // Proven timely.
+    add(703004,'a',due,invalid,late); // Valid receipt; proven late.
+    add(703005,'a',null,invalid,'private unusable receipt'); // No saved deadline.
+    add(703006); unknown(703206,703006,'a','followup'); // Follow-up is not delivery.
+    add(703007); put.run(703207,'private-pending','a',invalid,'private unusable receipt','reply','pending',null,null);
+    latest(db);
+    assert.equal(completionTimingBackupWarningCount(db),2);
+  } finally {db.close();}
+  const verify=(...flags)=>{
+    const bytes=readFileSync(file),files=readdirSync(dir);
+    const result=spawnSync(process.execPath,[resolve(__dirname,'../scripts/check-backup.js'),...flags,file],{cwd:dir,env:{},encoding:'utf8'});
+    assert.deepEqual(readFileSync(file),bytes);
+    assert.deepEqual(readdirSync(dir),files);
+    assert.doesNotMatch(result.stdout+result.stderr,/private|703[012]\d{2}|2027-02-30|2027-01-01T10:00:00/u);
+    return result;
+  };
+  const result=verify();
+  assert.equal(result.status,0,result.stderr);
+  assert.match(result.stdout,/passed its local integrity check/u);
+  assert.match(result.stderr,/Completed assignments with uncertain delivery timing: 2\./u);
+  assert.match(result.stderr,/Completion remains recorded[^\n]+\/plantiming id <trainer>/u);
+  assert.doesNotMatch(result.stderr,/Plan assignments with an unusable saved deadline|Plan assignments without a saved deadline|Recorded KPI evaluations/u);
+  assert.equal(verify('--fail-on-warning').status,2);
+  const restored=openDb(file);
+  try {
+    restored.prepare("UPDATE messages SET received_at='2027-01-01T11:00:00Z' WHERE id IN (703201,703102)").run();
+    latest(restored);
+    assert.equal(completionTimingBackupWarningCount(restored),0);
+    assert.equal(restored.prepare("SELECT count(*) AS n FROM tasks WHERE status='done'").get().n,7);
+  } finally {restored.close();}
+  const fixed=verify();
+  assert.equal(fixed.status,0,fixed.stderr);
+  assert.doesNotMatch(fixed.stderr,/Completed assignments with uncertain delivery timing/u);
+  assert.match(fixed.stderr,/Archived messages with an unusable forwarding timestamp/u);
+});
