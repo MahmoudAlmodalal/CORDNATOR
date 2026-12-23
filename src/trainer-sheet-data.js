@@ -686,7 +686,7 @@ function planMonthBounds(month) {
 }
 
 // First-page totals and bounded existence probes share the same resolver.
-function unresolvedPlanWeekPage(db, target, after, limit, countAll = false) {
+function unresolvedPlanWeekPage(db, target, after, limit, countAll = false, reason = null) {
   const { month, trainer } = target;
   const match = `SELECT t.id,m.original_text,m.message_key AS request_key,m.draft IS NOT NULL AS has_draft,
     t.due_draft IS NOT NULL AS has_due_draft,${planMonthInstant} AS instant FROM tasks t ${planRequestJoin}
@@ -707,7 +707,7 @@ function unresolvedPlanWeekPage(db, target, after, limit, countAll = false) {
       readDecision ??= db.prepare('SELECT value FROM settings WHERE key=?');
       return readDecision.get(planWeekDecisionKey(id))?.value;
     });
-    if (decision.week !== null) continue;
+    if (decision.week !== null || (reason && decision.problem !== reason)) continue;
     total++;
     if (reasons) reasons.set(decision.problem, (reasons.get(decision.problem) ?? 0) + 1);
     if (rows.length < limit) rows.push({ id: task.id, problem: decision.problem, hasDraft: Boolean(task.has_draft), hasDueDraft: Boolean(task.has_due_draft) });

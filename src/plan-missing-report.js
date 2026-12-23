@@ -11,6 +11,8 @@ const { parseTrainerScope, trainersMatchingAlias, oneLineTrainerName } = require
 const digits = value => value.replace(/[٠-٩۰-۹]/gu, digit => String(digit.charCodeAt(0) & 15));
 const command = '/planmissing';
 const conflictsCommand = '/planconflicts';
+const reasonTokens = { تعارض: 'conflict', قالب: 'unsupported', تالف: 'unreadable', قديم: 'stale' };
+const reasonToken = reason => Object.keys(reasonTokens).find(token => reasonTokens[token] === reason);
 
 const parsePlanMissingRequest = message => parsePlanMonthRequest(message, command);
 const parsePlanConflictsRequest = message => parsePlanMonthRequest(message, conflictsCommand);
@@ -26,26 +28,36 @@ function parsePlanMonthRequest(message, prefix) {
   const parts = argumentsText.match(/^(\S+) +(.+?)(?: +بعد +([0-9٠-٩۰-۹]+))?$/u);
   if (!parts) return {};
   const month = digits(parts[1]);
-  const scope = /(?:^|\s)بعد(?=\s|$)/u.test(parts[2]) ? null : parseTrainerScope(parts[2]);
+  let argument = parts[2], reason;
+  if (prefix === conflictsCommand) {
+    const filter = argument.match(/ +سبب +([^ ]+)$/u);
+    if (filter) {
+      if (!Object.hasOwn(reasonTokens, filter[1])) return {};
+      reason = reasonTokens[filter[1]];
+      argument = argument.slice(0, filter.index);
+    }
+    if (/(?:^| )سبب(?= |$)/u.test(argument)) return {};
+  }
+  const scope = /(?:^|\s)بعد(?=\s|$)/u.test(argument) ? null : parseTrainerScope(argument);
   const after = parts[3] == null ? 0 : Number(digits(parts[3]));
   return validCalendarMonth(month) && scope && Number.isSafeInteger(after) && after >= 0
-    ? { month, after, ...scope } : {};
+    ? { month, after, ...scope, ...(reason ? { reason } : {}) } : {};
 }
 
 const planMissingCommand = (month, trainerId, after = 0) => reportCommand(command, month, trainerId, after);
-const planConflictsCommand = (month, trainerId, after = 0) => reportCommand(conflictsCommand, month, trainerId, after);
+const planConflictsCommand = (month, trainerId, after = 0, reason = null) => reportCommand(conflictsCommand, month, trainerId, after, reason);
 
 const planSyncCommand = (month, trainerId) => reportCommand('/sync', month, trainerId, 0);
 
-function reportCommand(prefix, month, trainerId, after) {
-  return `${prefix} ${month} id ${trainerId}${after > 0 ? ' بعد ' + after : ''}`;
+function reportCommand(prefix, month, trainerId, after, reason = null) {
+  return `${prefix} ${month} id ${trainerId}${reason ? ' سبب ' + reasonToken(reason) : ''}${after > 0 ? ' بعد ' + after : ''}`;
 }
 
-function foreignCursorNotice(db, prefix, month, trainerId, after) {
+function foreignCursorNotice(db, prefix, month, trainerId, after, reason = null) {
   // Allow free numeric cutoffs and old positions on the same trainer's list.
   // A known task from another trainer must not hide this trainer's earlier rows.
   if (after > 0 && db.prepare('SELECT 1 FROM tasks WHERE id=? AND trainer_id<>?').get(after, trainerId)) {
-    return 'رقم المتابعة لا يخصّ المدرّب المحدّد. لعرض القائمة من البداية:\n' + reportCommand(prefix, month, trainerId, 0);
+    return 'رقم المتابعة لا يخصّ المدرّب المحدّد. لعرض القائمة من البداية:\n' + reportCommand(prefix, month, trainerId, 0, reason);
   }
   return null;
 }
@@ -55,11 +67,12 @@ function displayTrainerName(trainer) {
   return name.length > 100 ? name.slice(0, 99).replace(/[\uD800-\uDBFF]$/u, '') + '…' : name;
 }
 
-function buildReport(db, trainers, { month, alias, localId, after, splitLine }, conflicts = false) {
+function buildReport(db, trainers, { month, alias, localId, after, splitLine, reason }, conflicts = false) {
   const prefix = conflicts ? conflictsCommand : command;
-  const pageCommand = conflicts ? planConflictsCommand : planMissingCommand;
+  const pageCommand = conflicts ? (month, trainer, after = 0) => planConflictsCommand(month, trainer, after, reason) : planMissingCommand;
   if (splitLine) return `اكتب الأمر في سطر واحد، مثل ${prefix} 2026-01 id a.`;
-  if (!month) return `استخدم ${prefix} 2026-01 id a أو ${prefix} 2026-01 #أحمد لعرض تكليفات شهر ومدرّب محدّدَين.`;
+  if (!month) return `استخدم ${prefix} 2026-01 id a أو ${prefix} 2026-01 #أحمد لعرض تكليفات شهر ومدرّب محدّدَين.` +
+    (conflicts ? '\nللتصفية أضف سبب تعارض أو سبب قالب أو سبب تالف أو سبب قديم.' : '');
   let directory, targets;
   try { directory = readDirectory(trainers); targets = sheetTargets(trainers); }
   catch { return 'تعذّر التحقّق من ربط ملفات الخطة. راجع /sync.'; }
@@ -79,7 +92,7 @@ function buildReport(db, trainers, { month, alias, localId, after, splitLine }, 
   }
 
   const trainer = matches[0];
-  if (conflicts) return buildConflicts(db, targets, trainer, month, after);
+  if (conflicts) return buildConflicts(db, targets, trainer, month, after, reason);
   const linkedMonths = new Set(targets.filter(target => target.trainer.id === trainer.id).map(target => target.month));
   if (!linkedMonths.size) return 'ليس لهذا المدرّب أي ملف خطة مرتبط. اربط ملف الشهر في دليل المدرّبين إذا كان يستخدم Google Sheets.';
   if (linkedMonths.has(month)) return `لهذا الشهر ملف خطة مرتبط بالفعل. لمعرفة حالته: ${planSyncCommand(month, trainer.id)}`;
@@ -107,7 +120,7 @@ function buildReport(db, trainers, { month, alias, localId, after, splitLine }, 
   return lines.join('\n');
 }
 
-function buildConflicts(db, targets, trainer, month, after) {
+function buildConflicts(db, targets, trainer, month, after, reason = null) {
   const trainerTargets = targets.filter(entry => entry.trainer.id === trainer.id);
   const target = trainerTargets.find(entry => entry.month === month);
   const sync = planSyncCommand(month, trainer.id);
@@ -118,14 +131,15 @@ function buildConflicts(db, targets, trainer, month, after) {
     lines.push(`آخر حالة مسجّلة: ${sync}`);
     return lines.join('\n');
   }
-  const notice = foreignCursorNotice(db, conflictsCommand, month, trainer.id, after);
+  const notice = foreignCursorNotice(db, conflictsCommand, month, trainer.id, after, reason);
   if (notice) return notice;
-  const { rows, total, reasons } = unresolvedPlanWeekPage(db, target, after, 11, after === 0);
+  const { rows, total, reasons } = unresolvedPlanWeekPage(db, target, after, 11, after === 0, reason);
   const name = displayTrainerName(trainer);
   const labels = { conflict: 'أسابيع متعارضة في الطلب', unsupported: 'الأسبوع خارج نطاق القالب',
     unreadable: 'اختيار الأسبوع المحفوظ غير قابل للقراءة', stale: 'اختيار الأسبوع المحفوظ لا يطابق الربط الحالي' };
   const page = rows.slice(0, 10);
-  const countLine = total == null ? [] : [`إجمالي تعارضات الأسابيع محليًا: ${total}`];
+  const countLine = [ ...(reason ? [`السبب المحدّد: ${labels[reason]}`] : []),
+    ...(total == null ? [] : [`إجمالي تعارضات الأسابيع محليًا: ${total}`]) ];
   // Summarize only the full first-page scan, not a partial continuation.
   const reasonSummary = reasons ? Object.entries(labels)
     .filter(([key]) => reasons.has(key))
@@ -138,7 +152,7 @@ function buildConflicts(db, targets, trainer, month, after) {
       (hasDueDraft ? ' · اختيار الموعد لم يُحفظ بعد؛ القائمة تخصّ الشهر المحفوظ' : ''))]
     : ['لا توجد تعارضات أسابيع أخرى ضمن هذا العرض.', ...countLine];
   if (page.some(row => row.hasDraft)) lines.push(`مسودّات هذا المدرّب: /pending تصحيح id ${trainer.id}`);
-  if (rows.length > 10) lines.push('التالي: ' + planConflictsCommand(month, trainer.id, rows[9].id));
+  if (rows.length > 10) lines.push('التالي: ' + planConflictsCommand(month, trainer.id, rows[9].id, reason));
   lines.push(`هذه قائمة محلية لتعارضات الأسابيع فقط. حالة الملف وأي مشكلة أخرى: ${sync}`);
   return lines.join('\n');
 }

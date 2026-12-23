@@ -5515,6 +5515,73 @@ test('/planconflicts privately pages current unresolved weeks for a linked train
 
 });
 
+test('/planconflicts reason filters retain trainer, month and reason through pagination', async t => {
+  const { planWeekDecisionKey } = require('../src/plan-week-receipt');
+  const { request, options, filename } = fixture(t, db => {
+    db.exec("INSERT INTO trainers(id,name,alias) VALUES ('a','أحمد سالم','أحمد'),('b','أحمد آخر','أحمد')");
+    const addTask = db.prepare("INSERT INTO tasks(id,trainer_id,title,due_at) VALUES (?,?,'عنوان خاص',?)");
+    const addMessage = db.prepare("INSERT INTO messages(id,message_key,original_text,received_at,type,review,trainer_id,task_id) VALUES (?, ?, ?, '2025-12-31T22:00:00Z', 'request', 'recorded', ?, ?)");
+    const conflicting = 'طلب خاص من الأسبوع ٢ إلى الأسبوع ٣';
+    const add = (id, text = conflicting, who = 'a', month = '2026-01') => {
+      addTask.run(id, who, month+'-04T12:00:00Z');
+      addMessage.run(id, 'private-fixture-' + id, text, who, id);
+    };
+    for (let id=1; id<=13; id++) add(id);
+    add(14,'الأسبوع الخامس');
+    add(15); add(16);
+    add(17,conflicting,'b'); add(18,conflicting,'a','2026-02');
+    const save = db.prepare('INSERT INTO settings(key,value) VALUES (?,?)');
+    save.run(planWeekDecisionKey(15), 'damaged-private');
+    save.run(planWeekDecisionKey(16), JSON.stringify({ binding: 'a'.repeat(64), week: 2, version: 'b'.repeat(16) }));
+    save.run('export_pending','1');
+  });
+  options.trainers = [
+    { id:'a',name:'أحمد سالم',alias:'أحمد',google_sheets:{'2026-01':'private-test-a','2026-02':'private-test-feb'} },
+    { id:'b',name:'أحمد آخر',alias:'أحمد',google_sheets:{'2026-01':'private-test-b'} },
+  ];
+  const reports = [];
+  const api = { async send(text) { reports.push(text); }, async upload() { assert.fail('no export'); },
+    async card() { assert.fail('no card change'); }, get sheets() { assert.fail('no Sheets access'); } };
+  let messageId = 800;
+  const ask = async command => { await request(command,api,messageId++); return reports.at(-1); };
+  const ids = text => [...text.matchAll(/\/planpreview (\d+)/gu)].map(x=>Number(x[1]));
+  const base = '/planconflicts 2026-01 id a';
+  const first = await ask(base+' سبب تعارض');
+  assert.match(first,/إجمالي تعارضات الأسابيع محليًا: 13/u);
+  assert.deepEqual(ids(first),[1,2,3,4,5,6,7,8,9,10]);
+  const next = first.match(/التالي: (\/planconflicts [^\n]+)/u)?.[1];
+  assert.equal(next,base+' سبب تعارض بعد 10');
+  const continuation = await ask(next);
+  assert.deepEqual(ids(continuation),[11,12,13]);
+  assert.match(continuation,/السبب المحدّد: أسابيع متعارضة/u);
+  assert.doesNotMatch(continuation,/إجمالي تعارضات الأسابيع/u);
+  for (const [reason,id] of [['قالب',14],['تالف',15],['قديم',16]]) {
+    const text = await ask(base+' سبب '+reason);
+    assert.deepEqual(ids(text),[id]);
+    assert.match(text,/إجمالي تعارضات الأسابيع محليًا: 1/u);
+  }
+  const empty = await ask('/planconflicts 2026-02 id a سبب تالف');
+  assert.match(empty,/السبب المحدّد: اختيار الأسبوع المحفوظ غير قابل للقراءة/u);
+  assert.match(empty,/إجمالي تعارضات الأسابيع محليًا: 0/u);
+  const menu = await ask('/planconflicts 2026-01 #أحمد سبب تعارض بعد 10');
+  assert.match(menu,/أكثر من مدرّب/u);
+  assert.ok(menu.includes(base+' سبب تعارض'));
+  assert.ok(menu.includes('/planconflicts 2026-01 id b سبب تعارض'));
+  assert.doesNotMatch(menu,/بعد 10/u);
+  const foreign = await ask(base+' سبب تعارض بعد 17');
+  assert.match(foreign,/رقم المتابعة لا يخصّ المدرّب/u);
+  assert.equal(foreign.split('\n').at(-1),base+' سبب تعارض');
+  for (const invalid of ['سبب','سبب خطأ','سبب تعارض سبب تالف']) {
+    const text = await ask(base+' '+invalid);
+    assert.match(text,/استخدم \/planconflicts/u);
+    assert.deepEqual(ids(text),[]);
+  }
+  for (const text of reports) assert.doesNotMatch(text,/عنوان خاص|طلب خاص|private-|damaged-private/u);
+  const db=openDb(filename);
+  try {assert.equal(db.prepare("SELECT value FROM settings WHERE key='export_pending'").get().value,'1');}
+  finally {db.close();}
+});
+
 test('ambiguous plan report choices preserve the month but restart each trainer at page one', async t => {
   const { request, options } = fixture(t, db => {
     db.exec("INSERT INTO trainers(id,name,alias) VALUES ('a','أحمد سالم','أحمد'),('b','أحمد مروان','أحمد')");
