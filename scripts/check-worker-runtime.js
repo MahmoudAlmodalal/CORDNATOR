@@ -3957,6 +3957,35 @@ async function check(bundle, tooling, deliveryShard, deliveryScenarios) {
     } finally { verifyReminder.close(); }
     console.log('Local workerd delivered both due reminders once, omitting only the malformed card reply target.');
 
+    const reviewSeed = new DatabaseSync(queuePath);
+    try {
+      reviewSeed.exec(`INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,candidate_id,outcome,card_id,card_creation_unconfirmed) VALUES
+        (9054,'fixture-card-scope:9054','synthetic-hidden-review','2020-01-15T12:00:00Z','a','reply','pending',9052,'followup',NULL,9007199254740993),
+        (9055,'fixture-card-scope:9055','synthetic-hidden-review','2020-01-15T12:01:00Z','a','reply','pending',9052,'followup',9555,0),
+        (9056,'fixture-card-scope:9056','synthetic-hidden-intake','2020-01-15T12:02:00Z',NULL,'unknown','pending',NULL,NULL,9007199254740994,0),
+        (9057,'fixture-card-scope:9057','synthetic-hidden-intake','2020-01-15T12:03:00Z',NULL,'unknown','pending',NULL,NULL,NULL,0);`);
+    } finally { reviewSeed.close(); }
+    const reviewEffects = [edits.length, reminderAttempts.length, downloads.length];
+    const reviewSends = sends.length;
+    runtime = boot();
+    await webhook({ message_id: 1882, text: '/pending مراجعة' });
+    assert.match(sends.at(-1).text, /رسالة #9054[^\n]+البطاقة موقوفة/u);
+    assert.match(sends.at(-1).text, /\/review 9055/u);
+    assert.doesNotMatch(sends.at(-1).text, /\/review 9054|9007199254740993|synthetic-hidden/u);
+    await restart();
+    await webhook({ message_id: 1883, text: '/pending رد مقترح' });
+    assert.match(sends.at(-1).text, /\/review 9055/u);
+    assert.doesNotMatch(sends.at(-1).text, /\/review 9054|synthetic-hidden/u);
+    await webhook({ message_id: 1884, text: '/pending فرز' });
+    assert.match(sends.at(-1).text, /رسالة #9056[^\n]+البطاقة موقوفة/u);
+    assert.match(sends.at(-1).text, /\/intake 9057/u);
+    assert.doesNotMatch(sends.at(-1).text, /\/intake 9056|9007199254740994|synthetic-hidden/u);
+    assert.equal(sends.length, reviewSends + 3);
+    assert.deepEqual([edits.length, reminderAttempts.length, downloads.length], reviewEffects);
+    await runtime.dispose();
+    runtime = undefined;
+    console.log('Local workerd kept review, proposed reply and intake lists readable despite damaged saved card fields.');
+
     beginPhase('deadline edits, exports and scheduling');
     stateDir = mkdtempSync(join(dataDir, 'relative-deadline-title-probe-'));
     runtime = boot();

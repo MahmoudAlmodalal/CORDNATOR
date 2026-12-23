@@ -19,6 +19,17 @@ const localClock = new Intl.DateTimeFormat('en-CA', {
 });
 const limit = 4096;
 const relativeDayFilters = new Set(['today', 'tomorrow', 'next_week']);
+// Use the same bounded SQLite projection for every read-only card list.
+// Never decode an out-of-range integer or mistake a damaged binding for null.
+const safeCardListColumns = alias => {
+  const invalid = invalidSavedCardIdSql(alias + '.card_id');
+  const inconsistent = inconsistentCardDeliverySql(alias);
+  return `CASE WHEN ${invalid} THEN NULL ELSE ${alias}.card_id END AS card_id,
+    (${invalid}) AS invalid_card_id, (${inconsistent}) AS inconsistent_receipt,
+    CASE WHEN ${inconsistent} THEN NULL ELSE ${alias}.card_creation_unconfirmed END AS card_creation_unconfirmed`;
+};
+const cardHasHeldBinding = row => Boolean(row.invalid_card_id || row.inconsistent_receipt);
+
 const taskSources = `tasks JOIN trainers ON trainers.id=tasks.trainer_id
   LEFT JOIN messages request ON request.id=tasks.id AND request.type='request' AND request.task_id=tasks.id AND request.trainer_id=tasks.trainer_id`;
 // The source join also inspects correction drafts. Keep card eligibility separate.
@@ -163,7 +174,7 @@ function summaryPages(db, now, {
   // lookup stops at the first actionable reply. Only the dedicated list
   // needs a stable reply number that the coordinator can open with /review.
   const proposalRows = deadlineChoices ? null : db.prepare(`
-    SELECT ${proposedReplies ? 'm.id,m.card_id,m.card_creation_unconfirmed,' : ''}m.trainer_id,m.candidate_id,m.original_text,${sqlExactInstant('m.original_at')} AS original_instant
+    SELECT ${proposedReplies ? 'm.id,' + safeCardListColumns('m') + ',' : ''}m.trainer_id,m.candidate_id,m.original_text,${sqlExactInstant('m.original_at')} AS original_instant
     FROM messages m WHERE ${awaitingReview()} AND m.candidate_id=? AND m.trainer_id=?
     ${proposedReplies ? 'ORDER BY m.id' : ''}
   `);
@@ -173,8 +184,8 @@ function summaryPages(db, now, {
     let fallback = null;
     for (const reply of readRows(proposalRows, row.id, row.trainer_id)) {
       if (deliveryProposalConflict(db, reply, proposalCandidates)) continue;
-      if (!proposedReplies || usableMessageId(reply.id)) return reply;
-      // An unusable legacy ID must not hide the pending task.
+      if (!proposedReplies || (usableMessageId(reply.id) && !cardHasHeldBinding(reply))) return reply;
+      // A held card or unusable legacy ID must not hide the pending task.
       fallback ??= reply;
     }
     return fallback;
@@ -229,7 +240,7 @@ function summaryPages(db, now, {
     if (proposedReplies && !proposal) continue;
     const review = proposal ? ' · ردّ مقترح بانتظار التأكيد' : '';
     const reviewLink = proposedReplies && usableMessageId(proposal?.id)
-      ? `${missingCardHint(proposal, true)} · /review ${proposal.id}` : '';
+      ? `${missingCardHint(proposal, true)}${cardHasHeldBinding(proposal) ? '' : ' · /review ' + proposal.id}` : '';
     const reminderState = (row.reminder_unconfirmed ? ' · قد يكون التذكير وصل بلا تأكيد' : '')
       + (row.unreadable_reminder_receipt ? ' · تأكيد تذكير غير مقروء' : '');
     const reference = (offersCard && row.has_task_card ? '/task ' : '#') + row.id
@@ -503,9 +514,10 @@ function receivedCursor(db, received, after, trainerId) {
     : { sql: `AND (${received} IS NULL OR (${received}, m.id) > (?, ?))`, params: [anchor.received, after] };
 }
 
-const cardMayHaveArrived = ({ card_id, card_creation_unconfirmed }) => !(card_id > 0) && card_creation_unconfirmed === 1;
+const cardMayHaveArrived = row => !cardHasHeldBinding(row) && !(row.card_id > 0) && row.card_creation_unconfirmed === 1;
 
 function missingCardHint(row, explainBeforeOpening = false) {
+  if (cardHasHeldBinding(row)) return ' · البطاقة موقوفة بسبب سجلّ وصول أو رقم غير صالح';
   if (row.card_id > 0) return '';
   if (!cardMayHaveArrived(row)) return ' · لم تُرسل البطاقة بعد';
   return ' · لم يتأكّد وصول البطاقة'
@@ -539,7 +551,7 @@ function reviewReport(db, view, after, trainer, kind) {
   if (!total) return `لا توجد ردود ${label}${trainerName ? ` لهذا المدرّب: ${trainerName}` : ''}.`;
   const maxRows = 20;
   const nextRows = db.prepare(`
-    SELECT m.id, m.card_id, m.card_creation_unconfirmed, tr.name, tr.active, t.id AS candidate_id, m.outcome,
+    SELECT m.id, ${safeCardListColumns('m')}, tr.name, tr.active, t.id AS candidate_id, m.outcome,
       m.original_text, m.trainer_id, m.draft, ${sqlExactInstant('m.original_at')} AS original_instant,
       ${received} AS received
     FROM messages m
@@ -581,11 +593,13 @@ function reviewReport(db, view, after, trainer, kind) {
     const lines = [heading];
     if (after === undefined && hasMore) lines.push(`عرض أقدم ${count} ردًّا.`);
     lines.push(...rows.slice(0, count), 'أوقات التحويل بتوقيت القدس.');
-    const firstReply = nextRows[0];
-    if (cardMayHaveArrived(firstReply)) {
+    const available = nextRows.slice(0, count).filter(row => !cardHasHeldBinding(row));
+    const firstReply = available[0];
+    if (firstReply && cardMayHaveArrived(firstReply)) {
       lines.push(`قد تكون بطاقة الردّ #${firstReply.id} وصلت؛ راجع المحادثة قبل استخدام الأمر التالي.`);
     }
-    lines.push(...openCardLines('review', firstReply.id, count > 1));
+    if (firstReply) lines.push(...openCardLines('review', firstReply.id, available.length > 1));
+    if (available.length < count) lines.push('البطاقات الموقوفة لا تُرسل قبل التحقّق من سجلّها.');
     if (hasMore) lines.push('لبقية الردود، انسخ الأمر:', reviewCommand(view, nextRows[count - 1].id, trainer?.id, kind));
     return lines.join('\n');
   };
@@ -643,7 +657,7 @@ function unresolvedMessageReport(db, after, correction, trainer, unassigned = fa
   // Inspect only the page of drafts or intake rows, not their message bodies.
   const detail = correction ? `, m.draft, CASE WHEN (${brokenRequestCardLink()}) THEN ${blockedCardReasonSql} END AS blocked_reason`
     : `, m.original_text='' AS no_saved_text${unassigned ? '' : ', (SELECT active FROM trainers WHERE id=m.trainer_id) AS trainer_active'}`;
-  const nextRows = db.prepare(`SELECT m.id, m.type, m.trainer_id, m.card_id, m.card_creation_unconfirmed, ${received} AS received${detail}
+  const nextRows = db.prepare(`SELECT m.id, m.type, m.trainer_id, ${safeCardListColumns('m')}, ${received} AS received${detail}
     FROM messages m WHERE ${predicate} ${scope} ${cursor.sql}
     ORDER BY received IS NULL, received, m.id LIMIT ?`).all(...params, ...cursor.params, max + 1);
   const rows = nextRows.slice(0, max);
@@ -662,7 +676,7 @@ function unresolvedMessageReport(db, after, correction, trainer, unassigned = fa
     const noSavedText = row.no_saved_text === 1 ? ' · بلا نصّ أو تعليق محفوظ' : '';
     lines.push(`• رسالة #${row.id} · ${time} · ${needs}${inactive}${noSavedText}${missing}`);
   }
-  const available = correction ? rows.filter(row => !row.blocked_reason) : rows;
+  const available = rows.filter(row => !row.blocked_reason && !cardHasHeldBinding(row));
   lines.push('أوقات التحويل بتوقيت القدس.');
   if (available.length) lines.push(...openCardLines(correction ? 'correction' : 'intake', available[0].id, available.length > 1));
   const blockedRows = correction ? rows.filter(row => row.blocked_reason) : [];
@@ -765,11 +779,7 @@ function pendingCardReport(db, now, after, view, trainer, unassigned) {
   // Explain only rows already matched by the same predicate used to stop delivery.
   const reasonSql = onlyBlocked ? blockedCardReasonSql : onlyHeld ? `CASE WHEN ${brokenRequestCardLink()} THEN ${blockedCardReasonSql} END` : 'NULL';
   const max = 20;
-  const invalidCardId = invalidSavedCardIdSql('m.card_id');
-  const inconsistentReceipt = inconsistentCardDeliverySql('m');
-  const rows = db.prepare(`SELECT m.id, CASE WHEN ${invalidCardId} THEN NULL ELSE m.card_id END AS card_id,
-      ${invalidCardId} AS invalid_card_id, (${inconsistentReceipt}) AS inconsistent_receipt,
-      CASE WHEN ${inconsistentReceipt} THEN NULL ELSE m.card_creation_unconfirmed END AS card_creation_unconfirmed, ${reasonSql} AS reason, CASE
+  const rows = db.prepare(`SELECT m.id, ${safeCardListColumns('m')}, ${reasonSql} AS reason, CASE
       WHEN ${onlyBlocked ? '1' : brokenRequestCardLink()} THEN 'broken_request'
       WHEN ${awaitingCorrection()} THEN 'correction'
       WHEN m.type='request' AND m.task_id=m.id AND EXISTS (SELECT 1 FROM tasks WHERE id=m.id) THEN 'task'

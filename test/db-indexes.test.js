@@ -271,7 +271,7 @@ test('upgrading an archive lets intake count and page through only unresolved fo
       plans.count = plan(...args);
       return statement.get(...args);
     } };
-    if (sql.includes('SELECT m.id, m.type, m.trainer_id, m.card_id')) return { all(...args) {
+    if (sql.includes('SELECT m.id, m.type, m.trainer_id,')) return { all(...args) {
       plans.rows = plan(...args);
       return statement.all(...args);
     } };
@@ -362,7 +362,7 @@ test('scoped correction pages seek to one trainer without sorting other trainers
       plans.push(explain(...args));
       return statement.get(...args);
     } };
-    if (sql.includes('SELECT m.id, m.type, m.trainer_id, m.card_id')) return { all(...args) {
+    if (sql.includes('SELECT m.id, m.type, m.trainer_id,')) return { all(...args) {
       plans.push(explain(...args));
       return statement.all(...args);
     } };

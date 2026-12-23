@@ -894,6 +894,44 @@ test('manual lookup and scheduled delivery leave invalid card bindings untouched
   assert.deepEqual(after.slice(3).map(row => [row.saved,row.pending_view]), [['183',null],['184',null]]);
 });
 
+test('review, intake and correction reports survive damaged card bindings without opening them', async t => {
+  const { request, options, filename } = fixture(t, db => db.exec(`
+    INSERT INTO trainers(id,name) VALUES ('a','أحمد');
+    INSERT INTO tasks(id,trainer_id,title,due_at) VALUES (1,'a','تكليف تجريبي','2026-01-15T15:00:00Z');
+    INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,task_id,candidate_id,outcome,card_id,card_creation_unconfirmed,draft) VALUES
+      (1,'fixture:1','طلب خاص','2026-01-15T10:00:00Z','a','request','recorded',1,NULL,NULL,101,0,NULL),
+      (80,'fixture:80','رد خاص','2026-01-15T10:01:00Z','a','reply','pending',NULL,1,'followup',NULL,9007199254740993,NULL),
+      (81,'fixture:81','رد خاص','2026-01-15T10:02:00Z','a','reply','pending',NULL,1,'followup',181,0,NULL),
+      (82,'fixture:82','فرز خاص','2026-01-15T10:03:00Z',NULL,'unknown','pending',NULL,NULL,NULL,9007199254740992,0,NULL),
+      (83,'fixture:83','فرز خاص','2026-01-15T10:04:00Z',NULL,'unknown','pending',NULL,NULL,NULL,NULL,0,NULL),
+      (84,'fixture:84','تصحيح خاص','2026-01-15T10:05:00Z','a','note','recorded',NULL,NULL,NULL,184,2,'{}'),
+      (85,'fixture:85','تصحيح خاص','2026-01-15T10:06:00Z','a','note','recorded',NULL,NULL,NULL,185,0,'{}');`));
+  options.trainers = [{ id: 'a', name: 'أحمد' }];
+  const reports = [], api = { async send(text) { reports.push(text); },
+    async card() { assert.fail('read-only list'); }, async upload() { assert.fail('read-only list'); } };
+  const read = () => {
+    const db=openDb(filename);
+    try { return db.prepare("SELECT id,CAST(card_id AS TEXT) AS binding,CAST(card_creation_unconfirmed AS TEXT) AS marker,pending_view,draft FROM messages ORDER BY id").all(); }
+    finally { db.close(); }
+  };
+  const before = read(), last = () => reports.at(-1);
+  for (const [i,[command,bad,good,shortcut]] of [
+    ['/pending مراجعة',80,81,'/review'],
+    ['/pending فرز',82,83,'/intake'],
+    ['/pending تصحيح',84,85,'/correction']
+  ].entries()) {
+    await request(command,api,90+i);
+    assert.match(last(), new RegExp('رسالة #'+bad+'[^\n]+البطاقة موقوفة بسبب سجلّ وصول أو رقم غير صالح','u'));
+    assert.ok(last().includes(shortcut+' '+good));
+    assert.ok(!last().includes(shortcut+' '+bad));
+  }
+  await request('/pending رد مقترح', api, 93);
+  assert.ok(last().includes('/review 81'));
+  assert.doesNotMatch(last(), /\/review 80/u);
+  assert.ok(reports.every(text => !/900719925474099[23]|رد خاص|فرز خاص|تصحيح خاص|fixture:/u.test(text)));
+  assert.deepEqual(read(), before);
+});
+
 test('pending card reports safely list inconsistent receipt markers and keep trainer scope', async t => {
   const { request, options, filename } = fixture(t, db => db.exec(`
     INSERT INTO trainers(id,name,active) VALUES ('a','أحمد',1),('old','مدرب سابق',0);
