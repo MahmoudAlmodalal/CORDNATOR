@@ -30,7 +30,12 @@ test('authenticated adapter failures keep operation and HTTP status without reta
   };
   const sheets = googleSheetsApi(context);
   await assert.rejects(sheets.read(fixture), safe('Google Sheets read: HTTP 403', 403));
-  await assert.rejects(sheets.write(fixture, [fixture]), safe('Google Sheets write: request failed', null));
+  await assert.rejects(sheets.write(fixture, [fixture]), error => {
+    assert.equal(error.message, 'Google Sheets write: missing or invalid confirmation');
+    assert.doesNotMatch(error.stack, new RegExp(fixture));
+    assert.equal(error.cause, undefined);
+    return true;
+  });
   await assert.rejects(oneDriveUpload(context)('synthetic.xlsx', Buffer.from(fixture), { driveId: 'synthetic-drive', folderId: 'synthetic-folder' }), safe('OneDrive upload: HTTP 503', 503));
 });
 
@@ -43,7 +48,7 @@ test('successful adapters preserve the Sheets payload and upload the original wo
     calls.push({ credential, ...options });
     if (credential === 'microsoftOAuth2Api' && options.method === 'GET') return { statusCode: 200, body: oneDriveFolder };
     return options.method === 'PUT' ? completedUpload(Buffer.from('{"id":"synthetic-drive-item"}'))
-      : options.method === 'POST' ? receipt : sample;
+      : { statusCode: 200, body: options.method === 'POST' ? receipt : sample };
   } } };
   const sheets = googleSheetsApi(context);
   assert.deepEqual(await sheets.read('synthetic-file'), sample);
@@ -60,7 +65,42 @@ test('successful adapters preserve the Sheets payload and upload the original wo
     ['deleted', 'file', 'folder', 'id', 'package', 'parentReference', 'remoteItem'].sort());
   assert.match(decodeURIComponent(calls[3].url), /\/drives\/synthetic-drive\/items\/synthetic-folder:\/اختبار\.xlsx:\/content$/u);
   assert.deepEqual(calls[1].body, { requests });
+  assert.ok(calls.slice(0, 2).every(call => call.disableFollowRedirect === true && call.returnFullResponse === true));
   assert.match(calls[0].qs.fields, /^spreadsheetId,/u);
+});
+
+test('Google Sheets never follows authenticated redirects or trusts a non-final response body', async () => {
+  const id = 'synthetic-file', requests = [{ updateCells: {} }];
+  const observed = [];
+  let status = 307, throws = true;
+  const api = googleSheetsApi({ helpers: { async httpRequestWithAuthentication(credential, options) {
+    assert.equal(credential, 'googleSheetsOAuth2Api');
+    assert.equal(options.disableFollowRedirect, true);
+    assert.equal(options.returnFullResponse, true);
+    const url = new URL(options.url);
+    assert.equal(url.hostname, 'sheets.googleapis.com');
+    observed.push([options.method, url.pathname]);
+    if (throws) throw { response: { status, headers: { location: 'https://synthetic-private-redirect.invalid/unused' } } };
+    const body = options.method === 'GET' ? { spreadsheetId: id, sheets: [] } : { spreadsheetId: id, replies: [{}] };
+    return { statusCode: status, body, headers: { location: 'https://synthetic-private-redirect.invalid/unused' } };
+  } } });
+  for (const code of [302, 307, 308]) {
+    status = code;
+    await assert.rejects(api.read(id), /Google Sheets read: request failed/u);
+    await assert.rejects(api.write(id, requests), error => error.message === 'Google Sheets write: missing or invalid confirmation' &&
+      !/synthetic-private-redirect/u.test(error.stack));
+  }
+  throws = false;
+  for (const code of [202, 206, 307, 308, undefined]) {
+    status = code;
+    await assert.rejects(api.read(id), /spreadsheet identity could not be verified/u);
+    await assert.rejects(api.write(id, requests), /Google Sheets write: missing or invalid confirmation/u);
+  }
+  status = 200;
+  assert.equal((await api.read(id)).spreadsheetId, id);
+  assert.equal((await api.write(id, requests)).spreadsheetId, id);
+  assert.equal(observed.length, 18);
+  assert.ok(observed.every(([method, path]) => path === '/v4/spreadsheets/' + id + (method === 'POST' ? ':batchUpdate' : '')));
 });
 
 function setup(t, trainers, api, clock) {
@@ -84,7 +124,7 @@ test('Google Sheets write confirmation must match the spreadsheet and acknowledg
   const spreadsheetId = 'synthetic-file';
   const requests = [{ updateCells: {} }, { setDataValidation: {} }];
   let receipt;
-  const api = googleSheetsApi({ helpers: { async httpRequestWithAuthentication() { return receipt; } } });
+  const api = googleSheetsApi({ helpers: { async httpRequestWithAuthentication() { return { statusCode: 200, body: receipt }; } } });
   for (const invalid of [undefined, { spreadsheetId: 'different-file', replies: [{}, {}] },
     { spreadsheetId, replies: [{}] }, { spreadsheetId, replies: [{}, null] }]) {
     receipt = invalid;

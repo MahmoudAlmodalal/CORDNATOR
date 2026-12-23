@@ -93,9 +93,31 @@ async function providerRequest(context, credential, action, options) {
 function googleSheetsApi(context) {
   const endpoint = 'https://sheets.googleapis.com/v4/spreadsheets/';
   const credential = 'googleSheetsOAuth2Api';
-  const request = (action, options) => providerRequest(context, credential, action, {
-    ...options, timeout: 30000, json: true,
-  });
+  const request = async (action, options) => {
+    const writing = options.method === 'POST';
+    const unconfirmed = () => writing ? new MissingSheetsConfirmationError() : new UnverifiedSpreadsheetError();
+    let response;
+    try {
+      response = await providerRequest(context, credential, action, {
+        ...options, timeout: 30000, json: true, disableFollowRedirect: true, returnFullResponse: true,
+      });
+    } catch (error) {
+      // A statusless write does not establish whether the batch reached
+      // Google. Re-read before retrying instead of confirming the write.
+      if (writing && error instanceof ProviderRequestError && error.status == null) throw unconfirmed();
+      throw error;
+    }
+    const rejected = httpErrorStatus(response?.statusCode);
+    if (rejected != null) {
+      const retryAfter = [429, 503].includes(rejected)
+        ? Object.entries(response.headers ?? {}).find(([key]) => key.toLowerCase() === 'retry-after')?.[1] : null;
+      throw new ProviderRequestError(action, rejected, retryAfter);
+    }
+    // Do not accept a redirect, partial or asynchronous response as a
+    // completed read or write, even if its body resembles a receipt.
+    if (response?.statusCode !== 200) throw unconfirmed();
+    return response.body;
+  };
   return {
     async read(id) {
       const workbook = await request('Google Sheets read', {

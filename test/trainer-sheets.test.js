@@ -2923,14 +2923,14 @@ test('Sheets does not plan or write changes using a different workbook response'
   const { db, workbook, weeks } = fixture(t);
   const spreadsheetId = 'fake-sheet-01', instant = Date.parse('2025-12-03T10:00:00Z');
   const trainers = [{ id: 'trainer', name: 'مدرب تجريبي', google_sheets: { '2025-12': spreadsheetId } }];
-  let returnedId = 'synthetic-wrong-workbook';
+  let returnedId = 'synthetic-wrong-workbook', readStatus = 200;
   const calls = [];
   const api = googleSheetsApi({ helpers: { async httpRequestWithAuthentication(_credential, options) {
     calls.push(options.method);
-    if (options.method === 'GET') return { ...structuredClone(workbook), spreadsheetId: returnedId };
+    if (options.method === 'GET') return { statusCode: readStatus, body: { ...structuredClone(workbook), spreadsheetId: returnedId } };
     assert.equal(returnedId, spreadsheetId, 'must not write based on a different file');
     applyCellChanges(workbook, options.body.requests);
-    return { spreadsheetId, replies: options.body.requests.map(() => ({})) };
+    return { statusCode: 200, body: { spreadsheetId, replies: options.body.requests.map(() => ({})) } };
   } } });
   const sync = () => syncTrainerSheets(db, sheetTargets(trainers), api, new Date(instant), () => instant);
   await assert.rejects(sync(), /Google Sheets read: spreadsheet identity could not be verified/u);
@@ -2943,16 +2943,21 @@ test('Sheets does not plan or write changes using a different workbook response'
   assert.doesNotMatch(report[0], /synthetic-wrong-workbook|fake-sheet-01/u);
 
   returnedId = spreadsheetId;
+  readStatus = 206;
+  await assert.rejects(sync(), /spreadsheet identity could not be verified/u);
+  assert.deepEqual(calls, ['GET', 'GET']);
+  assert.deepEqual(weeks[1].data[0].rowData[7].values[3], {});
+  readStatus = 200;
   await sync();
-  assert.deepEqual(calls, ['GET', 'GET', 'POST']);
+  assert.deepEqual(calls, ['GET', 'GET', 'GET', 'POST']);
   assert.equal(weeks[1].data[0].rowData[7].values[3].userEnteredValue.numberValue, 0.8);
   assert.deepEqual(sheetSyncStatus(db, spreadsheetId, instant), { lastSuccess: new Date(instant).toISOString() });
 });
 
-for (const { previousSuccess, applied, label } of [
-  { previousSuccess: false, applied: true, label: 'first write' },
-  { previousSuccess: true, applied: true, label: 'after confirmed sync' },
-  { previousSuccess: true, applied: false, label: 'new values were not applied' },
+for (const { previousSuccess, applied, label, responseStatus } of [
+  { previousSuccess: false, applied: true, label: 'first write', responseStatus: 200 },
+  { previousSuccess: true, applied: true, label: 'after confirmed sync', responseStatus: 202 },
+  { previousSuccess: true, applied: false, label: 'new values were not applied', responseStatus: 200 },
 ]) {
   test(`Sheets re-reads after an incomplete receipt and only writes missing changes (${label})`, async t => {
     const { db, workbook, weeks } = fixture(t);
@@ -2965,14 +2970,15 @@ for (const { previousSuccess, applied, label } of [
     let committedBatches = 0;
     const api = googleSheetsApi({ helpers: { async httpRequestWithAuthentication(_credential, options) {
       calls.push(options.method);
-      if (options.method === 'GET') return { ...structuredClone(workbook), spreadsheetId };
+      if (options.method === 'GET') return { statusCode: 200, body: { ...structuredClone(workbook), spreadsheetId } };
       assert.equal(options.method, 'POST');
       if (!incomplete || applied) {
         applyCellChanges(workbook, options.body.requests);
         committedBatches++;
       }
-      return incomplete ? { spreadsheetId, replies: [], untrusted: 'synthetic-private-receipt' }
-        : { spreadsheetId, replies: options.body.requests.map(() => ({})) };
+      return { statusCode: incomplete ? responseStatus : 200, body: incomplete
+        ? { spreadsheetId, replies: responseStatus === 202 ? options.body.requests.map(() => ({})) : [], untrusted: 'synthetic-private-receipt' }
+        : { spreadsheetId, replies: options.body.requests.map(() => ({})) } };
     } } });
     const sync = () => syncTrainerSheets(db, sheetTargets(trainers), api, new Date(instant), () => instant);
     const status = () => sheetSyncStatus(db, spreadsheetId, instant);
@@ -3028,6 +3034,67 @@ for (const { previousSuccess, applied, label } of [
     assert.equal(score(), previousSuccess ? 0.6 : 0.8);
   });
 }
+
+test('redirected or incomplete Sheets requests affect only the selected workbook and retry by reading', async t => {
+  const db = openDb();
+  t.after(() => db.close());
+  const trainers = [
+    { id: 'a', name: 'مدرب أول', google_sheets: { '2026-01': 'synthetic-first' } },
+    { id: 'b', name: 'مدرب ثان', google_sheets: { '2026-01': 'synthetic-second' } },
+  ];
+  loadTrainers(db, trainers);
+  db.exec(`INSERT INTO messages(message_key, original_text, received_at, trainer_id, type, review) VALUES
+    ('fixture:a','تقييم جودة الشرح للأسبوع ٢: ٨٠٪','2026-01-10T08:00:00Z','a','note','recorded'),
+    ('fixture:b','تقييم جودة الشرح للأسبوع ٢: ٨٠٪','2026-01-10T08:00:00Z','b','note','recorded');`);
+  const books = Object.fromEntries(trainers.map(trainer => [
+    trainer.google_sheets['2026-01'], fakeWorkbook(trainer.name, 1, 2026),
+  ]));
+  const score = id => books[id].weeks[1].data[0].rowData[7].values[3].userEnteredValue?.numberValue;
+  const calls = [];
+  let firstReadStatus = 307, firstWriteStatus = 307;
+  const api = googleSheetsApi({ helpers: { async httpRequestWithAuthentication(credential, options) {
+    assert.equal(credential, 'googleSheetsOAuth2Api');
+    assert.equal(options.disableFollowRedirect, true);
+    assert.equal(options.returnFullResponse, true);
+    const url = new URL(options.url);
+    assert.equal(url.hostname, 'sheets.googleapis.com');
+    const id = url.pathname.split('/').at(-1).replace(/:batchUpdate$/u, '');
+    calls.push([id, options.method]);
+    assert.ok(books[id]);
+    if (options.method === 'GET') {
+      return { statusCode: id === 'synthetic-first' ? firstReadStatus : 200,
+        body: { ...structuredClone(books[id].workbook), spreadsheetId: id },
+        headers: { location: 'https://synthetic-private-redirect.invalid/never' } };
+    }
+    const statusCode = id === 'synthetic-first' ? firstWriteStatus : 200;
+    if (statusCode === 200) applyCellChanges(books[id].workbook, options.body.requests);
+    return { statusCode, body: { spreadsheetId: id, replies: options.body.requests.map(() => ({})) } };
+  } } });
+  let now = Date.parse('2026-01-10T08:00:00Z');
+  const sync = () => syncTrainerSheets(db, sheetTargets(trainers), api, new Date(now), () => now);
+  await assert.rejects(sync(), /spreadsheet identity could not be verified/u);
+  assert.equal(score('synthetic-first'), undefined);
+  assert.equal(score('synthetic-second'), 0.8);
+  const confirmedSecond = sheetSyncStatus(db, 'synthetic-second', now).lastSuccess;
+  firstReadStatus = 200;
+  now += 60_000;
+  await assert.rejects(sync(), /Google Sheets write: missing or invalid confirmation/u);
+  assert.equal(score('synthetic-first'), undefined);
+  assert.equal(sheetSyncStatus(db, 'synthetic-first', now).pendingWrite, true);
+  assert.equal(sheetSyncStatus(db, 'synthetic-second', now).lastSuccess, confirmedSecond);
+  let report;
+  await sendSyncReport(db, trainers, { message_id: 38, chat: { id: 7 } }, { month: '' },
+    async text => { report = text; }, () => now);
+  assert.match(report, /لم يصل تأكيد الكتابة/u);
+  assert.doesNotMatch(report, /synthetic-first|synthetic-second|synthetic-private-redirect/u);
+  firstWriteStatus = 200;
+  now += 60_000;
+  await sync();
+  assert.equal(score('synthetic-first'), 0.8);
+  assert.deepEqual(calls, [['synthetic-first','GET'], ['synthetic-second','GET'], ['synthetic-second','POST'],
+    ['synthetic-first','GET'], ['synthetic-first','POST'], ['synthetic-first','GET'], ['synthetic-first','POST']]);
+  assert.equal(sheetSyncStatus(db, 'synthetic-first', now).pendingWrite, undefined);
+});
 
 test('/sync identifies a Sheets write permission failure after a successful read', async t => {
   const { db, api, targets, calls, weeks } = fixture(t);
@@ -3931,10 +3998,10 @@ test('a rejected Sheets credential does not block confirmed reminders or OneDriv
       assert.equal(credential, 'googleSheetsOAuth2Api');
       sheetsRequests.push(method);
       if (rejected) throw Object.assign(new Error('synthetic private credential payload'), { response: { status: 401 } });
-      if (method === 'GET') return { ...structuredClone(workbook), spreadsheetId };
+      if (method === 'GET') return { statusCode: 200, body: { ...structuredClone(workbook), spreadsheetId } };
       assert.equal(method, 'POST');
       applyCellChanges(workbook, body.requests);
-      return { spreadsheetId, replies: body.requests.map(() => ({})) };
+      return { statusCode: 200, body: { spreadsheetId, replies: body.requests.map(() => ({})) } };
     },
   } };
   let wall = Date.parse('2026-01-15T12:00:00Z');
