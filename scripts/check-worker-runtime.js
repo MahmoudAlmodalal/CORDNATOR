@@ -102,6 +102,7 @@ async function check(bundle, tooling, deliveryShard, deliveryScenarios) {
   let workerStarts = 0;
   const started = performance.now();
   let runningPhase;
+  let runningDeliveryCase;
   const finishPhase = (outcome = 'completed') => {
     if (!runningPhase) return;
     const elapsed = performance.now() - runningPhase.started;
@@ -2796,6 +2797,8 @@ async function check(bundle, tooling, deliveryShard, deliveryScenarios) {
     beginPhase('delivery review and reminders');
     console.log('Worker smoke delivery shard: ' + deliveryShard + ' · cases: ' + deliveryScenarios.length);
     for (const scenario of deliveryScenarios) {
+      runningDeliveryCase = scenario.name;
+      console.log('Worker smoke delivery case started: ' + runningDeliveryCase);
       stateDir = mkdtempSync(join(dataDir, scenario.name + '-resend-probe-'));
       runtime = boot();
       const requestTitle = scenario.requestTitle ?? 'التقرير';
@@ -2958,6 +2961,7 @@ async function check(bundle, tooling, deliveryShard, deliveryScenarios) {
         console.log('Local workerd replaced a deleted format-review card once, preserved its exact source, and rejected its stale confirmation.');
       }
       console.log('Local workerd kept the ' + scenario.name + ' task open until the coordinator confirmed its resend, without replaying reminders.');
+      runningDeliveryCase = undefined;
     }
 
     stateDir = mkdtempSync(join(dataDir, 'named-link-stale-target-probe-'));
@@ -5077,6 +5081,7 @@ async function check(bundle, tooling, deliveryShard, deliveryScenarios) {
     console.log('Local workerd left a contradictory success receipt untouched across restart and replaced it only on the next verified check.');
     beginPhase('cleanup');
   } catch (error) {
+    if (runningDeliveryCase) console.error('Worker smoke delivery case failed: ' + runningDeliveryCase);
     finishPhase('failed');
     throw error;
   } finally {

@@ -18,7 +18,7 @@ node scripts/check-worker-runtime.js --list-delivery-fixtures 1/2
 node scripts/check-worker-runtime.js --list-delivery-fixtures 2/2
 ```
 
-إذا ظهر اسم الحالة في سجلّ فشل التسليم، ابحث عنه في القائمتين لتختار الدفعة التي تعيد تشغيلها. جهّز أولًا حزمة محلية بوضع `--dry-run` كما في [خطوة فحص Worker](../.github/workflows/cordnator-dev-checks.yml). عيّن `bundle` إلى مسار ملف `worker.js` الناتج، و`cli` إلى مجلد التثبيت الذي يحتوي على `node_modules` لأدوات Wrangler، و`smoke_home` إلى مجلد مؤقّت فارغ. ثم شغّل الأمر في بيئة معزولة عن بيانات اعتمادك، مع اختيار `1/2` أو `2/2`:
+إذا ظهر `Worker smoke delivery case failed:`، ابحث عن الاسم الذي يليه في القائمتين لتختار الدفعة. إذا انتهت مهلة التشغيل خلال حالات التسليم، ابحث عن آخر `Worker smoke delivery case started:` وتحقّق إن ظهرت بعدها رسالة نجاح هذه الحالة؛ البدء وحده لا يعني النجاح. إذا انتهت المهلة في مرحلة أخرى، راجع آخر مرحلة في السجلّ بدل الاعتماد على اسم حالة تسليم قديمة. جهّز أولًا حزمة محلية بوضع `--dry-run` كما في [خطوة فحص Worker](../.github/workflows/cordnator-dev-checks.yml). عيّن `bundle` إلى مسار ملف `worker.js` الناتج، و`cli` إلى مجلد التثبيت الذي يحتوي على `node_modules` لأدوات Wrangler، و`smoke_home` إلى مجلد مؤقّت فارغ. ثم شغّل الأمر في بيئة معزولة عن بيانات اعتمادك، مع اختيار `1/2` أو `2/2`:
 
 ```sh
 env -i PATH="$PATH" HOME="$smoke_home" CI=1 WRANGLER_SEND_METRICS=false \
