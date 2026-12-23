@@ -99,14 +99,28 @@ function safePlanObservation(value, column = 'C') {
 
 /** @typedef {{lastSuccess?: string, legacyMapping?: boolean, unreadablePlanObservation?: boolean, unreadableScoreObservation?: boolean, issue?: {code: string, taskId?: number|null, noteId?: number}, protectedPlanDeadlines?: PlanObservation, protectedPlanStatuses?: PlanObservation, stalePlanStatuses?: PlanObservation, stalePlanDeadlines?: PlanObservation, protectedScores?: Array<{week: number, cell: string, nonNumeric?: boolean, staleMalformed?: boolean}>}} SavedSheetStatus */
 
+// A status bound to this workbook's current mapping can prove earlier
+// reconciliation even when the separate progress fingerprint is lost.
+// Unbound legacy status and a different mapping cannot prove that history.
+function hasMappedHistory(raw, status, mapping = undefined) {
+  let saved;
+  try { saved = JSON.parse(raw); } catch { return false; }
+  return validFingerprint(saved?.mapping) && (mapping === undefined || saved.mapping === mapping) &&
+    Boolean(status.lastSuccess || status.protectedScores?.length || status.protectedPlanDeadlines ||
+      status.stalePlanDeadlines || status.protectedPlanStatuses || status.stalePlanStatuses);
+}
+
 /** @returns {SavedSheetStatus & {pendingWrite?: boolean, unreadableProgress?: boolean}} */
 function lookupSheetStatus(get, spreadsheetId, asOf, mapping) {
-  const saved = readSheetStatus(get.get(statusKey(spreadsheetId))?.value, asOf, mapping);
+  const raw = get.get(statusKey(spreadsheetId))?.value;
+  const saved = readSheetStatus(raw, asOf, mapping);
   const progress = get.get(progressKey(spreadsheetId))?.value;
   // A failed re-read can replace the last issue without confirming the write.
   if (progress === writePending) return { ...saved, pendingWrite: true };
   if (saved.issue?.code === 'mapping_changed') return saved;
-  if (progress !== undefined && !validFingerprint(progress)) return { ...saved, unreadableProgress: true };
+  if (progress !== undefined ? !validFingerprint(progress) : hasMappedHistory(raw, saved, mapping)) {
+    return { ...saved, unreadableProgress: true };
+  }
   return saved;
 }
 
@@ -158,6 +172,7 @@ function sheetSyncBackupWarnings(db, asOf = Date.now()) {
   let pendingWrites = 0;
   let unreadableProgress = 0;
   let unreadableStatuses = 0;
+  const progressExists = db.prepare('SELECT value FROM settings WHERE key=?');
   let unreadablePlanObservations = 0;
   let unreadableScoreObservations = 0;
   let unreadableGlobalRetry = false;
@@ -174,6 +189,9 @@ function sheetSyncBackupWarnings(db, asOf = Date.now()) {
       else if (!validFingerprint(value)) unreadableProgress++;
     } else {
       const status = readSheetStatus(value, asOf);
+      if (hasMappedHistory(value, status) && progressExists.get(progressKey(key.slice(statusPrefix.length))) === undefined) {
+        unreadableProgress++;
+      }
       if (status.issue?.code === 'status_unreadable') unreadableStatuses++;
       if ('unreadablePlanObservation' in status && status.unreadablePlanObservation) unreadablePlanObservations++;
       if (status.unreadableScoreObservation) unreadableScoreObservations++;
@@ -766,7 +784,7 @@ async function syncTrainerSheets(db, targets, api, now, clock = Date.now, { rech
       if ('error' in snapshot) throw snapshot.error;
       const records = snapshot.months.get(month);
       if (records.error) throw records.error;
-      if (!previous && !records.plans.length && !records.evaluations.length) {
+      if (previous === undefined && !hasMappedHistory(savedStatus, status, mapping) && !records.plans.length && !records.evaluations.length) {
         if (status.issue && status.issue.code !== 'mapping_changed') saveStatus({ lastSuccess: mappedSuccess, protectedScores: observedScores,
           protectedPlanDeadlines: observedPlanDeadlines, stalePlanDeadlines: observedStaleDeadlines, protectedPlanStatuses: observedPlanStatuses, stalePlanStatuses: observedStaleStatuses, unreadablePlanObservation, unreadableScoreObservation });
         clearFileThrottle();
