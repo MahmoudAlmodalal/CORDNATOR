@@ -2511,6 +2511,74 @@ test('the Worker leaves the upload queued when Microsoft sign-in returns a redir
   assert.equal(requests.length, 1);
 });
 
+test('Worker requires a complete usable Microsoft token response before checking the folder or uploading', async t => {
+  const wall = Date.parse('2026-12-13T09:00:00Z');
+  t.mock.method(Date, 'now', () => wall);
+  const env = { ...ready, MS_CLIENT_ID: 'fixture', MS_CLIENT_SECRET: 'fixture', MS_REFRESH_TOKEN: 'fixture' };
+  const { db, call } = workerTracker(t, env);
+  markDirty(db);
+  const setting = key => db.prepare('SELECT value FROM settings WHERE key=?').get(key)?.value;
+  const pending = setting('export_pending'), notices = [], graph = [];
+  let reply, denied = false;
+  const valid = { access_token: 'synthetic-token.abc_123~+/=', token_type: 'Bearer' };
+  fixtureFetch = async (address, options) => {
+    const url = new URL(address);
+    if (url.hostname === 'login.microsoftonline.com') return reply();
+    if (url.hostname === 'graph.microsoft.com') {
+      graph.push(options.method);
+      assert.equal(options.headers.Authorization, 'Bearer ' + valid.access_token);
+      if (options.method === 'GET') return oneDriveMetadata(url);
+      if (denied && decodeURIComponent(url.pathname).includes('متابعة التكليفات.xlsx')) return new Response(null, { status: 403 });
+      return Response.json({ id: 'synthetic-workbook' });
+    }
+    assert.equal(url.hostname, 'api.telegram.org');
+    notices.push(JSON.parse(options.body).text);
+    return Response.json({ ok: true, result: { message_id: 101 + notices.length, chat: { id: 1 } } });
+  };
+  const tick = () => call('/tick', { scheduledTime: wall });
+  const failed = async () => assert.rejects(tick(), error => {
+    assert.equal(error.message, 'Microsoft OAuth token refresh failed: request failed');
+    assert.doesNotMatch(error.stack, /synthetic-token|private fixture|login\.microsoftonline/u);
+    return true;
+  });
+  for (const status of [201, 202, 206]) {
+    reply = () => Response.json(valid, { status });
+    await failed();
+  }
+  for (const body of [
+    { access_token: 'private fixture' }, { access_token: 'private-fixture\r\n' },
+    { access_token: '=private-fixture' }, { access_token: 'private-fixture=middle' },
+    { ...valid, token_type: 'DPoP' }, { ...valid, token_type: 5 },
+    { ...valid, error: 'private fixture' },
+  ]) {
+    reply = () => Response.json(body);
+    await failed();
+  }
+  assert.deepEqual(graph, []);
+  assert.equal(setting('export_pending'), pending);
+  assert.equal(setting('export_onedrive_destination'), undefined);
+  assert.equal(setting('export_last_success'), undefined);
+  await call('/update', { message: { message_id: 904, text: '/sync', from: { id: 1 }, chat: { id: 1, type: 'private' } } });
+  assert.match(notices.at(-1), /تعذّر تجديد اتصال Microsoft قبل بدء رفع الملف/u);
+  assert.doesNotMatch(notices.at(-1), /private fixture|synthetic-token/u);
+  reply = () => Response.json(valid);
+  denied = true;
+  await assert.rejects(tick(), /HTTP 403/u);
+  assert.deepEqual(graph, ['GET','PUT','PUT']);
+  const savedArchive = setting('export_archive_snapshot'), savedPin = setting('export_onedrive_destination');
+  assert.ok(savedArchive && savedPin);
+  reply = () => Response.json(valid, { status: 202 });
+  await failed();
+  assert.equal(setting('export_archive_snapshot'), savedArchive);
+  assert.equal(setting('export_onedrive_destination'), savedPin);
+  assert.equal(graph.length, 3);
+  reply = () => Response.json({ ...valid, token_type: 'bearer' });
+  denied = false;
+  await tick();
+  assert.deepEqual(graph, ['GET','PUT','PUT','GET','PUT']);
+  assert.ok(setting('export_last_success'));
+});
+
 test('a Worker leaves a workbook unconfirmed if Graph names a different parent, redirects or returns a non-file receipt', async t => {
   const wall = Date.parse('2026-12-13T09:00:00Z');
   t.mock.method(Date, 'now', () => wall);

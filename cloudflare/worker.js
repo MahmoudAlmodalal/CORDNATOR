@@ -209,15 +209,21 @@ async function getMicrosoftAccessToken(env) {
     // transport error private, and leave Graph file-write failures separate.
     throw new MicrosoftTokenRefreshError(null, null);
   }
-  if (!res.ok) {
+  if (res.status !== 200) {
     // Retain only the status and throttle hint, not the provider's body.
+    // Accepted or partial responses do not establish usable credentials.
     throw new MicrosoftTokenRefreshError(res.status, res.headers.get('Retry-After'));
   }
   const data = await res.json().catch(() => null);
-  if (typeof data?.access_token !== 'string' || !data.access_token.trim()) {
+  const token = data?.access_token;
+  // Treat the token as opaque; check only its suitability for a Bearer
+  // Authorization header, never decode or inspect its claims.
+  if (typeof token !== 'string' || !/^[A-Za-z0-9._~+/-]+=*(?![\s\S])/u.test(token) ||
+      data?.error != null ||
+      (data?.token_type != null && (typeof data.token_type !== 'string' || data.token_type.toLowerCase() !== 'bearer'))) {
     throw new MicrosoftTokenRefreshError(null, null);
   }
-  return data.access_token;
+  return token;
 }
 
 function createUploader(env, configured) {

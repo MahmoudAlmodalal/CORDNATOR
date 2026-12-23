@@ -156,7 +156,8 @@ async function check(bundle, tooling, deliveryShard, deliveryScenarios) {
                 status: 302, headers: { Location: '/synthetic-signin-redirect' },
               });
             }
-            return Response.json({ access_token: graphFixtureToken });
+            return Response.json(oneDriveProbe.signInBody ?? { access_token: graphFixtureToken, token_type: 'Bearer' },
+              { status: oneDriveProbe.signInStatus ?? 200 });
           }
           if (request.url === graphRedirectFixture && oneDriveProbe) {
             oneDriveProbe.redirectsFollowed++;
@@ -3508,6 +3509,23 @@ async function check(bundle, tooling, deliveryShard, deliveryScenarios) {
 
     oneDriveProbe.redirectSignIn = false;
     runtime = boot(localMicrosoft);
+    for (const status of [202, 206]) {
+      oneDriveProbe.signInStatus = status;
+      await tick(500);
+      assert.deepEqual([oneDriveProbe.lookups, oneDriveProbe.puts.length], beforeSignInRedirect);
+    }
+    oneDriveProbe.signInStatus = 200;
+    for (const body of [{ access_token: 'private malformed token' },
+      { access_token: graphFixtureToken, token_type: 'DPoP' }, { access_token: graphFixtureToken, error: 'private failure' }]) {
+      oneDriveProbe.signInBody = body;
+      await tick(500);
+      assert.deepEqual([oneDriveProbe.lookups, oneDriveProbe.puts.length], beforeSignInRedirect);
+    }
+    const incompleteSignIn = await status(1851);
+    assert.match(incompleteSignIn, /تعذّر تجديد اتصال Microsoft قبل بدء رفع الملف/u);
+    assert.doesNotMatch(incompleteSignIn, /private malformed token|private failure|synthetic-graph-probe/u);
+    oneDriveProbe.signInBody = null;
+    console.log('Local workerd rejected incomplete or contradictory Microsoft token responses before any Graph requests.');
     await tick(200);
     assert.deepEqual(oneDriveProbe.puts.slice(beforeSignInRedirect[1]), [bothFiles[1]]);
     assert.deepEqual(oneDriveProbe.puts, [...bothFiles, ...Array(4 + invalidTrackingFacets.length).fill(bothFiles[1])]);
