@@ -3828,7 +3828,11 @@ async function check(bundle, tooling, deliveryShard, deliveryScenarios) {
     await webhook({ message_id: 1870, text: '/pending بطاقات بلا تأكيد بعد 9039 id a' });
     assert.match(sends.at(-1).text, /رقم المتابعة غير متاح[^\n]+id a/u);
     assert.deepEqual(caseIds(sends.at(-1).text), []);
-    assert.equal(sends.length, beforeQueueSends + 3, 'only the requested private reports were sent');
+    await webhook({ message_id: 1871, text: '/pending بطاقات بلا تأكيد بلا مدرب' });
+    assert.match(sends.at(-1).text, /بطاقات جديدة بلا تأكيد وصول: 1 · بلا مدرب/u);
+    assert.deepEqual(caseIds(sends.at(-1).text), [9044]);
+    assert.doesNotMatch(sends.at(-1).text, /synthetic-hidden-queue-body|fixture-card-scope:/u);
+    assert.equal(sends.length, beforeQueueSends + 4, 'only the requested private reports were sent');
     assert.deepEqual([edits.length, reminderAttempts.length, downloads.length], queueEffects);
     await runtime.dispose();
     runtime = undefined;
