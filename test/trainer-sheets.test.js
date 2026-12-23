@@ -7813,7 +7813,8 @@ for (const stale of [false, true]) for (const loseReceipt of [false, true]) test
   if (stale) rows[11].values[2].note += '|تعديل يدوي خاص تجريبي';
   else rows[11].values[2].userEnteredValue = { stringValue: 'تعديل يدوي خاص تجريبي' };
   const protectedCell = structuredClone(rows[11].values[2]);
-  if (!stale) rows[11].values[3].userEnteredValue = { formulaValue: '=1+1' };
+  if (stale) rows[11].values[3].note += '|تعديل يدوي خاص تجريبي';
+  else rows[11].values[3].userEnteredValue = { formulaValue: '=1+1' };
   const protectedStatus = structuredClone(rows[11].values[3]);
   db.prepare('UPDATE tasks SET due_at=? WHERE id=1')
     .run(stale ? '2026-02-10T13:00:00Z' : '2026-01-10T13:00:00Z');
@@ -7823,7 +7824,7 @@ for (const stale of [false, true]) for (const loseReceipt of [false, true]) test
   else await sync();
   assert.deepEqual(inserts, [7]);
   assert.deepEqual(rows[12].values[2], protectedCell);
-  if (!stale) assert.deepEqual(rows[12].values[3], protectedStatus);
+  assert.deepEqual(rows[12].values[3], protectedStatus);
 
   const read = () => sheetSyncStatus(db, 'fake-shifted-plan', now.getTime());
   const observation = () => read()[stale ? 'stalePlanDeadlines' : 'protectedPlanDeadlines'];
@@ -7838,7 +7839,7 @@ for (const stale of [false, true]) for (const loseReceipt of [false, true]) test
   if (loseReceipt) {
     assert.equal(read().pendingWrite, true);
     assert.deepEqual(observation(), { count: 1, cells: ['C12'] });
-    if (!stale) assert.deepEqual(read().protectedPlanStatuses, { count: 1, cells: ['D12'] });
+    assert.deepEqual(read()[stale ? 'stalePlanStatuses' : 'protectedPlanStatuses'], { count: 1, cells: ['D12'] });
     const pending = await report();
     assert.ok(pending.includes(label));
     assert.match(pending, /C12[^\n]+المواقع من آخر فحص قبل الكتابة غير المؤكّدة/u);
@@ -7849,11 +7850,11 @@ for (const stale of [false, true]) for (const loseReceipt of [false, true]) test
   assert.deepEqual(observation(), {
     count: 1, cells: ['C13'], ...(!loseReceipt ? { afterConfirmedInsert: true } : {}),
   });
-  if (!stale) assert.deepEqual(read().protectedPlanStatuses, { count: 1, cells: ['D13'], ...(!loseReceipt ? { afterConfirmedInsert: true } : {}) });
+  assert.deepEqual(read()[stale ? 'stalePlanStatuses' : 'protectedPlanStatuses'], { count: 1, cells: ['D13'], ...(!loseReceipt ? { afterConfirmedInsert: true } : {}) });
   const verified = await report();
   assert.ok(verified.includes(label));
   assert.match(verified, /C13/u);
-  if (!stale) assert.match(verified, /حالات تسليم في الخطة تختلف[^\n]+D13/u);
+  assert.match(verified, stale ? /حالات تسليم قديمة بقيت للمراجعة[^\n]+D13/u : /حالات تسليم في الخطة تختلف[^\n]+D13/u);
   assert.doesNotMatch(verified, /C12|خاص تجريبي|2026-01-10|fake-shifted-plan|المواقع من آخر فحص/u);
 });
 
@@ -10406,4 +10407,74 @@ test('protected plan status differences are reported without overwriting manual 
   assert.deepEqual(status().protectedPlanStatuses,{count:1,cells:['D6']});
   assert.equal(status().unreadablePlanObservation,undefined);
   assert.deepEqual(local(),before);
+});
+
+test('old protected status after a cross-month move is reported in the source workbook only',async t=>{
+  const db=openDb();t.after(()=>db.close());
+  const trainer={id:'a',name:'مدرب تجريبي',google_sheets:{'2026-01':'synthetic-private-jan','2026-02':'synthetic-private-feb'}};
+  loadTrainers(db,[trainer]);
+  db.exec(`INSERT INTO tasks(id,trainer_id,title,due_at) VALUES
+    (1,'a','private fixture first','2026-01-02T10:00:00Z'),(2,'a','private fixture second','2026-01-02T11:00:00Z');
+    INSERT INTO messages(id,message_key,trainer_id,type,review,task_id,original_text,received_at) VALUES
+    (1,'fixture:1','a','request','recorded',1,'يرجى إرسال التقرير','2026-01-01T10:00:00Z'),
+    (2,'fixture:2','a','request','recorded',2,'يرجى إرسال التقرير','2026-01-01T10:00:00Z');`);
+  const ids=Object.values(trainer.google_sheets),books=[fakeWorkbook(trainer.name,1,2026),fakeWorkbook(trainer.name,2,2026)];
+  const [oldRows,newRows]=books.map(x=>x.workbook.sheets[0].data[0].rowData);
+  let now=Date.parse('2026-01-01T12:00:00Z'),reads=[],writes=[],fail=false;
+  const sync=()=>syncTrainerSheets(db,sheetTargets([trainer]),{
+    async read(id){reads.push(id);if(fail&&id===ids[0])throw Error('synthetic read failure');return structuredClone(books[ids.indexOf(id)].workbook);},
+    async write(id,requests){writes.push(id);applyCellChanges(books[ids.indexOf(id)].workbook,requests);},
+  },new Date(now),()=>now,{recheckProtectedCells:true});
+  const status=id=>sheetSyncStatus(db,id,now);
+  const report=async(message_id,month)=>{
+    const m={message_id,text:'/sync '+month+' id a',chat:{id:7,type:'private'}},out=[];
+    await sendSyncReport(db,[trainer],m,parseSyncRequest(m),async text=>out.push(text),()=>now);
+    const text=out.join('\n');assert.doesNotMatch(text,/synthetic-private|private fixture|private manual|private damaged|\|plan:|[a-f0-9]{64}|=1\+1/u);
+    return text;
+  };
+  await sync();
+  const old=oldRows[5].values[3],manual=oldRows[6].values[3];
+  const original=structuredClone(old);
+  old.note+='|private damaged marker';
+  const damaged=structuredClone(old);
+  manual.userEnteredValue={formulaValue:'=1+1'};
+  manual.note+='\nprivate manual note';
+  db.exec("UPDATE tasks SET due_at=CASE id WHEN 1 THEN '2026-02-02T10:00:00Z' ELSE '2026-02-02T11:00:00Z' END");
+  now+=60000;reads=[];writes=[];
+  const local=()=>db.prepare('SELECT * FROM tasks ORDER BY id').all(),before=local();
+  await sync();
+  assert.deepEqual(writes,ids);
+  assert.deepEqual(old,damaged);
+  assert.deepEqual(oldRows[5].values[1],{});
+  assert.deepEqual(manual,{userEnteredValue:{formulaValue:'=1+1'},note:'private manual note'});
+  assert.equal(newRows[5].values[3].userEnteredValue.stringValue,'لم يبدأ');
+  assert.equal(newRows[6].values[3].userEnteredValue.stringValue,'لم يبدأ');
+  assert.deepEqual(status(ids[0]).stalePlanStatuses,{count:1,cells:['D6']});
+  assert.equal(status(ids[0]).protectedPlanStatuses,undefined);
+  assert.equal(status(ids[1]).stalePlanStatuses,undefined);
+  const success=status(ids[0]).lastSuccess;
+  const staleLabel=/حالات تسليم قديمة بقيت للمراجعة بسبب ملاحظة ربط غير واضحة[^\n]+D6/u;
+  assert.match(await report(1,'2026-01'),staleLabel);
+  assert.doesNotMatch(await report(2,'2026-02'),/حالات تسليم قديمة بقيت للمراجعة/u);
+  assert.deepEqual(local(),before);
+  reads=[];writes=[];
+  await sync();
+  assert.deepEqual(reads,[]);
+  now+=3600000;fail=true;
+  await assert.rejects(sync(),/synthetic read failure/u);
+  assert.deepEqual(status(ids[0]).stalePlanStatuses,{count:1,cells:['D6']});
+  assert.equal(status(ids[0]).lastSuccess,success);
+  assert.deepEqual(writes,[]);
+  fail=false;now+=60000;
+  old.note=original.note;
+  await sync();
+  assert.deepEqual(old,{});
+  assert.deepEqual(writes,[ids[0]]);
+  assert.equal(status(ids[0]).stalePlanStatuses,undefined);
+  assert.doesNotMatch(await report(3,'2026-01'),/حالات تسليم قديمة بقيت للمراجعة/u);
+  assert.deepEqual(manual,{userEnteredValue:{formulaValue:'=1+1'},note:'private manual note'});
+  assert.deepEqual(local(),before);
+  await sync();
+  assert.deepEqual(writes,[ids[0]]);
+  assert.equal(newRows.filter(r=>r.values?.some(c=>c?.note?.includes('|plan:1|'))).length,1);
 });

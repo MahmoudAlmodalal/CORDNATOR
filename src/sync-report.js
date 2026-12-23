@@ -894,7 +894,7 @@ function buildReport(db, trainers, { month, alias, localId, splitLine }, asOf, {
   const pendingWrites = states.filter(({ state }) => state.pendingWrite).length;
   const withoutResult = states.filter(({ hasProblem, state }) => !hasProblem && !state.lastSuccess).length;
   const unboundSuccesses = states.filter(({ state }) => state.legacyMapping && state.lastSuccess).length;
-  const hasProtectionNotice = state => Boolean(state.protectedScores?.length || state.protectedPlanDeadlines || state.stalePlanDeadlines || state.protectedPlanStatuses ||
+  const hasProtectionNotice = state => Boolean(state.protectedScores?.length || state.protectedPlanDeadlines || state.stalePlanDeadlines || state.protectedPlanStatuses || state.stalePlanStatuses ||
     state.unreadablePlanObservation || state.unreadableScoreObservation);
   // Keep unconfirmed writes visible ahead of other issues when the reply is capped.
   states.sort((a, b) => Number(Boolean(b.state.pendingWrite)) - Number(Boolean(a.state.pendingWrite)) ||
@@ -951,11 +951,13 @@ function buildReport(db, trainers, { month, alias, localId, splitLine }, asOf, {
       'مواعيد قديمة بقيت للمراجعة بسبب ملاحظة ربط غير واضحة');
     const planStatusNotice = protectedPlanText(state.legacyMapping ? undefined : state.protectedPlanStatuses, state.pendingWrite,
       'حالات تسليم في الخطة تختلف عن السجل المحلي وبقيت محمية');
+    const staleStatusNotice = protectedPlanText(state.legacyMapping ? undefined : state.stalePlanStatuses, state.pendingWrite,
+      'حالات تسليم قديمة بقيت للمراجعة بسبب ملاحظة ربط غير واضحة');
     const scoreNotice = protectedScoreText(state.legacyMapping ? undefined : state.protectedScores) + (state.unreadableScoreObservation
       ? '؛ تعذّر قراءة سجلّ درجات التقييم المحمية بالكامل؛ راجع الحالة بعد الفحص المجدول' : '');
-    const historicalCells = state.legacyMapping && (state.protectedPlanDeadlines || state.stalePlanDeadlines || state.protectedPlanStatuses || state.protectedScores?.length)
+    const historicalCells = state.legacyMapping && (state.protectedPlanDeadlines || state.stalePlanDeadlines || state.protectedPlanStatuses || state.stalePlanStatuses || state.protectedScores?.length)
       ? '؛ مواقع خلايا محمية قديمة لم يُتحقّق من ربطها الحالي' : '';
-    const line = `\n• ${name} · ${fileMonth}: ${pauseWarning}${issue}${pending}${progressWarning}${result}${retry}${scoreNotice}${planNotice}${stalePlanNotice}${planStatusNotice}${historicalCells}`;
+    const line = `\n• ${name} · ${fileMonth}: ${pauseWarning}${issue}${pending}${progressWarning}${result}${retry}${scoreNotice}${planNotice}${stalePlanNotice}${planStatusNotice}${staleStatusNotice}${historicalCells}`;
     const overBudget = text.length + line.length > 3980;
     // Keep the ordinary report bounded, but never hide every workbook
     // behind the service notices. Pagination can carry the first row and
