@@ -58,6 +58,12 @@ function checkConfig(args) {
         throw Error('Set TELEGRAM_WEBHOOK_SECRET to 1–256 letters, digits, underscores or hyphens.');
       }
       checks.push('Cloudflare Telegram settings valid locally; connection was not checked.');
+      if (oneDriveFilename == null) {
+        const oneDrive = oneDriveConfigStatus(env);
+        if (oneDrive.configured || oneDrive.incomplete) {
+          checks.push('OneDrive fields in the Cloudflare environment were not checked; add --onedrive-env to check them locally.');
+        }
+      }
       const { source, trainers: workerTrainers } = cloudflareTrainerDirectory(env);
       const workerDb = openDb();
       try { loadTrainers(workerDb, workerTrainers); }

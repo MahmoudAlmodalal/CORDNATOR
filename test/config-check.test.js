@@ -176,6 +176,55 @@ test('the offline Cloudflare Telegram preflight matches optional-chat setup and 
   assert.match(combined.stdout, /Cloudflare Telegram settings valid locally.+OneDrive not configured/u);
 });
 
+test('the Cloudflare preflight distinguishes unchecked OneDrive fields from validated ones', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'cordnator-cloudflare-onedrive-scope-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = join(dir, 'trainers.json'), envFile = join(dir, 'fixture-private-worker-env');
+  const separateFile = join(dir, 'fixture-private-graph-env');
+  const script = resolve(__dirname, '../scripts/check-config.js');
+  writeFileSync(file, '[]');
+  const telegram = [
+    'COORDINATOR_TELEGRAM_ID=775555555',
+    'TELEGRAM_BOT_TOKEN=fixture-private-bot',
+    'TELEGRAM_WEBHOOK_SECRET=fixture_private_webhook',
+    '',
+  ].join('\n');
+  const partial = 'MS_CLIENT_ID=fixture-private-graph-id\n';
+  const complete = partial + 'MS_CLIENT_SECRET=fixture-private-graph-secret\nMS_REFRESH_TOKEN=fixture-private-graph-token\n';
+  const verify = (suffix, checkedFile) => {
+    writeFileSync(envFile, telegram + suffix, { mode: 0o600 });
+    const args = [script, file, '--cloudflare-env', envFile];
+    if (checkedFile != null) args.push('--onedrive-env', checkedFile);
+    const r = spawnSync(process.execPath, args, { cwd: dir, env: {}, encoding: 'utf8' });
+    assert.doesNotMatch(r.stdout + r.stderr, /fixture[-_]private|775555555/u);
+    return r;
+  };
+  for (const fields of [partial, complete]) {
+    const r = verify(fields);
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /Cloudflare Telegram settings valid locally/u);
+    assert.match(r.stdout, /OneDrive fields in the Cloudflare environment were not checked; add --onedrive-env/u);
+    assert.doesNotMatch(r.stdout, /OneDrive fields are present locally/u);
+  }
+  for (const fields of ['', 'MS_CLIENT_ID=" " \nMS_REFRESH_TOKEN=""\n']) {
+    const r = verify(fields);
+    assert.equal(r.status, 0, r.stderr);
+    assert.doesNotMatch(r.stdout, /OneDrive fields in the Cloudflare environment/u);
+  }
+  const missing = verify(partial, envFile);
+  assert.equal(missing.status, 1);
+  assert.match(missing.stderr, /OneDrive setup incomplete: MS_CLIENT_SECRET, MS_REFRESH_TOKEN/u);
+  const present = verify(complete, envFile);
+  assert.equal(present.status, 0, present.stderr);
+  assert.match(present.stdout, /OneDrive fields are present locally; connection was not checked/u);
+  assert.doesNotMatch(present.stdout, /OneDrive fields in the Cloudflare environment were not checked/u);
+  writeFileSync(separateFile, complete, { mode: 0o600 });
+  const separate = verify(partial, separateFile);
+  assert.equal(separate.status, 0, separate.stderr);
+  assert.match(separate.stdout, /OneDrive fields are present locally; connection was not checked/u);
+  assert.doesNotMatch(separate.stdout, /OneDrive fields in the Cloudflare environment were not checked/u);
+});
+
 test('config preflight counts ambiguous selectors separately without exposing trainer details', t => {
   const dir = mkdtempSync(join(tmpdir(), 'cordnator-shared-selector-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
