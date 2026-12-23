@@ -3897,6 +3897,40 @@ async function check(bundle, tooling, deliveryShard, deliveryScenarios) {
     } finally { verifyHeld.close(); }
     console.log('Local workerd skipped invalid saved card IDs and sent only the healthy neighbor after restart.');
 
+    const reminderSeed = new DatabaseSync(queuePath);
+    try {
+      reminderSeed.exec(`INSERT INTO tasks(id,trainer_id,title,due_at) VALUES
+        (9051,'a','تكليف تذكير بلا بطاقة صالحة','2020-01-15T15:30:00.000Z'),
+        (9052,'a','تكليف تذكير ببطاقة صالحة','2020-01-15T16:30:00.000Z');
+        INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,task_id,card_id) VALUES
+          (9051,'fixture-card-scope:9051','طلب تذكير تجريبي','2020-01-15T12:00:00Z','a','request','recorded',9051,9007199254740992),
+          (9052,'fixture-card-scope:9052','طلب تذكير تجريبي','2020-01-15T12:00:00Z','a','request','recorded',9052,9552);`);
+    } finally { reminderSeed.close(); }
+    const reminderStart = reminderAttempts.length;
+    runtime = boot();
+    for (let check = 0; check < 2; check++) {
+      const response = await runtime.dispatchFetch('https://worker.invalid/tick', {
+        method: 'POST', headers: { Authorization: 'Bearer ' + token },
+      });
+      assert.equal(response.status, 200, await response.text());
+      if (check === 0) await restart();
+    }
+    const dueCalls = reminderAttempts.slice(reminderStart);
+    assert.equal(dueCalls.length, 2);
+    assert.match(dueCalls[0].text, /#9051[^]*2020-01-15 17:30 بتوقيت القدس/u);
+    assert.equal(dueCalls[0].reply_parameters, undefined);
+    assert.match(dueCalls[1].text, /#9052[^]*2020-01-15 18:30 بتوقيت القدس/u);
+    assert.equal(dueCalls[1].reply_parameters?.message_id, 9552);
+    await runtime.dispose();
+    runtime = undefined;
+    const verifyReminder = new DatabaseSync(queuePath, { readOnly: true });
+    try {
+      const rows = verifyReminder.prepare('SELECT t.last_reminder_for, CAST(m.card_id AS TEXT) AS card_id FROM tasks t JOIN messages m ON m.id=t.id WHERE t.id IN (9051,9052) ORDER BY t.id').all();
+      assert.deepEqual(rows.map(row => [row.last_reminder_for, row.card_id]),
+        [['2020-01-15T15:30:00.000Z','9007199254740992'], ['2020-01-15T16:30:00.000Z','9552']]);
+    } finally { verifyReminder.close(); }
+    console.log('Local workerd delivered both due reminders once, omitting only the malformed card reply target.');
+
     beginPhase('deadline edits, exports and scheduling');
     stateDir = mkdtempSync(join(dataDir, 'relative-deadline-title-probe-'));
     runtime = boot();

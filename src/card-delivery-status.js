@@ -22,4 +22,4 @@ function inconsistentCardCount(db) {
   return db.prepare(inconsistentCardCountSql).get().total;
 }
 
-module.exports = { inconsistentCardDelivery, inconsistentCardCountSql, inconsistentCardCount, retryableNewCardSql, retryableCardUpdateSql, invalidSavedCardIdSql, invalidSavedCardIdCount };
+module.exports = { inconsistentCardDelivery, inconsistentCardCountSql, inconsistentCardCount, retryableNewCardSql, retryableCardUpdateSql, usableSavedCardIdSql, invalidSavedCardIdSql, invalidSavedCardIdCount };

@@ -21,6 +21,32 @@ function fixture(t) {
   return { db, add };
 }
 
+test('malformed card bindings cannot stop reminders or become reply targets', async t => {
+  const { db, add } = fixture(t);
+  for (let i = 1; i <= 5; i++) add('تكليف تجريبي '+i);
+  db.exec(`INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,task_id,card_id) VALUES
+    (1,'fixture:1','طلب تجريبي','2026-12-10T10:00:00Z','ahmad','request','recorded',1,9007199254740993),
+    (2,'fixture:2','طلب تجريبي','2026-12-10T10:00:00Z','ahmad','request','recorded',2,0),
+    (3,'fixture:3','طلب تجريبي','2026-12-10T10:00:00Z','ahmad','request','recorded',3,'private-invalid-id'),
+    (4,'fixture:4','طلب تجريبي','2026-12-10T10:00:00Z','ahmad','request','recorded',4,104);`);
+  const bindings = () => db.prepare('SELECT id,CAST(card_id AS TEXT) AS card_id FROM messages ORDER BY id').all();
+  const before = bindings(), calls = [];
+  const send = async (...args) => calls.push(args);
+  assert.equal(dueReminderCount(db, new Date(later)), 5);
+  await sendReminders(db, new Date(later), send);
+  assert.deepEqual(calls.map(call => call[1]), [undefined,undefined,undefined,104,undefined]);
+  for (const [i, [message]] of calls.entries()) {
+    assert.match(message, new RegExp('#' + (i+1) + '\\)'));
+    assert.match(message, /الموعد: 2026-12-10 14:00 بتوقيت القدس/u);
+    assert.doesNotMatch(message, /9007199254740993|private-invalid-id/u);
+  }
+  assert.equal(dueReminderCount(db, new Date(later)), 0);
+  await sendReminders(db, new Date(later), send);
+  assert.equal(calls.length, 5);
+  assert.deepEqual(bindings(), before);
+  assert.ok(db.prepare('SELECT last_reminder_for FROM tasks').all().every(row => row.last_reminder_for===due));
+});
+
 test('the due reminder list shows the Telegram wait on every page without sending a reminder', async t => {
   const { db, add } = fixture(t);
   const { sendOpenTasks, parsePendingRequest } = require('../src/summary');

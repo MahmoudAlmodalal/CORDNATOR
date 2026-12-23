@@ -1,6 +1,7 @@
 'use strict';
 
 const { sqlDeadline } = require('./sql-timestamps');
+const { usableSavedCardIdSql } = require('./card-delivery-status');
 
 function reminderQueue(alias = '') {
   const prefix = alias ? `${alias}.` : '';
@@ -19,7 +20,9 @@ function unreadableReminderReceipt(alias = '') {
 }
 
 const { due, unsent } = reminderQueue('t');
-const reminderRows = `SELECT t.id, t.title, t.due_at, ${due} AS due_instant, r.name AS trainer, m.card_id
+// A broken card reference must not prevent any due reminder from sending.
+const reminderRows = `SELECT t.id, t.title, t.due_at, ${due} AS due_instant, r.name AS trainer,
+  CASE WHEN ${usableSavedCardIdSql('m.card_id')} THEN m.card_id END AS card_id
   FROM tasks t JOIN trainers r ON r.id = t.trainer_id
   LEFT JOIN messages m ON m.id = t.id AND m.type = 'request' AND m.task_id = t.id AND m.trainer_id = t.trainer_id AND m.review = 'recorded'
   WHERE ${unsent}`;
