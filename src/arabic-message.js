@@ -209,9 +209,9 @@ const customOngoingPromise = new RegExp(String.raw`${colloquialDeliveryLead}(?:�
 function customDatedPromise(words) {
   return customPromiseBeforeTime.exec(words) ?? customPromiseAfterTime.exec(words);
 }
-// Explicit future language establishes follow-up, not completion. Route
-// only a whole named report with a bounded tail; longer or mixed subjects
-// need manual selection rather than a recency-based suggestion.
+// Explicit future language establishes follow-up, not completion. Known
+// report names can stand alone; custom titles need a clear timing suffix.
+// Mixed or unclear subjects need manual selection, not a recency guess.
 const explicitPromiseTiming = String.raw`(?:${colloquialDeliveryTime}|اليوم|الليل[ةه]|بعد\s+${deliveryInterval})`;
 const explicitPromiseTail = new RegExp(String.raw`^(?:\s+${explicitPromiseTiming})?${reportPromiseEnd}`, 'u');
 const promiseReportLead = /^تقرير(?=\s|$)/u;
