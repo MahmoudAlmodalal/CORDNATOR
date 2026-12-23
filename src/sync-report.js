@@ -894,7 +894,7 @@ function buildReport(db, trainers, { month, alias, localId, splitLine }, asOf, {
   const pendingWrites = states.filter(({ state }) => state.pendingWrite).length;
   const withoutResult = states.filter(({ hasProblem, state }) => !hasProblem && !state.lastSuccess).length;
   const unboundSuccesses = states.filter(({ state }) => state.legacyMapping && state.lastSuccess).length;
-  const hasProtectionNotice = state => Boolean(state.protectedScores?.length || state.protectedPlanDeadlines || state.stalePlanDeadlines ||
+  const hasProtectionNotice = state => Boolean(state.protectedScores?.length || state.protectedPlanDeadlines || state.stalePlanDeadlines || state.protectedPlanStatuses ||
     state.unreadablePlanObservation || state.unreadableScoreObservation);
   // Keep unconfirmed writes visible ahead of other issues when the reply is capped.
   states.sort((a, b) => Number(Boolean(b.state.pendingWrite)) - Number(Boolean(a.state.pendingWrite)) ||
@@ -946,14 +946,16 @@ function buildReport(db, trainers, { month, alias, localId, splitLine }, asOf, {
     const retry = fileRetryAt != null && fileRetryAt > (retryAt ?? 0)
       ? `؛ مؤجّل حتى نحو ${formatDeadline(Math.ceil(fileRetryAt / 60_000) * 60_000)}` : '';
     const planNotice = protectedPlanText(state.legacyMapping ? undefined : state.protectedPlanDeadlines, state.pendingWrite) + (state.unreadablePlanObservation
-      ? '؛ تعذّر قراءة سجلّ المواعيد المحمية بالكامل؛ راجع الحالة بعد الفحص المجدول' : '');
+      ? '؛ تعذّر قراءة سجلّ المواعيد المحمية أو حالات التسليم المحمية بالكامل؛ راجع الحالة بعد الفحص المجدول' : '');
     const stalePlanNotice = protectedPlanText(state.legacyMapping ? undefined : state.stalePlanDeadlines, state.pendingWrite,
       'مواعيد قديمة بقيت للمراجعة بسبب ملاحظة ربط غير واضحة');
+    const planStatusNotice = protectedPlanText(state.legacyMapping ? undefined : state.protectedPlanStatuses, state.pendingWrite,
+      'حالات تسليم في الخطة تختلف عن السجل المحلي وبقيت محمية');
     const scoreNotice = protectedScoreText(state.legacyMapping ? undefined : state.protectedScores) + (state.unreadableScoreObservation
       ? '؛ تعذّر قراءة سجلّ درجات التقييم المحمية بالكامل؛ راجع الحالة بعد الفحص المجدول' : '');
-    const historicalCells = state.legacyMapping && (state.protectedPlanDeadlines || state.stalePlanDeadlines || state.protectedScores?.length)
+    const historicalCells = state.legacyMapping && (state.protectedPlanDeadlines || state.stalePlanDeadlines || state.protectedPlanStatuses || state.protectedScores?.length)
       ? '؛ مواقع خلايا محمية قديمة لم يُتحقّق من ربطها الحالي' : '';
-    const line = `\n• ${name} · ${fileMonth}: ${pauseWarning}${issue}${pending}${progressWarning}${result}${retry}${scoreNotice}${planNotice}${stalePlanNotice}${historicalCells}`;
+    const line = `\n• ${name} · ${fileMonth}: ${pauseWarning}${issue}${pending}${progressWarning}${result}${retry}${scoreNotice}${planNotice}${stalePlanNotice}${planStatusNotice}${historicalCells}`;
     const overBudget = text.length + line.length > 3980;
     // Keep the ordinary report bounded, but never hide every workbook
     // behind the service notices. Pagination can carry the first row and

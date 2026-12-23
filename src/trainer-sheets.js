@@ -85,19 +85,19 @@ function safeProtectedScores(value) {
   return [...cells.values()];
 }
 
-function safePlanDeadlines(value) {
+function safePlanObservation(value, column = 'C') {
   if (!Number.isSafeInteger(value?.count) || value.count < 1 || value.count > 9_999_999 || !Array.isArray(value.cells)) return;
   const { count, cells, afterConfirmedInsert } = value;
   if (afterConfirmedInsert !== undefined && afterConfirmedInsert !== true) return;
   if (cells.length === Math.min(count, 3) && new Set(cells).size === cells.length &&
-      cells.every(cell => typeof cell === 'string' && /^C[1-9]\d{0,6}$/u.test(cell))) {
+      cells.every(cell => typeof cell === 'string' && cell[0] === column && /^[1-9]\d{0,6}$/u.test(cell.slice(1)))) {
     return { count, cells, ...(afterConfirmedInsert === true ? { afterConfirmedInsert: true } : {}) };
   }
 }
 
 /** @typedef {{count: number, cells: string[], afterConfirmedInsert?: boolean}} PlanObservation */
 
-/** @typedef {{lastSuccess?: string, legacyMapping?: boolean, unreadablePlanObservation?: boolean, unreadableScoreObservation?: boolean, issue?: {code: string, taskId?: number|null, noteId?: number}, protectedPlanDeadlines?: PlanObservation, stalePlanDeadlines?: PlanObservation, protectedScores?: Array<{week: number, cell: string, nonNumeric?: boolean, staleMalformed?: boolean}>}} SavedSheetStatus */
+/** @typedef {{lastSuccess?: string, legacyMapping?: boolean, unreadablePlanObservation?: boolean, unreadableScoreObservation?: boolean, issue?: {code: string, taskId?: number|null, noteId?: number}, protectedPlanDeadlines?: PlanObservation, protectedPlanStatuses?: PlanObservation, stalePlanDeadlines?: PlanObservation, protectedScores?: Array<{week: number, cell: string, nonNumeric?: boolean, staleMalformed?: boolean}>}} SavedSheetStatus */
 
 /** @returns {SavedSheetStatus & {pendingWrite?: boolean, unreadableProgress?: boolean}} */
 function lookupSheetStatus(get, spreadsheetId, asOf, mapping) {
@@ -132,20 +132,23 @@ function readSheetStatus(value, asOf, mapping) {
   const protectedScores = safeProtectedScores(saved.protectedScores);
   const unreadableScores = saved.protectedScores !== undefined &&
     (!Array.isArray(saved.protectedScores) || saved.protectedScores.length !== protectedScores.length);
-  const protectedPlanDeadlines = safePlanDeadlines(saved.protectedPlanDeadlines);
-  const stalePlanDeadlines = safePlanDeadlines(saved.stalePlanDeadlines);
+  const protectedPlanDeadlines = safePlanObservation(saved.protectedPlanDeadlines);
+  const stalePlanDeadlines = safePlanObservation(saved.stalePlanDeadlines);
+  const protectedPlanStatuses = safePlanObservation(saved.protectedPlanStatuses, 'D');
   const previous = { ...(validTime ? { lastSuccess } : {}), ...(protectedScores.length ? { protectedScores } : {}),
     ...(unreadableScores || saved.unreadableScoreObservation === true ? { unreadableScoreObservation: true } : {}),
     ...(protectedPlanDeadlines ? { protectedPlanDeadlines } : {}),
     ...(stalePlanDeadlines ? { stalePlanDeadlines } : {}),
+    ...(protectedPlanStatuses ? { protectedPlanStatuses } : {}),
     ...(saved.unreadablePlanObservation === true || (!protectedPlanDeadlines && saved.protectedPlanDeadlines !== undefined) ||
-      (!stalePlanDeadlines && saved.stalePlanDeadlines !== undefined) ? { unreadablePlanObservation: true } : {}) };
+      (!stalePlanDeadlines && saved.stalePlanDeadlines !== undefined) ||
+      (!protectedPlanStatuses && saved.protectedPlanStatuses !== undefined) ? { unreadablePlanObservation: true } : {}) };
   if ((lastSuccess != null && !validTime) || (issue != null && typeof issue.code !== 'string')) {
     return { ...previous, ...unreadable };
   }
   return { ...previous, ...(issue ? { issue } : {}),
     ...(mapping !== undefined && saved.mapping === undefined &&
-      (validTime || protectedScores.length || protectedPlanDeadlines || stalePlanDeadlines) ? { legacyMapping: true } : {}) };
+      (validTime || protectedScores.length || protectedPlanDeadlines || stalePlanDeadlines || protectedPlanStatuses) ? { legacyMapping: true } : {}) };
 }
 
 function sheetSyncBackupWarnings(db, asOf = Date.now()) {
@@ -292,10 +295,10 @@ function extraPlanRows(requests, insertions, sheet, index, plans, seed) {
   });
 }
 
-function trackPlanDeadline(observation, row) {
+function trackPlanObservation(observation, row, column = 'C') {
   observation.count++;
   // Keep the first three coordinates in sheet order despite bottom-up edits.
-  observation.cells.push(`C${row + 1}`);
+  observation.cells.push(`${column}${row + 1}`);
   observation.cells.sort((a, b) => Number(a.slice(1)) - Number(b.slice(1)));
   if (observation.cells.length > 3) observation.cells.pop();
 }
@@ -317,7 +320,7 @@ function verifiedMerges(sheet, week = null) {
   });
 }
 
-function writePlan(requests, sheet, plans, protectedDeadlines, staleDeadlines) {
+function writePlan(requests, sheet, plans, protectedDeadlines, staleDeadlines, protectedStatuses) {
   const rows = rowsOf(sheet);
   const sections = planSections(rows, sheet.properties.gridProperties.rowCount);
   if (sections.map(section => section.week).join(',') !== '1,2,3,4') {
@@ -417,7 +420,18 @@ function writePlan(requests, sheet, plans, protectedDeadlines, staleDeadlines) {
         const cell = slot.cells[column];
         const result = writeCell(requests, sheet.properties.sheetId, slot.row, column, cell, key, value);
         if (column === 2 && slot.key === key && value != null && result === 'protected' && textOf(cell) !== value) {
-          trackPlanDeadline(protectedDeadlines, slot.row);
+          trackPlanObservation(protectedDeadlines, slot.row);
+        }
+        if (column === 3 && slot.key === key) {
+          // A protected status is not evidence of the local task's state.
+          // For an unknown local status, cleanup may detach a manually
+          // edited value rather than erase it; that also needs a warning.
+          const marker = owner(cell);
+          const retained = result === 'protected' || (value == null && marker?.checksum &&
+            marker.checksum !== digest(cell?.userEnteredValue ?? null));
+          if (retained && (value == null ? cell?.userEnteredValue != null : textOf(cell) !== value)) {
+            trackPlanObservation(protectedStatuses, slot.row, 'D');
+          }
         }
       });
     }
@@ -427,7 +441,7 @@ function writePlan(requests, sheet, plans, protectedDeadlines, staleDeadlines) {
         const result = writeCell(requests, sheet.properties.sheetId, slot.row, column, cell, slot.key, null);
         if (column === 2 && result === 'protected' && cell?.userEnteredValue != null) {
           const marker = owner(cell);
-          if (marker?.key === slot.key && marker.checksum == null) trackPlanDeadline(staleDeadlines, slot.row);
+          if (marker?.key === slot.key && marker.checksum == null) trackPlanObservation(staleDeadlines, slot.row);
         }
       });
     }
@@ -528,7 +542,7 @@ function uniqueTab(sheets, title, week = null) {
   return matches[0];
 }
 
-function movePlanObservationAfterInsert(observation, requests, planSheetId) {
+function movePlanObservationAfterInsert(observation, requests, planSheetId, column = 'C') {
   if (!observation) return observation;
   const rows = observation.cells.map(cell => Number(cell.slice(1)) - 1);
   for (const { insertDimension } of requests) {
@@ -539,9 +553,9 @@ function movePlanObservationAfterInsert(observation, requests, planSheetId) {
       if (rows[i] >= startIndex) rows[i] += endIndex - startIndex;
     }
   }
-  const cells = rows.map(row => `C${row + 1}`);
+  const cells = rows.map(row => `${column}${row + 1}`);
   return cells.some((cell, index) => cell !== observation.cells[index])
-    ? safePlanDeadlines({ count: observation.count, cells, afterConfirmedInsert: true }) : observation;
+    ? safePlanObservation({ count: observation.count, cells, afterConfirmedInsert: true }, column) : observation;
 }
 
 function verifySheetIdentities(sheets) {
@@ -602,6 +616,7 @@ function workbookChanges(workbook, trainer, month, records) {
   const protectedScores = [];
   const protectedPlanDeadlines = { count: 0, cells: [] };
   const stalePlanDeadlines = { count: 0, cells: [] };
+  const protectedPlanStatuses = { count: 0, cells: [] };
   const sheets = workbook.sheets ?? [];
   verifySheetIdentities(sheets);
   const plan = uniqueTab(sheets, `خطة المهام - شهر ${Number(monthNumber)}`);
@@ -612,7 +627,7 @@ function workbookChanges(workbook, trainer, month, records) {
   if (sheetText(textOf(cellsOf(rowsOf(plan), 1)[1])) !== sheetText(trainer.name)) {
     throw new TemplateError(`Trainer ${trainer.id}: trainer name in B2 does not match ${month}`, 'plan_trainer_name');
   }
-  writePlan(requests, plan, records.plans, protectedPlanDeadlines, stalePlanDeadlines);
+  writePlan(requests, plan, records.plans, protectedPlanDeadlines, stalePlanDeadlines, protectedPlanStatuses);
   const planTitles = planTitlesByWeekAndCriterion(records.plans);
   for (let week = 1; week <= 4; week += 1) {
     const sheet = uniqueTab(sheets, `الاسبوع ${week}`, week);
@@ -627,7 +642,7 @@ function workbookChanges(workbook, trainer, month, records) {
     }
     writeEvaluations(requests, protectedScores, sheet, week, records.evaluations, planTitles);
   }
-  return { requests, protectedScores, protectedPlanDeadlines, stalePlanDeadlines, planSheetId: plan.properties.sheetId };
+  return { requests, protectedScores, protectedPlanDeadlines, stalePlanDeadlines, protectedPlanStatuses, planSheetId: plan.properties.sheetId };
 }
 
 function sheetTargets(trainers) {
@@ -698,6 +713,7 @@ async function syncTrainerSheets(db, targets, api, now, clock = Date.now, { rech
     let unreadableScoreObservation = status.unreadableScoreObservation;
     let observedPlanDeadlines = status.legacyMapping ? undefined : status.protectedPlanDeadlines;
     let observedStaleDeadlines = status.legacyMapping ? undefined : status.stalePlanDeadlines;
+    let observedPlanStatuses = status.legacyMapping ? undefined : status.protectedPlanStatuses;
     let unreadablePlanObservation = status.unreadablePlanObservation;
     let operation;
     try {
@@ -717,7 +733,7 @@ async function syncTrainerSheets(db, targets, api, now, clock = Date.now, { rech
       if (records.error) throw records.error;
       if (!previous && !records.plans.length && !records.evaluations.length) {
         if (status.issue && status.issue.code !== 'mapping_changed') saveStatus({ lastSuccess: mappedSuccess, protectedScores: observedScores,
-          protectedPlanDeadlines: observedPlanDeadlines, stalePlanDeadlines: observedStaleDeadlines, unreadablePlanObservation, unreadableScoreObservation });
+          protectedPlanDeadlines: observedPlanDeadlines, stalePlanDeadlines: observedStaleDeadlines, protectedPlanStatuses: observedPlanStatuses, unreadablePlanObservation, unreadableScoreObservation });
         clearFileThrottle();
         continue;
       }
@@ -725,7 +741,7 @@ async function syncTrainerSheets(db, targets, api, now, clock = Date.now, { rech
       // A fresh read can confirm a manual repair or rebuild a damaged
       // protection observation. Do not poll healthy files for either.
       const recheckDue = recheckProtectedCells &&
-        (status.protectedScores?.length || status.protectedPlanDeadlines || status.stalePlanDeadlines || status.unreadablePlanObservation || unreadableScoreObservation) &&
+        (status.protectedScores?.length || status.protectedPlanDeadlines || status.stalePlanDeadlines || status.protectedPlanStatuses || status.unreadablePlanObservation || unreadableScoreObservation) &&
         (!status.lastSuccess || asOf - Date.parse(status.lastSuccess) >= protectedCellRecheckMs);
       if (previous === fingerprint && !status.issue && !recheckDue) {
         // Only an exact, confirmed snapshot proves which mapping produced a
@@ -740,13 +756,14 @@ async function syncTrainerSheets(db, targets, api, now, clock = Date.now, { rech
       operation = 'read';
       const workbook = await api.read(spreadsheetId);
       operation = undefined;
-      const { requests, protectedScores, protectedPlanDeadlines, stalePlanDeadlines, planSheetId } = workbookChanges(workbook, trainer, month, records);
+      const { requests, protectedScores, protectedPlanDeadlines, stalePlanDeadlines, protectedPlanStatuses, planSheetId } = workbookChanges(workbook, trainer, month, records);
       // A successful read establishes which manual scores were kept, even
       // if a later write to other cells fails. A failed read proves nothing.
       observedScores = protectedScores.length ? protectedScores : undefined;
       unreadableScoreObservation = undefined;
-      observedPlanDeadlines = safePlanDeadlines(protectedPlanDeadlines);
-      observedStaleDeadlines = safePlanDeadlines(stalePlanDeadlines);
+      observedPlanDeadlines = safePlanObservation(protectedPlanDeadlines);
+      observedStaleDeadlines = safePlanObservation(stalePlanDeadlines);
+      observedPlanStatuses = safePlanObservation(protectedPlanStatuses, 'D');
       unreadablePlanObservation = undefined;
       if (requests.length) {
         // A response can be lost after Google applies the write. Re-read even
@@ -758,11 +775,12 @@ async function syncTrainerSheets(db, targets, api, now, clock = Date.now, { rech
         // A lost reply leaves the last-read coordinates intact until re-read.
         observedPlanDeadlines = movePlanObservationAfterInsert(observedPlanDeadlines, requests, planSheetId);
         observedStaleDeadlines = movePlanObservationAfterInsert(observedStaleDeadlines, requests, planSheetId);
+        observedPlanStatuses = movePlanObservationAfterInsert(observedPlanStatuses, requests, planSheetId, 'D');
       }
       transaction(db, () => {
         save.run(key, fingerprint);
         saveStatus({ lastSuccess: new Date(clock()).toISOString(), protectedScores: observedScores,
-          protectedPlanDeadlines: observedPlanDeadlines, stalePlanDeadlines: observedStaleDeadlines });
+          protectedPlanDeadlines: observedPlanDeadlines, stalePlanDeadlines: observedStaleDeadlines, protectedPlanStatuses: observedPlanStatuses });
         clearFileThrottle(true);
       });
       reconciled = true;
@@ -771,7 +789,7 @@ async function syncTrainerSheets(db, targets, api, now, clock = Date.now, { rech
       limited = issue.code === 'rate_limit';
       transaction(db, () => {
         saveStatus({ lastSuccess: mappedSuccess, protectedScores: observedScores,
-          protectedPlanDeadlines: observedPlanDeadlines, stalePlanDeadlines: observedStaleDeadlines, unreadablePlanObservation, unreadableScoreObservation, issue });
+          protectedPlanDeadlines: observedPlanDeadlines, stalePlanDeadlines: observedStaleDeadlines, protectedPlanStatuses: observedPlanStatuses, unreadablePlanObservation, unreadableScoreObservation, issue });
         // 503 can be specific to a complex spreadsheet. Back off just that file.
         if ('status' in issue && issue.status === 503) {
           save.run(fileKey, JSON.stringify(nextThrottle(fileThrottle, error.retryAfterSeconds, clock(), error.retryAfterAt)));
