@@ -1399,6 +1399,29 @@ test('a partial OneDrive export stays in its original drive and folder across re
   assert.notEqual(exportStatus(db).lastSuccess, null);
 });
 
+test('an unreadable or contradictory last confirmed OneDrive destination holds the next queue before lookup', async t => {
+  const db = openDb();
+  t.after(() => db.close());
+  const save = db.prepare('INSERT OR REPLACE INTO settings(key,value) VALUES (?,?)');
+  const last = 'export_onedrive_last_destination';
+  const original = { driveId: 'fixture-drive', folderId: 'fixture-folder' };
+  let calls = 0;
+  const upload = Object.assign(async () => { calls++; }, {
+    async resolveDestination() { calls++; return original; },
+  });
+  save.run(last, 'unreadable private destination');
+  assert.equal(exportStatus(db).destinationBindingUnreadable, true);
+  markDirty(db);
+  await assert.rejects(exportPending(db, upload), /OneDrive destination could not be verified/u);
+  assert.equal(calls, 0);
+  save.run(last, JSON.stringify(original));
+  save.run('export_onedrive_destination', JSON.stringify({ ...original, folderId: 'other-fixture-folder' }));
+  await assert.rejects(exportPending(db, upload), /OneDrive destination could not be verified/u);
+  assert.equal(calls, 0);
+  assert.equal(exportStatus(db).destinationBindingUnreadable, true);
+  assert.equal(db.prepare('SELECT value FROM settings WHERE key=?').get(last).value, JSON.stringify(original));
+});
+
 test('OneDrive status distinguishes an unreadable saved destination from a new unbound queue', t => {
   const db = openDb();
   t.after(() => db.close());

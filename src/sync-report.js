@@ -176,7 +176,7 @@ function oneDriveStatusText(db, asOf, configured, telegramExportAvailable, missi
   if (archiveReceiptUnreadable) lines.push('تأكيد رفع الأرشيف المحفوظ غير صالح؛ لا يُعتمد عليه لتخطّي رفع الأرشيف.');
   if (issueUnreadable) lines.push('تعذّر قراءة نتيجة محاولة الرفع المحفوظة في OneDrive. الطلب ما زال بانتظار الرفع؛ راجع الحالة بعد الفحص التالي.');
   if (destinationIssue && (!destinationBindingUnreadable || destinationIssue === 'changed')) {
-    if (destinationIssue === 'changed') lines.push('تغيّر حساب OneDrive أو مجلد الرفع أثناء محاولة سابقة. أُوقف رفع الملفّين؛ أعد ربط الوجهة الأصلية لمتابعة المحاولة.');
+    if (destinationIssue === 'changed') lines.push('تغيّر حساب OneDrive أو مجلد الرفع منذ محاولة سابقة. أُوقف رفع الملفّين؛ أعد ربط الوجهة الأصلية لمتابعة المحاولة.');
     else if (destinationIssue === 'legacy') lines.push('وجهة محاولة الرفع السابقة غير محفوظة. أُوقف رفع الملفّين إلى حين مراجعة المجلد والمحاولة السابقة.');
     else if (destinationLookupStatus === 429 || destinationLookupStatus === 503) {
       const detail = destinationLookupStatus === 429 ? 'بلغ حدّ الطلبات' : 'تعذّر مؤقّتًا';

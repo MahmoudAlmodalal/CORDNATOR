@@ -3,7 +3,7 @@ const { archiveFingerprint, archiveSnapshot, writeWorkbook, localTimestamp } = r
 const { transaction } = require('./db');
 const { isForwarded, usableMessageId } = require('./archive');
 const { sendCommandReply } = require('./command-reply');
-const { validDestination, readDestinationBinding, destinationKey, sameDestination, destinationLookupIssue, readDestinationIssue } = require('./onedrive-destination');
+const { validDestination, readDestinationBinding, destinationKey, lastDestinationKey, sameDestination, destinationLookupIssue, readDestinationIssue } = require('./onedrive-destination');
 const { ProviderRequestError, MicrosoftTokenRefreshError, MissingUploadConfirmationError } = require('./provider-errors');
 const { readThrottle, nextThrottle } = require('./provider-throttle');
 const { sqlExactInstant, sqlDeadline, instantMillis, confirmedAtMillis } = require('./sql-timestamps');
@@ -156,14 +156,15 @@ async function exportPending(db, upload, clock = Date.now) {
 
   let destination;
   const savedDestination = select.get(destinationKey)?.value;
+  const savedLastDestination = select.get(lastDestinationKey)?.value;
   function holdDestination(reason) {
     save.run(destinationIssueKey, reason);
     throw new Error(destinationIssues[reason]);
   }
   // Both production adapters resolve the folder before any file request.
   // The pin survives a crash or an updated generation until the pair completes.
-  if (typeof upload.resolveDestination === 'function' || savedDestination != null) {
-    const { destination: pinned, issue } = readDestinationBinding(select);
+  if (typeof upload.resolveDestination === 'function' || savedDestination != null || savedLastDestination != null) {
+    const { destination: pinned, lastDestination, issue } = readDestinationBinding(select);
     if (issue) holdDestination(issue === 'legacy' ? 'legacy' : 'unverified');
     if (typeof upload.resolveDestination !== 'function') holdDestination('unverified');
     try { destination = await upload.resolveDestination(); } catch (error) {
@@ -187,7 +188,8 @@ async function exportPending(db, upload, clock = Date.now) {
       throw error;
     }
     if (!validDestination(destination)) holdDestination('unverified');
-    if (pinned && !sameDestination(pinned, destination)) holdDestination('changed');
+    if ((pinned && !sameDestination(pinned, destination)) ||
+        (lastDestination && !sameDestination(lastDestination, destination))) holdDestination('changed');
     if (!pinned) save.run(destinationKey, JSON.stringify(destination));
     remove.run(destinationIssueKey);
   }
@@ -229,7 +231,12 @@ async function exportPending(db, upload, clock = Date.now) {
       remove.run(destinationIssueKey);
     }
     // The earlier pair can be confirmed even while fresher data still waits.
-    if (completed.changes || newerPending) save.run(lastExportSuccess, new Date(clock()).toISOString());
+    if (completed.changes || newerPending) {
+      save.run(lastExportSuccess, new Date(clock()).toISOString());
+      // Retain the verified target across idle periods and restarts. Token
+      // renewal may resume, but a different authenticated destination may not.
+      if (destination) save.run(lastDestinationKey, JSON.stringify(destination));
+    }
   });
 }
 

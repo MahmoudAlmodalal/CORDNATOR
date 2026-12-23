@@ -2,6 +2,7 @@
 
 const { readExportAttemptResult } = require('./export-receipts');
 const destinationKey = 'export_onedrive_destination';
+const lastDestinationKey = 'export_onedrive_last_destination';
 
 const endpoint = 'https://graph.microsoft.com/v1.0';
 const folderMetadataUrl = `${endpoint}/me/drive/root:/${encodeURIComponent('متابعة المدربين')}?$select=id,parentReference,folder,remoteItem,file,deleted,package`;
@@ -27,18 +28,25 @@ function parseSavedDestination(value) {
 // explicit authentication-only errors prove that no file request began.
 function readDestinationBinding(select) {
   const saved = select.get(destinationKey)?.value;
+  const last = select.get(lastDestinationKey)?.value;
+  const lastDestination = last == null ? null : parseSavedDestination(last);
+  // A completed pair establishes a durable boundary, separate from the
+  // pending pin. A corrupt or contradictory saved boundary cannot authorize
+  // the current connection to adopt a different destination.
+  if (last != null && !lastDestination) return { destination: null, lastDestination: null, issue: 'unverified' };
   if (select.get('export_pending')?.value == null) {
-    return { destination: null, issue: saved == null ? null : 'orphan' };
+    return { destination: null, lastDestination, issue: saved == null ? null : 'orphan' };
   }
   if (saved != null) {
     const destination = parseSavedDestination(saved);
-    return { destination, issue: destination ? null : 'unverified' };
+    const consistent = destination && (!lastDestination || sameDestination(destination, lastDestination));
+    return { destination, lastDestination, issue: consistent ? null : 'unverified' };
   }
   const previousIssue = select.get('export_last_issue')?.value;
   const priorWrite = select.get('export_archive_uploaded')?.value != null ||
     select.get('export_archive_snapshot')?.value != null ||
     (previousIssue != null && readExportAttemptResult(previousIssue)?.stage !== 'auth');
-  return { destination: null, issue: priorWrite ? 'legacy' : null };
+  return { destination: null, lastDestination, issue: priorWrite ? 'legacy' : null };
 }
 
 const lookupStatuses = new Set([401, 403, 404, 429, 503]);
@@ -61,5 +69,5 @@ function workbookUploadUrl(destination, filename) {
   return `${endpoint}/drives/${encodeURIComponent(driveId)}/items/${encodeURIComponent(folderId)}:/${encodeURIComponent(filename)}:/content`;
 }
 
-module.exports = { folderMetadataUrl, validDestination, readFolderMetadata, readDestinationBinding, destinationKey,
+module.exports = { folderMetadataUrl, validDestination, readFolderMetadata, readDestinationBinding, destinationKey, lastDestinationKey,
   sameDestination, workbookUploadUrl, destinationLookupIssue, readDestinationIssue };

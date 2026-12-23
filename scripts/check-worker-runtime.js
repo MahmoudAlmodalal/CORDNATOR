@@ -3469,6 +3469,7 @@ async function check(bundle, tooling, deliveryShard, deliveryScenarios) {
       }
       previousSuccess = setting.get('export_last_success')?.value;
       assert.ok(previousSuccess);
+      assert.equal(setting.get('export_onedrive_last_destination')?.value, fixturePin);
     } finally { finalOneDrive.close(); }
 
     const newerOneDrive = new DatabaseSync(finalOneDrivePath);
@@ -3553,9 +3554,28 @@ async function check(bundle, tooling, deliveryShard, deliveryScenarios) {
       assert.equal(setting.get('export_archive_uploaded'), undefined);
     } finally { pendingInspection.close(); }
 
+    oneDriveProbe.drive = 'fixture-reconnected-drive';
+    runtime = boot(localMicrosoft);
+    await tick(500);
+    assert.deepEqual(oneDriveProbe.puts.slice(beforeStatus[1]), []);
+    const crossGeneration = await status(1855);
+    assert.match(crossGeneration, /تغيّر حساب OneDrive أو مجلد الرفع/u);
+    assert.doesNotMatch(crossGeneration, /fixture-reconnected-drive|fixture-folder/u);
+    await runtime.dispose();
+    runtime = undefined;
+    const boundLater = new DatabaseSync(finalOneDrivePath, { readOnly: true });
+    try {
+      const get = key => pinRead(boundLater).get(key)?.value;
+      assert.equal(get('export_onedrive_last_destination'), fixturePin);
+      assert.equal(get('export_last_success'), previousSuccess);
+      assert.equal(get('export_pending'), '1');
+      assert.equal(get('export_onedrive_destination'), undefined);
+    } finally { boundLater.close(); }
+    oneDriveProbe.drive = 'fixture-original-drive';
     runtime = boot(localMicrosoft);
     await tick(200);
     assert.deepEqual(oneDriveProbe.puts.slice(beforeStatus[1]), bothFiles);
+    console.log('Local workerd refused a different valid drive across completed export generations and resumed the original destination after restart.');
     const afterUpload = await status(1860);
     assert.match(afterUpload, /آخر رفع مؤكّد للملفّين:/u);
     assert.doesNotMatch(afterUpload, /لا يشمل الرفع المعلّق|بانتظار الرفع/u);

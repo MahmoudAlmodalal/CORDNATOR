@@ -379,6 +379,50 @@ test('n8n skips all Graph writes after folder change and resumes only tracking i
   assert.doesNotMatch(await report(402), /تغيّر حساب OneDrive/u);
 });
 
+test('n8n retains the confirmed destination between completed OneDrive export generations', async t => {
+  let folder = oneDriveFolder;
+  const writes = [];
+  const { filename, tick, report } = setup(t, [], {
+    upload: oneDriveUpload({ helpers: { async httpRequestWithAuthentication(_, { url, method }) {
+      if (method === 'GET') return { statusCode: 200, body: folder };
+      writes.push(decodeURIComponent(new URL(url).pathname));
+      return completedUpload({ id: 'synthetic-item' });
+    } } }),
+  });
+  const db = openDb(filename);
+  t.after(() => db.close());
+  const get = key => db.prepare('SELECT value FROM settings WHERE key=?').get(key)?.value;
+  markDirty(db);
+  await tick();
+  assert.equal(writes.length, 2);
+  const last = get('export_onedrive_last_destination'), success = get('export_last_success');
+  assert.deepEqual(JSON.parse(last), { driveId: 'synthetic-drive', folderId: 'synthetic-folder' });
+  assert.equal(get('export_onedrive_destination'), undefined);
+  markDirty(db);
+  const queued = get('export_pending');
+  for (const replacement of [
+    { ...oneDriveFolder, parentReference: { driveId: 'different-private-drive' } },
+    { ...oneDriveFolder, id: 'different-private-folder' },
+  ]) {
+    folder = replacement;
+    await assert.rejects(tick(), /OneDrive destination changed/u);
+    assert.equal(writes.length, 2);
+    assert.equal(get('export_pending'), queued);
+    assert.equal(get('export_onedrive_last_destination'), last);
+    assert.equal(get('export_last_success'), success);
+    assert.equal(get('export_onedrive_destination'), undefined);
+  }
+  const text = await report(404);
+  assert.match(text, /تغيّر حساب OneDrive أو مجلد الرفع/u);
+  assert.doesNotMatch(text, /different-private|synthetic-drive|synthetic-folder/u);
+  folder = oneDriveFolder;
+  await tick();
+  assert.equal(writes.length, 4);
+  assert.ok(writes.every(path => path.startsWith('/v1.0/drives/synthetic-drive/items/synthetic-folder:/')));
+  assert.equal(get('export_pending'), undefined);
+  assert.equal(get('export_onedrive_last_destination'), last);
+});
+
 test('n8n rejects missing or malformed folder metadata before either OneDrive PUT', async () => {
   let metadata;
   const upload = oneDriveUpload({ helpers: { async httpRequestWithAuthentication(_, options) {
