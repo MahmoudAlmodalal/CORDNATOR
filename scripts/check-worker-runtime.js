@@ -3708,71 +3708,77 @@ async function check(bundle, tooling, deliveryShard, deliveryScenarios) {
     assert.deepEqual(readLegacyOutcome(), legacyOutcomeBefore);
     console.log('Local workerd displayed the differing interpretation of a legacy confirmed reply after restart without changing tasks, reminders or exports.');
 
-    stateDir = mkdtempSync(join(dataDir, 'legacy-other-upload-proposal-probe-'));
-    runtime = boot();
-    const legacyTransferMessage = (message_id, text, offset = 0) => ({
-      ...datedRequest, message_id, text, date: datedRequest.date + offset,
-      forward_origin: { ...datedRequest.forward_origin, date: datedRequest.date + offset },
-    });
-    await webhook(legacyTransferMessage(1861, 'أرسل تقرير السلامة بتاريخ 2020-01-15 الساعة ١٧:٣٠'));
-    await webhook(legacyTransferMessage(1862, 'أرسل تقرير المتابعة بتاريخ 2020-01-16 الساعة ١٨:٣٠', 30));
-    const otherUploadTaskCard = 100 + sends.length;
-    await webhook(legacyTransferMessage(1863, 'رفعت تقرير المتابعة', 60));
-    const legacyTransferCard = 100 + sends.length;
-    const staleTransferButton = confirmationButton(sends.at(-1));
-    await runtime.dispose();
-    runtime = undefined;
-    const legacyTransferPath = findDisposableTracker(stateDir, [1861, 1862]);
-    const legacyTransferSeed = new DatabaseSync(legacyTransferPath);
-    try {
-      // Keep the saved old suggestion and button, but use the two-report text
-      // that an older parser stored with that same suggestion.
-      const changed = legacyTransferSeed.prepare("UPDATE messages SET original_text=? WHERE id=1863 AND candidate_id=1862 AND review='pending'")
-        .run('رفعت تقرير السلامة، لكن رفع تقرير المتابعة فشل أثناء المعالجة');
-      assert.equal(changed.changes, 1);
-    } finally { legacyTransferSeed.close(); }
-    const legacyTransferState = () => {
-      const db = new DatabaseSync(legacyTransferPath, { readOnly: true });
+    const checkLegacyDeliveryProposal = async (name, target, originalReply) => {
+      stateDir = mkdtempSync(join(dataDir, name + '-probe-'));
+      runtime = boot();
+      const legacyTransferMessage = (message_id, text, offset = 0) => ({
+        ...datedRequest, message_id, text, date: datedRequest.date + offset,
+        forward_origin: { ...datedRequest.forward_origin, date: datedRequest.date + offset },
+      });
+      await webhook(legacyTransferMessage(1861, 'أرسل ' + target + ' بتاريخ 2020-01-15 الساعة ١٧:٣٠'));
+      await webhook(legacyTransferMessage(1862, 'أرسل تقرير المتابعة بتاريخ 2020-01-16 الساعة ١٨:٣٠', 30));
+      const otherUploadTaskCard = 100 + sends.length;
+      await webhook(legacyTransferMessage(1863, 'رفعت تقرير المتابعة', 60));
+      const legacyTransferCard = 100 + sends.length;
+      const staleTransferButton = confirmationButton(sends.at(-1));
+      await runtime.dispose();
+      runtime = undefined;
+      const legacyTransferPath = findDisposableTracker(stateDir, [1861, 1862]);
+      const legacyTransferSeed = new DatabaseSync(legacyTransferPath);
       try {
-        return {
-          tasks: db.prepare('SELECT id,status,due_at,last_reply_id,last_reminder_for FROM tasks ORDER BY id').all(),
-          reply: db.prepare('SELECT candidate_id,task_id,review,outcome FROM messages WHERE id=1863').get(),
-        };
-      } finally { db.close(); }
+        // Preserve the old suggestion and its button while restoring the
+        // original reply that an older parser paired with that suggestion.
+        const changed = legacyTransferSeed.prepare("UPDATE messages SET original_text=? WHERE id=1863 AND candidate_id=1862 AND review='pending'")
+          .run(originalReply);
+        assert.equal(changed.changes, 1);
+      } finally { legacyTransferSeed.close(); }
+      const legacyTransferState = () => {
+        const db = new DatabaseSync(legacyTransferPath, { readOnly: true });
+        try {
+          return {
+            tasks: db.prepare('SELECT id,status,due_at,last_reply_id,last_reminder_for FROM tasks ORDER BY id').all(),
+            reply: db.prepare('SELECT candidate_id,task_id,review,outcome FROM messages WHERE id=1863').get(),
+          };
+        } finally { db.close(); }
+      };
+      const savedLegacyTransfer = legacyTransferState();
+      const beforeLegacyTransferReview = [reminderAttempts.length, downloads.length];
+      runtime = boot();
+      await press(legacyTransferCard, staleTransferButton);
+      assert.match(answers.at(-1).text, /ما انحفظ الربط.*اختيار تكليف آخر/u);
+      assert.equal(edits.at(-1).message_id, legacyTransferCard);
+      assert.match(edits.at(-1).text, /الاقتراح المحفوظ قد يشير[^\\n]+التكليف #1861/u);
+      assert.ok(!edits.at(-1).reply_markup.inline_keyboard.flat().some(b => b.text === 'تأكيد الربط'));
+      assert.deepEqual(legacyTransferState(), savedLegacyTransfer);
+      await restart();
+      await press(legacyTransferCard, staleTransferButton);
+      assert.match(answers.at(-1).text, /أحدث بطاقة/u);
+      await webhook({ message_id: 1864, text: '/review ١٨٦٣' });
+      assert.match(edits.at(-1).text, /الاقتراح المحفوظ قد يشير[^\\n]+التكليف #1861/u);
+      await press(legacyTransferCard, deadlineButton(edits.at(-1), 'اختيار تكليف آخر'));
+      const exactReportOption = edits.at(-1).reply_markup.inline_keyboard.flat().find(b => b.text.startsWith('#1861 '));
+      assert.ok(exactReportOption, 'the exact report remains available for manual review');
+      await press(legacyTransferCard, exactReportOption.callback_data);
+      assert.deepEqual(legacyTransferState(), savedLegacyTransfer);
+      assert.deepEqual([reminderAttempts.length, downloads.length], beforeLegacyTransferReview);
+      await press(legacyTransferCard, deadlineButton(edits.at(-1), 'تأكيد الربط والتعديل'));
+      await restart();
+      await tick(200);
+      await tick(200);
+      assert.deepEqual(reminderAttempts.slice(beforeLegacyTransferReview[0]).map(m => m.reply_parameters?.message_id), [otherUploadTaskCard]);
+      await runtime.dispose();
+      runtime = undefined;
+      const finalLegacyTransfer = legacyTransferState();
+      assert.deepEqual({ ...finalLegacyTransfer.reply }, { candidate_id: 1861, task_id: 1861, review: 'confirmed', outcome: 'done' });
+      assert.deepEqual(finalLegacyTransfer.tasks.map(t => [t.status, t.last_reply_id, t.last_reminder_for]), [
+        ['done', 1863, null], ['waiting', null, '2020-01-16T16:30:00.000Z'],
+      ]);
+      console.log('Local workerd rejected the stale ' + name + ' confirmation and reminded only for the other report after manual review.');
     };
-    const savedLegacyTransfer = legacyTransferState();
-    const beforeLegacyTransferReview = [reminderAttempts.length, downloads.length];
-    runtime = boot();
-    await press(legacyTransferCard, staleTransferButton);
-    assert.match(answers.at(-1).text, /ما انحفظ الربط.*اختيار تكليف آخر/u);
-    assert.equal(edits.at(-1).message_id, legacyTransferCard);
-    assert.match(edits.at(-1).text, /الاقتراح المحفوظ قد يشير[^\\n]+التكليف #1861/u);
-    assert.ok(!edits.at(-1).reply_markup.inline_keyboard.flat().some(b => b.text === 'تأكيد الربط'));
-    assert.deepEqual(legacyTransferState(), savedLegacyTransfer);
-    await restart();
-    await press(legacyTransferCard, staleTransferButton);
-    assert.match(answers.at(-1).text, /أحدث بطاقة/u);
-    await webhook({ message_id: 1864, text: '/review ١٨٦٣' });
-    assert.match(edits.at(-1).text, /الاقتراح المحفوظ قد يشير[^\\n]+التكليف #1861/u);
-    await press(legacyTransferCard, deadlineButton(edits.at(-1), 'اختيار تكليف آخر'));
-    const exactReportOption = edits.at(-1).reply_markup.inline_keyboard.flat().find(b => b.text.startsWith('#1861 '));
-    assert.ok(exactReportOption, 'the exact report remains available for manual review');
-    await press(legacyTransferCard, exactReportOption.callback_data);
-    assert.deepEqual(legacyTransferState(), savedLegacyTransfer);
-    assert.deepEqual([reminderAttempts.length, downloads.length], beforeLegacyTransferReview);
-    await press(legacyTransferCard, deadlineButton(edits.at(-1), 'تأكيد الربط والتعديل'));
-    await restart();
-    await tick(200);
-    await tick(200);
-    assert.deepEqual(reminderAttempts.slice(beforeLegacyTransferReview[0]).map(m => m.reply_parameters?.message_id), [otherUploadTaskCard]);
-    await runtime.dispose();
-    runtime = undefined;
-    const finalLegacyTransfer = legacyTransferState();
-    assert.deepEqual({ ...finalLegacyTransfer.reply }, { candidate_id: 1861, task_id: 1861, review: 'confirmed', outcome: 'done' });
-    assert.deepEqual(finalLegacyTransfer.tasks.map(t => [t.status, t.last_reply_id, t.last_reminder_for]), [
-      ['done', 1863, null], ['waiting', null, '2020-01-16T16:30:00.000Z'],
-    ]);
-    console.log('Local workerd rejected an old wrong upload proposal and reminded only for the other report after manual review.');
+    await checkLegacyDeliveryProposal('legacy-other-upload-proposal', 'تقرير السلامة',
+      'رفعت تقرير السلامة، لكن رفع تقرير المتابعة فشل أثناء المعالجة');
+    await checkLegacyDeliveryProposal('legacy-elapsed-delivery-proposal', 'تقرير الحضور',
+      'تم رفع تقرير الحضور بعد ساعة من استلامه');
 
     beginPhase('deadline edits, exports and scheduling');
     stateDir = mkdtempSync(join(dataDir, 'relative-deadline-title-probe-'));
