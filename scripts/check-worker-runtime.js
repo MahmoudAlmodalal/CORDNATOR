@@ -5081,6 +5081,39 @@ async function check(bundle, tooling, deliveryShard, deliveryScenarios) {
       console.log('Local workerd sent one ' + writtenFixture.name + ' reminder at ' + writtenFixture.clock + ' Jerusalem time after restart, never before it.');
     }
 
+    stateDir = mkdtempSync(join(dataDir, 'meeting-without-delivery-date-probe-'));
+    const borrowedMeetingDate = Date.parse('2020-01-16T15:00:00.000Z');
+    const selectedDeliveryDate = Date.parse('2020-01-17T15:00:00.000Z');
+    const beforeMeetingDateReminder = reminderAttempts.length;
+    runtime = boot({}, borrowedMeetingDate - 1);
+    await webhook({ ...datedRequest, message_id: 2117, text: 'أرسل التقرير الساعة ١٧، وبعدها اجتماع بكرا الساعة ١٨' });
+    const missingDateCard = 100 + sends.length;
+    assert.match(sends.at(-1).text, /^الموعد: غير محدد$/mu);
+    await tick(200);
+    assert.equal(reminderAttempts.length, beforeMeetingDateReminder);
+    await runtime.dispose();
+    runtime = undefined;
+    const missingDateStore = new DatabaseSync(findDisposableTracker(stateDir, [2117]), { readOnly: true });
+    try {
+      const saved = missingDateStore.prepare('SELECT due_at,due_draft FROM tasks WHERE id=2117').get();
+      assert.equal(saved.due_at, null);
+      assert.equal(JSON.parse(saved.due_draft).day, null);
+      assert.equal(JSON.parse(saved.due_draft).hour, 17);
+    } finally { missingDateStore.close(); }
+    runtime = boot({}, borrowedMeetingDate);
+    await tick(200);
+    assert.equal(reminderAttempts.length, beforeMeetingDateReminder);
+    await webhook({ message_id: 2118, text: '2020-01-17 17:00', reply_to_message: { message_id: missingDateCard } });
+    assert.match(edits.at(-1).text, /^الموعد: 2020-01-17 17:00$/mu);
+    await runtime.dispose();
+    runtime = boot({}, selectedDeliveryDate);
+    await tick(200);
+    await tick(200);
+    assert.deepEqual(reminderAttempts.slice(beforeMeetingDateReminder).map(msg => msg.reply_parameters?.message_id), [missingDateCard]);
+    await runtime.dispose();
+    runtime = undefined;
+    console.log('Local workerd kept the written delivery hour but waited for its own date, not the meeting date.');
+
     stateDir = mkdtempSync(join(dataDir, 'meeting-without-delivery-clock-probe-'));
     const missingDeliveryDue = Date.parse('2020-01-16T15:05:00.000Z');
     const beforeMissingDeliveryReminder = reminderAttempts.length;

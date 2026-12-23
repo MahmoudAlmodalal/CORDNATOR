@@ -1305,14 +1305,14 @@ function separateDeliveryClause(normalized, anchor) {
       !inlineDayCorrection.test(first) && !alternativeDays.test(first) &&
       details && isSeparateEvent(event, anchor)) {
     const days = calendarCandidates(first, anchor);
-    if (new Set(days).size === 1 && days[0]) {
+    if (new Set(days).size <= 1) {
       // A later delivery claim inside the meeting clause prevents us from
       // treating it as mere context. Do not borrow the meeting clock.
       if (embeddedDelivery.test(details) || embeddedDeliveryPromise.test(details) || inlineDayCorrection.test(details)) {
         return { deliveryConflict: true };
       }
       const clocks = dateAdjacentClocks(first);
-      if (clocks.some(clock => explicitMinuteClock.test(clock[2] ?? '')) || (!findClock(first) && !clocks.length)) {
+      if (!days[0] || clocks.some(clock => explicitMinuteClock.test(clock[2] ?? '')) || (!findClock(first) && !clocks.length)) {
         return { text: first };
       }
     }
