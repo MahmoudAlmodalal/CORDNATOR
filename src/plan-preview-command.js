@@ -92,8 +92,19 @@ function buildPreview(db, trainers, taskId, asOf) {
         lines.push('حالة المزامنة المحفوظة لهذا الملف غير قابلة للقراءة؛ راجع /sync والنسخة الاحتياطية قبل الاعتماد على النتيجة.');
       } else if (state.issue?.code === 'pending_marker_unreadable') {
         lines.push('علامة محاولة الكتابة المحفوظة لهذا الملف غير قابلة للقراءة؛ لا تثبت نجاحًا أو عدم إرسال. راجع /sync.');
-      } else if (state.issue?.code === 'mapping_changed' && !state.pendingWrite) {
-        lines.push('تغيّر ربط هذا الملف؛ لم يُؤكّد نجاح المزامنة للربط الحالي. راجع /sync.');
+      } else if (state.issue?.code === 'mapping_changed') {
+        if (!state.pendingWrite) lines.push('تغيّر ربط هذا الملف؛ لم يُؤكّد نجاح المزامنة للربط الحالي. راجع /sync.');
+      } else if (state.issue && !(state.issue.code === 'write_unconfirmed' && state.pendingWrite)) {
+        lines.push('آخر فحص لهذا الملف لم يؤكّد تحديثه؛ راجع /sync للتفاصيل. لا يعني ذلك أن التكليف نفسه فشل.');
+      }
+      // Protection observations describe a workbook, not this particular
+      // task. Keep coordinates and other task details in the scoped report.
+      const protectedCells = state.protectedScores?.length || state.protectedPlanDeadlines ||
+        state.stalePlanDeadlines || state.protectedPlanStatuses || state.stalePlanStatuses;
+      if (protectedCells || state.unreadablePlanObservation || state.unreadableScoreObservation) {
+        lines.push(state.legacyMapping
+          ? 'توجد ملاحظات حماية خلايا قديمة لم يُتحقّق من ربطها الحالي؛ راجع /sync.'
+          : 'توجد ملاحظات حماية خلايا في آخر سجلّ لهذا الملف؛ راجع /sync لمواقعها وحالتها. لا تُنسب إلى هذا التكليف بعينه.');
       }
       if (state.legacyMapping && state.lastSuccess) {
         lines.push('هناك نجاح سابق للملف لم يُتحقّق من مطابقته للربط الحالي؛ لا يُعدّ تأكيدًا لكتابة هذا التكليف.');

@@ -11090,3 +11090,74 @@ test('plan previews show only the associated workbook status and mapping warning
   assert.deepEqual(reads,[target]);assert.deepEqual(writes,[]);
   assert.doesNotMatch(await preview(1),warnings);
 });
+
+test('a plan preview warns about the last workbook issue or protected cells without attributing them to the task',async t=>{
+  const {parsePlanPreviewRequest,sendPlanPreviewReply}=require('../src/plan-preview-command');
+  const db=openDb();t.after(()=>db.close());
+  const trainers=[
+    {id:'a',name:'مدرب أول',google_sheets:{'2026-01':'synthetic-private-first'}},
+    {id:'b',name:'مدرب ثان',google_sheets:{'2026-01':'synthetic-private-second'}},
+  ];
+  loadTrainers(db,trainers);
+  db.exec(`INSERT INTO tasks(id,trainer_id,title,due_at) VALUES
+    (1,'a','private fixture task one','2026-01-02T10:00:00Z'),
+    (2,'a','private fixture task two','2026-01-02T11:00:00Z'),
+    (3,'b','private fixture task three','2026-01-02T10:00:00Z');
+    INSERT INTO messages(id,message_key,trainer_id,type,review,task_id,original_text,received_at) VALUES
+    (1,'fixture:1','a','request','recorded',1,'يرجى إرسال التقرير','2026-01-01T10:00:00Z'),
+    (2,'fixture:2','a','request','recorded',2,'يرجى إرسال التقرير','2026-01-01T10:00:00Z'),
+    (3,'fixture:3','b','request','recorded',3,'يرجى إرسال التقرير','2026-01-01T10:00:00Z');`);
+  const ids=trainers.map(x=>x.google_sheets['2026-01']),books=trainers.map(x=>fakeWorkbook(x.name,1,2026));
+  const rows=books[0].workbook.sheets[0].data[0].rowData;
+  let now=Date.parse('2026-01-01T12:00:00Z'),reads=[],writes=[];
+  const sync=()=>syncTrainerSheets(db,sheetTargets(trainers),{
+    async read(id){reads.push(id);return structuredClone(books[ids.indexOf(id)].workbook);},
+    async write(id,requests){writes.push(id);applyCellChanges(books[ids.indexOf(id)].workbook,requests);},
+  },new Date(now),()=>now,{recheckProtectedCells:true});
+  let nextId=10;
+  const preview=async(taskId)=>{
+    const m={message_id:nextId++,text:'/planpreview '+taskId,chat:{id:7,type:'private'}},out=[];
+    const snapshot=()=>[db.prepare('SELECT * FROM tasks ORDER BY id').all(),db.prepare('SELECT * FROM messages ORDER BY id').all(),db.prepare("SELECT key,value FROM settings WHERE key GLOB 'google_sheets*' ORDER BY key").all(),structuredClone(books),reads.slice(),writes.slice()];
+    const before=snapshot();
+    await sendPlanPreviewReply(db,trainers,m,parsePlanPreviewRequest(m),async text=>out.push(text),'n8n',()=>now);
+    assert.deepEqual(snapshot(),before);
+    const text=out.join('\n');assert.doesNotMatch(text,/synthetic-private|private fixture|private manual|C5|C7|[a-f0-9]{64}/u);return text;
+  };
+  const failed=/آخر فحص لهذا الملف لم يؤكّد تحديثه/u;
+  const protectedLabel=/توجد ملاحظات حماية خلايا في آخر سجلّ لهذا الملف/u;
+  await sync();
+  assert.doesNotMatch(await preview(1),failed);
+  // This is a real workbook preflight error, not a fabricated issue record.
+  rows[4].values[2]=cell('الحالة');
+  now+=60000;db.exec("UPDATE tasks SET due_at='2026-01-03T11:00:00Z' WHERE id=2");
+  reads=[];writes=[];
+  await assert.rejects(sync(),/Plan heading is in the wrong column/u);
+  assert.deepEqual(reads,[ids[0]]);assert.deepEqual(writes,[]);
+  const result=await preview(1);
+  assert.match(result,failed);assert.match(result,/لا يعني ذلك أن التكليف نفسه فشل/u);
+  assert.match(result,/\/sync 2026-01 id a/u);
+  assert.doesNotMatch(await preview(3),failed);
+  // Local correction of the header cannot clear the old saved warning
+  // before the next actual verified read.
+  rows[4].values[2]=cell('موعد التسليم');
+  assert.match(await preview(1),failed);
+  const deadline=rows[6].values[2],original=structuredClone(deadline);
+  deadline.userEnteredValue={formulaValue:'=1+1'};
+  deadline.note+='\nprivate manual formula';
+  const manual=structuredClone(deadline);
+  now+=60000;await sync();
+  assert.deepEqual(deadline,manual);
+  assert.doesNotMatch(await preview(1),failed);
+  const protection=await preview(1);
+  assert.match(protection,protectedLabel);
+  assert.match(protection,/لا تُنسب إلى هذا التكليف بعينه/u);
+  assert.doesNotMatch(await preview(3),protectedLabel);
+  assert.deepEqual(sheetSyncStatus(db,ids[0],now).protectedPlanDeadlines,{count:1,cells:['C7']});
+  // Coordinator restores the old entered value/marker; the scheduled
+  // recheck may then update the currently desired deadline once.
+  rows[6].values[2]=original;now+=3600000;
+  await sync();
+  assert.equal(rows[6].values[2].userEnteredValue.stringValue,'2026-01-03 13:00');
+  assert.doesNotMatch(await preview(1),protectedLabel);
+  assert.doesNotMatch(await preview(1),failed);
+});
