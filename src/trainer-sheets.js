@@ -307,7 +307,20 @@ function planSections(rows, rowCount) {
     // headings were damaged. Ignoring it could assign the following
     // empty rows to a different week. Incidental longer text is not a
     // standalone title; retain the existing recognized-template logic.
-    const standalone = /^الاسبوع(?:\s*:\s*|\s+)([0-9]{1,2}|الاول|الثاني|الثالث|الرابع|الخامس|السادس|السابع|الثامن|التاسع|العاشر)$/u.exec(title);
+    const standalonePattern = /^الاسبوع(?:\s*:\s*|\s+)([0-9]{1,2}|الاول|الثاني|الثالث|الرابع|الخامس|السادس|السابع|الثامن|التاسع|العاشر)$/u;
+    const headers = cellsOf(rows, index + 1);
+    const validHeaders = sheetText(textOf(headers[0])) === 'نوع المهمة' &&
+      sheetText(textOf(headers[1])) === 'المطلوب بالتحديد';
+    const headingLike = value => standalonePattern.test(value) ||
+      (validHeaders && value.startsWith('الاسبوع ') && sheetWeek(value));
+    const effective = row.values?.[0]?.effectiveValue;
+    const visible = sheetText(effective?.stringValue);
+    // A calculated heading is positive evidence of an ambiguous boundary,
+    // not a stable literal label. Also reject inconsistent returned labels.
+    if (effective != null && title !== visible && (headingLike(title) || headingLike(visible))) {
+      throw new TemplateError('Plan week heading is calculated or inconsistent', 'plan_section_heading_calculated', null, `A${index + 1}`);
+    }
+    const standalone = standalonePattern.exec(title);
     if (standalone && !/^(?:[1-4]|الاول|الثاني|الثالث|الرابع)$/u.test(standalone[1])) {
       // The final section otherwise extends through these extra rows.
       // Never silently reinterpret a fifth (or other unsupported) week.
@@ -315,9 +328,6 @@ function planSections(rows, rowCount) {
     }
     const week = standalone ? sheetWeek('الاسبوع ' + standalone[1])
       : title.startsWith('الاسبوع ') ? sheetWeek(title) : 0;
-    const headers = cellsOf(rows, index + 1);
-    const validHeaders = sheetText(textOf(headers[0])) === 'نوع المهمة' &&
-      sheetText(textOf(headers[1])) === 'المطلوب بالتحديد';
     if (standalone && !validHeaders) {
       throw new TemplateError('Plan week heading has invalid following headers', 'plan_section_heading_invalid', week, `A${index + 1}`);
     }

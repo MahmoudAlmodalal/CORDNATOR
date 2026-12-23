@@ -11286,3 +11286,73 @@ test('a fifth or unsupported standalone week cannot be absorbed by the fourth pl
   assert.equal(plan.filter(r=>r.values?.some(c=>c?.note?.includes('|plan:1|'))).length,1);
   await sync();assert.deepEqual(writes,[ids[1],ids[0]]);
 });
+
+test('calculated or mismatched displayed week headings cannot hide an ambiguous plan boundary',async t=>{
+  const db=openDb();t.after(()=>db.close());
+  const trainers=[
+    {id:'a',name:'مدرب أول',google_sheets:{'2026-01':'synthetic-private-first'}},
+    {id:'b',name:'مدرب ثان',google_sheets:{'2026-01':'synthetic-private-second'}},
+  ];
+  loadTrainers(db,trainers);
+  db.exec(`INSERT INTO tasks(id,trainer_id,title,due_at) VALUES
+    (1,'a','private fixture first','2026-01-02T10:00:00Z'),(2,'b','private fixture second','2026-01-02T10:00:00Z');
+    INSERT INTO messages(id,message_key,trainer_id,type,review,task_id,original_text,received_at) VALUES
+    (1,'fixture:1','a','request','recorded',1,'يرجى إرسال التقرير','2026-01-01T10:00:00Z'),
+    (2,'fixture:2','b','request','recorded',2,'يرجى إرسال التقرير','2026-01-01T10:00:00Z');`);
+  const ids=trainers.map(x=>x.google_sheets['2026-01']),books=trainers.map(x=>fakeWorkbook(x.name,1,2026));
+  const plan=books[0].workbook.sheets[0].data[0].rowData,other=books[1].workbook.sheets[0].data[0].rowData;
+  const initial=structuredClone(plan);
+  let now=Date.parse('2026-01-01T12:00:00Z'),writes=[];
+  const sync=()=>syncTrainerSheets(db,sheetTargets(trainers),{
+    async read(id){return structuredClone(books[ids.indexOf(id)].workbook);},
+    async write(id,requests){writes.push(id);applyCellChanges(books[ids.indexOf(id)].workbook,requests);},
+  },new Date(now),()=>now);
+  const status=()=>sheetSyncStatus(db,ids[0],now);
+  const report=async message_id=>{
+    const m={message_id,text:'/sync 2026-01',chat:{id:7,type:'private'}},out=[];
+    await sendSyncReport(db,trainers,m,parseSyncRequest(m),async text=>out.push(text),()=>now);
+    const text=out.join('\n');assert.doesNotMatch(text,/synthetic-private|private fixture|private formula|[a-f0-9]{64}/u);return text;
+  };
+  const manual=row(cell('صف يدوي'));
+  plan[6]=manual;
+  for(const cell of [
+    {effectiveValue:{stringValue:'الأسبوع ٢'}},
+    {userEnteredValue:{formulaValue:'=private formula'},effectiveValue:{stringValue:'الأسبوع الثاني'}},
+    {userEnteredValue:{stringValue:'ملاحظة أخرى'},effectiveValue:{stringValue:'الأسبوع: ۵'}},
+    {userEnteredValue:{stringValue:'الأسبوع الثاني'},effectiveValue:{stringValue:'الأسبوع الثالث'}},
+  ]){
+    plan[5]=row(cell);
+    const before=structuredClone(books[0].workbook);
+    await assert.rejects(sync(),/Plan week heading is calculated or inconsistent/u);
+    assert.deepEqual(books[0].workbook,before);assert.deepEqual(writes,[ids[1]]);
+    assert.equal(status().issue.code,'plan_section_heading_calculated');assert.equal(status().issue.cell,'A6');
+  }
+  assert.match(await report(1),/عنوان أسبوع محسوب أو غير متّسق[^\n]+A6[^\n]+لم تُكتب تغييرات/u);
+  assert.match(other[5].values[1].note,/\|plan:2\|/u);
+  // A calculated fifth week at the bottom also cannot be absorbed.
+  plan[5]=initial[5];plan[27]=row({effectiveValue:{stringValue:'الأسبوع الخامس'}});
+  plan[28]=row(cell('نوع المهمة'),cell('المطلوب بالتحديد'));plan[29]=row();
+  let before=structuredClone(books[0].workbook);
+  await assert.rejects(sync(),/Plan week heading is calculated or inconsistent/u);
+  assert.deepEqual(books[0].workbook,before);assert.equal(status().issue.cell,'A28');
+  // A calculated title with a suffix and genuine column headers is
+  // likewise evidence of an ambiguous boundary, not ordinary prose.
+  plan.length=initial.length;
+  plan[5]=row({userEnteredValue:{formulaValue:'=private formula'},effectiveValue:{stringValue:'الأسبوع ٢ - تدريب'}});
+  plan[6]=row(cell('نوع المهمة'),cell('المطلوب بالتحديد'));
+  before=structuredClone(books[0].workbook);
+  await assert.rejects(sync(),/Plan week heading is calculated or inconsistent/u);
+  assert.deepEqual(books[0].workbook,before);assert.equal(status().issue.cell,'A6');
+  // Real literal headings with consistent effective text are supported.
+  // An incidental calculated note is protected, not misread as a boundary.
+  plan[3].values[0].effectiveValue={stringValue:'الأسبوع ١'};
+  const incidental=row({effectiveValue:{stringValue:'الأسبوع الثاني ملاحظة عادية'}});
+  plan[5]=incidental;plan[6]=manual;
+  now+=60000;await sync();
+  assert.deepEqual(writes,[ids[1],ids[0]]);
+  assert.match(plan[7].values[1].note,/\|plan:1\|/u);
+  assert.equal(plan[7].values[2].userEnteredValue.stringValue,'2026-01-02 12:00');
+  assert.deepEqual(plan[5],incidental);assert.deepEqual(plan[6],manual);
+  assert.equal(status().issue,undefined);
+  await sync();assert.deepEqual(writes,[ids[1],ids[0]]);
+});

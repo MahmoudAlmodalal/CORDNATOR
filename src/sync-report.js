@@ -94,6 +94,7 @@ function describeIssue(issue) {
     case 'plan_header': return 'راجع اسم تبويب الخطة واسم المدرب في B2';
     case 'plan_section_space': return `لا يوجد صف صالح للتكليفات في قسم الخطة${week ? ` «الأسبوع ${issue.week}»` : ''}؛ لم تُكتب تغييرات. استعد صفوف التكليفات والفاصل قبل الإدراج`;
     case 'plan_header_column_mismatch': return `عنوان عمود معروف في غير موضعه في خطة المهام${[1,2,3,4].includes(issue.week) ? `، قسم «الأسبوع ${issue.week}»` : ''}${cell}؛ لم تُكتب تغييرات. راجع ترتيب C للموعد وD للحالة وE لملاحظات المشرف`;
+    case 'plan_section_heading_calculated': return `عنوان أسبوع محسوب أو غير متّسق في خطة المهام${cell}؛ لم تُكتب تغييرات. راجع حدود القسم دون حذف المعادلات أو تخمين الأسبوع`;
     case 'plan_section_week_unsupported': return `عنوان أسبوع خارج نطاق أو صيغة قالب الخطة (1–4)${cell}؛ لم تُكتب تغييرات. راجع القسم الإضافي دون حذف المحتوى أو تخمين الأسبوع`;
     case 'plan_section_heading_invalid': return `عنوان أسبوع في خطة المهام دون رؤوس أعمدة صحيحة${[1,2,3,4].includes(issue.week) ? ` «الأسبوع ${issue.week}»` : ''}${cell}؛ لم تُكتب تغييرات. راجع العنوان والصف التالي: A لنوع المهمة وB للمطلوب بالتحديد`;
     case 'plan_sections': return 'راجع ترتيب أقسام الأسابيع الأربعة وعناوينها في الخطة';
