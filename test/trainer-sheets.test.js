@@ -4795,6 +4795,69 @@ test('long exact-month sync retains both missing-workbook review commands alongs
   assert.deepEqual(snapshot(), before);
 });
 
+test('scoped sync warns about unknown date blockers before linking a new month', async t => {
+  const db = openDb(); t.after(() => db.close());
+  const { parsePlanDatesRequest, sendPlanDatesReport, parseKpiUnplacedRequest, sendKpiUnplacedReport } = require('../src/plan-missing-report');
+  const trainers = [
+    { id: 'a', name: 'Synthetic A', google_sheets: { '2026-01': 'fixture-january-a' } },
+    { id: 'b', name: 'Synthetic B', google_sheets: { '2026-01': 'fixture-january-b' } },
+    { id: 'c', name: 'Synthetic C' },
+  ];
+  loadTrainers(db, trainers);
+  const task = db.prepare("INSERT INTO tasks(id,trainer_id,title,due_at) VALUES (?,?,'private title',?)");
+  const note = db.prepare(`INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,task_id)
+    VALUES (?,?,?,'invalid',?,?,'recorded',?)`);
+  for (const [id, trainer] of [[100,'a'],[200,'b'],[300,'c']]) {
+    task.run(id, trainer, 'invalid');
+    note.run(id, 'fixture-plan-' + id, 'private request', trainer, 'request', id);
+    note.run(id + 1, 'fixture-kpi-' + id, 'تقييم جودة الشرح للأسبوع ٢: ٨٠٪', trainer, 'note', null);
+  }
+  // A distinct explicit February gap must remain independently reviewable.
+  task.run(104, 'a', '2026-02-15T10:00:00Z');
+  note.run(104, 'fixture-known-plan', 'private request', 'a', 'request', 104);
+  note.run(105, 'fixture-known-kpi', 'تقييم جودة الشرح للأسبوع ٢ شهر ٢٠٢٦-٠٢: ٨٠٪', 'a', 'note', null);
+  const snapshot = () => [db.prepare('SELECT * FROM tasks ORDER BY id').all(),
+    db.prepare('SELECT * FROM messages ORDER BY id').all(),
+    db.prepare("SELECT * FROM settings WHERE key NOT GLOB 'sync_report:*' AND key NOT GLOB 'plan_dates_report:*' AND key NOT GLOB 'kpi_unplaced_report:*' ORDER BY key").all()];
+  const before = snapshot(), now = () => Date.parse('2026-01-15T16:30:00Z');
+  const message = (message_id, text) => ({ message_id, text, chat: { id: 7, type: 'private' } });
+  const report = async (id, input) => {
+    const m = message(id, input), pages = [];
+    await sendSyncReport(db, trainers, m, parseSyncRequest(m), async text => pages.push(text), now);
+    assert.ok(pages.every(page => page.length <= 4096));
+    const text = pages.join('\n');
+    assert.doesNotMatch(text, /private title|private request|٨٠٪|fixture-january|Synthetic B|id b\b/u);
+    return text;
+  };
+  const fresh = await report(17030, '/sync 2026-02 id a');
+  assert.match(fresh, /لا توجد ملفات Google Sheets مرتبطة لشهر 2026-02/u);
+  assert.match(fresh, /مراجعة قبل ربط ملف الشهر: هذه الحالات تخصّ كل أشهر المدرّب؛ لا تُنسب إلى الشهر المحدّد/u);
+  assert.match(fresh, /تكليفات محفوظة لا يمكن تحديد شهر خطتها حاليًا: 1/u);
+  assert.match(fresh, /تقييمات محفوظة لم يُحدَّد شهرها حاليًا: 1/u);
+  assert.match(fresh, /\/planmissing 2026-02 id a/u);
+  assert.match(fresh, /\/kpimissing 2026-02 id a/u);
+  assert.doesNotMatch(fresh, /آخر نجاح مؤكّد|الملفات: 1|توقيت تسليمها غير محسوم/u);
+  for (const [id, input] of [[17031,'/sync 2026-01 id a'],[17032,'/sync id a']]) {
+    const scoped = await report(id, input);
+    assert.match(scoped, /تكليفات محفوظة لا يمكن تحديد شهر خطتها حاليًا: 1/u);
+    assert.match(scoped, /تقييمات محفوظة لم يُحدَّد شهرها حاليًا: 1/u);
+    assert.doesNotMatch(scoped, /مراجعة قبل ربط ملف الشهر/u);
+  }
+  const unmapped = await report(17033, '/sync 2026-02 id c');
+  assert.doesNotMatch(unmapped, /مراجعة قبل ربط ملف الشهر|\/plandates|\/kpiunplaced/u);
+  assert.equal(await report(17030, '/sync 2026-02 id a'), '', 'old command is not sent again');
+  const plan = message(17034, fresh.match(/\/plandates id a/u)?.[0]);
+  const kpi = message(17035, fresh.match(/\/kpiunplaced id a/u)?.[0]);
+  const results = [];
+  await sendPlanDatesReport(db, trainers, plan, parsePlanDatesRequest(plan), async text => results.push(text));
+  await sendKpiUnplacedReport(db, trainers, kpi, parseKpiUnplacedRequest(kpi), async text => results.push(text));
+  assert.equal(results.length, 2);
+  assert.match(results[0], /\/planpreview 100/u);
+  assert.match(results[1], /\/kpicard 101/u);
+  assert.doesNotMatch(results.join('\n'), /\/(?:planpreview|kpicard) (?:10[45]|20[01]|30[01])\b|private request|٨٠٪/u);
+  assert.deepEqual(snapshot(), before);
+});
+
 test('long scoped sync retains all local date blockers and their review commands', async t => {
   const { db, directory, now } = stackedSyncFixture(t);
   const { createHash } = require('node:crypto');

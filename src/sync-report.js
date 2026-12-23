@@ -751,6 +751,27 @@ function trainerDirectoryHint(error) {
     : '';
 }
 
+function trainerDateWarnings(db, trainerId) {
+  let text = '';
+  const planDates = planDateStats(db, trainerId);
+  if (planDates.count) {
+    const local = `\nتكليفات محفوظة لا يمكن تحديد شهر خطتها حاليًا: ${planDates.count} · منها مكتملة: ${planDates.completed}`
+      + `\nمواعيد محفوظة غير صالحة: ${planDates.deadlines} · بلا موعد أو تاريخ طلب صالح: ${planDates.requests}`
+      + '؛ قد تمنع تحديث ملفات المدرّب. راجع الأرشيف دون تخمين الموعد.';
+    const shortcut = `\nعرض تكليفات الخطة مجهولة الشهر: ${planDatesCommand(trainerId)}`;
+    text += local + shortcut;
+  }
+  const { stats } = unplacedKpiPage(db, trainerId, 0, 0);
+  if (stats.count) {
+    const local = `\nتقييمات محفوظة لم يُحدَّد شهرها حاليًا: ${stats.count}`
+      + (stats.corrections ? ` · منها مسودّات تصحيح غير مطبّقة: ${stats.corrections}` : '')
+      + '؛ قد تمنع تحديث ملفات المدرّب. راجع الأرشيف قبل المزامنة.';
+    const shortcut = `\nعرض بطاقات التقييم مجهولة الشهر: ${kpiUnplacedCommand(trainerId)}`;
+    text += local + shortcut;
+  }
+  return text;
+}
+
 function buildReport(db, trainers, { month, alias, localId, splitLine }, asOf, { runtime = 'n8n', oneDriveConfigured = true, oneDriveMissing = [], oneDriveExpected = undefined, chatId }) {
   if (splitLine) return 'اكتب أمر /sync واختياراته في سطر واحد، مثل /sync 2026-01 id a.';
   if (month === null) return runtime === 'Cloudflare'
@@ -839,8 +860,16 @@ function buildReport(db, trainers, { month, alias, localId, splitLine }, asOf, {
   const notices = [...beforeGaps, plans, baseKpi + kpiShortcut, holds].filter(Boolean).join('\n\n');
   if (!targets.length && !trainer) return `${notices}\n\nلا توجد ملفات Google Sheets مرتبطة.`;
   const linkedPlanMonths = new Set(targets.map(target => `${target.trainer.id}:${target.month}`));
+  const trainerHasLinkedMonths = Boolean(trainer && targets.length);
   if (month) targets = targets.filter(target => target.month === month);
-  if (!targets.length) return `${notices}\n\nلا توجد ملفات Google Sheets مرتبطة${month ? ` لشهر ${month}` : ''}${trainer ? ` للمدرّب ${trainerName(trainer.name)}` : ''}.`;
+  if (!targets.length) {
+    const noFiles = `${notices}\n\nلا توجد ملفات Google Sheets مرتبطة${month ? ` لشهر ${month}` : ''}${trainer ? ` للمدرّب ${trainerName(trainer.name)}` : ''}.`;
+    // A trainer with other linked months can already have date blockers.
+    // Show them before the next workbook is linked; do not assign unknown
+    // records to the selected unlinked month or imply a write took place.
+    const dates = trainerHasLinkedMonths ? trainerDateWarnings(db, trainer.id) : '';
+    return noFiles + (dates ? '\n\nمراجعة قبل ربط ملف الشهر: هذه الحالات تخصّ كل أشهر المدرّب؛ لا تُنسب إلى الشهر المحدّد.' + dates : '');
+  }
   const reader = sheetDiagnosticsReader(db, asOf);
   const states = targets.map(target => {
     const state = reader.status(target.spreadsheetId, target.trainer, target.month);
@@ -940,22 +969,7 @@ function buildReport(db, trainers, { month, alias, localId, splitLine }, asOf, {
   if (trainer) {
     // A previous issue identifies only one note. The scoped local count
     // can surface other blockers even before a scheduled check has seen them.
-    const planDates = planDateStats(db, trainer.id);
-    if (planDates.count) {
-      const local = `\nتكليفات محفوظة لا يمكن تحديد شهر خطتها حاليًا: ${planDates.count} · منها مكتملة: ${planDates.completed}`
-        + `\nمواعيد محفوظة غير صالحة: ${planDates.deadlines} · بلا موعد أو تاريخ طلب صالح: ${planDates.requests}`
-        + '؛ قد تمنع تحديث ملفات المدرّب. راجع الأرشيف دون تخمين الموعد.';
-      const shortcut = `\nعرض تكليفات الخطة مجهولة الشهر: ${planDatesCommand(trainer.id)}`;
-      text += local + shortcut;
-    }
-    const { stats } = unplacedKpiPage(db, trainer.id, 0, 0);
-    if (stats.count) {
-      const local = `\nتقييمات محفوظة لم يُحدَّد شهرها حاليًا: ${stats.count}`
-        + (stats.corrections ? ` · منها مسودّات تصحيح غير مطبّقة: ${stats.corrections}` : '')
-        + '؛ قد تمنع تحديث ملفات المدرّب. راجع الأرشيف قبل المزامنة.';
-      const shortcut = `\nعرض بطاقات التقييم مجهولة الشهر: ${kpiUnplacedCommand(trainer.id)}`;
-      text += local + shortcut;
-    }
+    text += trainerDateWarnings(db, trainer.id);
     const { count: uncertain, ids } = completionTimingUncertaintySummary(db, trainer.id, targets.map(target => target.month));
     if (uncertain) {
       text += `\nتكليفات مكتملة توقيت تسليمها غير محسوم محليًا: ${uncertain}؛ لا تُصنّف متأخرة لمجرّد وجود ردّ متأخر. راجع أرشيف الردود؛ هذا ليس تأكيدًا لكتابة الخلايا.`;
