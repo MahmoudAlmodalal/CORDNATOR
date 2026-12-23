@@ -851,7 +851,9 @@ function buildReport(db, trainers, { month, alias, localId, splitLine }, asOf, {
   const plans = planSection(planMissingCommand, scoped ? Infinity : basePlan.length + budget);
   const remainingBudget = Math.max(0, budget - (plans.length - basePlan.length));
   const kpiShortcut = scoped && baseKpi ? `\nعرض بطاقات التقييم المطابقة: ${kpiMissingCommand(month, trainer.id)}` : '';
-  const kpi = scoped ? baseKpi + (kpiShortcut.length <= remainingBudget ? kpiShortcut : '')
+  // An exact trainer/month selection is already a bounded review. Keep
+  // its direct KPI list command just like the plan command, even on page 2.
+  const kpi = scoped ? baseKpi + kpiShortcut
     : kpiSection((period, id) => `/sync ${period} id ${id}`, baseKpi.length + remainingBudget);
   const notices = joinNotices(plans, kpi);
   if (!targets.length && !trainer) return `${notices}\n\nلا توجد ملفات Google Sheets مرتبطة.`;

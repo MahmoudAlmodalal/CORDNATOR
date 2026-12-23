@@ -4683,6 +4683,61 @@ test('stacked service and workbook warnings paginate /sync without dropping warn
   assert.deepEqual(after, before);
 });
 
+test('long exact-month sync retains both missing-workbook review commands alongside active holds', async t => {
+  const { db, directory, now } = stackedSyncFixture(t);
+  const { parseKpiMissingRequest, sendKpiMissingReport, parsePlanMissingRequest, sendPlanMissingReport } = require('../src/plan-missing-report');
+  const trainer = directory[0];
+  trainer.google_sheets = { '2026-01': 'fixture-scope' };
+  const save = db.prepare('INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)');
+  save.run('export_onedrive_destination', JSON.stringify({ driveId: 'synthetic-private-B', folderId: 'folder' }));
+  save.run('export_onedrive_last_destination', JSON.stringify({ driveId: 'synthetic-private-A', folderId: 'folder' }));
+  db.exec("DELETE FROM settings WHERE key='export_last_success'");
+  db.prepare("INSERT INTO tasks(id,trainer_id,title,due_at) VALUES (100,?,'private title','2026-02-15T10:00:00Z')").run(trainer.id);
+  const add = db.prepare(`INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,task_id,draft)
+    VALUES (?,?,?,'invalid',?,?,'recorded',?,?)`);
+  add.run(100,'fixture-plan','يرجى إرسال التقرير',trainer.id,'request',100,null);
+  for (let id = 101; id <= 108; id++) {
+    add.run(id, 'fixture-kpi-' + id, 'تقييم جودة الشرح للأسبوع ٢ شهر ٢٠٢٦-٠٢: ٨٠٪', trainer.id, 'note', null,
+      id === 108 ? '{}' : null);
+    if (id <= 105) save.run(kpiHoldKey(id), JSON.stringify({ held: true, binding: kpiHoldContext(db, id).binding, version: 'a'.repeat(16) }));
+  }
+  const snapshot = () => [
+    db.prepare('SELECT * FROM tasks ORDER BY id').all(), db.prepare('SELECT * FROM messages ORDER BY id').all(),
+    db.prepare("SELECT * FROM settings WHERE key NOT GLOB 'sync_report:*' AND key NOT GLOB 'plan_missing_report:*' AND key NOT GLOB 'kpi_missing_report:*' ORDER BY key").all(),
+  ];
+  const before = snapshot();
+  const message = (message_id, text) => ({ message_id, text, chat: { id: 7, type: 'private' } });
+  const scoped = message(17010, '/sync 2026-02 id ' + trainer.id);
+  const pages = [];
+  const report = send => sendSyncReport(db, directory, scoped, parseSyncRequest(scoped), send, () => now, { oneDriveExpected: null });
+  await report(async text => pages.push(text));
+  assert.equal(pages.length, 2);
+  assert.ok(pages.every(page => page.length <= 4096 && page.isWellFormed()));
+  const text = pages.map(page => page.replace(/^تقرير \/sync · الصفحة [^\n]+\n\n/u, '')).join('');
+  assert.match(text, /تكليفات محفوظة بلا ملف خطة للشهر/u);
+  assert.match(text, /مدخلات تقييم بلا ملف شهر مرتبط/u);
+  assert.match(text, /استثناءات تقييم فعّالة: 5/u);
+  assert.match(text, /لا توجد ملفات Google Sheets مرتبطة لشهر 2026-02/u);
+  const plan = text.match(/\/planmissing 2026-02 id [\w-]+/u)?.[0];
+  const kpi = text.match(/\/kpimissing 2026-02 id [\w-]+/u)?.[0];
+  assert.equal(plan, '/planmissing 2026-02 id ' + trainer.id);
+  assert.equal(kpi, '/kpimissing 2026-02 id ' + trainer.id);
+  assert.doesNotMatch(text, /private title|٨٠٪|fixture-scope|synthetic-private/u);
+  await report(async () => assert.fail('old status request must not replay'));
+  const planRequest = message(17011, plan), kpiRequest = message(17012, kpi);
+  const result = [];
+  await sendPlanMissingReport(db, directory, planRequest, parsePlanMissingRequest(planRequest), async text => result.push(text));
+  await sendKpiMissingReport(db, directory, kpiRequest, parseKpiMissingRequest(kpiRequest), async text => result.push(text));
+  assert.equal(result.length, 2);
+  assert.match(result[0], /\/planpreview 100/u);
+  assert.match(result[1], /\/kpicard 106/u);
+  assert.match(result[1], /\/kpicard 107/u);
+  assert.match(result[1], /\/correction 108/u);
+  assert.doesNotMatch(result[1], /\/kpicard 10[1-5]\b|٨٠٪|private title|fixture-scope|synthetic-private/u);
+  assert.ok(result.every(page => page.length <= 4096));
+  assert.deepEqual(snapshot(), before);
+});
+
 test('long scoped sync retains all local date blockers and their review commands', async t => {
   const { db, directory, now } = stackedSyncFixture(t);
   const { createHash } = require('node:crypto');
