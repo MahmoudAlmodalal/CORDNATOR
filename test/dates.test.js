@@ -4232,3 +4232,30 @@ test('unmarked date-adjacent 24-hour clocks require an explicit minute unit', ()
     assert.equal(choice.draft?.hour,null,ending);
   }
 });
+
+
+test('a marked first clock cannot hide an unmarked explicit-minute alternative', () => {
+  const anchor='2026-12-31T13:00:00Z';
+  for (const phrase of [
+    'الساعة ١٧ وخمس وعشرين دقيقة أو ١٨ ودقيقتين',
+    '١٧:٢٥ أو ١٨ ودقيقتين',
+    'الساعة ١٧:٢٥ أو ١٨ إلا دقيقتين',
+    'الساعة ٥ وخمس وعشرين دقيقة مساء أو ١٨ ودقيقتين',
+    '١٧:٢٥ أو ١٨ و٢٥ دقيقة',
+    '١٧:٢٥ أو ١٨ ودقيقتين بتوقيت القدس',
+    '١٧:٢٥ / ١٨ إلا خمس وعشرين دقيقة',
+    '١٧:٢٥ بدل ١٨ ودقيقتين',
+  ]) {
+    const result=parseDue('أرسل التقرير بكرا '+phrase,anchor);
+    assert.equal(result.dueAt,null,phrase);
+    assert.equal(result.draft?.day,'2027-01-01',phrase);
+    assert.equal(result.draft?.hour,null,phrase);
+    assert.equal(enterDueTime(result.draft,'١٨:٠٢').dueAt,'2027-01-01T16:02:00.000Z',phrase);
+  }
+  for (const suffix of ['أو ١٨ و٣٠ صفحة','أو ١٨ و٢٥','أو ١٨ إلا خمس صفحات']) {
+    assert.equal(parseDue('التسليم بكرا الساعة ١٧:٢٥ '+suffix,anchor).dueAt,'2027-01-01T15:25:00.000Z',suffix);
+  }
+  const foreign=parseDue('التسليم بكرا الساعة ١٧:٢٥ أو ١٨ ودقيقتين بتوقيت دبي',anchor);
+  assert.equal(foreign.dueAt,null);
+  assert.equal(foreign.draft?.zoneReview,true);
+});

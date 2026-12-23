@@ -1574,10 +1574,16 @@ function parseDueWording(normalized, anchorIso, anchor, delivery) {
   const ambiguousClock = new Set([...clauseClocks, ...compactClocks, ...colloquialCorrections.clocks].map(clockKey)).size > 1;
   const sameClauseDates = candidates.some(days => new Set(days).size > 1);
   const sharedClock = sameClauseDates && clauses.length === 1 && hasSharedNumberedDayClock(deadlineText, dates);
-  // A second clock can share the first clock's date. Do not overwrite
-  // the explicit minutes by silently selecting a marked alternative.
-  const competingExplicitMinutes = bareClocks.some(clock => explicitMinuteClock.test(clock[2] ?? '') &&
-    (markedClock || alternateExplicitMinuteClock.test(deadlineText.slice(clock.index + clock[0].length))));
+  // A second clock can share the first clock's date in either order.
+  // A period immediately following the first clock is part of that clock.
+  const hasExplicitMinuteAlternative = clock => {
+    const tail = deadlineText.slice(clock.index + clock[0].length);
+    const qualifier = adjacentClockQualifier(tail);
+    return alternateExplicitMinuteClock.test(qualifier ? tail.slice(qualifier[0].length) : tail);
+  };
+  const competingExplicitMinutes = (markedClock && hasExplicitMinuteAlternative(markedClock)) ||
+    bareClocks.some(clock => explicitMinuteClock.test(clock[2] ?? '') &&
+      (markedClock || hasExplicitMinuteAlternative(clock)));
   if (missingAnchor.includes(true) || adjacentClocks.length > 1 || competingExplicitMinutes || ambiguousClock || (ambiguousDay && (!clockMatch || clauseClocks.length > 1
       || (sameClauseDates && !sharedClock)))) {
     // Keep a known day without taking one of its competing clocks. For

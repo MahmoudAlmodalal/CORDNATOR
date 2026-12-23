@@ -5079,6 +5079,50 @@ async function check(bundle, tooling, deliveryShard, deliveryScenarios) {
       console.log('Local workerd sent one ' + writtenFixture.name + ' reminder at ' + writtenFixture.clock + ' Jerusalem time after restart, never before it.');
     }
 
+    stateDir = mkdtempSync(join(dataDir, 'marked-first-alternative-probe-'));
+    const firstAlternativeDue = Date.parse('2020-01-16T15:25:00.000Z');
+    const chosenAlternativeDue = Date.parse('2020-01-16T16:02:00.000Z');
+    const beforeAlternativeReminder = reminderAttempts.length;
+    runtime = boot({}, firstAlternativeDue - 1);
+    await webhook({ ...datedRequest, message_id: 2105, text: 'أرسل التقرير بكرا الساعة ١٧ وخمس وعشرين دقيقة أو ١٨ ودقيقتين' });
+    const alternativeCard = 100 + sends.length;
+    assert.match(sends.at(-1).text, /^الموعد: غير محدد$/mu);
+    await tick(200);
+    assert.equal(reminderAttempts.length, beforeAlternativeReminder);
+    await runtime.dispose();
+    runtime = boot({}, firstAlternativeDue);
+    await tick(200);
+    assert.equal(reminderAttempts.length, beforeAlternativeReminder);
+    const chosenAlternative = { message_id: 2106, text: '١٨:٠٢', reply_to_message: { message_id: alternativeCard } };
+    const beforeAlternativeEdit = edits.length;
+    await webhook(chosenAlternative);
+    await webhook(chosenAlternative);
+    assert.equal(edits.length, beforeAlternativeEdit + 1);
+    assert.equal(edits.at(-1).message_id, alternativeCard);
+    assert.match(edits.at(-1).text, /^الموعد: 2020-01-16 18:02$/mu);
+    await tick(200);
+    assert.equal(reminderAttempts.length, beforeAlternativeReminder);
+    await runtime.dispose();
+    runtime = undefined;
+    const chosenAlternativeStore = new DatabaseSync(findDisposableTracker(stateDir, [2105]), { readOnly: true });
+    try {
+      const saved = chosenAlternativeStore.prepare('SELECT due_at,due_draft FROM tasks WHERE id=2105').get();
+      assert.equal(saved.due_at, new Date(chosenAlternativeDue).toISOString());
+      assert.equal(saved.due_draft, null);
+    } finally { chosenAlternativeStore.close(); }
+
+    runtime = boot({}, chosenAlternativeDue - 1);
+    await tick(200);
+    assert.equal(reminderAttempts.length, beforeAlternativeReminder);
+    await runtime.dispose();
+    runtime = boot({}, chosenAlternativeDue);
+    await tick(200);
+    await tick(200);
+    assert.deepEqual(reminderAttempts.slice(beforeAlternativeReminder).map(msg => msg.reply_parameters?.message_id), [alternativeCard]);
+    await runtime.dispose();
+    runtime = undefined;
+    console.log('Local workerd waited for the explicit alternative choice and sent one reminder at 18:02, never at 17:25.');
+
     stateDir = mkdtempSync(join(dataDir, 'written-subtraction-replacement-probe-'));
     const hypotheticalOriginal = Date.parse('2020-01-16T14:50:00.000Z');
     const replacementDue = Date.parse('2020-01-16T16:00:00.000Z');
