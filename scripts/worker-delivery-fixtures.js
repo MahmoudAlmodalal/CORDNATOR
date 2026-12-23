@@ -153,6 +153,9 @@ const scenarios = [
     complete: 'لو سمحت رفعت تقرير السلامة الميدانية', remindBeforeConfirmation: true },
   { name: 'dated-colloquial-promise', incomplete: 'ببعتلك التقرير بكرا',
     complete: 'بعثت التقرير', remindBeforeConfirmation: true },
+  { name: 'named-elapsed-delivery', requestTitle: 'تقرير الحضور', competingTitle: 'تقرير المتابعة',
+    competingDeadline: '2020-01-16', incomplete: 'تم رفع تقرير الحضور بعد ساعة',
+    complete: 'تم رفع تقرير الحضور بعد ساعة من استلامه' },
 ];
 
 function selectDeliveryScenarios(shard = 'all') {

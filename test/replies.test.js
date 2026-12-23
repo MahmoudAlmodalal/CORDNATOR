@@ -1171,12 +1171,34 @@ test('ambiguous relative delivery times stay open, without reinterpreting past e
   assert.deepEqual({ ...saved() }, { status: 'following', due_at: due, last_reminder_for: due });
   const done = prepareReply(db, incoming(4, 'تم رفع تقرير الحضور بعد ساعة من استلامه'));
   assert.equal(done.outcome, 'done');
+  assert.equal(done.candidate_id, 1);
   assert.equal(saved().status, 'following');
   confirmReply(db, 4, 1);
   assert.equal(saved().status, 'done');
   assert.equal(db.prepare('SELECT status FROM tasks WHERE id=2').get().status, 'waiting');
   db.exec('DELETE FROM tasks WHERE id=2');
   assert.equal(prepareReply(db, incoming(5, 'تقرير المتابعة انبعت بعد ساعة')).candidate_id, null);
+});
+
+test('elapsed delivery timing keeps an exact named target or leaves it unproposed', t => {
+  const { db, incoming } = fixture(t);
+  db.exec("INSERT INTO tasks (id, trainer_id, title) VALUES (2, 'a', 'تقرير المتابعة')");
+  for (const [idx, text] of ['تقرير الحضور انبعت بعد ساعة من استلامه',
+    'تم رفع تقرير الحضور قبل ساعة', 'تم رفع تقرير الحضور من ساعة',
+    'تم رفع تقرير الحضور خلال ٢٠ دقيقة من استلامه'].entries()) {
+    assert.equal(classify(text), 'reply', text);
+    const row = prepareReply(db, incoming(11 + idx, text));
+    assert.equal(row.outcome, 'done', text);
+    assert.equal(row.candidate_id, 1, text);
+  }
+  const conflict = incoming(20, 'تقرير الحضور انبعت تقرير المتابعة بعد ساعة من استلامه');
+  assert.equal(prepareReply(db, conflict).candidate_id, null);
+  const text = 'تم رفع تقرير المتابعة بعد ساعة من استلامه';
+  db.exec('DELETE FROM tasks WHERE id=2');
+  assert.equal(prepareReply(db, incoming(21, text)).candidate_id, null);
+  db.exec("INSERT INTO tasks (id, trainer_id, title) VALUES (3, 'a', 'تقرير الحضور')");
+  assert.equal(prepareReply(db, incoming(22, 'تم رفع تقرير الحضور بعد ساعة من استلامه')).candidate_id, null);
+  assert.ok(candidates(db, 'a').every(task => task.status === 'waiting'));
 });
 
 test('explicit passive delivery plans can be linked without closing or rescheduling the task', t => {

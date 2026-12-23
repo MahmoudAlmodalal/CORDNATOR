@@ -41,19 +41,26 @@ const formalDeliveryLead = /^(?:[وف]\s*)?تم\s+(?:ال)?(?:[اأإآ]رسال
 // ambiguous. Keep it pending. "Within an hour" needs an explicit "from now".
 const deliveryInterval = String.raw`(?:شوي[ةه]?|(?:نصف|نص)\s+ساع[ةه]|دقيق(?:[ةه]|تين)|ساع(?:[ةه]|تين)|[0-9٠-٩۰-۹]{1,3}\s+(?:دقيق[ةه]|دقائق|دقايق|ساع[ةه]|ساعات))`;
 const fromNow = String.raw`من\s+(?:ال[اآ]ن|هسه|هلا)`;
-const relativeDeliveryTiming = new RegExp(String.raw`^(?:(?<subject>${namedDeliverySubject})\s+)?(?:بعد\s+${deliveryInterval}(?:\s+${fromNow})?|خلال\s+${deliveryInterval}\s+${fromNow})[.،,؛;!]*$`, 'u');
-function relativeTimedDelivery(normalized) {
-  const report = passiveDeliveryLead.exec(normalized) ?? formalDeliveryLead.exec(normalized);
+const ambiguousDeliveryTime = String.raw`(?:بعد\s+${deliveryInterval}(?:\s+${fromNow})?|خلال\s+${deliveryInterval}\s+${fromNow})`;
+// A completed delivery can report an elapsed interval. Keep only the
+// exact attached title; do not fall back to another report or a longer title.
+const elapsedDeliveryTime = String.raw`(?:(?:قبل|من)\s+${deliveryInterval}|(?:بعد|خلال)\s+${deliveryInterval}\s+من\s+(?:استلام|تسلم)(?:ها|ه))`;
+const relativeDeliveryTiming = new RegExp(String.raw`^(?:(?<subject>${namedDeliverySubject})\s+)?(?:(?<unconfirmed>${ambiguousDeliveryTime})|${elapsedDeliveryTime})[.،,؛;!]*$`, 'u');
+function relativeTimedDelivery(normalized, report = passiveDeliveryLead.exec(normalized) ?? formalDeliveryLead.exec(normalized)) {
   if (!report) return null;
   const timing = relativeDeliveryTiming.exec(normalized.slice(report[0].length).trim());
   if (!timing) return null;
-  return { subject: report.groups?.leadingSubject ?? timing.groups.subject };
+  const leading = report.groups?.leadingSubject;
+  const trailing = timing.groups.subject;
+  const competingSubjects = leading != null && trailing != null;
+  return { subject: competingSubjects ? undefined : leading ?? trailing, competingSubjects,
+    unconfirmed: timing.groups.unconfirmed != null };
 }
 function passiveDeliveryHasFutureTiming(normalized) {
   const report = passiveDeliveryLead.exec(normalized) ?? formalDeliveryLead.exec(normalized);
   if (!report) return false;
   const clause = normalized.slice(report[0].length).split(/[.،,؛;!]/u, 1)[0].trim();
-  return passiveFutureTiming.test(clause) || relativeTimedDelivery(normalized) != null;
+  return passiveFutureTiming.test(clause) || relativeTimedDelivery(normalized, report)?.unconfirmed === true;
 }
 const findReportedDelivery = normalized =>
   passiveDeliveryLead.exec(normalized) ?? joinedCompletion.exec(normalized) ?? completionReport.exec(normalized);

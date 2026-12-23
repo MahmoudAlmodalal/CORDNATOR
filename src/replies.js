@@ -1050,7 +1050,9 @@ function partialAccessResendTitle(words) {
 
 function deliverySubjectForReply(reply) {
   const words = stripPoliteDelivery(messageBodyForIntent(reply.original_text)).replace(/[أإآ]/gu, 'ا');
-  const timedReport = relativeTimedDelivery(words)?.subject;
+  const timed = relativeTimedDelivery(words);
+  if (timed?.competingSubjects) return { names: [], standalone: true, requireMatch: true };
+  const timedReport = timed?.subject;
   if (timedReport && specificReportTitle.test(timedReport)) {
     return { names: [timedReport], standalone: true, requireMatch: true };
   }
