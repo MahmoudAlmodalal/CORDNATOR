@@ -120,12 +120,17 @@ function buildConflicts(db, targets, trainer, month, after) {
   }
   const notice = foreignCursorNotice(db, conflictsCommand, month, trainer.id, after);
   if (notice) return notice;
-  const { rows, total } = unresolvedPlanWeekPage(db, target, after, 11, after === 0);
+  const { rows, total, reasons } = unresolvedPlanWeekPage(db, target, after, 11, after === 0);
   const name = displayTrainerName(trainer);
   const labels = { conflict: 'أسابيع متعارضة في الطلب', unsupported: 'الأسبوع خارج نطاق القالب',
     unreadable: 'اختيار الأسبوع المحفوظ غير قابل للقراءة', stale: 'اختيار الأسبوع المحفوظ لا يطابق الربط الحالي' };
   const page = rows.slice(0, 10);
   const countLine = total == null ? [] : [`إجمالي تعارضات الأسابيع محليًا: ${total}`];
+  // Summarize only the full first-page scan, not a partial continuation.
+  const reasonSummary = reasons ? Object.entries(labels)
+    .filter(([key]) => reasons.has(key))
+    .map(([key, label]) => `${label}: ${reasons.get(key)}`).join(' · ') : '';
+  if (reasonSummary) countLine.push('حسب السبب: ' + reasonSummary);
   const lines = page.length ? [`تعارضات أسابيع الخطة · ${name} · ${month} (بتوقيت القدس)`,
     ...countLine, `عدد التعارضات في هذه الصفحة: ${page.length}`,
     ...page.map(({ id, problem, hasDraft, hasDueDraft }) => `• ${labels[problem]} · /planpreview ${id}` +

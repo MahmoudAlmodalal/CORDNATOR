@@ -5421,6 +5421,7 @@ test('/planconflicts privately pages current unresolved weeks for a linked train
     const binding = planWeekConflictContext(db, target, 43).binding;
     save.run(planWeekDecisionKey(43), JSON.stringify({ binding, week: 3, version: 'a'.repeat(16) }));
     save.run(planWeekDecisionKey(44), JSON.stringify({ binding: 'b'.repeat(64), week: 3, version: 'c'.repeat(16) }));
+    save.run(planWeekDecisionKey(58), 'unreadable-fixture');
     save.run('export_pending', '1');
   });
   options.trainers = trainers;
@@ -5446,6 +5447,8 @@ test('/planconflicts privately pages current unresolved weeks for a linked train
   assert.equal(replies.length, 1);
   assert.equal(replies[0].replyTo, 181);
   assert.match(replies[0].text, /^إجمالي تعارضات الأسابيع محليًا: 13$/mu);
+  assert.match(replies[0].text, /^حسب السبب: أسابيع متعارضة في الطلب: 10 · الأسبوع خارج نطاق القالب: 1 · اختيار الأسبوع المحفوظ غير قابل للقراءة: 1 · اختيار الأسبوع المحفوظ لا يطابق الربط الحالي: 1$/mu);
+
   assert.match(replies[0].text, /^عدد التعارضات في هذه الصفحة: 10$/mu);
   const ids = text => [...text.matchAll(/\/planpreview (\d+)/gu)].map(x => Number(x[1]));
   assert.deepEqual(ids(replies[0].text), [41,42,44,45,46,51,52,53,54,55]);
@@ -5462,10 +5465,11 @@ test('/planconflicts privately pages current unresolved weeks for a linked train
   await request(next, api, 182);
   assert.deepEqual(ids(replies.at(-1).text), [56,57,58]);
   assert.match(replies.at(-1).text, /^عدد التعارضات في هذه الصفحة: 3$/mu);
-  assert.doesNotMatch(replies.at(-1).text, /إجمالي تعارضات الأسابيع/u);
+  assert.doesNotMatch(replies.at(-1).text, /إجمالي تعارضات الأسابيع|حسب السبب:/u);
   await request('/planconflicts 2026-02 id a', api, 183);
   assert.deepEqual(ids(replies.at(-1).text), [48]);
   assert.match(replies.at(-1).text, /^إجمالي تعارضات الأسابيع محليًا: 1$/mu);
+  assert.match(replies.at(-1).text, /^حسب السبب: أسابيع متعارضة في الطلب: 1$/mu);
   assert.doesNotMatch(replies.at(-1).text, /اختيار الموعد لم يُحفظ بعد/u);
   await request('/planconflicts 2026-01 id b', api, 184);
   assert.deepEqual(ids(replies.at(-1).text), [49]);
@@ -5497,6 +5501,7 @@ test('/planconflicts privately pages current unresolved weeks for a linked train
   finally { moved.close(); }
   await request(command, api, 191);
   assert.match(replies.at(-1).text, /^إجمالي تعارضات الأسابيع محليًا: 12$/mu);
+  assert.match(replies.at(-1).text, /^حسب السبب: أسابيع متعارضة في الطلب: 10 · الأسبوع خارج نطاق القالب: 1 · اختيار الأسبوع المحفوظ لا يطابق الربط الحالي: 1$/mu);
   await request(next, api, 192);
   assert.deepEqual(ids(replies.at(-1).text), [56,57]);
   assert.match(replies.at(-1).text, /^عدد التعارضات في هذه الصفحة: 2$/mu);
@@ -5505,6 +5510,7 @@ test('/planconflicts privately pages current unresolved weeks for a linked train
   finally { emptied.close(); }
   await request(command, api, 193);
   assert.match(replies.at(-1).text, /^إجمالي تعارضات الأسابيع محليًا: 0$/mu);
+  assert.doesNotMatch(replies.at(-1).text, /حسب السبب:/u);
   assert.deepEqual(ids(replies.at(-1).text), []);
 
 });
