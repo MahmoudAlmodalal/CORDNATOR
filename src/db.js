@@ -133,6 +133,9 @@ function initSchema(db) {
     DROP TRIGGER IF EXISTS clear_unconfirmed_reminder_v2;
     CREATE INDEX IF NOT EXISTS trainer_recorded_notes ON messages(trainer_id,COALESCE(original_at,received_at),id)
       WHERE type='note' AND review='recorded';
+    -- Page review cards by local ID without sorting a trainer's entire note history.
+    CREATE INDEX IF NOT EXISTS trainer_recorded_notes_by_id ON messages(trainer_id,id)
+      WHERE type='note' AND review='recorded';
     -- A newly queued export starts at generation 1. Receipts and issues
     -- left without a pending export do not belong to it. Preserve any
     -- provider-wide throttle; an UPSERT of an existing export skips this trigger.

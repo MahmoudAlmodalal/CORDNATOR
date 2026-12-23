@@ -46,6 +46,7 @@ function seedLegacyDeadlines(disposableDir) {
     // Reproduce the previous index expressions on this synthetic archive only.
     db.exec(`BEGIN;
       ${legacyDeadlineIndexes.map(index => `DROP INDEX ${index}_v3;`).join('\n')}
+      DROP INDEX trainer_recorded_notes_by_id;
       CREATE INDEX unsent_reminders_calendar_v2 ON tasks(${due},id) WHERE ${unsent};
       CREATE INDEX reminder_receipts_by_id_v2 ON tasks(id,trainer_id) WHERE ${unreadable};
       CREATE INDEX reminder_receipts_by_trainer_v2 ON tasks(trainer_id,id) WHERE ${unreadable};
@@ -782,6 +783,10 @@ async function check(bundle, tooling, deliveryShard, deliveryScenarios) {
       assert.deepEqual({ ...repaired }, { due_at: '2020-01-16T16:30:00.000Z', last_reminder_for: '2020-01-16T16:30:00.000Z' });
       const indexNames = new Set(migrated.prepare("SELECT name FROM sqlite_schema WHERE type='index'").all().map(row => row.name));
       assert.ok(legacyDeadlineIndexes.every(index => !indexNames.has(`${index}_v2`) && indexNames.has(`${index}_v3`)));
+      assert.ok(indexNames.has('trainer_recorded_notes_by_id') && indexNames.has('trainer_recorded_notes'));
+      const notePlan = migrated.prepare("EXPLAIN QUERY PLAN SELECT id,original_text FROM messages WHERE trainer_id=? AND type='note' AND review='recorded' AND id>? ORDER BY id").all('a', 500).map(row => row.detail).join(' ');
+      assert.match(notePlan, /INDEX trainer_recorded_notes_by_id \(trainer_id=\? AND id>\?\)/u);
+      assert.doesNotMatch(notePlan, /TEMP B-TREE/u);
     } finally { migrated.close(); }
     console.log('Local workerd retained the damaged-draft list, left the locked card untouched, and reminded once after repairing another date-only deadline.');
 

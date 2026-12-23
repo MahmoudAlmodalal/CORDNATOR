@@ -389,3 +389,65 @@ test('scoped correction pages seek to one trainer without sorting other trainers
     assert.doesNotMatch(plan, /TEMP B-TREE/u);
   }
 });
+
+test('restored KPI pages seek by trainer and local ID and stop at the lookahead row', t => {
+  const { unlinkedKpiPage } = require('../src/trainer-sheet-data');
+  const dir=mkdtempSync(join(tmpdir(),'cordnator-kpi-page-index-'));
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const original=join(dir,'old.sqlite'), restored=join(dir,'restored.sqlite');
+  const old=openDb(original);
+  try {
+    old.exec(`
+      DROP INDEX trainer_recorded_notes_by_id;
+      INSERT INTO trainers(id,name) VALUES ('a','Synthetic A'),('b','Synthetic B');
+      WITH RECURSIVE synthetic(id) AS (VALUES(1) UNION ALL SELECT id+1 FROM synthetic WHERE id<12000)
+      INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review)
+      SELECT id,'fixture:'||id,'تقييم جودة الشرح للأسبوع ١ شهر ٢٠٢٧-٠١: ٨٠٪',
+        '2027-01-05T12:00:00Z',CASE WHEN id%4=0 THEN 'a' ELSE 'b' END,
+        CASE WHEN id%28=0 THEN 'reply' ELSE 'note' END,
+        CASE WHEN id%20=0 THEN 'pending' ELSE 'recorded' END FROM synthetic;
+    `);
+  } finally {old.close();}
+  const originalBytes=readFileSync(original);
+  copyFileSync(original,restored);
+  const db=openDb(restored);
+  try {
+    initSchema(db);
+    const before=db.prepare('SELECT count(*) AS n FROM messages').get().n;
+    assert.equal(before,12000);
+    const seen=[], plans=[], params=[];
+    const traced={prepare(sql){
+      const stmt=db.prepare(sql);
+      if (!/FROM messages WHERE trainer_id=\? AND type='note' AND review='recorded'/u.test(sql)) return stmt;
+      return {*iterate(...args){
+        params.push(args);
+        plans.push(db.prepare('EXPLAIN QUERY PLAN '+sql).all(...args).map(row=>row.detail).join(' '));
+        for(const row of stmt.iterate(...args)) {seen.push([row.trainer_id,row.id]);yield row;}
+      }};
+    }};
+    const linked=new Set(['2026-12']), month='2027-01', cursor=10000;
+    const expected=db.prepare("SELECT id FROM messages WHERE trainer_id='a' AND type='note' AND review='recorded' AND id>? ORDER BY id LIMIT 11").all(cursor).map(row=>row.id);
+    const page=unlinkedKpiPage(traced,'a',linked,month,cursor);
+    assert.deepEqual(page.rows.map(row=>row.id),expected);
+    assert.equal(expected.length,11);
+    assert.deepEqual(seen,expected.map(id=>['a',id]));
+    assert.deepEqual(params,[['a',cursor]]);
+    assert.match(plans[0],/INDEX trainer_recorded_notes_by_id \(trainer_id=\? AND id>\?\)/u);
+    assert.doesNotMatch(plans[0],/TEMP B-TREE/u);
+    assert.equal(page.stats,null);
+    seen.length=0;plans.length=0;params.length=0;
+    const first=unlinkedKpiPage(traced,'a',linked,month);
+    const count=db.prepare("SELECT count(*) AS n FROM messages WHERE trainer_id='a' AND type='note' AND review='recorded'").get().n;
+    assert.deepEqual(first.stats,{count,badDates:0,corrections:0});
+    assert.equal(first.rows.length,11);
+    assert.equal(seen.length,count);
+    assert.ok(seen.every(([trainer])=>trainer==='a'));
+    assert.match(plans[0],/INDEX trainer_recorded_notes_by_id/u);
+    assert.doesNotMatch(plans[0],/TEMP B-TREE/u);
+    const writer=db.prepare("EXPLAIN QUERY PLAN SELECT id,original_text,COALESCE(original_at,received_at) AS sent_at FROM messages WHERE type='note' AND review='recorded' AND trainer_id=? ORDER BY sent_at,id").all('a').map(row=>row.detail).join(' ');
+    assert.match(writer,/INDEX trainer_recorded_notes \(trainer_id=\?\)/u);
+    assert.doesNotMatch(writer,/TEMP B-TREE/u);
+    assert.equal(db.prepare('SELECT count(*) AS n FROM messages').get().n,before);
+  } finally {db.close();}
+  assert.deepEqual(readFileSync(original),originalBytes);
+});
