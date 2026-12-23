@@ -5079,6 +5079,55 @@ async function check(bundle, tooling, deliveryShard, deliveryScenarios) {
       console.log('Local workerd sent one ' + writtenFixture.name + ' reminder at ' + writtenFixture.clock + ' Jerusalem time after restart, never before it.');
     }
 
+    stateDir = mkdtempSync(join(dataDir, 'written-minute-range-probe-'));
+    const oldRangeDue = Date.parse('2020-01-16T15:05:00.000Z');
+    const chosenRangeDue = Date.parse('2020-01-16T16:02:00.000Z');
+    const beforeWrittenRangeReminder = reminderAttempts.length;
+    const writtenRangeText = 'بين ١٧ وخمس دقائق و١٨ ودقيقتين';
+    runtime = boot({}, oldRangeDue - 1);
+    await webhook({ ...datedRequest, message_id: 2110, text: 'أرسل التقرير بكرا الساعة ١٧:٠٥' });
+    const oldRangeCard = 100 + sends.length;
+    const editRangeButton = deadlineButton(sends.at(-1), 'تعديل الموعد');
+    await webhook({ ...datedRequest, message_id: 2111, text: 'أرسل التقرير بكرا ' + writtenRangeText });
+    const newRangeCard = 100 + sends.length;
+    assert.match(sends.at(-1).text, /^الموعد: غير محدد$/mu);
+    assert.match(sends.at(-1).text, /المذكور نطاق ساعات/u);
+    await press(oldRangeCard, editRangeButton);
+    const editRangeReply = { message_id: 2112, text: writtenRangeText, reply_to_message: { message_id: oldRangeCard } };
+    const beforeRangeEdit = edits.length;
+    const beforeRangeNotice = sends.length;
+    await webhook(editRangeReply);
+    await webhook(editRangeReply);
+    assert.equal(edits.length, beforeRangeEdit);
+    assert.equal(sends.length, beforeRangeNotice + 1);
+    assert.match(sends.at(-1).text, /نطاق ساعات[^\n]+تاريخًا واحدًا وساعة محدّدة/u);
+    await tick(200);
+    assert.equal(reminderAttempts.length, beforeWrittenRangeReminder);
+    await runtime.dispose();
+    runtime = undefined;
+    const rangeStore = new DatabaseSync(findDisposableTracker(stateDir, [2110,2111]), { readOnly: true });
+    try {
+      const read = id => rangeStore.prepare('SELECT due_at,due_draft FROM tasks WHERE id=?').get(id);
+      assert.equal(read(2110).due_at, new Date(oldRangeDue).toISOString());
+      assert.equal(read(2111).due_at, null);
+      assert.equal(JSON.parse(read(2111).due_draft).clockRangeReview, true);
+    } finally { rangeStore.close(); }
+    runtime = boot({}, oldRangeDue);
+    await webhook(editRangeReply);
+    assert.equal(sends.filter(msg => msg.reply_parameters?.message_id === editRangeReply.message_id).length, 1);
+    await tick(200);
+    assert.deepEqual(reminderAttempts.slice(beforeWrittenRangeReminder).map(msg => msg.reply_parameters?.message_id), [oldRangeCard]);
+    await webhook({ message_id: 2113, text: '١٨:٠٢', reply_to_message: { message_id: newRangeCard } });
+    assert.match(edits.at(-1).text, /^الموعد: 2020-01-16 18:02$/mu);
+    await runtime.dispose();
+    runtime = boot({}, chosenRangeDue);
+    await tick(200);
+    await tick(200);
+    assert.deepEqual(reminderAttempts.slice(beforeWrittenRangeReminder).map(msg => msg.reply_parameters?.message_id), [oldRangeCard, newRangeCard]);
+    await runtime.dispose();
+    runtime = undefined;
+    console.log('Local workerd retained the old reminder during a written-minute range edit and sent the new one only after an exact choice.');
+
     stateDir = mkdtempSync(join(dataDir, 'unmarked-minute-bound-probe-'));
     const exactBoundDue = Date.parse('2020-01-16T14:55:00.000Z');
     const beforeBoundReminder = reminderAttempts.length;

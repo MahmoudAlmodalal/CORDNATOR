@@ -4321,3 +4321,30 @@ test('unmarked explicit-minute bounds and approximate clocks retain the date but
   }
   assert.equal(parseDue('التسليم بكرا ١٧ وخمس دقائق',anchor).dueAt,'2027-01-01T15:05:00.000Z');
 });
+
+
+test('explicit written-minute delivery windows keep the known day and ask for one exact clock', () => {
+  const anchor='2026-12-31T13:00:00Z';
+  for (const range of [
+    'بين ١٧ وخمس دقائق و١٨ ودقيقتين',
+    'من ١٧ وخمس دقائق إلى ١٨ ودقيقتين',
+    'بين الساعة ١٧ وخمس دقائق والساعة ١٨ ودقيقتين',
+    'بين 17:05 و١٨ ودقيقتين',
+    'من الساعة ١٧ إلا دقيقتين إلى 18:02',
+    '١٧ وخمس دقائق لحد ١٨ ودقيقتين',
+    'الساعة خمسة وخمس دقائق مساء إلى ١٨ ودقيقتين',
+  ]) {
+    const result=parseDue('أرسل التقرير بكرا '+range,anchor);
+    assert.equal(result.dueAt,null,range);
+    assert.equal(result.draft?.day,'2027-01-01',range);
+    assert.equal(result.draft?.hour,null,range);
+    assert.equal(result.draft?.clockRangeReview,true,range);
+    assert.equal(deadlineReplyRange(range),'clock',range);
+    assert.equal(enterDueTime(result.draft,'١٨:٠٢').dueAt,'2027-01-01T16:02:00.000Z');
+  }
+  for (const wording of ['بين ١٧ وخمس صفحات و١٨ وصفحتين','من ١٧ وخمس دقائق إلى ١٨ صفحة','١٧ وخمس دقائق أو ١٨ ودقيقتين']) {
+    assert.equal(deadlineReplyRange(wording),null,wording);
+  }
+  assert.equal(parseDue('أرسل التقرير بكرا ١٧ وخمس دقائق',anchor).dueAt,'2027-01-01T15:05:00.000Z');
+  assert.equal(parseDue('أرسل التقرير بكرا الساعة ١٧:٠٠ بعد قراءة ٤ إلى ٥ صفحات',anchor).dueAt,'2027-01-01T15:00:00.000Z');
+});

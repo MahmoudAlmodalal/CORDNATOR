@@ -928,7 +928,11 @@ const replacedMixedClock = dayPhrase(String.raw`(?:${markedReplacementClock}${re
 const compactDeliveryClockRange = String.raw`${writtenRangeEndpoint}(?:${dateRangeConnector}${writtenRangeEndpoint}|${inlineSpace}للساع[ةه]\s*${markedHourValue})`;
 const bareEndpointEnd = String.raw`(?:${compactRangeEnd}|(?=${inlineSpace}بتوقيت(?![\p{L}\p{M}\p{N}_])))`;
 const abbreviatedClockRange = String.raw`(?:${writtenRangeEndpoint}${rangeWordConnector}${bareRangeHour}|${bareRangeHour}${rangeWordConnector}${writtenRangeEndpoint})${bareEndpointEnd}`;
-const deliveryClockRange = dayPhrase(String.raw`(?:بين\s+(?:${clockRange(betweenClockSeparator)}|${fractionalClockRange(betweenClockSeparator)})|من\s+(?:${clockRange(fromClockSeparator)}|${fractionalClockRange(fromClockSeparator)}|${colloquialFromClockRange})|${compactDeliveryClockRange}|${abbreviatedClockRange})`);
+// Written minute endpoints have their own unit, so a label or period is
+// optional. Still require another recognizable clock, never a page count.
+const explicitMinuteRangeEndpoint = String.raw`(?:${clockLabel})?${explicitMinuteAtom}${clockPeriodSuffix}`;
+const explicitMinuteRange = separator => String.raw`(?:${explicitMinuteRangeEndpoint}${separator}(?:${explicitMinuteRangeEndpoint}|${writtenRangeEndpoint})|${writtenRangeEndpoint}${separator}${explicitMinuteRangeEndpoint})`;
+const deliveryClockRange = dayPhrase(String.raw`(?:بين\s+(?:${explicitMinuteRange(betweenClockSeparator)}|${clockRange(betweenClockSeparator)}|${fractionalClockRange(betweenClockSeparator)})|من\s+(?:${explicitMinuteRange(rangeWordConnector)}|${clockRange(fromClockSeparator)}|${fractionalClockRange(fromClockSeparator)}|${colloquialFromClockRange})|${explicitMinuteRange(dateRangeConnector)}|${compactDeliveryClockRange}|${abbreviatedClockRange})`);
 const rangeReplyEnd = String.raw`[^\S\r\n\u2028\u2029]*[.!؟?]*$`;
 const dateRangeReply = new RegExp(String.raw`^(?:${calendarDaySpan.source}|${numberedCalendarDaySpan.source}(?:${inlineSpace}(?:القادم[ةه]?|المقبل[ةه]?|\d{4}))?)${dayEndpointClock}${rangeReplyEnd}`, 'u');
 const clockRangeReply = new RegExp(String.raw`^${deliveryClockRange.source}${rangeReplyEnd}`, 'u');
