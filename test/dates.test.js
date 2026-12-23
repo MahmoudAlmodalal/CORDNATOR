@@ -4348,3 +4348,20 @@ test('explicit written-minute delivery windows keep the known day and ask for on
   assert.equal(parseDue('أرسل التقرير بكرا ١٧ وخمس دقائق',anchor).dueAt,'2027-01-01T15:05:00.000Z');
   assert.equal(parseDue('أرسل التقرير بكرا الساعة ١٧:٠٠ بعد قراءة ٤ إلى ٥ صفحات',anchor).dueAt,'2027-01-01T15:00:00.000Z');
 });
+
+
+test('a separate later meeting cannot replace a date-adjacent written delivery clock', () => {
+  const anchor='2026-12-31T13:00:00Z';
+  for (const context of ['وبعدها اجتماع الساعة ١٨','ثم لقاء الساعة ١٨','اجتماع الساعة ١٨','وبعدها اجتماع الساعة ١٨ بتوقيت دبي']) {
+    const text='أرسل التقرير بكرا ١٧ وخمس دقائق، '+context;
+    assert.equal(parseDue(text,anchor).dueAt,'2027-01-01T15:05:00.000Z',text);
+  }
+  const pending=parseDue('أرسل التقرير بكرا خمسة وخمس دقائق، وبعدها اجتماع الساعة ٦',anchor);
+  assert.equal(pending.dueAt,null);
+  assert.equal(pending.draft?.hour,5);
+  assert.equal(pending.draft?.minute,5);
+  assert.equal(clarifyDue(pending.draft,'pm').dueAt,'2027-01-01T15:05:00.000Z');
+  assert.equal(parseDue('أرسل التقرير بعد الاجتماع بكرا ١٧ وخمس دقائق',anchor).dueAt,null);
+  assert.equal(parseDue('أرسل التقرير بكرا الساعة ١٧ وخمس دقائق، وبعدها اجتماع الساعة ١٨',anchor).dueAt,'2027-01-01T15:05:00.000Z');
+  assert.equal(parseDue('اجتماع بكرا ١٨ ودقيقتين؛ موعد التسليم بكرا ١٧ وخمس دقائق',anchor).dueAt,'2027-01-01T15:05:00.000Z');
+});

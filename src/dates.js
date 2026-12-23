@@ -1294,6 +1294,21 @@ function separateDeliveryClause(normalized, anchor) {
       (isSeparateEvent(clause, anchor) || isSeparateAvailability(clause, anchor) || afterAnnualReportTitle(clause) === ''));
     return separateContext ? { competingClauses: true } : null;
   }
+  // A self-contained delivery clock can precede a separately stated
+  // meeting. Keep the clock's written minutes rather than borrowing the
+  // meeting's marked hour. Do not discard a competing delivery claim.
+  const [first, second] = clauses;
+  const event = second.replace(/^(?:و?بعدها|ثم)[^\S\r\n]+/u, '');
+  const session = separateSession.exec(event);
+  const details = session?.index === 0 ? event.slice(session[0].length) : '';
+  if (deliveryInstruction.test(first) && !hasOtherEventMention(first) &&
+      !inlineDayCorrection.test(first) && !alternativeDays.test(first) &&
+      new Set(calendarCandidates(first, anchor)).size === 1 && calendarCandidates(first, anchor)[0] &&
+      dateAdjacentClocks(first).some(clock => explicitMinuteClock.test(clock[2] ?? '')) &&
+      details && !embeddedDelivery.test(details) && !embeddedDeliveryPromise.test(details) &&
+      !inlineDayCorrection.test(details) && isSeparateEvent(event, anchor)) {
+    return { text: first };
+  }
   const delivery = clauses.filter(clause => {
     if (deliveryLabel.test(clause)) return true;
     const offset = deliveryInstruction.test(clause) && calendarOffset.exec(clause);
