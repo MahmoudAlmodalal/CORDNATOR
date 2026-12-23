@@ -1145,6 +1145,40 @@ test('tomorrow in the passive delivery clause is not a report of completed work'
   assert.equal(candidates(db, 'a')[0].status, 'done');
 });
 
+test('ambiguous relative delivery times stay open, without reinterpreting past elapsed time', t => {
+  const { db, incoming } = fixture(t);
+  const due = '2026-05-12T08:00:00.000Z';
+  db.prepare('UPDATE tasks SET due_at=?, last_reminder_for=? WHERE id=1').run(due, due);
+  db.exec("INSERT INTO tasks (id, trainer_id, title) VALUES (2, 'a', 'تقرير المتابعة')");
+  for (const text of ['تم رفع التقرير بعد ساعة', 'الملف انرفع بعد ساعتين',
+    'تقرير الحضور انبعت بعد ٥ دقايق', 'اتسلّم تقرير الحضور بعد شوي',
+    'تم رفع التقرير بعد نص ساعة', 'تم رفع التقرير خلال ٢٠ دقيقة من الآن',
+    'تم رفع تقرير الحضور بعد ساعة من هسه']) {
+    assert.equal(classify(text), 'reply', text);
+    assert.equal(replyOutcome(text), 'followup', text);
+  }
+  for (const text of ['تم رفع التقرير قبل ساعة', 'تم رفع التقرير من ساعة',
+    'تم رفع التقرير بعد ساعة من استلامه', 'تم رفع التقرير خلال ٢٠ دقيقة',
+    'انبعت التقرير لاجتماع بعد ساعة', 'انبعت التقرير، والعرض بعد ساعة']) {
+    assert.equal(replyOutcome(text), 'done', text);
+  }
+  const pending = prepareReply(db, incoming(3, 'تم رفع تقرير الحضور بعد ساعة'));
+  assert.equal(pending.candidate_id, 1);
+  assert.equal(pending.outcome, 'followup');
+  const saved = () => db.prepare('SELECT status, due_at, last_reminder_for FROM tasks WHERE id=1').get();
+  assert.equal(saved().status, 'waiting');
+  confirmReply(db, 3, 1);
+  assert.deepEqual({ ...saved() }, { status: 'following', due_at: due, last_reminder_for: due });
+  const done = prepareReply(db, incoming(4, 'تم رفع تقرير الحضور بعد ساعة من استلامه'));
+  assert.equal(done.outcome, 'done');
+  assert.equal(saved().status, 'following');
+  confirmReply(db, 4, 1);
+  assert.equal(saved().status, 'done');
+  assert.equal(db.prepare('SELECT status FROM tasks WHERE id=2').get().status, 'waiting');
+  db.exec('DELETE FROM tasks WHERE id=2');
+  assert.equal(prepareReply(db, incoming(5, 'تقرير المتابعة انبعت بعد ساعة')).candidate_id, null);
+});
+
 test('explicit passive delivery plans can be linked without closing or rescheduling the task', t => {
   const { db, incoming } = fixture(t);
   const due = '2026-12-15T14:00:00.000Z';

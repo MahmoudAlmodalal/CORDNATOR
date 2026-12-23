@@ -4,7 +4,7 @@ const { sqlExactInstant, sqlDeadline } = require('./sql-timestamps');
 const { validCalendarDay } = require('./dates');
 const { analysisText, messageBodyForIntent, startsWithQuestion, completionReport, findReportedDelivery, stripPoliteDelivery, startsWithConditionalCompletion,
   startsWithUncertainCompletion, startsWithPlannedDelivery, startsWithInProgressDelivery, colloquialFollowupReport,
-  startsWithNegatedDelivery, passiveDeliveryHasFutureTiming, attachmentAccessIssue, definiteLink, linkNoun, linkExpiry, brokenOrDeletedLink,
+  startsWithNegatedDelivery, passiveDeliveryHasFutureTiming, relativeTimedDelivery, attachmentAccessIssue, definiteLink, linkNoun, linkExpiry, brokenOrDeletedLink,
   sentAttachmentReference, namedReportTitle, ordinalVideo,
   startsWithAccessFailure, isAttachmentAccessFollowup, namedReportWithAccessFault, parseLinkIssueContinuation, parseLinkProblemNotice, parseReportAttachmentNotice, attachmentNotReceived,
   attachmentUploadFailure, attachmentTransferNoun, deliveryAfterAccessUpdate, accessUpdateDeliverySubject, accessUpdateTail, normalizePermissionScreenPunctuation } = require('./arabic-message');
@@ -1050,6 +1050,10 @@ function partialAccessResendTitle(words) {
 
 function deliverySubjectForReply(reply) {
   const words = stripPoliteDelivery(messageBodyForIntent(reply.original_text)).replace(/[أإآ]/gu, 'ا');
+  const timedReport = relativeTimedDelivery(words)?.subject;
+  if (timedReport && specificReportTitle.test(timedReport)) {
+    return { names: [timedReport], standalone: true, requireMatch: true };
+  }
   const promisedReport = colloquialFollowupReport(words);
   if (promisedReport) return { names: [promisedReport], standalone: true, requireMatch: true };
   const attachment = parseReportAttachmentNotice(words);

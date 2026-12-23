@@ -37,11 +37,23 @@ const passiveDeliveryLead = new RegExp(String.raw`^(?:[وف]\s*)?(?:(?<leadingSu
 // Keep a directly stated delivery time separate from a report *for* tomorrow's meeting.
 const passiveFutureTiming = new RegExp(String.raw`^(?:${namedDeliverySubject}\s+)?(?:بعد\s+)?(?:بكرا|بكرة|غدا)(?=\s|$)`, 'u');
 const formalDeliveryLead = /^(?:[وف]\s*)?تم\s+(?:ال)?(?:[اأإآ]رسال|تسليم|رفع|[اأإآ]نجاز)(?=$|[^\p{L}\p{M}\p{N}_])/u;
+// Without an explicit past reference, an isolated "after an hour" is
+// ambiguous. Keep it pending. "Within an hour" needs an explicit "from now".
+const deliveryInterval = String.raw`(?:شوي[ةه]?|(?:نصف|نص)\s+ساع[ةه]|دقيق(?:[ةه]|تين)|ساع(?:[ةه]|تين)|[0-9٠-٩۰-۹]{1,3}\s+(?:دقيق[ةه]|دقائق|دقايق|ساع[ةه]|ساعات))`;
+const fromNow = String.raw`من\s+(?:ال[اآ]ن|هسه|هلا)`;
+const relativeDeliveryTiming = new RegExp(String.raw`^(?:(?<subject>${namedDeliverySubject})\s+)?(?:بعد\s+${deliveryInterval}(?:\s+${fromNow})?|خلال\s+${deliveryInterval}\s+${fromNow})[.،,؛;!]*$`, 'u');
+function relativeTimedDelivery(normalized) {
+  const report = passiveDeliveryLead.exec(normalized) ?? formalDeliveryLead.exec(normalized);
+  if (!report) return null;
+  const timing = relativeDeliveryTiming.exec(normalized.slice(report[0].length).trim());
+  if (!timing) return null;
+  return { subject: report.groups?.leadingSubject ?? timing.groups.subject };
+}
 function passiveDeliveryHasFutureTiming(normalized) {
   const report = passiveDeliveryLead.exec(normalized) ?? formalDeliveryLead.exec(normalized);
   if (!report) return false;
   const clause = normalized.slice(report[0].length).split(/[.،,؛;!]/u, 1)[0].trim();
-  return passiveFutureTiming.test(clause);
+  return passiveFutureTiming.test(clause) || relativeTimedDelivery(normalized) != null;
 }
 const findReportedDelivery = normalized =>
   passiveDeliveryLead.exec(normalized) ?? joinedCompletion.exec(normalized) ?? completionReport.exec(normalized);
@@ -232,7 +244,7 @@ const startsWithUncertainCompletion = normalized => completionAfterLead(normaliz
 
 module.exports = { analysisText, messageBodyForIntent, stripOpeningGreeting, politeRequest, startsWithQuestion, completionReport, findReportedDelivery, stripPoliteDelivery,
   startsWithConditionalCompletion, startsWithUncertainCompletion, startsWithPlannedDelivery,
-  startsWithInProgressDelivery, colloquialFollowupReport, startsWithDeliveryReply, startsWithNegatedDelivery, passiveDeliveryHasFutureTiming,
+  startsWithInProgressDelivery, colloquialFollowupReport, startsWithDeliveryReply, startsWithNegatedDelivery, passiveDeliveryHasFutureTiming, relativeTimedDelivery,
   attachmentAccessIssue, definiteLink, linkNoun, linkExpiry, brokenOrDeletedLink, sentAttachmentReference, namedReportTitle, ordinalVideo,
   startsWithAccessFailure, isAttachmentAccessFollowup, namedReportWithAccessFault, parseLinkIssueContinuation, parseLinkProblemNotice, parseReportAttachmentNotice, attachmentNotReceived, attachmentUploadFailure, attachmentTransferNoun,
   deliveryAfterAccessUpdate, accessUpdateDeliverySubject, accessUpdateTail, normalizePermissionScreenPunctuation };
