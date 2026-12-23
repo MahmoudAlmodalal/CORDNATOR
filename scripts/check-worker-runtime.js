@@ -5079,6 +5079,34 @@ async function check(bundle, tooling, deliveryShard, deliveryScenarios) {
       console.log('Local workerd sent one ' + writtenFixture.name + ' reminder at ' + writtenFixture.clock + ' Jerusalem time after restart, never before it.');
     }
 
+    stateDir = mkdtempSync(join(dataDir, 'unmarked-minute-bound-probe-'));
+    const exactBoundDue = Date.parse('2020-01-16T14:55:00.000Z');
+    const beforeBoundReminder = reminderAttempts.length;
+    runtime = boot({}, exactBoundDue - 1);
+    await webhook({ ...datedRequest, message_id: 2108, text: 'أرسل التقرير بكرا قبل ١٧ وخمس دقائق' });
+    const boundCard = 100 + sends.length;
+    assert.match(sends.at(-1).text, /^الموعد: غير محدد$/mu);
+    await tick(200);
+    assert.equal(reminderAttempts.length, beforeBoundReminder);
+    await runtime.dispose();
+    runtime = boot({}, exactBoundDue - 1);
+    await tick(200);
+    assert.equal(reminderAttempts.length, beforeBoundReminder);
+    const exactBoundReply = { message_id: 2109, text: '١٦:٥٥', reply_to_message: { message_id: boundCard } };
+    await webhook(exactBoundReply);
+    assert.equal(edits.at(-1).message_id, boundCard);
+    assert.match(edits.at(-1).text, /^الموعد: 2020-01-16 16:55$/mu);
+    await tick(200);
+    assert.equal(reminderAttempts.length, beforeBoundReminder);
+    await runtime.dispose();
+    runtime = boot({}, exactBoundDue);
+    await tick(200);
+    await tick(200);
+    assert.deepEqual(reminderAttempts.slice(beforeBoundReminder).map(msg => msg.reply_parameters?.message_id), [boundCard]);
+    await runtime.dispose();
+    runtime = undefined;
+    console.log('Local workerd waited for an exact time before the unmarked bound, then sent one reminder at 16:55.');
+
     stateDir = mkdtempSync(join(dataDir, 'unqualified-twelve-hour-probe-'));
     const chosenPeriodDue = Date.parse('2020-01-16T15:05:00.000Z');
     const beforePeriodReminder = reminderAttempts.length;

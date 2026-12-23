@@ -811,7 +811,8 @@ const dateAdjacentClock = dayPhrase(String.raw`(?:${fullDateEndpoint}|${relative
 const unmarkedMinuteHour = String.raw`(?:[01]?\d|2[0-3]|${inlineNamedHour})`;
 const explicitMinuteFraction = String.raw`(?:${subtractMinutes}|${writtenMinuteSuffix}|${minuteAfterAnd}\d+${inlineClockFractionGap}${minuteUnit}(?![\p{L}\p{M}\p{N}_]))`;
 const explicitMinuteClock = new RegExp(String.raw`^${explicitMinuteFraction}$`, 'u');
-const alternateExplicitMinuteClock = new RegExp(String.raw`^${inlineClockFractionGap}[،,]?${inlineClockFractionGap}(?:او|بدل(?:ا${inlineSpace}من)?|/)\s*${unmarkedMinuteHour}${inlineSpace}${explicitMinuteFraction}`, 'u');
+const explicitMinuteAtom = String.raw`(?:${unmarkedMinuteHour}${inlineSpace}${explicitMinuteFraction})`;
+const alternateExplicitMinuteClock = new RegExp(String.raw`^${inlineClockFractionGap}[،,]?${inlineClockFractionGap}(?:او|بدل(?:ا${inlineSpace}من)?|/)\s*${explicitMinuteAtom}`, 'u');
 const dateAdjacentExplicitMinutes = dayPhrase(String.raw`(?:${fullDateEndpoint}|${relativeDayEndpoint})${inlineSpace}(?<clock>(?<hour>${unmarkedMinuteHour})${inlineSpace}(?<fraction>${explicitMinuteFraction}))`, 'gu');
 function bareClockMatch(match) {
   const { clock, hour, fraction } = match.groups;
@@ -840,7 +841,7 @@ const allLabeledClocks = new RegExp(labeledClock.source, 'gu');
 // An offset with a colon is not itself a clock for the adjacency check.
 const allUnlabelledExactClocks = /(?<![\d:+−-])(?:[01]?\d|2[0-3]):[0-5]\d(?![\w:])/gu;
 const clockBoundPrefix = new RegExp(String.raw`(?<![\p{L}\p{M}\p{N}_])(?:قبل|بعد)${inlineSpace}$`, 'u');
-const dateAdjacentBareClockBound = dayPhrase(String.raw`(?:${fullDateEndpoint}|${relativeDayEndpoint})${inlineSpace}(?:قبل|بعد)${inlineSpace}${bareClockAtom}(?=${adjacentClockPeriod})`, 'gu');
+const dateAdjacentBareClockBound = dayPhrase(String.raw`(?:${fullDateEndpoint}|${relativeDayEndpoint})${inlineSpace}(?:قبل|بعد)${inlineSpace}(?:${explicitMinuteAtom}|${bareClockAtom}(?=${adjacentClockPeriod}))`, 'gu');
 function hasClockBound(text, day) {
   const isBound = match => !/[\r\n\u2028\u2029]/u.test(match[0]) && clockBoundPrefix.test(text.slice(0, match.index));
   for (const matches of [text.matchAll(allLabeledClocks), text.matchAll(allUnlabelledExactClocks)]) {
@@ -858,7 +859,7 @@ function hasClockBound(text, day) {
 const approximateClockWord = String.raw`(?:حوالي|حوالى|قراب[ةه]|تقريبا)`;
 const approximateClockPrefix = new RegExp(String.raw`(?<![\p{L}\p{M}\p{N}_])${approximateClockWord}${inlineSpace}$`, 'u');
 const approximateClockSuffix = new RegExp(String.raw`^(?:${adjacentClockPeriod})?${inlineSpace}${approximateClockWord}(?![\p{L}\p{M}\p{N}_])`, 'u');
-const approximateBareClock = dayPhrase(String.raw`(?:${fullDateEndpoint}|${relativeDayEndpoint})${inlineSpace}${approximateClockWord}${inlineSpace}${bareClockAtom}(?=${adjacentClockPeriod})`);
+const approximateBareClock = dayPhrase(String.raw`(?:${fullDateEndpoint}|${relativeDayEndpoint})${inlineSpace}${approximateClockWord}${inlineSpace}(?:${explicitMinuteAtom}|${bareClockAtom}(?=${adjacentClockPeriod}))`);
 const approximateLabeledClock = new RegExp(String.raw`(?<![\p{L}\p{M}\p{N}_])الساع[ةه]${inlineSpace}${approximateClockWord}${inlineSpace}(?:${exactClock}|${bareClockAtom})(?![\p{L}\p{M}\p{N}_:])`, 'u');
 const approximatePageCountSuffix = new RegExp(String.raw`^(?:${adjacentClockPeriod})?${inlineSpace}${approximateClockWord}${inlineSpace}\d+${inlineSpace}(?:صفح[ةه]|صفحات|ورق[ةه]|اوراق)(?![\p{L}\p{M}\p{N}_])`, 'u');
 function isApproximateDeliveryClock(text, clock, day) {

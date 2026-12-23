@@ -4296,3 +4296,28 @@ test('unmarked twelve-hour clocks with explicit minutes wait for a period instea
   assert.equal(foreign.dueAt,null);
   assert.equal(foreign.draft?.zoneReview,true);
 });
+
+
+test('unmarked explicit-minute bounds and approximate clocks retain the date but need an exact time', () => {
+  const anchor='2026-12-31T13:00:00Z';
+  for (const date of ['بكرا','٢٠٢٧-٠١-٠١']) {
+    for (const clause of ['قبل ١٧ وخمس دقائق','بعد ١٧ ودقيقتين','قبل خمسة إلا دقيقتين','بعد ١٧ و٢٥ دقيقة']) {
+      const result=parseDue('التسليم '+date+' '+clause,anchor);
+      assert.equal(result.dueAt,null,clause);
+      assert.equal(result.draft?.day,'2027-01-01',clause);
+      assert.equal(result.draft?.hour,null,clause);
+      assert.equal(result.draft?.clockBoundReview,true,clause);
+      assert.equal(enterDueTime(result.draft,'١٦:٥٥').dueAt,'2027-01-01T14:55:00.000Z');
+    }
+    for (const clause of ['حوالي ١٧ وخمس دقائق','تقريباً ١٧ وخمس دقائق','قرابة خمسة ودقيقتين','١٧ وخمس دقائق تقريباً']) {
+      const result=parseDue('التسليم '+date+' '+clause,anchor);
+      assert.equal(result.dueAt,null,clause);
+      assert.equal(result.draft?.day,'2027-01-01',clause);
+      assert.equal(result.draft?.hour,null,clause);
+    }
+  }
+  for (const clause of ['حوالي ١٧ صفحة','حوالي ١٧ وخمس صفحات','قبل ١٧ وخمس صفحات']) {
+    assert.equal(parseDue('التسليم بكرا '+clause,anchor).dueAt,'2027-01-01T21:59:00.000Z',clause);
+  }
+  assert.equal(parseDue('التسليم بكرا ١٧ وخمس دقائق',anchor).dueAt,'2027-01-01T15:05:00.000Z');
+});
