@@ -329,6 +329,24 @@ function writePlan(requests, sheet, plans, protectedDeadlines, staleDeadlines, p
   if (sections.map(section => section.week).join(',') !== '1,2,3,4') {
     throw new TemplateError('Invalid trainer plan sections', 'plan_sections');
   }
+  // The older template may omit the last three headings. Do not guess
+  // unknown labels, but an explicitly recognized heading in the wrong
+  // column proves that the fixed-coordinate writes would be unsafe.
+  const headingColumns = new Map([
+    ['نوع المهمة', 0], ['المطلوب بالتحديد', 1],
+    ['اخر موعد للتسليم', 2], ['موعد التسليم', 2],
+    ['الحالة', 3], ['حالة التسليم', 3], ['ملاحظات المشرف', 4],
+  ]);
+  for (const { index, week } of sections) {
+    const headers = cellsOf(rows, index + 1);
+    for (let column = 2; column < 5; column++) {
+      const expected = headingColumns.get(sheetText(textOf(headers[column])));
+      if (expected !== undefined && expected !== column) {
+        const position = `${String.fromCharCode(65 + column)}${index + 2}`;
+        throw new TemplateError('Plan heading is in the wrong column', 'plan_header_column_mismatch', week, position);
+      }
+    }
+  }
   // Overflow inserts use an existing task slot as their format seed.
   // If the rows between weeks were deleted, end - 1 could be the header
   // or even a row before it. Do not insert into a malformed section.

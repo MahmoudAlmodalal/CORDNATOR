@@ -10478,3 +10478,66 @@ test('old protected status after a cross-month move is reported in the source wo
   assert.deepEqual(writes,[ids[0]]);
   assert.equal(newRows.filter(r=>r.values?.some(c=>c?.note?.includes('|plan:1|'))).length,1);
 });
+
+test('recognized plan headings in the wrong columns prevent writing under swapped labels',async t=>{
+  const db=openDb();t.after(()=>db.close());
+  const trainers=[
+    {id:'a',name:'مدرب أول',google_sheets:{'2026-01':'synthetic-private-first'}},
+    {id:'b',name:'مدرب ثان',google_sheets:{'2026-01':'synthetic-private-second'}},
+  ];
+  loadTrainers(db,trainers);
+  db.exec(`INSERT INTO tasks(id,trainer_id,title,due_at) VALUES
+    (1,'a','private fixture first','2026-01-02T10:00:00Z'),(2,'b','private fixture second','2026-01-02T10:00:00Z');
+    INSERT INTO messages(id,message_key,trainer_id,type,review,task_id,original_text,received_at) VALUES
+    (1,'fixture:1','a','request','recorded',1,'يرجى إرسال التقرير','2026-01-01T10:00:00Z'),
+    (2,'fixture:2','b','request','recorded',2,'يرجى إرسال التقرير','2026-01-01T10:00:00Z');`);
+  const books=trainers.map(trainer=>fakeWorkbook(trainer.name,1,2026)),ids=trainers.map(x=>x.google_sheets['2026-01']);
+  const [first,second]=books,rows=first.workbook.sheets[0].data[0].rowData,other=second.workbook.sheets[0].data[0].rowData;
+  const headers=rows[4].values;
+  headers[2]=cell('الحالة');headers[3]=cell('آخِر موعد للتسليم');headers[4]=cell('ملاحظات المشرف');
+  let now=Date.parse('2026-01-01T12:00:00Z'),writes=[];
+  const sync=()=>syncTrainerSheets(db,sheetTargets(trainers),{
+    async read(id){return structuredClone(books[ids.indexOf(id)].workbook);},
+    async write(id,requests){writes.push(id);applyCellChanges(books[ids.indexOf(id)].workbook,requests);},
+  },new Date(now),()=>now);
+  const status=()=>sheetSyncStatus(db,ids[0],now);
+  const report=async message_id=>{
+    const m={message_id,text:'/sync 2026-01',chat:{id:7,type:'private'}},out=[];
+    await sendSyncReport(db,trainers,m,parseSyncRequest(m),async text=>out.push(text),()=>now);
+    const text=out.join('\n');assert.doesNotMatch(text,/synthetic-private|private fixture|\|plan:|[a-f0-9]{64}/u);return text;
+  };
+  const swapped=structuredClone(first.workbook);
+  await assert.rejects(sync(),/Plan heading is in the wrong column/u);
+  assert.deepEqual(first.workbook,swapped);
+  assert.deepEqual(writes,[ids[1]]);
+  assert.equal(status().lastSuccess,undefined);
+  assert.match(await report(1),/عنوان عمود معروف في غير موضعه[^\n]+الأسبوع 1[^\n]+C5[^\n]+لم تُكتب تغييرات/u);
+  [headers[2],headers[3]]=[headers[3],headers[2]];
+  // Unknown/manual and omitted headings remain compatible.
+  rows[10].values[2]=cell('عنوان داخلي تجريبي');
+  now+=60000;await sync();
+  assert.deepEqual(writes,[ids[1],ids[0]]);
+  assert.equal(rows[5].values[2].userEnteredValue.stringValue,'2026-01-02 12:00');
+  assert.equal(rows[5].values[3].userEnteredValue.stringValue,'لم يبدأ');
+  const success=status().lastSuccess;
+  now+=60000;db.exec("UPDATE tasks SET due_at='2026-01-03T10:00:00Z'");
+  writes=[];
+  for(const [column,label] of [[2,'حَالَة التسليم'],[3,'ملاحظات المشرف'],[4,'موعد التسليم'],[4,'نوع المهمة']]){
+    const original=headers[column];headers[column]=cell(label);
+    const before=structuredClone(first.workbook);
+    await assert.rejects(sync(),/Plan heading is in the wrong column/u);
+    assert.deepEqual(writes,[ids[1]]);
+    assert.deepEqual(first.workbook,before);
+    assert.equal(status().lastSuccess,success);
+    assert.equal(status().issue.cell,String.fromCharCode(65+column)+'5');
+    headers[column]=original;
+  }
+  assert.equal(other[5].values[2].userEnteredValue.stringValue,'2026-01-03 12:00');
+  now+=60000;await sync();
+  assert.deepEqual(writes,[ids[1],ids[0]]);
+  assert.equal(rows[5].values[2].userEnteredValue.stringValue,'2026-01-03 12:00');
+  assert.equal(rows[5].values[3].userEnteredValue.stringValue,'لم يبدأ');
+  assert.deepEqual(rows[10].values[2],cell('عنوان داخلي تجريبي'));
+  assert.equal(status().issue,undefined);
+  await sync();assert.deepEqual(writes,[ids[1],ids[0]]);
+});
