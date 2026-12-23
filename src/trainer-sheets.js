@@ -296,6 +296,11 @@ function writePlan(requests, sheet, plans, protectedDeadlines, staleDeadlines) {
   // Do not duplicate it or clear the ambiguous copy.
   for (const [row, entry] of rows.entries()) {
     const inSection = sections.some(section => row >= section.start && row < section.end);
+    // A KPI cell moved into the active plan is still owned data, not a
+    // manual note. Updating the KPI tab could otherwise create a duplicate.
+    if ((entry.values ?? []).some(cell => owner(cell)?.key.startsWith('kpi:'))) {
+      throw new TemplateError('KPI marker is on the active plan tab', 'plan_kpi_marker', null, `B${row + 1}`);
+    }
     if ((entry.values ?? []).some((cell, column) =>
       (!inSection || column >= 5) && owner(cell)?.key.startsWith('plan:'))) {
       throw new TemplateError('Plan task marker is outside expected task slots', 'plan_marker_outside_section', null, `B${row + 1}`);

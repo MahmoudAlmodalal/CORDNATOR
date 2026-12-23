@@ -89,6 +89,7 @@ function describeIssue(issue) {
     case 'plan_trainer_name': return 'اسم المدرب في B2 لا يطابق دليل المدربين؛ راجع خلية الاسم في تبويب الخطة';
     case 'plan_header': return 'راجع اسم تبويب الخطة واسم المدرب في B2';
     case 'plan_sections': return 'راجع ترتيب أقسام الأسابيع الأربعة وعناوينها في الخطة';
+    case 'plan_kpi_marker': return `علامة تقييم محفوظة في تبويب خطة المهام${cell ? '؛ راجع الصف عند' + cell : ''}. لم تُكتب تغييرات؛ راجع موضع الخلية في تبويب التقييم دون حذف الملاحظات`;
     case 'plan_marker_outside_section': return `ارتباط تكليف محفوظ خارج صفوف الخطة المتوقعة${cell ? '؛ راجع الصف عند' + cell : ''}. لم تُكتب تغييرات؛ راجع موضع الصف دون حذف الملاحظات`;
     case 'plan_row_duplicate': return `نفس التكليف مرتبط بصفّين في خطة المهام${cell}${other}؛ راجع ملاحظات الربط`;
     case 'plan_row_mixed': return `أكثر من تكليف مرتبط بصف واحد في خطة المهام${cell}؛ راجع ملاحظات الربط`;
