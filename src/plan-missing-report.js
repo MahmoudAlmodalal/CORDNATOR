@@ -5,7 +5,7 @@ const { isForwarded, usableMessageId } = require('./archive');
 const { readDirectory } = require('./db');
 const { sendCommandReply } = require('./command-reply');
 const { sheetTargets } = require('./trainer-sheets');
-const { unlinkedPlanMonths, unlinkedPlanTasks, unresolvedPlanWeeks } = require('./trainer-sheet-data');
+const { unlinkedPlanMonths, unlinkedPlanTasks, unresolvedPlanWeekPage } = require('./trainer-sheet-data');
 const { parseTrainerScope, trainersMatchingAlias, oneLineTrainerName } = require('./trainers');
 
 const digits = value => value.replace(/[٠-٩۰-۹]/gu, digit => String(digit.charCodeAt(0) & 15));
@@ -120,16 +120,18 @@ function buildConflicts(db, targets, trainer, month, after) {
   }
   const notice = foreignCursorNotice(db, conflictsCommand, month, trainer.id, after);
   if (notice) return notice;
-  const rows = unresolvedPlanWeeks(db, target, after, 11);
+  const { rows, total } = unresolvedPlanWeekPage(db, target, after, 11, after === 0);
   const name = displayTrainerName(trainer);
   const labels = { conflict: 'أسابيع متعارضة في الطلب', unsupported: 'الأسبوع خارج نطاق القالب',
     unreadable: 'اختيار الأسبوع المحفوظ غير قابل للقراءة', stale: 'اختيار الأسبوع المحفوظ لا يطابق الربط الحالي' };
   const page = rows.slice(0, 10);
+  const countLine = total == null ? [] : [`إجمالي تعارضات الأسابيع محليًا: ${total}`];
   const lines = page.length ? [`تعارضات أسابيع الخطة · ${name} · ${month} (بتوقيت القدس)`,
+    ...countLine, `عدد التعارضات في هذه الصفحة: ${page.length}`,
     ...page.map(({ id, problem, hasDraft, hasDueDraft }) => `• ${labels[problem]} · /planpreview ${id}` +
       (hasDraft ? ' · راجع مسودّة التصحيح قبل اختيار الأسبوع' : ` · للاختيار: /planweek ${id} مع رقم الأسبوع`) +
       (hasDueDraft ? ' · اختيار الموعد لم يُحفظ بعد؛ القائمة تخصّ الشهر المحفوظ' : ''))]
-    : ['لا توجد تعارضات أسابيع أخرى ضمن هذا العرض.'];
+    : ['لا توجد تعارضات أسابيع أخرى ضمن هذا العرض.', ...countLine];
   if (page.some(row => row.hasDraft)) lines.push(`مسودّات هذا المدرّب: /pending تصحيح id ${trainer.id}`);
   if (rows.length > 10) lines.push('التالي: ' + planConflictsCommand(month, trainer.id, rows[9].id));
   lines.push(`هذه قائمة محلية لتعارضات الأسابيع فقط. حالة الملف وأي مشكلة أخرى: ${sync}`);

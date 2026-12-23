@@ -5445,6 +5445,8 @@ test('/planconflicts privately pages current unresolved weeks for a linked train
   await request(command, api, 181);
   assert.equal(replies.length, 1);
   assert.equal(replies[0].replyTo, 181);
+  assert.match(replies[0].text, /^إجمالي تعارضات الأسابيع محليًا: 13$/mu);
+  assert.match(replies[0].text, /^عدد التعارضات في هذه الصفحة: 10$/mu);
   const ids = text => [...text.matchAll(/\/planpreview (\d+)/gu)].map(x => Number(x[1]));
   assert.deepEqual(ids(replies[0].text), [41,42,44,45,46,51,52,53,54,55]);
   assert.match(replies[0].text, /خارج نطاق القالب[^\n]+\/planpreview 42/u);
@@ -5459,14 +5461,18 @@ test('/planconflicts privately pages current unresolved weeks for a linked train
   assert.ok(next);
   await request(next, api, 182);
   assert.deepEqual(ids(replies.at(-1).text), [56,57,58]);
+  assert.match(replies.at(-1).text, /^عدد التعارضات في هذه الصفحة: 3$/mu);
+  assert.doesNotMatch(replies.at(-1).text, /إجمالي تعارضات الأسابيع/u);
   await request('/planconflicts 2026-02 id a', api, 183);
   assert.deepEqual(ids(replies.at(-1).text), [48]);
+  assert.match(replies.at(-1).text, /^إجمالي تعارضات الأسابيع محليًا: 1$/mu);
   assert.doesNotMatch(replies.at(-1).text, /اختيار الموعد لم يُحفظ بعد/u);
   await request('/planconflicts 2026-01 id b', api, 184);
   assert.deepEqual(ids(replies.at(-1).text), [49]);
   await request('/planconflicts ٢٠٢٦-٠٣ #أحمد بعد ١٠٠', api, 185);
   const noFile = replies.at(-1).text;
   assert.match(noFile, /لا يوجد ملف خطة مرتبط/u);
+  assert.doesNotMatch(noFile, /إجمالي تعارضات الأسابيع/u);
   const toMissing = noFile.match(/تكليفات تنتظر ربط الملف: (\/planmissing[^\n]+)$/mu)?.[1];
   assert.equal(toMissing, '/planmissing 2026-03 id a');
   await request(toMissing, api, 188);
@@ -5486,6 +5492,21 @@ test('/planconflicts privately pages current unresolved weeks for a linked train
     assert.doesNotMatch(text, /عنوان اختبار خاص|طلب خاص|private-|draft|[a-f0-9]{16}/u);
   }
   assert.deepEqual(snapshot(), before);
+  const moved = openDb(filename);
+  try { moved.prepare('UPDATE tasks SET due_at=? WHERE id=58').run('2026-02-10T12:00:00Z'); }
+  finally { moved.close(); }
+  await request(command, api, 191);
+  assert.match(replies.at(-1).text, /^إجمالي تعارضات الأسابيع محليًا: 12$/mu);
+  await request(next, api, 192);
+  assert.deepEqual(ids(replies.at(-1).text), [56,57]);
+  assert.match(replies.at(-1).text, /^عدد التعارضات في هذه الصفحة: 2$/mu);
+  const emptied = openDb(filename);
+  try { emptied.prepare('UPDATE tasks SET due_at=? WHERE id IN (41,42,44,45,46,51,52,53,54,55,56,57)').run('2026-02-10T12:00:00Z'); }
+  finally { emptied.close(); }
+  await request(command, api, 193);
+  assert.match(replies.at(-1).text, /^إجمالي تعارضات الأسابيع محليًا: 0$/mu);
+  assert.deepEqual(ids(replies.at(-1).text), []);
+
 });
 
 test('ambiguous plan report choices preserve the month but restart each trainer at page one', async t => {

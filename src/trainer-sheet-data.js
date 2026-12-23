@@ -685,7 +685,8 @@ function planMonthBounds(month) {
   return first !== null && end !== null && first < end ? [first, end] : null;
 }
 
-function unresolvedPlanWeeks(db, target, after, limit) {
+// First-page totals and bounded existence probes share the same resolver.
+function unresolvedPlanWeekPage(db, target, after, limit, countAll = false) {
   const { month, trainer } = target;
   const match = `SELECT t.id,m.original_text,m.message_key AS request_key,m.draft IS NOT NULL AS has_draft,
     t.due_draft IS NOT NULL AS has_due_draft,${planMonthInstant} AS instant FROM tasks t ${planRequestJoin}
@@ -695,7 +696,8 @@ function unresolvedPlanWeeks(db, target, after, limit) {
     ? db.prepare(`SELECT * FROM (${match}) WHERE instant>=? AND instant<? ORDER BY id`).iterate(trainer.id, after, ...bounds)
     : db.prepare(match + ' ORDER BY t.id').iterate(trainer.id, after);
   let readDecision;
-  const result = [];
+  const rows = [];
+  let total = 0;
   for (const task of matchingRows) {
     if (task.instant == null) continue;
     const destination = period(task.instant, 0);
@@ -705,10 +707,15 @@ function unresolvedPlanWeeks(db, target, after, limit) {
       return readDecision.get(planWeekDecisionKey(id))?.value;
     });
     if (decision.week !== null) continue;
-    result.push({ id: task.id, problem: decision.problem, hasDraft: Boolean(task.has_draft), hasDueDraft: Boolean(task.has_due_draft) });
-    if (result.length >= limit) break;
+    total++;
+    if (rows.length < limit) rows.push({ id: task.id, problem: decision.problem, hasDraft: Boolean(task.has_draft), hasDueDraft: Boolean(task.has_due_draft) });
+    if (!countAll && rows.length >= limit) break;
   }
-  return result;
+  return { rows, total: countAll ? total : null };
+}
+
+function unresolvedPlanWeeks(db, target, after, limit) {
+  return unresolvedPlanWeekPage(db, target, after, limit).rows;
 }
 
 function unlinkedPlanTasks(db, trainerId, linked, month, after, limit) {
@@ -856,4 +863,4 @@ function sheetRecordsByMonth(db, trainerId, months, now, targetsByMonth = new Ma
 }
 
 module.exports = { RecordDateError, RecordLinkError, PlanWeekConflictError, kpiEntry, inspectKpi, explicitKpiMonth, inspectKpiGroup, hasMultipleKpiScores, legacyRecordedKpiReason, legacyRecordedKpiRows, hasNumberedKpiHeading, groupedKpiCandidate, groupedKpiIds, groupedKpiAcknowledged, setGroupedKpiAcknowledged, invalidateGroupedKpiAcknowledgement, invalidGroupedKpiAcknowledgementCount, staleKpiHoldCounts, kpiLabels, kpiRow, explicitKpiArchiveDateStatus, implicitKpiPeriod, sheetRecordsByMonth,
-  sheetText, sheetWeek, unlinkedPlanMonths, unlinkedPlanTasks, unresolvedPlanWeeks, unlinkedKpiGroups, planPlacementPreview, currentPlanDate, currentKpiDate, unplacedKpiReviewSample, ineligiblePlanWeekChoiceCount, planWeekConflictContext, kpiHoldContext, kpiHoldCorrectionTrainer, archivedKpiHoldContext };
+  sheetText, sheetWeek, unlinkedPlanMonths, unlinkedPlanTasks, unresolvedPlanWeeks, unresolvedPlanWeekPage, unlinkedKpiGroups, planPlacementPreview, currentPlanDate, currentKpiDate, unplacedKpiReviewSample, ineligiblePlanWeekChoiceCount, planWeekConflictContext, kpiHoldContext, kpiHoldCorrectionTrainer, archivedKpiHoldContext };
