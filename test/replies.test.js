@@ -1201,6 +1201,39 @@ test('elapsed delivery timing keeps an exact named target or leaves it unpropose
   assert.ok(candidates(db, 'a').every(task => task.status === 'waiting'));
 });
 
+test('explicit future promises route the named report, not the newest task', t => {
+  const { db, incoming } = fixture(t);
+  const due = '2026-05-12T08:00:00.000Z';
+  db.prepare('UPDATE tasks SET due_at=?, last_reminder_for=? WHERE id=1').run(due, due);
+  db.exec("INSERT INTO tasks (id, trainer_id, title) VALUES (2, 'a', 'تقرير المتابعة')");
+  const replies = ['رح أرفع تقرير الحضور بكرا', 'راح أبعث تقرير الحضور بعد ساعة',
+    'تقرير الحضور رح ينبعت بكرا', 'سوف أسلّم تقرير الحضور غدًا',
+    'رح ينبعت تقرير الحضور اليوم', 'سأرفع تقرير الحضور', 'حاضر، رح أرفع تقرير الحضور الليلة'];
+  for (const [idx, text] of replies.entries()) {
+    assert.equal(classify(text), 'reply', text);
+    const row = prepareReply(db, incoming(10 + idx, text));
+    assert.equal(row.candidate_id, 1, text);
+    assert.equal(row.outcome, 'followup', text);
+  }
+  const unclear = ['رح أرفع تقرير الحضور الشهري بكرا', 'رح أرفع تقرير الحضور، وبعدين تقرير المتابعة',
+    'تقرير الحضور رح ينبعت بكرا وبعده تقرير المتابعة'];
+  for (const [idx, text] of unclear.entries()) {
+    const row = prepareReply(db, incoming(20 + idx, text));
+    assert.equal(row.candidate_id, null, text);
+    assert.equal(row.outcome, 'followup', text);
+  }
+  const generic = prepareReply(db, incoming(24, 'رح أرفع التقرير بكرا'));
+  assert.equal(generic.candidate_id, 2);
+  confirmReply(db, 10, 1);
+  const task = db.prepare('SELECT status,due_at,last_reminder_for FROM tasks WHERE id=1').get();
+  assert.deepEqual({ ...task }, { status: 'following', due_at: due, last_reminder_for: due });
+  assert.equal(db.prepare('SELECT status FROM tasks WHERE id=2').get().status, 'waiting');
+  db.exec("INSERT INTO tasks (id, trainer_id, title) VALUES (3, 'a', 'تقرير الحضور')");
+  assert.equal(prepareReply(db, incoming(25, replies[0])).candidate_id, null);
+  db.exec('DELETE FROM tasks WHERE id=2');
+  assert.equal(prepareReply(db, incoming(26, 'رح أرفع تقرير المتابعة بكرا')).candidate_id, null);
+});
+
 test('explicit passive delivery plans can be linked without closing or rescheduling the task', t => {
   const { db, incoming } = fixture(t);
   const due = '2026-12-15T14:00:00.000Z';

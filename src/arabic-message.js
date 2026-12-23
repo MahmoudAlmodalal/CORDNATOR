@@ -209,6 +209,26 @@ const customOngoingPromise = new RegExp(String.raw`${colloquialDeliveryLead}(?:�
 function customDatedPromise(words) {
   return customPromiseBeforeTime.exec(words) ?? customPromiseAfterTime.exec(words);
 }
+// Explicit future language establishes follow-up, not completion. Route
+// only a whole named report with a bounded tail; longer or mixed subjects
+// need manual selection rather than a recency-based suggestion.
+const explicitPromiseTiming = String.raw`(?:${colloquialDeliveryTime}|اليوم|الليل[ةه]|بعد\s+${deliveryInterval})`;
+const explicitPromiseTail = new RegExp(String.raw`^(?:\s+${explicitPromiseTiming})?${reportPromiseEnd}`, 'u');
+const promiseReportLead = /^تقرير(?=\s|$)/u;
+const promiseReportName = new RegExp(String.raw`^(${namedReportTitle})(?=$|[\s.،,؛;!])`, 'u');
+const frontedPromiseReport = new RegExp(String.raw`^${leadingConjunction}(${namedReportTitle})(?=\s)`, 'u');
+function explicitPromiseReport(normalized) {
+  const words = normalized.replace(politeRequest, '');
+  const promise = plannedDelivery.exec(words) ?? plannedPassiveDelivery.exec(words);
+  if (!promise) return undefined;
+  const rest = words.slice(promise[0].length);
+  const fronted = frontedPromiseReport.exec(promise[0])?.[1];
+  if (fronted) return explicitPromiseTail.test(rest) ? fronted : null;
+  const object = rest.trimStart();
+  if (!promiseReportLead.test(object)) return undefined;
+  const report = promiseReportName.exec(object);
+  return report && explicitPromiseTail.test(object.slice(report[0].length)) ? report[1] : null;
+}
 const exactFollowupReport = new RegExp(String.raw`^${namedReportTitle}$`, 'u');
 function colloquialFollowupReport(normalized) {
   const words = normalized.replace(politeRequest, '');
@@ -251,7 +271,7 @@ const startsWithUncertainCompletion = normalized => completionAfterLead(normaliz
 
 module.exports = { analysisText, messageBodyForIntent, stripOpeningGreeting, politeRequest, startsWithQuestion, completionReport, findReportedDelivery, stripPoliteDelivery,
   startsWithConditionalCompletion, startsWithUncertainCompletion, startsWithPlannedDelivery,
-  startsWithInProgressDelivery, colloquialFollowupReport, startsWithDeliveryReply, startsWithNegatedDelivery, passiveDeliveryHasFutureTiming, relativeTimedDelivery,
+  startsWithInProgressDelivery, colloquialFollowupReport, explicitPromiseReport, startsWithDeliveryReply, startsWithNegatedDelivery, passiveDeliveryHasFutureTiming, relativeTimedDelivery,
   attachmentAccessIssue, definiteLink, linkNoun, linkExpiry, brokenOrDeletedLink, sentAttachmentReference, namedReportTitle, ordinalVideo,
   startsWithAccessFailure, isAttachmentAccessFollowup, namedReportWithAccessFault, parseLinkIssueContinuation, parseLinkProblemNotice, parseReportAttachmentNotice, attachmentNotReceived, attachmentUploadFailure, attachmentTransferNoun,
   deliveryAfterAccessUpdate, accessUpdateDeliverySubject, accessUpdateTail, normalizePermissionScreenPunctuation };

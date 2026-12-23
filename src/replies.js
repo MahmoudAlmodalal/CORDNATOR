@@ -3,7 +3,7 @@
 const { sqlExactInstant, sqlDeadline } = require('./sql-timestamps');
 const { validCalendarDay } = require('./dates');
 const { analysisText, messageBodyForIntent, startsWithQuestion, completionReport, findReportedDelivery, stripPoliteDelivery, startsWithConditionalCompletion,
-  startsWithUncertainCompletion, startsWithPlannedDelivery, startsWithInProgressDelivery, colloquialFollowupReport,
+  startsWithUncertainCompletion, startsWithPlannedDelivery, startsWithInProgressDelivery, colloquialFollowupReport, explicitPromiseReport,
   startsWithNegatedDelivery, passiveDeliveryHasFutureTiming, relativeTimedDelivery, attachmentAccessIssue, definiteLink, linkNoun, linkExpiry, brokenOrDeletedLink,
   sentAttachmentReference, namedReportTitle, ordinalVideo,
   startsWithAccessFailure, isAttachmentAccessFollowup, namedReportWithAccessFault, parseLinkIssueContinuation, parseLinkProblemNotice, parseReportAttachmentNotice, attachmentNotReceived,
@@ -1055,6 +1055,10 @@ function deliverySubjectForReply(reply) {
   const timedReport = timed?.subject;
   if (timedReport && specificReportTitle.test(timedReport)) {
     return { names: [timedReport], standalone: true, requireMatch: true };
+  }
+  const explicitReport = explicitPromiseReport(words);
+  if (explicitReport !== undefined) {
+    return { names: explicitReport ? [explicitReport] : [], standalone: true, requireMatch: true };
   }
   const promisedReport = colloquialFollowupReport(words);
   if (promisedReport) return { names: [promisedReport], standalone: true, requireMatch: true };

@@ -156,6 +156,9 @@ const scenarios = [
   { name: 'named-elapsed-delivery', requestTitle: 'تقرير الحضور', competingTitle: 'تقرير المتابعة',
     competingDeadline: '2020-01-16', incomplete: 'تم رفع تقرير الحضور بعد ساعة',
     complete: 'تم رفع تقرير الحضور بعد ساعة من استلامه' },
+  { name: 'named-explicit-future-promise', requestTitle: 'تقرير الحضور', competingTitle: 'تقرير المتابعة',
+    competingDeadline: '2020-01-16', incomplete: 'رح أرفع تقرير الحضور بكرا',
+    complete: 'رفعت تقرير الحضور' },
 ];
 
 function selectDeliveryScenarios(shard = 'all') {
