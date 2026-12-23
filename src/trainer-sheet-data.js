@@ -500,43 +500,77 @@ function implicitKpiPeriod(db, messageId, week) {
     : { ...period(row.sent_instant, week), viaReceipt: row.original_instant == null };
 }
 
+function unlinkedKpiNoteQuery(db, after) {
+  return db.prepare(`SELECT id,message_key,trainer_id,original_text,original_at,received_at,
+    draft IS NOT NULL AS editing, ${messageInstant()} AS sent_instant
+    FROM messages WHERE trainer_id=? AND type='note' AND review='recorded'
+    ${after == null ? '' : 'AND id>?'} ORDER BY id`);
+}
+
+// Produce only local message IDs and review flags, never scores or note bodies.
+// Both the group totals and a paged review must apply exactly the same rules.
+function* unlinkedKpiRows(db, trainerId, linkedMonths, month, after = null, notes = null) {
+  if (month && linkedMonths?.has(month)) return;
+  // Without any mapping, keep explicit-month notices but do not infer
+  // that the trainer's ordinary evaluations are intended for Sheets.
+  const includeImplicit = Boolean(linkedMonths?.size);
+  notes ??= unlinkedKpiNoteQuery(db, after);
+  let readHold;
+  for (const note of notes.iterate(trainerId, ...(after == null ? [] : [after]))) {
+    const { id, original_text: text, editing, sent_instant: sent } = note;
+    const evaluation = readKpi(text, true, null, includeImplicit)?.entry;
+    if (!evaluation) continue;
+    const destination = evaluation.month ?? (sent == null ? null : period(sent, 0).month);
+    if (!destination || (month && month !== destination) || linkedMonths?.has(destination)) continue;
+    if (evaluation.month && sent == null && Number.isSafeInteger(id) && id > 0) {
+      // A hold belongs to the archived note, not the workbook mapping.
+      // Read only the matching receipt, including when a correction is pending.
+      readHold ??= db.prepare('SELECT value FROM settings WHERE key=?');
+      const hold = parseKpiHold(readHold.get(kpiHoldKey(id))?.value);
+      if (hold?.held && hold.binding === kpiHoldBinding(note, evaluation.month)) continue;
+    }
+    yield { id, month: destination, badDate: sent == null, editing: Boolean(editing) };
+  }
+}
+
+function unlinkedKpiPage(db, trainerId, linkedMonths, month, after = 0, limit = 11) {
+  const rows = [];
+  // First page counts the entire matching month; continuation stops at
+  // its extra look-ahead row without recalculating the totals.
+  const stats = after === 0 ? { count: 0, badDates: 0, corrections: 0 } : null;
+  for (const row of unlinkedKpiRows(db, trainerId, linkedMonths, month, after === 0 ? null : after)) {
+    if (stats) {
+      stats.count++;
+      if (row.badDate) stats.badDates++;
+      if (row.editing) stats.corrections++;
+    }
+    if (rows.length < limit) rows.push(row);
+    if (!stats && rows.length >= limit) break;
+  }
+  return { rows, stats };
+}
+
 function* unlinkedKpiGroups(db, trainers, targets, month, includeDateCards = false) {
   const linkedMonths = new Map();
   for (const { trainer, month } of targets) {
     if (!linkedMonths.has(trainer.id)) linkedMonths.set(trainer.id, new Set());
     linkedMonths.get(trainer.id).add(month);
   }
-  let notes, holds;
+  let notes;
   for (const trainer of trainers) {
     const linked = linkedMonths.get(trainer.id);
     if (month && linked?.has(month)) continue;
-    // Without any mapping, keep explicit-month notices but do not infer
-    // that the trainer's ordinary evaluations are intended for Sheets.
-    const includeImplicit = Boolean(linked?.size);
-    notes ??= db.prepare(`SELECT id, original_text, draft IS NULL AS openable, ${messageInstant()} AS sent_instant
-      FROM messages WHERE trainer_id=? AND type='note' AND review='recorded'`);
+    notes ??= unlinkedKpiNoteQuery(db, null);
     const missing = new Map();
-    for (const { id, original_text: text, openable, sent_instant: sent } of notes.iterate(trainer.id)) {
-      const evaluation = readKpi(text, true, null, includeImplicit)?.entry;
-      if (!evaluation) continue;
-      const destination = evaluation.month ?? (sent == null ? null : period(sent, 0).month);
-      if (!destination || (month && month !== destination) || linked?.has(destination)) continue;
-      if (evaluation.month && sent == null) {
-        // A hold belongs to the archived note, not the workbook mapping.
-        // Still verify its date if there is no mapping and the query skipped it.
-        holds ??= new Map(Array.from(activeKpiHoldReceipts(db), item => [item.id, item.binding]));
-        const binding = holds.get(id);
-        if (binding && archivedKpiHoldContext(db, id)?.binding === binding) continue;
-      }
+    for (const { id, month: destination, badDate, editing } of unlinkedKpiRows(db, trainer.id, linked, month, null, notes)) {
       const counts = missing.get(destination) ?? { count: 0, badDates: 0, dateCardIds: [] };
       counts.count++;
-      if (sent == null) {
+      if (badDate) {
         counts.badDates++;
-        if (includeDateCards && !openable) counts.hasDateCorrection = true;
-        if (includeDateCards && openable && Number.isSafeInteger(id) && id > 0) {
+        if (includeDateCards && editing) counts.hasDateCorrection = true;
+        // The shared iterator orders by local ID.
+        if (includeDateCards && !editing && Number.isSafeInteger(id) && id > 0 && counts.dateCardIds.length < 2) {
           counts.dateCardIds.push(id);
-          counts.dateCardIds.sort((a, b) => a - b);
-          if (counts.dateCardIds.length > 2) counts.dateCardIds.pop();
         }
       }
       missing.set(destination, counts);
@@ -900,4 +934,4 @@ function sheetRecordsByMonth(db, trainerId, months, now, targetsByMonth = new Ma
 }
 
 module.exports = { RecordDateError, RecordLinkError, PlanWeekConflictError, kpiEntry, inspectKpi, explicitKpiMonth, inspectKpiGroup, hasMultipleKpiScores, legacyRecordedKpiReason, legacyRecordedKpiRows, hasNumberedKpiHeading, groupedKpiCandidate, groupedKpiIds, groupedKpiAcknowledged, setGroupedKpiAcknowledged, invalidateGroupedKpiAcknowledgement, invalidGroupedKpiAcknowledgementCount, staleKpiHoldCounts, kpiLabels, kpiRow, explicitKpiArchiveDateStatus, implicitKpiPeriod, sheetRecordsByMonth,
-  sheetText, sheetWeek, unlinkedPlanMonths, unlinkedPlanMonthStats, unlinkedPlanTasks, unresolvedPlanWeeks, unresolvedPlanWeekPage, unlinkedKpiGroups, planPlacementPreview, currentPlanDate, currentKpiDate, unplacedKpiReviewSample, ineligiblePlanWeekChoiceCount, planWeekConflictContext, kpiHoldContext, kpiHoldCorrectionTrainer, archivedKpiHoldContext };
+  sheetText, sheetWeek, unlinkedPlanMonths, unlinkedPlanMonthStats, unlinkedPlanTasks, unresolvedPlanWeeks, unresolvedPlanWeekPage, unlinkedKpiGroups, unlinkedKpiPage, planPlacementPreview, currentPlanDate, currentKpiDate, unplacedKpiReviewSample, ineligiblePlanWeekChoiceCount, planWeekConflictContext, kpiHoldContext, kpiHoldCorrectionTrainer, archivedKpiHoldContext };

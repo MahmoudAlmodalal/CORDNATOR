@@ -5674,7 +5674,7 @@ test('/sync for one month skips evaluation history for trainers already linked t
   let rowsRead = 0;
   const traced = { prepare(sql) {
     const statement = db.prepare(sql);
-    if (!/SELECT id, original_text, [\s\S]+ AS sent_instant\s+FROM messages WHERE trainer_id=\? AND type='note'/u.test(sql)) return statement;
+    if (!/SELECT id,[^\n]+original_text,[\s\S]+ AS sent_instant\s+FROM messages WHERE trainer_id=\? AND type='note'/u.test(sql)) return statement;
     prepared++;
     return { *iterate(trainer) {
       read.push(trainer);
@@ -8493,4 +8493,71 @@ test('/sync explains a genuinely unplaced KPI note without suggesting a workbook
   db.prepare('UPDATE messages SET received_at=? WHERE id=41').run(before.received_at);
   assert.deepEqual(snapshot(), originalRows);
   assert.deepEqual(writes, ['fake-other-january']);
+});
+
+test('unlinked KPI pages and sync totals use the same archived eligibility and hold rules', t => {
+  const { unlinkedKpiPage, unlinkedKpiGroups, archivedKpiHoldContext } = require('../src/trainer-sheet-data');
+  const db = openDb();
+  t.after(() => db.close());
+  const trainers = [
+    {id:'a',name:'أحمد',google_sheets:{'2026-12':'fixture-dec'}},
+    {id:'b',name:'سارة'},
+  ];
+  loadTrainers(db,trainers);
+  const put = db.prepare(`INSERT INTO messages(id,message_key,original_text,original_at,received_at,trainer_id,type,review,draft)
+    VALUES (?,?,?,?,?,?,?,?,?)`);
+  const implicit='تقييم جودة الشرح للأسبوع ١: ٨٠٪';
+  const explicit='تقييم جودة الشرح للأسبوع ١ شهر ٢٠٢٧-٠١: ٨٠٪';
+  const midnight='2026-12-31T22:00:00Z', before='2026-12-31T21:59:59Z';
+  const add = (id,text=implicit,original=midnight,received=midnight,trainer='a',type='note',review='recorded',draft=null) =>
+    put.run(id,'private-fixture-'+id,text+'\nprivate-body',original,received,trainer,type,review,draft);
+  add(1,implicit,before);
+  add(2);
+  add(3,implicit,'2026-02-30T12:00:00Z');
+  add(4,explicit,before,before,'a','note','recorded','{}');
+  add(5,explicit,'bad','bad');
+  add(6,explicit,'bad','bad','a','note','recorded','{}');
+  add(7,explicit,'bad','bad'); // Matching hold, even after the mapping is detached.
+  add(8,explicit,'bad','bad'); // Stale hold.
+  add(9,explicit,'bad','bad'); // Corrupt hold.
+  add(10,implicit,'bad','bad'); // Cannot infer a month.
+  add(11,explicit,midnight,midnight,'b');
+  add(12,implicit,midnight,midnight,'b'); // No mapping and no explicit month.
+  add(13,explicit,midnight,midnight,'a','note','pending');
+  add(14,explicit,midnight,midnight,'a','reply');
+  add(15,explicit.replace('٢٠٢٧-٠١','٢٠٢٧-١٣'));
+  add(16,explicit.replace('٨٠٪','١٠١٪'));
+  add(17,'ملاحظة جودة التلاخيص للأسبوع ١ شهر ٢٠٢٧-٠١: تفاصيل خاصة');
+  add(18,explicit,'bad','bad');
+  const hold = db.prepare('INSERT INTO settings(key,value) VALUES (?,?)');
+  hold.run(kpiHoldKey(7),JSON.stringify({binding:archivedKpiHoldContext(db,7).binding,held:true,version:'a'.repeat(16)}));
+  hold.run(kpiHoldKey(8),JSON.stringify({binding:'b'.repeat(64),held:true,version:'a'.repeat(16)}));
+  hold.run(kpiHoldKey(9),'private-malformed');
+  db.prepare("UPDATE messages SET draft='{}' WHERE id=7").run();
+  const snapshot=()=>[db.prepare('SELECT * FROM messages ORDER BY id').all(),db.prepare('SELECT * FROM settings ORDER BY key').all()];
+  const saved=snapshot(), linked=new Set(['2026-12']), month='2027-01';
+  const first=unlinkedKpiPage(db,'a',linked,month,0,3);
+  assert.deepEqual(first,{rows:[
+    {id:2,month,badDate:false,editing:false},
+    {id:3,month,badDate:false,editing:false},
+    {id:4,month,badDate:false,editing:true},
+  ],stats:{count:9,badDates:5,corrections:2}});
+  const next=unlinkedKpiPage(db,'a',linked,month,4,3);
+  assert.deepEqual(next,{rows:[
+    {id:5,month,badDate:true,editing:false},
+    {id:6,month,badDate:true,editing:true},
+    {id:8,month,badDate:true,editing:false},
+  ],stats:null});
+  assert.deepEqual(unlinkedKpiPage(db,'a',linked,month,8,3).rows.map(r=>r.id),[9,17,18]);
+  assert.deepEqual(unlinkedKpiPage(db,'a',linked,month,18,3),{rows:[],stats:null});
+  const [group]=[...unlinkedKpiGroups(db,[trainers[0]],sheetTargets(trainers),month,true)];
+  assert.equal(group.count,first.stats.count);
+  assert.equal(group.badDates,first.stats.badDates);
+  assert.deepEqual(group.dateCardIds,[5,8]);
+  assert.equal(group.hasDateCorrection,true);
+  assert.deepEqual(unlinkedKpiPage(db,'b',new Set(),month).rows.map(r=>r.id),[11]);
+  assert.deepEqual(unlinkedKpiPage(db,'a',new Set(),month).rows.map(r=>r.id),[4,5,6,8,9,17,18]);
+  assert.deepEqual(unlinkedKpiPage(db,'a',new Set(['2026-12',month]),month),{rows:[],stats:{count:0,badDates:0,corrections:0}});
+  assert.deepEqual(snapshot(),saved);
+  assert.doesNotMatch(JSON.stringify([first,next]),/private|٨٠|جودة|bad"/u);
 });
