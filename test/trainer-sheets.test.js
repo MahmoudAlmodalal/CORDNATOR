@@ -8783,3 +8783,68 @@ test('Sheets removes only an unproven late classification and restores it when a
   assert.deepEqual(owned.values[6],manual);
   assert.deepEqual(task(),before);
 });
+
+test('plan preview and scoped sync explain uncertain completion timing without reporting a false late delivery', async t => {
+  const { completionTimingUncertaintyCount }=require('../src/trainer-sheet-data');
+  const { sendPlanPreviewReply }=require('../src/plan-preview-command');
+  const db=openDb();t.after(()=>db.close());
+  const trainers=[{id:'a',name:'Synthetic A',google_sheets:{'2027-01':'private-jan','2026-12':'private-dec'}},
+    {id:'b',name:'Synthetic B',google_sheets:{'2027-01':'private-other'}}];
+  loadTrainers(db,trainers);
+  const task=db.prepare("INSERT INTO tasks(id,trainer_id,title,due_at,status,last_reply_id) VALUES (?,?,'private title',?,'done',?)");
+  const put=db.prepare(`INSERT INTO messages(id,message_key,trainer_id,original_text,original_at,received_at,type,review,task_id,outcome)
+    VALUES (?,?,?,'private text',?,?,?,?,?,?)`);
+  const due='2026-12-31T22:00:00Z',early='2026-12-31T21:59:59Z',late='2027-01-01T00:00:00Z',dec='2026-12-30T14:00:00Z';
+  const add=(id,who,deadline,delivery)=>{
+    task.run(id,who,deadline,id+100);
+    put.run(id,'private-fixture-'+id,who,null,early,'request','recorded',id,null);
+    put.run(id+100,'private-known-'+id,who,delivery,delivery,'reply','confirmed',id,'done');
+  };
+  const unknown=(id,taskId,who='a',review='confirmed',outcome='done')=>
+    put.run(id,'private-unknown-'+id,who,'bad original','bad receipt','reply',review,taskId,outcome);
+  add(1,'a',due,late); unknown(201,1);
+  add(2,'a',due,early); unknown(202,2);
+  add(3,'a',due,late); unknown(203,3,'a','pending'); unknown(204,3,'b'); unknown(205,3,'a','confirmed','followup');
+  add(4,'a',dec,'bad original'); unknown(206,4);
+  add(5,'a',null,'bad original'); unknown(207,5);
+  add(6,'b',due,late); unknown(208,6,'b');
+  add(7,'a','2027-02-01T10:00:00Z','bad original'); unknown(209,7); // Unlinked month.
+  const snapshot=()=>[db.prepare('SELECT * FROM tasks ORDER BY id').all(),db.prepare('SELECT * FROM messages ORDER BY id').all()];
+  const before=snapshot(), targets=sheetTargets(trainers);
+  assert.equal(completionTimingUncertaintyCount(db,'a',['2027-01']),1);
+  assert.equal(completionTimingUncertaintyCount(db,'a',['2026-12','2027-01']),2);
+  assert.equal(completionTimingUncertaintyCount(db,'a',['2027-02']),1);
+  assert.equal(completionTimingUncertaintyCount(db,'b',['2027-01']),1);
+  assert.equal(completionTimingUncertaintyCount(db,'a',[]),0);
+  let messageId=2000;
+  const now=()=>Date.parse(late);
+  const verifyPrivate=text=>{assert.ok(text.length<=4096);assert.doesNotMatch(text,/private|bad original|bad receipt|2026-12-31T21:59:59/u);};
+  const preview=async id=>{
+    let output;await sendPlanPreviewReply(db,trainers,{message_id:messageId++,chat:{id:7}},{taskId:id},async text=>{output=text;},'n8n',now);
+    verifyPrivate(output);return output;
+  };
+  const report=async text=>{
+    const message={message_id:messageId++,chat:{id:7},text};let output;
+    await sendSyncReport(db,trainers,message,parseSyncRequest(message),async answer=>{output=answer;},now);
+    verifyPrivate(output);return output;
+  };
+  const uncertain=await preview(1);
+  assert.match(uncertain,/توقيت التسليم غير محسوم[^\n]+تبقى حالة التكليف مكتملًا[^\n]+لا يعتبره متأخرًا/u);
+  for(const id of [2,3,5]) assert.doesNotMatch(await preview(id),/توقيت التسليم غير محسوم/u);
+  assert.match(await preview(4),/توقيت التسليم غير محسوم/u);
+  assert.match(await report('/sync 2027-01 id a'),/تكليفات مكتملة توقيت تسليمها غير محسوم محليًا: 1/u);
+  assert.match(await report('/sync id a'),/تكليفات مكتملة توقيت تسليمها غير محسوم محليًا: 2/u);
+  assert.doesNotMatch(await report('/sync'),/تكليفات مكتملة توقيت تسليمها غير محسوم/u);
+  const plans=sheetRecordsByMonth(db,'a',['2027-01','2026-12'],new Date(late));
+  const jan=Object.fromEntries(plans.get('2027-01').plans.map(p=>[p.id,p.values[3]]));
+  assert.deepEqual(jan,{1:null,2:'تم التسليم قبل الموعد',3:'تم التسليم متأخر'});
+  assert.deepEqual(snapshot(),before);
+  db.prepare('UPDATE messages SET received_at=? WHERE id=201').run(late);
+  assert.equal(completionTimingUncertaintyCount(db,'a',['2027-01']),0);
+  assert.doesNotMatch(await preview(1),/توقيت التسليم غير محسوم/u);
+  assert.doesNotMatch(await report('/sync 2027-01 id a'),/تكليفات مكتملة توقيت تسليمها غير محسوم/u);
+  assert.match(await report('/sync id a'),/تكليفات مكتملة توقيت تسليمها غير محسوم محليًا: 1/u);
+  assert.equal(sheetRecordsByMonth(db,'a',['2027-01'],new Date(late)).get('2027-01').plans[0].values[3],'تم التسليم متأخر');
+  db.prepare("UPDATE messages SET received_at='bad receipt' WHERE id=201").run();
+  assert.deepEqual(snapshot(),before);
+});

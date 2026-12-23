@@ -57,6 +57,9 @@ function buildPreview(db, trainers, taskId, asOf) {
   if (info.dateSource !== 'deadline') {
     lines.push('لا يوجد موعد تسليم محفوظ. هذا التاريخ لتحديد مكان التكليف في الخطة فقط ولا يفعّل تذكيرًا.');
   }
+  if (info.timingUncertain) {
+    lines.push('توقيت التسليم غير محسوم: يوجد ردّ تسليم مؤكّد بلا تاريخ صالح، ولم يثبت تسليم في الموعد أو قبله. تبقى حالة التكليف مكتملًا؛ يترك البوت خانة توقيت التسليم فارغة عند تحديث الخطة، ولا يعتبره متأخرًا.');
+  }
   if (info.week == null) {
     lines.push(`لم يُحدَّد الأسبوع: ${problems[info.problem]}.`);
     if (info.mapped && !info.hasDraft) lines.push(`لاختيار أسبوع، أضف رقمه بعد /planweek ${taskId}.`);

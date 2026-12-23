@@ -17,7 +17,7 @@ const { parseTrainerScope, trainersMatchingAlias, oneLineTrainerName } = require
 const { awaitingIntake, isForwarded, brokenRequestCardLink } = require('./archive');
 const { awaitingReview } = require('./replies');
 const { awaitingCorrection } = require('./corrections');
-const { kpiLabels, unlinkedKpiGroups, unlinkedPlanMonths, unresolvedPlanWeeks, planPlacementPreview, currentPlanDate, currentKpiDate, unplacedKpiReviewSample, unplacedKpiPage, planDateStats, archivedKpiHoldContext, groupedKpiIds } = require('./trainer-sheet-data');
+const { kpiLabels, unlinkedKpiGroups, unlinkedPlanMonths, unresolvedPlanWeeks, planPlacementPreview, currentPlanDate, currentKpiDate, unplacedKpiReviewSample, unplacedKpiPage, planDateStats, completionTimingUncertaintyCount, archivedKpiHoldContext, groupedKpiIds } = require('./trainer-sheet-data');
 const { planMissingCommand, planConflictsCommand, kpiMissingCommand, kpiUnplacedCommand, planDatesCommand } = require('./plan-missing-report');
 const { kpiHoldRecordStatus, kpiHoldRecordWarning, activeKpiHoldReceipts } = require('./kpi-hold-receipt');
 
@@ -927,6 +927,13 @@ function buildReport(db, trainers, { month, alias, localId, splitLine }, asOf, {
       if (text.length + local.length <= 4096) {
         text += local;
         if (text.length + shortcut.length <= 4096) text += shortcut;
+      }
+    }
+    if (text.length <= 3850) {
+      const uncertain = completionTimingUncertaintyCount(db, trainer.id, targets.map(target => target.month));
+      if (uncertain) {
+        const notice = `\nتكليفات مكتملة توقيت تسليمها غير محسوم محليًا: ${uncertain}؛ لا تُصنّف متأخرة لمجرّد وجود ردّ متأخر. راجع أرشيف الردود؛ هذا ليس تأكيدًا لكتابة الخلايا.`;
+        if (text.length + notice.length <= 4096) text += notice;
       }
     }
     const historical = new Set(states.map(({ state: { issue } }) =>

@@ -693,11 +693,41 @@ function resolvedPlanWeek(task, destination, target, readDecision) {
     decisionProblem: decision?.problem, unsupported: parsed === 'unsupported' };
 }
 
+// A known timely delivery is conclusive; a late result requires complete
+// timestamps for every confirmed matching delivery. Zero deliveries are
+// not a date ambiguity (the saved completion link is a separate concern).
+const completionTimingKnown = delivered => `MIN(${delivered})<=${sqlDeadline('t.due_at')} OR COUNT(*)=COUNT(${delivered})`;
+const completionTimingUncertain = `(SELECT CASE WHEN ${completionTimingKnown(messageInstant('done'))} THEN 0 ELSE 1 END
+  FROM messages done WHERE ${confirmedLink('done', 't')} AND done.outcome='done')`;
+
+function completionTimingUncertaintyCount(db, trainerId, months) {
+  const unique = [...new Set(months)];
+  if (!unique.length) return 0;
+  const bounds = unique.map(planMonthBounds);
+  const filter = `FROM tasks t ${planRequestJoin} WHERE t.trainer_id=? AND t.status='done'
+    AND (${sqlDeadline('t.due_at')}) IS NOT NULL`;
+  if (bounds.every(Boolean)) {
+    const ranges = bounds.map(() => '(?,?)').join(',');
+    return db.prepare(`WITH bounds(start,end) AS (VALUES ${ranges})
+      SELECT COUNT(*) AS count ${filter} AND EXISTS (
+        SELECT 1 FROM bounds WHERE (${sqlDeadline('t.due_at')})>=start AND (${sqlDeadline('t.due_at')})<end
+      ) AND ${completionTimingUncertain}`).get(...bounds.flat(), trainerId).count;
+  }
+  // Unusual calendar boundaries use the same exact Jerusalem period resolver.
+  const wanted = new Set(unique);
+  let count = 0;
+  for (const row of db.prepare(`SELECT ${sqlDeadline('t.due_at')} AS instant ${filter} AND ${completionTimingUncertain}`).iterate(trainerId)) {
+    if (wanted.has(period(row.instant, 0).month)) count++;
+  }
+  return count;
+}
+
 function planPlacementPreview(db, targets, taskId) {
   if (!Number.isSafeInteger(taskId) || taskId <= 0) return null;
   const task = db.prepare(`SELECT t.id,t.trainer_id,t.due_at,t.status,m.original_text,m.message_key AS request_key,m.draft,
     t.due_draft IS NOT NULL AS has_due_draft,${planTaskCardLink} AS has_task_card,
-    ${planMonthInstant} AS instant,${planDateSource} AS date_source
+    ${planMonthInstant} AS instant,${planDateSource} AS date_source,
+    CASE WHEN t.status='done' AND (${sqlDeadline('t.due_at')}) IS NOT NULL THEN ${completionTimingUncertain} ELSE 0 END AS timing_uncertain
     FROM tasks t ${planRequestJoin} WHERE t.id=?`).get(taskId);
   if (!task) return null;
   const deadlineEdit = { hasDueDraft: Boolean(task.has_due_draft), hasTaskCard: Boolean(task.has_task_card) };
@@ -708,7 +738,7 @@ function planPlacementPreview(db, targets, taskId) {
   const local = resolvedPlanWeek(task, destination, target,
     id => db.prepare('SELECT value FROM settings WHERE key=?').get(planWeekDecisionKey(id))?.value);
   return { ...local, ...deadlineEdit, month: destination.month, day: localDay.format(localDate(task.instant)),
-    dateSource: task.date_source, mapped: Boolean(target), trainerId: task.trainer_id, hasDraft: task.draft != null };
+    dateSource: task.date_source, mapped: Boolean(target), trainerId: task.trainer_id, hasDraft: task.draft != null, timingUncertain: Boolean(task.timing_uncertain) };
 }
 
 function planWeekConflictContext(db, targets, taskId) {
@@ -979,8 +1009,7 @@ function sheetRecordsByMonth(db, trainerId, months, now, targetsByMonth = new Ma
       // delivery. A known timely delivery proves non-lateness, but a late
       // result needs every matching confirmed delivery to have a usable time.
       findReplyDetails ??= db.prepare(`SELECT CASE WHEN ? THEN (
-          SELECT CASE WHEN MIN(${delivered})<=${sqlDeadline('t.due_at')}
-              OR COUNT(*)=COUNT(${delivered}) THEN MIN(${delivered}) END
+          SELECT CASE WHEN ${completionTimingKnown(delivered)} THEN MIN(${delivered}) END
           FROM messages done WHERE ${confirmedLink('done', 't')} AND done.outcome='done'
         ) END AS completed_instant, reply.original_text AS last_reply
         FROM tasks t
@@ -1027,4 +1056,4 @@ function sheetRecordsByMonth(db, trainerId, months, now, targetsByMonth = new Ma
 }
 
 module.exports = { RecordDateError, RecordLinkError, PlanWeekConflictError, kpiEntry, inspectKpi, explicitKpiMonth, inspectKpiGroup, hasMultipleKpiScores, legacyRecordedKpiReason, legacyRecordedKpiRows, hasNumberedKpiHeading, groupedKpiCandidate, groupedKpiIds, groupedKpiAcknowledged, setGroupedKpiAcknowledged, invalidateGroupedKpiAcknowledgement, invalidGroupedKpiAcknowledgementCount, staleKpiHoldCounts, kpiLabels, kpiRow, explicitKpiArchiveDateStatus, implicitKpiPeriod, sheetRecordsByMonth,
-  sheetText, sheetWeek, unlinkedPlanMonths, unlinkedPlanMonthStats, unlinkedPlanTasks, unresolvedPlanWeeks, unresolvedPlanWeekPage, unlinkedKpiGroups, unlinkedKpiPage, planPlacementPreview, currentPlanDate, currentKpiDate, unplacedKpiReviewSample, unplacedKpiPage, kpiDateBackupWarnings, planDateBackupWarnings, planDateStats, planDatePage, ineligiblePlanWeekChoiceCount, planWeekConflictContext, kpiHoldContext, kpiHoldCorrectionTrainer, archivedKpiHoldContext };
+  sheetText, sheetWeek, unlinkedPlanMonths, unlinkedPlanMonthStats, unlinkedPlanTasks, unresolvedPlanWeeks, unresolvedPlanWeekPage, unlinkedKpiGroups, unlinkedKpiPage, planPlacementPreview, currentPlanDate, currentKpiDate, unplacedKpiReviewSample, unplacedKpiPage, kpiDateBackupWarnings, planDateBackupWarnings, planDateStats, planDatePage, completionTimingUncertaintyCount, ineligiblePlanWeekChoiceCount, planWeekConflictContext, kpiHoldContext, kpiHoldCorrectionTrainer, archivedKpiHoldContext };
