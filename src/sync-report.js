@@ -18,7 +18,7 @@ const { awaitingIntake, isForwarded, brokenRequestCardLink } = require('./archiv
 const { awaitingReview } = require('./replies');
 const { awaitingCorrection } = require('./corrections');
 const { kpiLabels, unlinkedKpiGroups, unlinkedPlanMonths, unresolvedPlanWeeks, planPlacementPreview, currentPlanDate, currentKpiDate, unplacedKpiReviewSample, unplacedKpiPage, archivedKpiHoldContext, groupedKpiIds } = require('./trainer-sheet-data');
-const { planMissingCommand, planConflictsCommand, kpiMissingCommand } = require('./plan-missing-report');
+const { planMissingCommand, planConflictsCommand, kpiMissingCommand, kpiUnplacedCommand } = require('./plan-missing-report');
 const { kpiHoldRecordStatus, kpiHoldRecordWarning, activeKpiHoldReceipts } = require('./kpi-hold-receipt');
 
 function parseSyncRequest(message) {
@@ -912,7 +912,11 @@ function buildReport(db, trainers, { month, alias, localId, splitLine }, asOf, {
       const local = `\nتقييمات محفوظة لم يُحدَّد شهرها حاليًا: ${stats.count}`
         + (stats.corrections ? ` · منها مسودّات تصحيح غير مطبّقة: ${stats.corrections}` : '')
         + '؛ قد تمنع تحديث ملفات المدرّب. راجع الأرشيف قبل المزامنة.';
-      if (text.length + local.length <= 4096) text += local;
+      const shortcut = `\nعرض بطاقات التقييم مجهولة الشهر: ${kpiUnplacedCommand(trainer.id)}`;
+      if (text.length + local.length <= 4096) {
+        text += local;
+        if (text.length + shortcut.length <= 4096) text += shortcut;
+      }
     }
     const historical = new Set(states.map(({ state: { issue } }) =>
       issue?.code === 'record_date' && 'monthUnknown' in issue && issue.monthUnknown === true

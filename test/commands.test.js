@@ -6918,6 +6918,7 @@ test('n8n sync help distinguishes local reports from scheduled writes and leaves
   assert.match(reply, /\/planpreview ٤٢[^\n]+لا يؤكّد كتابة الخلايا/u);
   assert.match(reply, /\/planmissing ٢٠٢٦-١٢ #أحمد/u);
   assert.match(reply, /\/kpimissing ٢٠٢٦-١٢ #أحمد/u);
+  assert.match(reply, /\/kpiunplaced id a/u);
   assert.match(reply, /الكتابة[^\n]+أثناء الفحص المجدول/u);
   assert.match(reply, /\/export متاح في Cloudflare فقط/u);
   const db = openDb(filename);
@@ -7569,5 +7570,97 @@ test('/kpimissing privately lists saved evaluation IDs with exact scope, drafts 
   for(const {text} of sent) {
     assert.ok(text.length<=4096);
     assert.doesNotMatch(text,/private|جودة الشرح|٨٦٪|bad/u);
+  }
+});
+
+test('/kpiunplaced opens a private trainer-scoped list from the current sync count', async t => {
+  const { parseKpiUnplacedRequest }=require('../src/plan-missing-report');
+  const { request, options, filename }=fixture(t,db=>{
+    db.exec("INSERT INTO trainers(id,name,alias) VALUES ('a','أحمد','أحمد'),('b','أحمد آخر','أحمد'),('c','مدرب مستقل','مستقل')");
+    const put=db.prepare("INSERT INTO messages(id,message_key,trainer_id,original_text,original_at,received_at,type,review,draft) VALUES (?,?,?,?,?,?,?,?,?)");
+    const implicit='تقييم جودة الشرح للأسبوع ١: ٨٧٪';
+    const add=(id,who='a',text=implicit,received='bad',type='note',review='recorded',draft=null)=>
+      put.run(id,'private-fixture:'+id,who,text+'\nprivate-body','bad',received,type,review,draft);
+    for(let id=1;id<=13;id++) add(id);
+    add(14,'a',implicit,'bad','note','recorded','{}');
+    add(15,'a','تقييم جودة الشرح للأسبوع ١ شهر ٢٠٢٧-٠١: ٨٧٪');
+    add(16,'a',implicit,'2027-01-01T10:00:00Z');
+    add(17,'b');
+    add(18,'c');
+    add(19,'a',implicit,'bad','note','pending');
+    db.prepare("INSERT INTO settings(key,value) VALUES ('export_pending','1')").run();
+  });
+  options.trainers=[
+    {id:'a',name:'أحمد',alias:'أحمد',google_sheets:{'2027-01':'private-jan-a'}},
+    {id:'b',name:'أحمد آخر',alias:'أحمد',google_sheets:{'2027-01':'private-jan-b'}},
+    {id:'c',name:'مدرب مستقل',alias:'مستقل'},
+  ];
+  const sent=[];
+  const api={async send(text,replyTo){sent.push({text,replyTo});},async card(){assert.fail('list must not open card');},
+    async upload(){assert.fail('no export');},get sheets(){assert.fail('no Sheets access');}};
+  const db=openDb(filename);t.after(()=>db.close());
+  const snapshot=()=>[db.prepare('SELECT * FROM messages ORDER BY id').all(),
+    db.prepare("SELECT * FROM settings WHERE key NOT GLOB 'kpi_unplaced_report:*' AND key NOT GLOB 'sync_report:*' ORDER BY key").all()];
+  const before=snapshot();
+  const command='/kpiunplaced id a';
+  const parser=text=>parseKpiUnplacedRequest({message_id:1,text});
+  assert.equal(parser('/kpiunplaced_extra id a'),null);
+  assert.equal(parseKpiUnplacedRequest({message_id:1,text:command,forward_date:0}),null);
+  assert.equal(parseKpiUnplacedRequest({message_id:0,text:command}),null);
+  assert.deepEqual(parser('/kpiunplaced\t id a بعد ۱۰'),{localId:'a',after:10});
+  assert.deepEqual(parser('/kpiunplaced\nid a'),{splitLine:true});
+  for(const bad of ['/kpiunplaced','/kpiunplaced id a بعد nope','/kpiunplaced id a بعد 999999999999999999','/kpiunplaced 2027-01 id a']) assert.deepEqual(parser(bad),{});
+  await request(command,api,900,99);
+  await request(command,api,900,7,'group');
+  assert.deepEqual(sent,[]);
+  await request('/sync id a',api,901);
+  const source=sent.at(-1).text;
+  assert.match(source,/تقييمات محفوظة لم يُحدَّد شهرها حاليًا: 14/u);
+  const shortcut=source.match(/^عرض بطاقات التقييم مجهولة الشهر: (\/kpiunplaced [^\n]+)$/mu)?.[1];
+  assert.equal(shortcut,command);
+  await request(shortcut,api,902);
+  await request(shortcut,api,902);
+  assert.equal(sent.length,2);
+  const first=sent.at(-1).text;
+  const ids=text=>[...text.matchAll(/\/(?:kpicard|correction) (\d+)/gu)].map(m=>Number(m[1]));
+  assert.deepEqual(ids(first),[1,2,3,4,5,6,7,8,9,10]);
+  assert.match(first,/إجمالي التقييمات المطابقة محليًا: 14/u);
+  assert.match(first,/مسودّات تصحيح غير مطبّقة: 1/u);
+  const next=first.match(/^التالي: (\/kpiunplaced [^\n]+)$/mu)?.[1];
+  assert.equal(next,command+' بعد 10');
+  await request(next,api,903);
+  assert.deepEqual(ids(sent.at(-1).text),[11,12,13,14]);
+  assert.match(sent.at(-1).text,/\/correction 14 · مسودّة تصحيح لم تُطبّق/u);
+  assert.match(sent.at(-1).text,/بداية القائمة: \/kpiunplaced id a/u);
+  assert.doesNotMatch(sent.at(-1).text,/إجمالي التقييمات/u);
+  await request(command+' بعد 14',api,904);
+  assert.match(sent.at(-1).text,/لا توجد تقييمات أخرى/u);
+  assert.match(sent.at(-1).text,/بداية القائمة: \/kpiunplaced id a/u);
+  await request(command+' بعد 17',api,905);
+  assert.match(sent.at(-1).text,/رقم المتابعة لا يخصّ المدرّب/u);
+  await request('/kpiunplaced #أحمد بعد ١٠',api,906);
+  assert.match(sent.at(-1).text,/أكثر من مدرّب/u);
+  assert.ok(sent.at(-1).text.includes(command));
+  assert.ok(sent.at(-1).text.includes('/kpiunplaced id b'));
+  assert.doesNotMatch(sent.at(-1).text,/بعد 10/u);
+  await request('/kpiunplaced id b',api,907);
+  assert.deepEqual(ids(sent.at(-1).text),[17]);
+  await request('/kpiunplaced id c',api,908);
+  assert.match(sent.at(-1).text,/ليس لهذا المدرّب أي ملف Google Sheets مرتبط/u);
+  assert.deepEqual(ids(sent.at(-1).text),[]);
+  await request('/kpiunplaced\nid a',api,909);
+  assert.match(sent.at(-1).text,/اكتب الأمر في سطر واحد/u);
+  assert.deepEqual(snapshot(),before);
+  db.prepare("UPDATE messages SET received_at='2027-01-01T10:00:00Z' WHERE id=1").run();
+  await request(command,api,910);
+  assert.match(sent.at(-1).text,/إجمالي التقييمات المطابقة محليًا: 13/u);
+  assert.deepEqual(ids(sent.at(-1).text),[2,3,4,5,6,7,8,9,10,11]);
+  await request('/sync id a',api,911);
+  assert.match(sent.at(-1).text,/تقييمات محفوظة لم يُحدَّد شهرها حاليًا: 13/u);
+  db.prepare("UPDATE messages SET received_at='bad' WHERE id=1").run();
+  assert.deepEqual(snapshot(),before);
+  for(const {text} of sent) {
+    assert.ok(text.length<=4096);
+    assert.doesNotMatch(text,/private|جودة الشرح|٨٧٪|bad|\/kpihold \d+/u);
   }
 });

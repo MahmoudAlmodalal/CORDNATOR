@@ -1563,6 +1563,14 @@ async function check(bundle, tooling, deliveryShard, deliveryScenarios) {
     assert.equal(sends.at(-1).reply_parameters?.message_id, 1112);
     assert.deepEqual([edits.length, reminderAttempts.length, downloads.length], beforeRecovery);
 
+    const unplacedKpi = { message_id: 1113, text: '/kpiunplaced id a' };
+    await webhook(unplacedKpi);
+    await webhook(unplacedKpi);
+    assert.equal(sends.length, beforeHold + 7);
+    assert.match(sends.at(-1).text, /عرض تقييمات Google Sheets التي لم يُحدَّد شهرها متاح في n8n فقط/u);
+    assert.equal(sends.at(-1).reply_parameters?.message_id, 1113);
+    assert.deepEqual([edits.length, reminderAttempts.length, downloads.length], beforeRecovery);
+
     stateDir = mkdtempSync(join(dataDir, 'grouped-kpi-probe-'));
     await restart();
     const groupedText = [
