@@ -291,6 +291,12 @@ function writePlan(requests, sheet, plans, protectedDeadlines, staleDeadlines) {
   if (sections.map(section => section.week).join(',') !== '1,2,3,4') {
     throw new TemplateError('Invalid trainer plan sections', 'plan_sections');
   }
+  // Overflow inserts use an existing task slot as their format seed.
+  // If the rows between weeks were deleted, end - 1 could be the header
+  // or even a row before it. Do not insert into a malformed section.
+  for (const { start, end, week } of sections) {
+    if (end <= start) throw new TemplateError('Plan week has no valid task slot', 'plan_section_space', week);
+  }
   // A manually moved or copied task marker outside the writable slots
   // is not a free row or evidence that the original task disappeared.
   // Do not duplicate it or clear the ambiguous copy.

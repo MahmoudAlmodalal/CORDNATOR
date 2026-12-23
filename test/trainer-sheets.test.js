@@ -904,6 +904,106 @@ test('plan rows prefer an existing task, then the first empty row, then overflow
   assert.equal(batches.length, 2);
 });
 
+test('a collapsed weekly plan section never inserts tasks before its own heading', async t => {
+  const db = openDb(); t.after(() => db.close());
+  const trainers = [
+    { id: 'a', name: 'مدرب أول', google_sheets: { '2026-01': 'synthetic-private-first' } },
+    { id: 'b', name: 'مدرب ثان', google_sheets: { '2026-01': 'synthetic-private-second' } },
+  ];
+  loadTrainers(db, trainers);
+  const books = trainers.map(trainer => fakeWorkbook(trainer.name, 1, 2026));
+  const [first, second] = books, ids = trainers.map(t => t.google_sheets['2026-01']);
+  const task = db.prepare("INSERT INTO tasks(id,trainer_id,title,due_at) VALUES (?,?,'private fixture task',?)");
+  const request = db.prepare(`INSERT INTO messages(id,message_key,trainer_id,type,review,task_id,original_text,received_at)
+    VALUES (?,?,?,'request','recorded',?,'يرجى إرسال تقرير الحضور','2026-01-01T10:00:00Z')`);
+  const add = (id, trainer) => {
+    task.run(id, trainer, '2026-01-02T10:00:00Z');
+    request.run(id, 'fixture:plan:' + id, trainer, id);
+  };
+  add(1,'a'); add(2,'b');
+  const plan = first.workbook.sheets[0].data[0].rowData;
+  const otherPlan = second.workbook.sheets[0].data[0].rowData;
+  let writes = [], inserted = [], now = Date.parse('2026-01-01T12:00:00Z');
+  const api = {
+    async read(id) { return structuredClone(books[ids.indexOf(id)].workbook); },
+    async write(id, requests) {
+      writes.push(id);
+      const workbook = books[ids.indexOf(id)].workbook;
+      for (const change of requests) {
+        if (change.insertDimension) {
+          const { sheetId, startIndex, endIndex } = change.insertDimension.range;
+          const rows = workbook.sheets.find(sheet => sheet.properties.sheetId === sheetId).data[0].rowData;
+          inserted.push({ id, startIndex, endIndex });
+          rows.splice(startIndex, 0, ...Array.from({ length: endIndex-startIndex }, () => row()));
+        } else if (!change.copyPaste) applyCellChanges(workbook, [change]);
+      }
+    },
+  };
+  const sync = () => syncTrainerSheets(db, sheetTargets(trainers), api, new Date(now), () => now);
+  const status = () => sheetSyncStatus(db, ids[0], now);
+  const marked = (rows, id) => rows.flatMap((r,i) => r.values?.some(c => c?.note?.includes('|plan:' + id + '|')) ? [i] : []);
+  const heading = (week) => plan.findIndex(r => r.values?.[0]?.userEnteredValue?.stringValue === 'الأسبوع ' + week);
+  const report = async message_id => {
+    const m = { message_id, text: '/sync 2026-01', chat: { id: 7, type: 'private' } };
+    const out = [];
+    await sendSyncReport(db, trainers, m, parseSyncRequest(m), async text => out.push(text), () => now);
+    const text = out.join('\n');
+    assert.doesNotMatch(text, /private fixture|synthetic-private|\|plan:/u);
+    return text;
+  };
+  // All four task-area rows deleted; week 2 follows headers immediately.
+  const original = structuredClone(plan);
+  plan.splice(5,4);
+  await assert.rejects(sync(), /Plan week has no valid task slot/u);
+  assert.equal(heading(1), 3); assert.equal(heading(2), 5);
+  assert.deepEqual(writes, [ids[1]]);
+  assert.deepEqual(inserted, []);
+  assert.equal(status().lastSuccess, undefined);
+  assert.equal(status().issue.code, 'plan_section_space');
+  assert.match(await report(1), /لا يوجد صف صالح للتكليفات في قسم الخطة «الأسبوع 1»؛ لم تُكتب تغييرات/u);
+  assert.deepEqual(marked(otherPlan, 2), [5]);
+
+  // After a correct read, another manual deletion cannot erase evidence of
+  // the old success or start an insertion outside the weekly slot.
+  plan.splice(0, plan.length, ...structuredClone(original));
+  now += 60_000;
+  await sync();
+  const success = status().lastSuccess;
+  assert.ok(success);
+  assert.deepEqual(marked(plan, 1), [5]);
+  now += 60_000;
+  db.exec("UPDATE tasks SET due_at='2026-01-03T10:00:00Z'");
+  writes = []; inserted = [];
+  const savedPlan = structuredClone(plan);
+  plan.splice(5,3); // One separator remains, but there are zero task slots.
+  const collapsed = structuredClone(plan);
+  assert.equal(heading(2), 6);
+  await assert.rejects(sync(), /Plan week has no valid task slot/u);
+  assert.deepEqual(writes, [ids[1]]);
+  assert.deepEqual(inserted, []);
+  assert.deepEqual(plan, collapsed);
+  assert.equal(status().lastSuccess, success);
+  assert.equal(status().issue.code, 'plan_section_space');
+
+  // A compact but structurally valid week (one task slot + separator)
+  // still supports overflow, after its own headers.
+  plan.splice(0, plan.length, ...savedPlan);
+  plan.splice(6,2);
+  assert.equal(heading(1), 3); assert.equal(heading(2), 7);
+  plan[6] = row({ note: 'ملاحظة يدوية في الفاصل' });
+  add(3,'a');
+  now += 60_000;
+  await sync();
+  assert.deepEqual(writes, [ids[1],ids[0]]);
+  assert.deepEqual(inserted, [{ id: ids[0], startIndex: 5, endIndex: 6 }]);
+  assert.equal(heading(1),3); assert.equal(heading(2),8);
+  assert.deepEqual(marked(plan,1),[6]);
+  assert.deepEqual(marked(plan,3),[5]);
+  assert.equal(plan[6].values[2].userEnteredValue.stringValue,'2026-01-03 12:00');
+  assert.equal(plan[7].values[0].note,'ملاحظة يدوية في الفاصل');
+  assert.equal(status().issue,undefined);
+});
+
 test('copied or mixed task markers block writes only in the ambiguous workbook', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'trainer-sheets-copied-row-'));
   t.after(() => rmSync(dir, { recursive: true }));
