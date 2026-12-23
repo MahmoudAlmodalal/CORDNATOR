@@ -75,7 +75,14 @@ function checkConfig(args) {
       } finally { workerDb.close(); }
       checks.push(source === 'inline' ? `Cloudflare TRAINERS_JSON valid: ${workerTrainers.length} trainer(s).`
         : 'Cloudflare uses its bundled example trainer directory (TRAINERS_JSON is unset).');
-      if (source === 'inline') warnAmbiguous('Cloudflare TRAINERS_JSON', workerTrainers);
+      if (source === 'inline') {
+        warnAmbiguous('Cloudflare TRAINERS_JSON', workerTrainers);
+        const hasInlineSheets = workerTrainers.some(({ google_sheets: sheets }) =>
+          sheets != null && (typeof sheets !== 'object' || Object.keys(sheets).length > 0));
+        if (hasInlineSheets) {
+          checks.push('Cloudflare TRAINERS_JSON contains Google Sheets settings, but the Worker does not sync Google Sheets. Use the n8n trainer directory for Sheets mappings.');
+        }
+      }
     }
     if (oneDriveFilename != null) {
       const oneDrive = oneDriveConfigStatus(readEnv(oneDriveFilename, 'OneDrive environment file'));
@@ -83,7 +90,7 @@ function checkConfig(args) {
       checks.push(oneDrive.configured ? 'OneDrive fields are present locally; connection was not checked.'
         : 'OneDrive not configured (optional).');
     }
-    const summary = `Configuration valid: ${trainers.length} trainer(s), ${targets.length} Google Sheets mapping(s).`;
+    const summary = `Configuration valid: ${trainers.length} trainer(s), ${targets.length} Google Sheets mapping(s) in the local trainer directory.`;
     console.log([summary, ...checks].join(' '));
   } finally {
     db.close();

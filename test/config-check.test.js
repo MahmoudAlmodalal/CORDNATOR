@@ -298,4 +298,18 @@ test('Cloudflare preflight checks the effective inline trainer directory without
     google_sheets: { '2027-01': 'hidden-sheet' } }]));
   assert.equal(valid.status, 0, valid.stderr);
   assert.match(valid.stdout, /Cloudflare TRAINERS_JSON valid: 1 trainer\(s\)/u);
+  assert.match(valid.stdout, /0 Google Sheets mapping\(s\) in the local trainer directory/u);
+  assert.match(valid.stdout, /Cloudflare TRAINERS_JSON contains Google Sheets settings, but the Worker does not sync Google Sheets/u);
+
+  const emptyMappings = check(JSON.stringify([{ id: 'private-inline', name: 'Hidden', google_sheets: {} }]));
+  assert.equal(emptyMappings.status, 0, emptyMappings.stderr);
+  assert.doesNotMatch(emptyMappings.stdout, /contains Google Sheets settings/u);
+  assert.doesNotMatch(fallback.stdout, /contains Google Sheets settings/u);
+
+  writeFileSync(localDirectory, JSON.stringify([{ id: 'local', name: 'Local example',
+    google_sheets: { '2027-01': 'hidden-sheet' } }]));
+  const localOnly = check(JSON.stringify([{ id: 'private-inline', name: 'Hidden' }]));
+  assert.equal(localOnly.status, 0, localOnly.stderr);
+  assert.match(localOnly.stdout, /1 Google Sheets mapping\(s\) in the local trainer directory/u);
+  assert.doesNotMatch(localOnly.stdout, /contains Google Sheets settings/u);
 });
