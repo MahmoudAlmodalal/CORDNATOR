@@ -211,7 +211,10 @@ const rowsOf = sheet => sheet.data?.[0]?.rowData ?? [];
 const cellsOf = (rows, index) => rows[index]?.values ?? [];
 const scalar = value => typeof value === 'number' ? { numberValue: value } : { stringValue: value };
 const textOf = cell => cell?.userEnteredValue?.stringValue;
-const occupied = cell => cell?.userEnteredValue != null || !!cell?.note;
+// Sheets may return a calculated result without an entered value, e.g.
+// from a neighboring formula. This is not a free cell, even for zero or "".
+const calculatedOnly = cell => cell?.userEnteredValue == null && cell?.effectiveValue != null;
+const occupied = cell => cell?.userEnteredValue != null || calculatedOnly(cell) || !!cell?.note;
 
 // The namespace is reserved for our cell links. A malformed key must not
 // become an unrelated manual note or be treated as a stale managed record.
@@ -239,6 +242,9 @@ function owner(cell) {
 }
 
 function writeCell(requests, sheetId, rowIndex, columnIndex, cell, key, value) {
+  // Even a surviving bot note cannot authorize replacing a calculated-only
+  // cell. No spill range is inferred from the response.
+  if (calculatedOnly(cell)) return 'protected';
   const marker = owner(cell);
   if (marker?.key !== key && occupied(cell)) return 'protected';
   if (marker && marker.checksum == null) return 'protected';
@@ -408,7 +414,7 @@ function writePlan(requests, sheet, plans, protectedDeadlines, staleDeadlines, p
       if (destination == null || destination === week) continue;
       const column = slot.cells.findIndex(cell => {
         const marker = owner(cell);
-        return marker?.key === slot.key && marker.checksum == null;
+        return marker?.key === slot.key && (marker.checksum == null || calculatedOnly(cell));
       });
       if (column >= 0) {
         const position = `${String.fromCharCode(65 + column)}${slot.row + 1}`;
@@ -450,7 +456,7 @@ function writePlan(requests, sheet, plans, protectedDeadlines, staleDeadlines, p
           const marker = owner(cell);
           const retained = result === 'protected' || (value == null && marker?.checksum &&
             marker.checksum !== digest(cell?.userEnteredValue ?? null));
-          if (retained && (value == null ? cell?.userEnteredValue != null : textOf(cell) !== value)) {
+          if (retained && (value == null ? cell?.userEnteredValue != null || calculatedOnly(cell) : textOf(cell) !== value)) {
             trackPlanObservation(protectedStatuses, slot.row, 'D');
           }
         }
@@ -625,6 +631,7 @@ function verifyGridOrigin(sheet, week = null) {
       if (!object(cell) ||
           (cell.note != null && typeof cell.note !== 'string') ||
           (cell.userEnteredValue != null && !object(cell.userEnteredValue)) ||
+          (cell.effectiveValue != null && !object(cell.effectiveValue)) ||
           (cell.dataValidation != null && !object(cell.dataValidation))) throw invalid();
       if (cell.note?.startsWith(notePrefix + '|') && !validOwnerKey(cell.note.split('|', 2)[1])) {
         const position = `${columnIndex < 6 ? String.fromCharCode(65 + columnIndex) : 'A'}${rowIndex + 1}`;

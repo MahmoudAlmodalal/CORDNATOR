@@ -10541,3 +10541,84 @@ test('recognized plan headings in the wrong columns prevent writing under swappe
   assert.equal(status().issue,undefined);
   await sync();assert.deepEqual(writes,[ids[1],ids[0]]);
 });
+
+test('calculated-only cells are occupied and cannot be written or cleared by Sheets sync',async t=>{
+  const db=openDb();t.after(()=>db.close());
+  const trainers=[
+    {id:'a',name:'مدرب أول',google_sheets:{'2026-01':'synthetic-private-first'}},
+    {id:'b',name:'مدرب ثان',google_sheets:{'2026-01':'synthetic-private-second'}},
+  ];
+  loadTrainers(db,trainers);
+  db.exec(`INSERT INTO tasks(id,trainer_id,title,due_at) VALUES
+    (1,'a','private fixture first','2026-01-02T10:00:00Z'),(2,'b','private fixture second','2026-01-02T10:00:00Z');
+    INSERT INTO messages(id,message_key,trainer_id,type,review,task_id,original_text,received_at) VALUES
+    (1,'fixture:1','a','request','recorded',1,'يرجى إرسال التقرير','2026-01-01T10:00:00Z'),
+    (2,'fixture:2','b','request','recorded',2,'يرجى إرسال التقرير','2026-01-01T10:00:00Z');`);
+  let now=Date.parse('2026-01-01T12:00:00Z'),writes=[],reads=[];
+  const add=(id,score,who)=>db.prepare(`INSERT INTO messages(message_key,original_text,received_at,trainer_id,type,review)
+    VALUES (?,?,?,?,'note','recorded')`).run(id,'تقييم جودة الشرح للأسبوع ٢: '+score+'٪',new Date(now).toISOString(),who);
+  add('fixture:a:1','٨٠','a');add('fixture:b:1','٨٠','b');
+  const books=trainers.map(trainer=>fakeWorkbook(trainer.name,1,2026)),ids=trainers.map(x=>x.google_sheets['2026-01']);
+  const [first,second]=books,rows=first.workbook.sheets[0].data[0].rowData;
+  const week=first.weeks[1].data[0].rowData,other=second.weeks[1].data[0].rowData;
+  const sideZero={effectiveValue:{numberValue:0}},sideBlank={effectiveValue:{stringValue:''}};
+  rows[5].values[7]=sideZero;rows[6].values[7]=sideBlank;
+  week[7].values[3]={effectiveValue:{numberValue:0.75}};
+  const api=googleSheetsApi({helpers:{async httpRequestWithAuthentication(_,options){
+    const id=decodeURIComponent(new URL(options.url).pathname.split('/').at(-1).replace(/:batchUpdate$/u,''));
+    const {workbook}=books[ids.indexOf(id)];
+    if(options.method==='GET'){
+      reads.push(id);assert.match(options.qs.fields,/values\(userEnteredValue,effectiveValue,note,dataValidation\)/u);
+      return {statusCode:200,body:{...structuredClone(workbook),spreadsheetId:id}};
+    }
+    writes.push(id);applyCellChanges(workbook,options.body.requests);
+    return {statusCode:200,body:{spreadsheetId:id,replies:options.body.requests.map(()=>({}))}};
+  }}});
+  const sync=()=>syncTrainerSheets(db,sheetTargets(trainers),api,new Date(now),()=>now,{recheckProtectedCells:true});
+  const status=()=>sheetSyncStatus(db,ids[0],now);
+  const report=async message_id=>{
+    const m={message_id,text:'/sync 2026-01',chat:{id:7,type:'private'}},out=[];
+    await sendSyncReport(db,trainers,m,parseSyncRequest(m),async text=>out.push(text),()=>now);
+    const text=out.join('\n');assert.doesNotMatch(text,/synthetic-private|private fixture|0\.75|٨٠٪|٦٠٪|\|plan:|[a-f0-9]{64}/u);return text;
+  };
+  await sync();
+  assert.deepEqual(writes,ids);
+  assert.deepEqual(rows[5].values[7],sideZero);assert.deepEqual(rows[6].values[7],sideBlank);
+  assert.equal(rows[5].values[1],undefined);assert.equal(rows[6].values[1],undefined);
+  assert.match(rows[7].values[1].note,/\|plan:1\|/u);
+  assert.deepEqual(week[7].values[3],{effectiveValue:{numberValue:0.75}});
+  assert.equal(other[7].values[3].userEnteredValue.numberValue,0.8);
+  assert.deepEqual(status().protectedScores,[{week:2,cell:'D8',nonNumeric:true}]);
+  assert.match(await report(1),/أُبقيت خانات تقييم محمية[^\n]+D8/u);
+  const before=structuredClone(first.workbook),success=status().lastSuccess;
+  now+=60000;add('fixture:a:2','٦٠','a');add('fixture:b:2','٦٠','b');writes=[];
+  week[7].values[3].effectiveValue='private malformed calculated value';
+  const malformed=structuredClone(first.workbook);
+  await assert.rejects(sync(),/invalid row or cell data/u);
+  assert.deepEqual(first.workbook,malformed);assert.deepEqual(writes,[ids[1]]);
+  assert.equal(status().lastSuccess,success);assert.equal(other[7].values[3].userEnteredValue.numberValue,0.6);
+  week[7].values[3]=before.sheets[2].data[0].rowData[7].values[3];
+  for(const value of [{numberValue:0},{stringValue:''},{errorValue:{type:'REF',message:'private fixture error'}}]){
+    week[7].values[3]={effectiveValue:value};now+=3600000;await sync();
+    assert.deepEqual(week[7].values[3],{effectiveValue:value});
+    assert.deepEqual(status().protectedScores,[{week:2,cell:'D8',nonNumeric:true}]);
+    assert.deepEqual(writes,[ids[1]]);
+  }
+  week[7].values[3]={};now+=3600000;await sync();
+  assert.equal(week[7].values[3].userEnteredValue.numberValue,0.6);
+  assert.equal(status().protectedScores,undefined);
+  assert.deepEqual(writes,[ids[1],ids[0]]);
+  assert.deepEqual(week[7].values[4],first.formula);assert.deepEqual(week[7].values[5],first.manual);
+  // A surviving ownership note on a calculated-only source is not permission
+  // to remove it and create another link in a different week.
+  const deadline=rows[7].values[2],original=structuredClone(deadline);
+  delete deadline.userEnteredValue;deadline.effectiveValue={stringValue:'2026-01-02 12:00'};
+  now+=60000;db.exec("UPDATE tasks SET due_at='2026-01-10T10:00:00Z' WHERE id=1");
+  const frozen=structuredClone(first.workbook);writes=[];
+  await assert.rejects(sync(),/Plan move has a protected source marker/u);
+  assert.deepEqual(writes,[]);assert.deepEqual(first.workbook,frozen);
+  rows[7].values[2]=original;now+=60000;await sync();
+  assert.deepEqual(writes,[ids[0]]);
+  assert.deepEqual(rows.flatMap((r,i)=>r.values?.some(c=>c?.note?.includes('|plan:1|'))?[i]:[]),[11]);
+  assert.equal(rows[11].values[2].userEnteredValue.stringValue,'2026-01-10 12:00');
+});
