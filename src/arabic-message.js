@@ -36,14 +36,22 @@ const namedDeliverySubject = String.raw`(?:التقرير|${namedReportTitle}|ا
 const passiveDeliveryLead = new RegExp(String.raw`^(?:[وف]\s*)?(?:(?<leadingSubject>${namedDeliverySubject})\s+)?${passiveDeliveryVerb}(?=$|[^\p{L}\p{M}\p{N}_])`, 'u');
 // Keep a directly stated delivery time separate from a report *for* tomorrow's meeting.
 const passiveFutureTiming = new RegExp(String.raw`^(?:${namedDeliverySubject}\s+)?(?:بعد\s+)?(?:بكرا|بكرة|غدا)(?=\s|$)`, 'u');
+const formalDeliveryLead = /^(?:[وف]\s*)?تم\s+(?:ال)?(?:[اأإآ]رسال|تسليم|رفع|[اأإآ]نجاز)(?=$|[^\p{L}\p{M}\p{N}_])/u;
 function passiveDeliveryHasFutureTiming(normalized) {
-  const report = passiveDeliveryLead.exec(normalized);
+  const report = passiveDeliveryLead.exec(normalized) ?? formalDeliveryLead.exec(normalized);
   if (!report) return false;
   const clause = normalized.slice(report[0].length).split(/[.،,؛;!]/u, 1)[0].trim();
   return passiveFutureTiming.test(clause);
 }
 const findReportedDelivery = normalized =>
   passiveDeliveryLead.exec(normalized) ?? joinedCompletion.exec(normalized) ?? completionReport.exec(normalized);
+// Strip a courtesy only when the remaining text starts with an explicit
+// completed-delivery form, not a request, future plan, or generic opener.
+function stripPoliteDelivery(normalized) {
+  if (!politeRequest.test(normalized)) return normalized;
+  const body = normalized.replace(politeRequest, '');
+  return findReportedDelivery(body)?.index === 0 ? body : normalized;
+}
 const deliveryReplyLead = new RegExp(String.raw`^(?:(?:ما|لم|(?:لسه|لسا|لسى) ما)\s+)?(?:تم|يتم|رفعتش|${deliveredVerb}|${resendPhrase})(?=$|[\s.!،])`, 'u');
 const startsWithDeliveryReply = normalized =>
   deliveryReplyLead.test(normalized) || joinedCompletion.test(normalized) || passiveDeliveryLead.test(normalized);
@@ -191,7 +199,7 @@ function completionAfterLead(normalized, pattern) {
 const startsWithConditionalCompletion = normalized => completionAfterLead(normalized, conditionalLead);
 const startsWithUncertainCompletion = normalized => completionAfterLead(normalized, uncertainLead);
 
-module.exports = { analysisText, messageBodyForIntent, stripOpeningGreeting, politeRequest, startsWithQuestion, completionReport, findReportedDelivery,
+module.exports = { analysisText, messageBodyForIntent, stripOpeningGreeting, politeRequest, startsWithQuestion, completionReport, findReportedDelivery, stripPoliteDelivery,
   startsWithConditionalCompletion, startsWithUncertainCompletion, startsWithPlannedDelivery,
   startsWithInProgressDelivery, startsWithDeliveryReply, startsWithNegatedDelivery, passiveDeliveryHasFutureTiming,
   attachmentAccessIssue, definiteLink, linkNoun, linkExpiry, brokenOrDeletedLink, sentAttachmentReference, namedReportTitle, ordinalVideo,

@@ -2,7 +2,7 @@
 
 const { sqlExactInstant, sqlDeadline } = require('./sql-timestamps');
 const { validCalendarDay } = require('./dates');
-const { analysisText, messageBodyForIntent, startsWithQuestion, completionReport, findReportedDelivery, startsWithConditionalCompletion,
+const { analysisText, messageBodyForIntent, startsWithQuestion, completionReport, findReportedDelivery, stripPoliteDelivery, startsWithConditionalCompletion,
   startsWithUncertainCompletion, startsWithPlannedDelivery, startsWithInProgressDelivery,
   startsWithNegatedDelivery, passiveDeliveryHasFutureTiming, attachmentAccessIssue, definiteLink, linkNoun, linkExpiry, brokenOrDeletedLink,
   sentAttachmentReference, namedReportTitle, ordinalVideo,
@@ -894,7 +894,7 @@ function reportsNamedFormatCorrection(text) {
 const withdrawnDelivery = new RegExp(String.raw`(?:^|[،,؛;.!]\s*|\s+)(?:قصدي|اقصد|تصحيح)\s*[:：]?\s*(?:(?:بس|فقط)\s+)?(?:جهزت(?:ه|ها)|حضرت(?:ه|ها)|(?:ال)?مسود[ةه]|(?:الرفع|التسليم|الارسال)\s+(?:بكرا|بكرة|غدا|بعدين|لاحقا))(?:\s+(?:بس|فقط))?${deliveryCourtesy}\s*[.،,؛;!]*$`, 'u');
 
 function replyOutcome(text) {
-  const words = messageBodyForIntent(text).replace(/[أإآ]/gu, 'ا');
+  const words = stripPoliteDelivery(messageBodyForIntent(text)).replace(/[أإآ]/gu, 'ا');
   const standaloneLink = standaloneLinkResend(words);
   const standaloneAttachment = parseReportAttachmentNotice(words);
   const correctedAttachment = hasCorrectedMissingAttachment(words);
@@ -1049,7 +1049,7 @@ function partialAccessResendTitle(words) {
 }
 
 function deliverySubjectForReply(reply) {
-  const words = messageBodyForIntent(reply.original_text).replace(/[أإآ]/gu, 'ا');
+  const words = stripPoliteDelivery(messageBodyForIntent(reply.original_text)).replace(/[أإآ]/gu, 'ا');
   const attachment = parseReportAttachmentNotice(words);
   if (attachment?.subject) return { names: [attachment.subject], standalone: true, requireMatch: true };
   const accessTitle = parseLinkProblemNotice(words)?.subject ?? namedReportWithAccessFault(words);

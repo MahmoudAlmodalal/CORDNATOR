@@ -101,6 +101,16 @@ test('the colloquial sent and not-yet-sent replies are distinct from the send re
   assert.equal(classify('ابعث التقرير'), 'request');
 });
 
+test('a courtesy before explicit completed delivery does not turn it into a request', () => {
+  for (const text of ['لو سمحت رفعت التقرير', 'لو سمحت بعثت تقرير الحضور', 'من فضلك أرسلت التقرير',
+    'لو سمحت بعثتلك التقرير', 'لو سمحت تم إرسال التقرير', 'لو سمحت رفعت التقرير؟']) {
+    assert.equal(classify(text), 'reply', text);
+  }
+  for (const text of ['لو سمحت أرسل التقرير', 'لو سمحت ارفع التقرير', 'من فضلك ابعت التقرير']) {
+    assert.equal(classify(text), 'request', text);
+  }
+});
+
 test('upload requests, confirmations and colloquial negatives are distinct', () => {
   assert.equal(classify('ارفع التقرير'), 'request');
   assert.equal(classify('رَفعت الملف'), 'reply');
