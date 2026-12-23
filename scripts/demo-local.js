@@ -202,7 +202,7 @@ async function oneDriveRetry({ options, forward, update, command, tick, workbook
     if (request.method === 'GET') {
       lookups++;
       assert.equal(path, '/v1.0/me/drive/root:/متابعة المدربين');
-      return { id: folder, parentReference: { driveId: drive }, folder: {} };
+      return { statusCode: 200, body: { id: folder, parentReference: { driveId: drive }, folder: {} } };
     }
     assert.equal(request.method, 'PUT');
     assert.equal(drive, originalDrive, 'no upload may reach the alternate destination');

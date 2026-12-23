@@ -104,7 +104,7 @@ test('the packaged execution paths deliver a synthetic card, export, and schedul
       },
       async httpRequestWithAuthentication(id, { url, method, body }) {
         assert.equal(id, 'microsoftOAuth2Api');
-        if (method === 'GET') return oneDriveFolder;
+        if (method === 'GET') return { statusCode: 200, body: oneDriveFolder };
         assert.equal(method, 'PUT');
         assert.equal(body.readUInt32LE(0), 0x04034b50);
         const name = url.split('/').at(-2).replace(/:$/u, '');
@@ -186,7 +186,7 @@ test('packaged n8n tells the coordinator when a stale card button saved nothing'
       return { statusCode: 200, body: { ok: true, result: { message_id: body.message_id, chat: { id: 7 } } } };
     }, async httpRequestWithAuthentication(id, { method }) {
       assert.equal(id, 'microsoftOAuth2Api');
-        if (method === 'GET') return oneDriveFolder;
+        if (method === 'GET') return { statusCode: 200, body: oneDriveFolder };
       assert.equal(method, 'PUT');
       uploads.push(method);
       return { statusCode: 200, body: { id: 'synthetic-drive-item' } };
@@ -455,7 +455,7 @@ test('OneDrive uploads can finish while loading the Telegram credential fails', 
       },
       async httpRequestWithAuthentication(id, { method, body }) {
         assert.equal(id, 'microsoftOAuth2Api');
-        if (method === 'GET') return oneDriveFolder;
+        if (method === 'GET') return { statusCode: 200, body: oneDriveFolder };
         assert.equal(method, 'PUT');
         assert.equal(body.readUInt32LE(0), 0x04034b50);
         uploads.push(id);

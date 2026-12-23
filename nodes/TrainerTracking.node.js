@@ -160,7 +160,19 @@ function oneDriveUpload(context) {
     requireUploadConfirmation(jsonBody(response.body), filename, buffer.byteLength, destination);
   }, {
     async resolveDestination() {
-      return readFolderMetadata(jsonBody(await request('OneDrive folder lookup', { method: 'GET', url: folderMetadataUrl, json: true })));
+      const action = 'OneDrive folder lookup';
+      const response = await request(action, {
+        method: 'GET', url: folderMetadataUrl, json: true, returnFullResponse: true,
+      });
+      const status = response?.statusCode;
+      const rejected = httpErrorStatus(status);
+      if (rejected != null) {
+        const retryAfter = [429, 503].includes(rejected)
+          ? Object.entries(response.headers ?? {}).find(([key]) => key.toLowerCase() === 'retry-after')?.[1] : null;
+        throw new ProviderRequestError(action, rejected, retryAfter);
+      }
+      // A pending or partial response cannot verify the upload destination.
+      return status === 200 ? readFolderMetadata(jsonBody(response.body)) : null;
     },
   });
 }

@@ -3923,7 +3923,7 @@ test('a rejected Sheets credential does not block confirmed reminders or OneDriv
     },
     async httpRequestWithAuthentication(credential, { method, url, body }) {
       if (credential === 'microsoftOAuth2Api') {
-        if (method === 'GET') return oneDriveFolder;
+        if (method === 'GET') return { statusCode: 200, body: oneDriveFolder };
         assert.equal(method, 'PUT');
         uploads.push(decodeURIComponent(url.split('/').at(-2).replace(/:$/u, '')));
         return { statusCode: 200, body: { id: `synthetic-file-${uploads.length}` } };

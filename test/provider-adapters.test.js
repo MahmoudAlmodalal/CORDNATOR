@@ -41,7 +41,7 @@ test('successful adapters preserve the Sheets payload and upload the original wo
   const book = Buffer.from('synthetic workbook');
   const context = { helpers: { async httpRequestWithAuthentication(credential, options) {
     calls.push({ credential, ...options });
-    if (credential === 'microsoftOAuth2Api' && options.method === 'GET') return oneDriveFolder;
+    if (credential === 'microsoftOAuth2Api' && options.method === 'GET') return { statusCode: 200, body: oneDriveFolder };
     return options.method === 'PUT' ? completedUpload(Buffer.from('{"id":"synthetic-drive-item"}'))
       : options.method === 'POST' ? receipt : sample;
   } } };
@@ -100,7 +100,7 @@ test('a malformed OneDrive receipt leaves only the unconfirmed workbook pending'
   let unconfirmed = true;
   const { filename, report, tick } = setup(t, [], {
     upload: oneDriveUpload({ helpers: { async httpRequestWithAuthentication(_credential, { url, method }) {
-      if (method === 'GET') return oneDriveFolder;
+      if (method === 'GET') return { statusCode: 200, body: oneDriveFolder };
       const file = decodeURIComponent(url.split('/').at(-2).replace(/:$/u, ''));
       uploads.push(file);
       if (file.startsWith('أرشيف')) return completedUpload({ id: 'synthetic-private-archive-id' });
@@ -133,7 +133,7 @@ test('OneDrive does not confirm a workbook when its receipt names a different fi
   const uploads = [];
   const { filename, report, tick } = setup(t, [], {
     upload: oneDriveUpload({ helpers: { async httpRequestWithAuthentication(_credential, { url, body, method }) {
-      if (method === 'GET') return oneDriveFolder;
+      if (method === 'GET') return { statusCode: 200, body: oneDriveFolder };
       const file = decodeURIComponent(url.split('/').at(-2).replace(/:$/u, ''));
       uploads.push(file);
       const receipt = { id: 'synthetic-upload-item', name: file.normalize('NFD').toUpperCase(), size: body.byteLength };
@@ -195,7 +195,7 @@ for (const [status, format] of [[429, 'seconds'], [503, 'seconds'], [503, 'date'
   const uploads = [];
   const { filename, report, tick } = setup(t, [], {
     upload: oneDriveUpload({ helpers: { async httpRequestWithAuthentication(_credential, { url, method }) {
-      if (method === 'GET') return oneDriveFolder;
+      if (method === 'GET') return { statusCode: 200, body: oneDriveFolder };
       const file = decodeURIComponent(url.split('/').at(-2).replace(/:$/u, ''));
       uploads.push(file);
       if (rejected && file.startsWith('متابعة')) {
@@ -240,7 +240,7 @@ test('/sync keeps the OneDrive issue tied to the failed snapshot and retries onl
   const uploads = [];
   const { filename, report, tick } = setup(t, [], {
     upload: oneDriveUpload({ helpers: { async httpRequestWithAuthentication(_credential, { url, method }) {
-      if (method === 'GET') return oneDriveFolder;
+      if (method === 'GET') return { statusCode: 200, body: oneDriveFolder };
       const file = decodeURIComponent(url.split('/').at(-2).replace(/:$/u, ''));
       uploads.push(file);
       if (file.startsWith('متابعة') && failure) {
@@ -302,7 +302,7 @@ test('/sync points to the OneDrive folder when the first file cannot be uploaded
   const files = [];
   const { filename, report, tick } = setup(t, [], {
     upload: oneDriveUpload({ helpers: { async httpRequestWithAuthentication(_credential, { url, method }) {
-      if (method === 'GET') return oneDriveFolder;
+      if (method === 'GET') return { statusCode: 200, body: oneDriveFolder };
       files.push(decodeURIComponent(url.split('/').at(-2).replace(/:$/u, '')));
       throw Object.assign(new Error('synthetic endpoint'), { response: { status: 404 } });
     } } }),
@@ -316,7 +316,7 @@ test('/sync points to the OneDrive folder when the first file cannot be uploaded
 
 test('n8n skips all Graph writes after folder change and resumes only tracking in the original folder', async t => {
   const writes = [];
-  let folder = oneDriveFolder, lookups = 0, rejectTracking = true;
+  let folder = oneDriveFolder, lookups = 0, rejectTracking = true, statusCode = 200;
   const { filename, report, tick } = setup(t, [], {
     upload: oneDriveUpload({ helpers: { async httpRequestWithAuthentication(credential, { url, method }) {
       assert.equal(credential, 'microsoftOAuth2Api');
@@ -324,7 +324,7 @@ test('n8n skips all Graph writes after folder change and resumes only tracking i
       if (method === 'GET') {
         lookups++;
         assert.equal(path, '/v1.0/me/drive/root:/متابعة المدربين');
-        return folder;
+        return { statusCode, body: folder };
       }
       assert.equal(method, 'PUT');
       assert.match(path, /^\/v1\.0\/drives\/synthetic-drive\/items\/synthetic-folder:\//u);
@@ -355,6 +355,14 @@ test('n8n skips all Graph writes after folder change and resumes only tracking i
   };
   const saved = checkpoint();
   assert.ok(saved.every(Boolean));
+  folder = oneDriveFolder;
+  for (const status of [202, 206]) {
+    statusCode = status;
+    await assert.rejects(tick(), /OneDrive destination could not be verified/u);
+    assert.deepEqual(checkpoint(), saved);
+    assert.deepEqual(writes, ['أرشيف الرسائل.xlsx', 'متابعة التكليفات.xlsx']);
+  }
+  statusCode = 200;
   for (const facet of ['file', 'deleted', 'package', 'remoteItem']) {
     folder = { ...oneDriveFolder, [facet]: { synthetic: 'private fixture facet' } };
     await assert.rejects(tick(), /OneDrive destination could not be verified/u);
@@ -375,7 +383,7 @@ test('n8n rejects missing or malformed folder metadata before either OneDrive PU
   let metadata;
   const upload = oneDriveUpload({ helpers: { async httpRequestWithAuthentication(_, options) {
     assert.equal(options.method, 'GET');
-    return metadata;
+    return { statusCode: 200, body: metadata };
   } } });
   for (const invalid of [null, { ...oneDriveFolder, folder: null },
     { ...oneDriveFolder, org: 'fixture', id: '../different' }, { ...oneDriveFolder, remoteItem: {} },
@@ -386,18 +394,24 @@ test('n8n rejects missing or malformed folder metadata before either OneDrive PU
   }
 });
 
-test('n8n never pins a new export to a contradictory folder response', async t => {
-  let folder = { ...oneDriveFolder, deleted: {} };
+test('n8n never pins a new export to an incomplete or contradictory folder response', async t => {
+  let folder = oneDriveFolder, statusCode = 202;
   const writes = [];
   const { filename, tick } = setup(t, [], {
     upload: oneDriveUpload({ helpers: { async httpRequestWithAuthentication(_, { url, method }) {
-      if (method === 'GET') return folder;
+      if (method === 'GET') return { statusCode, body: folder };
       writes.push(decodeURIComponent(new URL(url).pathname).split('/').at(-2).replace(/:$/u, ''));
       return completedUpload({ id: 'synthetic-item' });
     } } }),
   });
   const db = openDb(filename);
   try { markDirty(db); } finally { db.close(); }
+  for (const status of [202, 206, undefined]) {
+    statusCode = status;
+    await assert.rejects(tick(), /OneDrive destination could not be verified/u);
+  }
+  statusCode = 200;
+  folder = { ...oneDriveFolder, deleted: {} };
   await assert.rejects(tick(), /OneDrive destination could not be verified/u);
   const pending = openDb(filename);
   try {
@@ -423,7 +437,7 @@ for (const status of [429, 503]) test(`a folder lookup HTTP ${status} pauses One
         if (lookupLimited) throw Object.assign(new Error('private lookup response'), {
           response: { status, headers: { 'Retry-After': status === 429 ? '120' : new Date(start + 120000).toUTCString() } },
         });
-        return oneDriveFolder;
+        return { statusCode: 200, body: oneDriveFolder };
       }
       assert.equal(method, 'PUT');
       writes.push(decodeURIComponent(url.split('/').at(-2).replace(/:$/u, '')));
@@ -471,7 +485,7 @@ test('/sync reports actual folder permission and missing-folder errors without c
     upload: oneDriveUpload({ helpers: { async httpRequestWithAuthentication(_, { method }) {
       assert.equal(method, 'GET');
       lookups++;
-      throw { statusCode: status, body: 'private fixture response' };
+      return { statusCode: status, body: 'private fixture response' };
     } } }),
   });
   const db = openDb(filename);
@@ -494,7 +508,7 @@ for (const mismatch of ['archive drive', 'tracking folder']) test(`rejects a Gra
   let contradict = true;
   const { filename, report, tick } = setup(t, [], {
     upload: oneDriveUpload({ helpers: { async httpRequestWithAuthentication(_, { url, method }) {
-      if (method === 'GET') return oneDriveFolder;
+      if (method === 'GET') return { statusCode: 200, body: oneDriveFolder };
       assert.equal(method, 'PUT');
       assert.match(decodeURIComponent(new URL(url).pathname), /^\/v1\.0\/drives\/synthetic-drive\/items\/synthetic-folder:\//u);
       const name = decodeURIComponent(url.split('/').at(-2).replace(/:$/u, ''));
@@ -525,7 +539,7 @@ test('n8n OneDrive rejects non-file receipts and retries only the unconfirmed wo
   let facets = {};
   const { filename, tick, report } = setup(t, [], {
     upload: oneDriveUpload({ helpers: { async httpRequestWithAuthentication(_, { url, method }) {
-      if (method === 'GET') return oneDriveFolder;
+      if (method === 'GET') return { statusCode: 200, body: oneDriveFolder };
       const name = decodeURIComponent(new URL(url).pathname).split('/').at(-2).replace(/:$/u, '');
       writes.push(name);
       return completedUpload({ id: 'synthetic-item', name,
@@ -560,7 +574,7 @@ for (const lostFile of ['أرشيف الرسائل.xlsx', 'متابعة التك
       if (method === 'GET') {
         lookups++;
         if (lookupFails) throw Error('private synthetic lookup error');
-        return oneDriveFolder;
+        return { statusCode: 200, body: oneDriveFolder };
       }
       assert.equal(method, 'PUT');
       const file = decodeURIComponent(new URL(url).pathname).split('/').at(-2).replace(/:$/u, '');
@@ -613,7 +627,7 @@ test('the n8n OneDrive adapter opts out of redirects for folder lookup and uploa
       if (options.method === 'GET') {
         lookupCount++;
         if (redirectLookup) return redirected();
-        return oneDriveFolder;
+        return { statusCode: 200, body: oneDriveFolder };
       }
       assert.equal(options.method, 'PUT');
       const name = decodeURIComponent(url.pathname).split('/').at(-2).replace(/:$/u, '');
@@ -649,8 +663,8 @@ test('a queued n8n OneDrive response is unconfirmed until a completed workbook r
   const { filename, tick, report } = setup(t, [], {
     upload: oneDriveUpload({ helpers: { async httpRequestWithAuthentication(_, options) {
       if (options.method === 'GET') {
-        assert.notEqual(options.returnFullResponse, true);
-        return oneDriveFolder;
+        assert.equal(options.returnFullResponse, true);
+        return { statusCode: 200, body: oneDriveFolder };
       }
       assert.equal(options.method, 'PUT');
       modes.push(options.returnFullResponse);

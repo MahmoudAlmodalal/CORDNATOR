@@ -240,6 +240,7 @@ function createUploader(env, configured) {
       // A direct workbook PUT must return a completed driveItem receipt.
       // In particular, HTTP 202 only accepts the request for processing.
       if (options.method === 'PUT' && res.status !== 200 && res.status !== 201) throw new MissingUploadConfirmationError();
+      if (options.method === 'GET' && res.status !== 200) return null;
       return res.json().catch(() => null);
     };
     return Object.assign(async (filename, buffer, destination) => {

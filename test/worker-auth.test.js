@@ -2261,7 +2261,7 @@ test('a Worker reconnect cannot finish a partial OneDrive export in a different 
     tracker.db = db;
     return tracker;
   };
-  let tracker = boot(), token = 'first-token', folder = oneDriveFolder, denied = true;
+  let tracker = boot(), token = 'first-token', folder = oneDriveFolder, denied = true, folderStatus = 200;
   const writes = [], notices = [];
   let lookups = 0;
   fixtureFetch = async (address, options) => {
@@ -2273,7 +2273,7 @@ test('a Worker reconnect cannot finish a partial OneDrive export in a different 
         lookups++;
         assert.deepEqual(url.searchParams.get('$select').split(',').sort(),
           ['deleted', 'file', 'folder', 'id', 'package', 'parentReference', 'remoteItem'].sort());
-        return Response.json(folder);
+        return Response.json(folder, { status: folderStatus });
       }
       assert.equal(options.method, 'PUT');
       const path = decodeURIComponent(url.pathname);
@@ -2324,6 +2324,17 @@ test('a Worker reconnect cannot finish a partial OneDrive export in a different 
   assert.doesNotMatch(notices.at(-1), /other-private-drive|synthetic-folder|reconnected-token/u);
 
   const pinned = get('export_onedrive_destination');
+  folder = oneDriveFolder;
+  for (const status of [202, 206]) {
+    folderStatus = status;
+    await assert.rejects(tick(), /OneDrive destination could not be verified/u);
+    assert.deepEqual(writes, earlyWrites);
+    assert.equal(get('export_pending'), pendingGeneration);
+    assert.equal(get('export_archive_snapshot'), partialReceipt);
+    assert.equal(get('export_onedrive_destination'), pinned);
+    assert.equal(get('export_last_success'), undefined);
+  }
+  folderStatus = 200;
   for (const facet of ['file', 'deleted', 'package', 'remoteItem']) {
     folder = { ...oneDriveFolder, [facet]: { synthetic: 'private folder facet' } };
     await assert.rejects(tick(), /OneDrive destination could not be verified/u);

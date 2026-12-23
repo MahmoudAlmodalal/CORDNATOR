@@ -163,7 +163,7 @@ async function check(bundle, tooling, deliveryShard, deliveryScenarios) {
               assert.deepEqual(url.searchParams.get('$select').split(',').sort(),
                 ['deleted', 'file', 'folder', 'id', 'package', 'parentReference', 'remoteItem'].sort());
               return Response.json({ id: 'fixture-folder', folder: {}, parentReference: { driveId: oneDriveProbe.drive },
-                ...oneDriveProbe.folderFacets });
+                ...oneDriveProbe.folderFacets }, { status: oneDriveProbe.folderStatus ?? 200 });
             }
             assert.equal(request.method, 'PUT');
             assert.match(path, /^\/v1\.0\/drives\/fixture-original-drive\/items\/fixture-folder:\//u);
@@ -3382,6 +3382,13 @@ async function check(bundle, tooling, deliveryShard, deliveryScenarios) {
     assert.equal(oneDriveProbe.lookups, 2, '/sync does not read Graph');
 
     oneDriveProbe.drive = 'fixture-original-drive';
+    for (const statusCode of [202, 206]) {
+      oneDriveProbe.folderStatus = statusCode;
+      await tick(500);
+      assert.deepEqual(oneDriveProbe.puts, bothFiles, 'incomplete folder metadata cannot start a file upload');
+    }
+    oneDriveProbe.folderStatus = 200;
+    console.log('Local workerd held the partial queue on incomplete folder lookup responses.');
     for (const facet of ['file', 'deleted', 'package', 'remoteItem']) {
       oneDriveProbe.folderFacets = { [facet]: { synthetic: 'private folder facet' } };
       await tick(500);
