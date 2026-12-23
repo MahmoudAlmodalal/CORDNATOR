@@ -5190,6 +5190,8 @@ test('/planmissing privately lists exact missing plan rows including closed and 
   await request(first, api, 170);
   assert.equal(sent.length, 1);
   assert.equal(sent[0].replyTo, 170);
+  assert.match(sent[0].text, /^إجمالي التكليفات المطابقة محليًا: 14$/mu);
+  assert.match(sent[0].text, /^عدد التكليفات في هذه الصفحة: 10$/mu);
   assert.match(sent[0].text, /\/task 41 · الموعد المحفوظ: 2026-01-01 · \/planpreview 41/u); // A completed task moved to January.
   assert.match(sent[0].text, /\/task 42 · تاريخ الطلب: 2026-01-01/u); // Original date wins over the later receipt.
   assert.match(sent[0].text, /#46 · وقت التحويل: 2026-01-03[^\n]+الأرشيف · \/planpreview 46/u); // Accepted legacy link; no non-working command.
@@ -5204,6 +5206,8 @@ test('/planmissing privately lists exact missing plan rows including closed and 
   await request(next, api, 171);
   assert.deepEqual([...sent.at(-1).text.matchAll(/\/task (\d+)/gu)].map(x => Number(x[1])), [56, 57, 58, 59]);
   assert.match(sent.at(-1).text, /\/task 59 · الموعد المحفوظ: 2026-01-01/u);
+  assert.match(sent.at(-1).text, /^عدد التكليفات في هذه الصفحة: 4$/mu);
+  assert.doesNotMatch(sent.at(-1).text, /إجمالي التكليفات المطابقة/u);
   await request('/planmissing ٢٠٢٦-٠١ #أحمد', api, 172);
   assert.match(sent.at(-1).text, /أكثر من مدرّب/u);
   await request('/planmissing 2025-12 id a', api, 173);
@@ -5215,6 +5219,18 @@ test('/planmissing privately lists exact missing plan rows including closed and 
   assert.match(sent.at(-1).text, /ليس لهذا المدرّب أي ملف خطة مرتبط/u);
   await request('/sync 2026-01 id a', api, 175);
   assert.match(sent.at(-1).text, /2026-01: 14 · \/planmissing 2026-01 id a/u);
+  await request('/planmissing 2026-03 id a', api, 189);
+  assert.match(sent.at(-1).text, /^إجمالي التكليفات المطابقة محليًا: 0$/mu);
+  const move = openDb(filename);
+  try { move.prepare('UPDATE tasks SET due_at=? WHERE id=59').run(old); }
+  finally { move.close(); }
+  await request(first, api, 190);
+  assert.match(sent.at(-1).text, /^إجمالي التكليفات المطابقة محليًا: 13$/mu);
+  await request(next, api, 191);
+  assert.match(sent.at(-1).text, /^عدد التكليفات في هذه الصفحة: 3$/mu);
+  assert.doesNotMatch(sent.at(-1).text, /\/planpreview 59/u);
+  await request('/sync 2026-01 id a', api, 192);
+  assert.match(sent.at(-1).text, /2026-01: 13 · \/planmissing 2026-01 id a/u);
   for (const { text } of sent) assert.doesNotMatch(text, /عنوان تجريبي خاص|النص الاصلي|private-source|private-workbook|fixture bad date|2026-02-30/u);
   const db = openDb(filename);
   try { assert.equal(db.prepare('SELECT status FROM tasks WHERE id=41').get().status, 'done'); }

@@ -5,7 +5,7 @@ const { isForwarded, usableMessageId } = require('./archive');
 const { readDirectory } = require('./db');
 const { sendCommandReply } = require('./command-reply');
 const { sheetTargets } = require('./trainer-sheets');
-const { unlinkedPlanTasks, unresolvedPlanWeeks } = require('./trainer-sheet-data');
+const { unlinkedPlanMonths, unlinkedPlanTasks, unresolvedPlanWeeks } = require('./trainer-sheet-data');
 const { parseTrainerScope, trainersMatchingAlias, oneLineTrainerName } = require('./trainers');
 
 const digits = value => value.replace(/[٠-٩۰-۹]/gu, digit => String(digit.charCodeAt(0) & 15));
@@ -86,11 +86,18 @@ function buildReport(db, trainers, { month, alias, localId, after, splitLine }, 
   const notice = foreignCursorNotice(db, command, month, trainer.id, after);
   if (notice) return notice;
   const rows = unlinkedPlanTasks(db, trainer.id, linkedMonths, month, after, 11);
-  if (!rows.length) return 'لا توجد تكليفات أخرى تنتظر ربط ملف الخطة لهذا المدرّب والشهر.';
+  // Count the whole matching month only at the start of the list, using
+  // exactly the same saved-date and request-link rules as /sync.
+  const total = after === 0 ? unlinkedPlanMonths(db, trainer.id, linkedMonths, month).get(month) ?? 0 : null;
+  if (!rows.length) return 'لا توجد تكليفات أخرى تنتظر ربط ملف الخطة لهذا المدرّب والشهر.' +
+    (total == null ? '' : '\nإجمالي التكليفات المطابقة محليًا: ' + total);
   const name = displayTrainerName(trainer);
   const sourceLabels = { deadline: 'الموعد المحفوظ', original: 'تاريخ الطلب', receipt: 'وقت التحويل' };
+  const page = rows.slice(0, 10);
   const lines = [`تكليفات محفوظة بلا ملف خطة · ${name} · ${month} (بتوقيت القدس)`,
-    ...rows.slice(0, 10).map(({ id, can_open, unrecorded, day, source, hasDueDraft }) => {
+    ...(total == null ? [] : [`إجمالي التكليفات المطابقة محليًا: ${total}`]),
+    `عدد التكليفات في هذه الصفحة: ${page.length}`,
+    ...page.map(({ id, can_open, unrecorded, day, source, hasDueDraft }) => {
       const reason = `${sourceLabels[source]}: ${day}`;
       const row = can_open ? `• /task ${id} · ${reason}`
         : `• #${id} · ${reason} · ${unrecorded ? 'الطلب غير مسجّل' : 'ربط قديم'}؛ راجع رقم الرسالة في الأرشيف`;
