@@ -461,6 +461,18 @@ function verifySheetIdentities(sheets) {
   }
 }
 
+function verifyGridOrigin(sheet, week = null) {
+  // This reader requests the entire tab. Its cell indexes are meaningful
+  // only with one grid block beginning at A1 (omitted offsets mean zero).
+  const data = sheet.data;
+  const grid = Array.isArray(data) && data.length === 1 ? data[0] : null;
+  if (!grid || !Array.isArray(grid.rowData) ||
+      (grid.startRow !== undefined && grid.startRow !== 0) ||
+      (grid.startColumn !== undefined && grid.startColumn !== 0)) {
+    throw new TemplateError('Workbook: grid does not have a verified A1 origin', 'sheet_grid_origin', week);
+  }
+}
+
 function workbookChanges(workbook, trainer, month, records) {
   const [year, monthNumber] = month.split('-');
   const requests = [];
@@ -473,6 +485,7 @@ function workbookChanges(workbook, trainer, month, records) {
   if (!plan) {
     throw new TemplateError(`Trainer ${trainer.id}: missing plan tab for ${month}`, 'plan_tab_missing');
   }
+  verifyGridOrigin(plan);
   if (sheetText(textOf(cellsOf(rowsOf(plan), 1)[1])) !== sheetText(trainer.name)) {
     throw new TemplateError(`Trainer ${trainer.id}: trainer name in B2 does not match ${month}`, 'plan_trainer_name');
   }
@@ -483,6 +496,7 @@ function workbookChanges(workbook, trainer, month, records) {
     if (!sheet) {
       throw new TemplateError(`Trainer ${trainer.id}: missing KPI week ${week} tab`, 'kpi_tab_missing', week);
     }
+    verifyGridOrigin(sheet, week);
     const displayedPeriod = sheetText(textOf(cellsOf(rowsOf(sheet), 4)[1]));
     const period = /^(\d{1,2})\s*[-‐‑‒–—−]\s*(\d{4})$/u.exec(displayedPeriod);
     if (!period || Number(period[1]) !== Number(monthNumber) || period[2] !== year) {

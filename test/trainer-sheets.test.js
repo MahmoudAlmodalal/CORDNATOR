@@ -3007,6 +3007,100 @@ test('ambiguous or invalid numeric tab identities cannot route a Sheets write to
   assert.ok(reads.every(id => id === ids[0]));
 });
 
+test('offset or segmented grid data cannot shift a plan or KPI write to neighboring cells', async t => {
+  const db = openDb(); t.after(() => db.close());
+  const trainers = [
+    { id: 'a', name: 'مدرب أول', google_sheets: { '2026-01': 'synthetic-private-first' } },
+    { id: 'b', name: 'مدرب ثان', google_sheets: { '2026-01': 'synthetic-private-second' } },
+  ];
+  loadTrainers(db, trainers);
+  const books = trainers.map(trainer => fakeWorkbook(trainer.name, 1, 2026));
+  const [first, second] = books, ids = trainers.map(t => t.google_sheets['2026-01']);
+  let instant = Date.parse('2026-01-15T12:00:00Z');
+  const note = db.prepare(`INSERT INTO messages(message_key,original_text,received_at,trainer_id,type,review)
+    VALUES (?,?,?,?,'note','recorded')`);
+  note.run('fixture:first', 'تقييم جودة الشرح للأسبوع ٢: ٨٠٪', new Date(instant).toISOString(), 'a');
+  note.run('fixture:second', 'تقييم جودة الشرح للأسبوع ٢: ٨٠٪', new Date(instant).toISOString(), 'b');
+  const firstGrid = first.weeks[1].data[0], planGrid = first.workbook.sheets[0].data[0];
+  let writes = [];
+  const api = googleSheetsApi({ helpers: { async httpRequestWithAuthentication(_, options) {
+    const id = decodeURIComponent(new URL(options.url).pathname.split('/').at(-1).replace(/:batchUpdate$/u, ''));
+    const { workbook } = books[ids.indexOf(id)];
+    if (options.method === 'GET') {
+      assert.match(options.qs.fields, /data\(startRow,startColumn,rowData\(/u);
+      return { statusCode: 200, body: { ...structuredClone(workbook), spreadsheetId: id } };
+    }
+    writes.push({ id, requests: structuredClone(options.body.requests) });
+    applyCellChanges(workbook, options.body.requests);
+    return { statusCode: 200, body: { spreadsheetId: id, replies: options.body.requests.map(() => ({})) } };
+  } } });
+  const sync = () => syncTrainerSheets(db, sheetTargets(trainers), api, new Date(instant), () => instant);
+  const status = () => sheetSyncStatus(db, ids[0], instant);
+  const score = book => book.weeks[1].data[0].rowData[7].values[3].userEnteredValue?.numberValue;
+  const report = async id => {
+    const message = { message_id: id, text: '/sync 2026-01', chat: { id: 7, type: 'private' } };
+    const replies = [];
+    await sendSyncReport(db, trainers, message, parseSyncRequest(message), async text => replies.push(text), () => instant);
+    const text = replies.join('\n');
+    assert.doesNotMatch(text, /synthetic-private|private-grid|٨٠٪|٦٠٪/u);
+    return text;
+  };
+  firstGrid.startRow = 1;
+  firstGrid.startColumn = 1;
+  await assert.rejects(sync(), /grid does not have a verified A1 origin/u);
+  assert.deepEqual(writes.map(item => item.id), [ids[1]]);
+  assert.equal(score(second), 0.8);
+  assert.equal(score(first), undefined);
+  assert.equal(status().lastSuccess, undefined);
+  assert.equal(status().issue.code, 'sheet_grid_origin');
+  assert.match(await report(1), /بداية بيانات تبويب «الأسبوع 2» من A1؛ لم تُكتب تغييرات/u);
+
+  firstGrid.startRow = 0;
+  firstGrid.startColumn = 0;
+  instant += 60_000;
+  await sync();
+  assert.equal(score(first), 0.8);
+  assert.deepEqual(writes.at(-1).requests.map(r => r.updateCells.start), [{ sheetId: 2, rowIndex: 7, columnIndex: 3 }]);
+  const success = status().lastSuccess;
+  assert.ok(success);
+  instant += 60_000;
+  note.run('fixture:updated', 'تقييم جودة الشرح للأسبوع ٢: ٦٠٪', new Date(instant).toISOString(), 'a');
+  writes = [];
+  const week = first.weeks[1], plan = first.workbook.sheets[0];
+  const badCases = [
+    [week, [{ ...firstGrid, startRow: 1 }]],
+    [week, [{ ...firstGrid, startColumn: -1 }]],
+    [week, [{ ...firstGrid, startRow: '0' }]],
+    [week, [{ ...firstGrid, startColumn: null }]],
+    [week, [firstGrid, { startRow: 1, rowData: [] }]],
+    [week, [{ ...firstGrid, rowData: 'private-grid' }]],
+    [plan, [{ ...planGrid, startColumn: 1 }]],
+  ];
+  for (const [tab, malformed] of badCases) {
+    const original = tab.data;
+    tab.data = malformed;
+    await assert.rejects(sync(), /grid does not have a verified A1 origin/u);
+    assert.equal(status().issue.code, 'sheet_grid_origin');
+    assert.equal(status().lastSuccess, success);
+    assert.deepEqual(writes, []);
+    tab.data = original;
+    assert.equal(score(first), 0.8);
+  }
+  assert.match(await report(2), /بداية بيانات تبويب خطة المهام من A1؛ لم تُكتب تغييرات/u);
+  // Omitted zero offsets and an unrelated archive with no grid are valid.
+  delete firstGrid.startRow; delete firstGrid.startColumn;
+  first.workbook.sheets.push({ properties: { sheetId: 20, title: 'أرشيف' } });
+  instant += 60_000;
+  await sync();
+  assert.equal(score(first), 0.6);
+  assert.deepEqual(writes.map(item => item.id), [ids[0]]);
+  assert.deepEqual(writes[0].requests.map(r => r.updateCells.start), [{ sheetId: 2, rowIndex: 7, columnIndex: 3 }]);
+  assert.deepEqual(first.weeks[1].data[0].rowData[7].values[4], first.formula);
+  assert.deepEqual(first.weeks[1].data[0].rowData[7].values[5], first.manual);
+  assert.equal(status().issue, undefined);
+  assert.notEqual(status().lastSuccess, success);
+});
+
 test('Sheets does not plan or write changes using a different workbook response', async t => {
   const { db, workbook, weeks } = fixture(t);
   const spreadsheetId = 'fake-sheet-01', instant = Date.parse('2025-12-03T10:00:00Z');
