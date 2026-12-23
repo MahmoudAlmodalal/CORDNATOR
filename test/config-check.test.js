@@ -7,6 +7,28 @@ const { mkdtempSync, rmSync, writeFileSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join, resolve } = require('node:path');
 
+test('config help needs no files and duplicate file options fail before either is read', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'cordnator-config-help-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const script = resolve(__dirname, '../scripts/check-config.js');
+  const run = (...args) => spawnSync(process.execPath, [script, ...args], { cwd: dir, env: {}, encoding: 'utf8' });
+  const help = run('--help');
+  assert.equal(help.status, 0, help.stderr);
+  assert.match(help.stdout, /Checks local configuration only/u);
+  for (const flag of ['--coordinator-env', '--cloudflare-env', '--onedrive-env']) {
+    assert.ok(help.stdout.includes(flag));
+    for (const args of [[flag, 'private-first-path', flag, 'private-last-path'],
+      [flag + '=private-first-path', flag + '=private-last-path']]) {
+      const duplicate = run('private-trainers-path', ...args);
+      assert.equal(duplicate.status, 1);
+      assert.equal(duplicate.stdout, '');
+      assert.ok(duplicate.stderr.includes('Use ' + flag + ' at most once.'));
+      assert.doesNotMatch(duplicate.stderr, /private-|Cannot read/u);
+    }
+  }
+  assert.doesNotMatch(help.stderr, /Cannot read/u);
+});
+
 test('the config check uses runtime validation without credentials or private values in its output', t => {
   const dir = mkdtempSync(join(tmpdir(), 'trainer-config-check-'));
   t.after(() => rmSync(dir, { recursive: true }));

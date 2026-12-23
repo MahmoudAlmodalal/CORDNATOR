@@ -11,6 +11,16 @@ const { oneDriveConfigStatus } = require('../src/onedrive-config');
 const { ambiguousTrainerSelectorCount } = require('../src/trainers');
 
 const usage = 'Usage: npm run check:config -- [trainers.json] [--coordinator-env .env] [--cloudflare-env .dev.vars] [--onedrive-env .dev.vars]';
+const help = [
+  usage,
+  'Checks local configuration only; does not contact Telegram, Microsoft or Google.',
+  '  trainers.json       Local trainer directory; defaults to config/trainers.json.',
+  '  --coordinator-env   Check the n8n coordinator and chat IDs.',
+  '  --cloudflare-env    Check Worker Telegram settings and the effective trainer directory.',
+  '  --onedrive-env      Check whether the OneDrive fields are present.',
+  'Use each file option at most once. You can check the same file with different options.',
+  'Example: npm run check:config -- config/trainers.example.json --cloudflare-env .dev.vars --onedrive-env .dev.vars',
+].join('\n');
 
 function readEnv(filename, label) {
   let contents;
@@ -19,17 +29,25 @@ function readEnv(filename, label) {
 }
 
 function checkConfig(args) {
+  if (args.length === 1 && args[0] === '--help') {
+    console.log(help);
+    return;
+  }
+  const fileOptions = ['coordinator-env', 'cloudflare-env', 'onedrive-env'];
   let parsed;
   try {
-    parsed = parseArgs({ args, allowPositionals: true, options: {
-      'coordinator-env': { type: 'string' }, 'cloudflare-env': { type: 'string' }, 'onedrive-env': { type: 'string' },
-    } });
+    parsed = parseArgs({ args, allowPositionals: true,
+      options: Object.fromEntries(fileOptions.map(name => [name, { type: 'string', multiple: true }])),
+    });
   }
   catch { throw Error(usage); }
   const [filename = 'config/trainers.json', ...remaining] = parsed.positionals;
-  const envFilename = parsed.values['coordinator-env'];
-  const cloudflareFilename = parsed.values['cloudflare-env'];
-  const oneDriveFilename = parsed.values['onedrive-env'];
+  for (const name of fileOptions) {
+    if ((parsed.values[name]?.length ?? 0) > 1) throw Error('Use --' + name + ' at most once.');
+  }
+  const envFilename = parsed.values['coordinator-env']?.[0];
+  const cloudflareFilename = parsed.values['cloudflare-env']?.[0];
+  const oneDriveFilename = parsed.values['onedrive-env']?.[0];
   if (remaining.length || envFilename === '' || cloudflareFilename === '' || oneDriveFilename === '') throw Error(usage);
   let input;
   try { input = readFileSync(filename, 'utf8'); } catch { throw Error('Cannot read the trainer directory file.'); }
