@@ -699,6 +699,7 @@ function unresolvedPlanWeekPage(db, target, after, limit, countAll = false, reas
   const rows = [];
   let total = 0;
   const reasons = countAll ? new Map() : null;
+  const draftCounts = countAll ? { corrections: 0, deadlines: 0 } : null;
   for (const task of matchingRows) {
     if (task.instant == null) continue;
     const destination = period(task.instant, 0);
@@ -710,10 +711,15 @@ function unresolvedPlanWeekPage(db, target, after, limit, countAll = false, reas
     if (decision.week !== null || (reason && decision.problem !== reason)) continue;
     total++;
     if (reasons) reasons.set(decision.problem, (reasons.get(decision.problem) ?? 0) + 1);
+    // Independent indicators: a task may have both kinds of draft.
+    if (draftCounts) {
+      draftCounts.corrections += Number(Boolean(task.has_draft));
+      draftCounts.deadlines += Number(Boolean(task.has_due_draft));
+    }
     if (rows.length < limit) rows.push({ id: task.id, problem: decision.problem, hasDraft: Boolean(task.has_draft), hasDueDraft: Boolean(task.has_due_draft) });
     if (!countAll && rows.length >= limit) break;
   }
-  return { rows, total: countAll ? total : null, reasons };
+  return { rows, total: countAll ? total : null, reasons, draftCounts };
 }
 
 function unresolvedPlanWeeks(db, target, after, limit) {

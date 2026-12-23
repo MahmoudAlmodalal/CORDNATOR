@@ -5450,6 +5450,11 @@ test('/planconflicts privately pages current unresolved weeks for a linked train
   assert.match(replies[0].text, /^حسب السبب: أسابيع متعارضة في الطلب: 10 · الأسبوع خارج نطاق القالب: 1 · اختيار الأسبوع المحفوظ غير قابل للقراءة: 1 · اختيار الأسبوع المحفوظ لا يطابق الربط الحالي: 1$/mu);
 
   assert.match(replies[0].text, /^عدد التعارضات في هذه الصفحة: 10$/mu);
+  assert.match(replies[0].text,/^تحتاج مراجعة مسودّة تصحيح قبل اختيار الأسبوع: 1$/mu);
+  assert.match(replies[0].text,/^اختيارات موعد لم تُحفظ بعد \(الشهر المحفوظ\): 2$/mu);
+  assert.match(replies[0].text,/قد يشمل العددان التكليف نفسه/u);
+  assert.match(replies[0].text,/مسودّات هذا المدرّب: \/pending تصحيح id a/u);
+
   const ids = text => [...text.matchAll(/\/planpreview (\d+)/gu)].map(x => Number(x[1]));
   assert.deepEqual(ids(replies[0].text), [41,42,44,45,46,51,52,53,54,55]);
   assert.match(replies[0].text, /خارج نطاق القالب[^\n]+\/planpreview 42/u);
@@ -5465,7 +5470,7 @@ test('/planconflicts privately pages current unresolved weeks for a linked train
   await request(next, api, 182);
   assert.deepEqual(ids(replies.at(-1).text), [56,57,58]);
   assert.match(replies.at(-1).text, /^عدد التعارضات في هذه الصفحة: 3$/mu);
-  assert.doesNotMatch(replies.at(-1).text, /إجمالي تعارضات الأسابيع|حسب السبب:/u);
+  assert.doesNotMatch(replies.at(-1).text, /إجمالي تعارضات الأسابيع|حسب السبب:|تحتاج مراجعة مسودّة|اختيارات موعد لم تُحفظ بعد|مسودّات هذا المدرّب:/u);
   await request('/planconflicts 2026-02 id a', api, 183);
   assert.deepEqual(ids(replies.at(-1).text), [48]);
   assert.match(replies.at(-1).text, /^إجمالي تعارضات الأسابيع محليًا: 1$/mu);
@@ -5495,7 +5500,27 @@ test('/planconflicts privately pages current unresolved weeks for a linked train
     assert.ok(text.length <= 4096);
     assert.doesNotMatch(text, /عنوان اختبار خاص|طلب خاص|private-|draft|[a-f0-9]{16}/u);
   }
+  await request('/planconflicts 2026-01 id a سبب قالب', api, 194);
+  assert.doesNotMatch(replies.at(-1).text,/تحتاج مراجعة مسودّة|اختيارات موعد لم تُحفظ بعد|مسودّات هذا المدرّب:/u);
+  await request('/planconflicts 2026-01 id a سبب تعارض', api, 195);
+  assert.match(replies.at(-1).text,/تحتاج مراجعة مسودّة تصحيح قبل اختيار الأسبوع: 1/u);
+  assert.match(replies.at(-1).text,/اختيارات موعد لم تُحفظ بعد \(الشهر المحفوظ\): 2/u);
   assert.deepEqual(snapshot(), before);
+  // The only held correction is moved beyond page one without changing its trainer/month.
+  const laterDraft = openDb(filename);
+  try {
+    laterDraft.prepare('UPDATE messages SET draft=NULL WHERE id=46').run();
+    laterDraft.prepare('UPDATE messages SET draft=? WHERE id=56').run('{"private":"draft"}');
+  } finally { laterDraft.close(); }
+  await request(command, api, 196);
+  assert.doesNotMatch(replies.at(-1).text,/\/planpreview 56\b/u);
+  assert.match(replies.at(-1).text,/تحتاج مراجعة مسودّة تصحيح قبل اختيار الأسبوع: 1/u);
+  assert.match(replies.at(-1).text,/مسودّات هذا المدرّب: \/pending تصحيح id a/u);
+  await request(next, api, 197);
+  assert.match(replies.at(-1).text,/\/planpreview 56[^\n]+مسودّة التصحيح/u);
+  assert.match(replies.at(-1).text,/مسودّات هذا المدرّب: \/pending تصحيح id a/u);
+  assert.doesNotMatch(replies.at(-1).text,/تحتاج مراجعة مسودّة تصحيح قبل اختيار الأسبوع: 1/u);
+
   const moved = openDb(filename);
   try { moved.prepare('UPDATE tasks SET due_at=? WHERE id=58').run('2026-02-10T12:00:00Z'); }
   finally { moved.close(); }
@@ -5512,6 +5537,7 @@ test('/planconflicts privately pages current unresolved weeks for a linked train
   assert.match(replies.at(-1).text, /^إجمالي تعارضات الأسابيع محليًا: 0$/mu);
   assert.doesNotMatch(replies.at(-1).text, /حسب السبب:/u);
   assert.deepEqual(ids(replies.at(-1).text), []);
+  assert.doesNotMatch(replies.at(-1).text,/تحتاج مراجعة مسودّة|اختيارات موعد لم تُحفظ بعد|مسودّات هذا المدرّب:/u);
 
 });
 

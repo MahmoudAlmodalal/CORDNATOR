@@ -133,7 +133,7 @@ function buildConflicts(db, targets, trainer, month, after, reason = null) {
   }
   const notice = foreignCursorNotice(db, conflictsCommand, month, trainer.id, after, reason);
   if (notice) return notice;
-  const { rows, total, reasons } = unresolvedPlanWeekPage(db, target, after, 11, after === 0, reason);
+  const { rows, total, reasons, draftCounts } = unresolvedPlanWeekPage(db, target, after, 11, after === 0, reason);
   const name = displayTrainerName(trainer);
   const labels = { conflict: 'أسابيع متعارضة في الطلب', unsupported: 'الأسبوع خارج نطاق القالب',
     unreadable: 'اختيار الأسبوع المحفوظ غير قابل للقراءة', stale: 'اختيار الأسبوع المحفوظ لا يطابق الربط الحالي' };
@@ -145,13 +145,16 @@ function buildConflicts(db, targets, trainer, month, after, reason = null) {
     .filter(([key]) => reasons.has(key))
     .map(([key, label]) => `${label}: ${reasons.get(key)}`).join(' · ') : '';
   if (reasonSummary) countLine.push('حسب السبب: ' + reasonSummary);
+  if (draftCounts?.corrections) countLine.push(`تحتاج مراجعة مسودّة تصحيح قبل اختيار الأسبوع: ${draftCounts.corrections}`);
+  if (draftCounts?.deadlines) countLine.push(`اختيارات موعد لم تُحفظ بعد (الشهر المحفوظ): ${draftCounts.deadlines}`);
+  if (draftCounts?.corrections && draftCounts?.deadlines) countLine.push('قد يشمل العددان التكليف نفسه.');
   const lines = page.length ? [`تعارضات أسابيع الخطة · ${name} · ${month} (بتوقيت القدس)`,
     ...countLine, `عدد التعارضات في هذه الصفحة: ${page.length}`,
     ...page.map(({ id, problem, hasDraft, hasDueDraft }) => `• ${labels[problem]} · /planpreview ${id}` +
       (hasDraft ? ' · راجع مسودّة التصحيح قبل اختيار الأسبوع' : ` · للاختيار: /planweek ${id} مع رقم الأسبوع`) +
       (hasDueDraft ? ' · اختيار الموعد لم يُحفظ بعد؛ القائمة تخصّ الشهر المحفوظ' : ''))]
     : ['لا توجد تعارضات أسابيع أخرى ضمن هذا العرض.', ...countLine];
-  if (page.some(row => row.hasDraft)) lines.push(`مسودّات هذا المدرّب: /pending تصحيح id ${trainer.id}`);
+  if (draftCounts?.corrections || page.some(row => row.hasDraft)) lines.push(`مسودّات هذا المدرّب: /pending تصحيح id ${trainer.id}`);
   if (rows.length > 10) lines.push('التالي: ' + planConflictsCommand(month, trainer.id, rows[9].id, reason));
   // Commands are based on the resolved local ID and start a fresh list,
   // never carry a cursor from a different reason.
