@@ -307,7 +307,12 @@ function planSections(rows, rowCount) {
     // headings were damaged. Ignoring it could assign the following
     // empty rows to a different week. Incidental longer text is not a
     // standalone title; retain the existing recognized-template logic.
-    const standalone = /^الاسبوع(?:\s*:\s*|\s+)([1-4]|الاول|الثاني|الثالث|الرابع)$/u.exec(title);
+    const standalone = /^الاسبوع(?:\s*:\s*|\s+)([0-9]{1,2}|الاول|الثاني|الثالث|الرابع|الخامس|السادس|السابع|الثامن|التاسع|العاشر)$/u.exec(title);
+    if (standalone && !/^(?:[1-4]|الاول|الثاني|الثالث|الرابع)$/u.test(standalone[1])) {
+      // The final section otherwise extends through these extra rows.
+      // Never silently reinterpret a fifth (or other unsupported) week.
+      throw new TemplateError('Plan heading names an unsupported week', 'plan_section_week_unsupported', null, `A${index + 1}`);
+    }
     const week = standalone ? sheetWeek('الاسبوع ' + standalone[1])
       : title.startsWith('الاسبوع ') ? sheetWeek(title) : 0;
     const headers = cellsOf(rows, index + 1);

@@ -11228,3 +11228,61 @@ test('a standalone week heading without valid headers is never silently treated 
   assert.equal(plan.filter(r=>r.values?.some(c=>c?.note?.includes('|plan:1|'))).length,1);
   assert.equal(status().issue,undefined);
 });
+
+test('a fifth or unsupported standalone week cannot be absorbed by the fourth plan section',async t=>{
+  const db=openDb();t.after(()=>db.close());
+  const trainers=[
+    {id:'a',name:'مدرب أول',google_sheets:{'2026-01':'synthetic-private-first'}},
+    {id:'b',name:'مدرب ثان',google_sheets:{'2026-01':'synthetic-private-second'}},
+  ];
+  loadTrainers(db,trainers);
+  db.exec(`INSERT INTO tasks(id,trainer_id,title,due_at) VALUES
+    (1,'a','private fixture first','2026-01-28T10:00:00Z'),(2,'b','private fixture second','2026-01-28T10:00:00Z');
+    INSERT INTO messages(id,message_key,trainer_id,type,review,task_id,original_text,received_at) VALUES
+    (1,'fixture:1','a','request','recorded',1,'يرجى إرسال التقرير','2026-01-01T10:00:00Z'),
+    (2,'fixture:2','b','request','recorded',2,'يرجى إرسال التقرير','2026-01-01T10:00:00Z');`);
+  const ids=trainers.map(x=>x.google_sheets['2026-01']),books=trainers.map(x=>fakeWorkbook(x.name,1,2026));
+  const plan=books[0].workbook.sheets[0].data[0].rowData,other=books[1].workbook.sheets[0].data[0].rowData;
+  const initial=structuredClone(plan);
+  for(let i=23;i<=26;i++)plan[i]=row(cell('صف يدوي'));
+  plan[28]=row(cell('نوع المهمة'),cell('المطلوب بالتحديد'));plan[29]=row();
+  let now=Date.parse('2026-01-01T12:00:00Z'),writes=[];
+  const sync=()=>syncTrainerSheets(db,sheetTargets(trainers),{
+    async read(id){return structuredClone(books[ids.indexOf(id)].workbook);},
+    async write(id,requests){writes.push(id);applyCellChanges(books[ids.indexOf(id)].workbook,requests);},
+  },new Date(now),()=>now);
+  const status=()=>sheetSyncStatus(db,ids[0],now);
+  const report=async message_id=>{
+    const m={message_id,text:'/sync 2026-01',chat:{id:7,type:'private'}},out=[];
+    await sendSyncReport(db,trainers,m,parseSyncRequest(m),async text=>out.push(text),()=>now);
+    const text=out.join('\n');assert.doesNotMatch(text,/synthetic-private|private fixture|[a-f0-9]{64}/u);return text;
+  };
+  for(const heading of ['الأسبوع الخامس','الأسبوع ٥','الأسبوع: ۵','الأسبوع 0','الأسبوع 12','الأسبوع 05','الأسبوع السادس']){
+    plan[27]=row(cell(heading));
+    const before=structuredClone(books[0].workbook);
+    await assert.rejects(sync(),/Plan heading names an unsupported week/u);
+    assert.deepEqual(books[0].workbook,before);
+    assert.deepEqual(writes,[ids[1]],'healthy workbook continues, no insertion in the affected workbook');
+    assert.deepEqual(status().issue,{code:'plan_section_week_unsupported',week:null,cell:'A28'});
+    assert.equal(status().lastSuccess,undefined);
+  }
+  assert.match(await report(1),/عنوان أسبوع خارج نطاق أو صيغة قالب الخطة \(1–4\)[^\n]+A28[^\n]+لم تُكتب تغييرات/u);
+  assert.match(other[23].values[1].note,/\|plan:2\|/u);
+  // A standalone unsupported title inside an earlier section also blocks.
+  plan[5]=row(cell('الأسبوع: ٥'));plan.length=initial.length;plan[27]=initial[27]??row();
+  const before=structuredClone(books[0].workbook);
+  await assert.rejects(sync(),/Plan heading names an unsupported week/u);
+  assert.deepEqual(books[0].workbook,before);assert.equal(status().issue.cell,'A6');
+  // Review the extra section manually and restore a fourth-week slot.
+  const incidental=row(cell('الأسبوع الخامس ملاحظة عادية'));
+  plan[5]=incidental;plan.length=initial.length;plan[23]=row();
+  const manual=structuredClone(plan.slice(24,27));
+  now+=60000;await sync();
+  assert.deepEqual(writes,[ids[1],ids[0]]);
+  assert.match(plan[23].values[1].note,/\|plan:1\|/u);
+  assert.equal(plan[23].values[2].userEnteredValue.stringValue,'2026-01-28 12:00');
+  assert.deepEqual(plan[5],incidental);assert.deepEqual(plan.slice(24,27),manual);
+  assert.equal(status().issue,undefined);
+  assert.equal(plan.filter(r=>r.values?.some(c=>c?.note?.includes('|plan:1|'))).length,1);
+  await sync();assert.deepEqual(writes,[ids[1],ids[0]]);
+});
