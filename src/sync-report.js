@@ -18,7 +18,7 @@ const { awaitingIntake, isForwarded, brokenRequestCardLink } = require('./archiv
 const { awaitingReview } = require('./replies');
 const { awaitingCorrection } = require('./corrections');
 const { kpiLabels, unlinkedKpiGroups, unlinkedPlanMonths, unresolvedPlanWeeks, planPlacementPreview, currentPlanDate, currentKpiDate, unplacedKpiReviewSample, archivedKpiHoldContext, groupedKpiIds } = require('./trainer-sheet-data');
-const { planMissingCommand, planConflictsCommand } = require('./plan-missing-report');
+const { planMissingCommand, planConflictsCommand, kpiMissingCommand } = require('./plan-missing-report');
 const { kpiHoldRecordStatus, kpiHoldRecordWarning, activeKpiHoldReceipts } = require('./kpi-hold-receipt');
 
 function parseSyncRequest(message) {
@@ -807,8 +807,10 @@ function buildReport(db, trainers, { month, alias, localId, splitLine }, asOf, {
   const budget = Math.max(0, 3870 - joinNotices(basePlan, baseKpi).length);
   const scoped = Boolean(month && trainer);
   const plans = planSection(planMissingCommand, scoped ? Infinity : basePlan.length + budget);
-  const kpi = scoped ? baseKpi : kpiSection((period, id) => `/sync ${period} id ${id}`,
-    baseKpi.length + Math.max(0, budget - (plans.length - basePlan.length)));
+  const remainingBudget = Math.max(0, budget - (plans.length - basePlan.length));
+  const kpiShortcut = scoped && baseKpi ? `\nعرض بطاقات التقييم المطابقة: ${kpiMissingCommand(month, trainer.id)}` : '';
+  const kpi = scoped ? baseKpi + (kpiShortcut.length <= remainingBudget ? kpiShortcut : '')
+    : kpiSection((period, id) => `/sync ${period} id ${id}`, baseKpi.length + remainingBudget);
   const notices = joinNotices(plans, kpi);
   if (!targets.length && !trainer) return `${notices}\n\nلا توجد ملفات Google Sheets مرتبطة.`;
   const linkedPlanMonths = new Set(targets.map(target => `${target.trainer.id}:${target.month}`));

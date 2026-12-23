@@ -4327,12 +4327,28 @@ test('/sync explains which explicit evaluation months have no linked workbook', 
   await command(2, '/sync ٢٠٢٦-١٢ id a');
   assert.match(sent[1], /أحمد · 2026-12: 2/u);
   assert.doesNotMatch(sent[1], /سارة|2026-11/u);
+  const shortcut = sent[1].match(/^عرض بطاقات التقييم المطابقة: (\/kpimissing [^\n]+)$/mu)?.[1];
+  assert.equal(shortcut, '/kpimissing 2026-12 id a');
+  assert.doesNotMatch(sent[0], /\/kpimissing/u, 'broad reports retain scoped sync drill-downs');
+  await command(101, shortcut);
+  const list = sent.pop();
+  assert.match(list, /إجمالي مدخلات التقييم المطابقة محليًا: 2/u);
+  assert.deepEqual([...list.matchAll(/\/kpicard (\d+)/gu)].map(m=>Number(m[1])),[1,2]);
+  assert.doesNotMatch(list, /خصوصي|٧٦٪|sample-january|سارة/u);
+
   await command(3, '/sync ٢٠٢٧-٠١');
   assert.doesNotMatch(sent[2], /مدخلات تقييم بلا ملف شهر مرتبط/u);
   await command(4, '/sync', [{ ...trainers[0], google_sheets: { ...trainers[0].google_sheets,
     '2026-12': 'sample-december' } }, trainers[1]]);
   assert.doesNotMatch(sent[3], /أحمد · 2026-12: 2/u);
   assert.match(sent[3], /سارة · 2026-11: 1/u);
+  const linked = [{ ...trainers[0], google_sheets: { ...trainers[0].google_sheets,
+    '2026-12': 'sample-december' } }, trainers[1]];
+  await command(102, '/sync 2026-12 id a', linked);
+  assert.doesNotMatch(sent.pop(), /مدخلات تقييم بلا ملف شهر مرتبط|\/kpimissing/u);
+  await command(103, shortcut, linked);
+  assert.match(sent.pop(), /ملف تقييم مرتبط بالفعل[^\n]+\/sync 2026-12 id a/u);
+
   const saved = openDb(filename);
   try {
     assert.equal(saved.prepare("SELECT value FROM settings WHERE key='export_pending'").get().value, '1');
@@ -4518,7 +4534,11 @@ test('monthly workbook gaps and service warnings share one bounded sync report',
         assert.equal((text.match(/^• 2026-02: 1(?: · \/(?:planmissing|sync) 2026-02 id [\w-]+)?$/gmu) ?? []).length, 2, 'both gap sections keep the earliest month');
         assert.match(text, /آخر حالة مسجّلة لمزامنة Google Sheets \(بتوقيت القدس\) · مدرب 0/u);
       }
-    } else assert.match(text, /لا توجد ملفات Google Sheets مرتبطة لشهر 2026-02/u);
+    } else {
+      assert.match(text, /لا توجد ملفات Google Sheets مرتبطة لشهر 2026-02/u);
+      if (index === 3) assert.ok(text.includes('عرض بطاقات التقييم المطابقة: /kpimissing 2026-02 id ' + trainer.id));
+      else assert.doesNotMatch(text,/\/kpimissing/u);
+    }
   }
 });
 
