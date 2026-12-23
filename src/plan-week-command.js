@@ -5,7 +5,7 @@ const { readDirectory, transaction } = require('./db');
 const { sheetTargets } = require('./trainer-sheets');
 const { planWeekConflictContext, planPlacementPreview, unresolvedPlanWeeks } = require('./trainer-sheet-data');
 const { planWeekDecisionKey, inspectPlanWeekDecision } = require('./plan-week-receipt');
-const { planConflictsCommand, planMissingCommand, planSyncCommand } = require('./plan-missing-report');
+const { planConflictsCommand, planMissingCommand, planSyncCommand, planDatesCommand } = require('./plan-missing-report');
 const { sendCommandReply } = require('./command-reply');
 
 function confirmationCode(context, choice, current) {
@@ -21,7 +21,11 @@ function unavailablePlanWeek(db, targets, taskId) {
   if (!local) return `${unchanged} لا يوجد طلب محفوظ برابط مطابق. ${preview}`;
   if (!('mapped' in local)) {
     const reason = local.problem === 'deadline' ? 'الموعد المحفوظ غير صالح' : 'تاريخ الطلب ووقت التحويل غير صالحين';
-    return `${unchanged} ${reason} لتحديد شهر الخطة. ${preview}`;
+    const correction = local.hasDraft
+      ? ` توجد مسودّة تصحيح؛ راجع /pending تصحيح id ${local.trainerId} قبل اختيار الأسبوع.` : '';
+    const next = targets.some(target => target.trainer.id === local.trainerId)
+      ? `\nتكليفات هذا المدرّب مجهولة شهر الخطة: ${planDatesCommand(local.trainerId)}` : '';
+    return `${unchanged} ${reason} لتحديد شهر الخطة.${correction} ${preview}${next}`;
   }
   if (local.hasDraft) {
     return `${unchanged} توجد مسودّة تصحيح لهذا التكليف. راجع /pending تصحيح id ${local.trainerId} قبل اختيار الأسبوع. ${preview}`;

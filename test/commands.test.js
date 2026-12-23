@@ -7698,7 +7698,7 @@ test('/plandates follows scoped sync to current plan-date blockers without expos
     async upload(){assert.fail('no export');},get sheets(){assert.fail('no Sheets access');}};
   const db=openDb(filename);t.after(()=>db.close());
   const snapshot=()=>[db.prepare('SELECT * FROM tasks ORDER BY id').all(),db.prepare('SELECT * FROM messages ORDER BY id').all(),
-    db.prepare("SELECT * FROM settings WHERE key NOT GLOB 'plan_dates_report:*' AND key NOT GLOB 'sync_report:*' AND key NOT GLOB 'plan_preview_reply:*' ORDER BY key").all()];
+    db.prepare("SELECT * FROM settings WHERE key NOT GLOB 'plan_dates_report:*' AND key NOT GLOB 'sync_report:*' AND key NOT GLOB 'plan_preview_report:*' AND key NOT GLOB 'plan_week_command:*' ORDER BY key").all()];
   const before=snapshot(),command='/plandates id a';
   const parser=text=>parsePlanDatesRequest({message_id:1,text});
   assert.equal(parser('/plandates_extra id a'),null);
@@ -7735,6 +7735,34 @@ test('/plandates follows scoped sync to current plan-date blockers without expos
   assert.match(second,/\/planpreview 14[^\n]+مسودّة تصحيح لم تُطبّق · اختيار موعد لم يُحفظ/u);
   assert.match(second,/بداية القائمة: \/plandates id a/u);
   assert.doesNotMatch(second,/إجمالي التكليفات/u);
+  const previewCommands=[...second.matchAll(/\/planpreview \d+/gu)].map(m=>m[0]);
+  await request(previewCommands[0],api,950);
+  const completed=sent.at(-1).text;
+  assert.match(completed,/معاينة خطة التكليف #11 · شهر غير محدّد/u);
+  assert.match(completed,/التكليف مكتمل[^\n]+لا يُعاد تشغيل التذكير/u);
+  assert.match(completed,/الموعد المحفوظ غير صالح/u);
+  assert.match(completed,/تكليفات هذا المدرّب مجهولة شهر الخطة: \/plandates id a/u);
+  assert.match(completed,/معاينة محلية لا تبدأ المزامنة/u);
+  await request(previewCommands[2],api,951);
+  const legacy=sent.at(-1).text;
+  assert.match(legacy,/تاريخ الطلب ووقت التحويل غير صالحين/u);
+  assert.match(legacy,/التكليف مكتمل/u);
+  assert.match(legacy,/راجع رابط الطلب في الأرشيف/u);
+  assert.doesNotMatch(legacy,/\/task 13/u);
+  await request(previewCommands[3],api,952);
+  const draft=sent.at(-1).text;
+  assert.match(draft,/مسودّة التصحيح لم تُطبّق/u);
+  assert.match(draft,/راجع مسودّة التكليف: \/correction 14/u);
+  assert.match(draft,/تعديل الموعد لم يُحفظ بعد؛ لا تُستخدم المسودّة لتحديد شهر الخطة/u);
+  assert.doesNotMatch(draft,/\/task 14|\/planweek/u);
+  await request('/planweek 14 2',api,953);
+  assert.match(sent.at(-1).text,/لم يُحفظ الاختيار[^\n]+مسودّة تصحيح[^\n]+\/pending تصحيح id a/u);
+  assert.match(sent.at(-1).text,/\/planpreview 14/u);
+  assert.match(sent.at(-1).text,/\/plandates id a/u);
+  assert.doesNotMatch(sent.at(-1).text,/للتأكيد أرسل/u);
+  await request('/planpreview 18',api,954);
+  assert.doesNotMatch(sent.at(-1).text,/\/plandates/u,'trainer without mappings has no plan-date report suggestion');
+
   await request(command+' بعد 14',api,934);
   assert.match(sent.at(-1).text,/لا توجد تكليفات أخرى/u);
   assert.match(sent.at(-1).text,/بداية القائمة: \/plandates id a/u);

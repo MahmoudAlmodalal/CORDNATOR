@@ -6,7 +6,7 @@ const { sendCommandReply } = require('./command-reply');
 const { sheetTargets, sheetDiagnosticsReader } = require('./trainer-sheets');
 const { formatDeadline } = require('./dates');
 const { planPlacementPreview } = require('./trainer-sheet-data');
-const { planMissingCommand } = require('./plan-missing-report');
+const { planMissingCommand, planDatesCommand } = require('./plan-missing-report');
 
 function parsePlanPreviewRequest(message) {
   if (!usableMessageId(message?.message_id) || isForwarded(message) ||
@@ -28,10 +28,25 @@ function buildPreview(db, trainers, taskId, asOf) {
   const pendingDeadline = info.hasDueDraft
     ? 'تعديل الموعد لم يُحفظ بعد؛ لا تُستخدم المسودّة لتحديد شهر الخطة.' +
       (info.hasTaskCard ? ` لمتابعة التعديل: /task ${taskId}.` : ' راجع رابط الطلب في الأرشيف.') : '';
-  if (!('month' in info)) return (info.problem === 'deadline'
-    ? 'الموعد المحفوظ غير صالح؛ لا يمكن تحديد شهر الخطة من تاريخ الطلب بدلًا منه.'
-    : 'تاريخ الطلب ووقت التحويل غير صالحين؛ لا يمكن تحديد شهر الخطة.') +
-    (pendingDeadline ? `\n${pendingDeadline}` : info.hasTaskCard ? ` راجع /task ${taskId}.` : ' راجع رابط الطلب في الأرشيف.');
+  if (!('month' in info)) {
+    const lines = [`معاينة خطة التكليف #${taskId} · شهر غير محدّد`, info.problem === 'deadline'
+      ? 'الموعد المحفوظ غير صالح؛ لا يمكن تحديد شهر الخطة من تاريخ الطلب بدلًا منه.'
+      : 'تاريخ الطلب ووقت التحويل غير صالحين؛ لا يمكن تحديد شهر الخطة.'];
+    if (info.completed) lines.push('التكليف مكتمل؛ تبقى حالة الإنجاز محفوظة ولا يُعاد تشغيل التذكير من هذه المعاينة.');
+    if (info.hasDraft) {
+      lines.push('مسودّة التصحيح لم تُطبّق؛ المعاينة تعتمد السجل المحفوظ فقط.');
+      lines.push(info.hasTaskCard ? `راجع مسودّة التكليف: /correction ${taskId}.`
+        : `راجع مسودّات هذا المدرّب: /pending تصحيح id ${info.trainerId}.`);
+    }
+    if (info.hasDueDraft) lines.push('تعديل الموعد لم يُحفظ بعد؛ لا تُستخدم المسودّة لتحديد شهر الخطة.');
+    if (!info.hasTaskCard) lines.push('راجع رابط الطلب في الأرشيف.');
+    else if (!info.hasDraft) lines.push(`راجع البطاقة عبر /task ${taskId}.`);
+    if (targets.some(target => target.trainer.id === info.trainerId)) {
+      lines.push(`تكليفات هذا المدرّب مجهولة شهر الخطة: ${planDatesCommand(info.trainerId)}`);
+    }
+    lines.push('راجع التاريخ الأصلي دون تخمين موعد. هذه معاينة محلية لا تبدأ المزامنة.');
+    return lines.join('\n');
+  }
   const dates = { deadline: 'الموعد المحفوظ', original: 'تاريخ الطلب', receipt: 'وقت التحويل' };
   const sources = { explicit: 'الأسبوع مذكور في الطلب', calendar: 'الأسبوع محسوب من التاريخ', saved: 'اختيار محفوظ للربط الحالي' };
   const problems = { conflict: 'تعارض في أسابيع الطلب', unsupported: 'الأسبوع المطلوب خارج نطاق القالب',
