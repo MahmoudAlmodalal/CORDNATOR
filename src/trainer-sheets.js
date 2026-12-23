@@ -374,6 +374,24 @@ function writePlan(requests, sheet, plans, protectedDeadlines, staleDeadlines) {
       return { row, cells, key, empty: !allCells.some(occupied) };
     }),
   }));
+  // Moving a task between weeks in one workbook must remove every old
+  // ownership marker in the same batch. A damaged checksum protects its
+  // cell from cleanup; creating the destination row would leave two links.
+  const destinationWeeks = new Map(plans.map(plan => [`plan:${plan.id}`, plan.week]));
+  for (const { week, slots } of checked) {
+    for (const slot of slots) {
+      const destination = destinationWeeks.get(slot.key);
+      if (destination == null || destination === week) continue;
+      const column = slot.cells.findIndex(cell => {
+        const marker = owner(cell);
+        return marker?.key === slot.key && marker.checksum == null;
+      });
+      if (column >= 0) {
+        const position = `${String.fromCharCode(65 + column)}${slot.row + 1}`;
+        throw new TemplateError('Plan move has a protected source marker', 'plan_move_protected_marker', week, position);
+      }
+    }
+  }
   const insertions = [];
   // Work bottom up so inserts cannot change coordinates for another week's inserts.
   for (const { week, end, slots } of checked.reverse()) {

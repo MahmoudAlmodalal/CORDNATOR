@@ -96,6 +96,7 @@ function describeIssue(issue) {
     case 'plan_sections': return 'راجع ترتيب أقسام الأسابيع الأربعة وعناوينها في الخطة';
     case 'plan_kpi_marker': return `علامة تقييم محفوظة في تبويب خطة المهام${cell ? '؛ راجع الصف عند' + cell : ''}. لم تُكتب تغييرات؛ راجع موضع الخلية في تبويب التقييم دون حذف الملاحظات`;
     case 'plan_marker_outside_section': return `ارتباط تكليف محفوظ خارج صفوف الخطة المتوقعة${cell ? '؛ راجع الصف عند' + cell : ''}. لم تُكتب تغييرات؛ راجع موضع الصف دون حذف الملاحظات`;
+    case 'plan_move_protected_marker': return `تعذّر نقل تكليف بين أسابيع خطة المهام؛ علامة الربط القديمة محمية${[1,2,3,4].includes(issue.week) ? ` في قسم «الأسبوع ${issue.week}»` : ''}${cell}. لم تُكتب تغييرات؛ راجع الربط الأصلي دون حذف الملاحظات`;
     case 'plan_row_duplicate': return `نفس التكليف مرتبط بصفّين في خطة المهام${cell}${other}؛ راجع ملاحظات الربط`;
     case 'plan_row_mixed': return `أكثر من تكليف مرتبط بصف واحد في خطة المهام${cell}؛ راجع ملاحظات الربط`;
     case 'record_link': return Number.isSafeInteger(issue.taskId) && issue.taskId > 0

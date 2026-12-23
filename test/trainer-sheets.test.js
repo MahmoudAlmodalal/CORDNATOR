@@ -10235,3 +10235,76 @@ test('invalid reserved ownership keys never duplicate or clear linked tasks or e
   await sync();
   assert.deepEqual(writes,[ids[1],ids[0]]);
 });
+
+test('a same-workbook plan move cannot leave a protected original marker and create a duplicate', async t => {
+  const db=openDb(); t.after(()=>db.close());
+  const trainers=[
+    {id:'a',name:'مدرب أول',google_sheets:{'2026-01':'synthetic-private-first'}},
+    {id:'b',name:'مدرب ثان',google_sheets:{'2026-01':'synthetic-private-second'}},
+  ];
+  loadTrainers(db,trainers);
+  db.exec(`INSERT INTO tasks(id,trainer_id,title,due_at) VALUES
+    (1,'a','private fixture task','2026-01-02T10:00:00Z'),
+    (2,'b','private fixture other task','2026-01-02T10:00:00Z');
+    INSERT INTO messages(id,message_key,trainer_id,type,review,task_id,original_text,received_at) VALUES
+    (1,'fixture:1','a','request','recorded',1,'يرجى إرسال التقرير','2026-01-01T10:00:00Z'),
+    (2,'fixture:2','b','request','recorded',2,'يرجى إرسال التقرير','2026-01-01T10:00:00Z');`);
+  const books=trainers.map(x=>fakeWorkbook(x.name,1,2026)),ids=trainers.map(x=>x.google_sheets['2026-01']);
+  const [first,second]=books, rows=first.workbook.sheets[0].data[0].rowData, other=second.workbook.sheets[0].data[0].rowData;
+  let now=Date.parse('2026-01-01T12:00:00Z'), writes=[];
+  const api={
+    async read(id){return structuredClone(books[ids.indexOf(id)].workbook);},
+    async write(id,requests){writes.push(id);applyCellChanges(books[ids.indexOf(id)].workbook,requests);},
+  };
+  const sync=()=>syncTrainerSheets(db,sheetTargets(trainers),api,new Date(now),()=>now);
+  const status=()=>sheetSyncStatus(db,ids[0],now);
+  const marked=()=>rows.flatMap((r,i)=>r.values?.some(c=>c?.note?.includes('|plan:1|'))?[i]:[]);
+  const report=async message_id=>{
+    const m={message_id,text:'/sync 2026-01',chat:{id:7,type:'private'}},out=[];
+    await sendSyncReport(db,trainers,m,parseSyncRequest(m),async text=>out.push(text),()=>now);
+    const text=out.join('\n');
+    assert.doesNotMatch(text,/synthetic-private|private fixture|fixture damaged|\|plan:|[a-f0-9]{64}|2026-01-02 12:00/u);
+    return text;
+  };
+  await sync();
+  assert.deepEqual(marked(),[5]);
+  const success=status().lastSuccess;
+  const source=rows[5].values, original=structuredClone(source[2]);
+  const originalTitle=structuredClone(source[1]);
+  source[1].userEnteredValue={formulaValue:'=1+1'};
+  source[1].note+='\nملاحظة يدوية محمية';
+  const manualValue=structuredClone(source[1].userEnteredValue);
+  source[2].note+='|fixture damaged checksum';
+  const damaged=structuredClone(first.workbook);
+  now+=60_000;
+  db.exec("UPDATE tasks SET due_at='2026-01-10T10:00:00Z'");
+  writes=[];
+  for(let attempt=0;attempt<2;attempt++){
+    await assert.rejects(sync(),/Plan move has a protected source marker/u);
+    assert.deepEqual(writes,[ids[1]]);
+    assert.deepEqual(first.workbook,damaged);
+    assert.deepEqual(marked(),[5]);
+    assert.equal(status().lastSuccess,success);
+    assert.equal(status().issue.code,'plan_move_protected_marker');
+  }
+  assert.equal(other[11].values[2].userEnteredValue.stringValue,'2026-01-10 12:00');
+  assert.match(await report(1),/تعذّر نقل تكليف بين أسابيع خطة المهام[^\n]+الأسبوع 1[^\n]+C6[^\n]+لم تُكتب تغييرات/u);
+  source[2].note=original.note;
+  now+=60_000;
+  await sync();
+  assert.deepEqual(writes,[ids[1],ids[0]]);
+  assert.deepEqual(marked(),[11]);
+  assert.deepEqual(source[1],{userEnteredValue:manualValue,note:'ملاحظة يدوية محمية'});
+  assert.deepEqual(source[2],{});
+  assert.equal(rows[11].values[1].userEnteredValue.stringValue,originalTitle.userEnteredValue.stringValue);
+  assert.equal(rows[11].values[2].userEnteredValue.stringValue,'2026-01-10 12:00');
+  assert.equal(status().issue,undefined);
+  await sync();
+  assert.deepEqual(writes,[ids[1],ids[0]]);
+  now+=60_000;
+  db.exec("UPDATE tasks SET due_at='2026-01-11T10:00:00Z' WHERE id=1");
+  await sync();
+  assert.deepEqual(marked(),[11]);
+  assert.equal(rows[11].values[2].userEnteredValue.stringValue,'2026-01-11 12:00');
+  assert.deepEqual(writes,[ids[1],ids[0],ids[0]]);
+});
