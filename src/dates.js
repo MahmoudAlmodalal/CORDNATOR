@@ -294,10 +294,10 @@ const clockPhraseEnd = String.raw`(?=\s*(?:(?:${clockQualifierWords}|بتوقي�
 const thirdHourWords = String.raw`(?:و\s*|الا\s+)(?:ثلث|تلت)`;
 const otherClockFractions = String.raw`و\s*(?:ال)?(?:نصف?|ربع)|الا\s+ربع`;
 // Subtraction must name minutes, not pages or a condition.
-const subtractionAmount = String.raw`(?:\d+|${writtenCount})`;
+const subtractionAmount = String.raw`(?:\d+|${writtenMinuteAmount})`;
 const subtractionPrefix = String.raw`الا${inlineSpace}`;
-const subtractMinutes = String.raw`${subtractionPrefix}${subtractionAmount}${inlineSpace}(?:دقيق[ةه]|دقائق|دقايق)(?![\p{L}\p{M}\p{N}_])`;
-const subtractionCount = new RegExp(String.raw`^${subtractionPrefix}(${subtractionAmount})${inlineSpace}`, 'u');
+const subtractMinutes = String.raw`${subtractionPrefix}(?:${subtractionAmount}${inlineSpace}${minuteUnit}|${singleOrDualMinutes})(?![\p{L}\p{M}\p{N}_])`;
+const subtractionCount = new RegExp(String.raw`^${subtractionPrefix}(?:(${subtractionAmount})${inlineSpace}${minuteUnit}|(${singleOrDualMinutes}))$`, 'u');
 const clockFraction = String.raw`${otherClockFractions}|${thirdHourWords}${clockPhraseEnd}|${subtractMinutes}|${writtenMinuteSuffix}|${numberedMinutes}`;
 const writtenMinuteCount = new RegExp(String.raw`^${minuteAfterAnd}(${writtenMinuteAmount})${inlineSpace}${minuteUnit}$`, 'u');
 const writtenSingleOrDual = new RegExp(String.raw`^${minuteAfterAnd}(${singleOrDualMinutes})$`, 'u');
@@ -568,9 +568,11 @@ function startDue(anchorIso) {
 
 function spokenMinutes(tail) {
   const beforeHour = tail?.startsWith('الا');
-  const count = subtractionCount.exec(tail ?? '')?.[1];
-  if (count != null) {
-    const subtraction = writtenCountStems.get(count.replace(/[ةه]$/u, '')) ?? Number(count);
+  const subtracted = subtractionCount.exec(tail ?? '');
+  if (subtracted) {
+    const [, count, singleOrDual] = subtracted;
+    const subtraction = count != null ? (/^\d+$/u.test(count) ? Number(count) : minuteWordValue(count))
+      : singleOrDual.startsWith('دقيقت') ? 2 : 1;
     // 60 is the invalid-minute sentinel used by both clock entry paths.
     return { beforeHour: true, minute: subtraction > 0 && subtraction < 60 ? 60 - subtraction : 60 };
   }

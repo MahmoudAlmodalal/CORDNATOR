@@ -4163,3 +4163,35 @@ test('repeated labeled delivery deadlines agree across intervening independent c
   const correction = parseDue(intro + 'موعد التسليم السبت الساعة ١٨:٣٠؛ قصدي الأحد الساعة ١٧', at);
   assert.notEqual(correction.dueAt, '2027-01-02T16:30:00.000Z');
 });
+
+
+test('compound written subtraction preserves the hour boundary, period and alternative choices', () => {
+  const anchor='2026-12-31T13:00:00Z';
+  for (const [tail,minute] of [
+    ['إلا دقيقة واحدة','59'], ['إلا دقيقتين','58'], ['إلا إحدى عشرة دقيقة','49'],
+    ['إلا عشرين دقيقة','40'], ['إلا خمس وعشرين دقيقة','35'], ['إلا تسع وخمسين دقيقة','01'],
+  ]) {
+    assert.equal(parseDue('التسليم بكرا الساعة ١٧ '+tail,anchor).dueAt,'2027-01-01T14:'+minute+':00.000Z',tail);
+    assert.equal(parseDue('التسليم بكرا ١٧ '+tail,anchor).dueAt,'2027-01-01T14:'+minute+':00.000Z',tail);
+  }
+  const day=clarifyDue(startDue(anchor).draft,'2027-01-01').draft;
+  assert.equal(enterDueTime(day,'٥ إلا عشرين دقيقة مساء').dueAt,'2027-01-01T14:40:00.000Z');
+  const pending=parseDue('التسليم بكرا الساعة ٥ إلا خمس وعشرين دقيقة',anchor);
+  assert.equal(pending.dueAt,null);
+  assert.equal(clarifyDue(pending.draft,'pm').dueAt,'2027-01-01T14:35:00.000Z');
+  assert.equal(parseDue('التسليم بكرا ٠٠ إلا دقيقتين',anchor).dueAt,'2026-12-31T21:58:00.000Z');
+  for (const tail of ['إلا ستين دقيقة','إلا واحد وستين دقيقة']) {
+    const bad=parseDue('التسليم بكرا الساعة ١٧ '+tail,anchor);
+    assert.equal(bad.dueAt,null,tail);
+    assert.equal(bad.draft?.hour,null,tail);
+    assert.equal(enterDueTime(day,'١٧ '+tail),null,tail);
+  }
+  for (const tail of ['إلا خمس وعشرين صفحة','، إلا إذا اتصلت']) {
+    assert.equal(parseDue('التسليم بكرا الساعة ١٧ '+tail,anchor).dueAt,'2027-01-01T15:00:00.000Z',tail);
+  }
+  for (const ending of ['أو ١٨ إلا دقيقتين','أو الساعة ١٨:٠٠','بدل ١٨ إلا خمس وعشرين دقيقة']) {
+    const alternative=parseDue('التسليم بكرا ١٧ إلا خمس وعشرين دقيقة '+ending,anchor);
+    assert.equal(alternative.dueAt,null,ending);
+    assert.equal(alternative.draft?.hour,null,ending);
+  }
+});
