@@ -153,6 +153,16 @@ function buildConflicts(db, targets, trainer, month, after, reason = null) {
     : ['لا توجد تعارضات أسابيع أخرى ضمن هذا العرض.', ...countLine];
   if (page.some(row => row.hasDraft)) lines.push(`مسودّات هذا المدرّب: /pending تصحيح id ${trainer.id}`);
   if (rows.length > 10) lines.push('التالي: ' + planConflictsCommand(month, trainer.id, rows[9].id, reason));
+  // Commands are based on the resolved local ID and start a fresh list,
+  // never carry a cursor from a different reason.
+  if (reason) {
+    lines.push('كل الأسباب: ' + planConflictsCommand(month, trainer.id));
+  } else if (reasons?.size) {
+    lines.push('للتصفية حسب السبب:');
+    for (const [key, label] of Object.entries(labels)) {
+      if (reasons.has(key)) lines.push(`${label}: ${planConflictsCommand(month, trainer.id, 0, key)}`);
+    }
+  }
   lines.push(`هذه قائمة محلية لتعارضات الأسابيع فقط. حالة الملف وأي مشكلة أخرى: ${sync}`);
   return lines.join('\n');
 }

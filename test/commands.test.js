@@ -5546,8 +5546,14 @@ test('/planconflicts reason filters retain trainer, month and reason through pag
   const ask = async command => { await request(command,api,messageId++); return reports.at(-1); };
   const ids = text => [...text.matchAll(/\/planpreview (\d+)/gu)].map(x=>Number(x[1]));
   const base = '/planconflicts 2026-01 id a';
-  const first = await ask(base+' سبب تعارض');
+  const all = await ask(base);
+  const shortcuts = Object.fromEntries([...all.matchAll(/^([^\n]+): (\/planconflicts [^\n]+ سبب (تعارض|قالب|تالف|قديم))$/gmu)]
+    .map(match => [match[3],match[2]]));
+  assert.deepEqual(shortcuts,{ تعارض: base+' سبب تعارض', قالب: base+' سبب قالب', تالف: base+' سبب تالف', قديم: base+' سبب قديم' });
+  const first = await ask(shortcuts.تعارض);
   assert.match(first,/إجمالي تعارضات الأسابيع محليًا: 13/u);
+  assert.equal(first.match(/كل الأسباب: (\/planconflicts [^\n]+)/u)?.[1],base);
+  assert.doesNotMatch(first,/للتصفية حسب السبب:/u);
   assert.deepEqual(ids(first),[1,2,3,4,5,6,7,8,9,10]);
   const next = first.match(/التالي: (\/planconflicts [^\n]+)/u)?.[1];
   assert.equal(next,base+' سبب تعارض بعد 10');
@@ -5555,14 +5561,24 @@ test('/planconflicts reason filters retain trainer, month and reason through pag
   assert.deepEqual(ids(continuation),[11,12,13]);
   assert.match(continuation,/السبب المحدّد: أسابيع متعارضة/u);
   assert.doesNotMatch(continuation,/إجمالي تعارضات الأسابيع/u);
+  assert.equal(continuation.match(/كل الأسباب: (\/planconflicts [^\n]+)/u)?.[1],base);
   for (const [reason,id] of [['قالب',14],['تالف',15],['قديم',16]]) {
-    const text = await ask(base+' سبب '+reason);
+    const text = await ask(shortcuts[reason]);
     assert.deepEqual(ids(text),[id]);
     assert.match(text,/إجمالي تعارضات الأسابيع محليًا: 1/u);
   }
   const empty = await ask('/planconflicts 2026-02 id a سبب تالف');
   assert.match(empty,/السبب المحدّد: اختيار الأسبوع المحفوظ غير قابل للقراءة/u);
   assert.match(empty,/إجمالي تعارضات الأسابيع محليًا: 0/u);
+  const back = empty.match(/كل الأسباب: (\/planconflicts [^\n]+)/u)?.[1];
+  assert.equal(back,'/planconflicts 2026-02 id a');
+  const restored = await ask(back);
+  assert.deepEqual(ids(restored),[18]);
+  assert.match(restored,/للتصفية حسب السبب:/u);
+  assert.doesNotMatch(restored,/سبب تالف|سبب قديم|سبب قالب/u);
+  const allNext=all.match(/التالي: (\/planconflicts [^\n]+)/u)?.[1];
+  const allContinuation=await ask(allNext);
+  assert.doesNotMatch(allContinuation,/للتصفية حسب السبب:|كل الأسباب:/u);
   const menu = await ask('/planconflicts 2026-01 #أحمد سبب تعارض بعد 10');
   assert.match(menu,/أكثر من مدرّب/u);
   assert.ok(menu.includes(base+' سبب تعارض'));
@@ -5576,10 +5592,43 @@ test('/planconflicts reason filters retain trainer, month and reason through pag
     assert.match(text,/استخدم \/planconflicts/u);
     assert.deepEqual(ids(text),[]);
   }
-  for (const text of reports) assert.doesNotMatch(text,/عنوان خاص|طلب خاص|private-|damaged-private/u);
+  for (const text of reports) {
+    assert.ok(text.length <= 4096);
+    assert.doesNotMatch(text,/عنوان خاص|طلب خاص|private-|damaged-private/u);
+  }
   const db=openDb(filename);
   try {assert.equal(db.prepare("SELECT value FROM settings WHERE key='export_pending'").get().value,'1');}
   finally {db.close();}
+});
+
+test('plan conflict shortcuts fit an entire private page with long trainer labels', async t => {
+  const { planWeekDecisionKey } = require('../src/plan-week-receipt');
+  const id='trainer-abcdefghijklmnop';
+  assert.equal(id.length,24);
+  const name='مدرّب '+ '👩'.repeat(100);
+  const { request, options } = fixture(t, db => {
+    db.prepare('INSERT INTO trainers(id,name) VALUES (?,?)').run(id,name);
+    const task=db.prepare("INSERT INTO tasks(id,trainer_id,title,due_at,due_draft) VALUES (?,?,'private title','2026-01-04T12:00:00Z','{}')");
+    const msg=db.prepare("INSERT INTO messages(id,message_key,original_text,received_at,type,review,trainer_id,task_id,draft) VALUES (?,?,?,'2026-01-02T12:00:00Z','request','recorded',?,?,'{}')");
+    for (let n=1;n<=12;n++) {
+      task.run(n,id);
+      msg.run(n,'private-item-'+n,n===2?'طلب للأسبوع الخامس':'طلب من الأسبوع ٢ إلى الأسبوع ٣',id,n);
+    }
+    const save=db.prepare('INSERT INTO settings(key,value) VALUES (?,?)');
+    save.run(planWeekDecisionKey(3),'private-invalid');
+    save.run(planWeekDecisionKey(4),JSON.stringify({binding:'a'.repeat(64),week:2,version:'b'.repeat(16)}));
+  });
+  options.trainers=[{id,name,google_sheets:{'2026-01':'private-long-workbook'}}];
+  const texts=[];
+  const api={async send(text){texts.push(text);},async upload(){assert.fail('no export');},get sheets(){assert.fail('no Sheets access');}};
+  await request('/planconflicts 2026-01 id '+id,api,999);
+  const text=texts[0];
+  assert.ok(text.length <= 4096,text.length);
+  assert.match(text,/إجمالي تعارضات الأسابيع محليًا: 12/u);
+  assert.match(text,/عدد التعارضات في هذه الصفحة: 10/u);
+  const shortcuts=[...text.matchAll(/: (\/planconflicts [^\n]+ سبب (تعارض|قالب|تالف|قديم))$/gmu)].map(match=>match[1]);
+  assert.deepEqual(shortcuts,['تعارض','قالب','تالف','قديم'].map(reason=>'/planconflicts 2026-01 id '+id+' سبب '+reason));
+  assert.doesNotMatch(text,/private|[a-f0-9]{16}/u);
 });
 
 test('ambiguous plan report choices preserve the month but restart each trainer at page one', async t => {
