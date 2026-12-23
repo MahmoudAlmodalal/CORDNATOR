@@ -700,31 +700,37 @@ const completionTimingKnown = delivered => `MIN(${delivered})<=${sqlDeadline('t.
 const completionTimingUncertain = `(SELECT CASE WHEN ${completionTimingKnown(messageInstant('done'))} THEN 0 ELSE 1 END
   FROM messages done WHERE ${confirmedLink('done', 't')} AND done.outcome='done')`;
 
-function completionTimingUncertaintySummary(db, trainerId, months, limit = 3) {
+function completionTimingUncertaintyPage(db, trainerId, months, after = 0, limit = 11) {
+  const first = after === 0;
   const unique = [...new Set(months)];
-  if (!unique.length) return { count: 0, ids: [] };
+  if (!unique.length) return { count: first ? 0 : null, ids: [] };
   const bounds = unique.map(planMonthBounds);
   const filter = `FROM tasks t ${planRequestJoin} WHERE t.trainer_id=? AND t.status='done'
-    AND (${sqlDeadline('t.due_at')}) IS NOT NULL`;
+    AND (${sqlDeadline('t.due_at')}) IS NOT NULL${first ? '' : ' AND t.id>?'}`;
   if (bounds.every(Boolean)) {
     const ranges = bounds.map(() => '(?,?)').join(',');
     // Count and sample from the same snapshot and matching rows. Only safe
     // local IDs leave SQLite; no reply text or timestamp is returned.
     const rows = db.prepare(`WITH bounds(start,end) AS (VALUES ${ranges})
-      SELECT t.id,COUNT(*) OVER() AS count ${filter} AND EXISTS (
+      SELECT t.id${first ? ' ,COUNT(*) OVER() AS count' : ''} ${filter} AND EXISTS (
         SELECT 1 FROM bounds WHERE (${sqlDeadline('t.due_at')})>=start AND (${sqlDeadline('t.due_at')})<end
-      ) AND ${completionTimingUncertain} ORDER BY t.id LIMIT ?`).all(...bounds.flat(), trainerId, Math.max(1, limit));
-    return { count: rows[0]?.count ?? 0, ids: rows.slice(0, limit).map(row => row.id).filter(id => Number.isSafeInteger(id) && id > 0) };
+      ) AND ${completionTimingUncertain} ORDER BY t.id LIMIT ?`).all(...bounds.flat(), trainerId, ...(first ? [] : [after]), Math.max(1, limit));
+    return { count: first ? rows[0]?.count ?? 0 : null, ids: rows.slice(0, limit).map(row => row.id).filter(id => Number.isSafeInteger(id) && id > 0) };
   }
   // Unusual calendar boundaries use the same exact Jerusalem period resolver.
   const wanted = new Set(unique), ids = [];
   let count = 0;
-  for (const row of db.prepare(`SELECT t.id,${sqlDeadline('t.due_at')} AS instant ${filter} AND ${completionTimingUncertain} ORDER BY t.id`).iterate(trainerId)) {
+  for (const row of db.prepare(`SELECT t.id,${sqlDeadline('t.due_at')} AS instant ${filter} AND ${completionTimingUncertain} ORDER BY t.id`).iterate(trainerId, ...(first ? [] : [after]))) {
     if (!wanted.has(period(row.instant, 0).month)) continue;
     count++;
     if (ids.length < limit && Number.isSafeInteger(row.id) && row.id > 0) ids.push(row.id);
+    if (!first && ids.length >= limit) break;
   }
-  return { count, ids };
+  return { count: first ? count : null, ids };
+}
+
+function completionTimingUncertaintySummary(db, trainerId, months, limit = 3) {
+  return completionTimingUncertaintyPage(db, trainerId, months, 0, limit);
 }
 
 function completionTimingUncertaintyCount(db, trainerId, months) {
@@ -1065,4 +1071,4 @@ function sheetRecordsByMonth(db, trainerId, months, now, targetsByMonth = new Ma
 }
 
 module.exports = { RecordDateError, RecordLinkError, PlanWeekConflictError, kpiEntry, inspectKpi, explicitKpiMonth, inspectKpiGroup, hasMultipleKpiScores, legacyRecordedKpiReason, legacyRecordedKpiRows, hasNumberedKpiHeading, groupedKpiCandidate, groupedKpiIds, groupedKpiAcknowledged, setGroupedKpiAcknowledged, invalidateGroupedKpiAcknowledgement, invalidGroupedKpiAcknowledgementCount, staleKpiHoldCounts, kpiLabels, kpiRow, explicitKpiArchiveDateStatus, implicitKpiPeriod, sheetRecordsByMonth,
-  sheetText, sheetWeek, unlinkedPlanMonths, unlinkedPlanMonthStats, unlinkedPlanTasks, unresolvedPlanWeeks, unresolvedPlanWeekPage, unlinkedKpiGroups, unlinkedKpiPage, planPlacementPreview, currentPlanDate, currentKpiDate, unplacedKpiReviewSample, unplacedKpiPage, kpiDateBackupWarnings, planDateBackupWarnings, planDateStats, planDatePage, completionTimingUncertaintyCount, completionTimingUncertaintySummary, ineligiblePlanWeekChoiceCount, planWeekConflictContext, kpiHoldContext, kpiHoldCorrectionTrainer, archivedKpiHoldContext };
+  sheetText, sheetWeek, unlinkedPlanMonths, unlinkedPlanMonthStats, unlinkedPlanTasks, unresolvedPlanWeeks, unresolvedPlanWeekPage, unlinkedKpiGroups, unlinkedKpiPage, planPlacementPreview, currentPlanDate, currentKpiDate, unplacedKpiReviewSample, unplacedKpiPage, kpiDateBackupWarnings, planDateBackupWarnings, planDateStats, planDatePage, completionTimingUncertaintyCount, completionTimingUncertaintySummary, completionTimingUncertaintyPage, ineligiblePlanWeekChoiceCount, planWeekConflictContext, kpiHoldContext, kpiHoldCorrectionTrainer, archivedKpiHoldContext };

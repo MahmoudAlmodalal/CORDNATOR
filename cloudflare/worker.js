@@ -14,7 +14,7 @@ import { parsePlanWeekCommand } from '../src/plan-week-input.js';
 import { parseKpiHoldCommand } from '../src/kpi-hold-input.js';
 import { sendCommandReply } from '../src/command-reply.js';
 import { parsePlanPreviewRequest, sendPlanPreviewReply } from '../src/plan-preview-command.js';
-import { parsePlanDatesRequest, sendPlanDatesReport, parseKpiUnplacedRequest, sendKpiUnplacedReport, parseKpiMissingRequest, sendKpiMissingReport, parsePlanMissingRequest, sendPlanMissingReport, parsePlanConflictsRequest, sendPlanConflictsReport } from '../src/plan-missing-report.js';
+import { parsePlanTimingRequest, sendPlanTimingReport, parsePlanDatesRequest, sendPlanDatesReport, parseKpiUnplacedRequest, sendKpiUnplacedReport, parseKpiMissingRequest, sendKpiMissingReport, parsePlanMissingRequest, sendPlanMissingReport, parsePlanConflictsRequest, sendPlanConflictsReport } from '../src/plan-missing-report.js';
 import { parseSyncRequest, sendSyncReport, parseKpiHoldsRequest, sendKpiHoldsReport } from '../src/sync-report.js';
 import { telegramDelivery, telegramRetryAt } from '../src/telegram-delivery.js';
 import { recordScheduledCheck, recordScheduledResult } from '../src/schedule-status.js';
@@ -420,6 +420,11 @@ export class TrainerTrackerDO extends DurableObject {
       }
       if (excelDownload === 'usage') {
         await sendExcelDownloadNotice(this.db, message, reply, 'Cloudflare');
+        return { ok: true };
+      }
+      const planTiming = parsePlanTimingRequest(message);
+      if (planTiming) {
+        await sendPlanTimingReport(this.db, null, message, planTiming, reply, 'Cloudflare');
         return { ok: true };
       }
       const planDates = parsePlanDatesRequest(message);

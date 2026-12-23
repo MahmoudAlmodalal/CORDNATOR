@@ -816,7 +816,7 @@ test('Worker keeps general and review help in single replies with no card action
   for (const command of ['/pending ٧ أيام:', '/pending بطاقات بلا تأكيد:', '/help مزامنة', '/help مواعيد', '/help مراجعة', '/export:']) {
     assert.ok(text.includes(command), 'missing shortcut ' + command);
   }
-  assert.doesNotMatch(text, /^\/(?:planpreview|planmissing|planweek|kpicard|kpihold|kpimissing|kpiunplaced|plandates)/mu);
+  assert.doesNotMatch(text, /^\/(?:planpreview|planmissing|planweek|kpicard|kpihold|kpimissing|kpiunplaced|plandates|plantiming)/mu);
   await run(72, '/help مراجعة', 99);
   await run(72, '/help مراجعة', 1, 'group');
   assert.equal(replies.length, 1);
@@ -2797,6 +2797,11 @@ test('Worker declines the private n8n-only missing KPI report without external w
   assert.equal(replies.length,3);
   assert.match(replies[2].text,/عرض تكليفات خطة Google Sheets التي لم يُحدَّد شهرها متاح في n8n فقط/u);
   assert.equal(replies[2].reply_parameters.message_id,95);
+  const timing=()=>call('/update',{message:{message_id:96,text:'/plantiming 2027-01 id a',from:{id:1},chat:{id:1,type:'private'}}});
+  await timing();await timing();
+  assert.equal(replies.length,4);
+  assert.match(replies[3].text,/عرض توقيت تسليم تكليفات خطة Google Sheets متاح في n8n فقط/u);
+  assert.equal(replies[3].reply_parameters.message_id,96);
   assert.equal(db.prepare('SELECT count(*) AS n FROM messages').get().n,0);
   assert.equal(db.prepare("SELECT value FROM settings WHERE key='export_pending'").get().value,'1');
 });

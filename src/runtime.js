@@ -9,7 +9,7 @@ const { sheetTargets, syncTrainerSheets } = require('./trainer-sheets');
 const { parseSyncRequest, sendSyncReport, parseKpiHoldsRequest, sendKpiHoldsReport } = require('./sync-report');
 const { isHelpRequest, sendHelp } = require('./help');
 const { parsePlanPreviewRequest, sendPlanPreviewReply } = require('./plan-preview-command');
-const { parsePlanDatesRequest, sendPlanDatesReport, parseKpiUnplacedRequest, sendKpiUnplacedReport, parseKpiMissingRequest, sendKpiMissingReport, parsePlanMissingRequest, sendPlanMissingReport, parsePlanConflictsRequest, sendPlanConflictsReport } = require('./plan-missing-report');
+const { parsePlanTimingRequest, sendPlanTimingReport, parsePlanDatesRequest, sendPlanDatesReport, parseKpiUnplacedRequest, sendKpiUnplacedReport, parseKpiMissingRequest, sendKpiMissingReport, parsePlanMissingRequest, sendPlanMissingReport, parsePlanConflictsRequest, sendPlanConflictsReport } = require('./plan-missing-report');
 const { parsePlanWeekCommand } = require('./plan-week-input');
 const { sendPlanWeekReply } = require('./plan-week-command');
 const { parseKpiHoldCommand } = require('./kpi-hold-input');
@@ -59,6 +59,11 @@ async function execute({
     const holdsReport = parseKpiHoldsRequest(message);
     if (holdsReport) {
       await sendKpiHoldsReport(db, trainers, message, holdsReport, reply);
+      return;
+    }
+    const planTiming = parsePlanTimingRequest(message);
+    if (planTiming) {
+      await sendPlanTimingReport(db, trainers, message, planTiming, reply);
       return;
     }
     const planDates = parsePlanDatesRequest(message);

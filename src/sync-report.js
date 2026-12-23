@@ -18,7 +18,7 @@ const { awaitingIntake, isForwarded, brokenRequestCardLink } = require('./archiv
 const { awaitingReview } = require('./replies');
 const { awaitingCorrection } = require('./corrections');
 const { kpiLabels, unlinkedKpiGroups, unlinkedPlanMonths, unresolvedPlanWeeks, planPlacementPreview, currentPlanDate, currentKpiDate, unplacedKpiReviewSample, unplacedKpiPage, planDateStats, completionTimingUncertaintySummary, archivedKpiHoldContext, groupedKpiIds } = require('./trainer-sheet-data');
-const { planMissingCommand, planConflictsCommand, kpiMissingCommand, kpiUnplacedCommand, planDatesCommand } = require('./plan-missing-report');
+const { planMissingCommand, planConflictsCommand, kpiMissingCommand, kpiUnplacedCommand, planDatesCommand, planTimingCommand } = require('./plan-missing-report');
 const { kpiHoldRecordStatus, kpiHoldRecordWarning, activeKpiHoldReceipts } = require('./kpi-hold-receipt');
 
 function parseSyncRequest(message) {
@@ -940,6 +940,8 @@ function buildReport(db, trainers, { month, alias, localId, splitLine }, asOf, {
           const examples = ids.length ? '\n' + (ids.length === uncertain ? 'معاينات التكليفات: ' : 'أمثلة للمعاينة: ')
             + ids.map(id => '/planpreview ' + id).join('، ') : '';
           if (examples && text.length + examples.length <= 4096) text += examples;
+          const shortcut = `\nعرض كل حالات توقيت التسليم غير المحسوم: ${planTimingCommand(month, trainer.id)}`;
+          if (uncertain > ids.length && text.length + shortcut.length <= 4096) text += shortcut;
         }
       }
     }

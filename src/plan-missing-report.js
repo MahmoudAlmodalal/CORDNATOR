@@ -5,7 +5,7 @@ const { isForwarded, usableMessageId } = require('./archive');
 const { readDirectory } = require('./db');
 const { sendCommandReply } = require('./command-reply');
 const { sheetTargets } = require('./trainer-sheets');
-const { unlinkedPlanMonthStats, unlinkedPlanTasks, unresolvedPlanWeekPage, unlinkedKpiPage, unplacedKpiPage, planDatePage } = require('./trainer-sheet-data');
+const { unlinkedPlanMonthStats, unlinkedPlanTasks, unresolvedPlanWeekPage, unlinkedKpiPage, unplacedKpiPage, planDatePage, completionTimingUncertaintyPage } = require('./trainer-sheet-data');
 const { parseTrainerScope, trainersMatchingAlias, oneLineTrainerName } = require('./trainers');
 
 const digits = value => value.replace(/[٠-٩۰-۹]/gu, digit => String(digit.charCodeAt(0) & 15));
@@ -14,6 +14,7 @@ const conflictsCommand = '/planconflicts';
 const kpiCommand = '/kpimissing';
 const unplacedCommand = '/kpiunplaced';
 const planDatesPrefix = '/plandates';
+const timingPrefix = '/plantiming';
 const reasonTokens = { تعارض: 'conflict', قالب: 'unsupported', تالف: 'unreadable', قديم: 'stale' };
 const reasonToken = reason => Object.keys(reasonTokens).find(token => reasonTokens[token] === reason);
 const draftTokens = { تصحيح: 'correction', موعد: 'deadline' };
@@ -60,6 +61,11 @@ function parsePlanMonthRequest(message, prefix) {
 
 const parseKpiUnplacedRequest = message => parseTrainerDateRequest(message, unplacedCommand);
 const parsePlanDatesRequest = message => parseTrainerDateRequest(message, planDatesPrefix);
+function parsePlanTimingRequest(message) {
+  const trainer = parseTrainerDateRequest(message, timingPrefix);
+  if (trainer == null || trainer.splitLine || 'after' in trainer) return trainer;
+  return parsePlanMonthRequest(message, timingPrefix);
+}
 
 function parseTrainerDateRequest(message, prefix) {
   if (!usableMessageId(message?.message_id) || isForwarded(message) ||
@@ -78,6 +84,7 @@ function parseTrainerDateRequest(message, prefix) {
 const trainerDateCommand = (prefix, trainerId, after = 0) => `${prefix} id ${trainerId}${after > 0 ? ' بعد ' + after : ''}`;
 const kpiUnplacedCommand = (trainerId, after = 0) => trainerDateCommand(unplacedCommand, trainerId, after);
 const planDatesCommand = (trainerId, after = 0) => trainerDateCommand(planDatesPrefix, trainerId, after);
+const planTimingCommand = (month, trainerId, after = 0) => month ? reportCommand(timingPrefix, month, trainerId, after) : trainerDateCommand(timingPrefix, trainerId, after);
 
 const planMissingCommand = (month, trainerId, after = 0, draftFilter = null) => reportCommand(command, month, trainerId, after, draftFilter);
 const planConflictsCommand = (month, trainerId, after = 0, reason = null) => reportCommand(conflictsCommand, month, trainerId, after, reason);
@@ -256,11 +263,11 @@ function buildKpiMissing(db, trainer, linkedMonths, month, after) {
   return lines.join('\n');
 }
 
-function buildTrainerDateReport(db, trainers, { alias, localId, after, splitLine }, prefix = unplacedCommand) {
-  const plan = prefix === planDatesPrefix;
-  const pageCommand = plan ? planDatesCommand : kpiUnplacedCommand;
+function buildTrainerDateReport(db, trainers, { month, alias, localId, after, splitLine }, prefix = unplacedCommand) {
+  const timing = prefix === timingPrefix, plan = prefix === planDatesPrefix || timing;
+  const pageCommand = timing ? (id, cursor = 0) => planTimingCommand(month, id, cursor) : plan ? planDatesCommand : kpiUnplacedCommand;
   if (splitLine) return `اكتب الأمر في سطر واحد، مثل ${prefix} id a.`;
-  if (!localId && !alias) return `استخدم ${prefix} id a أو ${prefix} #أحمد لعرض ${plan ? 'تكليفات مدرّب محدّد لم يُحدَّد شهر خطتها.' : 'تقييمات مدرّب محدّد لم يُحدَّد شهرها.'}`;
+  if (!localId && !alias) return `استخدم ${prefix} id a أو ${prefix} #أحمد لعرض ${timing ? 'تكليفات مكتملة توقيت تسليمها غير محسوم.' : plan ? 'تكليفات مدرّب محدّد لم يُحدَّد شهر خطتها.' : 'تقييمات مدرّب محدّد لم يُحدَّد شهرها.'}`;
   let directory, targets;
   try { directory = readDirectory(trainers); targets = sheetTargets(trainers); }
   catch { return plan ? 'تعذّر التحقّق من ربط ملفات الخطة. راجع /sync.' : 'تعذّر التحقّق من ربط ملفات التقييم. راجع /sync.'; }
@@ -280,6 +287,7 @@ function buildTrainerDateReport(db, trainers, { alias, localId, after, splitLine
   if (after > 0 && db.prepare(`SELECT 1 FROM ${table} WHERE id=? AND trainer_id<>?`).get(after, trainer.id)) {
     return 'رقم المتابعة لا يخصّ المدرّب المحدّد. لعرض القائمة من البداية:\n' + pageCommand(trainer.id);
   }
+  if (timing) return buildPlanTimingPage(db, trainer, targets, month, after);
   if (plan) return buildPlanDatePage(db, trainer, after, sync);
   const { rows, stats } = unplacedKpiPage(db, trainer.id, after);
   const page = rows.slice(0, 10);
@@ -337,6 +345,30 @@ function buildPlanDatePage(db, trainer, after, sync) {
   return lines.join('\n');
 }
 
+function buildPlanTimingPage(db, trainer, targets, month, after) {
+  const sync = month ? planSyncCommand(month, trainer.id) : `/sync id ${trainer.id}`;
+  const months = targets.filter(target => target.trainer.id === trainer.id && (!month || target.month === month)).map(target => target.month);
+  if (!months.length) return `لا يوجد ملف خطة مرتبط لهذا المدرّب والشهر. حالة الربط: ${sync}`;
+  const { count, ids } = completionTimingUncertaintyPage(db, trainer.id, months, after);
+  const page = ids.slice(0, 10);
+  const lines = [`تكليفات مكتملة توقيت تسليمها غير محسوم · ${displayTrainerName(trainer)} · ${month || 'كل الأشهر المرتبطة'}`];
+  if (count != null) lines.push(`إجمالي التكليفات المطابقة محليًا: ${count}`);
+  if (page.length) {
+    lines.push(`عدد التكليفات في هذه الصفحة: ${page.length}`);
+    lines.push(...page.map(id => `• /planpreview ${id}`));
+  } else lines.push('لا توجد تكليفات أخرى ضمن هذا العرض.');
+  if (ids.length > 10) lines.push('التالي: ' + planTimingCommand(month, trainer.id, page.at(-1)));
+  if (after > 0) lines.push('بداية القائمة: ' + planTimingCommand(month, trainer.id));
+  lines.push(`التكليفات مكتملة؛ لا نعتبرها متأخرة دون دليل. هذه معاينة محلية لا تبدأ المزامنة؛ آخر حالة: ${sync}`);
+  return lines.join('\n');
+}
+
+function sendPlanTimingReport(db, trainers, message, request, send, runtime = 'n8n') {
+  return sendCommandReply(db, `plan_timing_report:${message.chat.id}:${message.message_id}`, send,
+    () => runtime === 'Cloudflare' ? 'عرض توقيت تسليم تكليفات خطة Google Sheets متاح في n8n فقط.'
+      : buildTrainerDateReport(db, trainers, request, timingPrefix));
+}
+
 function sendPlanDatesReport(db, trainers, message, request, send, runtime = 'n8n') {
   return sendCommandReply(db, `plan_dates_report:${message.chat.id}:${message.message_id}`, send,
     () => runtime === 'Cloudflare' ? 'عرض تكليفات خطة Google Sheets التي لم يُحدَّد شهرها متاح في n8n فقط.'
@@ -360,4 +392,4 @@ function sendPlanMissingReport(db, trainers, message, request, send, runtime = '
     () => runtime === 'Cloudflare' ? 'عرض التكليفات بلا ملف خطة في Google Sheets متاح في n8n فقط.' : buildReport(db, trainers, request));
 }
 
-module.exports = { parsePlanDatesRequest, sendPlanDatesReport, planDatesCommand, parseKpiUnplacedRequest, sendKpiUnplacedReport, kpiUnplacedCommand, parseKpiMissingRequest, sendKpiMissingReport, kpiMissingCommand, parsePlanMissingRequest, sendPlanMissingReport, planMissingCommand, parsePlanConflictsRequest, sendPlanConflictsReport, planConflictsCommand, planSyncCommand };
+module.exports = { parsePlanTimingRequest, sendPlanTimingReport, planTimingCommand, parsePlanDatesRequest, sendPlanDatesReport, planDatesCommand, parseKpiUnplacedRequest, sendKpiUnplacedReport, kpiUnplacedCommand, parseKpiMissingRequest, sendKpiMissingReport, kpiMissingCommand, parsePlanMissingRequest, sendPlanMissingReport, planMissingCommand, parsePlanConflictsRequest, sendPlanConflictsReport, planConflictsCommand, planSyncCommand };

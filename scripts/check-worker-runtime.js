@@ -1579,6 +1579,14 @@ async function check(bundle, tooling, deliveryShard, deliveryScenarios) {
     assert.equal(sends.at(-1).reply_parameters?.message_id, 1114);
     assert.deepEqual([edits.length, reminderAttempts.length, downloads.length], beforeRecovery);
 
+    const planTiming = { message_id: 1115, text: '/plantiming ٢٠٢٧-٠١ id a' };
+    await webhook(planTiming);
+    await webhook(planTiming);
+    assert.equal(sends.length, beforeHold + 9);
+    assert.match(sends.at(-1).text, /عرض توقيت تسليم تكليفات خطة Google Sheets متاح في n8n فقط/u);
+    assert.equal(sends.at(-1).reply_parameters?.message_id, 1115);
+    assert.deepEqual([edits.length, reminderAttempts.length, downloads.length], beforeRecovery);
+
     stateDir = mkdtempSync(join(dataDir, 'grouped-kpi-probe-'));
     await restart();
     const groupedText = [

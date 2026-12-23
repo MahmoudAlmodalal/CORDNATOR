@@ -6920,6 +6920,7 @@ test('n8n sync help distinguishes local reports from scheduled writes and leaves
   assert.match(reply, /\/kpimissing ٢٠٢٦-١٢ #أحمد/u);
   assert.match(reply, /\/kpiunplaced id a/u);
   assert.match(reply, /\/plandates id a/u);
+  assert.match(reply, /\/plantiming id a/u);
   assert.match(reply, /الكتابة[^\n]+أثناء الفحص المجدول/u);
   assert.match(reply, /\/export متاح في Cloudflare فقط/u);
   const db = openDb(filename);
@@ -7792,4 +7793,95 @@ test('/plandates follows scoped sync to current plan-date blockers without expos
     assert.ok(text.length<=4096);
     assert.doesNotMatch(text,/private|2026-02-30|bad/u);
   }
+});
+
+test('/plantiming follows scoped sync to all uncertain completed deliveries across pages', async t => {
+  const { parsePlanTimingRequest }=require('../src/plan-missing-report');
+  const { request, options, filename }=fixture(t,db=>{
+    db.exec("INSERT INTO trainers(id,name,alias) VALUES ('a','أحمد','أحمد'),('b','أحمد آخر','أحمد'),('c','مستقل','مستقل')");
+    const task=db.prepare("INSERT INTO tasks(id,trainer_id,title,due_at,status,last_reply_id) VALUES (?,?,'private title',?,'done',?)");
+    const msg=db.prepare("INSERT INTO messages(id,message_key,trainer_id,original_text,original_at,received_at,type,review,task_id,outcome) VALUES (?,?,?,'private reply',?,?,?,?,?,?)");
+    const due='2026-12-31T22:00:00Z',late='2027-01-01T10:00:00Z',early='2026-12-31T21:59:59Z';
+    const add=(id,who='a',deadline=due,delivery=late)=>{
+      task.run(id,who,deadline,id+100);
+      msg.run(id,'private-key-'+id,who,null,early,'request','recorded',id,null);
+      msg.run(id+100,'private-known-'+id,who,delivery,delivery,'reply','confirmed',id,'done');
+      msg.run(id+200,'private-unknown-'+id,who,'bad original','bad receipt','reply','confirmed',id,'done');
+    };
+    for(let id=1;id<=13;id++)add(id);
+    add(14,'a','2026-12-30T13:00:00Z'); // Previous linked month.
+    add(15,'a','2027-02-01T10:00:00Z','bad original'); // Unlinked.
+    add(16,'a',due,early); // Timely despite unknown.
+    add(17,'b');
+    add(18,'c');
+    db.prepare("INSERT INTO settings(key,value) VALUES ('export_pending','1')").run();
+  });
+  options.trainers=[
+    {id:'a',name:'أحمد',alias:'أحمد',google_sheets:{'2026-12':'private-dec-a','2027-01':'private-jan-a'}},
+    {id:'b',name:'أحمد آخر',alias:'أحمد',google_sheets:{'2027-01':'private-jan-b'}},
+    {id:'c',name:'مستقل',alias:'مستقل'}
+  ];
+  const sent=[];
+  const api={async send(text,replyTo){sent.push({text,replyTo});},async card(){assert.fail('list must not open card');},
+    async upload(){assert.fail('no export');},get sheets(){assert.fail('no Sheets access');}};
+  const db=openDb(filename);t.after(()=>db.close());
+  const snapshot=()=>[db.prepare('SELECT * FROM tasks ORDER BY id').all(),db.prepare('SELECT * FROM messages ORDER BY id').all(),
+    db.prepare("SELECT * FROM settings WHERE key NOT GLOB 'plan_timing_report:*' AND key NOT GLOB 'sync_report:*' AND key NOT GLOB 'plan_preview_report:*' ORDER BY key").all()];
+  const before=snapshot(),command='/plantiming 2027-01 id a';
+  const parse=text=>parsePlanTimingRequest({message_id:1,text});
+  assert.equal(parse('/plantiming_extra id a'),null);
+  assert.equal(parsePlanTimingRequest({message_id:1,text:command,forward_date:0}),null);
+  assert.deepEqual(parse('/plantiming ٢٠٢٧-٠١ id a بعد ۱۰'),{month:'2027-01',localId:'a',after:10});
+  assert.deepEqual(parse('/plantiming id a'),{localId:'a',after:0});
+  assert.deepEqual(parse('/plantiming\nid a'),{splitLine:true});
+  for(const bad of ['/plantiming','/plantiming 2027-13 id a','/plantiming id a بعد nope','/plantiming 2027-01 id a بعد 999999999999999999'])assert.deepEqual(parse(bad),{});
+  await request(command,api,970,99);
+  await request(command,api,970,7,'group');
+  assert.deepEqual(sent,[]);
+  await request('/sync 2027-01 id a',api,971);
+  assert.match(sent.at(-1).text,/تكليفات مكتملة توقيت تسليمها غير محسوم محليًا: 13/u);
+  const shortcut=sent.at(-1).text.match(/^عرض كل حالات توقيت التسليم غير المحسوم: (\/plantiming [^\n]+)$/mu)?.[1];
+  assert.equal(shortcut,command);
+  await request(shortcut,api,972);
+  await request(shortcut,api,972);
+  assert.equal(sent.length,2);
+  const ids=text=>[...text.matchAll(/\/planpreview (\d+)/gu)].map(m=>Number(m[1]));
+  const first=sent.at(-1).text;
+  assert.deepEqual(ids(first),[1,2,3,4,5,6,7,8,9,10]);
+  assert.match(first,/إجمالي التكليفات المطابقة محليًا: 13/u);
+  const next=first.match(/^التالي: (\/plantiming [^\n]+)$/mu)?.[1];
+  assert.equal(next,command+' بعد 10');
+  await request(next,api,973);
+  assert.deepEqual(ids(sent.at(-1).text),[11,12,13]);
+  assert.doesNotMatch(sent.at(-1).text,/إجمالي التكليفات/u);
+  assert.match(sent.at(-1).text,/بداية القائمة: \/plantiming 2027-01 id a/u);
+  await request(command+' بعد 13',api,974);
+  assert.match(sent.at(-1).text,/لا توجد تكليفات أخرى/u);
+  await request(command+' بعد 17',api,975);
+  assert.match(sent.at(-1).text,/رقم المتابعة لا يخصّ المدرّب/u);
+  await request('/plantiming 2027-01 #أحمد بعد 10',api,976);
+  assert.match(sent.at(-1).text,/أكثر من مدرّب/u);
+  assert.ok(sent.at(-1).text.includes(command));
+  assert.ok(sent.at(-1).text.includes('/plantiming 2027-01 id b'));
+  assert.doesNotMatch(sent.at(-1).text,/بعد 10/u);
+  await request('/plantiming id a',api,977);
+  assert.match(sent.at(-1).text,/إجمالي التكليفات المطابقة محليًا: 14/u);
+  await request('/plantiming id a بعد 10',api,978);
+  assert.deepEqual(ids(sent.at(-1).text),[11,12,13,14]);
+  await request('/plantiming 2027-02 id a',api,979);
+  assert.match(sent.at(-1).text,/لا يوجد ملف خطة مرتبط[^\n]+\/sync 2027-02 id a/u);
+  await request('/plantiming id b',api,980);
+  assert.deepEqual(ids(sent.at(-1).text),[17]);
+  await request('/plantiming id c',api,981);
+  assert.match(sent.at(-1).text,/ليس لهذا المدرّب أي ملف Google Sheets مرتبط/u);
+  await request('/planpreview '+ids(first)[0],api,982);
+  assert.match(sent.at(-1).text,/توقيت التسليم غير محسوم/u);
+  assert.deepEqual(snapshot(),before);
+  db.prepare("UPDATE messages SET received_at='2027-01-01T10:00:00Z' WHERE id=201").run();
+  await request(command,api,983);
+  assert.match(sent.at(-1).text,/إجمالي التكليفات المطابقة محليًا: 12/u);
+  assert.deepEqual(ids(sent.at(-1).text),[2,3,4,5,6,7,8,9,10,11]);
+  db.prepare("UPDATE messages SET received_at='bad receipt' WHERE id=201").run();
+  assert.deepEqual(snapshot(),before);
+  for(const {text} of sent){assert.ok(text.length<=4096);assert.doesNotMatch(text,/private|bad original|bad receipt|2026-12-31T21:59:59/u);}
 });
