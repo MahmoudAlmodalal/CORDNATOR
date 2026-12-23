@@ -389,6 +389,14 @@ function writeEvaluations(requests, protectedScores, sheet, week, evaluations, p
   for (let index = 0; index < rows.length; index += 1) {
     const cells = cellsOf(rows, index);
     const criterion = kpiRow(textOf(cells[0]));
+    // A moved or copied ownership marker outside the recognized criterion
+    // rows or writable columns is ambiguous, not proof the old cell is gone.
+    const misplaced = cells.findIndex((cell, column) =>
+      (criterion < 0 || ![2, 3, 5].includes(column)) && owner(cell));
+    if (misplaced >= 0) {
+      const cell = `${misplaced < 6 ? String.fromCharCode(65 + misplaced) : 'A'}${index + 1}`;
+      throw new TemplateError('KPI marker is outside expected criterion cells', 'kpi_marker_outside_criterion', week, cell);
+    }
     if (criterion < 0) continue;
     if (criteria.has(criterion)) {
       const cell = `A${index + 1}`;

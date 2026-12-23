@@ -66,6 +66,7 @@ function describeIssue(issue) {
   const status = Number.isInteger(issue.status) && issue.status >= 400 && issue.status <= 599 ? ` (HTTP ${issue.status})` : '';
   switch (issue.code) {
     case 'missing_formula': return `صيغة مفقودة${cell}${week}`;
+    case 'kpi_marker_outside_criterion': return `علامة ربط محفوظة خارج خلايا معيار التقييم المتوقعة${week}${cell ? '؛ راجع الصف عند' + cell : ''}. لم تُكتب تغييرات؛ راجع موضع الخلية دون حذف الملاحظات`;
     case 'kpi_row_link': return `خلية مرتبطة بمعيار مختلف${cell}${week}؛ راجع عنوان الصف وموقع الخلية`;
     case 'duplicate_criterion': return `معيار مكرّر${cell}${week}`;
     case 'criteria_count': {

@@ -1088,6 +1088,98 @@ function fixture(t) {
   };
 }
 
+test('a KPI marker moved outside its criterion must not duplicate a saved evaluation', async t => {
+  const db = openDb(); t.after(() => db.close());
+  const trainers = [
+    { id: 'a', name: 'مدرب أول', google_sheets: { '2026-01': 'synthetic-private-first' } },
+    { id: 'b', name: 'مدرب ثان', google_sheets: { '2026-01': 'synthetic-private-second' } },
+  ];
+  loadTrainers(db, trainers);
+  const books = trainers.map(trainer => fakeWorkbook(trainer.name, 1, 2026));
+  const [first, second] = books, ids = trainers.map(t => t.google_sheets['2026-01']);
+  const rows = first.weeks[1].data[0].rowData;
+  const otherRows = second.weeks[1].data[0].rowData;
+  const note = db.prepare(`INSERT INTO messages(message_key,original_text,received_at,trainer_id,type,review)
+    VALUES (?,?,?,?,'note','recorded')`);
+  let now = Date.parse('2026-01-15T12:00:00Z'), writes = [];
+  const add = (key, score, trainer) => note.run(key, 'تقييم جودة الشرح للأسبوع ٢: ' + score + '٪', new Date(now).toISOString(), trainer);
+  add('fixture:a:1','٨٠','a');
+  add('fixture:b:1','٨٠','b');
+  const api = {
+    async read(id) { return structuredClone(books[ids.indexOf(id)].workbook); },
+    async write(id, requests) { writes.push(id); applyCellChanges(books[ids.indexOf(id)].workbook, requests); },
+  };
+  const sync = () => syncTrainerSheets(db, sheetTargets(trainers), api, new Date(now), () => now);
+  const status = () => sheetSyncStatus(db, ids[0], now);
+  const marked = () => rows.flatMap((r,i) => r.values?.some(c => c?.note?.includes('|kpi:2|')) ? [i] : []);
+  const score = source => source[7].values[3].userEnteredValue?.numberValue;
+  const report = async message_id => {
+    const m = { message_id, text: '/sync 2026-01', chat: { id: 7, type: 'private' } };
+    const out = [];
+    await sendSyncReport(db, trainers, m, parseSyncRequest(m), async text => out.push(text), () => now);
+    const text = out.join('\n');
+    assert.doesNotMatch(text, /synthetic-private|٨٠٪|٦٠٪|\|kpi:|[a-f0-9]{64}/u);
+    return text;
+  };
+
+  await sync();
+  assert.deepEqual(marked(), [7]);
+  assert.equal(score(rows), 0.8);
+  const success = status().lastSuccess;
+  assert.ok(success);
+  // Moving the managed score down to a non-criterion row must not cause
+  // a replacement score to appear while the old managed cell remains.
+  rows.push(row({}, {}, {}, rows[7].values[3]));
+  rows[7].values[3] = {};
+  assert.deepEqual(marked(), [14]);
+  const moved = structuredClone(rows);
+  now += 60_000;
+  add('fixture:a:2','٦٠','a');
+  add('fixture:b:2','٦٠','b');
+  writes = [];
+  await assert.rejects(sync(), /KPI marker is outside expected criterion cells/u);
+  assert.deepEqual(writes, [ids[1]]);
+  assert.equal(score(otherRows), 0.6);
+  assert.deepEqual(rows, moved);
+  assert.equal(status().lastSuccess, success);
+  assert.equal(status().issue.code, 'kpi_marker_outside_criterion');
+  assert.match(await report(1), /علامة ربط محفوظة خارج خلايا معيار التقييم المتوقعة[^\n]+الأسبوع 2[^\n]+D15[^\n]+لم تُكتب تغييرات/u);
+
+  // Repair by moving the marked cell back, not deleting the note.
+  rows[7].values[3] = rows[14].values[3];
+  rows[14].values[3] = { note: 'ملاحظة يدوية خارج المعايير' };
+  now += 60_000;
+  await sync();
+  assert.deepEqual(writes, [ids[1], ids[0]]);
+  assert.deepEqual(marked(), [7]);
+  assert.equal(score(rows), 0.6);
+  assert.equal(rows[14].values[3].note, 'ملاحظة يدوية خارج المعايير');
+
+  const repairedSuccess = status().lastSuccess;
+  now += 60_000;
+  add('fixture:a:3','٧٠','a');
+  writes = [];
+  for (const [rowIndex,col] of [[7,1],[7,4],[4,5],[7,6]]) {
+    const original = structuredClone(rows[rowIndex]);
+    rows[rowIndex].values[col] = structuredClone(rows[7].values[3]);
+    const before = structuredClone(rows);
+    await assert.rejects(sync(), /KPI marker is outside expected criterion cells/u);
+    assert.deepEqual(writes, []);
+    assert.deepEqual(rows, before);
+    assert.equal(status().lastSuccess, repairedSuccess);
+    rows[rowIndex] = original;
+  }
+  now += 60_000;
+  await sync();
+  assert.deepEqual(writes, [ids[0]]);
+  assert.deepEqual(marked(), [7]);
+  assert.equal(score(rows), 0.7);
+  assert.deepEqual(rows[7].values[4], first.formula);
+  assert.deepEqual(rows[7].values[5], first.manual);
+  assert.equal(rows[14].values[3].note, 'ملاحظة يدوية خارج المعايير');
+  assert.equal(status().issue, undefined);
+});
+
 test('the Arabic KPI message fills only the correct score, preserving formula and manual notes', async t => {
   const { sync, calls, weeks, formula, manual } = fixture(t);
   await sync();
