@@ -4569,7 +4569,7 @@ test('a collision between long trainer names leaves /sync within the Telegram li
   assert.match(text, /الاسم الكامل لتضييق البحث/u);
 });
 
-test('monthly workbook gaps and service warnings share one bounded sync report', async t => {
+test('monthly workbook gaps and service warnings share a bounded sync report', async t => {
   const { db, directory, now } = stackedSyncFixture(t);
   const trainer = directory[0];
   const put = db.prepare("INSERT INTO tasks(id,trainer_id,title,due_at) VALUES (?,?,'عنوان خاص للمتابعة',?)");
@@ -4586,9 +4586,10 @@ test('monthly workbook gaps and service warnings share one bounded sync report',
   for (const [index, input] of ['/sync', `/sync id ${trainer.id}`, '/sync 2026-02',
     `/sync 2026-02 id ${trainer.id}`].entries()) {
     const message = { message_id: 94 + index, text: input, chat: { id: 7, type: 'private' } };
-    let text;
-    await sendSyncReport(db, directory, message, parseSyncRequest(message), async reply => { text = reply; }, () => now);
-    assert.ok(text.length <= 4096, `${input}: Telegram message contains ${text.length} UTF-16 code units`);
+    const pages = [];
+    await sendSyncReport(db, directory, message, parseSyncRequest(message), async reply => { pages.push(reply); }, () => now);
+    assert.ok(pages.length <= 2 && pages.every(page => page.length <= 4096), `${input}: each page fits Telegram`);
+    const text = pages.map(page => page.replace(/^تقرير \/sync · الصفحة [^\n]+\n\n/u, '')).join('');
     assert.match(text, /أُوقف الرفع التلقائي/u);
     assert.match(text, /محاولات تذكير بلا تأكيد وصول/u);
     assert.match(text, /تكليفات محفوظة بلا ملف خطة للشهر/u);
@@ -4627,8 +4628,9 @@ test('stacked service and workbook warnings paginate /sync without dropping warn
   save.run('export_onedrive_destination', JSON.stringify({ driveId: 'synthetic-private-B', folderId: 'folder' }));
   save.run('export_onedrive_last_destination', JSON.stringify({ driveId: 'synthetic-private-A', folderId: 'folder' }));
   db.exec("DELETE FROM settings WHERE key='export_last_success'");
-  const make = message_id => ({ message_id, text: '/sync', chat: { id: 7, type: 'private' } });
-  const report = (id, send) => sendSyncReport(db, directory, make(id), parseSyncRequest(make(id)), send,
+  save.run('google_sheets_status:fixture-budget-0', JSON.stringify({ issue: { code: 'plan_trainer_name' } }));
+  const make = (message_id, text = '/sync') => ({ message_id, text, chat: { id: 7, type: 'private' } });
+  const report = (id, send, text) => sendSyncReport(db, directory, make(id, text), parseSyncRequest(make(id, text)), send,
     () => now, { oneDriveExpected: null });
   const before = db.prepare("SELECT key,value FROM settings WHERE key NOT GLOB 'sync_report:*' ORDER BY key").all();
   const pages = [];
@@ -4645,6 +4647,19 @@ test('stacked service and workbook warnings paginate /sync without dropping warn
     /محاولات تذكير بلا تأكيد وصول/u, /تكليفات محفوظة بلا ملف خطة للشهر/u, /مدخلات تقييم بلا ملف شهر مرتبط/u]) {
     assert.match(combined, warning);
   }
+  // The previous one-message cap hid all 14 workbook rows, even the
+  // single problem, and provided no usable command for the next workbook.
+  assert.match(combined, /الملفات: 14 · بها مشكلة: 1/u);
+  assert.match(combined, /^• مدرب 0[^\n]+ · 2026-01: اسم المدرب في B2/mu);
+  assert.match(combined, /^\/sync 2026-01 id trainer-fixture-00000$/mu);
+  assert.match(combined, /و13 ملفات أخرى/u);
+  assert.match(combined, /لعرض حالة أول ملف لم يظهر:\n\/sync 2026-01 id trainer-fixture-00001/u);
+  const focused = [];
+  await report(17005, async text => focused.push(text), '/sync 2026-01 id trainer-fixture-00000');
+  assert.ok(focused.every(text => text.length <= 4096));
+  assert.match(focused.join('\n'), /الملفات: 1 · بها مشكلة: 1/u);
+  assert.match(focused.join('\n'), /^• مدرب 0[^\n]+ · 2026-01: اسم المدرب في B2/mu);
+  assert.doesNotMatch(focused.join('\n'), /ملفات أخرى|fixture-budget/u);
   await report(17001, async () => assert.fail('confirmed pages must not repeat'));
   const get = id => db.prepare('SELECT value FROM settings WHERE key=?').get('sync_report:7:' + id)?.value;
   assert.equal(get(17001), '1');

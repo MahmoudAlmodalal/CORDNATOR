@@ -920,13 +920,18 @@ function buildReport(db, trainers, { month, alias, localId, splitLine }, asOf, {
     const historicalCells = state.legacyMapping && (state.protectedPlanDeadlines || state.stalePlanDeadlines || state.protectedScores?.length)
       ? '؛ مواقع خلايا محمية قديمة لم يُتحقّق من ربطها الحالي' : '';
     const line = `\n• ${name} · ${fileMonth}: ${pauseWarning}${issue}${pending}${progressWarning}${result}${retry}${scoreNotice}${planNotice}${stalePlanNotice}${historicalCells}`;
-    if (text.length + line.length > 3980) {
-      const footer = `\nو${states.length - index} ملفات أخرى.`;
-      const detail = `\nلعرض حالة أول ملف لم يظهر:\n/sync ${fileMonth} id ${targetTrainer.id}`;
-      if (states.length > 1 && text.length + footer.length + detail.length <= 4096) return text + footer + detail;
-      return text + footer;
+    const overBudget = text.length + line.length > 3980;
+    // Keep the ordinary report bounded, but never hide every workbook
+    // behind the service notices. Pagination can carry the first row and
+    // its next command even when the legacy single-message budget is full.
+    if (index > 0 && overBudget) {
+      return text + `\nو${states.length - index} ملفات أخرى.` +
+        `\nلعرض حالة أول ملف لم يظهر:\n/sync ${fileMonth} id ${targetTrainer.id}`;
     }
     text += line;
+    if (index === 0 && overBudget && !(month && trainer)) {
+      text += `\nلمراجعة هذا الملف على حدة:\n/sync ${fileMonth} id ${targetTrainer.id}`;
+    }
     if (!trainer && unplaced) unplacedTrainers.add(targetTrainer.id);
   }
   if (!trainer && unplacedTrainers.size) {
