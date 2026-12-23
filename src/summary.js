@@ -10,7 +10,7 @@ const { awaitingIntake, brokenRequestCardLink, isForwarded, usableMessageId } = 
 const { groupedKpiIds, legacyRecordedKpiRows } = require('./trainer-sheet-data');
 const { awaitingCorrection, readCorrectionDraft } = require('./corrections');
 const { telegramRetryAt, telegramRetryDelayUnreadable } = require('./telegram-delivery');
-const { retryableNewCardSql, retryableCardUpdateSql, invalidSavedCardIdSql, inconsistentCardDeliverySql } = require('./card-delivery-status');
+const { retryableNewCardSql, retryableCardUpdateSql, invalidSavedCardIdSql, inconsistentCardDeliverySql, heldCardSql } = require('./card-delivery-status');
 const { telegramDeliveryUncertain } = require('./provider-errors');
 const timeZone = 'Asia/Jerusalem';
 const localClock = new Intl.DateTimeFormat('en-CA', {
@@ -409,10 +409,10 @@ function parsePendingRequest(message) {
   const filterText = split === -1 ? argument : argument.slice(0, split);
   const scoped = split === -1 ? null : parseTrainerScope(argument.slice(split + 1));
   if (split !== -1 && !scoped) return { filter: 'invalid' };
-  const cards = filterLabel(filterText).match(/^(?:بطاقات|cards)(?: (بلا تاكيد|unconfirmed|موقوفة|blocked|تحديث|updates|جديدة|new|ارقام تالفة|invalid ids|تاكيد تالف|inconsistent receipts))?(?: (بلا مدرب|unassigned))?(?: (?:بعد|after) (.+))?$/u);
+  const cards = filterLabel(filterText).match(/^(?:بطاقات|cards)(?: (بلا تاكيد|unconfirmed|موقوفة كلها|all held|موقوفة|blocked|تحديث|updates|جديدة|new|ارقام تالفة|invalid ids|تاكيد تالف|inconsistent receipts))?(?: (بلا مدرب|unassigned))?(?: (?:بعد|after) (.+))?$/u);
   if (cards) {
     const blocked = ['موقوفة', 'blocked'].includes(cards[1]);
-    const filter = blocked ? 'blocked_card_queue' : ['جديدة', 'new'].includes(cards[1]) ? 'new_card_queue'
+    const filter = ['موقوفة كلها', 'all held'].includes(cards[1]) ? 'held_card_queue' : blocked ? 'blocked_card_queue' : ['جديدة', 'new'].includes(cards[1]) ? 'new_card_queue'
       : ['تحديث', 'updates'].includes(cards[1]) ? 'update_card_queue'
       : ['ارقام تالفة', 'invalid ids'].includes(cards[1]) ? 'invalid_card_queue'
       : ['تاكيد تالف', 'inconsistent receipts'].includes(cards[1]) ? 'inconsistent_card_queue' : cards[1] ? 'unconfirmed_card_queue' : 'card_queue';
@@ -705,12 +705,14 @@ const newCardView = { command: pendingCardsCommand + ' جديدة', filterSql: r
 const updateCardView = { command: pendingCardsCommand + ' تحديث', filterSql: retryableCardUpdateSql, heading: 'بطاقات موجودة بانتظار التحديث' };
 const invalidCardView = { command: pendingCardsCommand + ' أرقام تالفة', filterSql: invalidSavedCardIdSql('m.card_id'), heading: 'بطاقات معلّقة بأرقام غير صالحة' };
 const inconsistentCardView = { command: pendingCardsCommand + ' تأكيد تالف', filterSql: inconsistentCardDeliverySql('m'), heading: 'بطاقات معلّقة بسجلّ وصول غير متّسق' };
+const heldCardView = { command: pendingCardsCommand + ' موقوفة كلها', filterSql: heldCardSql(), heading: 'إجمالي البطاقات المعلّقة الموقوفة', onlyHeld: true };
 const pendingCardViews = {
   card_queue: { command: pendingCardsCommand },
   new_card_queue: newCardView,
   update_card_queue: updateCardView,
   invalid_card_queue: invalidCardView,
   inconsistent_card_queue: inconsistentCardView,
+  held_card_queue: heldCardView,
   unconfirmed_card_queue: { command: unconfirmedCardCommand, onlyUnconfirmed: true },
   blocked_card_queue: { command: blockedCardCommand, onlyBlocked: true },
 };
@@ -731,8 +733,7 @@ function pendingCardCounts(db, includeBlocked = false, trainerId) {
   // A single held card may match several diagnostic categories. Count
   // their union once, while retaining each reason for its own review list.
   const blocked = includeBlocked ? `, count(*) FILTER (WHERE ${brokenRequestCardLink()}) AS blocked,
-    count(*) FILTER (WHERE (${brokenRequestCardLink()}) OR (${invalidCardView.filterSql})
-      OR (${inconsistentCardView.filterSql})) AS held` : '';
+    count(*) FILTER (WHERE ${heldCardView.filterSql}) AS held` : '';
   return db.prepare(`SELECT count(*) AS total, count(*) FILTER (WHERE m.trainer_id IS NULL) AS unassigned,
     count(*) FILTER (WHERE ${newCardView.filterSql}) AS newCards,
     count(*) FILTER (WHERE ${updateCardView.filterSql}) AS updates,
@@ -744,7 +745,7 @@ function pendingCardCounts(db, includeBlocked = false, trainerId) {
 }
 
 function pendingCardReport(db, now, after, view, trainer, unassigned) {
-  const { onlyUnconfirmed, onlyBlocked } = view;
+  const { onlyUnconfirmed, onlyBlocked, onlyHeld } = view;
   const trainerId = unassigned ? null : trainer?.id;
   const command = pendingCardCommand(view, undefined, trainerId);
   if (trainerId !== undefined && after !== undefined) {
@@ -762,7 +763,7 @@ function pendingCardReport(db, now, after, view, trainer, unassigned) {
   const scope = unassigned ? ' · بلا مدرب' : trainer ? ` لهذا المدرب: ${trainerNamePreview(trainer.name, 100)}` : '';
   if (!total) return `لا توجد ${heading}${scope}.`;
   // Explain only rows already matched by the same predicate used to stop delivery.
-  const reasonSql = onlyBlocked ? blockedCardReasonSql : 'NULL';
+  const reasonSql = onlyBlocked ? blockedCardReasonSql : onlyHeld ? `CASE WHEN ${brokenRequestCardLink()} THEN ${blockedCardReasonSql} END` : 'NULL';
   const max = 20;
   const invalidCardId = invalidSavedCardIdSql('m.card_id');
   const inconsistentReceipt = inconsistentCardDeliverySql('m');
@@ -788,7 +789,13 @@ function pendingCardReport(db, now, after, view, trainer, unassigned) {
     const detail = reason ? `: ${blockedCardReasons[reason]}` : '';
     const recovery = lookup === 'broken_request' ? 'رابط الطلب غير صالح' + detail
       : invalid_card_id || inconsistent_receipt ? 'راجع المحادثة الخاصة' : `/${lookup} ${id}`;
-    lines.push(`• رسالة #${id} · ${state} · ${recovery}`);
+    if (onlyHeld) {
+      const reasons = [];
+      if (lookup === 'broken_request') reasons.push('رابط الطلب غير صالح' + detail);
+      if (invalid_card_id) reasons.push('رقم البطاقة غير صالح');
+      if (inconsistent_receipt) reasons.push('سجلّ الوصول غير متّسق');
+      lines.push(`• رسالة #${id} · ${reasons.join('؛ ')}`);
+    } else lines.push(`• رسالة #${id} · ${state} · ${recovery}`);
     uncertain ||= mayHaveArrived;
     invalid ||= Boolean(invalid_card_id);
     inconsistent ||= Boolean(inconsistent_receipt);
@@ -802,7 +809,8 @@ function pendingCardReport(db, now, after, view, trainer, unassigned) {
     : 'قد تكون بطاقة بلا تأكيد ظهرت سابقًا؛ راجع المحادثة الخاصة.');
   if (inconsistent) lines.push('إرسال البطاقة ذات سجلّ الوصول غير المتّسق متوقّف. راجع المحادثة الخاصة والنسخة الاحتياطية.');
   if (invalid) lines.push('رقم البطاقة غير الصالح لا يثبت أنها جديدة. راجع المحادثة الخاصة قبل إعادة الإرسال.');
-  if (onlyBlocked) lines.push('للمراجعة فقط؛ لا تُرسل هذه البطاقات قبل تصحيح رابط الطلب.');
+  if (onlyHeld) lines.push('للمراجعة فقط؛ لا تُرسل هذه البطاقات قبل التحقّق من أسباب إيقافها.');
+  else if (onlyBlocked) lines.push('للمراجعة فقط؛ لا تُرسل هذه البطاقات قبل تصحيح رابط الطلب.');
   else {
     if (blocked) lines.push(`البطاقات الموقوفة لا تُرسل قبل تصحيح رابط الطلب. للمراجعة: ${pendingCardCommand(pendingCardViews.blocked_card_queue, undefined, trainerId)}`);
     if (retryable) {
@@ -1159,6 +1167,6 @@ async function sendOpenTasks(db, now, message, request, send, clock = () => now.
 }
 
 module.exports = { sendSummary, dailySummaryProgress, summaryDeliveryStatus, deadlineDecisionStatus,
-  parsePendingRequest, sendOpenTasks, groupedKpiCommand, pendingReportBackupWarnings, pendingCardCounts, newCardView, updateCardView, invalidCardView, inconsistentCardView, blockedCardCommand, blockedCardHeading, unconfirmedCardCommand, unassignedCardCommand, reminderReceiptCommand, unconfirmedReminderCommand,
+  parsePendingRequest, sendOpenTasks, groupedKpiCommand, pendingReportBackupWarnings, pendingCardCounts, newCardView, updateCardView, invalidCardView, inconsistentCardView, heldCardView, blockedCardCommand, blockedCardHeading, unconfirmedCardCommand, unassignedCardCommand, reminderReceiptCommand, unconfirmedReminderCommand,
   needsDeadlineCount, needsDeadlineCommand, invalidDeadlineCount, invalidDeadlineCommand, damagedDraftCommand, brokenRequestLinksCommand, brokenRequestLinkCount,
   brokenRequestReviewCommand, unassignedIntakeCommand, blockedCorrectionCommand, zoneDecisionCommand, deliveryConflictCommand };

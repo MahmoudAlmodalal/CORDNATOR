@@ -22,8 +22,11 @@ const invalidSavedCardIdCount = db => db.prepare(`SELECT count(*) AS total FROM 
 const retryableCardUpdateSql = `${usableSavedCardIdSql('m.card_id')}
   AND m.card_creation_unconfirmed=0 AND NOT (${brokenRequestCardLink()})`;
 
+const heldCardSql = (alias = 'm') => `(${brokenRequestCardLink(alias)}) OR (${invalidSavedCardIdSql(alias + '.card_id')})
+  OR (${inconsistentCardDeliverySql(alias)})`;
+
 function inconsistentCardCount(db) {
   return db.prepare(inconsistentCardCountSql).get().total;
 }
 
-module.exports = { inconsistentCardDelivery, inconsistentCardDeliverySql, inconsistentCardCountSql, inconsistentCardCount, retryableNewCardSql, retryableCardUpdateSql, usableSavedCardIdSql, invalidSavedCardIdSql, invalidSavedCardIdCount };
+module.exports = { heldCardSql, inconsistentCardDelivery, inconsistentCardDeliverySql, inconsistentCardCountSql, inconsistentCardCount, retryableNewCardSql, retryableCardUpdateSql, usableSavedCardIdSql, invalidSavedCardIdSql, invalidSavedCardIdCount };

@@ -8,7 +8,7 @@ const { inconsistentCardCount, invalidSavedCardIdCount } = require('./card-deliv
 const { sendCommandReply } = require('./command-reply');
 const { telegramRetryAt, telegramRetryDelayUnreadable } = require('./telegram-delivery');
 const { dueReminderCount, unreadableReminderReceiptCount, unconfirmedReminderCount } = require('./reminders');
-const { summaryDeliveryStatus, deadlineDecisionStatus, pendingCardCounts, newCardView, updateCardView, invalidCardView, inconsistentCardView, blockedCardCommand, blockedCardHeading, unconfirmedCardCommand, unassignedCardCommand, groupedKpiCommand,
+const { summaryDeliveryStatus, deadlineDecisionStatus, pendingCardCounts, newCardView, updateCardView, invalidCardView, inconsistentCardView, heldCardView, blockedCardCommand, blockedCardHeading, unconfirmedCardCommand, unassignedCardCommand, groupedKpiCommand,
   reminderReceiptCommand, unconfirmedReminderCommand, needsDeadlineCount, needsDeadlineCommand, invalidDeadlineCount, invalidDeadlineCommand, damagedDraftCommand,
   brokenRequestLinksCommand, brokenRequestLinkCount, brokenRequestReviewCommand, unassignedIntakeCommand, blockedCorrectionCommand, zoneDecisionCommand, deliveryConflictCommand } = require('./summary');
 const { scheduledCheckTimestamp, scheduledExecutionStart, scheduledResult } = require('./schedule-status');
@@ -237,7 +237,7 @@ function telegramStatusText(db, asOf) {
   const reminderLabel = uncertain ? 'تذكيرات مستحقة غير مؤكّدة الإرسال' : 'تذكيرات مستحقة لم تُرسل';
   const lines = ['Telegram (بتوقيت القدس)', `بطاقات بانتظار الإرسال: ${retryableCards} · ${reminderLabel}: ${reminders}`];
   if (retryableCards) lines.push('لعرض البطاقات بانتظار الإرسال أو التحديث: /pending بطاقات');
-  if (heldCards) lines.push(`إجمالي البطاقات المعلّقة الموقوفة: ${heldCards} (قد تتداخل أسباب الإيقاف أدناه).`);
+  if (heldCards) lines.push(`${heldCardView.heading}: ${heldCards} (قد تتداخل أسباب الإيقاف أدناه). للمراجعة: ${heldCardView.command}`);
   if (blockedCards) lines.push(
     `${blockedCardHeading}: ${blockedCards}. راجع ${blockedCardCommand}.`);
   if (unconfirmedCards) lines.push(

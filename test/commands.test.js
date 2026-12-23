@@ -997,15 +997,52 @@ test('/sync excludes the union of held cards from retryable totals, not each ove
   assert.match(reports[0], /بطاقات معلّقة بسجلّ وصول غير متّسق: 2/u);
   assert.match(reports[0], /سجلّات فيها رقم بطاقة غير صالح: 3/u);
   assert.match(reports[0], /بطاقات جديدة بلا تأكيد وصول: 1/u);
+  assert.ok(reports[0].includes('/pending بطاقات موقوفة كلها'));
+  await request('/pending بطاقات موقوفة كلها', api, 94);
+  const held = reports.at(-1);
+  assert.deepEqual([...held.matchAll(/• رسالة #(\d+)/gu)].map(m => Number(m[1])), [80,81,82]);
+  assert.match(held, /رسالة #80 · رابط الطلب غير صالح[^\n]+رقم البطاقة غير صالح؛ سجلّ الوصول غير متّسق/u);
+  assert.doesNotMatch(held, /\/card \d+|\/task \d+/u);
   assert.deepEqual(read(), before);
   const db = openDb(filename);
   try { db.exec('UPDATE messages SET pending_view=NULL,card_creation_unconfirmed=0 WHERE id IN (83,84,85)'); }
   finally { db.close(); }
   await request('/sync', api, 91);
-  assert.match(reports[1], /بطاقات بانتظار الإرسال: 0 ·/u);
-  assert.match(reports[1], /إجمالي البطاقات المعلّقة الموقوفة: 3/u);
-  assert.doesNotMatch(reports[1], /لعرض البطاقات بانتظار الإرسال أو التحديث/u);
-  assert.ok(reports.every(text => !/نص خاص|fixture:|• رسالة #/u.test(text)));
+  assert.match(reports.at(-1), /بطاقات بانتظار الإرسال: 0 ·/u);
+  assert.match(reports.at(-1), /إجمالي البطاقات المعلّقة الموقوفة: 3/u);
+  assert.doesNotMatch(reports.at(-1), /لعرض البطاقات بانتظار الإرسال أو التحديث/u);
+  assert.ok(reports.every(text => !/نص خاص|fixture:/u.test(text)));
+});
+
+test('unified held-card view keeps the scope and pagination over mixed reasons', async t => {
+  const { request, options, filename } = fixture(t, db => db.exec(`
+    INSERT INTO trainers(id,name,active) VALUES ('a','أحمد',1),('b','مدرب سابق',0);
+    WITH RECURSIVE samples(id) AS (SELECT 1 UNION ALL SELECT id+1 FROM samples WHERE id<46)
+    INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,pending_view,card_creation_unconfirmed,card_id)
+    SELECT id,'fixture:'||id,'محتوى خاص','2026-01-15T10:00:00Z',
+      CASE WHEN id<45 AND id%2=0 THEN 'a' WHEN id<45 THEN 'b' END,
+      CASE WHEN id%3=0 THEN 'request' ELSE 'note' END,'recorded', '{}', 2,
+      CASE WHEN id%2=0 THEN 'synthetic-bad-id-'||id END FROM samples;`));
+  options.trainers = [{ id: 'a', name: 'أحمد' }];
+  const reports = [], api = { async send(text) { reports.push(text); }, async card() { assert.fail('must not send'); },
+    async upload() { assert.fail('must not export'); } };
+  const ids = () => [...reports.at(-1).matchAll(/• رسالة #(\d+)/gu)].map(m=>Number(m[1]));
+  await request('/pending بطاقات موقوفة كلها #أحمد', api, 90, 7, 'group');
+  assert.deepEqual(reports, []);
+  await request('/pending بطاقات موقوفة كلها #أحمد', api, 91);
+  assert.match(reports.at(-1), /إجمالي البطاقات المعلّقة الموقوفة: 22/u);
+  assert.deepEqual(ids(), Array.from({length:20},(_,i)=>(i+1)*2));
+  assert.ok(reports.at(-1).includes('/pending بطاقات موقوفة كلها بعد 40 id a'));
+  await request('/pending بطاقات موقوفة كلها بعد ٤٠ id a', api, 92);
+  assert.deepEqual(ids(), [42,44]);
+  await request('/pending بطاقات موقوفة كلها بلا مدرب', api, 93);
+  assert.deepEqual(ids(), [45,46]);
+  await request('/pending بطاقات موقوفة كلها #مدرب سابق', api, 94);
+  assert.deepEqual(ids(), Array.from({length:20},(_,i)=>i*2+1));
+  assert.ok(reports.every(text => !/محتوى خاص|synthetic-bad-id|fixture:|\/card \d+/u.test(text)));
+  const db=openDb(filename);
+  try { assert.equal(db.prepare('SELECT count(*) AS total FROM messages WHERE pending_view IS NOT NULL').get().total,46); }
+  finally { db.close(); }
 });
 
 test('/sync counts only pending cards without an assigned trainer and points to the read-only list', async t => {

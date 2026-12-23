@@ -3892,6 +3892,9 @@ async function check(bundle, tooling, deliveryShard, deliveryScenarios) {
     assert.deepEqual(caseIds(sends.at(-1).text), [9050]);
     assert.match(sends.at(-1).text, /رسالة #9050 · سجلّ الوصول غير متّسق · راجع المحادثة الخاصة/u);
     assert.doesNotMatch(sends.at(-1).text, /9007199254740993|\/card 9050/u);
+    await webhook({ message_id: 1881, text: '/pending بطاقات موقوفة كلها id a' });
+    assert.deepEqual(caseIds(sends.at(-1).text), [9047,9049,9050]);
+    assert.doesNotMatch(sends.at(-1).text, /9007199254740993|\/card \d+/u);
     await restart();
     for (let check = 0; check < 2; check++) {
       const response = await runtime.dispatchFetch('https://worker.invalid/tick', {
