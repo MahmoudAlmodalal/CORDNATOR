@@ -638,6 +638,29 @@ test('a polite negative request stays in intake without changing an existing tas
   assert.equal(classify('ما رفعتش التقرير'), 'reply');
 });
 
+test('a courteous informational note is archived without altering a task or reminder', async t => {
+  const now = new Date('2027-01-01T10:00:00Z');
+  const { db, forward } = fixture(t, now);
+  const at = now.getTime() / 1000;
+  await forward(1, 'أرسل تقرير الحضور بتاريخ 2027-01-02 الساعة ١٧', 42, at);
+  const tasks = () => db.prepare('SELECT id,status,due_at,last_reminder_for FROM tasks ORDER BY id').all();
+  const before = tasks();
+  const texts = ['لو سمحت ملاحظة: الرابط للتجربة', 'يرجى العلم أن الملف نسخة تجريبية'];
+  for (const [i, text] of texts.entries()) {
+    const id = i + 2;
+    await forward(id, text, 42, at + id);
+    await forward(id, text, 42, at + id);
+    assert.deepEqual({ ...db.prepare('SELECT original_text,type,review,task_id FROM messages WHERE id=?').get(id) },
+      { original_text: text, type: 'note', review: 'recorded', task_id: null });
+  }
+  assert.deepEqual(tasks(), before);
+  const due = new Date('2027-01-02T15:00:00Z');
+  const sent = [];
+  assert.equal(dueReminderCount(db, due), 1);
+  await sendReminders(db, due, async (_text, card) => sent.push(card));
+  assert.deepEqual(sent, [1000]);
+});
+
 test('forwarded task cancellation never changes the saved task or its reminders', async t => {
   const now = new Date('2026-12-14T10:00:00Z');
   const { db, forward } = fixture(t, now);

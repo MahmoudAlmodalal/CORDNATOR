@@ -2152,7 +2152,11 @@ async function check(bundle, tooling) {
     const otherWaiter = { ...doNotSend, message_id: 1517, text: 'لو سمحت لا تبعتلي ملخص الورشة هسا',
       forward_origin: { ...forward.forward_origin, sender_user: { id: 23 } } };
     const allWaiters = [doNotSend, cancellation, unassigned, ...deliveryProhibitions, otherWaiter, notNecessary, doNotUpload];
-    const forwarded = [politeForward, questionForward, ...allWaiters];
+    const politeNotes = [
+      { ...forward, message_id: 1526, text: 'لو سمحت ملاحظة: الرابط للتجربة' },
+      { ...forward, message_id: 1527, text: 'يرجى العلم أن الملف نسخة تجريبية' },
+    ];
+    const forwarded = [politeForward, questionForward, ...allWaiters, ...politeNotes];
     const scopedIntake = '/pending فرز id a';
     const beforePolite = [sends.length, edits.length, reminderAttempts.length, downloads.length];
     for (const message of forwarded) await webhook(message);
@@ -2231,6 +2235,10 @@ async function check(bundle, tooling) {
       }
       assert.deepEqual({ ...intakeRow.get(unassigned.message_id) },
         { type: 'request', review: 'pending', task_id: null, trainer_id: null });
+      for (const { message_id } of politeNotes) {
+        assert.deepEqual({ ...intakeRow.get(message_id) },
+          { type: 'note', review: 'recorded', task_id: null, trainer_id: 'a' });
+      }
       assert.deepEqual({ ...intakeRow.get(otherWaiter.message_id) },
         { type: 'unknown', review: 'pending', task_id: null, trainer_id: 'b' });
     } finally { politeStore.close(); }

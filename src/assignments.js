@@ -43,9 +43,11 @@ function conditionalRequest(text) {
 function classify(text) {
   const copy = messageBodyForIntent(text);
   if (kpiEntry(text) || hasMultipleKpiScores(text)) return 'note';
-  if (/^(?:ملاحظة|للعلم|للتذكير)(?:$|[\s:،])/u.test(copy)) return 'note';
-  // The verb after a courtesy phrase distinguishes a request from a status question.
+  // Read an explicit note heading after the courtesy rather than treating
+  // the courtesy alone as a request. Keep formal “يرجى العلم أن” bounded.
   const phrased = copy.replace(politeRequest, '');
+  if (/^(?:ملاحظة|للعلم|للتذكير)(?:$|[\s:،])/u.test(phrased) ||
+      (phrased !== copy && /^العلم\s+(?:ب?[أا]ن)(?=$|[\s:،])/u.test(phrased))) return 'note';
   // A polite opener alone does not make a prohibition a new task.
   // Keep it for triage; do not infer cancellation of any existing assignment.
   if (taskCancellation.test(phrased) || taskDeadlineChange.test(phrased) || taskDeadlineRemoval.test(phrased) ||

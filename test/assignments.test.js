@@ -23,6 +23,16 @@ test('courteous Arabic requests are not mistaken for questions about task status
   }
 });
 
+test('an explicit note stays a note after a polite opener', () => {
+  for (const text of ['لو سمحت ملاحظة: الرابط للتجربة', 'من فضلك، للعلم فقط: الموعد لم يتغير',
+    'يرجى العلم أن الملف نسخة تجريبية', 'الرجاء العلم بأن الرابط للتجربة', 'ملاحظة: الرابط للتجربة']) {
+    assert.equal(classify(text), 'note', text);
+  }
+  for (const text of ['لو سمحت للتوضيح، ابعت تقرير الحضور بكرا', 'لو سمحت أرسل ملاحظة الاجتماع',
+    'الرجاء إرسال التقرير للعلم']) assert.equal(classify(text), 'request', text);
+  assert.equal(classify('لو سمحت، هل ممكن أعرف إذا وصل التقرير؟'), 'reply');
+});
+
 test('polite instructions not to send do not turn into assignments', () => {
   for (const text of ['لو سمحت لا تبعتلي التقرير', 'من فضلك، ما ترفعي الملف هسا',
     'لو سمحت ما في داعي تبعتلي التقرير', 'لو سمحت مش لازم ترسللنا النسخة القديمة',
