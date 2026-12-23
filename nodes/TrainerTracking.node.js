@@ -123,7 +123,7 @@ function googleSheetsApi(context) {
     }
     // Do not accept a redirect, partial or asynchronous response as a
     // completed read or write, even if its body resembles a receipt.
-    if (response?.statusCode !== 200) throw unconfirmed();
+    if (response?.statusCode !== 200 || response.body?.error != null) throw unconfirmed();
     return response.body;
   };
   return {

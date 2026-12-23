@@ -2923,14 +2923,14 @@ test('Sheets does not plan or write changes using a different workbook response'
   const { db, workbook, weeks } = fixture(t);
   const spreadsheetId = 'fake-sheet-01', instant = Date.parse('2025-12-03T10:00:00Z');
   const trainers = [{ id: 'trainer', name: 'مدرب تجريبي', google_sheets: { '2025-12': spreadsheetId } }];
-  let returnedId = 'synthetic-wrong-workbook', readStatus = 200;
+  let returnedId = 'synthetic-wrong-workbook', readStatus = 200, responseError = null;
   const calls = [];
   const api = googleSheetsApi({ helpers: { async httpRequestWithAuthentication(_credential, options) {
     calls.push(options.method);
-    if (options.method === 'GET') return { statusCode: readStatus, body: { ...structuredClone(workbook), spreadsheetId: returnedId } };
+    if (options.method === 'GET') return { statusCode: readStatus, body: { ...structuredClone(workbook), spreadsheetId: returnedId, error: responseError } };
     assert.equal(returnedId, spreadsheetId, 'must not write based on a different file');
     applyCellChanges(workbook, options.body.requests);
-    return { statusCode: 200, body: { spreadsheetId, replies: options.body.requests.map(() => ({})) } };
+    return { statusCode: 200, body: { spreadsheetId, replies: options.body.requests.map(() => ({})), error: null } };
   } } });
   const sync = () => syncTrainerSheets(db, sheetTargets(trainers), api, new Date(instant), () => instant);
   await assert.rejects(sync(), /Google Sheets read: spreadsheet identity could not be verified/u);
@@ -2948,16 +2948,27 @@ test('Sheets does not plan or write changes using a different workbook response'
   assert.deepEqual(calls, ['GET', 'GET']);
   assert.deepEqual(weeks[1].data[0].rowData[7].values[3], {});
   readStatus = 200;
+  responseError = { code: 403, message: 'synthetic-private-error' };
+  await assert.rejects(sync(), error => {
+    assert.match(error.message, /spreadsheet identity could not be verified/u);
+    assert.doesNotMatch(error.stack, /synthetic-private-error/u);
+    return true;
+  });
+  assert.deepEqual(calls, ['GET', 'GET', 'GET']);
+  assert.deepEqual(weeks[1].data[0].rowData[7].values[3], {});
+  responseError = null;
   await sync();
-  assert.deepEqual(calls, ['GET', 'GET', 'GET', 'POST']);
+  assert.deepEqual(calls, ['GET', 'GET', 'GET', 'GET', 'POST']);
   assert.equal(weeks[1].data[0].rowData[7].values[3].userEnteredValue.numberValue, 0.8);
   assert.deepEqual(sheetSyncStatus(db, spreadsheetId, instant), { lastSuccess: new Date(instant).toISOString() });
 });
 
-for (const { previousSuccess, applied, label, responseStatus } of [
+for (const { previousSuccess, applied, label, responseStatus, contradictory = false } of [
   { previousSuccess: false, applied: true, label: 'first write', responseStatus: 200 },
   { previousSuccess: true, applied: true, label: 'after confirmed sync', responseStatus: 202 },
   { previousSuccess: true, applied: false, label: 'new values were not applied', responseStatus: 200 },
+  { previousSuccess: true, applied: true, label: 'HTTP 200 with an explicit error after applying changes', responseStatus: 200, contradictory: true },
+  { previousSuccess: true, applied: false, label: 'HTTP 200 with an explicit error without applying changes', responseStatus: 200, contradictory: true },
 ]) {
   test(`Sheets re-reads after an incomplete receipt and only writes missing changes (${label})`, async t => {
     const { db, workbook, weeks } = fixture(t);
@@ -2977,8 +2988,9 @@ for (const { previousSuccess, applied, label, responseStatus } of [
         committedBatches++;
       }
       return { statusCode: incomplete ? responseStatus : 200, body: incomplete
-        ? { spreadsheetId, replies: responseStatus === 202 ? options.body.requests.map(() => ({})) : [], untrusted: 'synthetic-private-receipt' }
-        : { spreadsheetId, replies: options.body.requests.map(() => ({})) } };
+        ? { spreadsheetId, replies: responseStatus === 202 || contradictory ? options.body.requests.map(() => ({})) : [],
+          ...(contradictory ? { error: { code: 403, message: 'synthetic-private-receipt' } } : {}), untrusted: 'synthetic-private-receipt' }
+        : { spreadsheetId, replies: options.body.requests.map(() => ({})), error: null } };
     } } });
     const sync = () => syncTrainerSheets(db, sheetTargets(trainers), api, new Date(instant), () => instant);
     const status = () => sheetSyncStatus(db, spreadsheetId, instant);

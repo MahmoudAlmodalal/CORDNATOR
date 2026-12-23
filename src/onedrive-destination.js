@@ -13,8 +13,8 @@ const validDestination = value => validId(value?.driveId) && validId(value?.fold
 function readFolderMetadata(receipt) {
   const destination = { driveId: receipt?.parentReference?.driveId, folderId: receipt?.id };
   // A folder-shaped response must not also identify a file, deleted item,
-  // remote item or package. Null optional facets are absent in Graph.
-  const conflictingFacet = ['remoteItem', 'file', 'deleted', 'package'].some(facet => receipt?.[facet] != null);
+  // remote item, package or an explicit error. Null optional facets are absent in Graph.
+  const conflictingFacet = ['remoteItem', 'file', 'deleted', 'package', 'error'].some(facet => receipt?.[facet] != null);
   return receipt?.folder && typeof receipt.folder === 'object' && !Array.isArray(receipt.folder) &&
     !conflictingFacet && validDestination(destination) ? destination : null;
 }

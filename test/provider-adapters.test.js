@@ -403,7 +403,7 @@ test('n8n skips all Graph writes after folder change and resumes only tracking i
     assert.deepEqual(writes, ['أرشيف الرسائل.xlsx', 'متابعة التكليفات.xlsx']);
   }
   statusCode = 200;
-  for (const facet of ['file', 'deleted', 'package', 'remoteItem']) {
+  for (const facet of ['file', 'deleted', 'package', 'remoteItem', 'error']) {
     folder = { ...oneDriveFolder, [facet]: { synthetic: 'private fixture facet' } };
     await assert.rejects(tick(), /OneDrive destination could not be verified/u);
     assert.deepEqual(checkpoint(), saved);
@@ -412,7 +412,7 @@ test('n8n skips all Graph writes after folder change and resumes only tracking i
   const unverified = await report(403);
   assert.match(unverified, /تعذّر التحقّق من وجهة OneDrive.+لم يُرفع أي ملف في هذه المحاولة/u);
   assert.doesNotMatch(unverified, /private fixture facet|synthetic-folder|آخر رفع مؤكّد للملفّين:/u);
-  folder = { ...oneDriveFolder, file: null, deleted: null, package: null, remoteItem: null };
+  folder = { ...oneDriveFolder, file: null, deleted: null, package: null, remoteItem: null, error: null };
   rejectTracking = false;
   await tick();
   assert.deepEqual(writes, ['أرشيف الرسائل.xlsx', 'متابعة التكليفات.xlsx', 'متابعة التكليفات.xlsx']);
@@ -585,7 +585,8 @@ test('n8n rejects missing or malformed folder metadata before either OneDrive PU
   for (const invalid of [null, { ...oneDriveFolder, folder: null },
     { ...oneDriveFolder, org: 'fixture', id: '../different' }, { ...oneDriveFolder, remoteItem: {} },
     { ...oneDriveFolder, file: {} }, { ...oneDriveFolder, deleted: {} },
-    { ...oneDriveFolder, package: {} }, { ...oneDriveFolder, parentReference: {} }]) {
+    { ...oneDriveFolder, package: {} }, { ...oneDriveFolder, parentReference: {} },
+    { ...oneDriveFolder, error: { message: 'private fixture error' } }]) {
     metadata = invalid;
     assert.equal(await upload.resolveDestination(), null);
   }
@@ -609,6 +610,8 @@ test('n8n never pins a new export to an incomplete or contradictory folder respo
   }
   statusCode = 200;
   folder = { ...oneDriveFolder, deleted: {} };
+  await assert.rejects(tick(), /OneDrive destination could not be verified/u);
+  folder = { ...oneDriveFolder, error: { message: 'private fixture error' } };
   await assert.rejects(tick(), /OneDrive destination could not be verified/u);
   const pending = openDb(filename);
   try {
@@ -746,7 +749,8 @@ test('n8n OneDrive rejects non-file receipts and retries only the unconfirmed wo
   const db = openDb(filename);
   try { markDirty(db); } finally { db.close(); }
   const invalid = [{ folder: {} }, { remoteItem: {} }, { deleted: {} }, { package: {} },
-    { file: [] }, { file: 'private synthetic facet' }, { file: {}, deleted: {} }];
+    { file: [] }, { file: 'private synthetic facet' }, { file: {}, deleted: {} },
+    { error: { message: 'private synthetic facet' } }];
   for (const receipt of invalid) {
     facets = receipt;
     await assert.rejects(tick(), error => error.message === 'OneDrive upload: missing or invalid confirmation' &&
@@ -756,7 +760,7 @@ test('n8n OneDrive rejects non-file receipts and retries only the unconfirmed wo
   const held = await report(709);
   assert.match(held, /ملف المتابعة: لم يصل تأكيد الرفع/u);
   assert.doesNotMatch(held, /private synthetic facet|آخر رفع مؤكّد للملفّين:/u);
-  facets = { file: {}, folder: null, remoteItem: null, deleted: null, package: null };
+  facets = { file: {}, folder: null, remoteItem: null, deleted: null, package: null, error: null };
   await tick();
   assert.deepEqual(writes, [archive, ...invalid.map(() => tracking), tracking]);
   assert.match(await report(710), /آخر رفع مؤكّد للملفّين:/u);

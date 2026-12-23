@@ -2392,7 +2392,7 @@ test('a Worker reconnect cannot finish a partial OneDrive export in a different 
     assert.equal(get('export_last_success'), undefined);
   }
   folderStatus = 200;
-  for (const facet of ['file', 'deleted', 'package', 'remoteItem']) {
+  for (const facet of ['file', 'deleted', 'package', 'remoteItem', 'error']) {
     folder = { ...oneDriveFolder, [facet]: { synthetic: 'private folder facet' } };
     await assert.rejects(tick(), /OneDrive destination could not be verified/u);
     assert.deepEqual(writes, earlyWrites);
@@ -2407,7 +2407,7 @@ test('a Worker reconnect cannot finish a partial OneDrive export in a different 
   assert.match(notices.at(-1), /تعذّر التحقّق من وجهة OneDrive.+لم يُرفع أي ملف في هذه المحاولة/u);
   assert.doesNotMatch(notices.at(-1), /private folder facet|synthetic-folder|آخر رفع مؤكّد للملفّين:/u);
   denied = false;
-  folder = { ...oneDriveFolder, file: null, deleted: null, package: null, remoteItem: null };
+  folder = { ...oneDriveFolder, file: null, deleted: null, package: null, remoteItem: null, error: null };
   tracker = boot();
   assert.equal((await tick()).status, 200);
   assert.deepEqual(writes, ['أرشيف الرسائل.xlsx', 'متابعة التكليفات.xlsx', 'متابعة التكليفات.xlsx']);
@@ -2637,7 +2637,7 @@ test('a Worker leaves a workbook unconfirmed if Graph names a different parent, 
   redirectTracking = false;
   parentReference = { id: 'synthetic-folder' };
   const invalidFacets = [{ folder: {} }, { deleted: {} }, { remoteItem: {} }, { package: {} },
-    { file: false }, { file: [] }, { file: {}, folder: {} }];
+    { file: false }, { file: [] }, { file: {}, folder: {} }, { error: { message: 'private fixture error' } }];
   for (const invalid of invalidFacets) {
     facets = invalid;
     await assert.rejects(tick(), /OneDrive upload: missing or invalid confirmation/u);

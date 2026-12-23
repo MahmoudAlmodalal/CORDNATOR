@@ -3448,7 +3448,7 @@ async function check(bundle, tooling, deliveryShard, deliveryScenarios) {
     }
     oneDriveProbe.folderStatus = 200;
     console.log('Local workerd held the partial queue on incomplete folder lookup responses.');
-    for (const facet of ['file', 'deleted', 'package', 'remoteItem']) {
+    for (const facet of ['file', 'deleted', 'package', 'remoteItem', 'error']) {
       oneDriveProbe.folderFacets = { [facet]: { synthetic: 'private folder facet' } };
       await tick(500);
       assert.deepEqual(oneDriveProbe.puts, bothFiles, 'contradictory folder metadata cannot start a file upload');
@@ -3456,7 +3456,7 @@ async function check(bundle, tooling, deliveryShard, deliveryScenarios) {
     const unverifiedFolder = await status(1856);
     assert.match(unverifiedFolder, /تعذّر التحقّق من وجهة OneDrive.+لم يُرفع أي ملف في هذه المحاولة/u);
     assert.doesNotMatch(unverifiedFolder, /private folder facet|fixture-folder|آخر رفع مؤكّد للملفّين:/u);
-    oneDriveProbe.folderFacets = { file: null, deleted: null, package: null, remoteItem: null };
+    oneDriveProbe.folderFacets = { file: null, deleted: null, package: null, remoteItem: null, error: null };
     console.log('Local workerd rejected contradictory folder metadata before any new PUT, preserving the partial queue.');
     oneDriveProbe.wrongReceipt = true;
     await restart(localMicrosoft);
@@ -3479,7 +3479,7 @@ async function check(bundle, tooling, deliveryShard, deliveryScenarios) {
     assert.match(deferred, /ملف المتابعة: لم يصل تأكيد الرفع/u);
     assert.doesNotMatch(deferred, /آخر رفع مؤكّد للملفّين:/u);
     oneDriveProbe.deferTracking = false;
-    const invalidTrackingFacets = [{ folder: {} }, { deleted: {} }, { remoteItem: {} }, { package: {} }, { file: [] }];
+    const invalidTrackingFacets = [{ folder: {} }, { deleted: {} }, { remoteItem: {} }, { package: {} }, { file: [] }, { error: { message: 'private fixture error' } }];
     for (const facets of invalidTrackingFacets) {
       oneDriveProbe.trackingFacets = facets;
       await tick(500);
@@ -3487,8 +3487,8 @@ async function check(bundle, tooling, deliveryShard, deliveryScenarios) {
     assert.deepEqual(oneDriveProbe.puts, [...bothFiles, ...Array(3 + invalidTrackingFacets.length).fill(bothFiles[1])]);
     const nonFileReceipt = await status(1837);
     assert.match(nonFileReceipt, /ملف المتابعة: لم يصل تأكيد الرفع/u);
-    assert.doesNotMatch(nonFileReceipt, /آخر رفع مؤكّد للملفّين:/u);
-    oneDriveProbe.trackingFacets = { file: {}, folder: null, remoteItem: null, deleted: null, package: null };
+    assert.doesNotMatch(nonFileReceipt, /private fixture error|آخر رفع مؤكّد للملفّين:/u);
+    oneDriveProbe.trackingFacets = { file: {}, folder: null, remoteItem: null, deleted: null, package: null, error: null };
     oneDriveProbe.redirectSignIn = true;
     const beforeSignInRedirect = [oneDriveProbe.lookups, oneDriveProbe.puts.length];
     await restart(localMicrosoft);
