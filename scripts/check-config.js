@@ -2,12 +2,14 @@
 
 const { readFileSync } = require('node:fs');
 const { parseArgs, parseEnv } = require('node:util');
+const { resolve } = require('node:path');
 const { openDb, loadTrainers } = require('../src/db');
 const { sheetTargets } = require('../src/trainer-sheets');
 const { coordinatorConfig } = require('../src/coordinator-config');
 const { cloudflareTrainerDirectory } = require('../src/cloudflare-trainers');
 const { cloudflareTelegramConfig, webhookSecret } = require('../src/cloudflare-telegram-config');
 const { oneDriveConfigStatus } = require('../src/onedrive-config');
+const { expectedDestination } = require('../src/onedrive-destination');
 const { ambiguousTrainerSelectorCount } = require('../src/trainers');
 
 const usage = 'Usage: npm run check:config -- [trainers.json] [--coordinator-env .env] [--cloudflare-env .dev.vars] [--onedrive-env .dev.vars]';
@@ -15,9 +17,9 @@ const help = [
   usage,
   'Checks local configuration only; does not contact Telegram, Microsoft or Google.',
   '  trainers.json       Local trainer directory; defaults to config/trainers.json.',
-  '  --coordinator-env   Check the n8n coordinator and chat IDs.',
-  '  --cloudflare-env    Check Worker Telegram settings and the effective trainer directory.',
-  '  --onedrive-env      Check whether the OneDrive fields are present.',
+  '  --coordinator-env   Check the n8n coordinator and chat IDs and optional expected OneDrive destination.',
+  '  --cloudflare-env    Check Worker Telegram settings, trainer directory and optional expected OneDrive destination.',
+  '  --onedrive-env      Check OneDrive credential fields and the optional expected destination.',
   'Use each file option at most once. You can check the same file with different options.',
   'Example: npm run check:config -- config/trainers.example.json --cloudflare-env .dev.vars --onedrive-env .dev.vars',
 ].join('\n');
@@ -60,14 +62,29 @@ function checkConfig(args) {
     loadTrainers(db, trainers);
     const targets = sheetTargets(trainers);
     const checks = [];
+    const checkedExpectedFiles = new Set();
+    const checkExpected = (env, filename, label) => {
+      const path = resolve(filename);
+      // The destination syntax applies to each environment regardless of
+      // which provider credentials are used by that runtime.
+      if (checkedExpectedFiles.has(path)) return;
+      checkedExpectedFiles.add(path);
+      const destination = expectedDestination(env);
+      if (destination === null) {
+        throw Error(label + ': set both ONEDRIVE_EXPECTED_DRIVE_ID and ONEDRIVE_EXPECTED_FOLDER_ID to valid identifiers, or leave both empty.');
+      }
+      if (destination) checks.push(label + ': expected OneDrive destination fields valid locally; identity and connection were not checked.');
+    };
     const warnAmbiguous = (label, directory) => {
       const count = ambiguousTrainerSelectorCount(directory);
       if (count) checks.push(`${label}: ${count} ambiguous trainer selector(s). Use exact local trainer IDs to disambiguate.`);
     };
     warnAmbiguous('Local trainer directory', trainers);
     if (envFilename != null) {
-      coordinatorConfig(readEnv(envFilename, 'environment file'));
+      const env = readEnv(envFilename, 'environment file');
+      coordinatorConfig(env);
       checks.push('Coordinator IDs valid.');
+      checkExpected(env, envFilename, 'n8n environment');
     }
     if (cloudflareFilename != null) {
       const env = readEnv(cloudflareFilename, 'Cloudflare environment file');
@@ -76,10 +93,13 @@ function checkConfig(args) {
         throw Error('Set TELEGRAM_WEBHOOK_SECRET to 1–256 letters, digits, underscores or hyphens.');
       }
       checks.push('Cloudflare Telegram settings valid locally; connection was not checked.');
-      if (oneDriveFilename == null) {
+      checkExpected(env, cloudflareFilename, 'Cloudflare environment');
+      if (oneDriveFilename == null || resolve(oneDriveFilename) !== resolve(cloudflareFilename)) {
         const oneDrive = oneDriveConfigStatus(env);
         if (oneDrive.configured || oneDrive.incomplete) {
-          checks.push('OneDrive fields in the Cloudflare environment were not checked; add --onedrive-env to check them locally.');
+          checks.push(oneDriveFilename == null
+            ? 'OneDrive fields in the Cloudflare environment were not checked; add --onedrive-env to check them locally.'
+            : 'OneDrive fields in the Cloudflare environment were not checked; --onedrive-env selected a different file.');
         }
       }
       const { source, trainers: workerTrainers } = cloudflareTrainerDirectory(env);
@@ -103,7 +123,9 @@ function checkConfig(args) {
       }
     }
     if (oneDriveFilename != null) {
-      const oneDrive = oneDriveConfigStatus(readEnv(oneDriveFilename, 'OneDrive environment file'));
+      const env = readEnv(oneDriveFilename, 'OneDrive environment file');
+      checkExpected(env, oneDriveFilename, 'OneDrive environment');
+      const oneDrive = oneDriveConfigStatus(env);
       if (oneDrive.incomplete) throw Error(`OneDrive setup incomplete: ${oneDrive.missing.join(', ')}.`);
       checks.push(oneDrive.configured ? 'OneDrive fields are present locally; connection was not checked.'
         : 'OneDrive not configured (optional).');

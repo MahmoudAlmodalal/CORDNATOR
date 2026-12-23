@@ -3,7 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { spawnSync } = require('node:child_process');
-const { mkdtempSync, rmSync, writeFileSync } = require('node:fs');
+const { mkdtempSync, rmSync, writeFileSync, readFileSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join, resolve } = require('node:path');
 
@@ -110,6 +110,56 @@ test('the optional env-file check rejects mismatched and invalid coordinator IDs
   assert.equal(missing.status, 1);
   assert.match(missing.stderr, /Cannot read the environment file/u);
   assert.doesNotMatch(missing.stderr, /private-file-name/u);
+});
+
+test('every environment preflight validates both expected OneDrive identifiers without printing their values', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'cordnator-expected-preflight-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = join(dir, 'trainers.json'), envFile = join(dir, 'fixture-private-target.env');
+  const script = resolve(__dirname, '../scripts/check-config.js');
+  writeFileSync(file, '[]');
+  const shared = 'COORDINATOR_TELEGRAM_ID=775555555\nCOORDINATOR_CHAT_ID=775555555\nTELEGRAM_BOT_TOKEN=sample-private-token\nTELEGRAM_WEBHOOK_SECRET=sample-private-secret\n';
+  const ms = 'MS_CLIENT_ID=sample-private-client\nMS_CLIENT_SECRET=sample-private-password\nMS_REFRESH_TOKEN=sample-private-refresh\n';
+  const drive = 'ONEDRIVE_EXPECTED_DRIVE_ID=sample-private-drive\n';
+  const folder = 'ONEDRIVE_EXPECTED_FOLDER_ID=sample-private-folder\n';
+  const verify = (contents, options) => {
+    writeFileSync(envFile, contents, { mode: 0o600 });
+    const original = readFileSync(envFile);
+    const result = spawnSync(process.execPath, [script, file, ...options], { cwd: dir, env: {}, encoding: 'utf8' });
+    assert.doesNotMatch(result.stdout + result.stderr, /fixture-private|sample-private|775555555/u);
+    assert.deepEqual(readFileSync(envFile), original);
+    return result;
+  };
+  const invalid = /set both ONEDRIVE_EXPECTED_DRIVE_ID and ONEDRIVE_EXPECTED_FOLDER_ID to valid identifiers/u;
+  const passed = /expected OneDrive destination fields valid locally; identity and connection were not checked/u;
+  for (const flag of ['--coordinator-env', '--cloudflare-env', '--onedrive-env']) {
+    const options = [flag, envFile];
+    const baseline = shared + (flag === '--onedrive-env' ? ms : '');
+    for (const contents of [drive, folder, drive + 'ONEDRIVE_EXPECTED_FOLDER_ID="../sample-private-folder"\n',
+      folder + 'ONEDRIVE_EXPECTED_DRIVE_ID=" "\n']) {
+      const result = verify(baseline + contents, options);
+      assert.equal(result.status, 1, result.stderr);
+      assert.match(result.stderr, invalid);
+      assert.doesNotMatch(result.stdout, /Configuration valid/u);
+    }
+    for (const contents of ['', 'ONEDRIVE_EXPECTED_DRIVE_ID=\nONEDRIVE_EXPECTED_FOLDER_ID=""\n']) {
+      const result = verify(baseline + contents, options);
+      assert.equal(result.status, 0, result.stderr);
+      assert.doesNotMatch(result.stdout, passed);
+    }
+    const result = verify(baseline + drive + folder, options);
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, passed);
+  }
+  const combined = verify(shared + ms + drive + folder,
+    ['--coordinator-env', envFile, '--cloudflare-env', envFile, '--onedrive-env', envFile]);
+  assert.equal(combined.status, 0, combined.stderr);
+  assert.equal((combined.stdout.match(new RegExp(passed.source, 'gu')) ?? []).length, 1);
+  const second = join(dir, 'fixture-private-other.env');
+  writeFileSync(second, ms + drive + folder, { mode: 0o600 });
+  const separate = verify(shared + drive, ['--cloudflare-env', envFile, '--onedrive-env', second]);
+  assert.equal(separate.status, 1, separate.stderr);
+  assert.match(separate.stderr, /Cloudflare environment: set both ONEDRIVE_EXPECTED_DRIVE_ID/u);
 });
 
 test('the optional OneDrive preflight sees complete, partial and unused local setup without exposing values', t => {
@@ -244,7 +294,7 @@ test('the Cloudflare preflight distinguishes unchecked OneDrive fields from vali
   const separate = verify(partial, separateFile);
   assert.equal(separate.status, 0, separate.stderr);
   assert.match(separate.stdout, /OneDrive fields are present locally; connection was not checked/u);
-  assert.doesNotMatch(separate.stdout, /OneDrive fields in the Cloudflare environment were not checked/u);
+  assert.match(separate.stdout, /OneDrive fields in the Cloudflare environment were not checked; --onedrive-env selected a different file/u);
 });
 
 test('config preflight counts ambiguous selectors separately without exposing trainer details', t => {
