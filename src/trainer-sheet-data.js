@@ -734,12 +734,35 @@ const planDateSource = `CASE WHEN t.due_at IS NOT NULL AND t.due_at<>'' THEN 'de
 // A valid plan request can still block every mapped month when its date
 // cannot be placed. The backup has no workbook mappings; count potential
 // blockers across all statuses, including completed assignments.
-function planDateBackupWarnings(db) {
-  return db.prepare(`SELECT
+function planDateStats(db, trainerId = null) {
+  return { ...db.prepare(`SELECT
+    COUNT(*) AS count,
     COUNT(*) FILTER (WHERE t.due_at IS NOT NULL AND t.due_at<>'') AS deadlines,
-    COUNT(*) FILTER (WHERE t.due_at IS NOT NULL AND t.due_at<>'' AND t.status='done') AS completed,
-    COUNT(*) FILTER (WHERE t.due_at IS NULL OR t.due_at='') AS requests
-    FROM tasks t ${planRequestJoin} WHERE (${planMonthInstant}) IS NULL`).get();
+    COUNT(*) FILTER (WHERE t.due_at IS NOT NULL AND t.due_at<>'' AND t.status='done') AS completedDeadlines,
+    COUNT(*) FILTER (WHERE t.status='done') AS completed,
+    COUNT(*) FILTER (WHERE t.due_at IS NULL OR t.due_at='') AS requests,
+    COUNT(*) FILTER (WHERE m.draft IS NOT NULL) AS corrections,
+    COUNT(*) FILTER (WHERE t.due_draft IS NOT NULL) AS deadlineDrafts
+    FROM tasks t ${planRequestJoin} WHERE (${planMonthInstant}) IS NULL${trainerId == null ? '' : ' AND t.trainer_id=?'}`)
+    .get(...(trainerId == null ? [] : [trainerId])) };
+}
+
+function planDateBackupWarnings(db) {
+  const { deadlines, completedDeadlines, requests } = planDateStats(db);
+  return { deadlines, completed: completedDeadlines, requests };
+}
+
+function planDatePage(db, trainerId, after = 0, limit = 11) {
+  // Read only card metadata, not titles, text or the unusable timestamps.
+  const rows = db.prepare(`SELECT t.id, t.status='done' AS completed,
+    CASE WHEN t.due_at IS NULL OR t.due_at='' THEN 'request_date' ELSE 'deadline' END AS reason,
+    ${planTaskCardLink} AS can_open, m.draft IS NOT NULL AS has_draft, t.due_draft IS NOT NULL AS has_due_draft
+    FROM tasks t ${planRequestJoin} WHERE t.trainer_id=? AND t.id>? AND (${planMonthInstant}) IS NULL
+    ORDER BY t.id LIMIT ?`).all(trainerId, after, limit).map(row => ({
+    id: row.id, reason: row.reason, completed: Boolean(row.completed), canOpen: Boolean(row.can_open),
+    hasDraft: Boolean(row.has_draft), hasDueDraft: Boolean(row.has_due_draft),
+  }));
+  return { rows, stats: after === 0 ? planDateStats(db, trainerId) : null };
 }
 
 function ineligiblePlanWeekChoiceCount(db) {
@@ -998,4 +1021,4 @@ function sheetRecordsByMonth(db, trainerId, months, now, targetsByMonth = new Ma
 }
 
 module.exports = { RecordDateError, RecordLinkError, PlanWeekConflictError, kpiEntry, inspectKpi, explicitKpiMonth, inspectKpiGroup, hasMultipleKpiScores, legacyRecordedKpiReason, legacyRecordedKpiRows, hasNumberedKpiHeading, groupedKpiCandidate, groupedKpiIds, groupedKpiAcknowledged, setGroupedKpiAcknowledged, invalidateGroupedKpiAcknowledgement, invalidGroupedKpiAcknowledgementCount, staleKpiHoldCounts, kpiLabels, kpiRow, explicitKpiArchiveDateStatus, implicitKpiPeriod, sheetRecordsByMonth,
-  sheetText, sheetWeek, unlinkedPlanMonths, unlinkedPlanMonthStats, unlinkedPlanTasks, unresolvedPlanWeeks, unresolvedPlanWeekPage, unlinkedKpiGroups, unlinkedKpiPage, planPlacementPreview, currentPlanDate, currentKpiDate, unplacedKpiReviewSample, unplacedKpiPage, kpiDateBackupWarnings, planDateBackupWarnings, ineligiblePlanWeekChoiceCount, planWeekConflictContext, kpiHoldContext, kpiHoldCorrectionTrainer, archivedKpiHoldContext };
+  sheetText, sheetWeek, unlinkedPlanMonths, unlinkedPlanMonthStats, unlinkedPlanTasks, unresolvedPlanWeeks, unresolvedPlanWeekPage, unlinkedKpiGroups, unlinkedKpiPage, planPlacementPreview, currentPlanDate, currentKpiDate, unplacedKpiReviewSample, unplacedKpiPage, kpiDateBackupWarnings, planDateBackupWarnings, planDateStats, planDatePage, ineligiblePlanWeekChoiceCount, planWeekConflictContext, kpiHoldContext, kpiHoldCorrectionTrainer, archivedKpiHoldContext };

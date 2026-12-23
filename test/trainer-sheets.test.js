@@ -8647,3 +8647,64 @@ test('unplaced KPI review pages find all implicit date blockers beyond the bound
   db.prepare("UPDATE messages SET received_at='2027-01-01T10:00:00' WHERE id=129").run();
   assert.deepEqual(snapshot(),before);
 });
+
+test('current plan date counts show closed and undated blockers before sync and after a local repair', async t => {
+  const { planDateStats, planDatePage, planDateBackupWarnings }=require('../src/trainer-sheet-data');
+  const db=openDb();t.after(()=>db.close());
+  const trainers=[{id:'a',name:'Synthetic A',google_sheets:{'2027-01':'fixture-a-jan','2026-12':'fixture-a-dec'}},
+    {id:'b',name:'Synthetic B',google_sheets:{'2027-01':'fixture-b-jan'}}];
+  loadTrainers(db,trainers);
+  const task=db.prepare("INSERT INTO tasks(id,trainer_id,title,due_at,status,due_draft) VALUES (?,?,'private title',?,?,?)");
+  const msg=db.prepare("INSERT INTO messages(id,message_key,trainer_id,original_text,original_at,received_at,type,review,task_id,draft) VALUES (?,?,?,'private text',?,?,'request',?,?,?)");
+  const valid='2027-01-01T10:00:00Z', invalid='2026-02-30T12:00:00Z';
+  const add=(id,who,due,original,received,status='waiting',link=id,review='recorded',draft=null,dueDraft=null)=>{
+    task.run(id,who,due,status,dueDraft);
+    msg.run(id,'private-fixture-'+id,who,original,received,review,link,draft);
+  };
+  add(1,'a',invalid,valid,valid,'done');
+  add(2,'a',null,invalid,'bad');
+  add(3,'a','',null,'bad','done');
+  add(4,'a','bad',valid,valid,'waiting',4,'recorded','{}','{}');
+  add(5,'a',null,invalid,valid);
+  add(6,'a',valid,invalid,'bad');
+  add(7,'b',null,invalid,'bad');
+  add(8,'a',null,invalid,'bad','waiting',null); // Accepted legacy link, not a task card.
+  const snapshot=()=>[db.prepare('SELECT * FROM tasks ORDER BY id').all(),db.prepare('SELECT * FROM messages ORDER BY id').all()];
+  const saved=snapshot();
+  const first=planDatePage(db,'a',0,3);
+  assert.deepEqual(first.stats,{count:5,deadlines:2,completedDeadlines:1,completed:2,requests:3,corrections:1,deadlineDrafts:1});
+  assert.deepEqual(first.rows,[
+    {id:1,reason:'deadline',completed:true,canOpen:true,hasDraft:false,hasDueDraft:false},
+    {id:2,reason:'request_date',completed:false,canOpen:true,hasDraft:false,hasDueDraft:false},
+    {id:3,reason:'request_date',completed:true,canOpen:true,hasDraft:false,hasDueDraft:false},
+  ]);
+  assert.deepEqual(planDatePage(db,'a',3),{rows:[
+    {id:4,reason:'deadline',completed:false,canOpen:true,hasDraft:true,hasDueDraft:true},
+    {id:8,reason:'request_date',completed:false,canOpen:false,hasDraft:false,hasDueDraft:false},
+  ],stats:null});
+  assert.deepEqual(planDateBackupWarnings(db),{deadlines:2,completed:1,requests:4});
+  assert.equal(planDateStats(db,'b').count,1);
+  assert.throws(()=>sheetRecordsByMonth(db,'a',['2026-12','2027-01'],new Date(valid)),/Invalid date for task/u);
+  let messageId=1200;
+  const report=async text=>{
+    const message={message_id:messageId++,chat:{id:7},text};let answer;
+    await sendSyncReport(db,trainers,message,parseSyncRequest(message),async out=>{answer=out;},()=>Date.parse(valid));
+    assert.doesNotMatch(answer,/private title|private text|private-fixture|2026-02-30|bad/u);
+    assert.ok(answer.length<=4096);
+    return answer;
+  };
+  const before=await report('/sync id a');
+  assert.match(before,/تكليفات محفوظة لا يمكن تحديد شهر خطتها حاليًا: 5 · منها مكتملة: 2/u);
+  assert.match(before,/مواعيد محفوظة غير صالحة: 2 · بلا موعد أو تاريخ طلب صالح: 3/u);
+  assert.match(before,/بلا نتيجة مسجّلة: 2/u);
+  assert.doesNotMatch(before,/Synthetic B/u);
+  assert.doesNotMatch(await report('/sync'),/تكليفات محفوظة لا يمكن تحديد شهر خطتها حاليًا/u);
+  assert.match(await report('/sync id b'),/تكليفات محفوظة لا يمكن تحديد شهر خطتها حاليًا: 1 · منها مكتملة: 0/u);
+  db.prepare('UPDATE tasks SET due_at=? WHERE id=1').run(valid);
+  const fixed=await report('/sync 2027-01 id a');
+  assert.match(fixed,/تكليفات محفوظة لا يمكن تحديد شهر خطتها حاليًا: 4 · منها مكتملة: 1/u);
+  assert.match(fixed,/مواعيد محفوظة غير صالحة: 1 · بلا موعد أو تاريخ طلب صالح: 3/u);
+  assert.equal(planDatePage(db,'a').rows[0].id,2);
+  db.prepare('UPDATE tasks SET due_at=? WHERE id=1').run(invalid);
+  assert.deepEqual(snapshot(),saved);
+});

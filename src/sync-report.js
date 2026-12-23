@@ -17,7 +17,7 @@ const { parseTrainerScope, trainersMatchingAlias, oneLineTrainerName } = require
 const { awaitingIntake, isForwarded, brokenRequestCardLink } = require('./archive');
 const { awaitingReview } = require('./replies');
 const { awaitingCorrection } = require('./corrections');
-const { kpiLabels, unlinkedKpiGroups, unlinkedPlanMonths, unresolvedPlanWeeks, planPlacementPreview, currentPlanDate, currentKpiDate, unplacedKpiReviewSample, unplacedKpiPage, archivedKpiHoldContext, groupedKpiIds } = require('./trainer-sheet-data');
+const { kpiLabels, unlinkedKpiGroups, unlinkedPlanMonths, unresolvedPlanWeeks, planPlacementPreview, currentPlanDate, currentKpiDate, unplacedKpiReviewSample, unplacedKpiPage, planDateStats, archivedKpiHoldContext, groupedKpiIds } = require('./trainer-sheet-data');
 const { planMissingCommand, planConflictsCommand, kpiMissingCommand, kpiUnplacedCommand } = require('./plan-missing-report');
 const { kpiHoldRecordStatus, kpiHoldRecordWarning, activeKpiHoldReceipts } = require('./kpi-hold-receipt');
 
@@ -907,6 +907,13 @@ function buildReport(db, trainers, { month, alias, localId, splitLine }, asOf, {
   if (trainer && text.length <= 3850) {
     // A previous issue identifies only one note. The scoped local count
     // can surface other blockers even before a scheduled check has seen them.
+    const planDates = planDateStats(db, trainer.id);
+    if (planDates.count) {
+      const local = `\nتكليفات محفوظة لا يمكن تحديد شهر خطتها حاليًا: ${planDates.count} · منها مكتملة: ${planDates.completed}`
+        + `\nمواعيد محفوظة غير صالحة: ${planDates.deadlines} · بلا موعد أو تاريخ طلب صالح: ${planDates.requests}`
+        + '؛ قد تمنع تحديث ملفات المدرّب. راجع الأرشيف دون تخمين الموعد.';
+      if (text.length + local.length <= 4096) text += local;
+    }
     const { stats } = unplacedKpiPage(db, trainer.id, 0, 0);
     if (stats.count) {
       const local = `\nتقييمات محفوظة لم يُحدَّد شهرها حاليًا: ${stats.count}`
