@@ -1895,3 +1895,51 @@ test('backup preflight counts completed assignments with genuinely uncertain del
   assert.doesNotMatch(fixed.stderr,/Completed assignments with uncertain delivery timing/u);
   assert.match(fixed.stderr,/Archived messages with an unusable forwarding timestamp/u);
 });
+
+test('backup check counts text-free read-only command receipts without exposing keys or values', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'trainer-command-report-backup-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = join(dir, 'fixture.sqlite');
+  const prefixes = ['sync_report', 'help', 'kpi_holds_report', 'kpi_missing_report',
+    'kpi_unplaced_report', 'plan_timing_report', 'plan_dates_report',
+    'plan_conflicts_report', 'plan_missing_report', 'plan_preview_report'];
+  const db = openDb(file);
+  try {
+    const set = db.prepare('INSERT INTO settings(key,value) VALUES (?,?)');
+    for (const prefix of prefixes) {
+      set.run(prefix + ':777777:888801', '1');
+      set.run(prefix + ':777777:888802', 'unconfirmed');
+    }
+    set.run('sync_report:777777:888803', 'private damaged value');
+    set.run('help:private-key', '1');
+    set.run('help:777777:9007199254740993', 'unconfirmed');
+    set.run('plan_preview_report:777777:0', '1');
+    set.run('plan_week_command:777777:888804', 'unconfirmed');
+    set.run('kpi_hold_command:777777:888805', 'private damaged value');
+    set.run('not_sync_report:777777:888806', 'private unrelated');
+  } finally { db.close(); }
+  const check = (...flags) => {
+    const before = readFileSync(file), files = readdirSync(dir);
+    const result = spawnSync(process.execPath, [resolve(__dirname, '../scripts/check-backup.js'), ...flags, file],
+      { cwd: dir, env: {}, encoding: 'utf8' });
+    assert.match(result.stdout, /passed its local integrity check/u);
+    assert.doesNotMatch(result.stdout + result.stderr, /777777|88880|9007199254740993|private-key|private damaged|private unrelated/u);
+    assert.deepEqual(readFileSync(file), before);
+    assert.deepEqual(readdirSync(dir), files);
+    return result;
+  };
+  for (const flags of [[], ['--fail-on-warning']]) {
+    const result = check(...flags);
+    assert.equal(result.status, flags.length ? 2 : 0, result.stderr);
+    assert.match(result.stderr, /Saved read-only command replies with unconfirmed delivery: 10\./u);
+    assert.match(result.stderr, /Unreadable saved read-only command reply receipts: 4\./u);
+    assert.match(result.stderr, /send a new \/sync or other relevant read-only command/u);
+  }
+  const clean = openDb(file);
+  try {
+    for (const prefix of prefixes) clean.prepare("DELETE FROM settings WHERE key GLOB ? AND (value <> '1' OR key <> ?)").run(prefix + ':*', prefix + ':777777:888801');
+  } finally { clean.close(); }
+  const healthy = check('--fail-on-warning');
+  assert.equal(healthy.status, 0, healthy.stderr);
+  assert.doesNotMatch(healthy.stderr, /read-only command repl/u);
+});

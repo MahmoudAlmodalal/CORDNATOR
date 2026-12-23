@@ -1044,3 +1044,41 @@ test('a restored needs-deadline report with an unconfirmed page waits for a new 
   assert.deepEqual(marker(restored), pending);
   assert.deepEqual(readFileSync(original), bytes);
 });
+
+test('restored text-free paginated command receipt suppresses replay but allows a fresh report', async t => {
+  const { sendCommandReply } = require('../src/command-reply');
+  const { syncReplyPages } = require('../src/sync-report');
+  const { ProviderRequestError } = require('../src/provider-errors');
+  const dir = mkdtempSync(join(tmpdir(), 'trainer-command-report-restore-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const source = join(dir, 'source.sqlite'), restored = join(dir, 'restored.sqlite');
+  const pages = syncReplyPages('private synthetic report\n' + 'أ'.repeat(2090) + '\n' + 'ب'.repeat(2090));
+  assert.equal(pages.length, 2);
+  let db = openDb(source);
+  const key = 'sync_report:777777:888801';
+  try {
+    let sent = 0;
+    await assert.rejects(sendCommandReply(db, key, async () => {
+      if (++sent === 2) throw new ProviderRequestError('Telegram sendMessage', 403);
+    }, () => pages));
+    assert.equal(sent, 2);
+    assert.equal(db.prepare('SELECT value FROM settings WHERE key=?').get(key).value, 'unconfirmed');
+  } finally { db.close(); }
+  const bytes = readFileSync(source);
+  const checked = spawnSync(process.execPath, [resolve(__dirname, '../scripts/check-backup.js'), '--fail-on-warning', source],
+    { cwd: dir, env: {}, encoding: 'utf8' });
+  assert.equal(checked.status, 2, checked.stderr);
+  assert.match(checked.stderr, /Saved read-only command replies with unconfirmed delivery: 1\./u);
+  assert.doesNotMatch(checked.stdout + checked.stderr, /private synthetic|777777|888801/u);
+  copyFileSync(source, restored);
+  db = openDb(restored);
+  try {
+    await sendCommandReply(db, key, async () => assert.fail('old request must not repeat'), () => assert.fail('old report must not rebuild'));
+    const fresh = [];
+    await sendCommandReply(db, 'sync_report:777777:888802', async page => fresh.push(page), () => pages);
+    assert.deepEqual(fresh, pages);
+    assert.equal(db.prepare('SELECT value FROM settings WHERE key=?').get('sync_report:777777:888802').value, '1');
+    assert.equal(db.prepare('SELECT value FROM settings WHERE key=?').get(key).value, 'unconfirmed');
+  } finally { db.close(); }
+  assert.deepEqual(readFileSync(source), bytes);
+});

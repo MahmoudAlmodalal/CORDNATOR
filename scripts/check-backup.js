@@ -229,6 +229,28 @@ function warnAboutReminderAttempts(db, warn) {
   if (current) warn(`After restoring, use ${unconfirmedReminderCommand} to list current attempts without resending them.`);
 }
 
+// These commands share the text-free sendCommandReply receipt format.
+function checkPrivateCommandReceipts(db, warn) {
+  const prefixes = ['sync_report', 'help', 'kpi_holds_report', 'kpi_missing_report',
+    'kpi_unplaced_report', 'plan_timing_report', 'plan_dates_report',
+    'plan_conflicts_report', 'plan_missing_report', 'plan_preview_report'];
+  const rows = db.prepare('SELECT key,value FROM settings WHERE key GLOB ?');
+  let unconfirmed = 0, unreadable = 0;
+  for (const prefix of prefixes) {
+    for (const { key, value } of rows.iterate(prefix + ':*')) {
+      const match = /^(-?[1-9]\d*):([1-9]\d*)$/u.exec(key.slice(prefix.length + 1));
+      if (!match || !Number.isSafeInteger(Number(match[1])) || !Number.isSafeInteger(Number(match[2])) ||
+          (value !== '1' && value !== 'unconfirmed')) unreadable++;
+      else if (value === 'unconfirmed') unconfirmed++;
+    }
+  }
+  if (unconfirmed) warn(`Saved read-only command replies with unconfirmed delivery: ${unconfirmed}.`);
+  if (unreadable) warn(`Unreadable saved read-only command reply receipts: ${unreadable}.`);
+  if (unconfirmed || unreadable) {
+    warn('These may be older requests. After restoring, send a new /sync or other relevant read-only command for current information; do not replay old requests.');
+  }
+}
+
 function checkTelegramExcelReceipts(db, warn) {
   let unreadable = 0, unconfirmed = 0;
   for (const { key, value } of db.prepare("SELECT key,value FROM settings WHERE key GLOB 'telegram_export:*'").iterate()) {
@@ -479,6 +501,7 @@ function checkBackup(args) {
       if (unconfirmedPages || unconfirmedNotices || unreadable) {
         warn('After restoring, send a new /pending command if you need the current list.');
       }
+      checkPrivateCommandReceipts(db, warn);
       const invalidDeadlines = invalidDeadlineCount(db);
       if (invalidDeadlines) {
         warn(`Open assignments with invalid saved deadlines: ${invalidDeadlines}.`);
