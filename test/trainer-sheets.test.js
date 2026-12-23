@@ -8785,7 +8785,7 @@ test('Sheets removes only an unproven late classification and restores it when a
 });
 
 test('plan preview and scoped sync explain uncertain completion timing without reporting a false late delivery', async t => {
-  const { completionTimingUncertaintyCount }=require('../src/trainer-sheet-data');
+  const { completionTimingUncertaintyCount, completionTimingUncertaintySummary }=require('../src/trainer-sheet-data');
   const { sendPlanPreviewReply }=require('../src/plan-preview-command');
   const db=openDb();t.after(()=>db.close());
   const trainers=[{id:'a',name:'Synthetic A',google_sheets:{'2027-01':'private-jan','2026-12':'private-dec'}},
@@ -8832,8 +8832,13 @@ test('plan preview and scoped sync explain uncertain completion timing without r
   assert.match(uncertain,/توقيت التسليم غير محسوم[^\n]+تبقى حالة التكليف مكتملًا[^\n]+لا يعتبره متأخرًا/u);
   for(const id of [2,3,5]) assert.doesNotMatch(await preview(id),/توقيت التسليم غير محسوم/u);
   assert.match(await preview(4),/توقيت التسليم غير محسوم/u);
-  assert.match(await report('/sync 2027-01 id a'),/تكليفات مكتملة توقيت تسليمها غير محسوم محليًا: 1/u);
-  assert.match(await report('/sync id a'),/تكليفات مكتملة توقيت تسليمها غير محسوم محليًا: 2/u);
+  const monthReport=await report('/sync 2027-01 id a');
+  assert.match(monthReport,/تكليفات مكتملة توقيت تسليمها غير محسوم محليًا: 1/u);
+  assert.deepEqual([...monthReport.matchAll(/\/planpreview (\d+)/gu)].map(m=>Number(m[1])),[1]);
+  assert.match(monthReport,/معاينات التكليفات: \/planpreview 1$/mu);
+  const trainerReport=await report('/sync id a');
+  assert.match(trainerReport,/تكليفات مكتملة توقيت تسليمها غير محسوم محليًا: 2/u);
+  assert.match(trainerReport,/معاينات التكليفات: \/planpreview 1، \/planpreview 4$/mu);
   assert.doesNotMatch(await report('/sync'),/تكليفات مكتملة توقيت تسليمها غير محسوم/u);
   const plans=sheetRecordsByMonth(db,'a',['2027-01','2026-12'],new Date(late));
   const jan=Object.fromEntries(plans.get('2027-01').plans.map(p=>[p.id,p.values[3]]));
@@ -8843,8 +8848,24 @@ test('plan preview and scoped sync explain uncertain completion timing without r
   assert.equal(completionTimingUncertaintyCount(db,'a',['2027-01']),0);
   assert.doesNotMatch(await preview(1),/توقيت التسليم غير محسوم/u);
   assert.doesNotMatch(await report('/sync 2027-01 id a'),/تكليفات مكتملة توقيت تسليمها غير محسوم/u);
-  assert.match(await report('/sync id a'),/تكليفات مكتملة توقيت تسليمها غير محسوم محليًا: 1/u);
+  const repairedReport=await report('/sync id a');
+  assert.match(repairedReport,/تكليفات مكتملة توقيت تسليمها غير محسوم محليًا: 1/u);
+  assert.match(repairedReport,/معاينات التكليفات: \/planpreview 4$/mu);
+  assert.doesNotMatch(repairedReport,/\/planpreview 1\b/u);
   assert.equal(sheetRecordsByMonth(db,'a',['2027-01'],new Date(late)).get('2027-01').plans[0].values[3],'تم التسليم متأخر');
   db.prepare("UPDATE messages SET received_at='bad receipt' WHERE id=201").run();
   assert.deepEqual(snapshot(),before);
+  for(let id=8;id<=11;id++){
+    add(id,'a',due,'bad original'); unknown(210+id,id);
+  }
+  const expanded=snapshot();
+  assert.deepEqual(completionTimingUncertaintySummary(db,'a',['2027-01']),{count:5,ids:[1,8,9]});
+  assert.deepEqual(completionTimingUncertaintySummary(db,'a',['2027-01'],0),{count:5,ids:[]});
+  const sampleReport=await report('/sync 2027-01 id a');
+  assert.match(sampleReport,/تكليفات مكتملة توقيت تسليمها غير محسوم محليًا: 5/u);
+  const samples=sampleReport.match(/^أمثلة للمعاينة: ([^\n]+)$/mu)?.[1];
+  assert.equal(samples,'/planpreview 1، /planpreview 8، /planpreview 9');
+  for(const id of [1,8,9]) assert.match(await preview(id),/توقيت التسليم غير محسوم/u);
+  assert.doesNotMatch(sampleReport,/\/planpreview (?:2|3|4|5|6|7|10|11)\b/u);
+  assert.deepEqual(snapshot(),expanded);
 });

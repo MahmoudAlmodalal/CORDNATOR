@@ -700,26 +700,35 @@ const completionTimingKnown = delivered => `MIN(${delivered})<=${sqlDeadline('t.
 const completionTimingUncertain = `(SELECT CASE WHEN ${completionTimingKnown(messageInstant('done'))} THEN 0 ELSE 1 END
   FROM messages done WHERE ${confirmedLink('done', 't')} AND done.outcome='done')`;
 
-function completionTimingUncertaintyCount(db, trainerId, months) {
+function completionTimingUncertaintySummary(db, trainerId, months, limit = 3) {
   const unique = [...new Set(months)];
-  if (!unique.length) return 0;
+  if (!unique.length) return { count: 0, ids: [] };
   const bounds = unique.map(planMonthBounds);
   const filter = `FROM tasks t ${planRequestJoin} WHERE t.trainer_id=? AND t.status='done'
     AND (${sqlDeadline('t.due_at')}) IS NOT NULL`;
   if (bounds.every(Boolean)) {
     const ranges = bounds.map(() => '(?,?)').join(',');
-    return db.prepare(`WITH bounds(start,end) AS (VALUES ${ranges})
-      SELECT COUNT(*) AS count ${filter} AND EXISTS (
+    // Count and sample from the same snapshot and matching rows. Only safe
+    // local IDs leave SQLite; no reply text or timestamp is returned.
+    const rows = db.prepare(`WITH bounds(start,end) AS (VALUES ${ranges})
+      SELECT t.id,COUNT(*) OVER() AS count ${filter} AND EXISTS (
         SELECT 1 FROM bounds WHERE (${sqlDeadline('t.due_at')})>=start AND (${sqlDeadline('t.due_at')})<end
-      ) AND ${completionTimingUncertain}`).get(...bounds.flat(), trainerId).count;
+      ) AND ${completionTimingUncertain} ORDER BY t.id LIMIT ?`).all(...bounds.flat(), trainerId, Math.max(1, limit));
+    return { count: rows[0]?.count ?? 0, ids: rows.slice(0, limit).map(row => row.id).filter(id => Number.isSafeInteger(id) && id > 0) };
   }
   // Unusual calendar boundaries use the same exact Jerusalem period resolver.
-  const wanted = new Set(unique);
+  const wanted = new Set(unique), ids = [];
   let count = 0;
-  for (const row of db.prepare(`SELECT ${sqlDeadline('t.due_at')} AS instant ${filter} AND ${completionTimingUncertain}`).iterate(trainerId)) {
-    if (wanted.has(period(row.instant, 0).month)) count++;
+  for (const row of db.prepare(`SELECT t.id,${sqlDeadline('t.due_at')} AS instant ${filter} AND ${completionTimingUncertain} ORDER BY t.id`).iterate(trainerId)) {
+    if (!wanted.has(period(row.instant, 0).month)) continue;
+    count++;
+    if (ids.length < limit && Number.isSafeInteger(row.id) && row.id > 0) ids.push(row.id);
   }
-  return count;
+  return { count, ids };
+}
+
+function completionTimingUncertaintyCount(db, trainerId, months) {
+  return completionTimingUncertaintySummary(db, trainerId, months, 0).count;
 }
 
 function planPlacementPreview(db, targets, taskId) {
@@ -1056,4 +1065,4 @@ function sheetRecordsByMonth(db, trainerId, months, now, targetsByMonth = new Ma
 }
 
 module.exports = { RecordDateError, RecordLinkError, PlanWeekConflictError, kpiEntry, inspectKpi, explicitKpiMonth, inspectKpiGroup, hasMultipleKpiScores, legacyRecordedKpiReason, legacyRecordedKpiRows, hasNumberedKpiHeading, groupedKpiCandidate, groupedKpiIds, groupedKpiAcknowledged, setGroupedKpiAcknowledged, invalidateGroupedKpiAcknowledgement, invalidGroupedKpiAcknowledgementCount, staleKpiHoldCounts, kpiLabels, kpiRow, explicitKpiArchiveDateStatus, implicitKpiPeriod, sheetRecordsByMonth,
-  sheetText, sheetWeek, unlinkedPlanMonths, unlinkedPlanMonthStats, unlinkedPlanTasks, unresolvedPlanWeeks, unresolvedPlanWeekPage, unlinkedKpiGroups, unlinkedKpiPage, planPlacementPreview, currentPlanDate, currentKpiDate, unplacedKpiReviewSample, unplacedKpiPage, kpiDateBackupWarnings, planDateBackupWarnings, planDateStats, planDatePage, completionTimingUncertaintyCount, ineligiblePlanWeekChoiceCount, planWeekConflictContext, kpiHoldContext, kpiHoldCorrectionTrainer, archivedKpiHoldContext };
+  sheetText, sheetWeek, unlinkedPlanMonths, unlinkedPlanMonthStats, unlinkedPlanTasks, unresolvedPlanWeeks, unresolvedPlanWeekPage, unlinkedKpiGroups, unlinkedKpiPage, planPlacementPreview, currentPlanDate, currentKpiDate, unplacedKpiReviewSample, unplacedKpiPage, kpiDateBackupWarnings, planDateBackupWarnings, planDateStats, planDatePage, completionTimingUncertaintyCount, completionTimingUncertaintySummary, ineligiblePlanWeekChoiceCount, planWeekConflictContext, kpiHoldContext, kpiHoldCorrectionTrainer, archivedKpiHoldContext };

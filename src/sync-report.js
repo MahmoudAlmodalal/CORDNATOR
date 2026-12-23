@@ -17,7 +17,7 @@ const { parseTrainerScope, trainersMatchingAlias, oneLineTrainerName } = require
 const { awaitingIntake, isForwarded, brokenRequestCardLink } = require('./archive');
 const { awaitingReview } = require('./replies');
 const { awaitingCorrection } = require('./corrections');
-const { kpiLabels, unlinkedKpiGroups, unlinkedPlanMonths, unresolvedPlanWeeks, planPlacementPreview, currentPlanDate, currentKpiDate, unplacedKpiReviewSample, unplacedKpiPage, planDateStats, completionTimingUncertaintyCount, archivedKpiHoldContext, groupedKpiIds } = require('./trainer-sheet-data');
+const { kpiLabels, unlinkedKpiGroups, unlinkedPlanMonths, unresolvedPlanWeeks, planPlacementPreview, currentPlanDate, currentKpiDate, unplacedKpiReviewSample, unplacedKpiPage, planDateStats, completionTimingUncertaintySummary, archivedKpiHoldContext, groupedKpiIds } = require('./trainer-sheet-data');
 const { planMissingCommand, planConflictsCommand, kpiMissingCommand, kpiUnplacedCommand, planDatesCommand } = require('./plan-missing-report');
 const { kpiHoldRecordStatus, kpiHoldRecordWarning, activeKpiHoldReceipts } = require('./kpi-hold-receipt');
 
@@ -930,10 +930,17 @@ function buildReport(db, trainers, { month, alias, localId, splitLine }, asOf, {
       }
     }
     if (text.length <= 3850) {
-      const uncertain = completionTimingUncertaintyCount(db, trainer.id, targets.map(target => target.month));
+      const { count: uncertain, ids } = completionTimingUncertaintySummary(db, trainer.id, targets.map(target => target.month));
       if (uncertain) {
         const notice = `\nتكليفات مكتملة توقيت تسليمها غير محسوم محليًا: ${uncertain}؛ لا تُصنّف متأخرة لمجرّد وجود ردّ متأخر. راجع أرشيف الردود؛ هذا ليس تأكيدًا لكتابة الخلايا.`;
-        if (text.length + notice.length <= 4096) text += notice;
+        if (text.length + notice.length <= 4096) {
+          text += notice;
+          // Keep the total even when the Telegram reply has no room for
+          // all examples. Never imply that a truncated sample is exhaustive.
+          const examples = ids.length ? '\n' + (ids.length === uncertain ? 'معاينات التكليفات: ' : 'أمثلة للمعاينة: ')
+            + ids.map(id => '/planpreview ' + id).join('، ') : '';
+          if (examples && text.length + examples.length <= 4096) text += examples;
+        }
       }
     }
     const historical = new Set(states.map(({ state: { issue } }) =>
