@@ -971,6 +971,43 @@ test('inconsistent card delivery markers cannot trigger manual or automatic send
   assert.ok(notices.every(text => !/private-bad-marker|9007199254740993|سجل غير متسق/u.test(text)));
 });
 
+test('/sync excludes the union of held cards from retryable totals, not each overlapping reason', async t => {
+  const { request, filename } = fixture(t, db => db.exec(`
+    INSERT INTO messages(id,message_key,original_text,received_at,type,review,card_id,pending_view,card_creation_unconfirmed) VALUES
+      (80,'fixture:80','نص خاص','2026-01-15T10:00:00Z','request','recorded',0,'{}',2),
+      (81,'fixture:81','نص خاص','2026-01-15T10:00:00Z','note','recorded',-2,'{}',0),
+      (82,'fixture:82','نص خاص','2026-01-15T10:00:00Z','note','recorded',NULL,'{}',2),
+      (83,'fixture:83','نص خاص','2026-01-15T10:00:00Z','note','recorded',NULL,'{}',1),
+      (84,'fixture:84','نص خاص','2026-01-15T10:00:00Z','note','recorded',184,'{}',0),
+      (85,'fixture:85','نص خاص','2026-01-15T10:00:00Z','note','recorded',NULL,'{}',0),
+      (86,'fixture:86','نص خاص','2026-01-15T10:00:00Z','note','recorded',-3,NULL,0);`));
+  const read = () => {
+    const db = openDb(filename);
+    try { return db.prepare("SELECT id,card_id,pending_view,card_creation_unconfirmed FROM messages WHERE id BETWEEN 80 AND 86 ORDER BY id").all(); }
+    finally { db.close(); }
+  };
+  const before = read(), reports = [];
+  const api = { async send(text) { reports.push(text); }, async card() { assert.fail('read-only report'); },
+    async upload() { assert.fail('read-only report'); } };
+  await request('/sync', api, 90);
+  assert.match(reports[0], /بطاقات بانتظار الإرسال: 3 ·/u);
+  assert.match(reports[0], /إجمالي البطاقات المعلّقة الموقوفة: 3/u);
+  assert.match(reports[0], /بطاقات موقوفة بسبب رابط طلب غير صالح: 1/u);
+  assert.match(reports[0], /بطاقات معلّقة بأرقام غير صالحة: 2/u);
+  assert.match(reports[0], /بطاقات معلّقة بسجلّ وصول غير متّسق: 2/u);
+  assert.match(reports[0], /سجلّات فيها رقم بطاقة غير صالح: 3/u);
+  assert.match(reports[0], /بطاقات جديدة بلا تأكيد وصول: 1/u);
+  assert.deepEqual(read(), before);
+  const db = openDb(filename);
+  try { db.exec('UPDATE messages SET pending_view=NULL,card_creation_unconfirmed=0 WHERE id IN (83,84,85)'); }
+  finally { db.close(); }
+  await request('/sync', api, 91);
+  assert.match(reports[1], /بطاقات بانتظار الإرسال: 0 ·/u);
+  assert.match(reports[1], /إجمالي البطاقات المعلّقة الموقوفة: 3/u);
+  assert.doesNotMatch(reports[1], /لعرض البطاقات بانتظار الإرسال أو التحديث/u);
+  assert.ok(reports.every(text => !/نص خاص|fixture:|• رسالة #/u.test(text)));
+});
+
 test('/sync counts only pending cards without an assigned trainer and points to the read-only list', async t => {
   const { request, options, filename } = fixture(t, db => db.exec(`
     INSERT INTO trainers(id,name,active) VALUES ('a','أحمد',1),('b','مدرب سابق',0);

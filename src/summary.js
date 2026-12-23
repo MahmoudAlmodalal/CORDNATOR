@@ -728,7 +728,11 @@ const cardTrainerPredicate = trainerId => trainerId === undefined ? '' : ' AND m
 const cardTrainerParams = trainerId => trainerId === undefined ? [] : [trainerId];
 
 function pendingCardCounts(db, includeBlocked = false, trainerId) {
-  const blocked = includeBlocked ? `, count(*) FILTER (WHERE ${brokenRequestCardLink()}) AS blocked` : '';
+  // A single held card may match several diagnostic categories. Count
+  // their union once, while retaining each reason for its own review list.
+  const blocked = includeBlocked ? `, count(*) FILTER (WHERE ${brokenRequestCardLink()}) AS blocked,
+    count(*) FILTER (WHERE (${brokenRequestCardLink()}) OR (${invalidCardView.filterSql})
+      OR (${inconsistentCardView.filterSql})) AS held` : '';
   return db.prepare(`SELECT count(*) AS total, count(*) FILTER (WHERE m.trainer_id IS NULL) AS unassigned,
     count(*) FILTER (WHERE ${newCardView.filterSql}) AS newCards,
     count(*) FILTER (WHERE ${updateCardView.filterSql}) AS updates,

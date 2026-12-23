@@ -222,8 +222,8 @@ function oneDriveStatusText(db, asOf, configured, telegramExportAvailable, missi
 }
 
 function telegramStatusText(db, asOf) {
-  const { total: cards, unconfirmed: unconfirmedCards, blocked: blockedCards, unassigned: unassignedCards, newCards, updates, invalidPending, inconsistentPending } = pendingCardCounts(db, true);
-  const retryableCards = cards - blockedCards;
+  const { total: cards, unconfirmed: unconfirmedCards, blocked: blockedCards, held: heldCards, unassigned: unassignedCards, newCards, updates, invalidPending, inconsistentPending } = pendingCardCounts(db, true);
+  const retryableCards = cards - heldCards;
   const inconsistentCards = inconsistentCardCount(db);
   const invalidCardIds = invalidSavedCardIdCount(db);
   const reminders = dueReminderCount(db, new Date(asOf));
@@ -237,6 +237,7 @@ function telegramStatusText(db, asOf) {
   const reminderLabel = uncertain ? 'تذكيرات مستحقة غير مؤكّدة الإرسال' : 'تذكيرات مستحقة لم تُرسل';
   const lines = ['Telegram (بتوقيت القدس)', `بطاقات بانتظار الإرسال: ${retryableCards} · ${reminderLabel}: ${reminders}`];
   if (retryableCards) lines.push('لعرض البطاقات بانتظار الإرسال أو التحديث: /pending بطاقات');
+  if (heldCards) lines.push(`إجمالي البطاقات المعلّقة الموقوفة: ${heldCards} (قد تتداخل أسباب الإيقاف أدناه).`);
   if (blockedCards) lines.push(
     `${blockedCardHeading}: ${blockedCards}. راجع ${blockedCardCommand}.`);
   if (unconfirmedCards) lines.push(

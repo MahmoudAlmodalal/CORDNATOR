@@ -3844,6 +3844,8 @@ async function check(bundle, tooling, deliveryShard, deliveryScenarios) {
     assert.ok(sends.at(-1).text.includes('بطاقات موجودة بانتظار التحديث: 1. لعرضها: /pending بطاقات تحديث'));
     assert.match(sends.at(-1).text, /سجلّات فيها رقم بطاقة غير صالح: 1/u);
     assert.ok(sends.at(-1).text.includes('بطاقات معلّقة بأرقام غير صالحة: 1. للمراجعة: /pending بطاقات أرقام تالفة'));
+    assert.match(sends.at(-1).text, /بطاقات بانتظار الإرسال: 47 ·/u);
+    assert.match(sends.at(-1).text, /إجمالي البطاقات المعلّقة الموقوفة: 1/u);
     assert.doesNotMatch(sends.at(-1).text, /synthetic-hidden-queue-body|fixture-card-scope:/u);
     await webhook({ message_id: 1873, text: '/pending بطاقات تحديث id a' });
     assert.deepEqual(caseIds(sends.at(-1).text), [9045]);
