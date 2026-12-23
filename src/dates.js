@@ -1166,6 +1166,21 @@ function afterAnnualReportTitle(clause) {
   return title ? text.slice(title[0].length).trim() : null;
 }
 
+// A fixed report title names the deliverable, not a timed meeting.
+// Only separate it when the next words actually introduce delivery timing.
+const meetingDeliverableTitle = new RegExp(String.raw`^(?:تقرير|ملخص)${inlineSpace}(?:الاجتماع|اللقاء)${inlineSpace}`, 'u');
+const meetingDeliverableTiming = new RegExp(String.raw`^(?:(?:بتاريخ${inlineSpace})?(?:${fullDateEndpoint}|${relativeDayEndpoint})|${markedRangeClock})(?![\p{L}\p{M}\p{N}_])`, 'u');
+function afterMeetingDeliverableTitle(clause) {
+  const request = deliveryInstruction.exec(clause);
+  if (!request) return null;
+  const text = clause.slice(request[0].length);
+  const title = meetingDeliverableTitle.exec(text);
+  if (!title) return null;
+  const timing = text.slice(title[0].length).trim();
+  return meetingDeliverableTiming.test(timing) && !clauseBreak.test(timing) &&
+    !hasOtherEventMention(timing) ? timing : null;
+}
+
 function isSeparateEvent(clause, anchor) {
   if (separateWorkStart.test(clause)) return true;
   const session = separateSession.exec(clause);
@@ -1302,19 +1317,20 @@ function separateDeliveryClause(normalized, anchor) {
   const event = second.replace(/^(?:و?بعدها|ثم)[^\S\r\n]+/u, '');
   const session = separateSession.exec(event);
   const details = session?.index === 0 ? event.slice(session[0].length) : '';
-  if (deliveryInstruction.test(first) && !hasOtherEventMention(first) &&
+  const firstTiming = afterMeetingDeliverableTitle(first) ?? first;
+  if (deliveryInstruction.test(first) && !hasOtherEventMention(firstTiming) &&
       !inlineDayCorrection.test(first) && !alternativeDays.test(first) &&
       details && isSeparateEvent(event, anchor)) {
-    const days = calendarCandidates(first, anchor);
+    const days = calendarCandidates(firstTiming, anchor);
     if (new Set(days).size <= 1) {
       // A later delivery claim inside the meeting clause prevents us from
       // treating it as mere context. Do not borrow the meeting clock.
       if (embeddedDelivery.test(details) || embeddedDeliveryPromise.test(details) || inlineDayCorrection.test(details)) {
         return { deliveryConflict: true };
       }
-      const clocks = dateAdjacentClocks(first);
-      if (!deliveryFirst || !days[0] || clocks.some(clock => explicitMinuteClock.test(clock[2] ?? '')) || (!findClock(first) && !clocks.length)) {
-        return { text: first };
+      const clocks = dateAdjacentClocks(firstTiming);
+      if (!deliveryFirst || !days[0] || clocks.some(clock => explicitMinuteClock.test(clock[2] ?? '')) || (!findClock(firstTiming) && !clocks.length)) {
+        return { text: firstTiming };
       }
     }
   }
@@ -1431,8 +1447,9 @@ function parseDue(text, anchorIso) {
     if (!compared.dueAt || claims.length === deliveryClauses.length) return compared;
   }
   const reportDate = afterAnnualReportTitle(normalized.trim());
+  const meetingTitleTiming = afterMeetingDeliverableTitle(normalized.trim());
   const delivery = reportDate && markedReportDate.test(reportDate.replace(localReplyZone, ''))
-    ? { text: reportDate } : separateDeliveryClause(normalized, anchor);
+    ? { text: reportDate } : meetingTitleTiming ? { text: meetingTitleTiming } : separateDeliveryClause(normalized, anchor);
   if (delivery?.deliveryConflict) return finish({ page: anchor, day: null, hour: null, minute: 0, period: null, deliveryConflictReview: true });
   return parseDueWording(normalized, anchorIso, anchor, delivery);
 }

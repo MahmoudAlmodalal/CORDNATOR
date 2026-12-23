@@ -4435,3 +4435,25 @@ test('a meeting mentioned first cannot supply an ordinary later delivery instruc
   assert.equal(conflict.dueAt,null);
   assert.equal(conflict.draft?.deliveryConflictReview,true);
 });
+
+
+test('a meeting report title is not an event reference that suppresses a written delivery clock', () => {
+  const anchor='2026-12-31T13:00:00Z';
+  for (const title of ['تقرير الاجتماع','ملخص اللقاء','ملخص الاجتماع','تقرير اللقاء']) {
+    assert.equal(parseDue('أرسل '+title+' بكرا ١٧ وخمس دقائق',anchor).dueAt,'2027-01-01T15:05:00.000Z',title);
+    const pending=parseDue('أرسل '+title+' بكرا خمسة وخمس دقائق',anchor);
+    assert.equal(pending.dueAt,null,title);
+    assert.equal(pending.draft?.hour,5,title);
+    assert.equal(clarifyDue(pending.draft,'pm').dueAt,'2027-01-01T15:05:00.000Z',title);
+    assert.equal(parseDue('اجتماع بكرا الساعة ١٨؛ أرسل '+title+' بكرا ١٧ وخمس دقائق',anchor).dueAt,'2027-01-01T15:05:00.000Z',title);
+  }
+  assert.equal(parseDue('أرسل تقرير الاجتماع بكرا الساعة ١٨',anchor).dueAt,'2027-01-01T16:00:00.000Z');
+  assert.equal(parseDue('أرسل تقرير الاجتماع بعد الاجتماع بكرا ١٧ وخمس دقائق',anchor).dueAt,null);
+  assert.equal(parseDue('أرسل تقرير الاجتماع قبل الاجتماع بكرا ١٧ وخمس دقائق',anchor).dueAt,null);
+  const missing=parseDue('اجتماع بكرا الساعة ١٨؛ أرسل تقرير الاجتماع الساعة ١٧',anchor);
+  assert.equal(missing.dueAt,null);
+  assert.equal(missing.draft?.day,null);
+  assert.equal(missing.draft?.hour,17);
+  const conflict=parseDue('أرسل تقرير الاجتماع بكرا ١٧ وخمس دقائق؛ موعد التسليم بكرا الساعة ١٨',anchor);
+  assert.equal(conflict.dueAt,null);
+});
