@@ -3784,6 +3784,57 @@ async function check(bundle, tooling, deliveryShard, deliveryScenarios) {
     await checkLegacyDeliveryProposal('legacy-elapsed-delivery-proposal', 'تقرير الحضور',
       'تم رفع تقرير الحضور بعد ساعة من استلامه');
 
+    // Reopen both pages from persistent storage using the exact scope in
+    // the displayed continuation. Seed only this disposable Worker store.
+    stateDir = mkdtempSync(join(dataDir, 'scoped-card-queue-probe-'));
+    runtime = boot();
+    await webhook({ ...datedRequest, message_id: 1867, text: 'أرسل التقرير التجريبي بتاريخ 2020-01-15 الساعة ١٧:٣٠' });
+    await runtime.dispose();
+    runtime = undefined;
+    const queuePath = findDisposableTracker(stateDir, [1867]);
+    const queueSeed = new DatabaseSync(queuePath);
+    try {
+      queueSeed.exec("INSERT INTO trainers(id,name,active) VALUES ('b','مدرب تجريبي آخر',0)");
+      const add = queueSeed.prepare(`INSERT INTO messages
+        (id,message_key,original_text,received_at,trainer_id,type,review,pending_view,card_creation_unconfirmed)
+        VALUES (?,?,'synthetic-hidden-queue-body','2020-01-15T12:00:00Z',?,'note','recorded','{}',1)`);
+      for (let id = 9000; id < 9044; id++) add.run(id, 'fixture-card-scope:' + id, id % 2 === 0 ? 'a' : 'b');
+      add.run(9044, 'fixture-card-scope:9044', null);
+    } finally { queueSeed.close(); }
+    const queueSnapshot = () => {
+      const db = new DatabaseSync(queuePath, { readOnly: true });
+      try {
+        return db.prepare(`SELECT id,trainer_id,pending_view,card_id,card_creation_unconfirmed
+          FROM messages WHERE id BETWEEN 9000 AND 9044 ORDER BY id`).all();
+      } finally { db.close(); }
+    };
+    const beforeQueue = queueSnapshot(), queueEffects = [edits.length, reminderAttempts.length, downloads.length];
+    const beforeQueueSends = sends.length;
+    const caseIds = text => Array.from(text.matchAll(/• رسالة #(\d+)/gu), hit => Number(hit[1]));
+    runtime = boot();
+    await webhook({ message_id: 1868, text: '/pending بطاقات بلا تأكيد #أحمد' });
+    const queuePageOne = sends.at(-1).text;
+    assert.match(queuePageOne, /بطاقات جديدة بلا تأكيد وصول: 22[^\n]*أحمد/u);
+    assert.deepEqual(caseIds(queuePageOne), Array.from({ length: 20 }, (_, i) => 9000 + i * 2));
+    const nextQueueCommand = queuePageOne.match(/لبقية البطاقات: ([^\n]+)/u)?.[1];
+    assert.equal(nextQueueCommand, '/pending بطاقات بلا تأكيد بعد 9038 id a');
+    await restart();
+    await webhook({ message_id: 1869, text: nextQueueCommand });
+    const queuePageTwo = sends.at(-1).text;
+    assert.deepEqual(caseIds(queuePageTwo), [9040, 9042]);
+    assert.match(queuePageTwo, /بطاقات جديدة بلا تأكيد وصول: 22[^\n]*أحمد/u);
+    assert.doesNotMatch(queuePageTwo, /لبقية البطاقات|synthetic-hidden-queue-body|fixture-card-scope:/u);
+    assert.doesNotMatch(queuePageOne, /synthetic-hidden-queue-body|fixture-card-scope:/u);
+    await webhook({ message_id: 1870, text: '/pending بطاقات بلا تأكيد بعد 9039 id a' });
+    assert.match(sends.at(-1).text, /رقم المتابعة غير متاح[^\n]+id a/u);
+    assert.deepEqual(caseIds(sends.at(-1).text), []);
+    assert.equal(sends.length, beforeQueueSends + 3, 'only the requested private reports were sent');
+    assert.deepEqual([edits.length, reminderAttempts.length, downloads.length], queueEffects);
+    await runtime.dispose();
+    runtime = undefined;
+    assert.deepEqual(queueSnapshot(), beforeQueue);
+    console.log('Local workerd kept both card-queue pages scoped to the selected trainer across restart without delivering cards.');
+
     beginPhase('deadline edits, exports and scheduling');
     stateDir = mkdtempSync(join(dataDir, 'relative-deadline-title-probe-'));
     runtime = boot();
