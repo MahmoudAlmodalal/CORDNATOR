@@ -13,6 +13,8 @@ const bareCourtesyVerb = new RegExp(`^${courtesyVerb}`, 'u');
 // A prohibition can use a plural verb or attach its object directly (e.g. «لا تبعته»).
 const deliveryBoundary = String.raw`(?=$|[^\p{L}\p{M}\p{N}_])`;
 const negativeCourtesyAction = new RegExp(String.raw`^(?:لا|[أا]لا|[أا]ن\s+لا|ما|(?:مش|مو)\s+(?:لازم|ضروري)|ما\s+في\s+داعي)\s+(?:(?:تبع[تث]|ترسل|ترفع|تجهز|تحضر|تسلم|تنشر)(?:ي|وا)?(?:لي|لنا|ه|ها|هم)?|تعيد(?:ي|وا)?\s+(?:[اإأ]رسال|تسليم|رفع)(?:ه|ها|هم)?)${deliveryBoundary}`, 'u');
+// A direct first-person negative is not a request to perform the action.
+const negativeSharedDelivery = new RegExp(String.raw`^(?:ما\s+بدنا|مش\s+محتاجين)\s+(?:نبع[تث]|نرسل|نرفع|نسلم)(?:ه|ها|هم)?${deliveryBoundary}`, 'u');
 const negativeNominalAction = new RegExp(String.raw`^(?:عدم\s+|لا\s+داعي\s+ل)(?:[اإأ]رسال|تسليم|رفع|نشر|تجهيز|تحضير)(?:ه|ها|هم)?${deliveryBoundary}`, 'u');
 const taskCancellation = /^(?:[اإأ]لغ(?:ي|اء)?|(?:هل\s+)?ممكن\s+تلغي)\s+(?:(?:هذا|هذه|هاد|ه[اي]ي?|ذلك|تلك)\s+)?(?:(?:ال)?تكليف(?:ات)?|(?:ال)?مهم[ةه]|طلب\s+(?:[اإأ]رسال|تسليم|رفع))(?=$|[\s:،؟?])/u;
 // Removing a saved date is neither new work nor permission to cancel the
@@ -24,7 +26,7 @@ const taskDeadlineChange = new RegExp(String.raw`^(?:(?:تغيير|تعديل|ت
 const isDeadlineRemovalRequest = text => taskDeadlineRemoval.test(messageBodyForIntent(text).replace(politeRequest, ''));
 
 function politeDeliveryProhibition(copy, phrased = copy.replace(politeRequest, '')) {
-  return phrased !== copy && (negativeCourtesyAction.test(phrased) || negativeNominalAction.test(phrased));
+  return phrased !== copy && (negativeCourtesyAction.test(phrased) || negativeNominalAction.test(phrased) || negativeSharedDelivery.test(phrased));
 }
 
 const isDeliveryProhibition = text => politeDeliveryProhibition(messageBodyForIntent(text));

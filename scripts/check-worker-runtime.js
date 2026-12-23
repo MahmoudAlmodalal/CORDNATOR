@@ -2147,10 +2147,11 @@ async function check(bundle, tooling) {
       'لو سمحت لا تبعته اليوم',
     ].map((text, index) => ({ ...forward, message_id: 1514 + index, text }));
     const notNecessary = { ...forward, message_id: 1518, text: 'لو سمحت مش ضروري تبعت التقرير' };
-    const scopedWaiters = [doNotSend, cancellation, ...deliveryProhibitions, notNecessary];
+    const doNotUpload = { ...forward, message_id: 1519, text: 'لو سمحت ما بدنا نرفع الملف' };
+    const scopedWaiters = [doNotSend, cancellation, ...deliveryProhibitions, notNecessary, doNotUpload];
     const otherWaiter = { ...doNotSend, message_id: 1517, text: 'لو سمحت لا تبعتلي ملخص الورشة هسا',
       forward_origin: { ...forward.forward_origin, sender_user: { id: 23 } } };
-    const allWaiters = [doNotSend, cancellation, unassigned, ...deliveryProhibitions, otherWaiter, notNecessary];
+    const allWaiters = [doNotSend, cancellation, unassigned, ...deliveryProhibitions, otherWaiter, notNecessary, doNotUpload];
     const forwarded = [politeForward, questionForward, ...allWaiters];
     const scopedIntake = '/pending فرز id a';
     const beforePolite = [sends.length, edits.length, reminderAttempts.length, downloads.length];
@@ -2204,11 +2205,11 @@ async function check(bundle, tooling) {
     assert.equal(sends.length, afterChoice);
     assert.deepEqual([edits.length, reminderAttempts.length, downloads.length], beforeChoice);
     const intakeSync = await status(1513);
-    assert.match(intakeSync, /رسائل بانتظار الفرز: 8 · \/pending فرز\nمنها بلا مدرّب: 1 · \/pending فرز بلا مدرب/u);
+    assert.match(intakeSync, /رسائل بانتظار الفرز: 9 · \/pending فرز\nمنها بلا مدرّب: 1 · \/pending فرز بلا مدرب/u);
     assert.ok(forwarded.every(message => !intakeSync.includes(message.text)));
     await webhook({ message_id: 1503, text: '/pending ٢٠٢٧-٠١-١٥ id a' });
     assert.match(sends.at(-1).text, /تقرير التجربة[^\n]+2027-01-15 17:30[^\n]+\/task 1501/u);
-    assert.doesNotMatch(sends.at(-1).text, /(?:#|\/task )(?:1502|1504|1505|1509|151[4568])|لو سمحت|وصل التقرير/u);
+    assert.doesNotMatch(sends.at(-1).text, /(?:#|\/task )(?:1502|1504|1505|1509|151[45689])|لو سمحت|وصل التقرير/u);
     assert.deepEqual([reminderAttempts.length, downloads.length], beforePolite.slice(2));
     await runtime.dispose();
     runtime = undefined;
