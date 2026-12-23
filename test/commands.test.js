@@ -813,6 +813,46 @@ test('invalid saved card IDs remain diagnostic, never definite new sends or upda
   assert.deepEqual(read(), before);
 });
 
+test('manual lookup and scheduled delivery leave invalid card bindings untouched and send healthy cards', async t => {
+  const { request, options, filename } = fixture(t, db => db.exec(`
+    INSERT INTO messages(id,message_key,original_text,received_at,type,review,card_id,pending_view) VALUES
+      (80,'fixture:80','رسالة تالفة','2026-01-15T10:00:00Z','note','recorded',0,'{}'),
+      (81,'fixture:81','رسالة تالفة','2026-01-15T10:00:00Z','note','recorded',9007199254740993,'{}'),
+      (82,'fixture:82','رسالة تالفة','2026-01-15T10:00:00Z','note','recorded','private-id','{}'),
+      (83,'fixture:83','بطاقة سليمة جديدة','2026-01-15T10:00:00Z','note','recorded',NULL,'{}'),
+      (84,'fixture:84','بطاقة سليمة للتحديث','2026-01-15T10:00:00Z','note','recorded',184,'{}');`));
+  const read = () => {
+    const db = openDb(filename);
+    try { return db.prepare("SELECT id, CAST(card_id AS TEXT) AS saved, pending_view, card_creation_unconfirmed, revision FROM messages WHERE id BETWEEN 80 AND 84 ORDER BY id").all(); }
+    finally { db.close(); }
+  };
+  const before = read(), notices = [], cards = [];
+  const api = {
+    async send(text) { notices.push(text); },
+    async card(id, card) {
+      cards.push([id, card.text]);
+      assert.match(card.text, /بطاقة سليمة/u);
+      return id ?? 183;
+    },
+    async upload() {},
+  };
+  await request('/card 81', api, 90, 7, 'group');
+  assert.deepEqual(notices, []);
+  for (const [i, id] of [80,81,82].entries()) {
+    await request('/card '+id, api, 91+i);
+    assert.match(notices.at(-1), /رقمها المحفوظ غير صالح/u);
+  }
+  assert.ok(notices.every(text => !/9007199254740993|private-id|رسالة تالفة/u.test(text)));
+  assert.deepEqual(cards, []);
+  assert.deepEqual(read(), before);
+  await run({ ...options, api });
+  await run({ ...options, api });
+  assert.deepEqual(cards.map(([id]) => id), [null,184]);
+  const after = read();
+  assert.deepEqual(after.slice(0,3), before.slice(0,3));
+  assert.deepEqual(after.slice(3).map(row => [row.saved,row.pending_view]), [['183',null],['184',null]]);
+});
+
 test('/sync counts only pending cards without an assigned trainer and points to the read-only list', async t => {
   const { request, options, filename } = fixture(t, db => db.exec(`
     INSERT INTO trainers(id,name,active) VALUES ('a','أحمد',1),('b','مدرب سابق',0);

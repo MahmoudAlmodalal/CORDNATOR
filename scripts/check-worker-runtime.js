@@ -3859,6 +3859,44 @@ async function check(bundle, tooling, deliveryShard, deliveryScenarios) {
     assert.deepEqual(queueSnapshot(), beforeQueue);
     console.log('Local workerd kept both card-queue pages scoped to the selected trainer across restart without delivering cards.');
 
+    // Keep only the suspect binding and two neighbors in this disposable
+    // queue so a scheduled pass can prove that a healthy card still sends.
+    const deliverySeed = new DatabaseSync(queuePath);
+    try {
+      deliverySeed.exec(`UPDATE messages SET pending_view=NULL WHERE id BETWEEN 9000 AND 9046;
+        INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,pending_view,card_id) VALUES
+          (9048,'fixture-card-scope:9048','بطاقة تجربة سليمة','2020-01-15T12:00:00Z','a','note','recorded','{}',NULL),
+          (9049,'fixture-card-scope:9049','بطاقة تجربة برقم غير صالح','2020-01-15T12:00:00Z','a','note','recorded','{}',0);`);
+    } finally { deliverySeed.close(); }
+    const heldBefore = queueSnapshot().find(row => row.id === 9047);
+    const deliverySends = sends.length, deliveryEdits = edits.length;
+    runtime = boot();
+    await webhook({ message_id: 1876, text: '/card 9047' });
+    await webhook({ message_id: 1877, text: '/card 9049' });
+    assert.equal(sends.length, deliverySends + 2, 'manual lookup only sends the read-only notices');
+    assert.ok(sends.slice(deliverySends).every(row => /رقمها المحفوظ غير صالح/u.test(row.text)));
+    await restart();
+    for (let check = 0; check < 2; check++) {
+      const response = await runtime.dispatchFetch('https://worker.invalid/tick', {
+        method: 'POST', headers: { Authorization: 'Bearer ' + token },
+      });
+      assert.equal(response.status, 200, await response.text());
+    }
+    const newCards = sends.slice(deliverySends).filter(row => /^رسالة #90(?:47|48|49) ·/u.test(row.text));
+    assert.equal(newCards.length, 1);
+    assert.match(newCards[0].text, /^رسالة #9048 ·/u);
+    assert.equal(edits.length, deliveryEdits);
+    await runtime.dispose();
+    runtime = undefined;
+    assert.deepEqual(queueSnapshot().find(row => row.id === 9047), heldBefore);
+    const verifyHeld = new DatabaseSync(queuePath, { readOnly: true });
+    try {
+      const rows = verifyHeld.prepare('SELECT id,card_id,pending_view,card_creation_unconfirmed FROM messages WHERE id IN (9048,9049) ORDER BY id').all();
+      assert.ok(rows[0].card_id > 0 && rows[0].pending_view == null);
+      assert.deepEqual({ ...rows[1] }, { id: 9049, card_id: 0, pending_view: '{}', card_creation_unconfirmed: 0 });
+    } finally { verifyHeld.close(); }
+    console.log('Local workerd skipped invalid saved card IDs and sent only the healthy neighbor after restart.');
+
     beginPhase('deadline edits, exports and scheduling');
     stateDir = mkdtempSync(join(dataDir, 'relative-deadline-title-probe-'));
     runtime = boot();

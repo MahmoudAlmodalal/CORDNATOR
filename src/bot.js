@@ -11,6 +11,7 @@ const { transaction, markDirty } = require('./db');
 const { isRateLimit, telegramDefinitelyNotDelivered, ProviderRequestError,
   TelegramCredentialUnavailableError, TelegramSendUnconfirmedError } = require('./provider-errors');
 const { sqlExactInstant, sqlDeadline, instantMillis } = require('./sql-timestamps');
+const { invalidSavedCardIdSql } = require('./card-delivery-status');
 const { unconfirmedCardCommand, brokenRequestReviewCommand } = require('./summary');
 
 const passiveCardUpdate = Symbol('passiveCardUpdate');
@@ -37,6 +38,7 @@ const reviewDeliveryTarget = 'ما انحفظ الربط. الردّ يشير إ
 const useLatestCard = 'ما انحفظ اختيارك. افتح أحدث بطاقة وحاول من جديد.';
 const directoryHeldTap = 'ما انحفظ اختيارك بسبب دليل المدرّبين. راجع /sync واضغط من جديد بعد ما ينصلح.';
 const brokenRequestCardNotice = 'تعذّر فتح البطاقة: رابط الطلب المحفوظ للتكليف غير صالح.';
+const invalidCardIdNotice = 'ما انرسلت البطاقة: رقمها المحفوظ غير صالح. راجع المحادثة الخاصة والنسخة الاحتياطية.';
 const brokenRequestEditReason = 'ما انحفظ التعديل. رابط الطلب المحفوظ غير صالح.';
 const oldBrokenRequestTapNotice = 'ما انحفظ التعديل. رابط الطلب المحفوظ كان غير صالح وقت المحاولة. بعد تصحيح الرابط، افتح البطاقة من جديد.';
 const requestLinkNotice = (db, id, reason) => {
@@ -258,20 +260,20 @@ async function showCard(db, api, message, { kind, id }) {
           : 'اكتب الأمر ورقم التكليف في سطر واحد، مثل /task 42.',
     };
     const isTask = kind === 'task';
-    const row = db.prepare(review ? `SELECT m.id, m.card_id FROM messages m WHERE m.id=?
+    const row = db.prepare(review ? `SELECT m.id FROM messages m WHERE m.id=?
       AND ((${awaitingReview()}) OR (${excludedFromReview()}))`
-      : confirmedReply ? `SELECT m.id,m.card_id FROM messages m
+      : confirmedReply ? `SELECT m.id FROM messages m
         JOIN tasks t ON ${confirmedLink('m', 't')}
         JOIN messages r ON r.id=t.id AND r.type='request' AND r.review='recorded'
           AND r.task_id=t.id AND r.trainer_id=t.trainer_id
         WHERE m.id=? AND m.outcome IN ('done','followup')`
-      : intake ? `SELECT m.id, m.card_id FROM messages m WHERE m.id=? AND ${awaitingIntake()}`
-      : correction ? `SELECT m.id, m.card_id FROM messages m WHERE m.id=? AND ${awaitingCorrection()}`
-      : grouped ? `SELECT m.id,m.card_id,m.original_text FROM messages m WHERE m.id=? AND ${groupedKpiCandidate()}`
-      : evaluation ? `SELECT id,card_id,original_text FROM messages WHERE id=? AND type='note' AND review='recorded'
+      : intake ? `SELECT m.id FROM messages m WHERE m.id=? AND ${awaitingIntake()}`
+      : correction ? `SELECT m.id FROM messages m WHERE m.id=? AND ${awaitingCorrection()}`
+      : grouped ? `SELECT m.id,m.original_text FROM messages m WHERE m.id=? AND ${groupedKpiCandidate()}`
+      : evaluation ? `SELECT id,original_text FROM messages WHERE id=? AND type='note' AND review='recorded'
         AND trainer_id IS NOT NULL AND draft IS NULL`
-      : queued ? 'SELECT id, card_id FROM messages WHERE id=? AND pending_view IS NOT NULL'
-      : `SELECT m.id, m.card_id
+      : queued ? 'SELECT id FROM messages WHERE id=? AND pending_view IS NOT NULL'
+      : `SELECT m.id
       FROM tasks t JOIN messages m ON m.id=t.id AND m.type='request' AND m.review='recorded' AND m.task_id=t.id AND m.trainer_id=t.trainer_id
       WHERE t.id=?`).get(id);
     if ((!row && isTask && db.prepare('SELECT 1 FROM tasks WHERE id=?').get(id)) ||
@@ -286,10 +288,14 @@ async function showCard(db, api, message, { kind, id }) {
       : evaluation ? 'لم أجد ملاحظة تقييم مسجّلة متاحة بهذا الرقم.'
       : queued ? 'لا توجد بطاقة معلّقة بهذا الرقم. استخدم /pending بطاقات لعرض القائمة الحالية.'
       : 'لم أجد تكليفًا بهذا الرقم.' };
+    // Resolve eligibility before testing the binding; do not decode an
+    // unsafe SQLite integer or silently reinterpret it as an unbound card.
+    const binding = db.prepare(`SELECT card_id FROM messages WHERE id=? AND NOT (${invalidSavedCardIdSql()})`).get(row.id);
+    if (!binding) return { notice: invalidCardIdNotice };
     // A lookup does not change the card, so its displayed buttons stay valid
     // even if Telegram is temporarily unreachable.
     db.prepare("UPDATE messages SET pending_view=COALESCE(pending_view, card_view, '{}') WHERE id=?").run(row.id);
-    return { row };
+    return { row: { ...row, card_id: binding.card_id } };
   });
   if (!result) return;
   const { row, notice } = result;
@@ -449,7 +455,10 @@ function route(db, update, config, now) {
 }
 
 async function deliverCard(db, api, id) {
-  const m = byId(db, id);
+  // Filter in SQLite before loading the row: decoding a corrupt binding
+  // may throw and treating it as null could create a duplicate card.
+  const m = db.prepare(`SELECT *, ${sqlExactInstant('original_at')} AS original_instant
+    FROM messages WHERE id=? AND NOT (${invalidSavedCardIdSql()})`).get(id);
   // Leave a broken request visible in the queue but do not send it or
   // mark it delivered. Other queued cards can still be delivered.
   if (m?.pending_view == null || (m.type === 'request' && requestCardLinkIsBroken(db, id))) return;
