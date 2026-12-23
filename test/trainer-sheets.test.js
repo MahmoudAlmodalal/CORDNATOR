@@ -10932,3 +10932,84 @@ test('a damaged redundant attempt marker stays visible without authorizing clean
   assert.equal(sheetSyncBackupWarnings(db,now).unreadableStatuses,0);
   assert.equal(newRows.filter(r=>r.values?.some(c=>c?.note?.includes('|plan:1|'))).length,1);
 });
+
+test('unreadable Sheets status survives an empty-workbook skip and failed verification',async t=>{
+  const {sheetSyncBackupWarnings}=require('../src/trainer-sheets');
+  const {MissingSheetsConfirmationError}=require('../src/provider-errors');
+  const db=openDb();t.after(()=>db.close());
+  const trainer={id:'a',name:'مدرب تجريبي',google_sheets:{'2026-01':'synthetic-private-jan','2026-02':'synthetic-private-feb'}};
+  loadTrainers(db,[trainer]);
+  db.exec(`INSERT INTO tasks(id,trainer_id,title,due_at) VALUES(1,'a','private fixture task','2026-01-02T10:00:00Z');
+    INSERT INTO messages(id,message_key,trainer_id,type,review,task_id,original_text,received_at) VALUES
+    (1,'fixture:1','a','request','recorded',1,'يرجى إرسال التقرير','2026-01-01T10:00:00Z');`);
+  const ids=Object.values(trainer.google_sheets),books=[fakeWorkbook(trainer.name,1,2026),fakeWorkbook(trainer.name,2,2026)];
+  const [oldRows,newRows]=books.map(x=>x.workbook.sheets[0].data[0].rowData);
+  const key='google_sheets:'+ids[0],statusKey='google_sheets_status:'+ids[0],get=db.prepare('SELECT value FROM settings WHERE key=?');
+  const set=db.prepare('UPDATE settings SET value=? WHERE key=?');
+  let now=Date.parse('2026-01-01T12:00:00Z'),reads=[],writes=[],lose=true,fail=false;
+  const sync=()=>syncTrainerSheets(db,sheetTargets([trainer]),{
+    async read(id){reads.push(id);if(fail&&id===ids[0])throw Error('synthetic read failure');return structuredClone(books[ids.indexOf(id)].workbook);},
+    async write(id,requests){writes.push(id);applyCellChanges(books[ids.indexOf(id)].workbook,requests);
+      if(lose&&id===ids[0]){lose=false;throw new MissingSheetsConfirmationError();}},
+  },new Date(now),()=>now);
+  let messageId=100;
+  const report=async month=>{
+    const m={message_id:messageId++,text:'/sync '+month+' id a',chat:{id:7,type:'private'}},out=[];
+    await sendSyncReport(db,[trainer],m,parseSyncRequest(m),async text=>out.push(text),()=>now);
+    const text=out.join('\n');assert.doesNotMatch(text,/synthetic-private|private fixture|private corrupt|[a-f0-9]{64}/u);return text;
+  };
+  const status=()=>sheetSyncStatus(db,ids[0],now),warning=/حالة المزامنة المحفوظة غير قابلة للقراءة/u;
+  await assert.rejects(sync(),/missing or invalid confirmation/u);
+  const authentic=get.get(statusKey).value;
+  const originalProgress=get.get(key).value;
+  oldRows[5].values[2].note+='\nملاحظة يدوية محمية';
+  const manual={effectiveValue:{numberValue:0}};
+  oldRows[5].values[7]=manual;
+  const before=structuredClone(books[0].workbook);
+  db.prepare('DELETE FROM settings WHERE key=?').run(key);
+  db.exec("UPDATE tasks SET due_at='2026-02-02T10:00:00Z' WHERE id=1");
+  now+=60000;reads=[];writes=[];
+  const legacySuccess='2026-01-01T10:00:00.000Z';
+  for(const raw of ['{private fixture truncated','null','[]','{"mapping":"private corrupt"}',
+    JSON.stringify({lastSuccess:legacySuccess,issue:'private corrupt issue'})]){
+    set.run(raw,statusKey);
+    assert.equal(status().issue.code,'status_unreadable');
+    assert.equal(sheetSyncBackupWarnings(db,now).unreadableStatuses,1);
+    const beforeReport=await report('2026-01');
+    assert.match(beforeReport,warning);
+    if(raw.includes('lastSuccess')){
+      assert.match(beforeReport,/آخر نجاح سابق[^\n]+لم يُتحقّق من مطابقته للربط الحالي/u);
+      assert.doesNotMatch(beforeReport,/آخر نجاح مؤكّد/u);
+    }
+    await sync();await sync();
+    assert.deepEqual(reads,[ids[1]]);assert.deepEqual(writes,[ids[1]]);
+    assert.deepEqual(books[0].workbook,before);
+    assert.equal(get.get(statusKey).value,raw);
+    assert.match(await report('2026-01'),warning);
+    assert.doesNotMatch(await report('2026-02'),warning);
+  }
+  // Restored authentic independent progress permits a re-read. A failed
+  // verification preserves the damaged record until a successful attempt.
+  const corrupt='{private fixture truncated';
+  set.run(corrupt,statusKey);
+  db.prepare('INSERT INTO settings(key,value) VALUES (?,?)').run(key,originalProgress);
+  now+=60000;reads=[];writes=[];fail=true;
+  await assert.rejects(sync(),/synthetic read failure/u);
+  assert.deepEqual(reads,[ids[0]]);assert.deepEqual(writes,[]);
+  assert.equal(get.get(statusKey).value,corrupt);
+  assert.equal(status().pendingWrite,true);
+  assert.match(await report('2026-01'),warning);
+  // Coordinator repairs the status from an authentic prior record.
+  set.run(authentic,statusKey);
+  fail=false;now+=60000;
+  await sync();
+  assert.deepEqual(writes,[ids[0]]);
+  assert.deepEqual(oldRows[5].values[1],{});
+  assert.deepEqual(oldRows[5].values[2],{note:'ملاحظة يدوية محمية'});
+  assert.deepEqual(oldRows[5].values[7],manual);
+  assert.equal(newRows[5].values[2].userEnteredValue.stringValue,'2026-02-02 12:00');
+  assert.equal(status().issue,undefined);assert.equal(status().pendingWrite,undefined);
+  assert.equal(sheetSyncBackupWarnings(db,now).unreadableStatuses,0);
+  assert.doesNotMatch(await report('2026-01'),warning);
+  assert.equal(newRows.filter(r=>r.values?.some(c=>c?.note?.includes('|plan:1|'))).length,1);
+});

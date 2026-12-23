@@ -170,19 +170,18 @@ function readSheetStatus(value, asOf, mapping) {
       (!stalePlanDeadlines && saved.stalePlanDeadlines !== undefined) ||
       (!protectedPlanStatuses && saved.protectedPlanStatuses !== undefined) ||
       (!stalePlanStatuses && saved.stalePlanStatuses !== undefined) ? { unreadablePlanObservation: true } : {}) };
+  const legacy = mapping !== undefined && saved.mapping === undefined &&
+    Boolean(validTime || protectedScores.length || protectedPlanDeadlines || stalePlanDeadlines || protectedPlanStatuses || stalePlanStatuses)
+    ? { legacyMapping: true } : {};
   // Only literal true or absence is valid. A corrupt marker is not a
   // delivery receipt, nor proof that a first write never happened.
   if (saved.writeAttemptPending !== undefined && saved.writeAttemptPending !== true) {
-    return { ...previous, issue: { code: 'pending_marker_unreadable' },
-      ...(mapping !== undefined && saved.mapping === undefined &&
-        (validTime || protectedScores.length || protectedPlanDeadlines || stalePlanDeadlines || protectedPlanStatuses || stalePlanStatuses) ? { legacyMapping: true } : {}) };
+    return { ...previous, ...legacy, issue: { code: 'pending_marker_unreadable' } };
   }
   if ((lastSuccess != null && !validTime) || (issue != null && typeof issue.code !== 'string')) {
-    return { ...previous, ...unreadable };
+    return { ...previous, ...legacy, ...unreadable };
   }
-  return { ...previous, ...(issue ? { issue } : {}),
-    ...(mapping !== undefined && saved.mapping === undefined &&
-      (validTime || protectedScores.length || protectedPlanDeadlines || stalePlanDeadlines || protectedPlanStatuses || stalePlanStatuses) ? { legacyMapping: true } : {}) };
+  return { ...previous, ...legacy, ...(issue ? { issue } : {}) };
 }
 
 function sheetSyncBackupWarnings(db, asOf = Date.now()) {
@@ -777,6 +776,7 @@ async function syncTrainerSheets(db, targets, api, now, clock = Date.now, { rech
     const mapping = mappingFingerprint(trainer, month);
     const savedStatus = get.get(statusKey(spreadsheetId))?.value;
     const status = readSheetStatus(savedStatus, asOf, mapping);
+    const damagedSavedStatus = ['status_unreadable','pending_marker_unreadable'].includes(status.issue?.code);
     // A failed or skipped check cannot bind a legacy success to this mapping.
     const mappedSuccess = status.legacyMapping ? undefined : status.lastSuccess;
     const saveStatus = value => save.run(statusKey(spreadsheetId), JSON.stringify({ ...value, mapping }));
@@ -805,7 +805,7 @@ async function syncTrainerSheets(db, targets, api, now, clock = Date.now, { rech
       const records = snapshot.months.get(month);
       if (records.error) throw records.error;
       if (previous === undefined && !hasMappedHistory(savedStatus, status, mapping) && !records.plans.length && !records.evaluations.length) {
-        if (status.issue && !['mapping_changed','pending_marker_unreadable'].includes(status.issue.code)) saveStatus({ lastSuccess: mappedSuccess, protectedScores: observedScores,
+        if (status.issue && status.issue.code !== 'mapping_changed' && !damagedSavedStatus) saveStatus({ lastSuccess: mappedSuccess, protectedScores: observedScores,
           protectedPlanDeadlines: observedPlanDeadlines, stalePlanDeadlines: observedStaleDeadlines, protectedPlanStatuses: observedPlanStatuses, stalePlanStatuses: observedStaleStatuses, unreadablePlanObservation, unreadableScoreObservation });
         clearFileThrottle();
         continue;
@@ -872,9 +872,9 @@ async function syncTrainerSheets(db, targets, api, now, clock = Date.now, { rech
       const issue = syncIssue(error, operation);
       limited = issue.code === 'rate_limit';
       transaction(db, () => {
-        // Do not silently replace a damaged attempt marker on an unsuccessful
+        // Do not silently replace damaged status evidence on an unsuccessful
         // verification. A fresh verified write attempt may supersede it.
-        if (status.issue?.code !== 'pending_marker_unreadable' || pendingAttempt) {
+        if (!damagedSavedStatus || pendingAttempt) {
           saveStatus({ lastSuccess: mappedSuccess, protectedScores: observedScores,
             protectedPlanDeadlines: observedPlanDeadlines, stalePlanDeadlines: observedStaleDeadlines, protectedPlanStatuses: observedPlanStatuses, stalePlanStatuses: observedStaleStatuses, unreadablePlanObservation, unreadableScoreObservation, issue, ...(pendingAttempt ? { writeAttemptPending: true } : {}) });
         }
