@@ -993,9 +993,38 @@ function buildReport(db, trainers, { month, alias, localId, splitLine }, asOf, {
   return text;
 }
 
-function sendSyncReport(db, trainers, message, request, send, clock = Date.now, deployment = {}) {
-  const key = `sync_report:${message.chat.id}:${message.message_id}`;
-  return sendCommandReply(db, key, send, () => buildReport(db, trainers, request, clock(), { ...deployment, chatId: message.chat.id }));
+// Telegram limits a text message to 4096 characters; use the conservative
+// UTF-16 length already used by the report builder. Only split when necessary.
+// Keep complete lines (including command shortcuts) whenever they fit.
+function syncReplyPages(text) {
+  const limit = 4096;
+  if (text.length <= limit) return [text];
+  const label = (page, total) => `تقرير /sync · الصفحة ${page} من ${total}\n\n`;
+  const room = limit - label(Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER).length;
+  const pages = [];
+  let start = 0;
+  while (start < text.length) {
+    let end = Math.min(start + room, text.length);
+    if (end < text.length) {
+      const newline = text.lastIndexOf('\n', end - 1);
+      if (newline >= start) end = newline + 1;
+      else {
+        // If an unusually long individual line cannot fit, prefer a word
+        // boundary, but never split a Unicode surrogate pair.
+        const space = text.lastIndexOf(' ', end - 1);
+        if (space > start) end = space + 1;
+        else if (/[\uD800-\uDBFF]/u.test(text[end - 1]) && /[\uDC00-\uDFFF]/u.test(text[end])) end--;
+      }
+    }
+    pages.push(text.slice(start, end));
+    start = end;
+  }
+  return pages.map((page, index) => label(index + 1, pages.length) + page);
 }
 
-module.exports = { parseSyncRequest, sendSyncReport, parseKpiHoldsRequest, sendKpiHoldsReport };
+function sendSyncReport(db, trainers, message, request, send, clock = Date.now, deployment = {}) {
+  const key = `sync_report:${message.chat.id}:${message.message_id}`;
+  return sendCommandReply(db, key, send, () => syncReplyPages(buildReport(db, trainers, request, clock(), { ...deployment, chatId: message.chat.id })));
+}
+
+module.exports = { parseSyncRequest, sendSyncReport, syncReplyPages, parseKpiHoldsRequest, sendKpiHoldsReport };

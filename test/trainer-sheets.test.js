@@ -4609,6 +4609,79 @@ test('monthly workbook gaps and service warnings share one bounded sync report',
   }
 });
 
+test('stacked service and workbook warnings paginate /sync without dropping warnings or repeating confirmed pages', async t => {
+  const { db, directory, now } = stackedSyncFixture(t);
+  const trainer = directory[0];
+  const put = db.prepare("INSERT INTO tasks(id,trainer_id,title,due_at) VALUES (?,?,'عنوان خاص للمتابعة',?)");
+  const add = db.prepare(`INSERT INTO messages(id,message_key,original_text,received_at,trainer_id,type,review,task_id)
+    VALUES (?,?,?,'2026-01-15T10:00:00Z',?,?,'recorded',?)`);
+  for (let index = 2; index <= 9; index++) {
+    const month = `2026-0${index}`, id = index + 100;
+    put.run(id, trainer.id, month + '-01T10:00:00Z');
+    add.run(id, `fixture:plan:${id}`, 'يرجى إرسال تقرير الحضور', trainer.id, 'request', id);
+    add.run(id + 100, `fixture:kpi:${id}`, `تقييم جودة الشرح للأسبوع ٢ شهر ${month}: ٨٠٪`, trainer.id, 'note', null);
+  }
+  for (const [index, person] of directory.entries()) person.google_sheets = { '2026-01': `fixture-budget-${index}` };
+  db.prepare("INSERT INTO settings(key,value) VALUES('google_sheets_throttle','broken')").run();
+  const save = db.prepare('INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)');
+  save.run('export_onedrive_destination', JSON.stringify({ driveId: 'synthetic-private-B', folderId: 'folder' }));
+  save.run('export_onedrive_last_destination', JSON.stringify({ driveId: 'synthetic-private-A', folderId: 'folder' }));
+  db.exec("DELETE FROM settings WHERE key='export_last_success'");
+  const make = message_id => ({ message_id, text: '/sync', chat: { id: 7, type: 'private' } });
+  const report = (id, send) => sendSyncReport(db, directory, make(id), parseSyncRequest(make(id)), send,
+    () => now, { oneDriveExpected: null });
+  const before = db.prepare("SELECT key,value FROM settings WHERE key NOT GLOB 'sync_report:*' ORDER BY key").all();
+  const pages = [];
+  await report(17001, async text => { pages.push(text); });
+  assert.equal(pages.length, 2, 'mandatory warnings exceed a single Telegram message');
+  for (const [index, text] of pages.entries()) {
+    assert.ok(text.length <= 4096);
+    assert.match(text, new RegExp('^تقرير /sync · الصفحة ' + (index + 1) + ' من 2'));
+    assert.doesNotMatch(text, /synthetic-private|fixture-budget|عنوان خاص للمتابعة|[\uD800-\uDFFF]/u);
+  }
+  const combined = pages.map(text => text.replace(/^تقرير \/sync · الصفحة [^\n]+\n\n/u, '')).join('');
+  assert.ok(combined.length > 4096);
+  for (const warning of [/تتعارض مع وجهة آخر رفع/u, /إعداد وجهة OneDrive المتوقّعة غير مكتمل/u,
+    /محاولات تذكير بلا تأكيد وصول/u, /تكليفات محفوظة بلا ملف خطة للشهر/u, /مدخلات تقييم بلا ملف شهر مرتبط/u]) {
+    assert.match(combined, warning);
+  }
+  await report(17001, async () => assert.fail('confirmed pages must not repeat'));
+  const get = id => db.prepare('SELECT value FROM settings WHERE key=?').get('sync_report:7:' + id)?.value;
+  assert.equal(get(17001), '1');
+  for (const [id, uncertain] of [[17002,false],[17003,true]]) {
+    let attempts = 0;
+    const { TelegramSendUnconfirmedError } = require('../src/provider-errors');
+    await assert.rejects(report(id, async () => {
+      if (++attempts === 2) throw uncertain ? new TelegramSendUnconfirmedError('fixture') : new ProviderRequestError('Telegram sendMessage', 403);
+    }));
+    assert.equal(attempts, 2);
+    assert.equal(get(id), 'unconfirmed');
+    await report(id, async () => assert.fail('a previous confirmed page must not repeat'));
+  }
+  let firstAttempt = 0;
+  await assert.rejects(report(17004, async () => { firstAttempt++; throw new ProviderRequestError('Telegram sendMessage', 403); }));
+  assert.equal(firstAttempt, 1);
+  assert.equal(get(17004), undefined);
+  await report(17004, async () => {});
+  assert.equal(get(17004), '1');
+  const after = db.prepare("SELECT key,value FROM settings WHERE key NOT GLOB 'sync_report:*' ORDER BY key").all();
+  assert.deepEqual(after, before);
+});
+
+test('sync pagination preserves long Unicode text and command lines without cutting a surrogate pair', () => {
+  const { syncReplyPages } = require('../src/sync-report');
+  const simple = 'الحالة'; // Ordinary report remains unchanged.
+  assert.deepEqual(syncReplyPages(simple), [simple]);
+  const raw = 'أ'.repeat(4050) + '🌟' + 'أ'.repeat(120) + '\n/sync 2026-01 id a\n' + 'ب'.repeat(7000);
+  const pages = syncReplyPages(raw);
+  assert.ok(pages.length > 2 && pages.every(page => page.length <= 4096));
+  const reconstructed = pages.map(page => page.replace(/^تقرير \/sync · الصفحة [^\n]+\n\n/u, '')).join('');
+  assert.equal(reconstructed, raw);
+  assert.ok(pages.some(page => page.includes('/sync 2026-01 id a')));
+  assert.ok(pages.every(page => !/[\uD800-\uDFFF]/u.test(page)));
+});
+
+
 test('a trainer with several monthly files needs one local read per record type', async t => {
   const db = openDb();
   t.after(() => db.close());
