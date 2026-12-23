@@ -116,9 +116,10 @@ function buildReport(db, trainers, { month, alias, localId, after, splitLine, re
   const total = stats?.count ?? null;
   const filterLabel = draftFilter ? 'المسودّة المحدّدة: ' + (draftFilter === 'correction' ? 'تصحيح' : 'موعد لم يُحفظ') : null;
   const allDrafts = 'كل التكليفات: ' + planMissingCommand(month, trainer.id);
+  const restart = after > 0 ? 'بداية القائمة: ' + pageCommand(month, trainer.id) : null;
   if (!rows.length) return ['لا توجد تكليفات أخرى تنتظر ربط ملف الخطة لهذا المدرّب والشهر.',
     ...(filterLabel ? [filterLabel] : []), ...(total == null ? [] : [`إجمالي التكليفات المطابقة محليًا: ${total}`]),
-    ...(draftFilter ? [allDrafts] : [])].join('\n');
+    ...(restart ? [restart] : []), ...(draftFilter ? [allDrafts] : [])].join('\n');
   const name = displayTrainerName(trainer);
   const sourceLabels = { deadline: 'الموعد المحفوظ', original: 'تاريخ الطلب', receipt: 'وقت التحويل' };
   const page = rows.slice(0, 10);
@@ -137,6 +138,7 @@ function buildReport(db, trainers, { month, alias, localId, after, splitLine, re
     })];
   if (stats?.corrections || page.some(row => row.hasDraft)) lines.push(`مسودّات هذا المدرّب: /pending تصحيح id ${trainer.id}`);
   if (rows.length > 10) lines.push('التالي: ' + planMissingCommand(month, trainer.id, rows[9].id, draftFilter));
+  if (restart) lines.push(restart);
   if (draftFilter) lines.push(allDrafts);
   else if (stats) {
     if (stats.corrections) lines.push('عرض مسودّات التصحيح: ' + planMissingCommand(month, trainer.id, 0, 'correction'));
@@ -181,6 +183,7 @@ function buildConflicts(db, targets, trainer, month, after, reason = null) {
     : ['لا توجد تعارضات أسابيع أخرى ضمن هذا العرض.', ...countLine];
   if (draftCounts?.corrections || page.some(row => row.hasDraft)) lines.push(`مسودّات هذا المدرّب: /pending تصحيح id ${trainer.id}`);
   if (rows.length > 10) lines.push('التالي: ' + planConflictsCommand(month, trainer.id, rows[9].id, reason));
+  if (after > 0) lines.push('بداية القائمة: ' + planConflictsCommand(month, trainer.id, 0, reason));
   // Commands are based on the resolved local ID and start a fresh list,
   // never carry a cursor from a different reason.
   if (reason) {

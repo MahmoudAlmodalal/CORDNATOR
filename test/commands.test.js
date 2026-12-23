@@ -5194,6 +5194,7 @@ test('/planmissing privately lists exact missing plan rows including closed and 
   assert.equal(sent.length, 1);
   assert.equal(sent[0].replyTo, 170);
   assert.match(sent[0].text, /^إجمالي التكليفات المطابقة محليًا: 14$/mu);
+  assert.doesNotMatch(sent[0].text,/بداية القائمة:/u);
   assert.match(sent[0].text,/^تحتاج مراجعة مسودّة تصحيح قبل ربط الملف: 1$/mu);
   assert.match(sent[0].text,/^اختيارات موعد لم تُحفظ بعد \(الشهر المحفوظ\): 2$/mu);
   assert.match(sent[0].text,/قد يشمل العددان التكليف نفسه/u);
@@ -5216,6 +5217,7 @@ test('/planmissing privately lists exact missing plan rows including closed and 
   assert.deepEqual([...sent.at(-1).text.matchAll(/\/task (\d+)/gu)].map(x => Number(x[1])), [56, 57, 58, 59]);
   assert.match(sent.at(-1).text, /\/task 59 · الموعد المحفوظ: 2026-01-01/u);
   assert.match(sent.at(-1).text, /^عدد التكليفات في هذه الصفحة: 4$/mu);
+  assert.match(sent.at(-1).text,/^بداية القائمة: \/planmissing 2026-01 id a$/mu);
   assert.match(sent.at(-1).text,/\/planpreview 59[^\n]+مسودّة التصحيح[^\n]+اختيار الموعد/u);
   assert.match(sent.at(-1).text,/مسودّات هذا المدرّب: \/pending تصحيح id a/u);
   assert.doesNotMatch(sent.at(-1).text,/تحتاج مراجعة مسودّة تصحيح قبل ربط الملف:|اختيارات موعد لم تُحفظ بعد \(الشهر المحفوظ\):/u);
@@ -5289,6 +5291,23 @@ test('/planmissing privately lists exact missing plan rows including closed and 
   assert.deepEqual(previewIds(sent.at(-1).text), [56,57,58]);
   assert.doesNotMatch(sent.at(-1).text,/إجمالي التكليفات المطابقة/u);
   assert.match(sent.at(-1).text,/المسودّة المحدّدة: موعد لم يُحفظ/u);
+  const restart = sent.at(-1).text.match(/^بداية القائمة: (\/planmissing [^\n]+)$/mu)?.[1];
+  assert.equal(restart,deadlineQuery);
+  assert.match(sent.at(-1).text,/^كل التكليفات: \/planmissing 2026-01 id a$/mu);
+  const movedEarlier = openDb(filename);
+  try {
+    movedEarlier.prepare('UPDATE tasks SET due_at=? WHERE id=43').run(start);
+    movedEarlier.prepare('UPDATE tasks SET due_draft=NULL WHERE id IN (56,57,58)').run();
+  } finally { movedEarlier.close(); }
+  await request(draftNext, api, 203);
+  assert.deepEqual(previewIds(sent.at(-1).text), []);
+  assert.match(sent.at(-1).text,/لا توجد تكليفات أخرى/u);
+  assert.equal(sent.at(-1).text.match(/^بداية القائمة: (\/planmissing [^\n]+)$/mu)?.[1],restart);
+  await request(restart, api, 204);
+  assert.ok(previewIds(sent.at(-1).text).includes(43));
+  assert.match(sent.at(-1).text,/إجمالي التكليفات المطابقة محليًا: 11/u);
+  assert.doesNotMatch(sent.at(-1).text,/بداية القائمة:/u);
+
   for (const { text } of sent) {
     assert.ok(text.length <= 4096);
     assert.doesNotMatch(text, /عنوان تجريبي خاص|النص الاصلي|private-source|private-workbook|fixture bad date|2026-02-30|private.*correction/u);
@@ -5542,7 +5561,7 @@ test('/planconflicts privately pages current unresolved weeks for a linked train
   await request('/planconflicts ٢٠٢٦-٠٣ #أحمد بعد ١٠٠', api, 185);
   const noFile = replies.at(-1).text;
   assert.match(noFile, /لا يوجد ملف خطة مرتبط/u);
-  assert.doesNotMatch(noFile, /إجمالي تعارضات الأسابيع/u);
+  assert.doesNotMatch(noFile, /إجمالي تعارضات الأسابيع|بداية القائمة:/u);
   const toMissing = noFile.match(/تكليفات تنتظر ربط الملف: (\/planmissing[^\n]+)$/mu)?.[1];
   assert.equal(toMissing, '/planmissing 2026-03 id a');
   await request(toMissing, api, 188);
@@ -5554,6 +5573,7 @@ test('/planconflicts privately pages current unresolved weeks for a linked train
   assert.doesNotMatch(replies.at(-1).text, /سارة|2026-01|2026-02/u);
   await request('/planconflicts 2026-01 id a بعد 58', api, 186);
   assert.match(replies.at(-1).text, /لا توجد تعارضات أسابيع أخرى[^]*\/sync 2026-01 id a$/u);
+  assert.match(replies.at(-1).text,/^بداية القائمة: \/planconflicts 2026-01 id a$/mu);
   await request('/planconflicts 2026-03 id c', api, 190);
   assert.match(replies.at(-1).text, /لا يوجد ملف خطة مرتبط[^]*\/sync 2026-03 id c$/u);
   assert.doesNotMatch(replies.at(-1).text, /\/planmissing/u);
@@ -5640,7 +5660,7 @@ test('/planconflicts reason filters retain trainer, month and reason through pag
   const first = await ask(shortcuts.تعارض);
   assert.match(first,/إجمالي تعارضات الأسابيع محليًا: 13/u);
   assert.equal(first.match(/كل الأسباب: (\/planconflicts [^\n]+)/u)?.[1],base);
-  assert.doesNotMatch(first,/للتصفية حسب السبب:/u);
+  assert.doesNotMatch(first,/للتصفية حسب السبب:|بداية القائمة:/u);
   assert.deepEqual(ids(first),[1,2,3,4,5,6,7,8,9,10]);
   const next = first.match(/التالي: (\/planconflicts [^\n]+)/u)?.[1];
   assert.equal(next,base+' سبب تعارض بعد 10');
@@ -5649,6 +5669,8 @@ test('/planconflicts reason filters retain trainer, month and reason through pag
   assert.match(continuation,/السبب المحدّد: أسابيع متعارضة/u);
   assert.doesNotMatch(continuation,/إجمالي تعارضات الأسابيع/u);
   assert.equal(continuation.match(/كل الأسباب: (\/planconflicts [^\n]+)/u)?.[1],base);
+  const restart = continuation.match(/^بداية القائمة: (\/planconflicts [^\n]+)$/mu)?.[1];
+  assert.equal(restart,shortcuts.تعارض);
   for (const [reason,id] of [['قالب',14],['تالف',15],['قديم',16]]) {
     const text = await ask(shortcuts[reason]);
     assert.deepEqual(ids(text),[id]);
@@ -5666,6 +5688,7 @@ test('/planconflicts reason filters retain trainer, month and reason through pag
   const allNext=all.match(/التالي: (\/planconflicts [^\n]+)/u)?.[1];
   const allContinuation=await ask(allNext);
   assert.doesNotMatch(allContinuation,/للتصفية حسب السبب:|كل الأسباب:/u);
+  assert.equal(allContinuation.match(/^بداية القائمة: (\/planconflicts [^\n]+)$/mu)?.[1],base);
   const menu = await ask('/planconflicts 2026-01 #أحمد سبب تعارض بعد 10');
   assert.match(menu,/أكثر من مدرّب/u);
   assert.ok(menu.includes(base+' سبب تعارض'));
@@ -5679,6 +5702,22 @@ test('/planconflicts reason filters retain trainer, month and reason through pag
     assert.match(text,/استخدم \/planconflicts/u);
     assert.deepEqual(ids(text),[]);
   }
+  const move = openDb(filename);
+  try {
+    move.prepare("UPDATE tasks SET due_at='2026-02-04T12:00:00Z' WHERE id IN (11,12,13)").run();
+    move.prepare("DELETE FROM settings WHERE key=?").run(planWeekDecisionKey(15));
+    move.prepare("UPDATE tasks SET due_at='2026-01-04T12:00:00Z' WHERE id=18").run();
+    // A newly matching earlier row must be visible after restarting.
+    move.prepare("UPDATE messages SET original_text='طلب للأسبوع الخامس' WHERE id=1").run();
+    move.prepare("UPDATE messages SET original_text='طلب من الأسبوع ٢ إلى الأسبوع ٣' WHERE id=14").run();
+  } finally {move.close();}
+  const exhausted=await ask(restart+' بعد 18');
+  assert.deepEqual(ids(exhausted),[]);
+  assert.equal(exhausted.match(/^بداية القائمة: (\/planconflicts [^\n]+)$/mu)?.[1],restart);
+  const restarted=await ask(restart);
+  assert.deepEqual(ids(restarted),[2,3,4,5,6,7,8,9,10,14]);
+  assert.match(restarted,/إجمالي تعارضات الأسابيع محليًا: 12/u);
+  assert.doesNotMatch(restarted,/بداية القائمة:/u);
   for (const text of reports) {
     assert.ok(text.length <= 4096);
     assert.doesNotMatch(text,/عنوان خاص|طلب خاص|private-|damaged-private/u);
