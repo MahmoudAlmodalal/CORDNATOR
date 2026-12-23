@@ -806,13 +806,13 @@ const inlineNamedHour = namedHour.replaceAll(String.raw`\s`, String.raw`[^\S\r\n
 const bareClockAtom = String.raw`(?<clock>(?<hour>\d{1,2}|${inlineNamedHour})(?:${inlineClockFractionGap}(?<fraction>${inlineClockFraction}))?)`;
 const adjacentClockPeriod = String.raw`${inlineSpace}(?:${clockQualifierWords})(?![\p{L}\p{M}\p{N}_])`;
 const dateAdjacentClock = dayPhrase(String.raw`(?:${fullDateEndpoint}|${relativeDayEndpoint})${inlineSpace}${bareClockAtom}(?=${adjacentClockPeriod})`, 'gu');
-// An explicit minute unit makes a 24-hour clock unambiguous even
-// without «الساعة» or a period. Don't treat day-adjacent counts as clocks.
-const unmarked24Hour = String.raw`(?:0{1,2}|1[3-9]|2[0-3])`;
+// An explicit minute unit identifies a clock even without «الساعة».
+// Unqualified hours 1–12 still require a period; counts without the unit do not.
+const unmarkedMinuteHour = String.raw`(?:[01]?\d|2[0-3]|${inlineNamedHour})`;
 const explicitMinuteFraction = String.raw`(?:${subtractMinutes}|${writtenMinuteSuffix}|${minuteAfterAnd}\d+${inlineClockFractionGap}${minuteUnit}(?![\p{L}\p{M}\p{N}_]))`;
 const explicitMinuteClock = new RegExp(String.raw`^${explicitMinuteFraction}$`, 'u');
-const alternateExplicitMinuteClock = new RegExp(String.raw`^${inlineClockFractionGap}[،,]?${inlineClockFractionGap}(?:او|بدل(?:ا${inlineSpace}من)?|/)\s*${unmarked24Hour}${inlineSpace}${explicitMinuteFraction}`, 'u');
-const dateAdjacentExplicitMinutes = dayPhrase(String.raw`(?:${fullDateEndpoint}|${relativeDayEndpoint})${inlineSpace}(?<clock>(?<hour>${unmarked24Hour})${inlineSpace}(?<fraction>${explicitMinuteFraction}))`, 'gu');
+const alternateExplicitMinuteClock = new RegExp(String.raw`^${inlineClockFractionGap}[،,]?${inlineClockFractionGap}(?:او|بدل(?:ا${inlineSpace}من)?|/)\s*${unmarkedMinuteHour}${inlineSpace}${explicitMinuteFraction}`, 'u');
+const dateAdjacentExplicitMinutes = dayPhrase(String.raw`(?:${fullDateEndpoint}|${relativeDayEndpoint})${inlineSpace}(?<clock>(?<hour>${unmarkedMinuteHour})${inlineSpace}(?<fraction>${explicitMinuteFraction}))`, 'gu');
 function bareClockMatch(match) {
   const { clock, hour, fraction } = match.groups;
   return Object.assign([clock, hour, fraction], { index: match.index + match[0].length - clock.length });

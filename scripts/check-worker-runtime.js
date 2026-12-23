@@ -5079,6 +5079,43 @@ async function check(bundle, tooling, deliveryShard, deliveryScenarios) {
       console.log('Local workerd sent one ' + writtenFixture.name + ' reminder at ' + writtenFixture.clock + ' Jerusalem time after restart, never before it.');
     }
 
+    stateDir = mkdtempSync(join(dataDir, 'unqualified-twelve-hour-probe-'));
+    const chosenPeriodDue = Date.parse('2020-01-16T15:05:00.000Z');
+    const beforePeriodReminder = reminderAttempts.length;
+    runtime = boot({}, chosenPeriodDue - 1);
+    await webhook({ ...datedRequest, message_id: 2107, text: 'أرسل التقرير بكرا خمسة وخمس دقائق' });
+    const periodCard = 100 + sends.length;
+    assert.match(sends.at(-1).text, /^الموعد: غير محدد$/mu);
+    const eveningPeriod = deadlineButton(sends.at(-1), 'مساءً');
+    await tick(200);
+    assert.equal(reminderAttempts.length, beforePeriodReminder);
+    await runtime.dispose();
+    runtime = boot({}, chosenPeriodDue - 1);
+    await tick(200);
+    assert.equal(reminderAttempts.length, beforePeriodReminder);
+    const beforePeriodEdit = edits.length;
+    await press(periodCard, eveningPeriod);
+    assert.equal(edits.length, beforePeriodEdit + 1);
+    assert.equal(edits.at(-1).message_id, periodCard);
+    assert.match(edits.at(-1).text, /^الموعد: 2020-01-16 17:05$/mu);
+    await tick(200);
+    assert.equal(reminderAttempts.length, beforePeriodReminder);
+    await runtime.dispose();
+    runtime = undefined;
+    const periodStore = new DatabaseSync(findDisposableTracker(stateDir, [2107]), { readOnly: true });
+    try {
+      const saved = periodStore.prepare('SELECT due_at,due_draft FROM tasks WHERE id=2107').get();
+      assert.equal(saved.due_at, new Date(chosenPeriodDue).toISOString());
+      assert.equal(saved.due_draft, null);
+    } finally { periodStore.close(); }
+    runtime = boot({}, chosenPeriodDue);
+    await tick(200);
+    await tick(200);
+    assert.deepEqual(reminderAttempts.slice(beforePeriodReminder).map(msg => msg.reply_parameters?.message_id), [periodCard]);
+    await runtime.dispose();
+    runtime = undefined;
+    console.log('Local workerd preserved unqualified written minutes, waited for the period choice and sent one reminder at 17:05.');
+
     stateDir = mkdtempSync(join(dataDir, 'marked-first-alternative-probe-'));
     const firstAlternativeDue = Date.parse('2020-01-16T15:25:00.000Z');
     const chosenAlternativeDue = Date.parse('2020-01-16T16:02:00.000Z');

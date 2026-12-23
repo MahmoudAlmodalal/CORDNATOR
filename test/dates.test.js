@@ -4259,3 +4259,40 @@ test('a marked first clock cannot hide an unmarked explicit-minute alternative',
   assert.equal(foreign.dueAt,null);
   assert.equal(foreign.draft?.zoneReview,true);
 });
+
+
+test('unmarked twelve-hour clocks with explicit minutes wait for a period instead of defaulting to end of day', () => {
+  const anchor='2026-12-31T13:00:00Z';
+  for (const [clock,am,pm] of [
+    ['٥ وخمس دقائق','2027-01-01T03:05:00.000Z','2027-01-01T15:05:00.000Z'],
+    ['خمسة وخمس دقائق','2027-01-01T03:05:00.000Z','2027-01-01T15:05:00.000Z'],
+    ['٥ إلا دقيقتين','2027-01-01T02:58:00.000Z','2027-01-01T14:58:00.000Z'],
+    ['١٢ ودقيقتين','2026-12-31T22:02:00.000Z','2027-01-01T10:02:00.000Z'],
+  ]) {
+    const result=parseDue('التسليم بكرا '+clock,anchor);
+    assert.equal(result.dueAt,null,clock);
+    assert.equal(result.draft?.day,'2027-01-01',clock);
+    assert.equal(clarifyDue(result.draft,'am').dueAt,am,clock);
+    assert.equal(clarifyDue(result.draft,'pm').dueAt,pm,clock);
+  }
+  assert.equal(parseDue('التسليم بكرا خمسة وخمس دقائق مساء',anchor).dueAt,'2027-01-01T15:05:00.000Z');
+  for (const clock of ['٥ و٢٥ صفحة','خمسة وخمس صفحات','٥ و٢٥']) {
+    assert.equal(parseDue('التسليم بكرا '+clock,anchor).dueAt,'2027-01-01T21:59:00.000Z',clock);
+  }
+  const invalid=parseDue('التسليم بكرا خمسة وستين دقيقة',anchor);
+  assert.equal(invalid.dueAt,null);
+  assert.equal(invalid.draft?.hour,null);
+  for (const clock of [
+    '١٧ وخمس وعشرين دقيقة أو ٥ وخمس دقائق',
+    'الساعة ١٧:٢٥ أو خمسة وخمس دقائق',
+    'خمسة وخمس دقائق أو ١٧ وخمس وعشرين دقيقة',
+    'خمسة إلا دقيقتين أو الساعة ١٨:٠٠',
+  ]) {
+    const choice=parseDue('التسليم بكرا '+clock,anchor);
+    assert.equal(choice.dueAt,null,clock);
+    assert.equal(choice.draft?.hour,null,clock);
+  }
+  const foreign=parseDue('التسليم بكرا خمسة وخمس دقائق بتوقيت دبي',anchor);
+  assert.equal(foreign.dueAt,null);
+  assert.equal(foreign.draft?.zoneReview,true);
+});
