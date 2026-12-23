@@ -303,10 +303,20 @@ function writeCell(requests, sheetId, rowIndex, columnIndex, cell, key, value) {
 function planSections(rows, rowCount) {
   const sections = rows.flatMap((row, index) => {
     const title = sheetText(textOf(row.values?.[0]));
-    const week = title.startsWith('الاسبوع ') ? sheetWeek(title) : 0;
+    // A visible standalone week title is a boundary even if its A/B
+    // headings were damaged. Ignoring it could assign the following
+    // empty rows to a different week. Incidental longer text is not a
+    // standalone title; retain the existing recognized-template logic.
+    const standalone = /^الاسبوع(?:\s*:\s*|\s+)([1-4]|الاول|الثاني|الثالث|الرابع)$/u.exec(title);
+    const week = standalone ? sheetWeek('الاسبوع ' + standalone[1])
+      : title.startsWith('الاسبوع ') ? sheetWeek(title) : 0;
     const headers = cellsOf(rows, index + 1);
-    return week && sheetText(textOf(headers[0])) === 'نوع المهمة' &&
-      sheetText(textOf(headers[1])) === 'المطلوب بالتحديد' ? [{ week, index, start: index + 2 }] : [];
+    const validHeaders = sheetText(textOf(headers[0])) === 'نوع المهمة' &&
+      sheetText(textOf(headers[1])) === 'المطلوب بالتحديد';
+    if (standalone && !validHeaders) {
+      throw new TemplateError('Plan week heading has invalid following headers', 'plan_section_heading_invalid', week, `A${index + 1}`);
+    }
+    return week && validHeaders ? [{ week, index, start: index + 2 }] : [];
   });
   return sections.map((section, index) => {
     const next = sections[index + 1];

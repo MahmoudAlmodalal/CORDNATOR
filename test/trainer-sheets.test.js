@@ -11161,3 +11161,70 @@ test('a plan preview warns about the last workbook issue or protected cells with
   assert.doesNotMatch(await preview(1),protectedLabel);
   assert.doesNotMatch(await preview(1),failed);
 });
+
+test('a standalone week heading without valid headers is never silently treated as another week',async t=>{
+  const db=openDb();t.after(()=>db.close());
+  const trainers=[
+    {id:'a',name:'مدرب أول',google_sheets:{'2026-01':'synthetic-private-first'}},
+    {id:'b',name:'مدرب ثان',google_sheets:{'2026-01':'synthetic-private-second'}},
+  ];
+  loadTrainers(db,trainers);
+  db.exec(`INSERT INTO tasks(id,trainer_id,title,due_at) VALUES
+    (1,'a','private fixture first','2026-01-02T10:00:00Z'),(2,'b','private fixture second','2026-01-02T10:00:00Z');
+    INSERT INTO messages(id,message_key,trainer_id,type,review,task_id,original_text,received_at) VALUES
+    (1,'fixture:1','a','request','recorded',1,'يرجى إرسال التقرير','2026-01-01T10:00:00Z'),
+    (2,'fixture:2','b','request','recorded',2,'يرجى إرسال التقرير','2026-01-01T10:00:00Z');`);
+  const ids=trainers.map(x=>x.google_sheets['2026-01']),books=trainers.map(x=>fakeWorkbook(x.name,1,2026));
+  const plan=books[0].workbook.sheets[0].data[0].rowData,other=books[1].workbook.sheets[0].data[0].rowData;
+  let now=Date.parse('2026-01-01T12:00:00Z'),writes=[];
+  const sync=()=>syncTrainerSheets(db,sheetTargets(trainers),{
+    async read(id){return structuredClone(books[ids.indexOf(id)].workbook);},
+    async write(id,requests){writes.push(id);applyCellChanges(books[ids.indexOf(id)].workbook,requests);},
+  },new Date(now),()=>now);
+  const status=()=>sheetSyncStatus(db,ids[0],now);
+  const report=async message_id=>{
+    const m={message_id,text:'/sync 2026-01',chat:{id:7,type:'private'}},out=[];
+    await sendSyncReport(db,trainers,m,parseSyncRequest(m),async text=>out.push(text),()=>now);
+    const text=out.join('\n');assert.doesNotMatch(text,/synthetic-private|private fixture|عنوان يدوي خاص|[a-f0-9]{64}/u);return text;
+  };
+  const manual=row(cell('عنوان يدوي خاص'));
+  plan[6]=manual;
+  for(const heading of ['الأسبوع 2','الأُسْبُوع الثاني','الأسبوع: ٢','الأسبوع ۲']){
+    plan[5]=row(cell(heading));
+    const before=structuredClone(books[0].workbook);
+    await assert.rejects(sync(),/Plan week heading has invalid following headers/u);
+    assert.deepEqual(books[0].workbook,before);assert.deepEqual(writes,[ids[1]]);
+    assert.equal(status().issue.code,'plan_section_heading_invalid');
+    assert.equal(status().issue.week,2);assert.equal(status().issue.cell,'A6');
+    assert.equal(status().lastSuccess,undefined);
+  }
+  assert.match(await report(1),/عنوان أسبوع في خطة المهام دون رؤوس أعمدة صحيحة[^\n]+الأسبوع 2[^\n]+A6[^\n]+لم تُكتب تغييرات/u);
+  assert.equal(other[5].values[2].userEnteredValue.stringValue,'2026-01-02 12:00');
+  // A longer incidental note is not a standalone heading. The coordinator
+  // removes the stray boundary and normal task slots become available.
+  plan[5]=row(cell('الأسبوع الثاني ملاحظة عادية وليست عنوانًا'));
+  const incidental=structuredClone(plan[5]);
+  now+=60000;await sync();
+  assert.deepEqual(writes,[ids[1],ids[0]]);
+  assert.deepEqual(plan[5],incidental);assert.deepEqual(plan[6],manual);
+  assert.match(plan[7].values[1].note,/\|plan:1\|/u);
+  assert.equal(plan[7].values[2].userEnteredValue.stringValue,'2026-01-02 12:00');
+  assert.equal(status().issue,undefined);
+  const success=status().lastSuccess;
+  // A malformed main heading is likewise a blocker, not a missing
+  // section whose writable range can be absorbed by another week.
+  const header=structuredClone(plan[10]);plan[10]=row(cell('عنوان يدوي خاص'));
+  now+=60000;writes=[];
+  db.exec("UPDATE tasks SET due_at='2026-01-03T10:00:00Z'");
+  await assert.rejects(sync(),/Plan week heading has invalid following headers/u);
+  assert.equal(status().issue.cell,'A10');assert.equal(status().lastSuccess,success);
+  assert.deepEqual(writes,[ids[1]]);
+  plan[10]=header;
+  // Colon + Arabic ordinal is a valid standalone title with the right headers.
+  plan[9].values[0]=cell('الأسبوع: الثاني');
+  now+=60000;await sync();
+  assert.deepEqual(writes,[ids[1],ids[0]]);
+  assert.equal(plan[7].values[2].userEnteredValue.stringValue,'2026-01-03 12:00');
+  assert.equal(plan.filter(r=>r.values?.some(c=>c?.note?.includes('|plan:1|'))).length,1);
+  assert.equal(status().issue,undefined);
+});
